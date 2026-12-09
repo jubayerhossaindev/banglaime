@@ -147,9 +147,9 @@ bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
   const std::wstring actual = ReadControlText(editControl);
   if (actual != testCase.expected) {
     std::cerr << "[FAIL] input=" << testCase.input << " expected-utf16:";
-    for (const wchar_t codeUnit : testCase.expected) {
+    for (const wchar_t* codeUnit = testCase.expected; *codeUnit != L'\0'; ++codeUnit) {
       std::cerr << " 0x" << std::hex
-                << static_cast<unsigned int>(static_cast<unsigned short>(codeUnit));
+                << static_cast<unsigned int>(static_cast<unsigned short>(*codeUnit));
     }
     std::cerr << std::dec << " actual-utf16(" << actual.size() << "):";
     for (const wchar_t codeUnit : actual) {
