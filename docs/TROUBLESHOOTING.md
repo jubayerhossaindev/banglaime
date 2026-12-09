@@ -2,10 +2,12 @@
 
 ## 1. Suborno Does Not Appear in Windows Language Bar (`Win + Space`)
 
+Suborno is registered under **English (United States)** (`0x0409`); a Bengali Windows language pack is not required. Check the English (United States) input methods in Windows Language & region settings.
+
 1. Verify `SubornoTSF.dll` is registered for 64-bit COM/TSF in an **Elevated Command Prompt**:
    ```bat
    reg query "HKCR\CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\InProcServer32"
-   reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\LanguageProfile\0x00000845" /s
+   reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\LanguageProfile\0x00000409" /s
    ```
 2. If keys are missing, re-register cleanly from the installation folder (Administrator prompt):
    ```bat

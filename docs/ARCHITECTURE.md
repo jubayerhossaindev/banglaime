@@ -22,9 +22,9 @@ Suborno IME separates **pure Bangla Unicode text processing** from **Windows TSF
 |  - Per-Monitor v2 DPI-Aware CandidateWindow                       |
 |  - Ctrl+Alt+B Preserved Key + Safe Composition Commit on Switch   |
 +------------------------------+------------------------------------+
-                               | Direct C++20 Calls (UTF-8 / UTF-16)
+                               | Direct C++23 Calls (UTF-8 / UTF-16)
 +------------------------------v------------------------------------+
-|             suborno_engine (Portable C++20 Core Library)          |
+|             suborno_engine (Portable C++23 Core Library)          |
 |  - Unicode (UTF-8/16/32, Grapheme Clusters, Bengali Classifiers)  |
 |  - ImeEngine (Composition, Backspace, Candidates, Layout Switch)  |
 |  - BornoPhonetic, AvroPhonetic, KhiproEngine, FixedLayouts        |
@@ -34,8 +34,8 @@ Suborno IME separates **pure Bangla Unicode text processing** from **Windows TSF
 
 ## 2. Key Architectural Improvements Over BornoTSF
 
-1. **Zero External Third-Party Dependencies**: Replaced `boost::wregex` in `National` and `Probhat` with a fast deterministic C++20 Unicode longest-match & Bengali kar/reph/phala reordering engine (`FixedLayouts.cpp`).
-2. **Testable Portable Core (`src/engine/`)**: All Bangla phonetic transliteration, fixed layout mapping, Khipro MIM state machine, Unicode grapheme cluster handling, dictionary lookup, and composition state transitions compile cleanly with both MSVC (`/std:c++20`) and GCC (`g++ -std=c++20`) without Windows headers.
+1. **Zero External Third-Party Dependencies**: Replaced `boost::wregex` in `National` and `Probhat` with a fast deterministic C++23 Unicode longest-match & Bengali kar/reph/phala reordering engine (`FixedLayouts.cpp`).
+2. **Testable Portable Core (`src/engine/`)**: All Bangla phonetic transliteration, fixed layout mapping, Khipro MIM state machine, Unicode grapheme cluster handling, dictionary lookup, and composition state transitions compile cleanly with both MSVC (`/std:c++23`) and GCC (`g++ -std=c++23`) without Windows headers.
 3. **Standalone Win32 Host (`Suborno.exe`)**: Provides dedicated system tray control, layout switcher, settings editor, keymap reference, and license/about information, communicating live changes to `SubornoTSF.dll` via `HKCU\Software\Suborno` and `RegisterWindowMessageW(L"SubornoIME_SettingsChanged")`.
 4. **Safe `Ctrl+Alt+B` Layout/IME Switching**: Implemented both as a TSF preserved key / key-event shortcut inside `SubornoTSF.dll` (committing any active composition cleanly before toggling/cycling) and monitored with conflict-safe state updates.
 5. **Clean Deployment**: Installed into `%ProgramFiles%\Suborno` (`{autopf64}\Suborno`)—never copied to `System32` or `SysWOW64`.
@@ -44,7 +44,7 @@ Suborno IME separates **pure Bangla Unicode text processing** from **Windows TSF
 ## 3. TSF Registration Model
 
 - **CLSID (`SubornoTSFCLSID`)**: `{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}`
-- **Language ID**: `MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH)` (`0x0845`)
+- **Language ID**: `MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US)` (`0x0409`). Suborno appears under the existing English (United States) input language; a Bengali Windows language pack is not required.
 - **Profile GUIDs**:
   - Borno Phonetic: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`
   - Avro Phonetic: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}`

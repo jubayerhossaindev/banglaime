@@ -28,8 +28,10 @@ Common Inno Setup switches:
 
 ## Activating in Windows Language Bar
 
+Suborno registers its five TSF profiles under **English (United States)** (`0x0409`). You do not need to add or install a separate Bengali Windows language pack, and your Windows display language remains unchanged.
+
 After installation:
-- Press **`Win + Space`** to switch input method to **Bangla (Suborno IME)**.
+- Press **`Win + Space`** and choose **Suborno - Borno Phonetic**, **Suborno - Avro Phonetic**, or another Suborno layout under the existing English (United States) input language.
 - Press **`Ctrl + Alt + B`** in any text field to toggle Bangla typing vs. English passthrough.
 - Right-click the **Suborno** Language Bar icon or the System Tray icon to switch between **Borno Phonetic**, **Avro Phonetic**, **Khipro**, **National (Jatiyo)**, and **Probhat**.
 
