@@ -138,26 +138,29 @@ bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
   PumpMessages(100);
 
   if (!SendText(testCase.input, keyboardLayout)) {
-    std::wcerr << L"[FAIL] SendInput for profile " << testCase.name
-               << L", GetLastError=" << GetLastError() << L"\n";
+    std::cerr << "[FAIL] SendInput for input " << testCase.input
+              << ", GetLastError=" << GetLastError() << '\n';
     return false;
   }
 
   PumpMessages(500);
   const std::wstring actual = ReadControlText(editControl);
   if (actual != testCase.expected) {
-    std::cerr << "[FAIL] " << std::string(testCase.input)
-              << " / UTF-16 expected=" << testCase.expected
-              << " actual=" << actual.size() << " code-units:";
+    std::cerr << "[FAIL] input=" << testCase.input << " expected-utf16:";
+    for (const wchar_t codeUnit : testCase.expected) {
+      std::cerr << " 0x" << std::hex
+                << static_cast<unsigned int>(static_cast<unsigned short>(codeUnit));
+    }
+    std::cerr << std::dec << " actual-utf16(" << actual.size() << "):";
     for (const wchar_t codeUnit : actual) {
       std::cerr << " 0x" << std::hex
                 << static_cast<unsigned int>(static_cast<unsigned short>(codeUnit));
     }
-    std::cerr << std::dec << "\\n";
+    std::cerr << std::dec << '\n';
     return false;
   }
 
-  std::wcout << L"[PASS] " << testCase.name << L"\n";
+  std::cout << "[PASS] " << testCase.input << '\n';
   return true;
 }
 
