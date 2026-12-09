@@ -16,8 +16,9 @@ namespace {
 
 constexpr wchar_t kOskClassName[] = L"SubornoOnScreenKeyboard";
 
-std::vector<std::vector<OskWindow::KeyDef>> BuildKeyRows() {
-  using K = OskWindow::KeyDef;
+}  // namespace
+
+std::vector<std::vector<OskWindow::KeyDef>> OskWindow::BuildKeyRows() {
   return {
       {
           {VK_OEM_3, '`', '~', nullptr, 100, false},
@@ -87,8 +88,6 @@ std::vector<std::vector<OskWindow::KeyDef>> BuildKeyRows() {
       },
   };
 }
-
-}  // namespace
 
 OskWindow::OskWindow(HINSTANCE hInst, IAppController* controller)
     : hInst_(hInst), controller_(controller), rows_(BuildKeyRows()) {}
