@@ -1,41 +1,42 @@
-# Testing & Verification Guide
+# Testing & Verification
 
-Suborno IME separates testing into two tiers:
-1. **Cross-Platform C++20 Engine & Regression Suite (`tests/`)** — Executable on both Linux and Windows.
-2. **Windows TSF Host & Inno Setup Runtime Matrix** — Requires Windows 10/11 x64 + MSVC + Windows SDK + Inno Setup 6.
+Suborno IME verification is split into portable engine tests and Windows-only integration tests. Source implementation is not treated as runtime proof.
 
-## 1. Executed & Passing in Current Environment (Linux x86_64, `g++ 12.2.0`)
+## Latest recorded automated evidence
 
-Command executed:
+### Linux C++23 engine and regression suite
 
-```bash
-bash scripts/run_tests.sh
-```
+- Workflow: GitHub Actions run #1, Linux C++23 Engine & Regression Tests.
+- Compiler: GCC 13.3.0 with C++23, -Wall -Wextra -Wpedantic -Werror.
+- CMake: 3.31.6.
+- CTest: 1/1 target passed.
+- Internal test summary: Total=23 Passed=23 Failed=0.
+- Direct bash scripts/run_tests.sh: 23 passed, 0 failed.
+- Asset-load and transliteration timings are runner-specific observations, not performance guarantees.
 
-Latest verified result:
-- **Compiler**: `g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic` (zero errors, zero warnings)
-- **Test Summary**: `Total=21 Passed=21 Failed=0 Duration=31ms`
-- **Performance Benchmark (`ImeEngine::PerformanceMeasurement`)**:
-  - Asset Load (`ac.json` + `bn-khipro.mim`): `2598 us` (~2.6 ms)
-  - Average Word Transliteration (2,000 iterations): `3.5595 us` (~0.0036 ms)
+### Windows x64 integration
 
-### Covered Automated Test Modules
-- `tests/test_unicode.cpp` — UTF-8/UTF-16/UTF-32 roundtrips, supplementary plane handling, code-point kar deduplication (`NormalizeConsecutiveKarsUtf8`).
-- `tests/test_borno_phonetic.cpp` — Borno Phonetic vowels/consonants, conjuncts/reph/phala, kar normalization, backslash escapes, `ac.json` autocorrect.
-- `tests/test_avro_phonetic.cpp` — Avro transliteration, `0.8` decimal digit fix, `ac.json` autocorrect, passthrough.
-- `tests/test_khipro.cpp` — `bn-khipro.mim` S-expression loading, compositional words (`baxla` -> `বাংলা`), khondotta (`t/` -> `ৎ`), conjuncts (`kkh` -> `ক্ষ`), slicer (`kkh/` -> `কখ`), separator (`k;kh`), phola (`kr`, `kz`), reph (`rrk`, `rz`), explicit hasanta (`kqqnf`).
-- `tests/test_fixed_layouts.cpp` — National & Probhat Normal/Traditional modes including 3-consonant clusters (`djgNgm` -> `ক্ষ্মি`, `ckgvf` -> `ত্রো`, `ik/S/m` -> `ক্ষ্মি`), reph, and phalas.
-- `tests/test_ime_engine.cpp` — Composition buffer lifecycle, backspace, safe commit on layout switch & `Ctrl+Alt+B` toggle, candidate generation/selection, 2,000-iteration performance check.
-- `tests/test_golden_corpus.cpp` — Bangla sentence and proper noun corpus across Borno Phonetic and Avro Phonetic.
+- Workflow: GitHub Actions run #1, Windows x64 C++23 Build, COM/TSF, GUI & Installer Tests.
+- Result: FAILED during native build.
+- Root cause: src/tsf/Register.cpp declared Windows SDK external GUID values in a constexpr std::array, causing MSVC C2131.
+- Additional issue: NOMINMAX was defined by both CMake and Private.h.
+- Corrective commits were pushed to main; a fresh CI run is required to verify them.
+- The initial failure occurred before COM exports, tray smoke tests, installer compilation, install, or uninstall checks.
 
-## 2. Pending / Blocked Windows Verification Matrix
+## Release gates
 
-The following checks **cannot** run in a Linux-only container (no MSVC, Windows SDK, `ISCC.exe`, or live Windows TSF session) and must be executed on Windows 10/11 x64 before release sign-off:
+| Gate | Required evidence | Current status |
+|---|---|---|
+| Linux C++23 engine tests | 23/23 CI tests | PASS (run #1) |
+| Windows x64 strict build | MSVC C++23 /W4 /WX | Pending rerun after fix |
+| Windows CTest | CTest success | Pending |
+| COM DLL exports | Four required exports verified by dumpbin | Pending |
+| Tray lifecycle | --tray starts and --quit exits | Pending |
+| Installer compilation | Suborno-Setup-x64.exe + SHA-256 | Pending |
+| Silent installation | Required binaries and assets deployed | Pending |
+| COM/TSF registration | CLSID and five language profiles verified | Pending |
+| Silent uninstall | COM/TSF registrations removed safely | Pending |
+| Interactive typing | Notepad, Word, browser and VS Code, all layouts | Pending; requires interactive Windows desktop |
+| DPI/accessibility | Mixed-DPI, UI Automation, keyboard-only checks | Pending; requires interactive Windows desktop |
 
-| Check | Requirement / Command | Status |
-| --- | --- | --- |
-| Windows x64 Release Build (`Suborno.exe`, `SubornoTSF.dll`) | `scripts\build_windows.bat` (MSVC + WinSDK) | `BLOCKED` (Linux host) |
-| Windows CTest Execution | `ctest --test-dir build\win-x64-release --output-on-failure` | `BLOCKED` (Linux host) |
-| Inno Setup Compilation (`Suborno-Setup-x64.exe`) | `scripts\build_installer.bat` (`ISCC.exe`) | `BLOCKED` (Linux host) |
-| Live TSF Registration & Typing in Notepad / Word / Chrome / VS Code | Manual/UI test on Windows 10/11 x64 | `BLOCKED` (No Windows UI) |
-| Clean Install, Upgrade, Silent Install, & Clean Uninstall | `Suborno-Setup-x64.exe` & `unins000.exe` | `BLOCKED` (No Windows OS) |
+A process smoke test on a hosted runner does not replace real interactive typing validation. Production sign-off requires recorded evidence for every release gate.
