@@ -57,12 +57,11 @@ INPUT MakeKeyInput(WORD virtualKey, bool keyUp) {
 }
 
 bool SendVirtualKey(WORD virtualKey) {
-  const INPUT inputs[2] = {
+  INPUT inputs[2] = {
       MakeKeyInput(virtualKey, false),
       MakeKeyInput(virtualKey, true),
   };
-  return SendInput(static_cast<UINT>(std::size(inputs)), inputs, sizeof(INPUT)) ==
-         static_cast<UINT>(std::size(inputs));
+  return SendInput(2, inputs, sizeof(INPUT)) == 2;
 }
 
 bool SendAsciiCharacter(char character, HKL keyboardLayout) {
@@ -119,7 +118,7 @@ bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
                     const ProfileTestCase& testCase) {
   const HRESULT activationResult = profileManager->ActivateProfile(
       TF_PROFILETYPE_INPUTPROCESSOR,
-      suborno::tsf::TEXTSERVICE_LANGID,
+      TEXTSERVICE_LANGID,
       suborno::tsf::SubornoTSFCLSID,
       *testCase.profile,
       nullptr,
