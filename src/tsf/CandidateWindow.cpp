@@ -273,8 +273,8 @@ void CandidateWindow::MoveToComposition(TfEditCookie ec,
   if (posY + height_ > workArea.bottom) {
     posY = rcRange.top - height_ - pad;
   }
-  posX = std::max(workArea.left, posX);
-  posY = std::max(workArea.top, posY);
+  posX = std::max<LONG>(workArea.left, static_cast<LONG>(posX));
+  posY = std::max<LONG>(workArea.top, static_cast<LONG>(posY));
 
   SetWindowPos(hwnd_, HWND_TOPMOST, posX, posY, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
 }
