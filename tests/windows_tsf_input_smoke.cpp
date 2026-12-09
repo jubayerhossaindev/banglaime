@@ -146,8 +146,14 @@ bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
   PumpMessages(500);
   const std::wstring actual = ReadControlText(editControl);
   if (actual != testCase.expected) {
-    std::wcerr << L"[FAIL] " << testCase.name << L" expected ["
-               << testCase.expected << L"] but received [" << actual << L"]\n";
+    std::cerr << "[FAIL] " << std::string(testCase.input)
+              << " / UTF-16 expected=" << testCase.expected
+              << " actual=" << actual.size() << " code-units:";
+    for (const wchar_t codeUnit : actual) {
+      std::cerr << " 0x" << std::hex
+                << static_cast<unsigned int>(static_cast<unsigned short>(codeUnit));
+    }
+    std::cerr << std::dec << "\\n";
     return false;
   }
 
