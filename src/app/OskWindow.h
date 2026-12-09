@@ -49,6 +49,7 @@ class OskWindow {
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
   void OnPaint(HWND hwnd);
   void OnDpiChanged(UINT newDpi);
+  static std::vector<std::vector<KeyDef>> BuildKeyRows();
   void RebuildLayout();
   void RebuildFonts();
   void SendVirtualKeyClick(const KeyDef& kd);
