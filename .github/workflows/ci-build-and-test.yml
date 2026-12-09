@@ -1,0 +1,159 @@
+name: Suborno C++23 CI Build & Full Software Test
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-cpp23-tests:
+    name: Linux C++23 Engine & Regression Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install C++23 toolchain and CMake
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ cmake ninja-build
+          g++ --version
+          cmake --version
+
+      - name: Configure and build C++23 engine & test suite (CMake)
+        run: |
+          cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/linux --parallel
+
+      - name: Run CTest C++23 suite
+        run: ctest --test-dir build/linux --output-on-failure --verbose
+
+      - name: Run direct g++ -std=c++23 -Werror verification script
+        run: bash scripts/run_tests.sh
+
+  windows-x64-full-build-test-and-installer:
+    name: Windows x64 C++23 Build, COM/TSF, GUI & Installer Tests
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC x64 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $innoDir = "C:\Program Files (x86)\Inno Setup 6"
+          if (-not (Test-Path "$innoDir\ISCC.exe")) {
+            throw "Inno Setup 6 ISCC.exe not found at $innoDir"
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $innoDir
+
+      - name: Build x64 Release (SubornoTSF.dll, Suborno.exe, suborno_tests.exe) & run CTest
+        shell: cmd
+        run: scripts\build_windows.bat
+
+      - name: Verify SubornoTSF.dll x64 COM exports
+        shell: pwsh
+        run: |
+          $exports = dumpbin /EXPORTS dist\staging-x64\SubornoTSF.dll | Out-String
+          Write-Host $exports
+          foreach ($sym in @("DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer")) {
+            if ($exports -notmatch $sym) {
+              throw "Missing required COM export '$sym' in SubornoTSF.dll"
+            }
+          }
+
+      - name: Smoke test Suborno.exe tray & UI host (--tray / --quit)
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "dist\staging-x64\Suborno.exe").Path
+          $proc = Start-Process -FilePath $exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 2
+          if ($proc.HasExited) {
+            throw "Suborno.exe exited prematurely with code $($proc.ExitCode)"
+          }
+          $quitProc = Start-Process -FilePath $exe -ArgumentList "--quit" -Wait -PassThru
+          if ($quitProc.ExitCode -ne 0) {
+            throw "Suborno.exe --quit returned exit code $($quitProc.ExitCode)"
+          }
+          Start-Sleep -Seconds 2
+          $remaining = Get-Process -Name "Suborno" -ErrorAction SilentlyContinue
+          if ($remaining) {
+            $remaining | Stop-Process -Force
+            throw "Suborno.exe did not exit cleanly on --quit"
+          }
+          Write-Host "Suborno.exe --tray and --quit lifecycle verified cleanly."
+
+      - name: Build Inno Setup installer (Suborno-Setup-x64.exe)
+        shell: pwsh
+        run: |
+          ISCC.exe /O"dist\installer" installer\windows\suborno_installer.iss
+          if (-not (Test-Path "dist\installer\Suborno-Setup-x64.exe")) {
+            throw "Suborno-Setup-x64.exe was not generated"
+          }
+          $hash = (Get-FileHash "dist\installer\Suborno-Setup-x64.exe" -Algorithm SHA256).Hash
+          Write-Host "Suborno-Setup-x64.exe SHA256: $hash"
+
+      - name: End-to-end silent install, TSF registration, runtime & silent uninstall test
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
+          $installDir = "$env:ProgramFiles\Suborno"
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            throw "Silent installer failed with exit code $($p.ExitCode)"
+          }
+
+          foreach ($rel in @("Suborno.exe", "SubornoTSF.dll", "LICENSE.md", "assets\dictionaries\ac.json", "assets\layouts\bn-khipro.mim", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $installDir $rel))) {
+              throw "Installed file missing: $rel"
+            }
+          }
+
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          $profile = "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}"
+          $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
+          $tsfProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845\$profile"
+          if (-not (Test-Path $inprocPath)) { throw "COM InProcServer32 key missing: $inprocPath" }
+          if (-not (Test-Path $tsfProfilePath)) { throw "TSF LanguageProfile key missing: $tsfProfilePath" }
+
+          # Launch installed Suborno.exe and gracefully shut down before uninstallation
+          $installedExe = Join-Path $installDir "Suborno.exe"
+          Start-Process -FilePath $installedExe -ArgumentList "--tray"
+          Start-Sleep -Seconds 2
+          Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait
+          Start-Sleep -Seconds 1
+
+          $uninst = Start-Process -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /PURGEUSERDATA" -Wait -PassThru
+          if ($uninst.ExitCode -ne 0) {
+            throw "Silent uninstaller failed with exit code $($uninst.ExitCode)"
+          }
+          Start-Sleep -Seconds 2
+
+          if (Test-Path $tsfProfilePath) {
+            throw "TSF LanguageProfile registry key was not cleaned up by uninstaller"
+          }
+          Write-Host "Full silent install, COM/TSF registration, app lifecycle, and uninstall verified."
+
+      - name: Upload x64 staged binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: suborno-x64-binaries
+          path: dist/staging-x64/
+
+      - name: Upload x64 Windows Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: suborno-setup-x64
+          path: dist/installer/Suborno-Setup-x64.exe

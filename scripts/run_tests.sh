@@ -2,7 +2,7 @@
 set -euo pipefail
 
 mkdir -p build/linux
-g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic \
+g++ -std=c++23 -O2 -Wall -Wextra -Wpedantic -Werror \
   -DSUBORNO_ASSETS_DIR=\"$(pwd)/assets\" \
   -Isrc \
   src/engine/Unicode.cpp \

@@ -1,6 +1,6 @@
 # Test Plan — Suborno IME
 
-## 1. Automated C++20 Test Suites (Runnable in Linux & Windows)
+## 1. Automated C++23 Test Suites (Runnable in Linux & Windows)
 
 1. **Unicode & Grapheme Cluster Suite (`tests/test_unicode.cpp`)**:
    - UTF-8 <-> UTF-16 <-> UTF-32 roundtrips, surrogate pairs, invalid sequences.

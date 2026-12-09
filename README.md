@@ -1,6 +1,6 @@
 # Suborno IME
 
-Native 64-bit Windows Bangla Input Method Editor (IME) written in **C++20**, **Windows Text Services Framework (TSF/COM)**, and **Win32 UI**, packaged with **Inno Setup** (`Suborno-Setup-x64.exe`).
+Native 64-bit Windows Bangla Input Method Editor (IME) written in **C++23**, **Windows Text Services Framework (TSF/COM)**, and **Win32 UI**, packaged with **Inno Setup** (`Suborno-Setup-x64.exe`).
 
 > Derived from [BornoTSF](https://github.com/JayedAhsan/BornoTSF) and licensed under **GNU GPL v3.0 or later** (`GPL-3.0-or-later`). See [LICENSE.md](LICENSE.md) and [docs/LICENSE_COMPLIANCE.md](docs/LICENSE_COMPLIANCE.md).
 
@@ -20,11 +20,12 @@ Native 64-bit Windows Bangla Input Method Editor (IME) written in **C++20**, **W
 
 ## Project Structure
 
-- `src/engine/` — Portable C++20 Bangla typing engine (`Unicode`, `Dictionary`, `BornoPhonetic`, `AvroPhonetic`, `KhiproEngine`, `FixedLayouts`, `ImeEngine`).
+- `src/engine/` — Portable C++23 Bangla typing engine (`Unicode`, `Dictionary`, `BornoPhonetic`, `AvroPhonetic`, `KhiproEngine`, `FixedLayouts`, `ImeEngine`).
 - `src/tsf/` — Windows x64 TSF/COM DLL (`SubornoTSF.dll`).
 - `src/app/` — Native Win32 tray & control panel host (`Suborno.exe`).
 - `assets/` — Auto-correct dictionary (`ac.json`), Khipro MIM spec (`bn-khipro.mim`), and layout `.ico` icons.
-- `tests/` — C++20 unit, regression, and golden corpus test suite (`21` test cases).
+- `tests/` — C++23 unit, regression, and golden corpus test suite (`23` test cases).
+- `.github/workflows/` — GitHub Actions CI/CD pipelines (`ci-build-and-test.yml`, `release.yml`) for Linux C++23, Windows x64 MSVC C++23, COM/TSF export checks, and Inno Setup verification.
 - `installer/windows/suborno_installer.iss` — Inno Setup 6 production installer script (`Suborno-Setup-x64.exe`).
 - `scripts/` — Windows build/installer batch scripts and Linux engine test runner.
 - `docs/` — Architecture, upstream audit, build, installation, Inno Setup, keyboard layouts, testing, and release documentation.
@@ -52,10 +53,10 @@ scripts\build_windows.bat
 scripts\build_installer.bat
 ```
 
-## Quick Engine Test (Linux / Cross-Platform C++20)
+## Quick Engine Test (Linux / Cross-Platform C++23)
 
 ```bash
 bash scripts/run_tests.sh
 ```
 
-> **Note**: Windows binaries (`Suborno.exe`, `SubornoTSF.dll`) and `Suborno-Setup-x64.exe` require Windows 10/11 x64 with MSVC, Windows SDK, and Inno Setup 6 (`ISCC.exe`) and cannot be built or executed in a Linux-only container.
+> **Note**: Windows binaries (`Suborno.exe`, `SubornoTSF.dll`) and `Suborno-Setup-x64.exe` require Windows 10/11 x64 with MSVC, Windows SDK, and Inno Setup 6 (`ISCC.exe`) and are built/tested automatically via `.github/workflows/ci-build-and-test.yml`.

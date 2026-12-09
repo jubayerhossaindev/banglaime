@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
 project(SubornoIME VERSION 1.0.0 LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Portable C++20 Bangla Engine (compiles on Windows MSVC and Linux GCC/Clang)
+# Portable C++23 Bangla Engine (compiles on Windows MSVC and Linux GCC/Clang)
 add_library(suborno_engine STATIC
   src/engine/Unicode.cpp
   src/engine/Dictionary.cpp
@@ -20,10 +20,10 @@ if(MSVC)
   target_compile_options(suborno_engine PRIVATE /W4 /utf-8 /permissive-)
   target_compile_definitions(suborno_engine PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
 else()
-  target_compile_options(suborno_engine PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_options(suborno_engine PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
-# Automated C++20 Unit & Golden Regression Tests
+# Automated C++23 Unit & Golden Regression Tests
 enable_testing()
 add_executable(suborno_tests
   tests/test_main.cpp
@@ -42,7 +42,7 @@ target_compile_definitions(suborno_tests PRIVATE
 if(MSVC)
   target_compile_options(suborno_tests PRIVATE /W4 /utf-8 /permissive-)
 else()
-  target_compile_options(suborno_tests PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_options(suborno_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 add_test(NAME SubornoUnitAndRegression COMMAND suborno_tests)
 

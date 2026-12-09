@@ -7,6 +7,7 @@
 #include "../tsf/Globals.h"
 #include "../tsf/Theme.h"
 
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -126,7 +127,7 @@ std::wstring AboutWindow::LoadLicenseFileText(bool openSourceNotice) const {
       modDir + L"\\LICENSE.md",
   };
   for (const auto& p : paths) {
-    std::ifstream in(p, std::ios::binary);
+    std::ifstream in(std::filesystem::path(p), std::ios::binary);
     if (in.is_open()) {
       std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
       std::string crlf;
@@ -144,7 +145,7 @@ std::wstring AboutWindow::LoadLicenseFileText(bool openSourceNotice) const {
   if (openSourceNotice) {
     return L"SUBORNO IME — OPEN SOURCE LICENSES & ATTRIBUTION\r\n"
            L"===================================================\r\n\r\n"
-           L"1. Suborno IME (C++20 / TSF / Win32 UI)\r\n"
+           L"1. Suborno IME (C++23 / TSF / Win32 UI)\r\n"
            L"   License: GNU General Public License v3.0 or later (GPL-3.0-or-later)\r\n\r\n"
            L"2. BornoTSF / Borno Desktop (Reference Inspiration & Baseline Architecture)\r\n"
            L"   Author: Jayed Ahsan Saad — GNU GPL v3.0 or later\r\n\r\n"
@@ -154,7 +155,7 @@ std::wstring AboutWindow::LoadLicenseFileText(bool openSourceNotice) const {
            L"4. Khipro (bn-khipro.mim layout specification)\r\n"
            L"   License: GNU General Public License v3.0 or later\r\n\r\n"
            L"5. National (Jatiyo) & Probhat Fixed Layouts\r\n"
-           L"   Pure C++20 deterministic table implementation.\r\n";
+           L"   Pure C++23 deterministic table implementation.\r\n";
   }
 
   return L"GNU GENERAL PUBLIC LICENSE\r\n"

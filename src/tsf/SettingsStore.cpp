@@ -7,6 +7,7 @@
 #include "RegKey.h"
 
 #include <shlobj.h>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -221,7 +222,7 @@ std::unordered_map<std::string, std::string> SettingsStore::LoadLearntChoices() 
   std::unordered_map<std::string, std::string> out;
   const std::wstring dir = GetUserSubornoDir();
   if (dir.empty()) return out;
-  const std::wstring path = dir + L"\\learnt_choices.tsv";
+  const std::filesystem::path path = std::filesystem::path(dir) / L"learnt_choices.tsv";
   std::ifstream in(path, std::ios::binary);
   if (!in.is_open()) return out;
   std::string line;
@@ -240,7 +241,7 @@ void SettingsStore::SaveLearntChoice(const std::string& rawKeysUtf8, const std::
   map[rawKeysUtf8] = chosenUtf8;
   const std::wstring dir = GetUserSubornoDir();
   if (dir.empty()) return;
-  const std::wstring path = dir + L"\\learnt_choices.tsv";
+  const std::filesystem::path path = std::filesystem::path(dir) / L"learnt_choices.tsv";
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   if (!out.is_open()) return;
   for (const auto& [k, v] : map) {

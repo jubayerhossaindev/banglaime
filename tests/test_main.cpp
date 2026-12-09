@@ -23,7 +23,7 @@ int main() {
   const auto totalMs =
       std::chrono::duration_cast<std::chrono::milliseconds>(endAll - startAll).count();
 
-  std::cout << "Suborno C++20 Test Summary: Total=" << cases.size()
+  std::cout << "Suborno C++23 Test Summary: Total=" << cases.size()
             << " Passed=" << passed << " Failed=" << failed
             << " Duration=" << totalMs << "ms\n";
   return (failed == 0) ? 0 : 1;

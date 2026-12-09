@@ -3,7 +3,7 @@
 ## 1. Windows x64 Production Build (`Suborno.exe` + `SubornoTSF.dll` + Installer)
 
 ### Prerequisites (Windows 10/11 x64)
-- **Visual Studio 2022** (or Build Tools) with **Desktop development with C++** (`MSVC v143+`, C++20 support)
+- **Visual Studio 2022** (or Build Tools) with **Desktop development with C++** (`MSVC v143+`, C++23 support)
 - **Windows 10/11 SDK** (10.0.17763.0 or newer, providing `windows.h`, `msctf.h`, `ctffunc.h`)
 - **CMake 3.24+** and **Ninja** (bundled with Visual Studio CMake Tools)
 - **Inno Setup 6.x** (`ISCC.exe`) for building `Suborno-Setup-x64.exe`
@@ -43,9 +43,9 @@ cmake --build build\win-x64-release --config Release
 ctest --test-dir build\win-x64-release -C Release --output-on-failure
 ```
 
-## 2. Linux Portable C++20 Engine & Test Build
+## 2. Linux Portable C++23 Engine & Test Build
 
-The portable C++20 typing engine (`src/engine/`) and automated test suite (`tests/`) build and run on Linux without Windows headers:
+The portable C++23 typing engine (`src/engine/`) and automated test suite (`tests/`) build and run on Linux without Windows headers:
 
 ```bash
 bash scripts/run_tests.sh
@@ -54,7 +54,7 @@ bash scripts/run_tests.sh
 Direct `g++` equivalent:
 
 ```bash
-g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic \
+g++ -std=c++23 -O2 -Wall -Wextra -Wpedantic -Werror \
   -DSUBORNO_ASSETS_DIR=\"$(pwd)/assets\" \
   -Isrc \
   src/engine/*.cpp tests/*.cpp \

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /*
- *  Suborno IME - AvroPhonetic C++20 Wrapper
+ *  Suborno IME - AvroPhonetic C++23 Wrapper
  *  Derived from cppAvroPhonetic - C++ implementation of Avro Phonetic
  *  Copyright (C) 2014-2015 Muhammad Mominul Huque <nahidbinbaten1995@gmail.com>
  *  Copyright (C) 2026 Jayed Ahsan Saad (BornoTSF)

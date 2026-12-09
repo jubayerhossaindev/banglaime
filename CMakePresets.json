@@ -33,7 +33,7 @@
     },
     {
       "name": "linux-tests-release",
-      "displayName": "Linux C++20 Engine & Tests",
+      "displayName": "Linux C++23 Engine & Tests",
       "generator": "Unix Makefiles",
       "binaryDir": "${sourceDir}/build/linux-tests",
       "cacheVariables": {

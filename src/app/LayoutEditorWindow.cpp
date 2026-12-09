@@ -8,6 +8,7 @@
 #include "../tsf/Theme.h"
 
 #include <shlobj.h>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -99,13 +100,13 @@ void LayoutEditorWindow::SaveCustomRule() {
     CreateDirectoryW(dir.c_str(), nullptr);
     dir += L"\\dictionaries";
     CreateDirectoryW(dir.c_str(), nullptr);
-    const std::wstring outPath = dir + L"\\ac.json";
+    const std::filesystem::path outPath = std::filesystem::path(dir) / L"ac.json";
 
     // Preserve existing file contents if already present
     std::string baseJson;
     const std::wstring existing = suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\ac.json");
     if (!existing.empty()) {
-      std::ifstream in(existing, std::ios::binary);
+      std::ifstream in(std::filesystem::path(existing), std::ios::binary);
       if (in.is_open()) {
         baseJson.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
       }
