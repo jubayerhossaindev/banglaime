@@ -113,9 +113,10 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
   // UI & EditSession callbacks
   void ToggleImeFromUi();
   void SwitchLayoutFromUi(suborno::engine::LayoutId layout);
-  void ReloadSettings();
+  void ReloadSettings(bool isInitialActivation = false);
 
   HRESULT DoEditSessionChar(TfEditCookie ec, ITfContext* pContext, char ch);
+  HRESULT DoEditSessionDirectUtf8(TfEditCookie ec, ITfContext* pContext, const std::string& utf8);
   HRESULT DoEditSessionBackspace(TfEditCookie ec, ITfContext* pContext);
   HRESULT DoEditSessionCancel(TfEditCookie ec, ITfContext* pContext);
   HRESULT DoEditSessionCommit(TfEditCookie ec, ITfContext* pContext, UINT forwardVk);
@@ -125,6 +126,7 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
   enum class KeyAction {
     None,
     InputChar,
+    NumpadDigit,
     Backspace,
     Cancel,
     Commit,
@@ -135,11 +137,12 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
     ToggleIme,
   };
 
-  KeyAction ClassifyKeyDown(WPARAM wParam, char& outAscii) const;
+  KeyAction ClassifyKeyDown(WPARAM wParam, char& outAscii, size_t& outCandIdx) const;
   bool IsKeyboardDisabled() const;
   bool IsComposing() const noexcept { return pComposition_ != nullptr; }
   wchar_t TranslateVirtualKey(UINT vk) const;
-  bool IsShortcutCtrlAltB(WPARAM wParam) const;
+  bool IsToggleShortcut(WPARAM wParam) const;
+  void ShowNextWordPredictions(TfEditCookie ec, ITfContext* pContext, const std::string& committedWordUtf8);
 
   void InitEngineResources();
   void SyncGlobalSettings();
@@ -182,6 +185,7 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
   DWORD threadFocusSinkCookie_ = TF_INVALID_COOKIE;
   TfGuidAtom displayAttrInputAtom_ = TF_INVALID_GUIDATOM;
   bool preservedKeyRegistered_ = false;
+  bool showingNextWordPredictions_ = false;
 
   suborno::engine::ImeEngine engine_;
   LONG refCount_ = 1;

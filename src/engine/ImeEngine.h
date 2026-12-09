@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "AvroPhonetic.h"
@@ -42,6 +43,17 @@ class ImeEngine {
   CompositionUpdate ProcessCommit();         // Enter/Space/Focus loss: commits composition
   CompositionUpdate SelectCandidate(size_t index);
 
+  // Candidate choice & next-word prediction learning
+  void RecordCandidateChoice(std::string_view rawKeys, std::string_view chosenUtf8);
+  void SetLearntChoices(std::unordered_map<std::string, std::string> choices);
+  const std::unordered_map<std::string, std::string>& LearntChoices() const noexcept {
+    return learntChoices_;
+  }
+  void ClearLearntWords();
+  void ClearCandidateChoices();
+  std::vector<std::string> PredictNextWords(std::string_view previousWordUtf8) const;
+  const std::string& LastCommittedWord() const noexcept { return lastCommittedWord_; }
+
   // Direct conversion helpers
   std::string ConvertString(std::string_view input, bool withAutoCorrect = true) const;
   std::vector<std::string> BuildCandidates() const;
@@ -58,6 +70,9 @@ class ImeEngine {
   AvroPhonetic avro_;
   KhiproEngine khipro_;
   std::string rawKeys_;
+  std::string lastCommittedWord_;
+  std::unordered_map<std::string, std::string> learntChoices_;
+  std::unordered_map<std::string, std::vector<std::string>> learntNextWords_;
 };
 
 }  // namespace suborno::engine

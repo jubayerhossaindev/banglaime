@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Suborno IME Authors
+
+#pragma once
+
+#include "../engine/Types.h"
+
+namespace suborno::app {
+
+class IAppController {
+ public:
+  virtual ~IAppController() = default;
+
+  virtual void ApplySettings(const suborno::engine::SettingsState& newState,
+                             bool updateAutoStart,
+                             bool autoStartEnabled) = 0;
+  virtual bool IsAutoStartEnabled() const = 0;
+
+  virtual void ToggleImeEnabled() = 0;
+  virtual void SetLayoutAndStyle(suborno::engine::LayoutId layout,
+                                 suborno::engine::TypingStyle style) = 0;
+  virtual void SetTheme(suborno::engine::ThemeId theme) = 0;
+  virtual void ToggleShowCandidateWindow() = 0;
+  virtual void ToggleNextWordPrediction() = 0;
+  virtual void ClearLearntWords() = 0;
+  virtual void ClearCandidateChoices() = 0;
+
+  virtual void ShowSettings() = 0;
+  virtual void ShowOsk() = 0;
+  virtual void ShowLayoutEditor() = 0;
+  virtual void ShowSyncType() = 0;
+  virtual void ShowAbout() = 0;
+  virtual void ShowLicenseViewer() = 0;
+  virtual void OpenDocumentation() = 0;
+  virtual void SwitchToTray() = 0;
+  virtual void ExitApp() = 0;
+};
+
+}  // namespace suborno::app

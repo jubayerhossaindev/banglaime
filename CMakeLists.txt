@@ -71,12 +71,20 @@ if(WIN32)
 
   add_executable(Suborno WIN32
     src/app/main.cpp
+    src/app/ThemeDraw.cpp
+    src/app/ThemedMenu.cpp
+    src/app/TopbarWindow.cpp
+    src/app/SettingsWindow.cpp
+    src/app/OskWindow.cpp
+    src/app/LayoutEditorWindow.cpp
+    src/app/SyncTypeWindow.cpp
+    src/app/AboutWindow.cpp
     src/tsf/Globals.cpp
     src/tsf/RegKey.cpp
     src/tsf/SettingsStore.cpp
     src/app/SubornoApp.rc
   )
-  target_link_libraries(Suborno PRIVATE suborno_engine user32 gdi32 shell32 advapi32 comctl32 ole32)
+  target_link_libraries(Suborno PRIVATE suborno_engine user32 gdi32 shell32 advapi32 comctl32 ole32 ws2_32)
   target_compile_definitions(Suborno PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
   if(MSVC)
     target_compile_options(Suborno PRIVATE /W4 /utf-8 /permissive-)

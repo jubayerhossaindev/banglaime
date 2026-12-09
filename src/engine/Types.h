@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -23,7 +24,50 @@ enum class TypingStyle : uint32_t {
   Traditional = 1,  // Pre-base kar reordering (ি, ে, ৈ typed before consonant)
 };
 
+enum class ThemeId : uint32_t {
+  Default = 0,
+  Air = 1,
+  Blue = 2,
+  Classic = 3,
+  Cream = 4,
+  Glass = 5,
+  Light = 6,
+  Mist = 7,
+  Pearl = 8,
+  Silk = 9,
+};
+
+enum class StartAsMode : uint32_t {
+  LastState = 0,
+  English = 1,
+  Bangla = 2,
+};
+
+enum class SwitchingMode : uint32_t {
+  PerApp = 0,
+  Global = 1,
+};
+
+enum class CandidateOrientation : uint32_t {
+  Vertical = 0,
+  Horizontal = 1,
+};
+
+enum class LayoutShortcut : uint32_t {
+  F1 = 0,
+  F2 = 1,
+  F3 = 2,
+  F4 = 3,
+  F10 = 4,
+  F12 = 5,
+  CtrlSpace = 6,
+  AltShift = 7,
+  WinSpace = 8,
+  CtrlAltB = 9,
+};
+
 struct SettingsState {
+  // Core layout & IME state
   LayoutId currentLayout = LayoutId::BornoPhonetic;
   TypingStyle typingStyle = TypingStyle::Normal;
   bool phoneticAutoCorrect = true;
@@ -35,6 +79,38 @@ struct SettingsState {
       LayoutId::National,
       LayoutId::Probhat,
   };
+
+  // General tab
+  bool rememberLastLayout = true;
+  StartAsMode startAs = StartAsMode::LastState;
+  SwitchingMode switchingMode = SwitchingMode::PerApp;
+
+  // Interface tab
+  ThemeId theme = ThemeId::Default;
+  bool showCandidateWindow = true;
+  bool nextWordPrediction = true;
+  CandidateOrientation orientation = CandidateOrientation::Vertical;
+  bool fixedHeight = true;
+  bool useOsDefaultBanglaFont = true;
+  bool enableSlidingEffect = true;
+  bool followMousePointer = true;
+  bool rememberTopbarPosition = true;
+
+  // Topbar tab & persisted geometry
+  bool topbarVisible = true;
+  int32_t topbarX = -1;
+  int32_t topbarY = -1;
+  bool enableIdleDimming = true;
+  int32_t idleOpacityPercent = 50;
+  int32_t idleTimeSeconds = 10;
+
+  // Input tab
+  LayoutShortcut layoutShortcut = LayoutShortcut::F10;
+  bool disableEncodingShortcut = false;
+  bool mapNumpadToBanglaNumbers = true;
+  bool changeLocaleToBnBD = true;
+  bool ignoreCapsLock = false;
+  bool selectCandidateWithNumbers = true;
 };
 
 struct CompositionUpdate {
@@ -57,8 +133,115 @@ inline const char* LayoutDisplayName(LayoutId id) noexcept {
   }
 }
 
+inline const char* LayoutShortName(LayoutId id) noexcept {
+  switch (id) {
+    case LayoutId::BornoPhonetic: return "Borno";
+    case LayoutId::AvroPhonetic:  return "Avro";
+    case LayoutId::Khipro:        return "Khipro";
+    case LayoutId::National:      return "National";
+    case LayoutId::Probhat:       return "Probhat";
+    default:                      return "Borno";
+  }
+}
+
+inline const char* ThemeDisplayName(ThemeId id) noexcept {
+  switch (id) {
+    case ThemeId::Default: return "Suborno";
+    case ThemeId::Air:     return "Suborno Air";
+    case ThemeId::Blue:    return "Suborno Blue";
+    case ThemeId::Classic: return "Suborno Classic";
+    case ThemeId::Cream:   return "Suborno Cream";
+    case ThemeId::Glass:   return "Suborno Glass";
+    case ThemeId::Light:   return "Suborno Light";
+    case ThemeId::Mist:    return "Suborno Mist";
+    case ThemeId::Pearl:   return "Suborno Pearl";
+    case ThemeId::Silk:    return "Suborno Silk";
+    default:               return "Suborno";
+  }
+}
+
+inline const char* StartAsDisplayName(StartAsMode mode) noexcept {
+  switch (mode) {
+    case StartAsMode::LastState: return "Last State";
+    case StartAsMode::English:   return "English";
+    case StartAsMode::Bangla:    return "Bangla";
+    default:                     return "Last State";
+  }
+}
+
+inline const char* SwitchingModeDisplayName(SwitchingMode mode) noexcept {
+  switch (mode) {
+    case SwitchingMode::PerApp: return "Per Application/Window";
+    case SwitchingMode::Global: return "Global (All Windows)";
+    default:                    return "Per Application/Window";
+  }
+}
+
+inline const char* OrientationDisplayName(CandidateOrientation ori) noexcept {
+  switch (ori) {
+    case CandidateOrientation::Vertical:   return "Vertical";
+    case CandidateOrientation::Horizontal: return "Horizontal";
+    default:                               return "Vertical";
+  }
+}
+
+inline const char* ShortcutDisplayName(LayoutShortcut sc) noexcept {
+  switch (sc) {
+    case LayoutShortcut::F1:        return "F1";
+    case LayoutShortcut::F2:        return "F2";
+    case LayoutShortcut::F3:        return "F3";
+    case LayoutShortcut::F4:        return "F4";
+    case LayoutShortcut::F10:       return "F10 (Default)";
+    case LayoutShortcut::F12:       return "F12";
+    case LayoutShortcut::CtrlSpace: return "Ctrl + Space";
+    case LayoutShortcut::AltShift:  return "Alt + Shift";
+    case LayoutShortcut::WinSpace:  return "Win + Space";
+    case LayoutShortcut::CtrlAltB:  return "Ctrl + Alt + B";
+    default:                        return "F10 (Default)";
+  }
+}
+
 inline bool IsPhoneticLayout(LayoutId id) noexcept {
   return id == LayoutId::BornoPhonetic || id == LayoutId::AvroPhonetic;
+}
+
+inline const char* MapAsciiDigitToBanglaUtf8(char asciiDigit) noexcept {
+  switch (asciiDigit) {
+    case '0': return "০";
+    case '1': return "১";
+    case '2': return "২";
+    case '3': return "৩";
+    case '4': return "৪";
+    case '5': return "৫";
+    case '6': return "৬";
+    case '7': return "৭";
+    case '8': return "৮";
+    case '9': return "৯";
+    default:  return nullptr;
+  }
+}
+
+inline void ClampSettings(SettingsState& st) noexcept {
+  if (st.enabledLayouts.empty()) {
+    st.enabledLayouts.push_back(LayoutId::BornoPhonetic);
+  }
+  st.idleOpacityPercent = std::clamp(st.idleOpacityPercent, 10, 100);
+  st.idleTimeSeconds = std::clamp(st.idleTimeSeconds, 1, 60);
+  if (static_cast<uint32_t>(st.theme) > static_cast<uint32_t>(ThemeId::Silk)) {
+    st.theme = ThemeId::Default;
+  }
+  if (static_cast<uint32_t>(st.startAs) > static_cast<uint32_t>(StartAsMode::Bangla)) {
+    st.startAs = StartAsMode::LastState;
+  }
+  if (static_cast<uint32_t>(st.switchingMode) > static_cast<uint32_t>(SwitchingMode::Global)) {
+    st.switchingMode = SwitchingMode::PerApp;
+  }
+  if (static_cast<uint32_t>(st.orientation) > static_cast<uint32_t>(CandidateOrientation::Horizontal)) {
+    st.orientation = CandidateOrientation::Vertical;
+  }
+  if (static_cast<uint32_t>(st.layoutShortcut) > static_cast<uint32_t>(LayoutShortcut::CtrlAltB)) {
+    st.layoutShortcut = LayoutShortcut::F10;
+  }
 }
 
 }  // namespace suborno::engine

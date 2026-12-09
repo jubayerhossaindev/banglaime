@@ -1,0 +1,503 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Suborno IME Authors
+
+#include "TopbarWindow.h"
+#include "ThemeDraw.h"
+#include "ThemedMenu.h"
+#include "../tsf/SettingsStore.h"
+#include "../tsf/Theme.h"
+
+#include <algorithm>
+#include <vector>
+
+namespace suborno::app {
+
+namespace {
+
+constexpr wchar_t kTopbarClassName[] = L"SubornoFloatingTopbar";
+constexpr UINT_PTR kIdleTimerId = 401;
+
+enum TopbarMenuCmd : UINT {
+  CMD_LAYOUT_BORNO = 5001,
+  CMD_LAYOUT_AVRO,
+  CMD_LAYOUT_KHIPRO,
+  CMD_LAYOUT_NAT_NORMAL,
+  CMD_LAYOUT_NAT_TRAD,
+  CMD_LAYOUT_PROB_NORMAL,
+  CMD_LAYOUT_PROB_TRAD,
+  CMD_ENC_UNICODE,
+  CMD_LAYOUT_EDITOR,
+
+  CMD_TOOLS_SETTINGS = 5101,
+  CMD_TOOLS_OSK,
+  CMD_THEME_BASE = 5120,  // +0..9 for 10 themes
+  CMD_SUGG_SHOW = 5140,
+  CMD_SUGG_NEXT_WORD,
+  CMD_LEARN_CLEAR_WORDS,
+  CMD_LEARN_CLEAR_CHOICES,
+  CMD_TOOLS_DOCS,
+  CMD_TOOLS_LICENSE,
+  CMD_TOOLS_ABOUT,
+
+  CMD_CLOSE_TRAY = 5201,
+  CMD_CLOSE_EXIT,
+};
+
+}  // namespace
+
+TopbarWindow::TopbarWindow(HINSTANCE hInst, IAppController* controller)
+    : hInst_(hInst), controller_(controller) {}
+
+TopbarWindow::~TopbarWindow() { Destroy(); }
+
+bool TopbarWindow::Create() {
+  if (hwnd_) return true;
+
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(WNDCLASSEXW);
+  wc.style = CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW;
+  wc.lpfnWndProc = TopbarWindow::WndProc;
+  wc.hInstance = hInst_;
+  wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  wc.lpszClassName = kTopbarClassName;
+  RegisterClassExW(&wc);
+
+  settings_ = suborno::tsf::SettingsStore::Load();
+
+  hwnd_ = CreateWindowExW(
+      WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
+      kTopbarClassName,
+      L"Suborno Topbar",
+      WS_POPUP,
+      0, 0, width_, height_,
+      nullptr, nullptr, hInst_, this);
+  if (!hwnd_) return false;
+
+  dpi_ = GetDpiForWindow(hwnd_);
+  if (dpi_ == 0) dpi_ = 96;
+  font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
+  RecalcLayout();
+
+  // Position top-center or restore saved position
+  RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+  int x = wa.left + ((wa.right - wa.left - width_) / 2);
+  int y = wa.top + draw::DpiScale(6, dpi_);
+  if (settings_.rememberTopbarPosition && settings_.topbarX >= 0 && settings_.topbarY >= 0) {
+    x = settings_.topbarX;
+    y = settings_.topbarY;
+  }
+  RECT rc{x, y, x + width_, y + height_};
+  draw::ClampRectToMonitorWorkArea(rc);
+  SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
+  draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(12, dpi_));
+
+  SetOpacityPercent(100);
+  lastActivityTick_ = GetTickCount64();
+  SetTimer(hwnd_, kIdleTimerId, 250, nullptr);
+
+  if (settings_.topbarVisible) {
+    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+  }
+  return true;
+}
+
+void TopbarWindow::Destroy() {
+  if (hwnd_) {
+    KillTimer(hwnd_, kIdleTimerId);
+    DestroyWindow(hwnd_);
+    hwnd_ = nullptr;
+  }
+  if (font_) {
+    DeleteObject(font_);
+    font_ = nullptr;
+  }
+}
+
+void TopbarWindow::Show(bool visible) {
+  if (!hwnd_ && !Create()) return;
+  ShowWindow(hwnd_, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
+  if (visible) {
+    ResetIdleTimer();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+  }
+}
+
+bool TopbarWindow::IsVisible() const noexcept {
+  return hwnd_ && IsWindowVisible(hwnd_);
+}
+
+void TopbarWindow::UpdateFromSettings(const suborno::engine::SettingsState& st) {
+  settings_ = st;
+  if (hwnd_) {
+    Show(settings_.topbarVisible);
+    if (!settings_.enableIdleDimming) {
+      SetOpacityPercent(100);
+    }
+    InvalidateRect(hwnd_, nullptr, FALSE);
+  }
+}
+
+void TopbarWindow::RecalcLayout() {
+  const int h = draw::DpiScale(38, dpi_);
+  const int z0W = draw::DpiScale(44, dpi_);
+  const int z1W = draw::DpiScale(92, dpi_);
+  const int z2W = draw::DpiScale(40, dpi_);
+  const int z3W = draw::DpiScale(40, dpi_);
+  width_ = z0W + z1W + z2W + z3W;
+  height_ = h;
+
+  zoneRects_[0] = {2, 2, z0W, h - 2};
+  zoneRects_[1] = {z0W, 2, z0W + z1W, h - 2};
+  zoneRects_[2] = {z0W + z1W, 2, z0W + z1W + z2W, h - 2};
+  zoneRects_[3] = {z0W + z1W + z2W, 2, width_ - 2, h - 2};
+}
+
+void TopbarWindow::OnDpiChanged(UINT newDpi) {
+  if (newDpi == 0 || newDpi == dpi_) return;
+  dpi_ = newDpi;
+  if (font_) DeleteObject(font_);
+  font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
+  RecalcLayout();
+  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
+  draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(12, dpi_));
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+TopbarWindow::Zone TopbarWindow::HitTest(POINT pt) const noexcept {
+  for (int i = 0; i < 4; ++i) {
+    if (PtInRect(&zoneRects_[i], pt)) {
+      return static_cast<Zone>(i);
+    }
+  }
+  return Zone::None;
+}
+
+void TopbarWindow::SetOpacityPercent(int pct) {
+  pct = std::clamp(pct, 10, 100);
+  if (pct == currentOpacityPct_ || !hwnd_) return;
+  currentOpacityPct_ = pct;
+  const BYTE alpha = static_cast<BYTE>(MulDiv(pct, 255, 100));
+  SetLayeredWindowAttributes(hwnd_, 0, alpha, LWA_ALPHA);
+}
+
+void TopbarWindow::ResetIdleTimer() {
+  lastActivityTick_ = GetTickCount64();
+  SetOpacityPercent(100);
+}
+
+void TopbarWindow::OnTimer(UINT_PTR id) {
+  if (id != kIdleTimerId || !hwnd_ || !IsWindowVisible(hwnd_)) return;
+  if (menuOpen_ || dragging_ || !settings_.enableIdleDimming) {
+    SetOpacityPercent(100);
+    return;
+  }
+
+  POINT pt{};
+  GetCursorPos(&pt);
+  RECT rc{};
+  GetWindowRect(hwnd_, &rc);
+  if (PtInRect(&rc, pt)) {
+    ResetIdleTimer();
+    return;
+  }
+
+  const ULONGLONG elapsedMs = GetTickCount64() - lastActivityTick_;
+  if (elapsedMs >= static_cast<ULONGLONG>(settings_.idleTimeSeconds) * 1000ULL) {
+    SetOpacityPercent(settings_.idleOpacityPercent);
+  }
+}
+
+void TopbarWindow::HandleZoneClick(Zone z) {
+  if (!controller_) return;
+  const auto& pal = suborno::tsf::GetThemePalette(settings_.theme);
+
+  if (z == Zone::Shield) {
+    controller_->ToggleImeEnabled();
+    return;
+  }
+
+  if (z == Zone::Layout) {
+    using suborno::engine::LayoutId;
+    using suborno::engine::TypingStyle;
+
+    RECT r = zoneRects_[1];
+    MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&r), 2);
+    POINT anchor{r.left, r.bottom + draw::DpiScale(4, dpi_)};
+
+    const bool isNat = (settings_.currentLayout == LayoutId::National);
+    const bool isProb = (settings_.currentLayout == LayoutId::Probhat);
+    const bool isTrad = (settings_.typingStyle == TypingStyle::Traditional);
+
+    std::vector<ThemedMenuItem> items{
+        ThemedMenuItem::Action(CMD_LAYOUT_BORNO, L"Borno", false,
+                               settings_.currentLayout == LayoutId::BornoPhonetic),
+        ThemedMenuItem::Action(CMD_LAYOUT_AVRO, L"Avro", false,
+                               settings_.currentLayout == LayoutId::AvroPhonetic),
+        ThemedMenuItem::Action(CMD_LAYOUT_KHIPRO, L"Khipro", false,
+                               settings_.currentLayout == LayoutId::Khipro),
+        ThemedMenuItem::Submenu(L"National", {
+            ThemedMenuItem::Action(CMD_LAYOUT_NAT_NORMAL, L"Normal", false, isNat && !isTrad),
+            ThemedMenuItem::Action(CMD_LAYOUT_NAT_TRAD, L"Traditional", false, isNat && isTrad),
+        }),
+        ThemedMenuItem::Submenu(L"Probhat", {
+            ThemedMenuItem::Action(CMD_LAYOUT_PROB_NORMAL, L"Normal", false, isProb && !isTrad),
+            ThemedMenuItem::Action(CMD_LAYOUT_PROB_TRAD, L"Traditional", false, isProb && isTrad),
+        }),
+        ThemedMenuItem::Submenu(L"Encoding", {
+            ThemedMenuItem::Action(CMD_ENC_UNICODE, L"Unicode", false, true),
+        }),
+        ThemedMenuItem::Action(CMD_LAYOUT_EDITOR, L"Keyboard Layout Editor"),
+    };
+
+    menuOpen_ = true;
+    const UINT cmd = ThemedMenu::Track(hInst_, hwnd_, anchor, items, pal, false, draw::DpiScale(185, dpi_));
+    menuOpen_ = false;
+    ResetIdleTimer();
+
+    switch (cmd) {
+      case CMD_LAYOUT_BORNO:       controller_->SetLayoutAndStyle(LayoutId::BornoPhonetic, TypingStyle::Normal); break;
+      case CMD_LAYOUT_AVRO:        controller_->SetLayoutAndStyle(LayoutId::AvroPhonetic, TypingStyle::Normal); break;
+      case CMD_LAYOUT_KHIPRO:      controller_->SetLayoutAndStyle(LayoutId::Khipro, TypingStyle::Normal); break;
+      case CMD_LAYOUT_NAT_NORMAL:  controller_->SetLayoutAndStyle(LayoutId::National, TypingStyle::Normal); break;
+      case CMD_LAYOUT_NAT_TRAD:    controller_->SetLayoutAndStyle(LayoutId::National, TypingStyle::Traditional); break;
+      case CMD_LAYOUT_PROB_NORMAL: controller_->SetLayoutAndStyle(LayoutId::Probhat, TypingStyle::Normal); break;
+      case CMD_LAYOUT_PROB_TRAD:   controller_->SetLayoutAndStyle(LayoutId::Probhat, TypingStyle::Traditional); break;
+      case CMD_LAYOUT_EDITOR:      controller_->ShowLayoutEditor(); break;
+      default: break;
+    }
+    return;
+  }
+
+  if (z == Zone::Wrench) {
+    RECT r = zoneRects_[2];
+    MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&r), 2);
+    POINT anchor{r.left - draw::DpiScale(4, dpi_), r.bottom + draw::DpiScale(4, dpi_)};
+
+    std::vector<ThemedMenuItem> themeItems;
+    for (int i = 0; i <= static_cast<int>(suborno::engine::ThemeId::Silk); ++i) {
+      const auto tid = static_cast<suborno::engine::ThemeId>(i);
+      std::wstring label = (i == 0) ? L"Suborno Default" : draw::Utf8ToWide(suborno::engine::ThemeDisplayName(tid));
+      themeItems.push_back(ThemedMenuItem::Action(
+          static_cast<UINT>(CMD_THEME_BASE + i), std::move(label), false, settings_.theme == tid));
+    }
+
+    std::vector<ThemedMenuItem> items{
+        ThemedMenuItem::Action(CMD_TOOLS_SETTINGS, L"Settings..."),
+        ThemedMenuItem::Action(CMD_TOOLS_OSK, L"On-Screen Keyboard"),
+        ThemedMenuItem::Submenu(L"Quick Theme", std::move(themeItems)),
+        ThemedMenuItem::Submenu(L"Suggestion Bar", {
+            ThemedMenuItem::Action(CMD_SUGG_SHOW, L"Show Suggestion Bar", settings_.showCandidateWindow),
+            ThemedMenuItem::Action(CMD_SUGG_NEXT_WORD, L"Next Word Prediction", settings_.nextWordPrediction),
+        }),
+        ThemedMenuItem::Submenu(L"Learning...", {
+            ThemedMenuItem::Action(CMD_LEARN_CLEAR_WORDS, L"Clear Learnt Words"),
+            ThemedMenuItem::Action(CMD_LEARN_CLEAR_CHOICES, L"Clear Candidate Choices"),
+        }),
+        ThemedMenuItem::Separator(),
+        ThemedMenuItem::Action(CMD_TOOLS_DOCS, L"Documentation"),
+        ThemedMenuItem::Action(CMD_TOOLS_LICENSE, L"License & Credits..."),
+        ThemedMenuItem::Action(CMD_TOOLS_ABOUT, L"About Suborno..."),
+    };
+
+    menuOpen_ = true;
+    const UINT cmd = ThemedMenu::Track(hInst_, hwnd_, anchor, items, pal, false, draw::DpiScale(195, dpi_));
+    menuOpen_ = false;
+    ResetIdleTimer();
+
+    if (cmd >= CMD_THEME_BASE && cmd <= CMD_THEME_BASE + 9) {
+      controller_->SetTheme(static_cast<suborno::engine::ThemeId>(cmd - CMD_THEME_BASE));
+      return;
+    }
+    switch (cmd) {
+      case CMD_TOOLS_SETTINGS:      controller_->ShowSettings(); break;
+      case CMD_TOOLS_OSK:           controller_->ShowOsk(); break;
+      case CMD_SUGG_SHOW:           controller_->ToggleShowCandidateWindow(); break;
+      case CMD_SUGG_NEXT_WORD:      controller_->ToggleNextWordPrediction(); break;
+      case CMD_LEARN_CLEAR_WORDS:   controller_->ClearLearntWords(); break;
+      case CMD_LEARN_CLEAR_CHOICES: controller_->ClearCandidateChoices(); break;
+      case CMD_TOOLS_DOCS:          controller_->OpenDocumentation(); break;
+      case CMD_TOOLS_LICENSE:       controller_->ShowLicenseViewer(); break;
+      case CMD_TOOLS_ABOUT:         controller_->ShowAbout(); break;
+      default: break;
+    }
+    return;
+  }
+
+  if (z == Zone::Close) {
+    RECT r = zoneRects_[0];
+    MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&r), 2);
+    POINT anchor{r.left, r.bottom + draw::DpiScale(4, dpi_)};
+
+    std::vector<ThemedMenuItem> items{
+        ThemedMenuItem::Action(CMD_CLOSE_TRAY, L"Switch to Tray"),
+        ThemedMenuItem::Action(CMD_CLOSE_EXIT, L"Exit Suborno"),
+    };
+
+    menuOpen_ = true;
+    const UINT cmd = ThemedMenu::Track(hInst_, hwnd_, anchor, items, pal, false, draw::DpiScale(175, dpi_));
+    menuOpen_ = false;
+    ResetIdleTimer();
+
+    if (cmd == CMD_CLOSE_TRAY) {
+      controller_->SwitchToTray();
+    } else if (cmd == CMD_CLOSE_EXIT) {
+      controller_->ExitApp();
+    }
+  }
+}
+
+void TopbarWindow::OnPaint(HWND hwnd) {
+  PAINTSTRUCT ps{};
+  HDC screenDc = BeginPaint(hwnd, &ps);
+  RECT rc{};
+  GetClientRect(hwnd, &rc);
+
+  {
+    draw::BufferedPaint bp(hwnd, screenDc, rc);
+    HDC hdc = bp.Dc();
+    const auto& pal = suborno::tsf::GetThemePalette(settings_.theme);
+
+    draw::FillRoundRect(hdc, rc, draw::DpiScale(12, dpi_), pal.windowBg, pal.border, 1);
+
+    // Subtle zone hover highlight
+    if (hoverZone_ != Zone::None) {
+      const RECT& hr = zoneRects_[static_cast<int>(hoverZone_)];
+      RECT inner{hr.left + 2, hr.top + 2, hr.right - 2, hr.bottom - 2};
+      draw::FillRoundRect(hdc, inner, draw::DpiScale(8, dpi_), pal.surfaceHover, pal.surfaceHover, 0);
+    }
+
+    // Zone 0: Blue shield / ব badge
+    RECT shieldRc = zoneRects_[0];
+    InflateRect(&shieldRc, -draw::DpiScale(8, dpi_), -draw::DpiScale(6, dpi_));
+    draw::DrawShieldBornoBadge(hdc, shieldRc, pal.accent, settings_.imeEnabled);
+
+    // Zone 1: Mode or layout name
+    const std::wstring label = settings_.imeEnabled
+                                   ? draw::Utf8ToWide(suborno::engine::LayoutShortName(settings_.currentLayout))
+                                   : L"English";
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, pal.textPrimary);
+    HFONT oldF = static_cast<HFONT>(SelectObject(hdc, font_));
+    DrawTextW(hdc, label.c_str(), -1, &zoneRects_[1], DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(hdc, oldF);
+
+    // Zone 2: Orange wrench
+    RECT wrenchRc = zoneRects_[2];
+    InflateRect(&wrenchRc, -draw::DpiScale(8, dpi_), -draw::DpiScale(8, dpi_));
+    draw::DrawWrenchIcon(hdc, wrenchRc, pal.wrenchColor);
+
+    // Zone 3: Close cross
+    RECT crossRc = zoneRects_[3];
+    InflateRect(&crossRc, -draw::DpiScale(9, dpi_), -draw::DpiScale(9, dpi_));
+    draw::DrawCrossIcon(hdc, crossRc, pal.textSecondary);
+  }
+
+  EndPaint(hwnd, &ps);
+}
+
+LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+  TopbarWindow* self = nullptr;
+  if (msg == WM_NCCREATE) {
+    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+    self = static_cast<TopbarWindow*>(cs->lpCreateParams);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+  } else {
+    self = reinterpret_cast<TopbarWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  }
+  if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+  switch (msg) {
+    case WM_MOUSEACTIVATE:
+      return MA_NOACTIVATE;
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_DPICHANGED:
+      self->OnDpiChanged(HIWORD(wParam));
+      return 0;
+    case WM_TIMER:
+      self->OnTimer(wParam);
+      return 0;
+    case WM_MOUSEMOVE: {
+      self->ResetIdleTimer();
+      if (self->dragging_) {
+        POINT cur{};
+        GetCursorPos(&cur);
+        const int dx = cur.x - self->dragStartCursor_.x;
+        const int dy = cur.y - self->dragStartCursor_.y;
+        if (std::abs(dx) > 4 || std::abs(dy) > 4) {
+          self->movedDuringDrag_ = true;
+        }
+        if (self->movedDuringDrag_) {
+          RECT rc{self->dragStartWin_.x + dx, self->dragStartWin_.y + dy,
+                  self->dragStartWin_.x + dx + self->width_,
+                  self->dragStartWin_.y + dy + self->height_};
+          draw::ClampRectToMonitorWorkArea(rc);
+          SetWindowPos(hwnd, HWND_TOPMOST, rc.left, rc.top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        return 0;
+      }
+      POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+      const Zone z = self->HitTest(pt);
+      if (z != self->hoverZone_) {
+        self->hoverZone_ = z;
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
+      TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+      TrackMouseEvent(&tme);
+      return 0;
+    }
+    case WM_MOUSELEAVE:
+      if (self->hoverZone_ != Zone::None) {
+        self->hoverZone_ = Zone::None;
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
+      return 0;
+    case WM_LBUTTONDOWN: {
+      self->ResetIdleTimer();
+      POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+      self->downZone_ = self->HitTest(pt);
+      self->dragging_ = true;
+      self->movedDuringDrag_ = false;
+      GetCursorPos(&self->dragStartCursor_);
+      RECT rc{};
+      GetWindowRect(hwnd, &rc);
+      self->dragStartWin_ = {rc.left, rc.top};
+      SetCapture(hwnd);
+      return 0;
+    }
+    case WM_LBUTTONUP: {
+      if (self->dragging_) {
+        ReleaseCapture();
+        self->dragging_ = false;
+        if (self->movedDuringDrag_) {
+          RECT rc{};
+          GetWindowRect(hwnd, &rc);
+          auto st = suborno::tsf::SettingsStore::Load();
+          if (st.rememberTopbarPosition) {
+            st.topbarX = rc.left;
+            st.topbarY = rc.top;
+            suborno::tsf::SettingsStore::Save(st);
+          }
+          self->movedDuringDrag_ = false;
+          self->downZone_ = Zone::None;
+          return 0;
+        }
+      }
+      POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+      const Zone upZ = self->HitTest(pt);
+      if (upZ != Zone::None && upZ == self->downZone_) {
+        self->HandleZoneClick(upZ);
+      }
+      self->downZone_ = Zone::None;
+      return 0;
+    }
+    case WM_PAINT:
+      self->OnPaint(hwnd);
+      return 0;
+    default:
+      return DefWindowProcW(hwnd, msg, wParam, lParam);
+  }
+}
+
+}  // namespace suborno::app

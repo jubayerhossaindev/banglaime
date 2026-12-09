@@ -1,0 +1,627 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Suborno IME Authors
+
+#include "SettingsWindow.h"
+#include "ThemeDraw.h"
+#include "ThemedMenu.h"
+#include "../tsf/SettingsStore.h"
+#include "../tsf/Theme.h"
+
+#include <algorithm>
+#include <string>
+
+namespace suborno::app {
+
+namespace {
+
+constexpr wchar_t kSettingsClassName[] = L"SubornoModernSettingsWindow";
+
+enum ZoneId : int {
+  Z_CLOSE = 1,
+  Z_TAB_GENERAL = 10,
+  Z_TAB_INTERFACE = 11,
+  Z_TAB_TOPBAR = 12,
+  Z_TAB_INPUT = 13,
+  Z_BTN_SAVE = 20,
+  Z_BTN_CANCEL = 21,
+
+  // General tab
+  Z_CHK_REMEMBER_LAYOUT = 100,
+  Z_CHK_START_WITH_WIN = 101,
+  Z_DD_START_AS = 102,
+  Z_DD_SWITCH_MODE = 103,
+
+  // Interface tab
+  Z_DD_THEME = 200,
+  Z_CHK_SHOW_CAND = 201,
+  Z_CHK_NEXT_WORD = 202,
+  Z_DD_ORIENTATION = 203,
+  Z_CHK_FIXED_HEIGHT = 204,
+  Z_CHK_OS_BANGLA_FONT = 205,
+  Z_CHK_SLIDING_EFFECT = 206,
+  Z_CHK_FOLLOW_MOUSE = 207,
+  Z_CHK_REMEMBER_TOPBAR = 208,
+
+  // Topbar tab
+  Z_CHK_IDLE_DIM = 300,
+  Z_SLIDER_OPACITY = 301,
+  Z_SLIDER_TIME = 302,
+
+  // Input tab
+  Z_DD_SHORTCUT = 400,
+  Z_CHK_DISABLE_ENC_SC = 401,
+  Z_CHK_NUMPAD_BN = 402,
+  Z_CHK_LOCALE_BNBD = 403,
+  Z_CHK_IGNORE_CAPS = 404,
+  Z_CHK_NUM_SELECT = 405,
+};
+
+}  // namespace
+
+SettingsWindow::SettingsWindow(HINSTANCE hInst, IAppController* controller)
+    : hInst_(hInst), controller_(controller) {}
+
+SettingsWindow::~SettingsWindow() { Destroy(); }
+
+void SettingsWindow::RebuildFonts() {
+  if (fontUi_) DeleteObject(fontUi_);
+  if (fontTitle_) DeleteObject(fontTitle_);
+  if (fontSmall_) DeleteObject(fontSmall_);
+  fontUi_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
+  fontTitle_ = draw::CreateUiFont(dpi_, 10, FW_SEMIBOLD, L"Segoe UI");
+  fontSmall_ = draw::CreateUiFont(dpi_, 9, FW_NORMAL, L"Segoe UI");
+}
+
+void SettingsWindow::Show(HWND /*parent*/) {
+  draft_ = suborno::tsf::SettingsStore::Load();
+  draftAutoStart_ = controller_ ? controller_->IsAutoStartEnabled() : false;
+
+  if (!hwnd_) {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(WNDCLASSEXW);
+    wc.style = CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW;
+    wc.lpfnWndProc = SettingsWindow::WndProc;
+    wc.hInstance = hInst_;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kSettingsClassName;
+    RegisterClassExW(&wc);
+
+    hwnd_ = CreateWindowExW(
+        WS_EX_APPWINDOW,
+        kSettingsClassName,
+        L"Suborno Settings",
+        WS_POPUP,
+        0, 0, width_, height_,
+        nullptr, nullptr, hInst_, this);
+    if (!hwnd_) return;
+
+    dpi_ = GetDpiForWindow(hwnd_);
+    if (dpi_ == 0) dpi_ = 96;
+    width_ = draw::DpiScale(660, dpi_);
+    height_ = draw::DpiScale(510, dpi_);
+    RebuildFonts();
+
+    RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    const int x = wa.left + ((wa.right - wa.left - width_) / 2);
+    const int y = wa.top + ((wa.bottom - wa.top - height_) / 2);
+    SetWindowPos(hwnd_, nullptr, x, y, width_, height_, SWP_NOZORDER);
+    draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(10, dpi_));
+  }
+
+  BuildHitZones();
+  ShowWindow(hwnd_, SW_SHOWNORMAL);
+  SetForegroundWindow(hwnd_);
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void SettingsWindow::Destroy() {
+  if (hwnd_) {
+    DestroyWindow(hwnd_);
+    hwnd_ = nullptr;
+  }
+  if (fontUi_) { DeleteObject(fontUi_); fontUi_ = nullptr; }
+  if (fontTitle_) { DeleteObject(fontTitle_); fontTitle_ = nullptr; }
+  if (fontSmall_) { DeleteObject(fontSmall_); fontSmall_ = nullptr; }
+}
+
+void SettingsWindow::RefreshTheme(suborno::engine::ThemeId theme) {
+  draft_.theme = theme;
+  if (hwnd_ && IsWindowVisible(hwnd_)) {
+    InvalidateRect(hwnd_, nullptr, FALSE);
+  }
+}
+
+void SettingsWindow::OnDpiChanged(UINT newDpi) {
+  if (newDpi == 0 || newDpi == dpi_) return;
+  dpi_ = newDpi;
+  width_ = draw::DpiScale(660, dpi_);
+  height_ = draw::DpiScale(510, dpi_);
+  RebuildFonts();
+  SetWindowPos(hwnd_, nullptr, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOZORDER);
+  draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(10, dpi_));
+  BuildHitZones();
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void SettingsWindow::BuildHitZones() {
+  zones_.clear();
+  auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
+
+  zones_.push_back({{width_ - s(40), s(4), width_ - s(6), s(38)}, Z_CLOSE});
+
+  // Left sidebar tabs
+  const int sideX = s(18);
+  const int sideW = s(112);
+  const int tabH = s(36);
+  const int tabGap = s(8);
+  int ty = s(52);
+  for (int i = 0; i < 4; ++i) {
+    zones_.push_back({{sideX, ty, sideX + sideW, ty + tabH}, Z_TAB_GENERAL + i});
+    ty += tabH + tabGap;
+  }
+
+  // Footer Save / Cancel
+  const int btnW = s(86);
+  const int btnH = s(32);
+  const int btnY = height_ - s(44);
+  zones_.push_back({{width_ - s(24) - btnW * 2 - s(10), btnY,
+                     width_ - s(24) - btnW - s(10), btnY + btnH}, Z_BTN_SAVE});
+  zones_.push_back({{width_ - s(24) - btnW, btnY, width_ - s(24), btnY + btnH}, Z_BTN_CANCEL});
+
+  // Card content coordinates
+  const int col1 = s(166);
+  const int col2 = s(380);
+  const int rowH = s(24);
+  const int ddW = s(278);
+  const int ddH = s(32);
+
+  if (activeTab_ == Tab::General) {
+    zones_.push_back({{col1, s(102), col2 - s(16), s(102) + rowH}, Z_CHK_REMEMBER_LAYOUT});
+    zones_.push_back({{col2, s(102), width_ - s(36), s(102) + rowH}, Z_CHK_START_WITH_WIN});
+    zones_.push_back({{col1, s(174), col1 + ddW, s(174) + ddH}, Z_DD_START_AS});
+    zones_.push_back({{col1, s(252), col1 + ddW, s(252) + ddH}, Z_DD_SWITCH_MODE});
+  } else if (activeTab_ == Tab::Interface) {
+    zones_.push_back({{col1, s(96), col1 + ddW, s(96) + ddH}, Z_DD_THEME});
+    zones_.push_back({{col1, s(182), col2 - s(16), s(182) + rowH}, Z_CHK_SHOW_CAND});
+    zones_.push_back({{col2 - s(12), s(182), width_ - s(36), s(182) + rowH}, Z_CHK_NEXT_WORD});
+    zones_.push_back({{col1, s(254), col1 + ddW, s(254) + ddH}, Z_DD_ORIENTATION});
+    zones_.push_back({{col1, s(304), s(295), s(304) + rowH}, Z_CHK_FIXED_HEIGHT});
+    zones_.push_back({{s(302), s(304), width_ - s(36), s(304) + rowH}, Z_CHK_OS_BANGLA_FONT});
+    zones_.push_back({{col1, s(344), s(336), s(344) + rowH}, Z_CHK_SLIDING_EFFECT});
+    zones_.push_back({{s(344), s(344), width_ - s(30), s(344) + rowH}, Z_CHK_FOLLOW_MOUSE});
+    zones_.push_back({{col1, s(384), col2 + s(40), s(384) + rowH}, Z_CHK_REMEMBER_TOPBAR});
+  } else if (activeTab_ == Tab::Topbar) {
+    zones_.push_back({{col1, s(104), col2 + s(60), s(104) + rowH}, Z_CHK_IDLE_DIM});
+    zones_.push_back({{s(306), s(152), s(418), s(174)}, Z_SLIDER_OPACITY});
+    zones_.push_back({{s(306), s(194), s(418), s(216)}, Z_SLIDER_TIME});
+  } else if (activeTab_ == Tab::Input) {
+    zones_.push_back({{col1, s(96), col1 + ddW, s(96) + ddH}, Z_DD_SHORTCUT});
+    zones_.push_back({{col1, s(148), col2 - s(10), s(148) + rowH}, Z_CHK_DISABLE_ENC_SC});
+    zones_.push_back({{col2 - s(6), s(148), width_ - s(30), s(148) + rowH}, Z_CHK_NUMPAD_BN});
+    zones_.push_back({{col1, s(190), width_ - s(40), s(190) + rowH}, Z_CHK_LOCALE_BNBD});
+    zones_.push_back({{col1, s(232), width_ - s(40), s(232) + rowH}, Z_CHK_IGNORE_CAPS});
+    zones_.push_back({{col1, s(306), width_ - s(40), s(306) + rowH}, Z_CHK_NUM_SELECT});
+  }
+}
+
+void SettingsWindow::UpdateSliderFromPoint(int zoneId, POINT pt) {
+  for (const auto& z : zones_) {
+    if (z.id != zoneId) continue;
+    const int minVal = (zoneId == Z_SLIDER_OPACITY) ? 10 : 1;
+    const int maxVal = (zoneId == Z_SLIDER_OPACITY) ? 100 : 60;
+    const int w = std::max(1L, z.rc.right - z.rc.left);
+    const int clampedX = std::clamp(static_cast<int>(pt.x - z.rc.left), 0, w);
+    const int newVal = minVal + MulDiv(clampedX, maxVal - minVal, w);
+    if (zoneId == Z_SLIDER_OPACITY) {
+      draft_.idleOpacityPercent = std::clamp(newVal, 10, 100);
+    } else {
+      draft_.idleTimeSeconds = std::clamp(newVal, 1, 60);
+    }
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    break;
+  }
+}
+
+void SettingsWindow::OpenDropdown(int dropdownId, const RECT& boxRc) {
+  RECT screenRc = boxRc;
+  MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&screenRc), 2);
+  POINT anchor{screenRc.left, screenRc.bottom + draw::DpiScale(2, dpi_)};
+  const int boxW = screenRc.right - screenRc.left;
+  const auto& pal = suborno::tsf::GetThemePalette(draft_.theme);
+
+  std::vector<ThemedMenuItem> items;
+  if (dropdownId == Z_DD_START_AS) {
+    for (int i = 0; i <= 2; ++i) {
+      const auto m = static_cast<suborno::engine::StartAsMode>(i);
+      items.push_back(ThemedMenuItem::Action(
+          static_cast<UINT>(100 + i), draw::Utf8ToWide(suborno::engine::StartAsDisplayName(m)),
+          draft_.startAs == m, false));
+    }
+  } else if (dropdownId == Z_DD_SWITCH_MODE) {
+    for (int i = 0; i <= 1; ++i) {
+      const auto m = static_cast<suborno::engine::SwitchingMode>(i);
+      items.push_back(ThemedMenuItem::Action(
+          static_cast<UINT>(110 + i), draw::Utf8ToWide(suborno::engine::SwitchingModeDisplayName(m)),
+          draft_.switchingMode == m, false));
+    }
+  } else if (dropdownId == Z_DD_THEME) {
+    for (int i = 0; i <= static_cast<int>(suborno::engine::ThemeId::Silk); ++i) {
+      const auto tid = static_cast<suborno::engine::ThemeId>(i);
+      items.push_back(ThemedMenuItem::Action(
+          static_cast<UINT>(200 + i), draw::Utf8ToWide(suborno::engine::ThemeDisplayName(tid)),
+          draft_.theme == tid, false));
+    }
+  } else if (dropdownId == Z_DD_ORIENTATION) {
+    for (int i = 0; i <= 1; ++i) {
+      const auto o = static_cast<suborno::engine::CandidateOrientation>(i);
+      items.push_back(ThemedMenuItem::Action(
+          static_cast<UINT>(220 + i), draw::Utf8ToWide(suborno::engine::OrientationDisplayName(o)),
+          draft_.orientation == o, false));
+    }
+  } else if (dropdownId == Z_DD_SHORTCUT) {
+    for (int i = 0; i <= static_cast<int>(suborno::engine::LayoutShortcut::CtrlAltB); ++i) {
+      const auto sc = static_cast<suborno::engine::LayoutShortcut>(i);
+      items.push_back(ThemedMenuItem::Action(
+          static_cast<UINT>(300 + i), draw::Utf8ToWide(suborno::engine::ShortcutDisplayName(sc)),
+          draft_.layoutShortcut == sc, false));
+    }
+  }
+
+  openDropdownId_ = dropdownId;
+  InvalidateRect(hwnd_, nullptr, FALSE);
+  const UINT picked = ThemedMenu::Track(hInst_, hwnd_, anchor, items, pal, false, boxW);
+  openDropdownId_ = 0;
+
+  if (picked >= 100 && picked <= 102) {
+    draft_.startAs = static_cast<suborno::engine::StartAsMode>(picked - 100);
+  } else if (picked >= 110 && picked <= 111) {
+    draft_.switchingMode = static_cast<suborno::engine::SwitchingMode>(picked - 110);
+  } else if (picked >= 200 && picked <= 209) {
+    draft_.theme = static_cast<suborno::engine::ThemeId>(picked - 200);
+  } else if (picked >= 220 && picked <= 221) {
+    draft_.orientation = static_cast<suborno::engine::CandidateOrientation>(picked - 220);
+  } else if (picked >= 300 && picked <= 309) {
+    draft_.layoutShortcut = static_cast<suborno::engine::LayoutShortcut>(picked - 300);
+  }
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void SettingsWindow::OnLButtonDown(POINT pt) {
+  int hitId = 0;
+  RECT hitRc{};
+  for (const auto& z : zones_) {
+    if (PtInRect(&z.rc, pt)) {
+      hitId = z.id;
+      hitRc = z.rc;
+      break;
+    }
+  }
+
+  if (hitId == 0 && pt.y <= draw::DpiScale(42, dpi_)) {
+    draggingWindow_ = true;
+    GetCursorPos(&dragStartCursor_);
+    RECT wr{};
+    GetWindowRect(hwnd_, &wr);
+    dragStartWin_ = {wr.left, wr.top};
+    SetCapture(hwnd_);
+    return;
+  }
+
+  if (hitId == Z_SLIDER_OPACITY || hitId == Z_SLIDER_TIME) {
+    draggingSliderId_ = hitId;
+    SetCapture(hwnd_);
+    UpdateSliderFromPoint(hitId, pt);
+    return;
+  }
+
+  switch (hitId) {
+    case Z_CLOSE:
+    case Z_BTN_CANCEL:
+      ShowWindow(hwnd_, SW_HIDE);
+      return;
+    case Z_BTN_SAVE:
+      if (controller_) {
+        controller_->ApplySettings(draft_, true, draftAutoStart_);
+      }
+      ShowWindow(hwnd_, SW_HIDE);
+      return;
+    case Z_TAB_GENERAL:
+    case Z_TAB_INTERFACE:
+    case Z_TAB_TOPBAR:
+    case Z_TAB_INPUT:
+      activeTab_ = static_cast<Tab>(hitId - Z_TAB_GENERAL);
+      BuildHitZones();
+      break;
+    case Z_CHK_REMEMBER_LAYOUT: draft_.rememberLastLayout = !draft_.rememberLastLayout; break;
+    case Z_CHK_START_WITH_WIN:  draftAutoStart_ = !draftAutoStart_; break;
+    case Z_CHK_SHOW_CAND:       draft_.showCandidateWindow = !draft_.showCandidateWindow; break;
+    case Z_CHK_NEXT_WORD:       draft_.nextWordPrediction = !draft_.nextWordPrediction; break;
+    case Z_CHK_FIXED_HEIGHT:    draft_.fixedHeight = !draft_.fixedHeight; break;
+    case Z_CHK_OS_BANGLA_FONT:  draft_.useOsDefaultBanglaFont = !draft_.useOsDefaultBanglaFont; break;
+    case Z_CHK_SLIDING_EFFECT:  draft_.enableSlidingEffect = !draft_.enableSlidingEffect; break;
+    case Z_CHK_FOLLOW_MOUSE:    draft_.followMousePointer = !draft_.followMousePointer; break;
+    case Z_CHK_REMEMBER_TOPBAR: draft_.rememberTopbarPosition = !draft_.rememberTopbarPosition; break;
+    case Z_CHK_IDLE_DIM:        draft_.enableIdleDimming = !draft_.enableIdleDimming; break;
+    case Z_CHK_DISABLE_ENC_SC:  draft_.disableEncodingShortcut = !draft_.disableEncodingShortcut; break;
+    case Z_CHK_NUMPAD_BN:       draft_.mapNumpadToBanglaNumbers = !draft_.mapNumpadToBanglaNumbers; break;
+    case Z_CHK_LOCALE_BNBD:     draft_.changeLocaleToBnBD = !draft_.changeLocaleToBnBD; break;
+    case Z_CHK_IGNORE_CAPS:     draft_.ignoreCapsLock = !draft_.ignoreCapsLock; break;
+    case Z_CHK_NUM_SELECT:      draft_.selectCandidateWithNumbers = !draft_.selectCandidateWithNumbers; break;
+    case Z_DD_START_AS:
+    case Z_DD_SWITCH_MODE:
+    case Z_DD_THEME:
+    case Z_DD_ORIENTATION:
+    case Z_DD_SHORTCUT:
+      OpenDropdown(hitId, hitRc);
+      return;
+    default:
+      break;
+  }
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void SettingsWindow::OnMouseMove(POINT pt) {
+  if (draggingWindow_) {
+    POINT cur{};
+    GetCursorPos(&cur);
+    const int dx = cur.x - dragStartCursor_.x;
+    const int dy = cur.y - dragStartCursor_.y;
+    SetWindowPos(hwnd_, nullptr, dragStartWin_.x + dx, dragStartWin_.y + dy, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER);
+    return;
+  }
+  if (draggingSliderId_ != 0) {
+    UpdateSliderFromPoint(draggingSliderId_, pt);
+    return;
+  }
+  int newHover = 0;
+  for (const auto& z : zones_) {
+    if (PtInRect(&z.rc, pt)) {
+      newHover = z.id;
+      break;
+    }
+  }
+  if (newHover != hoverZoneId_) {
+    hoverZoneId_ = newHover;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+  }
+  TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd_, 0};
+  TrackMouseEvent(&tme);
+}
+
+void SettingsWindow::OnLButtonUp(POINT /*pt*/) {
+  if (draggingWindow_) {
+    ReleaseCapture();
+    draggingWindow_ = false;
+  }
+  if (draggingSliderId_ != 0) {
+    ReleaseCapture();
+    draggingSliderId_ = 0;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+  }
+}
+
+void SettingsWindow::OnPaint(HWND hwnd) {
+  PAINTSTRUCT ps{};
+  HDC screenDc = BeginPaint(hwnd, &ps);
+  RECT rc{};
+  GetClientRect(hwnd, &rc);
+
+  {
+    draw::BufferedPaint bp(hwnd, screenDc, rc);
+    HDC hdc = bp.Dc();
+    const auto& pal = suborno::tsf::GetThemePalette(draft_.theme);
+    auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
+
+    draw::FillRoundRect(hdc, rc, s(10), pal.windowBg, pal.border, 1);
+
+    // Custom Title Bar
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, pal.textPrimary);
+    HFONT oldF = static_cast<HFONT>(SelectObject(hdc, fontTitle_));
+    RECT titleRc{s(20), s(8), width_ - s(56), s(38)};
+    DrawTextW(hdc, L"Suborno Settings", -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    // Close button (X)
+    RECT closeRc{width_ - s(40), s(4), width_ - s(6), s(38)};
+    if (hoverZoneId_ == Z_CLOSE) {
+      draw::FillRoundRect(hdc, closeRc, s(6), pal.surfaceHover, pal.surfaceHover, 0);
+    }
+    InflateRect(&closeRc, -s(10), -s(10));
+    draw::DrawCrossIcon(hdc, closeRc, pal.textSecondary);
+
+    // Sidebar Tabs
+    SelectObject(hdc, fontUi_);
+    const wchar_t* tabNames[4] = {L"General", L"Interface", L"Topbar", L"Input"};
+    for (int i = 0; i < 4; ++i) {
+      const int id = Z_TAB_GENERAL + i;
+      const auto it = std::find_if(zones_.begin(), zones_.end(),
+                                   [id](const ClickZone& z) { return z.id == id; });
+      if (it == zones_.end()) continue;
+      const bool active = (static_cast<int>(activeTab_) == i);
+      const bool hover = (hoverZoneId_ == id);
+      if (active || hover) {
+        draw::FillRoundRect(hdc, it->rc, s(6),
+                            active ? pal.surfaceBg : pal.surfaceHover,
+                            active ? pal.surfaceBg : pal.surfaceHover, 0);
+      }
+      RECT tr = it->rc;
+      tr.left += s(14);
+      SetTextColor(hdc, pal.textPrimary);
+      DrawTextW(hdc, tabNames[i], -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    // Main Card Container
+    RECT cardRc{s(146), s(48), width_ - s(24), height_ - s(58)};
+    draw::FillRoundRect(hdc, cardRc, s(8), pal.cardBg, pal.subtleBorder, 1);
+
+    auto drawLabel = [&](int x, int y, int w, const wchar_t* txt, bool secondary = false) {
+      RECT lr{x, y, x + w, y + s(22)};
+      SetTextColor(hdc, secondary ? pal.textSecondary : pal.textPrimary);
+      DrawTextW(hdc, txt, -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    };
+
+    auto drawCheckItem = [&](int zoneId, const wchar_t* label, bool checked) {
+      const auto it = std::find_if(zones_.begin(), zones_.end(),
+                                   [zoneId](const ClickZone& z) { return z.id == zoneId; });
+      if (it == zones_.end()) return;
+      const RECT& r = it->rc;
+      const int boxSz = s(17);
+      const int boxTop = (r.top + r.bottom - boxSz) / 2;
+      RECT boxRc{r.left, boxTop, r.left + boxSz, boxTop + boxSz};
+      draw::DrawCheckBox(hdc, boxRc, checked, hoverZoneId_ == zoneId, pal);
+
+      RECT textRc{r.left + boxSz + s(10), r.top, r.right, r.bottom};
+      SetTextColor(hdc, pal.textPrimary);
+      DrawTextW(hdc, label, -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    };
+
+    auto drawDdItem = [&](int zoneId, const wchar_t* label) {
+      const auto it = std::find_if(zones_.begin(), zones_.end(),
+                                   [zoneId](const ClickZone& z) { return z.id == zoneId; });
+      if (it == zones_.end()) return;
+      draw::DrawDropdown(hdc, it->rc, label, hoverZoneId_ == zoneId, openDropdownId_ == zoneId,
+                         fontUi_, dpi_, pal);
+    };
+
+    const int col1 = s(166);
+    if (activeTab_ == Tab::General) {
+      drawLabel(col1, s(66), s(200), L"Behavior");
+      drawCheckItem(Z_CHK_REMEMBER_LAYOUT, L"Remember Last Input Layout", draft_.rememberLastLayout);
+      drawCheckItem(Z_CHK_START_WITH_WIN, L"Start with Windows", draftAutoStart_);
+
+      drawLabel(col1, s(146), s(200), L"Start as:");
+      const std::wstring startAsTxt = draw::Utf8ToWide(suborno::engine::StartAsDisplayName(draft_.startAs));
+      drawDdItem(Z_DD_START_AS, startAsTxt.c_str());
+
+      drawLabel(col1, s(224), s(200), L"Switching Mode:");
+      const std::wstring swTxt = draw::Utf8ToWide(suborno::engine::SwitchingModeDisplayName(draft_.switchingMode));
+      drawDdItem(Z_DD_SWITCH_MODE, swTxt.c_str());
+    } else if (activeTab_ == Tab::Interface) {
+      drawLabel(col1, s(68), s(200), L"App Theme:");
+      const std::wstring themeTxt = draw::Utf8ToWide(suborno::engine::ThemeDisplayName(draft_.theme));
+      drawDdItem(Z_DD_THEME, themeTxt.c_str());
+
+      drawLabel(col1, s(148), s(200), L"Candidate Window");
+      drawCheckItem(Z_CHK_SHOW_CAND, L"Show Candidate Window", draft_.showCandidateWindow);
+      drawCheckItem(Z_CHK_NEXT_WORD, L"Enable Next Word Prediction", draft_.nextWordPrediction);
+
+      drawLabel(col1, s(226), s(200), L"Orientation:");
+      const std::wstring oriTxt = draw::Utf8ToWide(suborno::engine::OrientationDisplayName(draft_.orientation));
+      drawDdItem(Z_DD_ORIENTATION, oriTxt.c_str());
+
+      drawCheckItem(Z_CHK_FIXED_HEIGHT, L"Fixed Height", draft_.fixedHeight);
+      drawCheckItem(Z_CHK_OS_BANGLA_FONT, L"Use OS Default Bangla Font", draft_.useOsDefaultBanglaFont);
+      drawCheckItem(Z_CHK_SLIDING_EFFECT, L"Enable Sliding Effect", draft_.enableSlidingEffect);
+      drawCheckItem(Z_CHK_FOLLOW_MOUSE, L"Follow Mouse Pointer (If Caret Tracking Fails)", draft_.followMousePointer);
+      drawCheckItem(Z_CHK_REMEMBER_TOPBAR, L"Remember Topbar Position", draft_.rememberTopbarPosition);
+    } else if (activeTab_ == Tab::Topbar) {
+      drawLabel(col1, s(68), s(220), L"Topbar Visibility");
+      drawCheckItem(Z_CHK_IDLE_DIM, L"Enable Idle Dimming", draft_.enableIdleDimming);
+
+      drawLabel(col1, s(152), s(132), L"Idle Opacity (%)");
+      if (const auto it = std::find_if(zones_.begin(), zones_.end(),
+                                       [](const ClickZone& z) { return z.id == Z_SLIDER_OPACITY; });
+          it != zones_.end()) {
+        draw::DrawSlider(hdc, it->rc, 10, 100, draft_.idleOpacityPercent,
+                         hoverZoneId_ == Z_SLIDER_OPACITY, draggingSliderId_ == Z_SLIDER_OPACITY,
+                         dpi_, pal);
+        const std::wstring valStr = std::to_wstring(draft_.idleOpacityPercent);
+        drawLabel(s(428), s(152), s(40), valStr.c_str());
+      }
+
+      drawLabel(col1, s(194), s(132), L"Idle Time (Seconds)");
+      if (const auto it = std::find_if(zones_.begin(), zones_.end(),
+                                       [](const ClickZone& z) { return z.id == Z_SLIDER_TIME; });
+          it != zones_.end()) {
+        draw::DrawSlider(hdc, it->rc, 1, 60, draft_.idleTimeSeconds,
+                         hoverZoneId_ == Z_SLIDER_TIME, draggingSliderId_ == Z_SLIDER_TIME,
+                         dpi_, pal);
+        const std::wstring valStr = std::to_wstring(draft_.idleTimeSeconds);
+        drawLabel(s(428), s(194), s(40), valStr.c_str());
+      }
+    } else if (activeTab_ == Tab::Input) {
+      drawLabel(col1, s(68), s(240), L"Layout Switching Shortcut:");
+      const std::wstring scTxt = draw::Utf8ToWide(suborno::engine::ShortcutDisplayName(draft_.layoutShortcut));
+      drawDdItem(Z_DD_SHORTCUT, scTxt.c_str());
+
+      drawCheckItem(Z_CHK_DISABLE_ENC_SC, L"Disable Encoding Shortcut", draft_.disableEncodingShortcut);
+      drawCheckItem(Z_CHK_NUMPAD_BN, L"Map Numpad to Bangla Numbers", draft_.mapNumpadToBanglaNumbers);
+      drawCheckItem(Z_CHK_LOCALE_BNBD, L"Change locale to dummy bn_BD when layout is not English", draft_.changeLocaleToBnBD);
+      drawCheckItem(Z_CHK_IGNORE_CAPS, L"Ignore Caps Lock state in Bangla layouts", draft_.ignoreCapsLock);
+
+      drawLabel(col1, s(274), s(200), L"Candidate Selection");
+      drawCheckItem(Z_CHK_NUM_SELECT, L"Select candidate using number keys", draft_.selectCandidateWithNumbers);
+    }
+
+    // Bottom Save / Cancel buttons
+    auto drawBtn = [&](int zoneId, const wchar_t* label) {
+      const auto it = std::find_if(zones_.begin(), zones_.end(),
+                                   [zoneId](const ClickZone& z) { return z.id == zoneId; });
+      if (it == zones_.end()) return;
+      const COLORREF bg = (hoverZoneId_ == zoneId) ? pal.surfaceHover : pal.surfaceBg;
+      draw::FillRoundRect(hdc, it->rc, s(6), bg, pal.border, 1);
+      SetTextColor(hdc, pal.textPrimary);
+      RECT tr = it->rc;
+      DrawTextW(hdc, label, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    };
+    drawBtn(Z_BTN_SAVE, L"Save");
+    drawBtn(Z_BTN_CANCEL, L"Cancel");
+
+    SelectObject(hdc, oldF);
+  }
+  EndPaint(hwnd, &ps);
+}
+
+LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+  SettingsWindow* self = nullptr;
+  if (msg == WM_NCCREATE) {
+    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+    self = static_cast<SettingsWindow*>(cs->lpCreateParams);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+  } else {
+    self = reinterpret_cast<SettingsWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  }
+  if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+  switch (msg) {
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_DPICHANGED:
+      self->OnDpiChanged(HIWORD(wParam));
+      return 0;
+    case WM_MOUSEMOVE:
+      self->OnMouseMove({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
+      return 0;
+    case WM_MOUSELEAVE:
+      if (self->hoverZoneId_ != 0) {
+        self->hoverZoneId_ = 0;
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
+      return 0;
+    case WM_LBUTTONDOWN:
+      self->OnLButtonDown({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
+      return 0;
+    case WM_LBUTTONUP:
+      self->OnLButtonUp({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
+      return 0;
+    case WM_KEYDOWN:
+      if (wParam == VK_ESCAPE) {
+        ShowWindow(hwnd, SW_HIDE);
+        return 0;
+      }
+      break;
+    case WM_CLOSE:
+      ShowWindow(hwnd, SW_HIDE);
+      return 0;
+    case WM_PAINT:
+      self->OnPaint(hwnd);
+      return 0;
+    default:
+      break;
+  }
+  return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+}  // namespace suborno::app

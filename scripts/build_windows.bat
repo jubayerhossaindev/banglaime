@@ -51,10 +51,13 @@ if exist "%STAGING%" rmdir /s /q "%STAGING%"
 mkdir "%STAGING%\assets\dictionaries"
 mkdir "%STAGING%\assets\layouts"
 mkdir "%STAGING%\assets\icons"
+mkdir "%STAGING%\docs"
 
 copy /y "build\win-x64-release\Suborno.exe" "%STAGING%\Suborno.exe" >nul
 copy /y "build\win-x64-release\SubornoTSF.dll" "%STAGING%\SubornoTSF.dll" >nul
 copy /y "LICENSE.md" "%STAGING%\LICENSE.md" >nul
+copy /y "docs\KEYBOARD_LAYOUTS.md" "%STAGING%\docs\KEYBOARD_LAYOUTS.md" >nul
+copy /y "docs\LICENSE_COMPLIANCE.md" "%STAGING%\docs\LICENSE_COMPLIANCE.md" >nul
 copy /y "assets\dictionaries\ac.json" "%STAGING%\assets\dictionaries\ac.json" >nul
 copy /y "assets\layouts\bn-khipro.mim" "%STAGING%\assets\layouts\bn-khipro.mim" >nul
 copy /y "assets\icons\*.ico" "%STAGING%\assets\icons\" >nul

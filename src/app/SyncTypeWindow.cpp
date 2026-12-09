@@ -1,0 +1,475 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Suborno IME Authors
+
+// Must precede <windows.h> inside this TU for clean Winsock2 definitions
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
+#include "SyncTypeWindow.h"
+#include "ThemeDraw.h"
+#include "../tsf/Theme.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <vector>
+
+namespace suborno::app {
+
+namespace {
+
+constexpr wchar_t kSyncTypeClassName[] = L"SubornoSyncTypeWindow";
+
+// Compact ISO/IEC 18004 QR Code Version 2-L (25x25) encoder with GF(256) Reed-Solomon ECC
+class QrVersion2Encoder {
+ public:
+  static constexpr int kSize = 25;
+
+  static std::array<uint8_t, kSize * kSize> Encode(const std::string& payload) {
+    // Version 2-L capacity: 34 data codewords, 10 ECC codewords
+    std::vector<uint8_t> bits;
+    auto pushBits = [&](uint32_t val, int count) {
+      for (int i = count - 1; i >= 0; --i) {
+        bits.push_back(static_cast<uint8_t>((val >> i) & 1U));
+      }
+    };
+
+    const size_t len = std::min<size_t>(payload.size(), 32);
+    pushBits(0x4U, 4);  // Byte mode
+    pushBits(static_cast<uint32_t>(len), 8);
+    for (size_t i = 0; i < len; ++i) {
+      pushBits(static_cast<uint8_t>(payload[i]), 8);
+    }
+    const size_t totalDataBits = 34 * 8;
+    const size_t term = std::min<size_t>(4, totalDataBits - bits.size());
+    pushBits(0, static_cast<int>(term));
+    while (bits.size() % 8 != 0) bits.push_back(0);
+
+    std::vector<uint8_t> codewords(34, 0);
+    for (size_t i = 0; i < bits.size() / 8; ++i) {
+      uint8_t b = 0;
+      for (int k = 0; k < 8; ++k) {
+        b = static_cast<uint8_t>((b << 1) | bits[i * 8 + static_cast<size_t>(k)]);
+      }
+      codewords[i] = b;
+    }
+    const uint8_t pads[2] = {0xEC, 0x11};
+    size_t padIdx = 0;
+    for (size_t i = bits.size() / 8; i < 34; ++i) {
+      codewords[i] = pads[padIdx++ & 1U];
+    }
+
+    // GF(256) RS ECC with 10 error-correction codewords (poly 0x11D)
+    const uint8_t gen[11] = {1, 216, 194, 159, 111, 199, 94, 95, 113, 157, 193};
+    std::array<uint8_t, 10> ecc{};
+    auto gfMul = [](uint8_t a, uint8_t b) -> uint8_t {
+      uint8_t res = 0;
+      for (int i = 0; i < 8; ++i) {
+        if (b & 1U) res ^= a;
+        const bool hi = (a & 0x80U) != 0;
+        a <<= 1;
+        if (hi) a ^= 0x1DU;
+        b >>= 1;
+      }
+      return res;
+    };
+    for (uint8_t d : codewords) {
+      const uint8_t factor = static_cast<uint8_t>(d ^ ecc[0]);
+      for (int i = 0; i < 9; ++i) ecc[static_cast<size_t>(i)] = ecc[static_cast<size_t>(i + 1)];
+      ecc[9] = 0;
+      for (int i = 0; i < 10; ++i) {
+        ecc[static_cast<size_t>(i)] ^= gfMul(gen[i + 1], factor);
+      }
+    }
+    for (uint8_t e : ecc) codewords.push_back(e);
+
+    // Populate base function patterns
+    std::array<uint8_t, kSize * kSize> mod{};
+    std::array<uint8_t, kSize * kSize> isFunc{};
+    auto setFunc = [&](int x, int y, bool dark) {
+      if (x >= 0 && x < kSize && y >= 0 && y < kSize) {
+        mod[static_cast<size_t>(y * kSize + x)] = dark ? 1 : 0;
+        isFunc[static_cast<size_t>(y * kSize + x)] = 1;
+      }
+    };
+    auto drawFinder = [&](int ox, int oy) {
+      for (int dy = -1; dy <= 7; ++dy) {
+        for (int dx = -1; dx <= 7; ++dx) {
+          const bool sep = (dx == -1 || dx == 7 || dy == -1 || dy == 7);
+          const bool border = (dx == 0 || dx == 6 || dy == 0 || dy == 6);
+          const bool center = (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4);
+          setFunc(ox + dx, oy + dy, !sep && (border || center));
+        }
+      }
+    };
+    drawFinder(0, 0);
+    drawFinder(kSize - 7, 0);
+    drawFinder(0, kSize - 7);
+
+    // Alignment pattern at (18, 18) for Version 2
+    for (int dy = -2; dy <= 2; ++dy) {
+      for (int dx = -2; dx <= 2; ++dx) {
+        const bool dark = (std::max(std::abs(dx), std::abs(dy)) != 1);
+        setFunc(18 + dx, 18 + dy, dark);
+      }
+    }
+
+    // Timing patterns
+    for (int i = 8; i < kSize - 8; ++i) {
+      setFunc(i, 6, (i % 2) == 0);
+      setFunc(6, i, (i % 2) == 0);
+    }
+    setFunc(8, kSize - 8, true);
+
+    // Format info placeholders (will be filled with mask 0, ECL L = 01 -> 0x77C4)
+    auto applyFormat = [&](uint16_t fmt) {
+      for (int i = 0; i <= 5; ++i) setFunc(8, i, ((fmt >> i) & 1U) != 0);
+      setFunc(8, 7, ((fmt >> 6) & 1U) != 0);
+      setFunc(8, 8, ((fmt >> 7) & 1U) != 0);
+      setFunc(7, 8, ((fmt >> 8) & 1U) != 0);
+      for (int i = 9; i < 15; ++i) setFunc(14 - i, 8, ((fmt >> i) & 1U) != 0);
+
+      for (int i = 0; i <= 7; ++i) setFunc(kSize - 1 - i, 8, ((fmt >> i) & 1U) != 0);
+      for (int i = 8; i < 15; ++i) setFunc(8, kSize - 15 + i, ((fmt >> i) & 1U) != 0);
+    };
+    applyFormat(0x77C4U);  // ECL L (01), Mask 0 (000) -> BCH + XOR 0x5412 = 0x77C4
+
+    // Zigzag placement with Mask 0: ((x + y) % 2 == 0)
+    size_t bitIdx = 0;
+    for (int right = kSize - 1; right >= 1; right -= 2) {
+      if (right == 6) right = 5;
+      for (int vert = 0; vert < kSize; ++vert) {
+        for (int j = 0; j < 2; ++j) {
+          const int x = right - j;
+          const bool upward = (((right + 1) & 2) == 0);
+          const int y = upward ? (kSize - 1 - vert) : vert;
+          if (!isFunc[static_cast<size_t>(y * kSize + x)]) {
+            bool bit = false;
+            if (bitIdx < codewords.size() * 8) {
+              bit = ((codewords[bitIdx / 8] >> (7 - (bitIdx % 8))) & 1U) != 0;
+              ++bitIdx;
+            }
+            if (((x + y) % 2) == 0) bit = !bit;
+            mod[static_cast<size_t>(y * kSize + x)] = bit ? 1 : 0;
+          }
+        }
+      }
+    }
+    return mod;
+  }
+};
+
+std::wstring DetectLocalIpv4() {
+  WSADATA wsa{};
+  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+    return L"127.0.0.1";
+  }
+  std::wstring bestIp = L"127.0.0.1";
+  char host[256] = {};
+  if (gethostname(host, sizeof(host)) == 0) {
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    if (getaddrinfo(host, nullptr, &hints, &res) == 0 && res) {
+      for (addrinfo* p = res; p != nullptr; p = p->ai_next) {
+        if (!p->ai_addr) continue;
+        auto* sin = reinterpret_cast<sockaddr_in*>(p->ai_addr);
+        char buf[INET_ADDRSTRLEN] = {};
+        if (inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof(buf))) {
+          const std::string ip(buf);
+          if (ip != "127.0.0.1" && ip.rfind("169.254.", 0) != 0) {
+            bestIp = draw::Utf8ToWide(ip);
+            break;
+          }
+        }
+      }
+      freeaddrinfo(res);
+    }
+  }
+  WSACleanup();
+  return bestIp;
+}
+
+}  // namespace
+
+SyncTypeWindow::SyncTypeWindow(HINSTANCE hInst) : hInst_(hInst) {}
+SyncTypeWindow::~SyncTypeWindow() { Destroy(); }
+
+void SyncTypeWindow::RebuildFonts() {
+  if (fontTitle_) DeleteObject(fontTitle_);
+  if (fontBody_) DeleteObject(fontBody_);
+  if (fontIp_) DeleteObject(fontIp_);
+  fontTitle_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
+  fontBody_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
+  fontIp_ = draw::CreateUiFont(dpi_, 11, FW_SEMIBOLD, L"Segoe UI");
+}
+
+void SyncTypeWindow::RefreshNetworkInfo() {
+  localIp_ = DetectLocalIpv4();
+  copiedFeedback_ = false;
+}
+
+void SyncTypeWindow::CopyIpToClipboard() {
+  if (!OpenClipboard(hwnd_)) return;
+  EmptyClipboard();
+  const size_t bytes = (localIp_.size() + 1) * sizeof(wchar_t);
+  HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+  if (hMem) {
+    void* dst = GlobalLock(hMem);
+    if (dst) {
+      memcpy(dst, localIp_.c_str(), bytes);
+      GlobalUnlock(hMem);
+      SetClipboardData(CF_UNICODETEXT, hMem);
+    } else {
+      GlobalFree(hMem);
+    }
+  }
+  CloseClipboard();
+  copiedFeedback_ = true;
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void SyncTypeWindow::Show(suborno::engine::ThemeId theme) {
+  theme_ = theme;
+  RefreshNetworkInfo();
+
+  if (!hwnd_) {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(WNDCLASSEXW);
+    wc.style = CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW;
+    wc.lpfnWndProc = SyncTypeWindow::WndProc;
+    wc.hInstance = hInst_;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kSyncTypeClassName;
+    RegisterClassExW(&wc);
+
+    hwnd_ = CreateWindowExW(
+        WS_EX_APPWINDOW,
+        kSyncTypeClassName,
+        L"Suborno SyncType — Local Pairing",
+        WS_POPUP,
+        0, 0, width_, height_,
+        nullptr, nullptr, hInst_, this);
+    if (!hwnd_) return;
+
+    dpi_ = GetDpiForWindow(hwnd_);
+    if (dpi_ == 0) dpi_ = 96;
+    width_ = draw::DpiScale(360, dpi_);
+    height_ = draw::DpiScale(410, dpi_);
+    RebuildFonts();
+
+    RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    const int x = wa.left + ((wa.right - wa.left - width_) / 2);
+    const int y = wa.top + ((wa.bottom - wa.top - height_) / 2);
+    SetWindowPos(hwnd_, nullptr, x, y, width_, height_, SWP_NOZORDER);
+    draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(10, dpi_));
+  }
+
+  auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
+  rcClose_ = {width_ - s(38), s(4), width_ - s(6), s(36)};
+  rcCopyBtn_ = {width_ / 2 - s(56), height_ - s(46), width_ / 2 + s(56), height_ - s(16)};
+
+  ShowWindow(hwnd_, SW_SHOWNORMAL);
+  SetForegroundWindow(hwnd_);
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void SyncTypeWindow::Destroy() {
+  if (hwnd_) {
+    DestroyWindow(hwnd_);
+    hwnd_ = nullptr;
+  }
+  if (fontTitle_) { DeleteObject(fontTitle_); fontTitle_ = nullptr; }
+  if (fontBody_) { DeleteObject(fontBody_); fontBody_ = nullptr; }
+  if (fontIp_) { DeleteObject(fontIp_); fontIp_ = nullptr; }
+}
+
+void SyncTypeWindow::RefreshTheme(suborno::engine::ThemeId theme) {
+  theme_ = theme;
+  if (hwnd_ && IsWindowVisible(hwnd_)) {
+    InvalidateRect(hwnd_, nullptr, FALSE);
+  }
+}
+
+void SyncTypeWindow::OnPaint(HWND hwnd) {
+  PAINTSTRUCT ps{};
+  HDC screenDc = BeginPaint(hwnd, &ps);
+  RECT rc{};
+  GetClientRect(hwnd, &rc);
+
+  {
+    draw::BufferedPaint bp(hwnd, screenDc, rc);
+    HDC hdc = bp.Dc();
+    const auto& pal = suborno::tsf::GetThemePalette(theme_);
+    auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
+
+    draw::FillRoundRect(hdc, rc, s(10), pal.windowBg, pal.border, 1);
+
+    // Titlebar + blue shield icon matching Screenshot 21
+    RECT shieldRc{s(14), s(9), s(34), s(31)};
+    draw::DrawShieldBornoBadge(hdc, shieldRc, pal.accent, true);
+
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, pal.textPrimary);
+    HFONT oldF = static_cast<HFONT>(SelectObject(hdc, fontTitle_));
+    RECT titleRc{s(42), s(6), width_ - s(44), s(34)};
+    DrawTextW(hdc, L"Suborno SyncType - Voice Typing", -1, &titleRc,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    if (hoverId_ == 1) {
+      draw::FillRoundRect(hdc, rcClose_, s(6), pal.surfaceHover, pal.surfaceHover, 0);
+    }
+    RECT xr = rcClose_;
+    InflateRect(&xr, -s(9), -s(9));
+    draw::DrawCrossIcon(hdc, xr, pal.textSecondary);
+
+    // Header instruction lines matching Screenshot 21
+    SelectObject(hdc, fontBody_);
+    RECT r1{s(20), s(52), width_ - s(20), s(98)};
+    DrawTextW(hdc, L"Open Suborno SyncType and scan QR\nor enter IP:", -1, &r1,
+              DT_CENTER | DT_NOPREFIX);
+
+    SelectObject(hdc, fontIp_);
+    RECT rIp{s(20), s(98), width_ - s(20), s(126)};
+    DrawTextW(hdc, localIp_.c_str(), -1, &rIp, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+    // Crisp White QR Card (25x25 modules + 2-module quiet zone)
+    const int qrBoxSz = s(203);  // 29 * 7 at 96 DPI
+    const int qrX = (width_ - qrBoxSz) / 2;
+    const int qrY = s(138);
+    RECT qrBg{qrX, qrY, qrX + qrBoxSz, qrY + qrBoxSz};
+    HBRUSH whiteBr = CreateSolidBrush(RGB(255, 255, 255));
+    FillRect(hdc, &qrBg, whiteBr);
+    DeleteObject(whiteBr);
+
+    const std::string payload = "suborno://" + draw::WideToUtf8(localIp_) + ":8765";
+    const auto modules = QrVersion2Encoder::Encode(payload);
+    const int totalUnits = QrVersion2Encoder::kSize + 4;  // 2px quiet zone each side
+    const int cellPx = std::max(1, qrBoxSz / totalUnits);
+    const int gridOffsetX = qrX + (qrBoxSz - totalUnits * cellPx) / 2;
+    const int gridOffsetY = qrY + (qrBoxSz - totalUnits * cellPx) / 2;
+
+    HBRUSH blackBr = CreateSolidBrush(RGB(0, 0, 0));
+    for (int y = 0; y < QrVersion2Encoder::kSize; ++y) {
+      for (int x = 0; x < QrVersion2Encoder::kSize; ++x) {
+        if (modules[static_cast<size_t>(y * QrVersion2Encoder::kSize + x)] != 0) {
+          RECT mr{
+              gridOffsetX + (x + 2) * cellPx,
+              gridOffsetY + (y + 2) * cellPx,
+              gridOffsetX + (x + 3) * cellPx,
+              gridOffsetY + (y + 3) * cellPx,
+          };
+          FillRect(hdc, &mr, blackBr);
+        }
+      }
+    }
+    DeleteObject(blackBr);
+
+    // Copy IP pill button
+    SelectObject(hdc, fontBody_);
+    draw::FillRoundRect(hdc, rcCopyBtn_, s(6),
+                        (hoverId_ == 2) ? pal.surfaceHover : pal.surfaceBg,
+                        pal.border, 1);
+    DrawTextW(hdc, copiedFeedback_ ? L"Copied!" : L"Copy IP", -1, &rcCopyBtn_,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+    SelectObject(hdc, oldF);
+  }
+  EndPaint(hwnd, &ps);
+}
+
+LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+  SyncTypeWindow* self = nullptr;
+  if (msg == WM_NCCREATE) {
+    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+    self = static_cast<SyncTypeWindow*>(cs->lpCreateParams);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+  } else {
+    self = reinterpret_cast<SyncTypeWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  }
+  if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+  switch (msg) {
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_MOUSEMOVE: {
+      if (self->dragging_) {
+        POINT cur{};
+        GetCursorPos(&cur);
+        SetWindowPos(hwnd, nullptr,
+                     self->dragStartWin_.x + (cur.x - self->dragStartCursor_.x),
+                     self->dragStartWin_.y + (cur.y - self->dragStartCursor_.y),
+                     0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        return 0;
+      }
+      POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+      int nh = 0;
+      if (PtInRect(&self->rcClose_, pt)) nh = 1;
+      else if (PtInRect(&self->rcCopyBtn_, pt)) nh = 2;
+      if (nh != self->hoverId_) {
+        self->hoverId_ = nh;
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
+      TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+      TrackMouseEvent(&tme);
+      return 0;
+    }
+    case WM_MOUSELEAVE:
+      if (self->hoverId_ != 0) {
+        self->hoverId_ = 0;
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
+      return 0;
+    case WM_LBUTTONDOWN: {
+      POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+      if (PtInRect(&self->rcClose_, pt)) {
+        ShowWindow(hwnd, SW_HIDE);
+        return 0;
+      }
+      if (PtInRect(&self->rcCopyBtn_, pt)) {
+        self->CopyIpToClipboard();
+        return 0;
+      }
+      if (pt.y <= draw::DpiScale(40, self->dpi_)) {
+        self->dragging_ = true;
+        GetCursorPos(&self->dragStartCursor_);
+        RECT wr{};
+        GetWindowRect(hwnd, &wr);
+        self->dragStartWin_ = {wr.left, wr.top};
+        SetCapture(hwnd);
+      }
+      return 0;
+    }
+    case WM_LBUTTONUP:
+      if (self->dragging_) {
+        ReleaseCapture();
+        self->dragging_ = false;
+      }
+      return 0;
+    case WM_KEYDOWN:
+      if (wParam == VK_ESCAPE) {
+        ShowWindow(hwnd, SW_HIDE);
+        return 0;
+      }
+      break;
+    case WM_CLOSE:
+      ShowWindow(hwnd, SW_HIDE);
+      return 0;
+    case WM_PAINT:
+      self->OnPaint(hwnd);
+      return 0;
+    default:
+      break;
+  }
+  return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+}  // namespace suborno::app

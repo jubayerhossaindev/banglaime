@@ -20,15 +20,14 @@ bool ImeEngine::LoadKhiproSpec(const std::string& mimPath) {
 
 void ImeEngine::SetSettings(const SettingsState& settings) {
   settings_ = settings;
-  if (settings_.enabledLayouts.empty()) {
-    settings_.enabledLayouts.push_back(LayoutId::BornoPhonetic);
-  }
+  ClampSettings(settings_);
 }
 
 CompositionUpdate ImeEngine::ToggleImeEnabled() {
   CompositionUpdate upd;
   if (!rawKeys_.empty()) {
     upd.committedUtf8 = ConvertString(rawKeys_, true);
+    lastCommittedWord_ = upd.committedUtf8;
     rawKeys_.clear();
   }
   settings_.imeEnabled = !settings_.imeEnabled;
@@ -41,6 +40,7 @@ CompositionUpdate ImeEngine::CycleEnabledLayout() {
   CompositionUpdate upd;
   if (!rawKeys_.empty()) {
     upd.committedUtf8 = ConvertString(rawKeys_, true);
+    lastCommittedWord_ = upd.committedUtf8;
     rawKeys_.clear();
   }
   if (!settings_.enabledLayouts.empty()) {
@@ -61,6 +61,7 @@ CompositionUpdate ImeEngine::SwitchToLayout(LayoutId layout) {
   CompositionUpdate upd;
   if (!rawKeys_.empty()) {
     upd.committedUtf8 = ConvertString(rawKeys_, true);
+    lastCommittedWord_ = upd.committedUtf8;
     rawKeys_.clear();
   }
   settings_.currentLayout = layout;
@@ -100,7 +101,16 @@ CompositionUpdate ImeEngine::ProcessCancel() {
 CompositionUpdate ImeEngine::ProcessCommit() {
   CompositionUpdate upd;
   if (!rawKeys_.empty()) {
-    upd.committedUtf8 = ConvertString(rawKeys_, true);
+    const auto candidates = BuildCandidates();
+    upd.committedUtf8 = candidates.empty() ? ConvertString(rawKeys_, true) : candidates.front();
+    if (settings_.nextWordPrediction && !lastCommittedWord_.empty() &&
+        !upd.committedUtf8.empty() && lastCommittedWord_ != upd.committedUtf8) {
+      auto& vec = learntNextWords_[lastCommittedWord_];
+      vec.erase(std::remove(vec.begin(), vec.end(), upd.committedUtf8), vec.end());
+      vec.insert(vec.begin(), upd.committedUtf8);
+      if (vec.size() > 5) vec.resize(5);
+    }
+    lastCommittedWord_ = upd.committedUtf8;
     rawKeys_.clear();
     upd.handled = true;
   }
@@ -119,10 +129,64 @@ CompositionUpdate ImeEngine::SelectCandidate(size_t index) {
   } else {
     upd.committedUtf8 = ConvertString(rawKeys_, true);
   }
+  if (!upd.committedUtf8.empty()) {
+    RecordCandidateChoice(rawKeys_, upd.committedUtf8);
+    if (settings_.nextWordPrediction && !lastCommittedWord_.empty() &&
+        lastCommittedWord_ != upd.committedUtf8) {
+      auto& vec = learntNextWords_[lastCommittedWord_];
+      vec.erase(std::remove(vec.begin(), vec.end(), upd.committedUtf8), vec.end());
+      vec.insert(vec.begin(), upd.committedUtf8);
+      if (vec.size() > 5) vec.resize(5);
+    }
+    lastCommittedWord_ = upd.committedUtf8;
+  }
   rawKeys_.clear();
   upd.handled = true;
   upd.composing = false;
   return upd;
+}
+
+void ImeEngine::RecordCandidateChoice(std::string_view rawKeys, std::string_view chosenUtf8) {
+  if (rawKeys.empty() || chosenUtf8.empty()) return;
+  learntChoices_[std::string(rawKeys)] = std::string(chosenUtf8);
+}
+
+void ImeEngine::SetLearntChoices(std::unordered_map<std::string, std::string> choices) {
+  learntChoices_ = std::move(choices);
+}
+
+void ImeEngine::ClearLearntWords() {
+  learntNextWords_.clear();
+  lastCommittedWord_.clear();
+}
+
+void ImeEngine::ClearCandidateChoices() {
+  learntChoices_.clear();
+}
+
+std::vector<std::string> ImeEngine::PredictNextWords(std::string_view previousWordUtf8) const {
+  if (!settings_.nextWordPrediction || previousWordUtf8.empty()) {
+    return {};
+  }
+  const auto it = learntNextWords_.find(std::string(previousWordUtf8));
+  if (it != learntNextWords_.end() && !it->second.empty()) {
+    return it->second;
+  }
+
+  // Built-in lightweight deterministic Bengali bigram suggestions
+  if (previousWordUtf8 == "আমি") {
+    return {"বাংলায়", "ভালো", "তোমাকে", "বাড়ি"};
+  }
+  if (previousWordUtf8 == "আমার") {
+    return {"সোনার", "বাংলা", "দেশ", "নাম"};
+  }
+  if (previousWordUtf8 == "বাংলা") {
+    return {"ভাষা", "লিখছি", "টাইপ", "সফটওয়্যার"};
+  }
+  if (previousWordUtf8 == "শুভ") {
+    return {"সকাল", "রাত্রি", "সন্ধ্যা", "জন্মদিন"};
+  }
+  return {};
 }
 
 std::string ImeEngine::ConvertString(std::string_view input, bool withAutoCorrect) const {
@@ -148,19 +212,25 @@ std::vector<std::string> ImeEngine::BuildCandidates() const {
   std::vector<std::string> candidates;
   if (rawKeys_.empty()) return candidates;
 
-  const std::string primary = ConvertString(rawKeys_, true);
-  if (!primary.empty()) {
-    candidates.push_back(primary);
+  auto pushUnique = [&](const std::string& item) {
+    if (!item.empty() &&
+        std::find(candidates.begin(), candidates.end(), item) == candidates.end()) {
+      candidates.push_back(item);
+    }
+  };
+
+  // Promote previously learnt user choice first if present
+  if (const auto it = learntChoices_.find(rawKeys_); it != learntChoices_.end()) {
+    pushUnique(it->second);
   }
+
+  const std::string primary = ConvertString(rawKeys_, true);
+  pushUnique(primary);
 
   if (IsPhoneticLayout(settings_.currentLayout)) {
     const std::string direct = ConvertString(rawKeys_, false);
-    if (!direct.empty() && direct != primary) {
-      candidates.push_back(direct);
-    }
-    if (rawKeys_ != primary && rawKeys_ != direct) {
-      candidates.push_back(rawKeys_);
-    }
+    pushUnique(direct);
+    pushUnique(rawKeys_);
   }
   return candidates;
 }
@@ -171,8 +241,9 @@ CompositionUpdate ImeEngine::BuildUpdate(bool handled) const {
   upd.composing = !rawKeys_.empty();
   upd.rawKeysUtf8 = rawKeys_;
   if (!rawKeys_.empty()) {
-    upd.composedUtf8 = ConvertString(rawKeys_, true);
-    upd.candidatesUtf8 = BuildCandidates();
+    const auto cands = BuildCandidates();
+    upd.composedUtf8 = cands.empty() ? ConvertString(rawKeys_, true) : cands.front();
+    upd.candidatesUtf8 = cands;
   }
   return upd;
 }

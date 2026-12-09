@@ -5,6 +5,7 @@
 #pragma once
 
 #include "Private.h"
+#include "../engine/Types.h"
 
 #include <functional>
 #include <string>
@@ -24,6 +25,7 @@ class CandidateWindow {
   void Hide();
   bool IsVisible() const noexcept { return visible_; }
 
+  void ApplySettings(const suborno::engine::SettingsState& settings);
   void SetOnSelect(SelectCallback cb) { onSelect_ = std::move(cb); }
   void SetCandidates(const std::vector<std::wstring>& candidates);
   void ClearCandidates();
@@ -48,15 +50,25 @@ class CandidateWindow {
   void RecalculateSize();
   void EnsureFontForDpi(UINT dpi);
   int ItemHeightForDpi(UINT dpi) const noexcept;
+  int HitTest(int x, int y) const noexcept;
 
   HWND hwnd_ = nullptr;
   HFONT font_ = nullptr;
   UINT currentDpi_ = 96;
   std::vector<std::wstring> candidates_;
+  std::vector<RECT> itemRects_;
   int selectedIndex_ = 0;
+  int hoveredIndex_ = -1;
   bool visible_ = false;
   int width_ = 160;
   int height_ = 64;
+
+  suborno::engine::ThemeId theme_ = suborno::engine::ThemeId::Default;
+  suborno::engine::CandidateOrientation orientation_ = suborno::engine::CandidateOrientation::Vertical;
+  bool fixedHeight_ = true;
+  bool useOsDefaultFont_ = true;
+  bool followMousePointer_ = true;
+  bool showWindow_ = true;
   SelectCallback onSelect_;
 };
 

@@ -9,19 +9,32 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "../engine/Types.h"
 #include "../tsf/Define.h"
+#include "../tsf/Globals.h"
 #include "../tsf/RegKey.h"
 #include "../tsf/SettingsStore.h"
+#include "../tsf/Theme.h"
+#include "AboutWindow.h"
+#include "AppController.h"
+#include "LayoutEditorWindow.h"
+#include "OskWindow.h"
+#include "SettingsWindow.h"
+#include "SyncTypeWindow.h"
+#include "ThemeDraw.h"
+#include "ThemedMenu.h"
+#include "TopbarWindow.h"
 #include "app_resource.h"
 
 namespace {
 
 using suborno::engine::LayoutId;
 using suborno::engine::SettingsState;
+using suborno::engine::ThemeId;
 using suborno::engine::TypingStyle;
 using suborno::tsf::RegKey;
 using suborno::tsf::SettingsStore;
@@ -31,356 +44,370 @@ constexpr wchar_t kTrayClassName[] = L"SubornoIME_TrayHostWindow";
 constexpr wchar_t kRunRegPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValueName[] = L"SubornoIME";
 
-HINSTANCE g_hInst = nullptr;
-HWND g_hwndMain = nullptr;
-HWND g_hwndControl = nullptr;
-NOTIFYICONDATAW g_nid{};
-UINT g_wmSettingsChanged = 0;
+class AppHost final : public suborno::app::IAppController {
+ public:
+  explicit AppHost(HINSTANCE hInst) : hInst_(hInst) {}
 
-struct LayoutEntry {
-  LayoutId id;
-  const wchar_t* label;
-};
+  bool Create() {
+    settings_ = SettingsStore::Load();
 
-constexpr LayoutEntry kLayouts[] = {
-    {LayoutId::BornoPhonetic, L"Borno Phonetic"},
-    {LayoutId::AvroPhonetic, L"Avro Phonetic"},
-    {LayoutId::Khipro, L"Khipro"},
-    {LayoutId::National, L"National (Jatiyo)"},
-    {LayoutId::Probhat, L"Probhat"},
-};
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(WNDCLASSEXW);
+    wc.lpfnWndProc = AppHost::TrayWndProc;
+    wc.hInstance = hInst_;
+    wc.lpszClassName = kTrayClassName;
+    RegisterClassExW(&wc);
 
-bool IsAutoStartEnabled() {
-  RegKey key;
-  if (key.Open(HKEY_CURRENT_USER, kRunRegPath, KEY_READ) != ERROR_SUCCESS) return false;
-  std::wstring val;
-  return key.QueryString(kRunValueName, val) == ERROR_SUCCESS && !val.empty();
-}
+    hwndHost_ = CreateWindowExW(0, kTrayClassName, L"Suborno IME Host", WS_OVERLAPPEDWINDOW,
+                                0, 0, 0, 0, nullptr, nullptr, hInst_, this);
+    if (!hwndHost_) return false;
 
-void SetAutoStartEnabled(bool enable) {
-  RegKey key;
-  if (key.Create(HKEY_CURRENT_USER, kRunRegPath, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) return;
-  if (enable) {
-    wchar_t exePath[MAX_PATH] = {};
-    if (GetModuleFileNameW(nullptr, exePath, ARRAYSIZE(exePath)) > 0) {
-      std::wstring cmd = std::wstring(L"\"") + exePath + L"\" --tray";
-      key.SetString(kRunValueName, cmd);
-    }
-  } else {
-    RegDeleteValueW(key.Get(), kRunValueName);
-  }
-}
+    wmSettingsChanged_ = RegisterWindowMessageW(SUBORNO_SYNC_MSG_NAME);
 
-void UpdateTrayTooltip() {
-  const SettingsState st = SettingsStore::Load();
-  const wchar_t* layoutName = L"Borno Phonetic";
-  for (const auto& entry : kLayouts) {
-    if (entry.id == st.currentLayout) {
-      layoutName = entry.label;
-      break;
-    }
-  }
-  const std::wstring tip = std::wstring(L"Suborno IME — ") +
-                           (st.imeEnabled ? L"Bangla" : L"English") +
-                           L" (" + layoutName + L")";
-  wcsncpy_s(g_nid.szTip, tip.c_str(), _TRUNCATE);
-  Shell_NotifyIconW(NIM_MODIFY, &g_nid);
-}
-
-void SyncMainControlUI(HWND hDlg) {
-  if (!hDlg) return;
-  const SettingsState st = SettingsStore::Load();
-  HWND hCombo = GetDlgItem(hDlg, IDC_COMBO_LAYOUT);
-  int sel = 0;
-  for (int i = 0; i < static_cast<int>(std::size(kLayouts)); ++i) {
-    if (kLayouts[i].id == st.currentLayout) {
-      sel = i;
-      break;
-    }
-  }
-  SendMessageW(hCombo, CB_SETCURSEL, sel, 0);
-  CheckDlgButton(hDlg, IDC_CHK_IME_ENABLED, st.imeEnabled ? BST_CHECKED : BST_UNCHECKED);
-  SetDlgItemTextW(hDlg, IDC_TXT_STATUS,
-                  st.imeEnabled ? L"Status: Bangla Active (Ctrl+Alt+B to toggle)"
-                                : L"Status: English Passthrough (Ctrl+Alt+B to toggle)");
-}
-
-INT_PTR CALLBACK AboutDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM /*lParam*/) {
-  if (msg == WM_INITDIALOG) return TRUE;
-  if (msg == WM_COMMAND && (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL)) {
-    EndDialog(hDlg, LOWORD(wParam));
-    return TRUE;
-  }
-  return FALSE;
-}
-
-INT_PTR CALLBACK KeymapDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM /*lParam*/) {
-  if (msg == WM_INITDIALOG) {
-    const wchar_t* kRef =
-        L"SUBORNO IME — KEYBOARD LAYOUT QUICK REFERENCE\r\n"
-        L"==============================================\r\n\r\n"
-        L"Global Toggle Shortcut: Ctrl + Alt + B  (Bangla / English passthrough)\r\n\r\n"
-        L"1. Borno Phonetic:\r\n"
-        L"   - Type Bangla phonetically (e.g., ami -> আমি, bangla -> বাংলা, kkh -> ক্ষ)\r\n"
-        L"   - Escape to English with backslash (\\)\r\n\r\n"
-        L"2. Avro Phonetic:\r\n"
-        L"   - Standard Avro phonetic rules + ac.json dictionary auto-correct\r\n"
-        L"   - Use ` (backtick) as join-breaker\r\n\r\n"
-        L"3. Khipro:\r\n"
-        L"   - Compositional Bangla input powered by bn-khipro.mim\r\n\r\n"
-        L"4. National (Jatiyo) & 5. Probhat:\r\n"
-        L"   - Fixed layouts supporting Normal (Unicode) and Traditional pre-base kar order.\r\n";
-    SetDlgItemTextW(hDlg, IDC_EDT_KEYMAP, kRef);
-    return TRUE;
-  }
-  if (msg == WM_COMMAND && (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL)) {
-    EndDialog(hDlg, LOWORD(wParam));
-    return TRUE;
-  }
-  return FALSE;
-}
-
-INT_PTR CALLBACK SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM /*lParam*/) {
-  switch (msg) {
-    case WM_INITDIALOG: {
-      const SettingsState st = SettingsStore::Load();
-      auto hasLayout = [&](LayoutId id) {
-        return std::find(st.enabledLayouts.begin(), st.enabledLayouts.end(), id) !=
-               st.enabledLayouts.end();
-      };
-      CheckDlgButton(hDlg, IDC_CHK_BORNO, hasLayout(LayoutId::BornoPhonetic) ? BST_CHECKED : BST_UNCHECKED);
-      CheckDlgButton(hDlg, IDC_CHK_AVRO, hasLayout(LayoutId::AvroPhonetic) ? BST_CHECKED : BST_UNCHECKED);
-      CheckDlgButton(hDlg, IDC_CHK_KHIPRO, hasLayout(LayoutId::Khipro) ? BST_CHECKED : BST_UNCHECKED);
-      CheckDlgButton(hDlg, IDC_CHK_NATIONAL, hasLayout(LayoutId::National) ? BST_CHECKED : BST_UNCHECKED);
-      CheckDlgButton(hDlg, IDC_CHK_PROBHAT, hasLayout(LayoutId::Probhat) ? BST_CHECKED : BST_UNCHECKED);
-      CheckDlgButton(hDlg, IDC_CHK_AUTOCORRECT, st.phoneticAutoCorrect ? BST_CHECKED : BST_UNCHECKED);
-      CheckDlgButton(hDlg, IDC_CHK_TRADITIONAL,
-                     st.typingStyle == TypingStyle::Traditional ? BST_CHECKED : BST_UNCHECKED);
-      CheckDlgButton(hDlg, IDC_CHK_AUTOSTART, IsAutoStartEnabled() ? BST_CHECKED : BST_UNCHECKED);
-      return TRUE;
-    }
-    case WM_COMMAND: {
-      const WORD id = LOWORD(wParam);
-      if (id == IDC_CHK_BORNO || id == IDC_CHK_AVRO || id == IDC_CHK_KHIPRO ||
-          id == IDC_CHK_NATIONAL || id == IDC_CHK_PROBHAT) {
-        if (IsDlgButtonChecked(hDlg, IDC_CHK_BORNO) == BST_UNCHECKED &&
-            IsDlgButtonChecked(hDlg, IDC_CHK_AVRO) == BST_UNCHECKED &&
-            IsDlgButtonChecked(hDlg, IDC_CHK_KHIPRO) == BST_UNCHECKED &&
-            IsDlgButtonChecked(hDlg, IDC_CHK_NATIONAL) == BST_UNCHECKED &&
-            IsDlgButtonChecked(hDlg, IDC_CHK_PROBHAT) == BST_UNCHECKED) {
-          CheckDlgButton(hDlg, id, BST_CHECKED);
-        }
-        return TRUE;
-      }
-      if (id == IDOK) {
-        SettingsState st = SettingsStore::Load();
-        st.enabledLayouts.clear();
-        if (IsDlgButtonChecked(hDlg, IDC_CHK_BORNO) == BST_CHECKED)
-          st.enabledLayouts.push_back(LayoutId::BornoPhonetic);
-        if (IsDlgButtonChecked(hDlg, IDC_CHK_AVRO) == BST_CHECKED)
-          st.enabledLayouts.push_back(LayoutId::AvroPhonetic);
-        if (IsDlgButtonChecked(hDlg, IDC_CHK_KHIPRO) == BST_CHECKED)
-          st.enabledLayouts.push_back(LayoutId::Khipro);
-        if (IsDlgButtonChecked(hDlg, IDC_CHK_NATIONAL) == BST_CHECKED)
-          st.enabledLayouts.push_back(LayoutId::National);
-        if (IsDlgButtonChecked(hDlg, IDC_CHK_PROBHAT) == BST_CHECKED)
-          st.enabledLayouts.push_back(LayoutId::Probhat);
-        if (st.enabledLayouts.empty()) {
-          st.enabledLayouts.push_back(LayoutId::BornoPhonetic);
-        }
-        if (std::find(st.enabledLayouts.begin(), st.enabledLayouts.end(), st.currentLayout) ==
-            st.enabledLayouts.end()) {
-          st.currentLayout = st.enabledLayouts.front();
-        }
-        st.phoneticAutoCorrect = (IsDlgButtonChecked(hDlg, IDC_CHK_AUTOCORRECT) == BST_CHECKED);
-        st.typingStyle = (IsDlgButtonChecked(hDlg, IDC_CHK_TRADITIONAL) == BST_CHECKED)
-                             ? TypingStyle::Traditional
-                             : TypingStyle::Normal;
-        SettingsStore::Save(st);
-        SetAutoStartEnabled(IsDlgButtonChecked(hDlg, IDC_CHK_AUTOSTART) == BST_CHECKED);
-        SettingsStore::NotifySettingsChanged();
-        UpdateTrayTooltip();
-        SyncMainControlUI(g_hwndControl);
-        EndDialog(hDlg, IDOK);
-        return TRUE;
-      }
-      if (id == IDCANCEL) {
-        EndDialog(hDlg, IDCANCEL);
-        return TRUE;
-      }
-      break;
-    }
-  }
-  return FALSE;
-}
-
-INT_PTR CALLBACK MainControlDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM /*lParam*/) {
-  switch (msg) {
-    case WM_INITDIALOG: {
-      g_hwndControl = hDlg;
-      HWND hCombo = GetDlgItem(hDlg, IDC_COMBO_LAYOUT);
-      for (const auto& entry : kLayouts) {
-        SendMessageW(hCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(entry.label));
-      }
-      HICON hIcon = LoadIconW(g_hInst, MAKEINTRESOURCEW(IDI_APP_ICON));
-      SendMessageW(hDlg, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hIcon));
-      SendMessageW(hDlg, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hIcon));
-      SyncMainControlUI(hDlg);
-      return TRUE;
-    }
-    case WM_COMMAND: {
-      const WORD id = LOWORD(wParam);
-      const WORD code = HIWORD(wParam);
-      if (id == IDC_COMBO_LAYOUT && code == CBN_SELCHANGE) {
-        const int idx = static_cast<int>(SendDlgItemMessageW(hDlg, IDC_COMBO_LAYOUT, CB_GETCURSEL, 0, 0));
-        if (idx >= 0 && idx < static_cast<int>(std::size(kLayouts))) {
-          SettingsState st = SettingsStore::Load();
-          st.currentLayout = kLayouts[idx].id;
-          SettingsStore::Save(st);
-          SettingsStore::NotifySettingsChanged();
-          UpdateTrayTooltip();
-          SyncMainControlUI(hDlg);
-        }
-        return TRUE;
-      }
-      if (id == IDC_CHK_IME_ENABLED) {
-        SettingsState st = SettingsStore::Load();
-        st.imeEnabled = (IsDlgButtonChecked(hDlg, IDC_CHK_IME_ENABLED) == BST_CHECKED);
-        SettingsStore::Save(st);
-        SettingsStore::NotifySettingsChanged();
-        UpdateTrayTooltip();
-        SyncMainControlUI(hDlg);
-        return TRUE;
-      }
-      if (id == IDC_BTN_SETTINGS) {
-        DialogBoxW(g_hInst, MAKEINTRESOURCEW(IDD_SETTINGS), hDlg, SettingsDlgProc);
-        return TRUE;
-      }
-      if (id == IDC_BTN_KEYMAP) {
-        DialogBoxW(g_hInst, MAKEINTRESOURCEW(IDD_KEYMAP), hDlg, KeymapDlgProc);
-        return TRUE;
-      }
-      if (id == IDC_BTN_ABOUT) {
-        DialogBoxW(g_hInst, MAKEINTRESOURCEW(IDD_ABOUT), hDlg, AboutDlgProc);
-        return TRUE;
-      }
-      if (id == IDC_BTN_HIDE || id == IDCANCEL) {
-        ShowWindow(hDlg, SW_HIDE);
-        return TRUE;
-      }
-      break;
-    }
-    case WM_CLOSE:
-      ShowWindow(hDlg, SW_HIDE);
-      return TRUE;
-  }
-  return FALSE;
-}
-
-void ShowControlWindow() {
-  if (!g_hwndControl) {
-    g_hwndControl = CreateDialogW(g_hInst, MAKEINTRESOURCEW(IDD_MAIN_CONTROL), g_hwndMain,
-                                  MainControlDlgProc);
-  }
-  if (g_hwndControl) {
-    SyncMainControlUI(g_hwndControl);
-    ShowWindow(g_hwndControl, SW_SHOWNORMAL);
-    SetForegroundWindow(g_hwndControl);
-  }
-}
-
-void ShowTrayContextMenu(HWND hwnd) {
-  HMENU hMenu = CreatePopupMenu();
-  if (!hMenu) return;
-
-  const SettingsState st = SettingsStore::Load();
-  AppendMenuW(hMenu, MF_STRING, IDM_TRAY_OPEN, L"Open Suborno Control Panel");
-  AppendMenuW(hMenu, MF_STRING | (st.imeEnabled ? MF_CHECKED : 0), IDM_TRAY_TOGGLE,
-              L"Bangla Mode (Ctrl+Alt+B)");
-  AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(hMenu, MF_STRING | (st.currentLayout == LayoutId::BornoPhonetic ? MF_CHECKED : 0),
-              IDM_TRAY_BORNO, L"Borno Phonetic");
-  AppendMenuW(hMenu, MF_STRING | (st.currentLayout == LayoutId::AvroPhonetic ? MF_CHECKED : 0),
-              IDM_TRAY_AVRO, L"Avro Phonetic");
-  AppendMenuW(hMenu, MF_STRING | (st.currentLayout == LayoutId::Khipro ? MF_CHECKED : 0),
-              IDM_TRAY_KHIPRO, L"Khipro");
-  AppendMenuW(hMenu, MF_STRING | (st.currentLayout == LayoutId::National ? MF_CHECKED : 0),
-              IDM_TRAY_NATIONAL, L"National (Jatiyo)");
-  AppendMenuW(hMenu, MF_STRING | (st.currentLayout == LayoutId::Probhat ? MF_CHECKED : 0),
-              IDM_TRAY_PROBHAT, L"Probhat");
-  AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(hMenu, MF_STRING, IDM_TRAY_SETTINGS, L"Settings...");
-  AppendMenuW(hMenu, MF_STRING, IDM_TRAY_KEYMAP, L"Keymap Reference...");
-  AppendMenuW(hMenu, MF_STRING, IDM_TRAY_ABOUT, L"About & License...");
-  AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(hMenu, MF_STRING, IDM_TRAY_EXIT, L"Exit Suborno");
-
-  POINT pt{};
-  GetCursorPos(&pt);
-  SetForegroundWindow(hwnd);
-  TrackPopupMenu(hMenu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd, nullptr);
-  DestroyMenu(hMenu);
-}
-
-LRESULT CALLBACK TrayHostWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-  if (g_wmSettingsChanged != 0 && msg == g_wmSettingsChanged) {
+    nid_.cbSize = sizeof(NOTIFYICONDATAW);
+    nid_.hWnd = hwndHost_;
+    nid_.uID = 1;
+    nid_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    nid_.uCallbackMessage = WM_TRAY_ICON;
+    nid_.hIcon = LoadIconW(hInst_, MAKEINTRESOURCEW(IDI_APP_ICON));
+    Shell_NotifyIconW(NIM_ADD, &nid_);
     UpdateTrayTooltip();
-    SyncMainControlUI(g_hwndControl);
-    return 0;
+
+    topbar_ = std::make_unique<suborno::app::TopbarWindow>(hInst_, this);
+    settingsWin_ = std::make_unique<suborno::app::SettingsWindow>(hInst_, this);
+    oskWin_ = std::make_unique<suborno::app::OskWindow>(hInst_, this);
+    layoutWin_ = std::make_unique<suborno::app::LayoutEditorWindow>(hInst_, this);
+    syncTypeWin_ = std::make_unique<suborno::app::SyncTypeWindow>(hInst_);
+    aboutWin_ = std::make_unique<suborno::app::AboutWindow>(hInst_);
+
+    topbar_->Create();
+    return true;
   }
 
-  switch (msg) {
-    case WM_TRAY_ICON:
-      if (lParam == WM_LBUTTONDBLCLK || lParam == WM_LBUTTONUP) {
-        ShowControlWindow();
-      } else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
-        ShowTrayContextMenu(hwnd);
+  void Shutdown() {
+    if (topbar_) topbar_->Destroy();
+    if (settingsWin_) settingsWin_->Destroy();
+    if (oskWin_) oskWin_->Destroy();
+    if (layoutWin_) layoutWin_->Destroy();
+    if (syncTypeWin_) syncTypeWin_->Destroy();
+    if (aboutWin_) aboutWin_->Destroy();
+    Shell_NotifyIconW(NIM_DELETE, &nid_);
+  }
+
+  void ApplyStartupCommand(const std::wstring& cmdLine) {
+    if (cmdLine.find(L"--settings") != std::wstring::npos) {
+      ShowSettings();
+    } else if (cmdLine.find(L"--osk") != std::wstring::npos) {
+      ShowOsk();
+    } else if (cmdLine.find(L"--tray") != std::wstring::npos) {
+      if (topbar_ && settings_.topbarVisible) {
+        topbar_->Show(true);
       }
-      return 0;
-    case WM_COMMAND: {
-      SettingsState st = SettingsStore::Load();
-      switch (LOWORD(wParam)) {
-        case IDM_TRAY_OPEN:     ShowControlWindow(); break;
-        case IDM_TRAY_TOGGLE:   st.imeEnabled = !st.imeEnabled; break;
-        case IDM_TRAY_BORNO:    st.currentLayout = LayoutId::BornoPhonetic; break;
-        case IDM_TRAY_AVRO:     st.currentLayout = LayoutId::AvroPhonetic; break;
-        case IDM_TRAY_KHIPRO:   st.currentLayout = LayoutId::Khipro; break;
-        case IDM_TRAY_NATIONAL: st.currentLayout = LayoutId::National; break;
-        case IDM_TRAY_PROBHAT:  st.currentLayout = LayoutId::Probhat; break;
-        case IDM_TRAY_SETTINGS:
-          DialogBoxW(g_hInst, MAKEINTRESOURCEW(IDD_SETTINGS), hwnd, SettingsDlgProc);
-          return 0;
-        case IDM_TRAY_KEYMAP:
-          DialogBoxW(g_hInst, MAKEINTRESOURCEW(IDD_KEYMAP), hwnd, KeymapDlgProc);
-          return 0;
-        case IDM_TRAY_ABOUT:
-          DialogBoxW(g_hInst, MAKEINTRESOURCEW(IDD_ABOUT), hwnd, AboutDlgProc);
-          return 0;
-        case IDM_TRAY_EXIT:
-          PostQuitMessage(0);
-          return 0;
-        default:
-          return 0;
+    } else {
+      settings_.topbarVisible = true;
+      SettingsStore::Save(settings_);
+      if (topbar_) topbar_->Show(true);
+    }
+  }
+
+  // IAppController
+  void ApplySettings(const SettingsState& newState,
+                     bool updateAutoStart,
+                     bool autoStartEnabled) override {
+    settings_ = newState;
+    suborno::engine::ClampSettings(settings_);
+    SettingsStore::Save(settings_);
+    if (updateAutoStart) {
+      SetAutoStartEnabled(autoStartEnabled);
+    }
+    SettingsStore::NotifySettingsChanged();
+    BroadcastRefreshToWindows();
+  }
+
+  bool IsAutoStartEnabled() const override {
+    RegKey key;
+    if (key.Open(HKEY_CURRENT_USER, kRunRegPath, KEY_READ) != ERROR_SUCCESS) return false;
+    std::wstring val;
+    return key.QueryString(kRunValueName, val) == ERROR_SUCCESS && !val.empty();
+  }
+
+  void ToggleImeEnabled() override {
+    settings_.imeEnabled = !settings_.imeEnabled;
+    PersistAndSync();
+  }
+
+  void SetLayoutAndStyle(LayoutId layout, TypingStyle style) override {
+    settings_.currentLayout = layout;
+    settings_.typingStyle = style;
+    settings_.imeEnabled = true;
+    PersistAndSync();
+  }
+
+  void SetTheme(ThemeId theme) override {
+    settings_.theme = theme;
+    PersistAndSync();
+  }
+
+  void ToggleShowCandidateWindow() override {
+    settings_.showCandidateWindow = !settings_.showCandidateWindow;
+    PersistAndSync();
+  }
+
+  void ToggleNextWordPrediction() override {
+    settings_.nextWordPrediction = !settings_.nextWordPrediction;
+    PersistAndSync();
+  }
+
+  void ClearLearntWords() override {
+    SettingsStore::ClearLearntWords();
+  }
+
+  void ClearCandidateChoices() override {
+    SettingsStore::ClearCandidateChoices();
+    SettingsStore::NotifySettingsChanged();
+  }
+
+  void ShowSettings() override {
+    if (settingsWin_) settingsWin_->Show(hwndHost_);
+  }
+
+  void ShowOsk() override {
+    if (oskWin_) oskWin_->Show();
+  }
+
+  void ShowLayoutEditor() override {
+    if (layoutWin_) layoutWin_->Show(settings_);
+  }
+
+  void ShowSyncType() override {
+    if (syncTypeWin_) syncTypeWin_->Show(settings_.theme);
+  }
+
+  void ShowAbout() override {
+    if (aboutWin_) aboutWin_->Show(settings_.theme, false);
+  }
+
+  void ShowLicenseViewer() override {
+    if (aboutWin_) aboutWin_->Show(settings_.theme, true);
+  }
+
+  void OpenDocumentation() override {
+    const std::wstring modDir = suborno::tsf::GetModuleDirectory(hInst_);
+    const std::wstring docPaths[2] = {
+        modDir + L"\\docs\\KEYBOARD_LAYOUTS.md",
+        modDir + L"\\..\\..\\docs\\KEYBOARD_LAYOUTS.md",
+    };
+    for (const auto& p : docPaths) {
+      if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        ShellExecuteW(nullptr, L"open", p.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        return;
       }
-      SettingsStore::Save(st);
-      SettingsStore::NotifySettingsChanged();
-      UpdateTrayTooltip();
-      SyncMainControlUI(g_hwndControl);
+    }
+    ShowLicenseViewer();
+  }
+
+  void SwitchToTray() override {
+    settings_.topbarVisible = false;
+    PersistAndSync();
+  }
+
+  void ExitApp() override {
+    PostQuitMessage(0);
+  }
+
+ private:
+  void SetAutoStartEnabled(bool enable) {
+    RegKey key;
+    if (key.Create(HKEY_CURRENT_USER, kRunRegPath, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) return;
+    if (enable) {
+      wchar_t exePath[MAX_PATH] = {};
+      if (GetModuleFileNameW(nullptr, exePath, ARRAYSIZE(exePath)) > 0) {
+        const std::wstring cmd = std::wstring(L"\"") + exePath + L"\" --tray";
+        key.SetString(kRunValueName, cmd);
+      }
+    } else {
+      RegDeleteValueW(key.Get(), kRunValueName);
+    }
+  }
+
+  void PersistAndSync() {
+    SettingsStore::Save(settings_);
+    SettingsStore::NotifySettingsChanged();
+    BroadcastRefreshToWindows();
+  }
+
+  void BroadcastRefreshToWindows() {
+    UpdateTrayTooltip();
+    if (topbar_) topbar_->UpdateFromSettings(settings_);
+    if (oskWin_) oskWin_->UpdateFromSettings(settings_);
+    if (settingsWin_) settingsWin_->RefreshTheme(settings_.theme);
+    if (layoutWin_) layoutWin_->RefreshTheme(settings_.theme);
+    if (syncTypeWin_) syncTypeWin_->RefreshTheme(settings_.theme);
+    if (aboutWin_) aboutWin_->RefreshTheme(settings_.theme);
+  }
+
+  void UpdateTrayTooltip() {
+    const std::wstring layoutName =
+        suborno::app::draw::Utf8ToWide(suborno::engine::LayoutDisplayName(settings_.currentLayout));
+    const std::wstring tip = std::wstring(L"Suborno IME - ") +
+                             (settings_.imeEnabled ? L"Bangla" : L"English") +
+                             L" (" + layoutName + L")";
+    wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &nid_);
+  }
+
+  void ShowTrayMenu() {
+    enum TrayCmd : UINT {
+      T_SHOW_TOPBAR = 7001,
+      T_SYNCTYPE,
+      T_BORNO,
+      T_AVRO,
+      T_KHIPRO,
+      T_NAT_NORM,
+      T_NAT_TRAD,
+      T_PROB_NORM,
+      T_PROB_TRAD,
+      T_ENC_UNI,
+      T_LAYOUT_EDITOR,
+      T_SUGG_BAR,
+      T_NEXT_WORD,
+      T_SETTINGS,
+      T_OSK,
+      T_LICENSE,
+      T_EXIT,
+    };
+
+    const bool isNat = (settings_.currentLayout == LayoutId::National);
+    const bool isProb = (settings_.currentLayout == LayoutId::Probhat);
+    const bool isTrad = (settings_.typingStyle == TypingStyle::Traditional);
+
+    std::vector<suborno::app::ThemedMenuItem> items{
+        suborno::app::ThemedMenuItem::Action(T_SHOW_TOPBAR, L"Show Topbar", settings_.topbarVisible),
+        suborno::app::ThemedMenuItem::Action(T_SYNCTYPE, L"SyncType"),
+        suborno::app::ThemedMenuItem::Submenu(L"Keyboard Layout", {
+            suborno::app::ThemedMenuItem::Action(T_BORNO, L"Borno", false,
+                                                 settings_.currentLayout == LayoutId::BornoPhonetic),
+            suborno::app::ThemedMenuItem::Action(T_AVRO, L"Avro", false,
+                                                 settings_.currentLayout == LayoutId::AvroPhonetic),
+            suborno::app::ThemedMenuItem::Action(T_KHIPRO, L"Khipro", false,
+                                                 settings_.currentLayout == LayoutId::Khipro),
+            suborno::app::ThemedMenuItem::Submenu(L"National", {
+                suborno::app::ThemedMenuItem::Action(T_NAT_NORM, L"Normal", false, isNat && !isTrad),
+                suborno::app::ThemedMenuItem::Action(T_NAT_TRAD, L"Traditional", false, isNat && isTrad),
+            }),
+            suborno::app::ThemedMenuItem::Submenu(L"Probhat", {
+                suborno::app::ThemedMenuItem::Action(T_PROB_NORM, L"Normal", false, isProb && !isTrad),
+                suborno::app::ThemedMenuItem::Action(T_PROB_TRAD, L"Traditional", false, isProb && isTrad),
+            }),
+        }),
+        suborno::app::ThemedMenuItem::Submenu(L"Encoding", {
+            suborno::app::ThemedMenuItem::Action(T_ENC_UNI, L"Unicode", false, true),
+        }),
+        suborno::app::ThemedMenuItem::Action(T_LAYOUT_EDITOR, L"Keyboard Layout Editor"),
+        suborno::app::ThemedMenuItem::Separator(),
+        suborno::app::ThemedMenuItem::Submenu(L"Suggestion Bar", {
+            suborno::app::ThemedMenuItem::Action(T_SUGG_BAR, L"Show Suggestion Bar",
+                                                 settings_.showCandidateWindow),
+            suborno::app::ThemedMenuItem::Action(T_NEXT_WORD, L"Next Word Prediction",
+                                                 settings_.nextWordPrediction),
+        }),
+        suborno::app::ThemedMenuItem::Action(T_SETTINGS, L"Settings..."),
+        suborno::app::ThemedMenuItem::Action(T_OSK, L"On-Screen Keyboard"),
+        suborno::app::ThemedMenuItem::Action(T_LICENSE, L"License & Credits..."),
+        suborno::app::ThemedMenuItem::Separator(),
+        suborno::app::ThemedMenuItem::Action(T_EXIT, L"Exit"),
+    };
+
+    POINT pt{};
+    GetCursorPos(&pt);
+    const auto& pal = suborno::tsf::GetThemePalette(settings_.theme);
+    const UINT cmd = suborno::app::ThemedMenu::Track(hInst_, hwndHost_, pt, items, pal, true, 210);
+
+    switch (cmd) {
+      case T_SHOW_TOPBAR:
+        settings_.topbarVisible = !settings_.topbarVisible;
+        PersistAndSync();
+        break;
+      case T_SYNCTYPE:      ShowSyncType(); break;
+      case T_BORNO:         SetLayoutAndStyle(LayoutId::BornoPhonetic, TypingStyle::Normal); break;
+      case T_AVRO:          SetLayoutAndStyle(LayoutId::AvroPhonetic, TypingStyle::Normal); break;
+      case T_KHIPRO:        SetLayoutAndStyle(LayoutId::Khipro, TypingStyle::Normal); break;
+      case T_NAT_NORM:      SetLayoutAndStyle(LayoutId::National, TypingStyle::Normal); break;
+      case T_NAT_TRAD:      SetLayoutAndStyle(LayoutId::National, TypingStyle::Traditional); break;
+      case T_PROB_NORM:     SetLayoutAndStyle(LayoutId::Probhat, TypingStyle::Normal); break;
+      case T_PROB_TRAD:     SetLayoutAndStyle(LayoutId::Probhat, TypingStyle::Traditional); break;
+      case T_LAYOUT_EDITOR: ShowLayoutEditor(); break;
+      case T_SUGG_BAR:      ToggleShowCandidateWindow(); break;
+      case T_NEXT_WORD:     ToggleNextWordPrediction(); break;
+      case T_SETTINGS:      ShowSettings(); break;
+      case T_OSK:           ShowOsk(); break;
+      case T_LICENSE:       ShowAbout(); break;
+      case T_EXIT:          ExitApp(); break;
+      default: break;
+    }
+  }
+
+  static LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    AppHost* self = nullptr;
+    if (msg == WM_NCCREATE) {
+      auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+      self = static_cast<AppHost*>(cs->lpCreateParams);
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    } else {
+      self = reinterpret_cast<AppHost*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    }
+    if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+    if (self->wmSettingsChanged_ != 0 && msg == self->wmSettingsChanged_) {
+      self->settings_ = SettingsStore::Load();
+      self->BroadcastRefreshToWindows();
       return 0;
     }
-    case WM_CLOSE:
-    case WM_DESTROY:
-      PostQuitMessage(0);
-      return 0;
-    default:
-      return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+    switch (msg) {
+      case WM_TRAY_ICON:
+        if (lParam == WM_LBUTTONUP) {
+          self->settings_.topbarVisible = true;
+          self->PersistAndSync();
+        } else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
+          self->ShowTrayMenu();
+        }
+        return 0;
+      case WM_COMMAND:
+        if (LOWORD(wParam) == IDM_TRAY_OPEN) {
+          self->settings_.topbarVisible = true;
+          self->PersistAndSync();
+          self->ShowSettings();
+          return 0;
+        }
+        break;
+      case WM_CLOSE:
+      case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+      default:
+        break;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
   }
-}
+
+  HINSTANCE hInst_ = nullptr;
+  HWND hwndHost_ = nullptr;
+  NOTIFYICONDATAW nid_{};
+  UINT wmSettingsChanged_ = 0;
+  SettingsState settings_;
+
+  std::unique_ptr<suborno::app::TopbarWindow> topbar_;
+  std::unique_ptr<suborno::app::SettingsWindow> settingsWin_;
+  std::unique_ptr<suborno::app::OskWindow> oskWin_;
+  std::unique_ptr<suborno::app::LayoutEditorWindow> layoutWin_;
+  std::unique_ptr<suborno::app::SyncTypeWindow> syncTypeWin_;
+  std::unique_ptr<suborno::app::AboutWindow> aboutWin_;
+};
 
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, int /*nCmdShow*/) {
-  g_hInst = hInstance;
   const std::wstring cmdLine = lpCmdLine ? lpCmdLine : L"";
 
   if (cmdLine.find(L"--quit") != std::wstring::npos) {
@@ -403,47 +430,21 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
 
   INITCOMMONCONTROLSEX icc{sizeof(INITCOMMONCONTROLSEX), ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES};
   InitCommonControlsEx(&icc);
-  g_wmSettingsChanged = RegisterWindowMessageW(SUBORNO_SYNC_MSG_NAME);
 
-  WNDCLASSEXW wc{};
-  wc.cbSize = sizeof(WNDCLASSEXW);
-  wc.lpfnWndProc = TrayHostWndProc;
-  wc.hInstance = g_hInst;
-  wc.lpszClassName = kTrayClassName;
-  RegisterClassExW(&wc);
-
-  g_hwndMain = CreateWindowExW(0, kTrayClassName, L"Suborno IME Host", WS_OVERLAPPEDWINDOW,
-                               0, 0, 0, 0, nullptr, nullptr, g_hInst, nullptr);
-  if (!g_hwndMain) {
+  AppHost host(hInstance);
+  if (!host.Create()) {
     if (hMutex) CloseHandle(hMutex);
     return 1;
   }
-
-  g_nid.cbSize = sizeof(NOTIFYICONDATAW);
-  g_nid.hWnd = g_hwndMain;
-  g_nid.uID = 1;
-  g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-  g_nid.uCallbackMessage = WM_TRAY_ICON;
-  g_nid.hIcon = LoadIconW(g_hInst, MAKEINTRESOURCEW(IDI_APP_ICON));
-  Shell_NotifyIconW(NIM_ADD, &g_nid);
-  UpdateTrayTooltip();
-
-  if (cmdLine.find(L"--settings") != std::wstring::npos) {
-    DialogBoxW(g_hInst, MAKEINTRESOURCEW(IDD_SETTINGS), g_hwndMain, SettingsDlgProc);
-  } else if (cmdLine.find(L"--tray") == std::wstring::npos) {
-    ShowControlWindow();
-  }
+  host.ApplyStartupCommand(cmdLine);
 
   MSG msg{};
   while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-    if (g_hwndControl && IsDialogMessageW(g_hwndControl, &msg)) {
-      continue;
-    }
     TranslateMessage(&msg);
     DispatchMessageW(&msg);
   }
 
-  Shell_NotifyIconW(NIM_DELETE, &g_nid);
+  host.Shutdown();
   if (hMutex) CloseHandle(hMutex);
   return static_cast<int>(msg.wParam);
 }

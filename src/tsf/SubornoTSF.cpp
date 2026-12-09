@@ -24,6 +24,11 @@ std::wstring Utf8ToWide(std::string_view utf8) {
   return std::wstring(reinterpret_cast<const wchar_t*>(u16.data()), u16.size());
 }
 
+std::string WideToUtf8(std::wstring_view wide) {
+  const std::u16string_view u16(reinterpret_cast<const char16_t*>(wide.data()), wide.size());
+  return suborno::engine::unicode::Utf16ToUtf8(u16);
+}
+
 class EditSession final : public ITfEditSession {
  public:
   using Callback = std::function<HRESULT(TfEditCookie)>;
@@ -148,11 +153,23 @@ void SubornoTSF::InitEngineResources() {
     const std::u16string u16(reinterpret_cast<const char16_t*>(khiproPath.data()), khiproPath.size());
     engine_.LoadKhiproSpec(suborno::engine::unicode::Utf16ToUtf8(u16));
   }
+  engine_.SetLearntChoices(SettingsStore::LoadLearntChoices());
 }
 
-void SubornoTSF::ReloadSettings() {
+void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   auto st = SettingsStore::Load();
+  if (isInitialActivation) {
+    if (st.startAs == suborno::engine::StartAsMode::English) {
+      st.imeEnabled = false;
+    } else if (st.startAs == suborno::engine::StartAsMode::Bangla) {
+      st.imeEnabled = true;
+    }
+    if (!st.rememberLastLayout) {
+      st.currentLayout = suborno::engine::LayoutId::BornoPhonetic;
+    }
+  }
   engine_.SetSettings(st);
+  CandidateWindow::GetInstance().ApplySettings(st);
   SyncGlobalSettings();
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
@@ -197,7 +214,7 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClien
   activateFlags_ = dwFlags;
 
   InitEngineResources();
-  ReloadSettings();
+  ReloadSettings(true);
 
   if (!InitThreadMgrEventSink() || !InitKeyEventSink() || !InitPreservedKeys() ||
       !InitActiveLanguageProfileNotifySink() || !InitThreadFocusSink() ||
@@ -220,6 +237,28 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClien
                      [this, idx](TfEditCookie ec) {
                        return DoEditSessionCandidateSelect(ec, pContext_, idx, 0);
                      });
+    } else if (showingNextWordPredictions_ && pThreadMgr_) {
+      ITfDocumentMgr* pDoc = nullptr;
+      ITfContext* pTopCtx = nullptr;
+      if (SUCCEEDED(pThreadMgr_->GetFocus(&pDoc)) && pDoc) {
+        if (SUCCEEDED(pDoc->GetTop(&pTopCtx)) && pTopCtx) {
+          const std::wstring wCand = CandidateWindow::GetInstance().GetCandidate(idx);
+          const std::string utf8 = WideToUtf8(wCand);
+          showingNextWordPredictions_ = false;
+          CandidateWindow::GetInstance().ClearCandidates();
+          if (!utf8.empty()) {
+            pTopCtx->AddRef();
+            RunEditSession(pTopCtx, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+                           [this, pTopCtx, utf8](TfEditCookie ec) {
+                             const HRESULT hr = DoEditSessionDirectUtf8(ec, pTopCtx, utf8 + " ");
+                             pTopCtx->Release();
+                             return hr;
+                           });
+          }
+          pTopCtx->Release();
+        }
+        pDoc->Release();
+      }
     }
   });
 
@@ -228,6 +267,7 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClien
 
 STDMETHODIMP SubornoTSF::Deactivate() {
   RequestSimpleCommit();
+  showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
   CandidateWindow::GetInstance().Destroy();
 
@@ -277,6 +317,7 @@ STDMETHODIMP SubornoTSF::OnEndEdit(_In_ ITfContext* /*pContext*/,
 STDMETHODIMP SubornoTSF::OnSetFocus(BOOL fForeground) {
   if (!fForeground) {
     RequestSimpleCommit();
+    showingNextWordPredictions_ = false;
     CandidateWindow::GetInstance().Hide();
   }
   return S_OK;
@@ -302,6 +343,9 @@ wchar_t SubornoTSF::TranslateVirtualKey(UINT vk) const {
   const UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
   BYTE kbdState[256] = {};
   if (!GetKeyboardState(kbdState)) return 0;
+  if (engine_.GetSettings().ignoreCapsLock) {
+    kbdState[VK_CAPITAL] &= ~0x01;
+  }
   static HKL hklUS = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
   HKL hkl = hklUS ? hklUS : GetKeyboardLayout(0);
   wchar_t wch = 0;
@@ -311,24 +355,45 @@ wchar_t SubornoTSF::TranslateVirtualKey(UINT vk) const {
   return 0;
 }
 
-bool SubornoTSF::IsShortcutCtrlAltB(WPARAM wParam) const {
-  if (wParam != 'B' && wParam != 'b') return false;
+bool SubornoTSF::IsToggleShortcut(WPARAM wParam) const {
   const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
   const bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
   const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-  return ctrl && alt && !shift;
+  const bool win = ((GetKeyState(VK_LWIN) & 0x8000) != 0) || ((GetKeyState(VK_RWIN) & 0x8000) != 0);
+
+  // Ctrl+Alt+B is always available as reliable fallback unless handled via preserved key
+  if (!preservedKeyRegistered_ && (wParam == 'B' || wParam == 'b') && ctrl && alt && !shift) {
+    return true;
+  }
+
+  using suborno::engine::LayoutShortcut;
+  switch (engine_.GetSettings().layoutShortcut) {
+    case LayoutShortcut::F1:  return (wParam == VK_F1) && !ctrl && !alt && !shift;
+    case LayoutShortcut::F2:  return (wParam == VK_F2) && !ctrl && !alt && !shift;
+    case LayoutShortcut::F3:  return (wParam == VK_F3) && !ctrl && !alt && !shift;
+    case LayoutShortcut::F4:  return (wParam == VK_F4) && !ctrl && !alt && !shift;
+    case LayoutShortcut::F10: return (wParam == VK_F10) && !ctrl && !alt && !shift;
+    case LayoutShortcut::F12: return (wParam == VK_F12) && !ctrl && !alt && !shift;
+    case LayoutShortcut::CtrlSpace: return (wParam == VK_SPACE) && ctrl && !alt && !shift;
+    case LayoutShortcut::AltShift:  return (wParam == VK_SHIFT) && alt && !ctrl;
+    case LayoutShortcut::WinSpace:  return (wParam == VK_SPACE) && win && !ctrl && !alt;
+    case LayoutShortcut::CtrlAltB:  return (wParam == 'B' || wParam == 'b') && ctrl && alt && !shift;
+    default: return false;
+  }
 }
 
-SubornoTSF::KeyAction SubornoTSF::ClassifyKeyDown(WPARAM wParam, char& outAscii) const {
+SubornoTSF::KeyAction SubornoTSF::ClassifyKeyDown(WPARAM wParam, char& outAscii, size_t& outCandIdx) const {
   outAscii = '\0';
+  outCandIdx = 0;
   if (IsKeyboardDisabled()) return KeyAction::None;
 
-  if (!preservedKeyRegistered_ && IsShortcutCtrlAltB(wParam)) {
+  if (IsToggleShortcut(wParam)) {
     return KeyAction::ToggleIme;
   }
 
   const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
   const bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+  const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
 
   if (ctrl) {
     if (g_isImeEnabled.load() && wParam == VK_BACK && IsComposing()) {
@@ -340,10 +405,32 @@ SubornoTSF::KeyAction SubornoTSF::ClassifyKeyDown(WPARAM wParam, char& outAscii)
     return KeyAction::None;
   }
 
+  const auto& st = engine_.GetSettings();
+
   if (CandidateWindow::GetInstance().IsVisible()) {
-    if (wParam == VK_UP) return KeyAction::CandidatePrev;
-    if (wParam == VK_DOWN || wParam == VK_TAB) return KeyAction::CandidateNext;
-    if (wParam == VK_SPACE || wParam == VK_RETURN) return KeyAction::CommitAndForward;
+    if (wParam == VK_UP || wParam == VK_LEFT) {
+      if (showingNextWordPredictions_ || st.orientation == suborno::engine::CandidateOrientation::Horizontal ||
+          wParam == VK_UP) {
+        return KeyAction::CandidatePrev;
+      }
+    }
+    if (wParam == VK_DOWN || wParam == VK_TAB ||
+        (wParam == VK_RIGHT && st.orientation == suborno::engine::CandidateOrientation::Horizontal)) {
+      return KeyAction::CandidateNext;
+    }
+    if (st.selectCandidateWithNumbers && !shift && wParam >= '1' && wParam <= '9') {
+      const size_t idx = static_cast<size_t>(wParam - '1');
+      if (idx < CandidateWindow::GetInstance().GetCandidateCount()) {
+        outCandIdx = idx;
+        return KeyAction::CandidateSelect;
+      }
+    }
+    if (IsComposing() && (wParam == VK_SPACE || wParam == VK_RETURN)) {
+      return KeyAction::CommitAndForward;
+    }
+    if (showingNextWordPredictions_ && wParam == VK_ESCAPE) {
+      return KeyAction::Cancel;
+    }
   }
 
   if (IsComposing()) {
@@ -353,6 +440,11 @@ SubornoTSF::KeyAction SubornoTSF::ClassifyKeyDown(WPARAM wParam, char& outAscii)
     if (wParam == VK_LEFT || wParam == VK_RIGHT || wParam == VK_HOME || wParam == VK_END) {
       return KeyAction::CommitAndForward;
     }
+  }
+
+  if (st.mapNumpadToBanglaNumbers && wParam >= VK_NUMPAD0 && wParam <= VK_NUMPAD9) {
+    outAscii = static_cast<char>('0' + (wParam - VK_NUMPAD0));
+    return KeyAction::NumpadDigit;
   }
 
   const wchar_t wch = TranslateVirtualKey(static_cast<UINT>(wParam));
@@ -369,7 +461,8 @@ STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext* /*pContext*/,
                                        BOOL* pIsEaten) {
   if (!pIsEaten) return E_INVALIDARG;
   char ch = '\0';
-  *pIsEaten = (ClassifyKeyDown(wParam, ch) != KeyAction::None) ? TRUE : FALSE;
+  size_t candIdx = 0;
+  *pIsEaten = (ClassifyKeyDown(wParam, ch, candIdx) != KeyAction::None) ? TRUE : FALSE;
   return S_OK;
 }
 
@@ -378,10 +471,11 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext* pContext,
                                    LPARAM /*lParam*/,
                                    BOOL* pIsEaten) {
   if (!pIsEaten) return E_INVALIDARG;
-  ReloadSettings();
+  ReloadSettings(false);
 
   char ch = '\0';
-  const KeyAction action = ClassifyKeyDown(wParam, ch);
+  size_t candIdx = 0;
+  const KeyAction action = ClassifyKeyDown(wParam, ch, candIdx);
   *pIsEaten = (action != KeyAction::None) ? TRUE : FALSE;
 
   switch (action) {
@@ -389,11 +483,27 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext* pContext,
       ToggleImeFromUi();
       break;
     case KeyAction::InputChar:
+      showingNextWordPredictions_ = false;
       RunEditSession(pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
                      [this, pContext, ch](TfEditCookie ec) {
                        return DoEditSessionChar(ec, pContext, ch);
                      });
       break;
+    case KeyAction::NumpadDigit: {
+      const char* bn = suborno::engine::MapAsciiDigitToBanglaUtf8(ch);
+      if (bn) {
+        showingNextWordPredictions_ = false;
+        const std::string utf8(bn);
+        RunEditSession(pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+                       [this, pContext, utf8](TfEditCookie ec) {
+                         if (IsComposing()) {
+                           DoEditSessionCommit(ec, pContext, 0);
+                         }
+                         return DoEditSessionDirectUtf8(ec, pContext, utf8);
+                       });
+      }
+      break;
+    }
     case KeyAction::Backspace:
       RunEditSession(pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
                      [this, pContext](TfEditCookie ec) {
@@ -401,6 +511,7 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext* pContext,
                      });
       break;
     case KeyAction::Cancel:
+      showingNextWordPredictions_ = false;
       RunEditSession(pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
                      [this, pContext](TfEditCookie ec) {
                        return DoEditSessionCancel(ec, pContext);
@@ -414,13 +525,29 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext* pContext,
                              : 0;
       RunEditSession(pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
                      [this, pContext, selIdx, forwardVk](TfEditCookie ec) {
-                       if (CandidateWindow::GetInstance().IsVisible()) {
+                       if (CandidateWindow::GetInstance().IsVisible() && !showingNextWordPredictions_) {
                          return DoEditSessionCandidateSelect(ec, pContext, static_cast<size_t>(selIdx), forwardVk);
                        }
                        return DoEditSessionCommit(ec, pContext, forwardVk);
                      });
       break;
     }
+    case KeyAction::CandidateSelect:
+      RunEditSession(pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+                     [this, pContext, candIdx](TfEditCookie ec) {
+                       if (showingNextWordPredictions_) {
+                         const std::wstring wCand = CandidateWindow::GetInstance().GetCandidate(candIdx);
+                         const std::string utf8 = WideToUtf8(wCand);
+                         showingNextWordPredictions_ = false;
+                         CandidateWindow::GetInstance().ClearCandidates();
+                         if (!utf8.empty()) {
+                           return DoEditSessionDirectUtf8(ec, pContext, utf8 + " ");
+                         }
+                         return S_OK;
+                       }
+                       return DoEditSessionCandidateSelect(ec, pContext, candIdx, 0);
+                     });
+      break;
     case KeyAction::CandidateNext:
       CandidateWindow::GetInstance().SelectNext();
       break;
@@ -467,6 +594,7 @@ STDMETHODIMP SubornoTSF::OnPreservedKey(ITfContext* /*pContext*/,
 STDMETHODIMP SubornoTSF::OnCompositionTerminated(TfEditCookie /*ecWrite*/,
                                                  _In_ ITfComposition* /*pComposition*/) {
   engine_.ProcessCancel();
+  showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
   if (pComposition_) {
     pComposition_->Release();
@@ -520,6 +648,7 @@ STDMETHODIMP SubornoTSF::OnSetThreadFocus() { return S_OK; }
 
 STDMETHODIMP SubornoTSF::OnKillThreadFocus() {
   RequestSimpleCommit();
+  showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().Hide();
   return S_OK;
 }
@@ -564,6 +693,8 @@ STDMETHODIMP SubornoTSF::GetLayout(_Out_ TKBLayoutType* ptkblayoutType,
 
 void SubornoTSF::ToggleImeFromUi() {
   RequestSimpleCommit();
+  showingNextWordPredictions_ = false;
+  CandidateWindow::GetInstance().ClearCandidates();
   engine_.ToggleImeEnabled();
   SyncGlobalSettings();
   SettingsStore::Save(engine_.GetSettings());
@@ -579,6 +710,8 @@ void SubornoTSF::ToggleImeFromUi() {
 
 void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
   RequestSimpleCommit();
+  showingNextWordPredictions_ = false;
+  CandidateWindow::GetInstance().ClearCandidates();
   engine_.SwitchToLayout(layout);
   SyncGlobalSettings();
   SettingsStore::Save(engine_.GetSettings());
@@ -679,6 +812,28 @@ void SubornoTSF::RequestSimpleCommit() {
                  });
 }
 
+void SubornoTSF::ShowNextWordPredictions(TfEditCookie ec,
+                                         ITfContext* pContext,
+                                         const std::string& committedWordUtf8) {
+  if (!engine_.GetSettings().showCandidateWindow || !engine_.GetSettings().nextWordPrediction) {
+    showingNextWordPredictions_ = false;
+    return;
+  }
+  const auto preds = engine_.PredictNextWords(committedWordUtf8);
+  if (preds.empty()) {
+    showingNextWordPredictions_ = false;
+    return;
+  }
+  std::vector<std::wstring> wPreds;
+  wPreds.reserve(preds.size());
+  for (const auto& p : preds) {
+    wPreds.push_back(Utf8ToWide(p));
+  }
+  showingNextWordPredictions_ = true;
+  CandidateWindow::GetInstance().SetCandidates(wPreds);
+  CandidateWindow::GetInstance().MoveToComposition(ec, pContext, nullptr);
+}
+
 HRESULT SubornoTSF::DoEditSessionChar(TfEditCookie ec, ITfContext* pContext, char ch) {
   HRESULT hr = EnsureComposition(ec, pContext);
   if (FAILED(hr)) return hr;
@@ -688,7 +843,8 @@ HRESULT SubornoTSF::DoEditSessionChar(TfEditCookie ec, ITfContext* pContext, cha
   hr = SetCompositionText(ec, pContext, wide);
   if (FAILED(hr)) return hr;
 
-  if (upd.candidatesUtf8.size() > 1) {
+  if (engine_.GetSettings().showCandidateWindow && !upd.candidatesUtf8.empty() &&
+      upd.candidatesUtf8.size() > 1) {
     std::vector<std::wstring> wCands;
     wCands.reserve(upd.candidatesUtf8.size());
     for (const auto& c : upd.candidatesUtf8) {
@@ -702,6 +858,30 @@ HRESULT SubornoTSF::DoEditSessionChar(TfEditCookie ec, ITfContext* pContext, cha
   return S_OK;
 }
 
+HRESULT SubornoTSF::DoEditSessionDirectUtf8(TfEditCookie ec,
+                                            ITfContext* pContext,
+                                            const std::string& utf8) {
+  if (utf8.empty()) return S_OK;
+  const std::wstring wide = Utf8ToWide(utf8);
+  ITfInsertAtSelection* pInsert = nullptr;
+  if (SUCCEEDED(pContext->QueryInterface(IID_ITfInsertAtSelection, reinterpret_cast<void**>(&pInsert))) &&
+      pInsert) {
+    ITfRange* pInsertedRange = nullptr;
+    pInsert->InsertTextAtSelection(ec, 0, wide.c_str(), static_cast<LONG>(wide.size()),
+                                   &pInsertedRange);
+    if (pInsertedRange) {
+      pInsertedRange->Collapse(ec, TF_ANCHOR_END);
+      TF_SELECTION sel{};
+      sel.range = pInsertedRange;
+      sel.style.ase = TF_AE_NONE;
+      pContext->SetSelection(ec, 1, &sel);
+      pInsertedRange->Release();
+    }
+    pInsert->Release();
+  }
+  return S_OK;
+}
+
 HRESULT SubornoTSF::DoEditSessionBackspace(TfEditCookie ec, ITfContext* pContext) {
   if (!IsComposing()) return S_OK;
   const auto upd = engine_.ProcessBackspace();
@@ -710,7 +890,7 @@ HRESULT SubornoTSF::DoEditSessionBackspace(TfEditCookie ec, ITfContext* pContext
   }
   const std::wstring wide = Utf8ToWide(upd.composedUtf8);
   HRESULT hr = SetCompositionText(ec, pContext, wide);
-  if (upd.candidatesUtf8.size() > 1) {
+  if (engine_.GetSettings().showCandidateWindow && upd.candidatesUtf8.size() > 1) {
     std::vector<std::wstring> wCands;
     for (const auto& c : upd.candidatesUtf8) wCands.push_back(Utf8ToWide(c));
     CandidateWindow::GetInstance().SetCandidates(wCands);
@@ -723,6 +903,7 @@ HRESULT SubornoTSF::DoEditSessionBackspace(TfEditCookie ec, ITfContext* pContext
 
 HRESULT SubornoTSF::DoEditSessionCancel(TfEditCookie ec, ITfContext* pContext) {
   engine_.ProcessCancel();
+  showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
   if (pComposition_) {
     ITfRange* pRange = nullptr;
@@ -740,6 +921,7 @@ HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext* pContext, U
   if (pComposition_ && !upd.committedUtf8.empty()) {
     SetCompositionText(ec, pContext, Utf8ToWide(upd.committedUtf8));
   }
+  showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
   EndComposition(ec, pContext);
 
@@ -751,6 +933,9 @@ HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext* pContext, U
     inputs[1].ki.wVk = static_cast<WORD>(forwardVk);
     inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
     SendInput(2, inputs, sizeof(INPUT));
+  }
+  if (forwardVk == VK_SPACE && !upd.committedUtf8.empty()) {
+    ShowNextWordPredictions(ec, pContext, upd.committedUtf8);
   }
   return S_OK;
 }
@@ -759,10 +944,15 @@ HRESULT SubornoTSF::DoEditSessionCandidateSelect(TfEditCookie ec,
                                                  ITfContext* pContext,
                                                  size_t idx,
                                                  UINT forwardVk) {
+  const std::string rawKeys = engine_.RawKeys();
   const auto upd = engine_.SelectCandidate(idx);
+  if (!rawKeys.empty() && !upd.committedUtf8.empty() && idx > 0) {
+    SettingsStore::SaveLearntChoice(rawKeys, upd.committedUtf8);
+  }
   if (pComposition_ && !upd.committedUtf8.empty()) {
     SetCompositionText(ec, pContext, Utf8ToWide(upd.committedUtf8));
   }
+  showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
   EndComposition(ec, pContext);
 
@@ -774,6 +964,9 @@ HRESULT SubornoTSF::DoEditSessionCandidateSelect(TfEditCookie ec,
     inputs[1].ki.wVk = static_cast<WORD>(forwardVk);
     inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
     SendInput(2, inputs, sizeof(INPUT));
+  }
+  if (forwardVk == VK_SPACE && !upd.committedUtf8.empty()) {
+    ShowNextWordPredictions(ec, pContext, upd.committedUtf8);
   }
   return S_OK;
 }
@@ -837,7 +1030,7 @@ bool SubornoTSF::InitPreservedKeys() {
                                        static_cast<ULONG>(wcslen(desc)));
   pMgr->Release();
   preservedKeyRegistered_ = SUCCEEDED(hr);
-  return true;  // Non-fatal fallback exists in ClassifyKeyDown if host denies PreserveKey
+  return true;
 }
 
 void SubornoTSF::UninitPreservedKeys() {
@@ -932,7 +1125,7 @@ bool SubornoTSF::InitFunctionProvider() {
   ITfSourceSingle* pSourceSingle = nullptr;
   if (FAILED(pThreadMgr_->QueryInterface(IID_ITfSourceSingle, reinterpret_cast<void**>(&pSourceSingle))) ||
       !pSourceSingle) {
-    return true;  // Optional interface on older hosts
+    return true;
   }
   pSourceSingle->AdviseSingleSink(tfClientId_, IID_ITfFunctionProvider,
                                   static_cast<ITfFunctionProvider*>(this));
