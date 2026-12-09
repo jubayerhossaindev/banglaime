@@ -48,6 +48,17 @@ add_test(NAME SubornoUnitAndRegression COMMAND suborno_tests)
 
 # Windows Native Targets: SubornoTSF.dll + Suborno.exe
 if(WIN32)
+  add_executable(suborno_tsf_input_smoke
+    tests/windows_tsf_input_smoke.cpp
+    src/tsf/Globals.cpp
+  )
+  target_include_directories(suborno_tsf_input_smoke PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(suborno_tsf_input_smoke PRIVATE user32 ole32 shell32)
+  target_compile_definitions(suborno_tsf_input_smoke PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
+  if(MSVC)
+    target_compile_options(suborno_tsf_input_smoke PRIVATE /W4 /WX /utf-8 /permissive-)
+  endif()
+
   add_library(SubornoTSF SHARED
     src/tsf/DllMain.cpp
     src/tsf/Server.cpp

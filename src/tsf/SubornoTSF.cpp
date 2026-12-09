@@ -196,6 +196,7 @@ void SubornoTSF::SyncGlobalSettings() {
 void SubornoTSF::ApplyProfileGuid(REFGUID guidProfile) {
   using suborno::engine::LayoutId;
   auto st = engine_.GetSettings();
+  bool matchedProfile = true;
   if (IsEqualGUID(guidProfile, GuidProfileBornoPhonetic)) {
     st.currentLayout = LayoutId::BornoPhonetic;
   } else if (IsEqualGUID(guidProfile, GuidProfileAvroPhonetic)) {
@@ -206,8 +207,21 @@ void SubornoTSF::ApplyProfileGuid(REFGUID guidProfile) {
     st.currentLayout = LayoutId::National;
   } else if (IsEqualGUID(guidProfile, GuidProfileProbhat)) {
     st.currentLayout = LayoutId::Probhat;
+  } else {
+    matchedProfile = false;
   }
+  if (!matchedProfile) return;
+
+  // OnKeyDown refreshes settings from the shared store. Persist the profile
+  // selection here so that a Win+Space/Language Bar switch is not immediately
+  // overwritten by the previously stored layout on the next keystroke.
   engine_.SetSettings(st);
+  CandidateWindow::GetInstance().ApplySettings(st);
+  if (SettingsStore::Save(st)) {
+    SettingsStore::NotifySettingsChanged();
+  } else {
+    OutputDebugStringW(L"Suborno IME: failed to persist the activated TSF profile layout.\n");
+  }
   SyncGlobalSettings();
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();

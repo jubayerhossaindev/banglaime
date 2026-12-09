@@ -144,6 +144,19 @@ jobs:
             }
           }
 
+          # Exercise the installed TSF in a real TSF-enabled Rich Edit 4.1 text store.
+          $inputTest = (Resolve-Path "build\win-x64-release\suborno_tsf_input_smoke.exe").Path
+          $inputTestProcess = Start-Process -FilePath $inputTest -PassThru
+          if (-not $inputTestProcess.WaitForExit(45000)) {
+            Stop-Process -Id $inputTestProcess.Id -Force
+            throw "TSF Rich Edit input smoke test exceeded 45 seconds"
+          }
+          if ($inputTestProcess.ExitCode -eq 77) {
+            Write-Warning "TSF Rich Edit typing test skipped: this Windows runner has no interactive input desktop."
+          } elseif ($inputTestProcess.ExitCode -ne 0) {
+            throw "TSF Rich Edit typing test failed with exit code $($inputTestProcess.ExitCode)"
+          }
+
           # Launch installed Suborno.exe and gracefully shut down before uninstallation
           $installedExe = Join-Path $installDir "Suborno.exe"
           Start-Process -FilePath $installedExe -ArgumentList "--tray"

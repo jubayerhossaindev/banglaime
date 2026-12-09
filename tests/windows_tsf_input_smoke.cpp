@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Windows integration smoke test for the installed Suborno TSF profiles.
+// Requires an interactive Windows input desktop; returns 77 when none is available.
+
+#define _RICHEDIT_VER 0x0800
+#include "../src/tsf/Globals.h"
+
+#include <richedit.h>
+
+#include <array>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr int kSkipExitCode = 77;
+constexpr wchar_t kHostWindowClass[] = L"SubornoTsfInputSmokeHost";
+
+struct ProfileTestCase {
+  const GUID* profile;
+  const wchar_t* name;
+  const char* input;
+  const wchar_t* expected;
+};
+
+LRESULT CALLBACK HostWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+  return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+void PumpMessages(DWORD durationMs) {
+  const ULONGLONG deadline = GetTickCount64() + durationMs;
+  do {
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+      if (message.message == WM_QUIT) return;
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+    Sleep(5);
+  } while (GetTickCount64() < deadline);
+}
+
+bool IsInteractiveInputDesktopAvailable() {
+  HDESK desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+  if (!desktop) return false;
+  CloseDesktop(desktop);
+  return true;
+}
+
+INPUT MakeKeyInput(WORD virtualKey, bool keyUp) {
+  INPUT input{};
+  input.type = INPUT_KEYBOARD;
+  input.ki.wVk = virtualKey;
+  input.ki.dwFlags = keyUp ? KEYEVENTF_KEYUP : 0;
+  return input;
+}
+
+bool SendVirtualKey(WORD virtualKey) {
+  const INPUT inputs[2] = {
+      MakeKeyInput(virtualKey, false),
+      MakeKeyInput(virtualKey, true),
+  };
+  return SendInput(static_cast<UINT>(std::size(inputs)), inputs, sizeof(INPUT)) ==
+         static_cast<UINT>(std::size(inputs));
+}
+
+bool SendAsciiCharacter(char character, HKL keyboardLayout) {
+  const SHORT translated = VkKeyScanExW(static_cast<wchar_t>(character), keyboardLayout);
+  if (translated == -1) return false;
+
+  const BYTE modifiers = HIBYTE(translated);
+  std::vector<INPUT> inputs;
+  inputs.reserve(4);
+
+  if ((modifiers & 0x01) != 0) inputs.push_back(MakeKeyInput(VK_LSHIFT, false));
+  if ((modifiers & 0x02) != 0) inputs.push_back(MakeKeyInput(VK_LCONTROL, false));
+  if ((modifiers & 0x04) != 0) inputs.push_back(MakeKeyInput(VK_LMENU, false));
+
+  const WORD virtualKey = LOBYTE(translated);
+  inputs.push_back(MakeKeyInput(virtualKey, false));
+  inputs.push_back(MakeKeyInput(virtualKey, true));
+
+  if ((modifiers & 0x04) != 0) inputs.push_back(MakeKeyInput(VK_LMENU, true));
+  if ((modifiers & 0x02) != 0) inputs.push_back(MakeKeyInput(VK_LCONTROL, true));
+  if ((modifiers & 0x01) != 0) inputs.push_back(MakeKeyInput(VK_LSHIFT, true));
+
+  return SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT)) ==
+         static_cast<UINT>(inputs.size());
+}
+
+bool SendText(const char* asciiText, HKL keyboardLayout) {
+  for (const char* current = asciiText; *current != '\0'; ++current) {
+    const bool sent = (*current == ' ')
+                          ? SendVirtualKey(VK_SPACE)
+                          : SendAsciiCharacter(*current, keyboardLayout);
+    if (!sent) return false;
+    PumpMessages(35);
+  }
+  return true;
+}
+
+std::wstring ReadControlText(HWND editControl) {
+  const int textLength = GetWindowTextLengthW(editControl);
+  if (textLength < 0) return {};
+
+  std::wstring text(static_cast<size_t>(textLength) + 1, L'\0');
+  const int copied = GetWindowTextW(editControl, text.data(),
+                                    static_cast<int>(text.size()));
+  if (copied < 0) return {};
+  text.resize(static_cast<size_t>(copied));
+  return text;
+}
+
+bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
+                    HWND hostWindow,
+                    HWND editControl,
+                    HKL keyboardLayout,
+                    const ProfileTestCase& testCase) {
+  const HRESULT activationResult = profileManager->ActivateProfile(
+      TF_PROFILETYPE_INPUTPROCESSOR,
+      suborno::tsf::TEXTSERVICE_LANGID,
+      suborno::tsf::SubornoTSFCLSID,
+      *testCase.profile,
+      nullptr,
+      TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+  if (FAILED(activationResult) || activationResult == S_FALSE) {
+    std::wcerr << L"[FAIL] Activate profile " << testCase.name
+               << L", HRESULT=0x" << std::hex
+               << static_cast<unsigned long>(activationResult) << L"\n";
+    return false;
+  }
+
+  PumpMessages(250);
+  SetWindowTextW(editControl, L"");
+  SendMessageW(editControl, EM_SETSEL, 0, 0);
+  SetForegroundWindow(hostWindow);
+  SetFocus(editControl);
+  PumpMessages(100);
+
+  if (!SendText(testCase.input, keyboardLayout)) {
+    std::wcerr << L"[FAIL] SendInput for profile " << testCase.name
+               << L", GetLastError=" << GetLastError() << L"\n";
+    return false;
+  }
+
+  PumpMessages(500);
+  const std::wstring actual = ReadControlText(editControl);
+  if (actual != testCase.expected) {
+    std::wcerr << L"[FAIL] " << testCase.name << L" expected ["
+               << testCase.expected << L"] but received [" << actual << L"]\n";
+    return false;
+  }
+
+  std::wcout << L"[PASS] " << testCase.name << L"\n";
+  return true;
+}
+
+}  // namespace
+
+int wmain() {
+  if (!IsInteractiveInputDesktopAvailable()) {
+    std::cout << "[SKIP] No interactive Windows input desktop is available.\n";
+    return kSkipExitCode;
+  }
+
+  const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  if (FAILED(comResult)) {
+    std::cerr << "[FAIL] CoInitializeEx HRESULT=0x" << std::hex
+              << static_cast<unsigned long>(comResult) << "\n";
+    return 1;
+  }
+
+  int exitCode = 1;
+  HMODULE richEditModule = LoadLibraryW(L"Msftedit.dll");
+  if (!richEditModule) {
+    std::cerr << "[FAIL] Could not load Msftedit.dll.\n";
+    CoUninitialize();
+    return 1;
+  }
+
+  const HINSTANCE instance = GetModuleHandleW(nullptr);
+  WNDCLASSW windowClass{};
+  windowClass.lpfnWndProc = HostWindowProc;
+  windowClass.hInstance = instance;
+  windowClass.lpszClassName = kHostWindowClass;
+  if (!RegisterClassW(&windowClass) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+    std::cerr << "[FAIL] RegisterClassW failed: " << GetLastError() << "\n";
+    FreeLibrary(richEditModule);
+    CoUninitialize();
+    return 1;
+  }
+
+  HWND hostWindow = CreateWindowExW(
+      WS_EX_TOOLWINDOW, kHostWindowClass, L"Suborno TSF Input Smoke Test",
+      WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 760, 260,
+      nullptr, nullptr, instance, nullptr);
+  if (!hostWindow) {
+    std::cerr << "[FAIL] Could not create the TSF test host window.\n";
+    FreeLibrary(richEditModule);
+    CoUninitialize();
+    return 1;
+  }
+
+  HWND editControl = CreateWindowExW(
+      WS_EX_CLIENTEDGE, MSFTEDIT_CLASS, L"",
+      WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL,
+      8, 8, 720, 200, hostWindow, nullptr, instance, nullptr);
+  if (!editControl) {
+    std::cerr << "[FAIL] Could not create a Rich Edit 4.1 control.\n";
+    DestroyWindow(hostWindow);
+    FreeLibrary(richEditModule);
+    CoUninitialize();
+    return 1;
+  }
+
+  constexpr DWORD tsfStyles =
+      SES_USECTF | SES_CTFALLOWEMBED | SES_CTFALLOWPROOFING | SES_CTFALLOWSMARTTAG;
+  SendMessageW(editControl, EM_SETEDITSTYLE, tsfStyles, tsfStyles);
+  ShowWindow(hostWindow, SW_SHOW);
+  UpdateWindow(hostWindow);
+
+  HKL keyboardLayout = LoadKeyboardLayoutW(L"00000409", KLF_ACTIVATE | KLF_NOTELLSHELL);
+  if (!keyboardLayout) {
+    std::cerr << "[FAIL] English (United States) keyboard layout is unavailable.\n";
+    DestroyWindow(hostWindow);
+    FreeLibrary(richEditModule);
+    CoUninitialize();
+    return 1;
+  }
+  ActivateKeyboardLayout(keyboardLayout, KLF_SETFORPROCESS);
+
+  ITfInputProcessorProfileMgr* profileManager = nullptr;
+  HRESULT hr = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
+  if (FAILED(hr) || !profileManager) {
+    std::cerr << "[FAIL] Could not create ITfInputProcessorProfileMgr.\n";
+    if (profileManager) profileManager->Release();
+    DestroyWindow(hostWindow);
+    FreeLibrary(richEditModule);
+    CoUninitialize();
+    return 1;
+  }
+
+  const std::array<ProfileTestCase, 5> testCases = {{
+      {&suborno::tsf::GuidProfileBornoPhonetic, L"Borno Phonetic", "ami ", L"আমি "},
+      {&suborno::tsf::GuidProfileAvroPhonetic, L"Avro Phonetic", "bangla ", L"বাংলা "},
+      {&suborno::tsf::GuidProfileKhipro, L"Khipro", "baxla ", L"বাংলা "},
+      {&suborno::tsf::GuidProfileNational, L"National", "hfQVf ", L"বাংলা "},
+      {&suborno::tsf::GuidProfileProbhat, L"Probhat", "baLla ", L"বাংলা "},
+  }};
+
+  SetForegroundWindow(hostWindow);
+  SetFocus(editControl);
+  PumpMessages(350);
+
+  bool passed = true;
+  for (const auto& testCase : testCases) {
+    if (!RunProfileTest(profileManager, hostWindow, editControl, keyboardLayout, testCase)) {
+      passed = false;
+      break;
+    }
+  }
+
+  profileManager->Release();
+  DestroyWindow(hostWindow);
+  FreeLibrary(richEditModule);
+  CoUninitialize();
+
+  if (passed) {
+    std::cout << "[PASS] All five installed TSF profiles typed into Rich Edit 4.1.\n";
+    exitCode = 0;
+  }
+  return exitCode;
+}
