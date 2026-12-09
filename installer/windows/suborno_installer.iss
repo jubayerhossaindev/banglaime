@@ -175,10 +175,21 @@ begin
   end;
 end;
 
+function IsTsfProfileRegistered(const ProfileGuid: String): Boolean;
+var
+  ProfileKey: String;
+begin
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid;
+  Result := RegKeyExists(HKLM64, ProfileKey);
+  if not Result then
+  begin
+    Log('ERROR: TSF LanguageProfile registry key missing: ' + ProfileKey);
+  end;
+end;
+
 function VerifyTsfRegistration(): Boolean;
 var
   InprocVal: String;
-  ProfileKey: String;
 begin
   Result := False;
   if not RegQueryStringValue(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32', '', InprocVal) then
@@ -186,12 +197,16 @@ begin
     Log('ERROR: COM CLSID {#MyTsfClsid} InProcServer32 missing after registration.');
     Exit;
   end;
-  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}';
-  if not RegKeyExists(HKLM64, ProfileKey) then
+  if CompareText(InprocVal, ExpandConstant('{app}\{#MyTsfDllName}')) <> 0 then
   begin
-    Log('ERROR: TSF LanguageProfile registry key missing: ' + ProfileKey);
+    Log('ERROR: COM InProcServer32 points to an unexpected DLL path: ' + InprocVal);
     Exit;
   end;
+  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then Exit;
+  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then Exit;
+  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then Exit;
+  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then Exit;
+  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then Exit;
   Result := True;
 end;
 

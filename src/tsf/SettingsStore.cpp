@@ -210,11 +210,12 @@ bool SettingsStore::Save(const SettingsState& stateIn) {
 }
 
 void SettingsStore::NotifySettingsChanged() {
-  if (g_wmSettingsChanged == 0) {
-    g_wmSettingsChanged = RegisterWindowMessageW(SUBORNO_SYNC_MSG_NAME);
-  }
-  if (g_wmSettingsChanged != 0) {
-    SendNotifyMessageW(HWND_BROADCAST, g_wmSettingsChanged, 0, 0);
+  // RegisterWindowMessageW is intentionally called outside DllMain/loader lock.
+  // Function-local static initialization is thread-safe under C++11 and later.
+  static const UINT settingsChangedMessage =
+      RegisterWindowMessageW(SUBORNO_SYNC_MSG_NAME);
+  if (settingsChangedMessage != 0) {
+    SendNotifyMessageW(HWND_BROADCAST, settingsChangedMessage, 0, 0);
   }
 }
 
