@@ -167,7 +167,7 @@ void DrawWrenchIcon(HDC hdc, const RECT& rc, COLORREF col) {
 void DrawCrossIcon(HDC hdc, const RECT& rc, COLORREF col) {
   const int cx = (rc.left + rc.right) / 2;
   const int cy = (rc.top + rc.bottom) / 2;
-  const int r = std::max(4, std::min(rc.right - rc.left, rc.bottom - rc.top) / 4);
+  const int r = std::max(4, static_cast<int>(std::min(rc.right - rc.left, rc.bottom - rc.top) / 4));
   HPEN pen = CreatePen(PS_SOLID, 1, col);
   HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, pen));
   MoveToEx(hdc, cx - r, cy - r, nullptr);
