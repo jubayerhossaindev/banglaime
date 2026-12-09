@@ -3,6 +3,7 @@
 // Derived from BornoTSF (Copyright (C) 2026 Jayed Ahsan Saad)
 
 #include "SubornoTSF.h"
+#include "DisplayAttribute.h"
 #include "CandidateWindow.h"
 #include "Compartment.h"
 #include "Define.h"
