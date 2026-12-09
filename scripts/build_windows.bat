@@ -2,7 +2,7 @@
 setlocal enabledelayedexpansion
 
 echo =======================================================
-echo   Suborno IME - Windows x64 Release Build & Staging
+echo   Suborno IME - Windows x64 Release Build ^& Staging
 echo =======================================================
 
 where cmake >nul 2>&1
@@ -54,13 +54,21 @@ mkdir "%STAGING%\assets\icons"
 mkdir "%STAGING%\docs"
 
 copy /y "build\win-x64-release\Suborno.exe" "%STAGING%\Suborno.exe" >nul
+if errorlevel 1 exit /b 1
 copy /y "build\win-x64-release\SubornoTSF.dll" "%STAGING%\SubornoTSF.dll" >nul
+if errorlevel 1 exit /b 1
 copy /y "LICENSE.md" "%STAGING%\LICENSE.md" >nul
+if errorlevel 1 exit /b 1
 copy /y "docs\KEYBOARD_LAYOUTS.md" "%STAGING%\docs\KEYBOARD_LAYOUTS.md" >nul
+if errorlevel 1 exit /b 1
 copy /y "docs\LICENSE_COMPLIANCE.md" "%STAGING%\docs\LICENSE_COMPLIANCE.md" >nul
+if errorlevel 1 exit /b 1
 copy /y "assets\dictionaries\ac.json" "%STAGING%\assets\dictionaries\ac.json" >nul
+if errorlevel 1 exit /b 1
 copy /y "assets\layouts\bn-khipro.mim" "%STAGING%\assets\layouts\bn-khipro.mim" >nul
+if errorlevel 1 exit /b 1
 copy /y "assets\icons\*.ico" "%STAGING%\assets\icons\" >nul
+if errorlevel 1 exit /b 1
 
 echo [SUCCESS] Staged verified x64 Release artifacts in %STAGING%
 exit /b 0
