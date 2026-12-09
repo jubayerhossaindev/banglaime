@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <windows.h>
+#include "app_resource.h"
+
+IDI_APP_ICON ICON "../../assets/icons/BornoTSF.ico"
+
+1 24 "Suborno.exe.manifest"
+
+1 VERSIONINFO
+ FILEVERSION 1,0,0,0
+ PRODUCTVERSION 1,0,0,0
+ FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+ FILEFLAGS 0x1L
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Suborno IME Contributors"
+            VALUE "FileDescription", "Suborno IME - Native Bangla Input Host"
+            VALUE "FileVersion", "1.0.0.0"
+            VALUE "InternalName", "Suborno.exe"
+            VALUE "LegalCopyright", "GPL-3.0-or-later (Derived from BornoTSF)"
+            VALUE "OriginalFilename", "Suborno.exe"
+            VALUE "ProductName", "Suborno IME"
+            VALUE "ProductVersion", "1.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+
+IDD_MAIN_CONTROL DIALOGEX 0, 0, 260, 145
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Suborno IME"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "Active Bangla Keyboard Layout:",-1,12,14,160,10
+    COMBOBOX        IDC_COMBO_LAYOUT,12,28,236,80,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL         "Enable Bangla Typing (Ctrl+Alt+B)",IDC_CHK_IME_ENABLED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,12,52,220,12
+    LTEXT           "Status: Ready (Offline Engine)",IDC_TXT_STATUS,12,72,236,12
+    PUSHBUTTON      "Settings...",IDC_BTN_SETTINGS,12,112,56,18
+    PUSHBUTTON      "Keymap...",IDC_BTN_KEYMAP,72,112,56,18
+    PUSHBUTTON      "About...",IDC_BTN_ABOUT,132,112,56,18
+    DEFPUSHBUTTON   "Minimize to Tray",IDC_BTN_HIDE,192,112,58,18
+END
+
+IDD_SETTINGS DIALOGEX 0, 0, 250, 210
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Suborno IME Settings"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    GROUPBOX        "Enabled Keyboard Layouts",-1,10,10,230,92
+    CONTROL         "Borno Phonetic",IDC_CHK_BORNO,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,20,26,200,12
+    CONTROL         "Avro Phonetic",IDC_CHK_AVRO,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,20,40,200,12
+    CONTROL         "Khipro",IDC_CHK_KHIPRO,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,20,54,200,12
+    CONTROL         "National (Jatiyo)",IDC_CHK_NATIONAL,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,20,68,200,12
+    CONTROL         "Probhat",IDC_CHK_PROBHAT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,20,82,200,12
+    GROUPBOX        "Typing & Startup Options",-1,10,108,230,68
+    CONTROL         "Phonetic Auto-Correction (ac.json)",IDC_CHK_AUTOCORRECT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,20,124,205,12
+    CONTROL         "Traditional Kar Order (National / Probhat)",IDC_CHK_TRADITIONAL,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,20,140,205,12
+    CONTROL         "Start Suborno with Windows",IDC_CHK_AUTOSTART,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,20,156,205,12
+    DEFPUSHBUTTON   "Save",IDOK,134,184,50,16
+    PUSHBUTTON      "Cancel",IDCANCEL,190,184,50,16
+END
+
+IDD_KEYMAP DIALOGEX 0, 0, 320, 210
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Suborno IME — Keyboard Reference"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    EDITTEXT        IDC_EDT_KEYMAP,10,10,300,170,ES_MULTILINE | ES_READONLY | WS_VSCROLL
+    DEFPUSHBUTTON   "Close",IDOK,260,186,50,16
+END
+
+IDD_ABOUT DIALOGEX 0, 0, 270, 145
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "About Suborno IME"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    ICON            IDI_APP_ICON,IDC_STATIC,14,14,20,20
+    LTEXT           "Suborno IME v1.0.0 (x64 Native Windows)",-1,48,14,210,12
+    LTEXT           "Built with C++20, Windows TSF, and Native Win32 UI.",-1,48,30,210,12
+    LTEXT           "License: GNU GPL v3.0 or later (GPL-3.0-or-later)",-1,48,46,210,12
+    LTEXT           "Attribution: Derived from BornoTSF (Jayed Ahsan Saad), cppAvroPhonetic (Muhammad Mominul Huque / Avro Team), and Khipro Team.",-1,48,64,210,34
+    DEFPUSHBUTTON   "OK",IDOK,110,115,50,16
+END

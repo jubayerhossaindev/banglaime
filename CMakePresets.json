@@ -1,0 +1,49 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "windows-x64-release",
+      "displayName": "Windows x64 Release (MSVC)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/win-x64-release",
+      "architecture": { "value": "x64", "strategy": "external" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "windows-x64-debug",
+      "displayName": "Windows x64 Debug (MSVC)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/win-x64-debug",
+      "architecture": { "value": "x64", "strategy": "external" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "linux-tests-release",
+      "displayName": "Linux C++20 Engine & Tests",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/linux-tests",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "windows-x64-release", "configurePreset": "windows-x64-release" },
+    { "name": "windows-x64-debug", "configurePreset": "windows-x64-debug" },
+    { "name": "linux-tests-release", "configurePreset": "linux-tests-release" }
+  ]
+}

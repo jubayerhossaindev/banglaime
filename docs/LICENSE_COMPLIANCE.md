@@ -1,0 +1,32 @@
+# License & Attribution Compliance — Suborno IME
+
+## 1. Applicable Licenses
+
+| Component / Source | Origin | License | Status |
+|---|---|---|---|
+| **Suborno IME** (`src/engine/*`, `src/tsf/*`, `src/app/*`, `installer/windows/*`) | Original Suborno architecture + BornoTSF derivative work | **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** | PASS |
+| **BornoTSF** foundation (TSF structure, `BornoPhonetic`, `National`, `Probhat`, `DictionaryLoader`, icons) | Copyright (C) 2026 Jayed Ahsan Saad (`https://github.com/JayedAhsan/BornoTSF`) | `GPL-3.0-or-later` | PASS — attribution & copyright notices preserved |
+| **cppAvroPhonetic** (`AvroPhonetic` transliteration rules) | Copyright (C) 2014-2015 Muhammad Mominul Huque, based on Avro Phonetic by Dr. Mehdi Hasan Khan / OmicronLab | `GPL-3.0-or-later` | PASS — copyright header preserved verbatim |
+| **Khipro MIM specification & engine** (`assets/layouts/bn-khipro.mim`, `KhiproEngine`) | Khipro Team (`bn-khipro.mim`) & BornoTSF `khipro-port` | `GPL-3.0-or-later` | PASS — attribution preserved |
+| **Auto-correct dictionary** (`assets/dictionaries/ac.json`) | BornoTSF / Avro community dictionary | `GPL-3.0-or-later` | PASS |
+| **Standard C++20 STL & Windows SDK headers** | System / Toolchain libraries | System Library Exception under GPLv3 Section 1 | PASS |
+| **Boost (`boost::regex`)** | Previously required by BornoTSF | **Removed** (replaced with zero-dependency C++20 implementation) | NOT APPLICABLE |
+
+---
+
+## 2. Compatibility Verification
+
+- Suborno IME contains no proprietary license incompatible with `GPL-3.0-or-later`.
+- Every C++ source/header file derived from or integrated with BornoTSF carries the explicit SPDX header `// SPDX-License-Identifier: GPL-3.0-or-later` and preserves original author copyright notices.
+- `LICENSE.md` in the repository root contains the full verbatim text of the GNU General Public License Version 3 (29 June 2007).
+- The Inno Setup installer (`installer/windows/suborno_installer.iss`) sets `LicenseFile` to `LICENSE.md` and installs `LICENSE.md` alongside the binaries in `{app}` so every recipient receives the license terms and notice of source availability.
+
+---
+
+## 3. Distribution Obligations under GPL-3.0-or-later
+
+When distributing binary releases (`Suborno-Setup-x64.exe`, `Suborno.exe`, `SubornoTSF.dll`):
+1. Include the verbatim `LICENSE.md` (GNU GPL v3) in the installer wizard and installed application directory.
+2. Preserve all copyright notices, modification notices, and `About` dialog attribution to Suborno IME, Jayed Ahsan Saad (BornoTSF), Muhammad Mominul Huque / Avro Team, and Khipro Team.
+3. Provide the Complete Corresponding Source Code (including `CMakeLists.txt`, `src/`, `assets/`, `scripts/`, and `installer/windows/suborno_installer.iss`) alongside any binary distribution or via a written/hosted offer compliant with GPLv3 Section 6.
+4. Never strip license headers or represent Suborno IME as proprietary software.

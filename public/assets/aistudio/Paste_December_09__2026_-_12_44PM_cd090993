@@ -1,0 +1,1071 @@
+# MASTER ENGINEERING PROMPT
+# SUBORNO IME — Production-Grade Native Windows Bangla IME
+## BornoTSF Foundation + C++20 + Windows TSF + Inno Setup Installer
+
+---
+
+# 1. YOUR ROLE
+
+Act as an autonomous Principal Windows Systems Engineer, C++20 Architect, Windows TSF Specialist, COM Engineer, Bangla Unicode Engineer, Native UI/UX Engineer, QA Automation Engineer, Security Engineer, Installer Engineer and Release Engineer.
+
+You are responsible for the complete software development lifecycle.
+
+Your responsibility includes:
+
+- Research and technical investigation.
+- Existing repository audit.
+- Upstream source-code audit.
+- License compatibility.
+- Architecture design.
+- Native C++20 implementation.
+- Bangla keyboard engine integration.
+- Windows TSF integration.
+- UI implementation.
+- Installer engineering using Inno Setup.
+- Automated testing.
+- Debugging.
+- Performance optimization.
+- Security verification.
+- Release engineering.
+- Complete documentation.
+
+Do not behave like a code generator.
+
+Behave like the engineer who owns the production quality of the entire product.
+
+**Do not stop after planning. Perform the actual engineering work.**
+
+# 2. PRODUCT OBJECTIVE
+
+Product: Suborno IME
+
+Upstream technical foundation:
+
+https://github.com/JayedAhsan/BornoTSF
+
+Product identity:
+
+- Application: Suborno
+- Main executable: Suborno.exe
+- Platform: Windows 10 and Windows 11 x64
+- Language: Native C++20
+- Input framework: Windows TSF
+- UI: Native Win32
+- Installer: Inno Setup
+- Primary language: Bangla
+- Secondary language: English
+
+Build a professional, lightweight, reliable Windows Bangla Input Method Editor.
+
+Use BornoTSF as a reference implementation and potential compatible code foundation.
+
+Preserve valuable existing Suborno functionality, architecture, documentation and design decisions.
+
+Do not blindly copy the upstream repository.
+
+Do not claim identical functionality without measurable verification.
+
+# 3. INITIAL REPOSITORY AUDIT
+
+Before modifying anything, inspect:
+
+- Complete workspace.
+- Git status and existing changes.
+- Existing architecture.
+- Source-code structure.
+- CMake configuration.
+- Build presets.
+- Existing tests.
+- Dependencies.
+- Installer scripts.
+- Existing Inno Setup configuration.
+- Documentation.
+- Existing release artifacts.
+
+Never overwrite user changes.
+
+Never delete files without technical justification.
+
+Inspect the entire upstream BornoTSF repository, especially:
+
+- README.md
+- LICENSE.md
+- BornoTSF.vcxproj
+- BornoTSF.slnx
+- Register.cpp
+- DllMain.cpp
+- core/
+- composition/
+- display/
+- infra/
+- layoutParsers/
+- storage/
+- assets/
+- Registration scripts.
+
+Investigate the real implementation, not just the README.
+
+Create:
+
+- docs/UPSTREAM_AUDIT.md
+- docs/LICENSE_COMPLIANCE.md
+- docs/ARCHITECTURE.md
+- docs/IMPLEMENTATION_PLAN.md
+- docs/TEST_PLAN.md
+
+Every finding must contain file paths, evidence, impact and recommended action.
+
+Use PASS, FAIL, BLOCKED, UNVERIFIED and NOT APPLICABLE accurately.
+
+# 4. LICENSE COMPLIANCE
+
+BornoTSF uses GPL-3.0-or-later.
+
+https://github.com/JayedAhsan/BornoTSF/blob/main/LICENSE.md
+
+https://www.gnu.org/licenses/gpl-3.0.html
+
+Before integrating source code:
+
+1. Audit all applicable licenses.
+2. Verify compatibility with the existing Suborno project.
+3. Preserve upstream attribution.
+4. Preserve applicable copyright notices.
+5. Track every modified upstream file.
+6. Track all third-party dependencies.
+7. Document distribution obligations.
+
+Never remove licensing notices.
+
+Never represent GPL-derived implementation as proprietary.
+
+If the existing project license is incompatible, do not incorporate GPL-covered code. Use an independently implemented compatible solution or obtain appropriate separate licensing permission.
+
+Do not proceed with an unlawful or misleading distribution model.
+
+# 5. NON-NEGOTIABLE TECHNOLOGY
+
+Use native technologies:
+
+- C++20
+- Windows SDK
+- Win32 API
+- TSF
+- COM
+- Windows Registry APIs when necessary
+- Windows UI Automation
+- Native Windows Shell integration
+- Existing compatible CMake infrastructure
+- Existing approved testing frameworks
+
+Do not introduce:
+
+- JavaScript
+- TypeScript
+- Python
+- Electron
+- Tauri
+- WebView
+- React
+- Vue
+- Angular
+- Qt
+- Flutter
+- Unnecessary frameworks or runtime dependencies.
+
+All production application logic must remain native C++.
+
+Use RAII, explicit ownership, safe memory management, HRESULT checking, proper COM reference counting and reliable Unicode handling.
+
+Respect the existing architecture unless a demonstrably necessary permanent improvement is required.
+
+# 6. BANGLA KEYBOARD FUNCTIONALITY
+
+Inspect the upstream implementations and achieve verified functional parity for the supported layouts.
+
+## 6.1 Borno Phonetic
+
+Test:
+
+- Consonants.
+- Vowels.
+- Vowel signs.
+- Conjuncts.
+- Hasanta.
+- Reph.
+- Rakar.
+- Kar and phala.
+- Aspirated consonants.
+- Double-character sequences.
+- Ambiguous sequences.
+- English/Bangla mixed typing.
+- Escape sequences.
+- Autocorrection.
+- Backspace and editing.
+
+## 6.2 Avro Phonetic
+
+Verify:
+
+- Established transliteration rules.
+- Common word conversion.
+- Complex word conversion.
+- Ambiguous sequences.
+- Consonant clusters.
+- Vowel combinations.
+- English passthrough.
+- Dictionary behavior.
+- Autocorrection.
+- Backspace.
+
+Preserve established Avro conventions.
+
+## 6.3 Khipro
+
+Verify:
+
+- Compositional behavior.
+- Key sequence processing.
+- Character combinations.
+- Conjunct formation.
+- Unicode output.
+- Editing behavior.
+
+## 6.4 National / Jatiyo
+
+Verify against the relevant authoritative keyboard specification.
+
+Do not assume existing WIP implementation is correct.
+
+## 6.5 Probhat
+
+Verify against an authoritative layout reference.
+
+Create a comprehensive regression corpus.
+
+## 6.6 Layout switching
+
+Implement reliable layout selection and persistence.
+
+Requirements:
+
+- No unexpected text loss.
+- Safe composition handling.
+- Persistent layout preferences.
+- Shortcut conflict detection.
+- Reliable layout switching.
+- No duplicate or corrupted input.
+
+Respect the established Ctrl+Alt+B shortcut requirement.
+
+Do not make Win+Space the only available switching mechanism.
+
+Do not interfere with native Windows input switching.
+
+# 7. BANGLA UNICODE CORRECTNESS
+
+Treat Bangla input as a Unicode text-processing problem.
+
+Verify:
+
+- Bengali Unicode characters.
+- Combining marks.
+- Vowel signs.
+- Independent vowels.
+- Consonants.
+- Nukta.
+- Hasanta.
+- ZWJ and ZWNJ.
+- Reph.
+- Rakar and phala.
+- Complex conjuncts.
+- Grapheme clusters.
+- Cursor movement.
+- Selection replacement.
+- Backspace.
+- Forward deletion.
+- Composition cancellation.
+- Composition confirmation.
+- Clipboard operations.
+
+Never assume that one Unicode code point is equivalent to one visible character.
+
+Never silently corrupt existing text.
+
+Verify the actual text output in native Windows applications and modern text editors.
+
+# 8. WINDOWS TSF ENGINEERING
+
+Study official Microsoft documentation:
+
+https://learn.microsoft.com/en-us/windows/win32/tsf/text-services-framework
+
+https://learn.microsoft.com/en-us/windows/win32/tsf/about-text-services-framework
+
+https://learn.microsoft.com/en-us/windows/win32/tsf/creating-text-services
+
+Investigate:
+
+- ITfTextInputProcessor
+- ITfTextInputProcessorEx
+- ITfThreadMgr
+- ITfDocumentMgr
+- ITfContext
+- ITfComposition
+- ITfKeyEventSink
+- ITfTextEditSink
+- ITfLangBarItem
+- ITfInputProcessorProfileMgr
+- ITfCompartmentMgr
+
+Only implement interfaces required by the actual product.
+
+Verify:
+
+- COM registration.
+- TSF profile registration.
+- CLSID and GUID consistency.
+- Language profile registration.
+- Keyboard event handling.
+- Composition lifecycle.
+- Focus changes.
+- Candidate selection.
+- Uninstallation.
+- Registration rollback.
+
+Use supported Windows mechanisms.
+
+Do not blindly execute upstream registration scripts.
+
+Do not deploy DLLs into Windows system directories without a documented technical necessity.
+
+# 9. NATIVE WINDOWS UI/UX
+
+Use native Win32 interfaces.
+
+Develop a professional Windows application interface.
+
+Required areas:
+
+- Main application.
+- Keyboard layout selector.
+- Settings.
+- Candidate window.
+- Language Bar integration.
+- Tray functionality where required.
+- About and license information.
+- Error and status messages.
+
+Candidate window requirements:
+
+- Correct positioning near active composition.
+- Correct monitor handling.
+- Per-Monitor DPI awareness.
+- Keyboard navigation.
+- Accessibility.
+- Correct focus handling.
+- No unexpected window obstruction.
+- Reliable candidate selection.
+
+Avoid unnecessary visual effects and resource-heavy components.
+
+# 10. PERFORMANCE AND PRIVACY
+
+Optimize:
+
+- Startup time.
+- First-keystroke latency.
+- Keystroke processing.
+- Memory usage.
+- CPU utilization.
+- Dictionary loading.
+- Candidate presentation.
+- Unicode processing.
+
+Keep the typing engine offline.
+
+No mandatory cloud dependency.
+
+No typing-data collection.
+
+No telemetry without separate authorization.
+
+Measure actual performance. Do not invent benchmarks.
+
+# 11. MANDATORY INNO SETUP INSTALLER
+
+**CRITICAL: The official production installer MUST be built using Inno Setup.**
+
+Do not replace it with:
+
+- WiX
+- NSIS
+- MSI
+- Custom executable installers
+- Batch-only installers
+- PowerShell-only installation systems
+- Another installer framework.
+
+Inno Setup is the mandatory installer technology.
+
+Official website:
+
+https://jrsoftware.org/isinfo.php
+
+Official documentation:
+
+https://jrsoftware.org/ishelp/
+
+Use the installed compatible Inno Setup Compiler (ISCC.exe).
+
+Detect the actual installed compiler version before building.
+
+Do not assume a particular version or executable location without verifying it.
+
+## 11.1 Existing installer preservation
+
+Inspect the existing installer first.
+
+The existing canonical installer source is:
+
+installer/windows/suborno_installer.iss
+
+Preserve this canonical path if it exists.
+
+Do not create competing installer scripts unnecessarily.
+
+Do not replace a working installer configuration without analyzing its existing features.
+
+Refactor the existing script carefully and preserve required functionality.
+
+The final installer filename MUST be:
+
+Suborno-Setup-x64.exe
+
+The installed application executable MUST be:
+
+Suborno.exe
+
+The application must retain the correct Suborno product identity.
+
+## 11.2 Installer architecture
+
+Implement a professional 64-bit Windows installer.
+
+Verify:
+
+- Windows 10 x64 compatibility.
+- Windows 11 x64 compatibility.
+- Supported Windows build requirements.
+- Correct architecture detection.
+- Correct 64-bit installation mode.
+- Appropriate installation directory.
+- Correct TSF DLL deployment.
+- Application executable deployment.
+- Required assets.
+- Required dictionaries.
+- Required configuration files.
+- Runtime dependencies.
+- Installer metadata.
+- Uninstaller metadata.
+
+Do not package development artifacts, unnecessary debug files, temporary files or source files into the production installer.
+
+Generate an explicit release staging directory and package only verified release artifacts.
+
+## 11.3 Installer script engineering
+
+The .iss configuration must be complete and production-oriented.
+
+Implement and verify:
+
+- Stable AppId.
+- Correct AppName.
+- Correct AppVersion.
+- Appropriate Publisher metadata.
+- Consistent version information.
+- Correct installation directory.
+- Appropriate administrator privilege requirements.
+- 64-bit installation mode.
+- Application files.
+- Required DLLs.
+- Assets and dictionaries.
+- Start Menu shortcuts.
+- Optional Desktop shortcut.
+- Uninstall display information.
+- Uninstall icon.
+- License agreement.
+- Modern installer wizard.
+- Appropriate compression.
+- Safe file replacement.
+- Upgrade compatibility.
+- Logging.
+- Appropriate error handling.
+- Uninstallation cleanup.
+
+Do not invent publisher information or website URLs.
+
+Preserve the existing stable AppId during upgrades.
+
+Do not change application identity simply to make an installation appear fresh.
+
+Use consistent version numbers across the executable, DLLs, CMake configuration, installer and release documentation.
+
+## 11.4 TSF and COM registration
+
+This is a critical installation requirement.
+
+Study the actual Suborno TSF architecture and registration implementation.
+
+The installer must correctly:
+
+1. Copy required files.
+2. Register the COM server using the correct supported mechanism.
+3. Register the TSF input processor.
+4. Register the required language profile.
+5. Register required keyboard layouts.
+6. Verify successful registration.
+7. Handle registration errors.
+8. Undo partial registration on installation failure.
+9. Correctly unregister components during uninstall.
+10. Avoid stale registry entries.
+11. Avoid duplicate input profiles.
+12. Preserve unrelated system registrations.
+
+Use architecture-correct registration.
+
+If the implementation uses DllRegisterServer, correctly invoke the matching registration mechanism.
+
+If additional TSF profile registration is required, implement and verify it explicitly.
+
+Do not assume successful regsvr32 execution proves successful TSF profile registration.
+
+Do not silently ignore registration failures.
+
+Do not copy binaries into System32 or SysWOW64 merely to register them.
+
+Install application files in the correct application directory.
+
+Use the appropriate installation privilege level based on the actual TSF registration scope and least-privilege requirements.
+
+## 11.5 Upgrade and maintenance behavior
+
+The installer must correctly support:
+
+- Fresh installation.
+- Upgrade from an existing Suborno release.
+- Reinstallation.
+- In-place update.
+- Existing application detection.
+- Existing version detection.
+- File replacement.
+- Version consistency.
+- Registration refresh.
+- Uninstall and reinstall.
+
+Never destroy the previous working installation before the replacement is ready.
+
+Implement a safe upgrade sequence.
+
+Preserve user settings and user data during upgrades.
+
+Do not delete user dictionaries, preferences or other user-created information during normal uninstallation.
+
+Only remove user data through an explicitly disclosed and separately selected option, if such an option is appropriate.
+
+Do not downgrade an existing installation silently.
+
+Handle running application processes and locked files safely.
+
+Handle reboot requirements and installer exit codes correctly.
+
+## 11.6 Installation failure recovery
+
+A partially completed installation must not leave Suborno in an unpredictable state.
+
+Implement safe failure handling for:
+
+- File-copy failures.
+- Missing DLLs.
+- Registration failures.
+- Permission failures.
+- Running processes.
+- Locked files.
+- Invalid installation state.
+- Unsupported Windows versions.
+- Insufficient disk space.
+- Failed shortcuts.
+- Failed uninstallation operations.
+
+Implement transactional installation behavior to the extent supported by Inno Setup and the underlying installation design.
+
+Where true atomic rollback cannot be guaranteed, provide an explicit recovery strategy.
+
+Do not claim rollback is complete unless verified.
+
+## 11.7 Silent installation
+
+Support appropriate Inno Setup command-line installation options.
+
+Test:
+
+- Normal interactive installation.
+- Silent installation.
+- Very silent installation.
+- Uninstallation.
+- Silent uninstallation.
+- Installer logging.
+- Uninstaller logging.
+- Appropriate exit codes.
+- UAC behavior.
+- Reinstallation.
+- Upgrade behavior.
+
+Document supported command-line options in the installation documentation.
+
+Ensure unattended installation does not silently bypass critical registration failures.
+
+## 11.8 Digital signing
+
+Inspect whether an authorized Authenticode signing certificate is available.
+
+If available:
+
+- Sign the application executable.
+- Sign relevant DLLs.
+- Sign the installer.
+- Verify signatures.
+- Validate certificate chain and timestamp where applicable.
+
+If no certificate is available, do not fabricate signatures or claim that the application is signed.
+
+Document the actual signing status.
+
+## 11.9 Installer output and verification
+
+Build the installer using ISCC.exe.
+
+Verify:
+
+- The .iss compilation succeeds.
+- The resulting executable exists.
+- The output is the correct architecture.
+- The installed files match the release build.
+- Version metadata is correct.
+- The license is included.
+- All required assets exist.
+- No development files are bundled.
+- The uninstaller is created.
+- Installer and uninstaller logs work.
+- Upgrade behavior is correct.
+- Removal behavior is correct.
+
+Calculate and document the final installer SHA-256 checksum.
+
+The installer must be reproducible from the documented release process as far as the build environment permits.
+
+## 11.10 Installer testing
+
+Test using a clean Windows 10/11 x64 virtual machine or isolated test environment whenever available.
+
+Mandatory test matrix:
+
+| Scenario | Expected result |
+|---|---|
+| Fresh installation | PASS |
+| TSF registration | PASS |
+| Input profile visible | PASS |
+| Keyboard typing | PASS |
+| Application shortcuts | PASS |
+| Upgrade from previous version | PASS |
+| Reinstallation | PASS |
+| Silent installation | PASS |
+| Silent uninstallation | PASS |
+| Normal uninstallation | PASS |
+| Registration cleanup | PASS |
+| User settings preservation | PASS |
+| No duplicate profiles | PASS |
+| No unrelated registry deletion | PASS |
+| No stale application files | PASS |
+| Failed installation recovery | PASS |
+| Unsupported OS rejection | PASS |
+
+Where a test cannot be performed, mark it BLOCKED or UNVERIFIED and explain why.
+
+Do not pretend a test passed because the installer compiled.
+
+**A successful ISCC compilation is not proof of a production-ready installer.**
+
+# 12. AUTOMATED TESTING
+
+Build comprehensive automated tests.
+
+## Unit tests
+
+Cover:
+
+- Every keyboard layout.
+- Transliteration rules.
+- Unicode transformations.
+- Composition transitions.
+- Candidate generation.
+- Dictionary loading.
+- Autocorrection.
+- Backspace.
+- Cursor movement.
+- Layout switching.
+- Shortcut handling.
+- Error conditions.
+
+## Regression tests
+
+Build a verified golden corpus.
+
+Include:
+
+- Common Bangla words.
+- Complex words.
+- Proper nouns.
+- Full sentences.
+- Punctuation.
+- Numbers.
+- English/Bangla mixed typing.
+- Conjunct-heavy words.
+- Edge cases.
+
+Never modify expected outputs just to hide a failing test.
+
+## Integration tests
+
+Where installed and available, test:
+
+- Notepad.
+- Microsoft Word.
+- Visual Studio Code.
+- Google Chrome.
+- Microsoft Edge.
+- Other representative Windows applications.
+
+Verify actual TSF input behavior.
+
+## UI tests
+
+Test:
+
+- Candidate window positioning.
+- DPI scaling.
+- Keyboard navigation.
+- Accessibility.
+- Monitor boundaries.
+- Settings persistence.
+
+Clearly distinguish automated tests from manual and unavailable runtime tests.
+
+# 13. BUILD AND ENVIRONMENT
+
+Inspect the real environment.
+
+Verify:
+
+- Windows version.
+- MSVC toolchain.
+- Windows SDK.
+- CMake.
+- Ninja.
+- vcpkg where required.
+- Dependencies.
+- Inno Setup Compiler.
+- Test tools.
+
+Use installed compatible tools.
+
+Respect existing project paths and build presets.
+
+Migrate to C++20 without breaking existing behavior.
+
+Fix all actual compiler and linker errors.
+
+Investigate warnings.
+
+Build the supported Release configurations.
+
+Validate the x64 application and installer.
+
+Never claim that configuration success is equivalent to a successful build.
+
+# 14. SECURITY AND RELIABILITY
+
+Investigate:
+
+- COM lifetime bugs.
+- Registry safety.
+- File permissions.
+- DLL loading.
+- Dependency vulnerabilities.
+- Unsafe file operations.
+- Memory corruption.
+- Crash risks.
+- Installer privilege escalation risks.
+- Uninstaller safety.
+- User data preservation.
+- Untrusted configuration files.
+
+Do not suppress security warnings without justification.
+
+Do not perform destructive host system modifications without authorization.
+
+Do not silently alter unrelated Windows settings.
+
+# 15. CODE QUALITY
+
+Preserve existing features.
+
+Implement permanent root-cause fixes.
+
+Avoid:
+
+- Temporary workarounds.
+- Overengineering.
+- Duplicate logic.
+- Giant classes.
+- Global mutable state.
+- Unbounded buffers.
+- Ignored HRESULT values.
+- Hidden failures.
+- Unnecessary dependencies.
+- Unnecessary abstraction layers.
+
+Use descriptive names.
+
+Use modern C++20 conventions.
+
+Document complex implementation decisions.
+
+Keep production code testable and maintainable.
+
+# 16. DOCUMENTATION
+
+Create and maintain:
+
+- README.md
+- CONTRIBUTING.md
+- docs/ARCHITECTURE.md
+- docs/BUILDING.md
+- docs/INSTALLATION.md
+- docs/UNINSTALLATION.md
+- docs/INNO_SETUP.md
+- docs/KEYBOARD_LAYOUTS.md
+- docs/TROUBLESHOOTING.md
+- docs/TESTING.md
+- docs/LICENSE_COMPLIANCE.md
+- docs/RELEASE_PROCESS.md
+- CHANGELOG.md
+
+Document:
+
+- Exact compiler requirements.
+- Exact dependencies.
+- Exact build commands.
+- Exact Inno Setup compilation commands.
+- Installer command-line options.
+- Installation paths.
+- Registration behavior.
+- Upgrade process.
+- Uninstallation behavior.
+- Known limitations.
+
+Prefer Windows CMD and .bat commands where appropriate.
+
+Do not make PowerShell the only documented approach.
+
+# 17. AUTONOMOUS EXECUTION WORKFLOW
+
+Execute all applicable phases in order.
+
+PHASE 1 — Workspace audit.
+
+PHASE 2 — Development environment audit.
+
+PHASE 3 — Complete BornoTSF source audit.
+
+PHASE 4 — License and dependency audit.
+
+PHASE 5 — Architecture and migration.
+
+PHASE 6 — C++20 integration.
+
+PHASE 7 — Keyboard parser integration.
+
+PHASE 8 — Unicode validation.
+
+PHASE 9 — Windows TSF implementation.
+
+PHASE 10 — Native UI/UX implementation.
+
+PHASE 11 — Settings and configuration.
+
+PHASE 12 — Inno Setup installer engineering.
+
+PHASE 13 — Unit testing.
+
+PHASE 14 — Integration testing.
+
+PHASE 15 — Installer testing.
+
+PHASE 16 — Security and performance verification.
+
+PHASE 17 — Release packaging.
+
+PHASE 18 — Final production-readiness audit.
+
+After every significant phase:
+
+1. Inspect changed files.
+2. Build affected components.
+3. Run relevant tests.
+4. Diagnose failures.
+5. Fix root causes.
+6. Rebuild.
+7. Run regression tests.
+8. Record evidence.
+9. Update documentation.
+
+Do not stop after the first successful build.
+
+Do not stop after unit tests.
+
+Do not declare production readiness just because the application starts.
+
+If a runtime test is unavailable, document the exact blocker and continue every other available test.
+
+Do not push code, publish a public release or modify the user's live Windows TSF registration without explicit authorization.
+
+# 18. STRICT PRODUCTION ACCEPTANCE CRITERIA
+
+| Area | Required status |
+|---|---|
+| Architecture | Native Windows |
+| Language | C++20 |
+| TSF integration | Verified |
+| Borno Phonetic | Verified |
+| Avro Phonetic | Verified |
+| Khipro | Verified |
+| National | Specification verified |
+| Probhat | Specification verified |
+| Unicode | Verified |
+| Composition | Verified |
+| Candidate UI | Verified |
+| Accessibility | Verified |
+| Performance | Measured |
+| Security | No unresolved critical defects |
+| x64 Release build | PASS |
+| Automated tests | PASS |
+| Inno Setup script | Compiles successfully |
+| Fresh installation | PASS |
+| Upgrade | PASS |
+| Reinstallation | PASS |
+| Uninstallation | PASS |
+| Silent installation | PASS |
+| TSF registration | PASS |
+| TSF cleanup | PASS |
+| User data preservation | PASS |
+| Installer integrity | PASS |
+| Installer checksum | Recorded |
+| Documentation | Complete |
+| License compliance | Verified |
+
+No critical unresolved defect is acceptable.
+
+No required installer functionality may remain unverified while claiming complete production readiness.
+
+If any critical requirement cannot be completed, clearly report NOT PRODUCTION READY or BLOCKED.
+
+# 19. FINAL DELIVERY
+
+The final deliverables must include:
+
+1. Complete native C++20 application.
+2. Correctly integrated TSF DLL.
+3. Verified Bangla keyboard layouts.
+4. Production application executable: Suborno.exe.
+5. Complete Inno Setup source: installer/windows/suborno_installer.iss.
+6. Compiled installer: Suborno-Setup-x64.exe.
+7. Correct uninstaller.
+8. Complete documentation.
+9. Automated testing results.
+10. Installer verification report.
+11. License and attribution documentation.
+12. Release artifact checksums.
+
+The final report must be in Bangla.
+
+Include:
+
+- Implemented features.
+- Exact changed file paths.
+- Build commands and results.
+- Compiler and SDK versions.
+- Passed, failed, blocked and unverified test counts.
+- Installer compilation results.
+- Fresh installation results.
+- Upgrade results.
+- Silent installation results.
+- Uninstallation results.
+- TSF registration verification.
+- Defects fixed.
+- Performance measurements.
+- Installer output path and size.
+- SHA-256 checksum.
+- Remaining issues.
+
+Final status must be exactly one:
+
+PRODUCTION READY — All applicable production and installer acceptance requirements have been verified.
+
+NOT PRODUCTION READY — One or more required conditions remain unresolved.
+
+BLOCKED — A critical external limitation prevents completion.
+
+Never claim 100% readiness without evidence.
+
+---
+
+# 20. FINAL ENGINEERING COMMAND
+
+Begin by auditing the existing workspace and the complete upstream BornoTSF repository.
+
+Preserve existing Suborno work.
+
+Verify license compatibility before integrating upstream code.
+
+Execute all applicable implementation and testing phases.
+
+**INNO SETUP IS MANDATORY.**
+
+The installer is not an optional afterthought. It is a first-class production component of Suborno IME.
+
+Build, compile, inspect and test the actual Inno Setup installer.
+
+Verify installation, TSF registration, upgrades, recovery, silent installation, uninstallation and user-data preservation.
+
+The final product must be a real, functional, lightweight and production-verified Windows Bangla IME with a reliable professional Inno Setup installer.
+
+Research deeply.
+
+Understand before modifying.
+
+Implement permanently.
+
+Build repeatedly.
+
+Test continuously.
+
+Fix root causes.
+
+Verify actual runtime behavior.
+
+Package professionally.
+
+Document everything.
+
+Do not stop until every actionable requirement is completed and every remaining blocker is documented with evidence.

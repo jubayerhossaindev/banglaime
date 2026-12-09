@@ -1,0 +1,63 @@
+@echo off
+setlocal enabledelayedexpansion
+
+echo =======================================================
+echo   Suborno IME - Windows x64 Release Build & Staging
+echo =======================================================
+
+where cmake >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] cmake not found in PATH.
+    exit /b 1
+)
+
+where cl >nul 2>&1
+if errorlevel 1 (
+    set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+    if exist "!VSWHERE!" (
+        for /f "usebackq tokens=*" %%i in (`"!VSWHERE!" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do (
+            if exist "%%i\VC\Auxiliary\Build\vcvars64.bat" (
+                call "%%i\VC\Auxiliary\Build\vcvars64.bat" >nul
+            )
+        )
+    )
+)
+where cl >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] MSVC x64 compiler ^(cl.exe^) not found. Run from x64 Native Tools Command Prompt or install Visual Studio Build Tools.
+    exit /b 1
+)
+
+cmake --preset windows-x64-release
+if errorlevel 1 (
+    echo [ERROR] CMake configure failed.
+    exit /b 1
+)
+
+cmake --build --preset windows-x64-release
+if errorlevel 1 (
+    echo [ERROR] Build failed.
+    exit /b 1
+)
+
+ctest --test-dir build\win-x64-release --output-on-failure
+if errorlevel 1 (
+    echo [ERROR] Automated tests failed.
+    exit /b 1
+)
+
+set STAGING=dist\staging-x64
+if exist "%STAGING%" rmdir /s /q "%STAGING%"
+mkdir "%STAGING%\assets\dictionaries"
+mkdir "%STAGING%\assets\layouts"
+mkdir "%STAGING%\assets\icons"
+
+copy /y "build\win-x64-release\Suborno.exe" "%STAGING%\Suborno.exe" >nul
+copy /y "build\win-x64-release\SubornoTSF.dll" "%STAGING%\SubornoTSF.dll" >nul
+copy /y "LICENSE.md" "%STAGING%\LICENSE.md" >nul
+copy /y "assets\dictionaries\ac.json" "%STAGING%\assets\dictionaries\ac.json" >nul
+copy /y "assets\layouts\bn-khipro.mim" "%STAGING%\assets\layouts\bn-khipro.mim" >nul
+copy /y "assets\icons\*.ico" "%STAGING%\assets\icons\" >nul
+
+echo [SUCCESS] Staged verified x64 Release artifacts in %STAGING%
+exit /b 0

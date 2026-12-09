@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Suborno IME Authors
+// Derived from BornoTSF (Copyright (C) 2026 Jayed Ahsan Saad)
+
+#pragma once
+
+#include "Private.h"
+#include "../engine/ImeEngine.h"
+
+#include <string>
+
+namespace suborno::tsf {
+
+class LangBarItemButton;
+
+class SubornoTSF final : public ITfTextInputProcessorEx,
+                         public ITfThreadMgrEventSink,
+                         public ITfTextEditSink,
+                         public ITfKeyEventSink,
+                         public ITfCompositionSink,
+                         public ITfDisplayAttributeProvider,
+                         public ITfActiveLanguageProfileNotifySink,
+                         public ITfThreadFocusSink,
+                         public ITfFunctionProvider,
+                         public ITfFnGetPreferredTouchKeyboardLayout {
+ public:
+  SubornoTSF();
+  ~SubornoTSF();
+
+  static HRESULT CreateInstance(_In_ IUnknown* pUnkOuter, REFIID riid, _Outptr_ void** ppvObj);
+
+  // IUnknown
+  STDMETHODIMP QueryInterface(REFIID riid, _Outptr_ void** ppvObj) override;
+  STDMETHODIMP_(ULONG) AddRef() override;
+  STDMETHODIMP_(ULONG) Release() override;
+
+  // ITfTextInputProcessor
+  STDMETHODIMP Activate(ITfThreadMgr* pThreadMgr, TfClientId tfClientId) override {
+    return ActivateEx(pThreadMgr, tfClientId, 0);
+  }
+
+  // ITfTextInputProcessorEx
+  STDMETHODIMP ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClientId, DWORD dwFlags) override;
+  STDMETHODIMP Deactivate() override;
+
+  // ITfThreadMgrEventSink
+  STDMETHODIMP OnInitDocumentMgr(_In_ ITfDocumentMgr* pDocMgr) override;
+  STDMETHODIMP OnUninitDocumentMgr(_In_ ITfDocumentMgr* pDocMgr) override;
+  STDMETHODIMP OnSetFocus(_In_ ITfDocumentMgr* pDocMgrFocus,
+                          _In_ ITfDocumentMgr* pDocMgrPrevFocus) override;
+  STDMETHODIMP OnPushContext(_In_ ITfContext* pContext) override;
+  STDMETHODIMP OnPopContext(_In_ ITfContext* pContext) override;
+
+  // ITfTextEditSink
+  STDMETHODIMP OnEndEdit(_In_ ITfContext* pContext,
+                         TfEditCookie ecReadOnly,
+                         _In_ ITfEditRecord* pEditRecord) override;
+
+  // ITfKeyEventSink
+  STDMETHODIMP OnSetFocus(BOOL fForeground) override;
+  STDMETHODIMP OnTestKeyDown(ITfContext* pContext,
+                             WPARAM wParam,
+                             LPARAM lParam,
+                             BOOL* pIsEaten) override;
+  STDMETHODIMP OnKeyDown(ITfContext* pContext,
+                         WPARAM wParam,
+                         LPARAM lParam,
+                         BOOL* pIsEaten) override;
+  STDMETHODIMP OnTestKeyUp(ITfContext* pContext,
+                           WPARAM wParam,
+                           LPARAM lParam,
+                           BOOL* pIsEaten) override;
+  STDMETHODIMP OnKeyUp(ITfContext* pContext,
+                       WPARAM wParam,
+                       LPARAM lParam,
+                       BOOL* pIsEaten) override;
+  STDMETHODIMP OnPreservedKey(ITfContext* pContext,
+                              REFGUID rguid,
+                              BOOL* pIsEaten) override;
+
+  // ITfCompositionSink
+  STDMETHODIMP OnCompositionTerminated(TfEditCookie ecWrite,
+                                       _In_ ITfComposition* pComposition) override;
+
+  // ITfDisplayAttributeProvider
+  STDMETHODIMP EnumDisplayAttributeInfo(
+      _Out_ IEnumTfDisplayAttributeInfo** ppEnum) override;
+  STDMETHODIMP GetDisplayAttributeInfo(
+      _In_ REFGUID guidInfo,
+      _Out_ ITfDisplayAttributeInfo** ppInfo) override;
+
+  // ITfActiveLanguageProfileNotifySink
+  STDMETHODIMP OnActivated(_In_ REFCLSID clsid,
+                           _In_ REFGUID guidProfile,
+                           _In_ BOOL isActivated) override;
+
+  // ITfThreadFocusSink
+  STDMETHODIMP OnSetThreadFocus() override;
+  STDMETHODIMP OnKillThreadFocus() override;
+
+  // ITfFunctionProvider
+  STDMETHODIMP GetType(_Out_ GUID* pguid) override;
+  STDMETHODIMP GetDescription(_Out_ BSTR* pbstrDesc) override;
+  STDMETHODIMP GetFunction(_In_ REFGUID rguid,
+                           _In_ REFIID riid,
+                           _Outptr_ IUnknown** ppunk) override;
+
+  // ITfFunction / ITfFnGetPreferredTouchKeyboardLayout
+  STDMETHODIMP GetDisplayName(_Out_ BSTR* pbstrDisplayName) override;
+  STDMETHODIMP GetLayout(_Out_ TKBLayoutType* ptkblayoutType,
+                         _Out_ WORD* pwPreferredLayoutId) override;
+
+  // UI & EditSession callbacks
+  void ToggleImeFromUi();
+  void SwitchLayoutFromUi(suborno::engine::LayoutId layout);
+  void ReloadSettings();
+
+  HRESULT DoEditSessionChar(TfEditCookie ec, ITfContext* pContext, char ch);
+  HRESULT DoEditSessionBackspace(TfEditCookie ec, ITfContext* pContext);
+  HRESULT DoEditSessionCancel(TfEditCookie ec, ITfContext* pContext);
+  HRESULT DoEditSessionCommit(TfEditCookie ec, ITfContext* pContext, UINT forwardVk);
+  HRESULT DoEditSessionCandidateSelect(TfEditCookie ec, ITfContext* pContext, size_t idx, UINT forwardVk);
+
+ private:
+  enum class KeyAction {
+    None,
+    InputChar,
+    Backspace,
+    Cancel,
+    Commit,
+    CommitAndForward,
+    CandidateNext,
+    CandidatePrev,
+    CandidateSelect,
+    ToggleIme,
+  };
+
+  KeyAction ClassifyKeyDown(WPARAM wParam, char& outAscii) const;
+  bool IsKeyboardDisabled() const;
+  bool IsComposing() const noexcept { return pComposition_ != nullptr; }
+  wchar_t TranslateVirtualKey(UINT vk) const;
+  bool IsShortcutCtrlAltB(WPARAM wParam) const;
+
+  void InitEngineResources();
+  void SyncGlobalSettings();
+  void ApplyProfileGuid(REFGUID guidProfile);
+
+  HRESULT EnsureComposition(TfEditCookie ec, ITfContext* pContext);
+  HRESULT SetCompositionText(TfEditCookie ec, ITfContext* pContext, const std::wstring& text);
+  void EndComposition(TfEditCookie ec, ITfContext* pContext);
+  void RequestSimpleCommit();
+
+  bool InitThreadMgrEventSink();
+  void UninitThreadMgrEventSink();
+  bool InitKeyEventSink();
+  void UninitKeyEventSink();
+  bool InitPreservedKeys();
+  void UninitPreservedKeys();
+  bool InitTextEditSink(ITfDocumentMgr* pDocMgr);
+  bool InitActiveLanguageProfileNotifySink();
+  void UninitActiveLanguageProfileNotifySink();
+  bool InitThreadFocusSink();
+  void UninitThreadFocusSink();
+  bool InitFunctionProvider();
+  void UninitFunctionProvider();
+  bool InitLanguageBar();
+  void UninitLanguageBar();
+  bool InitDisplayAttributeGuidAtom();
+
+  ITfThreadMgr* pThreadMgr_ = nullptr;
+  TfClientId tfClientId_ = TF_CLIENTID_NULL;
+  DWORD activateFlags_ = 0;
+
+  ITfComposition* pComposition_ = nullptr;
+  ITfContext* pContext_ = nullptr;
+  ITfContext* pTextEditSinkContext_ = nullptr;
+  LangBarItemButton* pLangBarButton_ = nullptr;
+
+  DWORD threadMgrEventSinkCookie_ = TF_INVALID_COOKIE;
+  DWORD textEditSinkCookie_ = TF_INVALID_COOKIE;
+  DWORD activeLangProfileSinkCookie_ = TF_INVALID_COOKIE;
+  DWORD threadFocusSinkCookie_ = TF_INVALID_COOKIE;
+  TfGuidAtom displayAttrInputAtom_ = TF_INVALID_GUIDATOM;
+  bool preservedKeyRegistered_ = false;
+
+  suborno::engine::ImeEngine engine_;
+  LONG refCount_ = 1;
+};
+
+}  // namespace suborno::tsf

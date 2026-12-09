@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Suborno IME Authors
+
+#pragma once
+
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "AvroPhonetic.h"
+#include "BornoPhonetic.h"
+#include "Dictionary.h"
+#include "FixedLayouts.h"
+#include "KhiproEngine.h"
+#include "Types.h"
+
+namespace suborno::engine {
+
+class ImeEngine {
+ public:
+  ImeEngine();
+
+  bool LoadAutoCorrectDictionary(const std::string& path);
+  bool LoadKhiproSpec(const std::string& mimPath);
+  AutoCorrectDictionary& Dictionary() noexcept { return dict_; }
+  const AutoCorrectDictionary& Dictionary() const noexcept { return dict_; }
+  bool IsKhiproLoaded() const noexcept { return khipro_.IsLoaded(); }
+
+  void SetSettings(const SettingsState& settings);
+  const SettingsState& GetSettings() const noexcept { return settings_; }
+
+  // Safe layout/IME switching: commits active composition before switching so no text is lost.
+  CompositionUpdate ToggleImeEnabled();
+  CompositionUpdate CycleEnabledLayout();
+  CompositionUpdate SwitchToLayout(LayoutId layout);
+
+  // Key processing during active session
+  CompositionUpdate ProcessChar(char asciiChar);
+  CompositionUpdate ProcessBackspace();
+  CompositionUpdate ProcessCancel();       // Ctrl+Backspace or Esc: discards composition
+  CompositionUpdate ProcessCommit();         // Enter/Space/Focus loss: commits composition
+  CompositionUpdate SelectCandidate(size_t index);
+
+  // Direct conversion helpers
+  std::string ConvertString(std::string_view input, bool withAutoCorrect = true) const;
+  std::vector<std::string> BuildCandidates() const;
+
+  bool IsComposing() const noexcept { return !rawKeys_.empty(); }
+  const std::string& RawKeys() const noexcept { return rawKeys_; }
+
+ private:
+  CompositionUpdate BuildUpdate(bool handled) const;
+
+  SettingsState settings_;
+  AutoCorrectDictionary dict_;
+  BornoPhonetic borno_;
+  AvroPhonetic avro_;
+  KhiproEngine khipro_;
+  std::string rawKeys_;
+};
+
+}  // namespace suborno::engine

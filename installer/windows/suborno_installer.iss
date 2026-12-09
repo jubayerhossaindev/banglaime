@@ -1,0 +1,258 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; Suborno IME — Official 64-bit Windows Inno Setup Installer Script
+; Canonical path: installer/windows/suborno_installer.iss
+
+#ifndef StagingDir
+  #define StagingDir "..\..\dist\staging-x64"
+#endif
+
+#ifndef OutputDir
+  #define OutputDir "..\..\dist\installer"
+#endif
+
+#define MyAppName "Suborno"
+#define MyAppVersion "1.0.0"
+#define MyAppVersionFull "1.0.0.0"
+#define MyAppPublisher "Suborno IME Contributors"
+#define MyAppExeName "Suborno.exe"
+#define MyTsfDllName "SubornoTSF.dll"
+#define MyTsfClsid "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+
+[Setup]
+; Stable AppId preserved across upgrades (never change between releases)
+AppId={{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+VersionInfoVersion={#MyAppVersionFull}
+VersionInfoProductName=Suborno IME
+VersionInfoProductVersion={#MyAppVersionFull}
+VersionInfoDescription=Suborno IME Native Bangla Input Setup (x64)
+VersionInfoCopyright=GNU GPL v3.0 or later (Derived from BornoTSF)
+DefaultDirName={autopf64}\{#MyAppName}
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
+LicenseFile=..\..\LICENSE.md
+OutputDir={#OutputDir}
+OutputBaseFilename=Suborno-Setup-x64
+SetupIconFile=..\..\assets\icons\BornoTSF.ico
+UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayName=Suborno IME
+Compression=lzma2/ultra64
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.17763
+PrivilegesRequired=admin
+CloseApplications=yes
+RestartApplications=yes
+ChangesEnvironment=no
+SetupLogging=yes
+AllowNoIcons=yes
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "autostart"; Description: "Start Suborno IME tray helper automatically with Windows"; GroupDescription: "Startup Options:"; Flags: unchecked
+
+[Files]
+; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
+Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion restartreplace
+Source: "{#StagingDir}\{#MyTsfDllName}"; DestDir: "{app}"; Flags: ignoreversion restartreplace regserver 64bit
+Source: "{#StagingDir}\LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagingDir}\assets\dictionaries\ac.json"; DestDir: "{app}\assets\dictionaries"; Flags: ignoreversion
+Source: "{#StagingDir}\assets\layouts\bn-khipro.mim"; DestDir: "{app}\assets\layouts"; Flags: ignoreversion
+Source: "{#StagingDir}\assets\icons\*"; DestDir: "{app}\assets\icons"; Flags: ignoreversion recursesubdirs
+
+[Icons]
+Name: "{group}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\Suborno Settings"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--settings"
+Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+[Registry]
+; Optional autostart entry in HKCU Run
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "SubornoIME"; ValueData: """{app}\{#MyAppExeName}"" --tray"; Tasks: autostart; Flags: uninsdeletevalue
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--tray"; Description: "Launch Suborno IME in the system tray"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+; Gracefully shut down running Suborno.exe before TSF DLL unregistration
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
+
+[Code]
+function HasCommandSwitch(const SwitchName: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    if CompareText(ParamStr(I), SwitchName) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+function CompareVersions(const V1, V2: String): Integer;
+var
+  P1, P2, I: Integer;
+  S1, S2: String;
+  N1, N2: Integer;
+begin
+  S1 := V1;
+  S2 := V2;
+  Result := 0;
+  for I := 1 to 4 do
+  begin
+    P1 := Pos('.', S1);
+    if P1 > 0 then begin N1 := StrToIntDef(Copy(S1, 1, P1 - 1), 0); Delete(S1, 1, P1); end
+    else begin N1 := StrToIntDef(S1, 0); S1 := ''; end;
+
+    P2 := Pos('.', S2);
+    if P2 > 0 then begin N2 := StrToIntDef(Copy(S2, 1, P2 - 1), 0); Delete(S2, 1, P2); end
+    else begin N2 := StrToIntDef(S2, 0); S2 := ''; end;
+
+    if N1 > N2 then begin Result := 1; Exit; end;
+    if N1 < N2 then begin Result := -1; Exit; end;
+  end;
+end;
+
+function GetInstalledVersion(var InstalledVer: String): Boolean;
+begin
+  Result := RegQueryStringValue(
+    HKLM64,
+    'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1',
+    'DisplayVersion',
+    InstalledVer);
+end;
+
+function InitializeSetup(): Boolean;
+var
+  ExistingVer: String;
+  ErrorCode: Integer;
+  AppExe: String;
+begin
+  Result := True;
+
+  { Prevent silent downgrades over a newer existing version }
+  if GetInstalledVersion(ExistingVer) then
+  begin
+    if CompareVersions(ExistingVer, '{#MyAppVersion}') > 0 then
+    begin
+      if WizardSilent() then
+      begin
+        Log('Blocked silent downgrade from ' + ExistingVer + ' to {#MyAppVersion}');
+        Result := False;
+        Exit;
+      end;
+      if MsgBox('A newer version of Suborno IME (' + ExistingVer + ') is already installed. Continue anyway?',
+                mbConfirmation, MB_YESNO) = IDNO then
+      begin
+        Result := False;
+        Exit;
+      end;
+    end;
+  end;
+
+  { Gracefully ask any running Suborno.exe instance to exit before replacing files }
+  AppExe := ExpandConstant('{autopf64}\{#MyAppName}\{#MyAppExeName}');
+  if FileExists(AppExe) then
+  begin
+    Exec(AppExe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ErrorCode);
+    Sleep(300);
+  end;
+end;
+
+function VerifyTsfRegistration(): Boolean;
+var
+  InprocVal: String;
+  ProfileKey: String;
+begin
+  Result := False;
+  if not RegQueryStringValue(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32', '', InprocVal) then
+  begin
+    Log('ERROR: COM CLSID {#MyTsfClsid} InProcServer32 missing after registration.');
+    Exit;
+  end;
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}';
+  if not RegKeyExists(HKLM64, ProfileKey) then
+  begin
+    Log('ERROR: TSF LanguageProfile registry key missing: ' + ProfileKey);
+    Exit;
+  end;
+  Result := True;
+end;
+
+procedure RollbackRegistration();
+var
+  ResultCode: Integer;
+  DllPath: String;
+begin
+  DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
+  if FileExists(DllPath) then
+  begin
+    Exec(ExpandConstant('{sys}\regsvr32.exe'), '/u /s "' + DllPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+  DllPath: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    if not VerifyTsfRegistration() then
+    begin
+      Log('Retrying explicit 64-bit regsvr32 registration for SubornoTSF.dll...');
+      DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
+      Exec(ExpandConstant('{sys}\regsvr32.exe'), '/s "' + DllPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      if (ResultCode <> 0) or (not VerifyTsfRegistration()) then
+      begin
+        RollbackRegistration();
+        if not WizardSilent() then
+        begin
+          MsgBox('Suborno IME failed to verify Windows TSF registration. Partial registration has been rolled back.', mbError, MB_OK);
+        end;
+        Abort();
+      end;
+    end;
+    Log('Verified COM CLSID and TSF LanguageProfile registration for SubornoTSF.dll.');
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  UserDataDir: String;
+  ShouldPurge: Boolean;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    { Preserve user settings and custom dictionaries by default unless explicitly requested }
+    ShouldPurge := HasCommandSwitch('/PURGEUSERDATA');
+    if (not ShouldPurge) and (not UninstallSilent) then
+    begin
+      ShouldPurge := MsgBox(
+        'Do you also want to remove your saved Suborno IME preferences and custom dictionaries?'#13#10 +
+        'Choose No (recommended) to preserve your settings for future upgrades.',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+    end;
+    if ShouldPurge then
+    begin
+      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Suborno');
+      UserDataDir := ExpandConstant('{userappdata}\Suborno');
+      if DirExists(UserDataDir) then
+      begin
+        DelTree(UserDataDir, True, True, True);
+      end;
+    end;
+  end;
+end;

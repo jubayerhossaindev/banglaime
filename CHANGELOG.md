@@ -1,0 +1,20 @@
+# Changelog
+
+All notable changes to **Suborno IME** are documented in this file.
+
+## [1.0.0] - 2026-12-09 (Pre-Release / Windows Build Pending)
+
+### Added
+- Portable C++20 Bangla typing engine (`src/engine/`) covering Borno Phonetic, Avro Phonetic, Khipro (`bn-khipro.mim`), National (Jatiyo), and Probhat layouts.
+- Native Windows x64 TSF/COM Input Processor (`SubornoTSF.dll`) supporting `ITfTextInputProcessorEx`, `ITfKeyEventSink`, `ITfCompositionSink`, `ITfDisplayAttributeProvider`, Language Bar menu, Per-Monitor DPI-aware candidate popup, and `Ctrl+Alt+B` preserved-key toggle.
+- Native Win32 host application (`Suborno.exe`) with system tray icon, quick control panel, layout settings dialog, keymap reference dialog, and About/License attribution dialog.
+- Production Inno Setup 6 x64 installer (`installer/windows/suborno_installer.iss` -> `Suborno-Setup-x64.exe`) with stable AppId upgrades, silent downgrade protection, post-install COM/TSF registration verification + rollback, and optional user-data preservation on uninstall (`/PURGEUSERDATA`).
+- Automated C++20 unit, regression, golden-corpus, and benchmark suite (`tests/`, 21/21 passing on Linux `g++ 12.2.0`).
+
+### Fixed (Relative to Upstream BornoTSF Audit)
+- Replaced byte-level kar deduplication in Borno Phonetic with UTF-32 code-point normalization (`NormalizeConsecutiveKarsUtf8`).
+- Fixed missing digit `'8'` and bitwise `&` bug in Avro Phonetic number parsing; isolated mutable session state into thread-safe `AvroSession`.
+- Replaced `boost::wregex` in National/Probhat layouts with zero-dependency C++20 cluster matching supporting 3+ consonant conjuncts under Traditional kar ordering.
+- Fixed Khipro MIM parser handling for `?` character literals (`?্`), relative deletes/moves (`@-`, `@-2`, `@-3`, `@-4`, `@-5`), quoted `\"` / `\\` escapes, and `(cond (1 ...))` default branches.
+- Eliminated `System32`/`SysWOW64` DLL deployment in favor of `{app}` installation with safe 64-bit `regsvr32` rollback.
+- Fixed `<initguid.h>` header inclusion and UTF-8 `%APPDATA%` filesystem path resolution for non-ASCII Windows user profiles.

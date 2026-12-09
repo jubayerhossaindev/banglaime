@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Suborno IME Authors
+// Derived from BornoTSF (Copyright (C) 2026 Jayed Ahsan Saad)
+
+#include <initguid.h>
+#include "Globals.h"
+
+#include <shlobj.h>
+
+namespace suborno::tsf {
+
+HINSTANCE g_dllInstance = nullptr;
+std::atomic<LONG> g_dllRefCount{-1};
+CRITICAL_SECTION g_cs{};
+UINT g_wmSettingsChanged = 0;
+
+std::atomic<bool> g_isImeEnabled{true};
+std::atomic<bool> g_phoneticCorrection{true};
+std::atomic<DWORD> g_typingStyle{0};
+std::atomic<DWORD> g_currentLayout{static_cast<DWORD>(suborno::engine::LayoutId::BornoPhonetic)};
+
+// {7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}
+const CLSID SubornoTSFCLSID = {
+    0x7e4a2d19, 0x5b3c, 0x489f, {0x9a, 0x14, 0xc2, 0xe8, 0xf1, 0xa0, 0x7b, 0x32}};
+
+// {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}
+const GUID GuidProfileBornoPhonetic = {
+    0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x01}};
+
+// {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}
+const GUID GuidProfileAvroPhonetic = {
+    0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x02}};
+
+// {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}
+const GUID GuidProfileKhipro = {
+    0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x03}};
+
+// {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}
+const GUID GuidProfileNational = {
+    0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x04}};
+
+// {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}
+const GUID GuidProfileProbhat = {
+    0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x05}};
+
+// {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E510}
+const GUID GuidToggleImePreserveKey = {
+    0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x10}};
+
+// {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E511}
+const GUID GuidLangBarIMEMode = {
+    0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x11}};
+
+// {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E512}
+const GUID GuidDisplayAttributeInput = {
+    0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x12}};
+
+// {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E513}
+const GUID GuidDisplayAttributeConverted = {
+    0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x13}};
+
+bool CLSIDToString(REFGUID refGUID, wchar_t* pchA, size_t cchMax) {
+  if (!pchA || cchMax < CLSID_STRLEN + 1) return false;
+  return StringFromGUID2(refGUID, pchA, static_cast<int>(cchMax)) > 0;
+}
+
+std::wstring GetModuleDirectory(HINSTANCE hInst) {
+  wchar_t path[MAX_PATH] = {0};
+  const DWORD len = GetModuleFileNameW(hInst, path, MAX_PATH);
+  if (len == 0 || len >= MAX_PATH) return L"";
+  std::wstring dir(path, len);
+  const size_t slash = dir.find_last_of(L"\\/");
+  if (slash != std::wstring::npos) {
+    dir.resize(slash);
+  }
+  return dir;
+}
+
+static bool FileExists(const std::wstring& path) {
+  const DWORD attr = GetFileAttributesW(path.c_str());
+  return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+std::wstring ResolveAssetPath(HINSTANCE hInst, const wchar_t* relativeSubPath) {
+  if (!relativeSubPath) return L"";
+
+  // 1. User AppData override (%APPDATA%\Suborno\<rel>)
+  wchar_t appData[MAX_PATH] = {0};
+  if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appData))) {
+    std::wstring p = std::wstring(appData) + L"\\Suborno\\" + relativeSubPath;
+    if (FileExists(p)) return p;
+  }
+
+  // 2. Installed Application Directory (<AppDir>\assets\<rel> or <AppDir>\<rel>)
+  const std::wstring modDir = GetModuleDirectory(hInst);
+  if (!modDir.empty()) {
+    std::wstring p1 = modDir + L"\\assets\\" + relativeSubPath;
+    if (FileExists(p1)) return p1;
+    std::wstring p2 = modDir + L"\\" + relativeSubPath;
+    if (FileExists(p2)) return p2;
+  }
+
+  // 3. ProgramData fallback (%ProgramData%\Suborno\<rel>)
+  wchar_t progData[MAX_PATH] = {0};
+  if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, 0, progData))) {
+    std::wstring p = std::wstring(progData) + L"\\Suborno\\" + relativeSubPath;
+    if (FileExists(p)) return p;
+  }
+
+  return L"";
+}
+
+}  // namespace suborno::tsf
