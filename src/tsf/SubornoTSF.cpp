@@ -34,8 +34,15 @@ class EditSession final : public ITfEditSession {
  public:
   using Callback = std::function<HRESULT(TfEditCookie)>;
 
-  explicit EditSession(Callback cb) : cb_(std::move(cb)) { DllAddRef(); }
-  ~EditSession() { DllRelease(); }
+  explicit EditSession(ITfContext* context, Callback cb)
+      : pContext_(context), cb_(std::move(cb)) {
+    if (pContext_) pContext_->AddRef();
+    DllAddRef();
+  }
+  ~EditSession() {
+    if (pContext_) pContext_->Release();
+    DllRelease();
+  }
 
   STDMETHODIMP QueryInterface(REFIID riid, _Outptr_ void** ppvObj) override {
     if (!ppvObj) return E_INVALIDARG;
@@ -60,13 +67,14 @@ class EditSession final : public ITfEditSession {
   }
 
  private:
+  ITfContext* pContext_ = nullptr;
   Callback cb_;
   LONG refCount_ = 1;
 };
 
 HRESULT RunEditSession(ITfContext* pContext, TfClientId clientId, DWORD flags, EditSession::Callback cb) {
   if (!pContext) return E_INVALIDARG;
-  auto* session = new (std::nothrow) EditSession(std::move(cb));
+  auto* session = new (std::nothrow) EditSession(pContext, std::move(cb));
   if (!session) return E_OUTOFMEMORY;
   HRESULT hrSession = S_OK;
   const HRESULT hr = pContext->RequestEditSession(clientId, session, flags, &hrSession);
@@ -248,12 +256,9 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClien
           showingNextWordPredictions_ = false;
           CandidateWindow::GetInstance().ClearCandidates();
           if (!utf8.empty()) {
-            pTopCtx->AddRef();
             RunEditSession(pTopCtx, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
                            [this, pTopCtx, utf8](TfEditCookie ec) {
-                             const HRESULT hr = DoEditSessionDirectUtf8(ec, pTopCtx, utf8 + " ");
-                             pTopCtx->Release();
-                             return hr;
+                             return DoEditSessionDirectUtf8(ec, pTopCtx, utf8 + " ");
                            });
           }
           pTopCtx->Release();
@@ -723,43 +728,79 @@ void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
 }
 
 HRESULT SubornoTSF::EnsureComposition(TfEditCookie ec, ITfContext* pContext) {
+  if (!pContext) return E_INVALIDARG;
   if (pComposition_) return S_OK;
+
   ITfInsertAtSelection* pInsert = nullptr;
   ITfRange* pRangeInsert = nullptr;
   ITfContextComposition* pCtxComp = nullptr;
 
-  HRESULT hr = pContext->QueryInterface(IID_ITfInsertAtSelection, reinterpret_cast<void**>(&pInsert));
-  if (FAILED(hr) || !pInsert) return hr;
+  HRESULT hr = pContext->QueryInterface(
+      IID_ITfInsertAtSelection, reinterpret_cast<void**>(&pInsert));
+  if (FAILED(hr) || !pInsert) {
+    if (pInsert) pInsert->Release();
+    return FAILED(hr) ? hr : E_NOINTERFACE;
+  }
 
   hr = pInsert->InsertTextAtSelection(ec, TF_IAS_QUERYONLY, nullptr, 0, &pRangeInsert);
   pInsert->Release();
-  if (FAILED(hr) || !pRangeInsert) return hr;
+  if (FAILED(hr) || !pRangeInsert) {
+    if (pRangeInsert) pRangeInsert->Release();
+    return FAILED(hr) ? hr : E_UNEXPECTED;
+  }
 
-  hr = pContext->QueryInterface(IID_ITfContextComposition, reinterpret_cast<void**>(&pCtxComp));
-  if (SUCCEEDED(hr) && pCtxComp) {
-    hr = pCtxComp->StartComposition(ec, pRangeInsert, static_cast<ITfCompositionSink*>(this),
-                                    &pComposition_);
-    pCtxComp->Release();
+  hr = pContext->QueryInterface(
+      IID_ITfContextComposition, reinterpret_cast<void**>(&pCtxComp));
+  if (FAILED(hr) || !pCtxComp) {
+    if (pCtxComp) pCtxComp->Release();
+    pRangeInsert->Release();
+    return FAILED(hr) ? hr : E_NOINTERFACE;
   }
-  if (SUCCEEDED(hr) && pComposition_) {
-    if (pContext_) pContext_->Release();
-    pContext_ = pContext;
-    pContext_->AddRef();
-  }
+
+  hr = pCtxComp->StartComposition(ec, pRangeInsert,
+                                  static_cast<ITfCompositionSink*>(this), &pComposition_);
+  pCtxComp->Release();
   pRangeInsert->Release();
-  return hr;
+
+  if (FAILED(hr) || !pComposition_) {
+    if (pComposition_) {
+      pComposition_->Release();
+      pComposition_ = nullptr;
+    }
+    return FAILED(hr) ? hr : E_UNEXPECTED;
+  }
+
+  if (pContext_) pContext_->Release();
+  pContext_ = pContext;
+  pContext_->AddRef();
+  return S_OK;
 }
 
 HRESULT SubornoTSF::SetCompositionText(TfEditCookie ec,
                                          ITfContext* pContext,
                                          const std::wstring& text) {
+  if (!pContext) return E_INVALIDARG;
   if (!pComposition_) return E_FAIL;
+  if (text.size() > static_cast<size_t>(std::numeric_limits<LONG>::max())) {
+    return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
+  }
+
   ITfRange* pRange = nullptr;
   HRESULT hr = pComposition_->GetRange(&pRange);
-  if (FAILED(hr) || !pRange) return hr;
+  if (FAILED(hr) || !pRange) {
+    if (pRange) pRange->Release();
+    return FAILED(hr) ? hr : E_UNEXPECTED;
+  }
 
   hr = pRange->SetText(ec, 0, text.c_str(), static_cast<LONG>(text.size()));
-  if (SUCCEEDED(hr) && displayAttrInputAtom_ != TF_INVALID_GUIDATOM) {
+  if (FAILED(hr)) {
+    pRange->Release();
+    return hr;
+  }
+
+  // Display attributes and caret placement are best-effort presentation updates.
+  // A failure here must not report the already-successful text replacement as failed.
+  if (displayAttrInputAtom_ != TF_INVALID_GUIDATOM) {
     ITfProperty* pProp = nullptr;
     if (SUCCEEDED(pContext->GetProperty(GUID_PROP_ATTRIBUTE, &pProp)) && pProp) {
       VARIANT var{};
@@ -772,17 +813,18 @@ HRESULT SubornoTSF::SetCompositionText(TfEditCookie ec,
 
   ITfRange* pSelRange = nullptr;
   if (SUCCEEDED(pRange->Clone(&pSelRange)) && pSelRange) {
-    pSelRange->Collapse(ec, TF_ANCHOR_END);
-    TF_SELECTION sel{};
-    sel.range = pSelRange;
-    sel.style.ase = TF_AE_NONE;
-    sel.style.fInterimChar = FALSE;
-    pContext->SetSelection(ec, 1, &sel);
+    if (SUCCEEDED(pSelRange->Collapse(ec, TF_ANCHOR_END))) {
+      TF_SELECTION selection{};
+      selection.range = pSelRange;
+      selection.style.ase = TF_AE_NONE;
+      selection.style.fInterimChar = FALSE;
+      pContext->SetSelection(ec, 1, &selection);
+    }
     pSelRange->Release();
   }
 
   pRange->Release();
-  return hr;
+  return S_OK;
 }
 
 void SubornoTSF::EndComposition(TfEditCookie ec, ITfContext* pContext) {
@@ -839,10 +881,20 @@ HRESULT SubornoTSF::DoEditSessionChar(TfEditCookie ec, ITfContext* pContext, cha
   HRESULT hr = EnsureComposition(ec, pContext);
   if (FAILED(hr)) return hr;
 
+  const std::string previousRawKeys = engine_.RawKeys();
   const auto upd = engine_.ProcessChar(ch);
   const std::wstring wide = Utf8ToWide(upd.composedUtf8);
   hr = SetCompositionText(ec, pContext, wide);
-  if (FAILED(hr)) return hr;
+  if (FAILED(hr)) {
+    engine_.ProcessCancel();
+    for (const char previousKey : previousRawKeys) {
+      engine_.ProcessChar(previousKey);
+    }
+    if (previousRawKeys.empty() && pComposition_) {
+      EndComposition(ec, pContext);
+    }
+    return hr;
+  }
 
   if (engine_.GetSettings().showCandidateWindow && !upd.candidatesUtf8.empty() &&
       upd.candidatesUtf8.size() > 1) {
@@ -901,12 +953,20 @@ HRESULT SubornoTSF::DoEditSessionDirectUtf8(TfEditCookie ec,
 
 HRESULT SubornoTSF::DoEditSessionBackspace(TfEditCookie ec, ITfContext* pContext) {
   if (!IsComposing()) return S_OK;
+  const std::string previousRawKeys = engine_.RawKeys();
   const auto upd = engine_.ProcessBackspace();
   if (!upd.composing) {
     return DoEditSessionCancel(ec, pContext);
   }
   const std::wstring wide = Utf8ToWide(upd.composedUtf8);
-  HRESULT hr = SetCompositionText(ec, pContext, wide);
+  const HRESULT hr = SetCompositionText(ec, pContext, wide);
+  if (FAILED(hr)) {
+    engine_.ProcessCancel();
+    for (const char previousKey : previousRawKeys) {
+      engine_.ProcessChar(previousKey);
+    }
+    return hr;
+  }
   if (engine_.GetSettings().showCandidateWindow && upd.candidatesUtf8.size() > 1) {
     std::vector<std::wstring> wCands;
     for (const auto& c : upd.candidatesUtf8) wCands.push_back(Utf8ToWide(c));
@@ -915,29 +975,44 @@ HRESULT SubornoTSF::DoEditSessionBackspace(TfEditCookie ec, ITfContext* pContext
   } else {
     CandidateWindow::GetInstance().ClearCandidates();
   }
-  return hr;
+  return S_OK;
 }
 
 HRESULT SubornoTSF::DoEditSessionCancel(TfEditCookie ec, ITfContext* pContext) {
+  if (pComposition_) {
+    ITfRange* pRange = nullptr;
+    HRESULT hr = pComposition_->GetRange(&pRange);
+    if (FAILED(hr) || !pRange) {
+      if (pRange) pRange->Release();
+      return FAILED(hr) ? hr : E_UNEXPECTED;
+    }
+    hr = pRange->SetText(ec, 0, L"", 0);
+    pRange->Release();
+    if (FAILED(hr)) return hr;
+    EndComposition(ec, pContext);
+  }
+
   engine_.ProcessCancel();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
-  if (pComposition_) {
-    ITfRange* pRange = nullptr;
-    if (SUCCEEDED(pComposition_->GetRange(&pRange)) && pRange) {
-      pRange->SetText(ec, 0, L"", 0);
-      pRange->Release();
-    }
-    EndComposition(ec, pContext);
-  }
   return S_OK;
 }
 
 HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext* pContext, UINT forwardVk) {
-  const auto upd = engine_.ProcessCommit();
-  if (pComposition_ && !upd.committedUtf8.empty()) {
-    SetCompositionText(ec, pContext, Utf8ToWide(upd.committedUtf8));
+  const std::string pendingRawKeys = engine_.RawKeys();
+  std::string committedUtf8;
+  if (!pendingRawKeys.empty()) {
+    const auto candidates = engine_.BuildCandidates();
+    committedUtf8 = candidates.empty() ? engine_.ConvertString(pendingRawKeys, true)
+                                       : candidates.front();
+
+    const HRESULT hr = pComposition_
+                           ? SetCompositionText(ec, pContext, Utf8ToWide(committedUtf8))
+                           : DoEditSessionDirectUtf8(ec, pContext, committedUtf8);
+    if (FAILED(hr)) return hr;
   }
+
+  const auto upd = engine_.ProcessCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
   EndComposition(ec, pContext);
@@ -962,12 +1037,20 @@ HRESULT SubornoTSF::DoEditSessionCandidateSelect(TfEditCookie ec,
                                                  size_t idx,
                                                  UINT forwardVk) {
   const std::string rawKeys = engine_.RawKeys();
+  std::string chosenUtf8;
+  if (!rawKeys.empty()) {
+    const auto candidates = engine_.BuildCandidates();
+    chosenUtf8 = idx < candidates.size() ? candidates[idx]
+                                         : engine_.ConvertString(rawKeys, true);
+    const HRESULT hr = pComposition_
+                           ? SetCompositionText(ec, pContext, Utf8ToWide(chosenUtf8))
+                           : DoEditSessionDirectUtf8(ec, pContext, chosenUtf8);
+    if (FAILED(hr)) return hr;
+  }
+
   const auto upd = engine_.SelectCandidate(idx);
   if (!rawKeys.empty() && !upd.committedUtf8.empty() && idx > 0) {
     SettingsStore::SaveLearntChoice(rawKeys, upd.committedUtf8);
-  }
-  if (pComposition_ && !upd.committedUtf8.empty()) {
-    SetCompositionText(ec, pContext, Utf8ToWide(upd.committedUtf8));
   }
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
@@ -1067,25 +1150,45 @@ void SubornoTSF::UninitPreservedKeys() {
 }
 
 bool SubornoTSF::InitTextEditSink(ITfDocumentMgr* pDocMgr) {
-  if (pTextEditSinkContext_ && textEditSinkCookie_ != TF_INVALID_COOKIE) {
-    ITfSource* pSource = nullptr;
-    if (SUCCEEDED(pTextEditSinkContext_->QueryInterface(IID_ITfSource, reinterpret_cast<void**>(&pSource))) &&
-        pSource) {
-      pSource->UnadviseSink(textEditSinkCookie_);
-      pSource->Release();
+  if (pTextEditSinkContext_) {
+    if (textEditSinkCookie_ != TF_INVALID_COOKIE) {
+      ITfSource* pSource = nullptr;
+      if (SUCCEEDED(pTextEditSinkContext_->QueryInterface(
+              IID_ITfSource, reinterpret_cast<void**>(&pSource))) && pSource) {
+        pSource->UnadviseSink(textEditSinkCookie_);
+        pSource->Release();
+      }
     }
     pTextEditSinkContext_->Release();
     pTextEditSinkContext_ = nullptr;
     textEditSinkCookie_ = TF_INVALID_COOKIE;
   }
+
   if (!pDocMgr) return true;
-  if (FAILED(pDocMgr->GetTop(&pTextEditSinkContext_)) || !pTextEditSinkContext_) return false;
+  HRESULT hr = pDocMgr->GetTop(&pTextEditSinkContext_);
+  if (FAILED(hr) || !pTextEditSinkContext_) {
+    if (pTextEditSinkContext_) pTextEditSinkContext_->Release();
+    pTextEditSinkContext_ = nullptr;
+    return false;
+  }
+
   ITfSource* pSource = nullptr;
-  if (SUCCEEDED(pTextEditSinkContext_->QueryInterface(IID_ITfSource, reinterpret_cast<void**>(&pSource))) &&
-      pSource) {
-    pSource->AdviseSink(IID_ITfTextEditSink, static_cast<ITfTextEditSink*>(this),
-                        &textEditSinkCookie_);
-    pSource->Release();
+  hr = pTextEditSinkContext_->QueryInterface(IID_ITfSource, reinterpret_cast<void**>(&pSource));
+  if (FAILED(hr) || !pSource) {
+    if (pSource) pSource->Release();
+    pTextEditSinkContext_->Release();
+    pTextEditSinkContext_ = nullptr;
+    return false;
+  }
+
+  hr = pSource->AdviseSink(IID_ITfTextEditSink, static_cast<ITfTextEditSink*>(this),
+                           &textEditSinkCookie_);
+  pSource->Release();
+  if (FAILED(hr)) {
+    pTextEditSinkContext_->Release();
+    pTextEditSinkContext_ = nullptr;
+    textEditSinkCookie_ = TF_INVALID_COOKIE;
+    return false;
   }
   return true;
 }
@@ -1173,7 +1276,12 @@ bool SubornoTSF::InitLanguageBar() {
   }
   const HRESULT hr = pMgr->AddItem(static_cast<ITfLangBarItem*>(pLangBarButton_));
   pMgr->Release();
-  return SUCCEEDED(hr);
+  if (FAILED(hr)) {
+    pLangBarButton_->Release();
+    pLangBarButton_ = nullptr;
+    return false;
+  }
+  return true;
 }
 
 void SubornoTSF::UninitLanguageBar() {
