@@ -1,10 +1,24 @@
 # Implementation Plan — Suborno IME
 
-| Phase | Scope | Target Artifacts | Execution Status |
+This plan separates source implementation from successful platform verification.
+
+| Phase | Scope | Source status | Verification status |
 |---|---|---|---|
-| 1-4 | Workspace, Environment, BornoTSF & License Audit | `docs/UPSTREAM_AUDIT.md`, `docs/LICENSE_COMPLIANCE.md`, `docs/ARCHITECTURE.md`, `LICENSE.md` | PASS |
-| 5-8 | Portable C++20 Bangla Engine, Layouts & Unicode | `src/engine/*`, `assets/dictionaries/ac.json`, `assets/layouts/bn-khipro.mim` | IN PROGRESS |
-| 9-11 | Windows TSF DLL (`SubornoTSF.dll`) & Native Win32 Host (`Suborno.exe`) | `src/tsf/*`, `src/app/*` | PENDING |
-| 12 | Inno Setup x64 Installer & Build Scripts | `installer/windows/suborno_installer.iss`, `CMakeLists.txt`, `CMakePresets.json`, `scripts/*` | PENDING |
-| 13 | Automated C++20 Unit & Golden Corpus Regression Tests | `tests/*` compiled and executed via `g++ -std=c++20` | PENDING |
-| 14-18 | Windows MSVC Build, ISCC Compilation & Live Windows 10/11 VM Testing | `Suborno.exe`, `SubornoTSF.dll`, `Suborno-Setup-x64.exe` | BLOCKED (Linux-only container; no MSVC/Windows SDK/ISCC/Windows VM) |
+| 1–4 | Workspace, BornoTSF audit, GPL attribution and architecture | Implemented | PASS (documented audit) |
+| 5–8 | Portable C++23 engine, Unicode, phonetic layouts, Khipro and dictionaries | Implemented | PASS: Linux CI 23/23 |
+| 9–11 | Windows TSF/COM DLL and native Win32 host | Implemented in source | Pending: Windows CI rerun after compiler fix |
+| 12 | Inno Setup x64 packaging and build scripts | Implemented in source | Pending Windows build and installer verification |
+| 13 | Automated unit, regression and golden-corpus tests | Implemented | PASS: Linux CI 23/23; Windows CTest pending |
+| 14–18 | Windows MSVC build, COM/TSF registration, app lifecycle, installer, install/uninstall and interactive typing | CI workflow authored | Pending; interactive typing requires Windows desktop QA |
+
+## Release acceptance
+
+A release is not Production Ready until:
+1. Windows x64 Release builds cleanly with warnings treated as errors.
+2. Linux and Windows C++23 test suites pass.
+3. COM exports, five TSF language profiles and registration rollback are verified.
+4. Inno Setup installer builds, installs, upgrades and uninstalls cleanly.
+5. Interactive typing is verified in supported real applications and Windows UI accessibility/DPI tests are recorded.
+6. Release artifacts include reproducible SHA-256 checksums and GPL/third-party notices.
+
+Do not mark a phase PASS solely because source files or automation scripts exist.
