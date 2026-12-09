@@ -16,7 +16,8 @@ namespace suborno::tsf {
 
 namespace {
 
-constexpr std::array<GUID, 7> kSupportCategories = {
+// Windows SDK category GUIDs are exported extern const objects, not constexpr values.
+const std::array<GUID, 7> kSupportCategories = {
     GUID_TFCAT_TIP_KEYBOARD,
     GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
     GUID_TFCAT_TIPCAP_SECUREMODE,
