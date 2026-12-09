@@ -7,7 +7,6 @@
 #include "CandidateWindow.h"
 #include "Compartment.h"
 #include "Define.h"
-#include "DisplayAttribute.h"
 #include "Globals.h"
 #include "LanguageBar.h"
 #include "SettingsStore.h"
@@ -610,7 +609,7 @@ STDMETHODIMP SubornoTSF::OnCompositionTerminated(TfEditCookie /*ecWrite*/,
 
 STDMETHODIMP SubornoTSF::EnumDisplayAttributeInfo(_Out_ IEnumTfDisplayAttributeInfo** ppEnum) {
   if (!ppEnum) return E_INVALIDARG;
-  *ppEnum = new (std::nothrow) EnumDisplayAttributeInfo();
+  *ppEnum = new (std::nothrow) ::suborno::tsf::EnumDisplayAttributeInfo();
   return (*ppEnum != nullptr) ? S_OK : E_OUTOFMEMORY;
 }
 
