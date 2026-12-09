@@ -63,7 +63,7 @@ if(WIN32)
     src/tsf/SubornoTSF.def
     src/tsf/SubornoTSF.rc
   )
-  target_link_libraries(SubornoTSF PRIVATE suborno_engine user32 gdi32 ole32 oleaut32 shell32 advapi32 comctl32 msctf)
+  target_link_libraries(SubornoTSF PRIVATE suborno_engine user32 gdi32 ole32 oleaut32 shell32 advapi32 comctl32)
   target_compile_definitions(SubornoTSF PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
   if(MSVC)
     target_compile_options(SubornoTSF PRIVATE /W4 /WX /utf-8 /permissive-)
