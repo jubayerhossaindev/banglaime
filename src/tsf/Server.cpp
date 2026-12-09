@@ -89,18 +89,21 @@ _Check_return_ STDAPI DllGetClassObject(_In_ REFCLSID rclsid,
     return CLASS_E_CLASSNOTAVAILABLE;
   }
 
+  // Keep the factory protected until QueryInterface has taken its reference.
+  // Otherwise the final Release can delete the shared factory between the
+  // pointer read and QueryInterface, leaving this call with a dangling pointer.
   EnterCriticalSection(&suborno::tsf::g_cs);
   if (g_classFactory == nullptr) {
     g_classFactory = new (std::nothrow)
         CClassFactory(suborno::tsf::SubornoTSFCLSID, suborno::tsf::SubornoTSF::CreateInstance);
   }
-  CClassFactory* factory = g_classFactory;
-  LeaveCriticalSection(&suborno::tsf::g_cs);
-
-  if (!factory) {
+  if (g_classFactory == nullptr) {
+    LeaveCriticalSection(&suborno::tsf::g_cs);
     return E_OUTOFMEMORY;
   }
-  return factory->QueryInterface(riid, ppv);
+  const HRESULT hr = g_classFactory->QueryInterface(riid, ppv);
+  LeaveCriticalSection(&suborno::tsf::g_cs);
+  return hr;
 }
 
 STDAPI DllCanUnloadNow() {

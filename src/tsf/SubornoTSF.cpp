@@ -13,6 +13,7 @@
 #include "../engine/Unicode.h"
 
 #include <functional>
+#include <limits>
 #include <new>
 
 namespace suborno::tsf {
@@ -862,24 +863,40 @@ HRESULT SubornoTSF::DoEditSessionDirectUtf8(TfEditCookie ec,
                                             ITfContext* pContext,
                                             const std::string& utf8) {
   if (utf8.empty()) return S_OK;
+  if (!pContext) return E_INVALIDARG;
+
   const std::wstring wide = Utf8ToWide(utf8);
-  ITfInsertAtSelection* pInsert = nullptr;
-  if (SUCCEEDED(pContext->QueryInterface(IID_ITfInsertAtSelection, reinterpret_cast<void**>(&pInsert))) &&
-      pInsert) {
-    ITfRange* pInsertedRange = nullptr;
-    pInsert->InsertTextAtSelection(ec, 0, wide.c_str(), static_cast<LONG>(wide.size()),
-                                   &pInsertedRange);
-    if (pInsertedRange) {
-      pInsertedRange->Collapse(ec, TF_ANCHOR_END);
-      TF_SELECTION sel{};
-      sel.range = pInsertedRange;
-      sel.style.ase = TF_AE_NONE;
-      pContext->SetSelection(ec, 1, &sel);
-      pInsertedRange->Release();
-    }
-    pInsert->Release();
+  if (wide.size() > static_cast<size_t>(std::numeric_limits<LONG>::max())) {
+    return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
   }
-  return S_OK;
+
+  ITfInsertAtSelection* pInsert = nullptr;
+  HRESULT hr = pContext->QueryInterface(
+      IID_ITfInsertAtSelection, reinterpret_cast<void**>(&pInsert));
+  if (FAILED(hr) || !pInsert) {
+    if (pInsert) pInsert->Release();
+    return FAILED(hr) ? hr : E_NOINTERFACE;
+  }
+
+  ITfRange* pInsertedRange = nullptr;
+  hr = pInsert->InsertTextAtSelection(
+      ec, 0, wide.c_str(), static_cast<LONG>(wide.size()), &pInsertedRange);
+  pInsert->Release();
+  if (FAILED(hr)) {
+    if (pInsertedRange) pInsertedRange->Release();
+    return hr;
+  }
+  if (!pInsertedRange) return E_UNEXPECTED;
+
+  hr = pInsertedRange->Collapse(ec, TF_ANCHOR_END);
+  if (SUCCEEDED(hr)) {
+    TF_SELECTION selection{};
+    selection.range = pInsertedRange;
+    selection.style.ase = TF_AE_NONE;
+    hr = pContext->SetSelection(ec, 1, &selection);
+  }
+  pInsertedRange->Release();
+  return hr;
 }
 
 HRESULT SubornoTSF::DoEditSessionBackspace(TfEditCookie ec, ITfContext* pContext) {
