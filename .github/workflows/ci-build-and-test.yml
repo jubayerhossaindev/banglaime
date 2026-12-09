@@ -138,7 +138,7 @@ jobs:
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
           )
           foreach ($profileGuid in $profiles) {
-            $tsfProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845\$profileGuid"
+            $tsfProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
             if (-not (Test-Path $tsfProfilePath)) {
               throw "TSF LanguageProfile registry key missing: $tsfProfilePath"
             }
@@ -161,7 +161,7 @@ jobs:
             throw "COM InProcServer32 key was not cleaned up by uninstaller"
           }
           foreach ($profileGuid in $profiles) {
-            $tsfProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845\$profileGuid"
+            $tsfProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
             if (Test-Path $tsfProfilePath) {
               throw "TSF LanguageProfile registry key was not cleaned up: $tsfProfilePath"
             }

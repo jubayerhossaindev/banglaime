@@ -179,7 +179,7 @@ function IsTsfProfileRegistered(const ProfileGuid: String): Boolean;
 var
   ProfileKey: String;
 begin
-  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid;
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
   Result := RegKeyExists(HKLM64, ProfileKey);
   if not Result then
   begin
