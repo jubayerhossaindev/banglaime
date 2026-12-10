@@ -31,3 +31,18 @@ SUBORNO_TEST(Khipro, ConjunctsAndDiacritics) {
   EXPECT_EQ(khipro.Convert("rz"), "র‍্য");
   EXPECT_EQ(khipro.Convert("desh"), "দেশ");
 }
+
+SUBORNO_TEST(Khipro, RejectsMalformedAndExcessivelyNestedSpecs) {
+  KhiproEngine khipro;
+  EXPECT_FALSE(khipro.LoadFromSpec(")"));
+  EXPECT_FALSE(khipro.LoadFromSpec("(input-method bn khipro))"));
+  EXPECT_FALSE(khipro.LoadFromSpec("(input-method bn khipro"));
+  EXPECT_FALSE(khipro.LoadFromSpec(R"((input-method bn khipro) (title "bad\q"))"));
+
+  std::string deeplyNested(129, '(');
+  deeplyNested += "x";
+  deeplyNested.append(129, ')');
+  EXPECT_FALSE(khipro.LoadFromSpec(deeplyNested));
+  EXPECT_FALSE(khipro.IsLoaded());
+}
+
