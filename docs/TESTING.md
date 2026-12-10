@@ -4,14 +4,14 @@ Suborno IME verification is split into portable engine tests, Windows integratio
 
 ## Latest automated acceptance evidence
 
-### GitHub Actions run #43
+### GitHub Actions run #45
 
-- Commit: c772e0b9f6f7016f6444799b8cc9d25e48eae6a7.
+- Commit: e918309ecd1a3c6a1d7bd24249534b9e6783ac67 (main merge commit).
 - Overall result: SUCCESS on Linux and Windows x64.
 - Linux C++23: GCC 13.3.0, CMake 3.31.6, `-Wall -Wextra -Wpedantic -Werror`; CTest and direct test script passed, 23/23.
 - Windows x64: MSVC C++23 `/W4 /WX`; native engine, SubornoTSF.dll, Suborno.exe, Windows CTest, and all required COM exports passed.
 - Tray host `--tray` / `--quit` lifecycle passed.
-- Inno Setup generated `Suborno-Setup-x64.exe`; the SHA-256 reported by this CI build was `EA29A0E9BDDC6005F916587BAF9D96F35FA19689B9E5C6476B9E89DC956860A8`.
+- Inno Setup generated `Suborno-Setup-x64.exe`; the SHA-256 reported by this CI build was `A020631535A0A38AEF00A8F359644445076D73CA618E01087F8B7AD60D40F06B`.
 - Silent installation verified required binaries/assets, exact COM `InProcServer32` path, and all five TSF profiles registered under English (United States), `0x0409`.
 - The installed TSF was exercised through a real Rich Edit 4.1 text store. Borno Phonetic (`ami ` → `আমি `), Avro Phonetic (`bangla ` → `বাংলা `), Khipro (`baxla ` → `বাংলা `), National (`hfQVf ` → `বাংলা `), and Probhat (`baLla ` → `বাংলা `) all passed.
 - Silent uninstall verified COM server and all five TSF profile registrations were removed. Both x64 binaries and installer artifacts uploaded successfully.
@@ -35,16 +35,16 @@ Suborno IME verification is split into portable engine tests, Windows integratio
 
 | Gate | Required evidence | Status |
 |---|---|---|
-| Linux C++23 engine tests | 23/23 | PASS (run #43) |
-| Windows x64 strict build | MSVC C++23 `/W4 /WX` | PASS (run #43) |
-| Windows CTest | CTest success | PASS (run #43) |
-| COM DLL exports | Four required exports verified by dumpbin | PASS (run #43) |
-| Tray lifecycle | `--tray` starts and `--quit` exits | PASS (run #43) |
-| Installer compilation | `Suborno-Setup-x64.exe` generated | PASS (run #43) |
-| Silent installation and file deployment | Required binaries and assets exist | PASS (run #43) |
-| COM registration | CLSID, exact `InProcServer32` path and all five `0x0409` profiles | PASS (run #43) |
-| TSF typing smoke test | Rich Edit 4.1, all five installed layouts | PASS (run #43) |
-| Silent uninstall | COM server and all five profiles removed | PASS (run #43) |
+| Linux C++23 engine tests | 23/23 | PASS (run #45) |
+| Windows x64 strict build | MSVC C++23 `/W4 /WX` | PASS (run #45) |
+| Windows CTest | CTest success | PASS (run #45) |
+| COM DLL exports | Four required exports verified by dumpbin | PASS (run #45) |
+| Tray lifecycle | `--tray` starts and `--quit` exits | PASS (run #45) |
+| Installer compilation | `Suborno-Setup-x64.exe` generated | PASS (run #45) |
+| Silent installation and file deployment | Required binaries and assets exist | PASS (run #45) |
+| COM registration | CLSID, exact `InProcServer32` path and all five `0x0409` profiles | PASS (run #45) |
+| TSF typing smoke test | Rich Edit 4.1, all five installed layouts | PASS (run #45) |
+| Silent uninstall | COM server and all five profiles removed | PASS (run #45) |
 | Installer user-context handling | Resolve Inno Setup admin-mode `HKCU` warning and verify install/uninstall with alternate UAC credentials | Pending |
 | Interactive application acceptance | Notepad, Word, browser and VS Code across all layouts | Pending manual desktop acceptance |
 | Mixed-DPI and accessibility | Per-monitor DPI, UI Automation and keyboard-only checks | Pending manual desktop acceptance |
