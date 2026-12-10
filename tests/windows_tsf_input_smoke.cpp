@@ -6,6 +6,7 @@
 #include "../src/tsf/Globals.h"
 
 #include <richedit.h>
+#include <oleauto.h>
 
 #include <array>
 #include <iostream>
