@@ -195,25 +195,17 @@ void SubornoTSF::InitEngineResources() {
 
 void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   std::uint64_t currentStamp = 0;
-  bool currentStampAvailable = SettingsStore::GetLastWriteStamp(currentStamp);
+  const bool currentStampAvailable = SettingsStore::GetLastWriteStamp(currentStamp);
   if (!isInitialActivation && settingsStampInitialized_ &&
       currentStampAvailable == settingsLastWriteStampAvailable_ &&
       (!currentStampAvailable || currentStamp == settingsLastWriteStamp_)) {
     return;
   }
 
+  // Cache the stamp observed before reading values. If another process writes
+  // during this read, the next OnTestKeyDown observes a newer stamp and
+  // reloads instead of accidentally caching a mixed/stale registry snapshot.
   auto st = SettingsStore::Load();
-
-  // Do not publish a mixed snapshot if another process changes the settings
-  // while they are being read. Retry once; a later key test will detect any
-  // further concurrent write through the cached registry timestamp.
-  std::uint64_t loadedStamp = 0;
-  bool loadedStampAvailable = SettingsStore::GetLastWriteStamp(loadedStamp);
-  if (currentStampAvailable != loadedStampAvailable ||
-      (currentStampAvailable && currentStamp != loadedStamp)) {
-    st = SettingsStore::Load();
-    loadedStampAvailable = SettingsStore::GetLastWriteStamp(loadedStamp);
-  }
 
   if (isInitialActivation) {
     if (st.startAs == suborno::engine::StartAsMode::English) {
@@ -228,8 +220,8 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   engine_.SetSettings(st);
   CandidateWindow::GetInstance().ApplySettings(st);
   SyncGlobalSettings();
-  settingsLastWriteStamp_ = loadedStamp;
-  settingsLastWriteStampAvailable_ = loadedStampAvailable;
+  settingsLastWriteStamp_ = currentStamp;
+  settingsLastWriteStampAvailable_ = currentStampAvailable;
   settingsStampInitialized_ = true;
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
