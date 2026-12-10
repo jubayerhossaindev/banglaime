@@ -282,7 +282,16 @@ void CandidateWindow::MoveToComposition(TfEditCookie ec,
 void CandidateWindow::RecalculateSize() {
   if (!hwnd_ || candidates_.empty()) return;
   HDC hdc = GetDC(hwnd_);
-  HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, font_));
+  if (!hdc) return;
+
+  HGDIOBJ oldFont = nullptr;
+  if (font_) {
+    oldFont = SelectObject(hdc, font_);
+    if (!oldFont || oldFont == HGDI_ERROR) {
+      ReleaseDC(hwnd_, hdc);
+      return;
+    }
+  }
 
   const int count = std::min(static_cast<int>(candidates_.size()), kMaxVisibleCandidates);
   const int itemH = ItemHeightForDpi(currentDpi_);
@@ -323,7 +332,9 @@ void CandidateWindow::RecalculateSize() {
     }
   }
 
-  SelectObject(hdc, oldFont);
+  if (oldFont) {
+    SelectObject(hdc, oldFont);
+  }
   ReleaseDC(hwnd_, hdc);
 
   SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
@@ -349,6 +360,10 @@ int CandidateWindow::HitTest(int x, int y) const noexcept {
 void CandidateWindow::OnPaint(HWND hwnd) {
   PAINTSTRUCT ps{};
   HDC hdcScreen = BeginPaint(hwnd, &ps);
+  if (!hdcScreen) {
+    EndPaint(hwnd, &ps);
+    return;
+  }
 
   RECT rcClient{};
   GetClientRect(hwnd, &rcClient);
@@ -356,8 +371,28 @@ void CandidateWindow::OnPaint(HWND hwnd) {
   const int h = rcClient.bottom - rcClient.top;
 
   HDC hdc = CreateCompatibleDC(hdcScreen);
-  HBITMAP bmp = CreateCompatibleBitmap(hdcScreen, std::max(1, w), std::max(1, h));
-  HBITMAP oldBmp = static_cast<HBITMAP>(SelectObject(hdc, bmp));
+  HBITMAP bmp = nullptr;
+  HBITMAP oldBmp = nullptr;
+  bool buffered = false;
+  if (hdc) {
+    bmp = CreateCompatibleBitmap(hdcScreen, std::max(1, w), std::max(1, h));
+    if (bmp) {
+      HGDIOBJ previousObject = SelectObject(hdc, bmp);
+      if (previousObject && previousObject != HGDI_ERROR) {
+        oldBmp = static_cast<HBITMAP>(previousObject);
+        buffered = true;
+      }
+    }
+    if (!buffered) {
+      if (bmp) DeleteObject(bmp);
+      DeleteDC(hdc);
+      hdc = hdcScreen;
+      bmp = nullptr;
+    }
+  } else {
+    // Paint directly to the WM_PAINT DC if allocating a compatible DC fails.
+    hdc = hdcScreen;
+  }
 
   const ThemePalette& pal = GetThemePalette(theme_);
 
@@ -404,10 +439,12 @@ void CandidateWindow::OnPaint(HWND hwnd) {
   }
 
   SelectObject(hdc, oldFont);
-  BitBlt(hdcScreen, 0, 0, w, h, hdc, 0, 0, SRCCOPY);
-  SelectObject(hdc, oldBmp);
-  DeleteObject(bmp);
-  DeleteDC(hdc);
+  if (buffered) {
+    BitBlt(hdcScreen, 0, 0, w, h, hdc, 0, 0, SRCCOPY);
+    SelectObject(hdc, oldBmp);
+    DeleteObject(bmp);
+    DeleteDC(hdc);
+  }
   EndPaint(hwnd, &ps);
 }
 
