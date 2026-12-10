@@ -40,15 +40,15 @@ SUBORNO_TEST(Dictionary, RejectsInvalidUtf8AndPreservesPreviousData) {
   AutoCorrectDictionary dictionary;
   EXPECT_TRUE(dictionary.LoadFromJsonString(R"({"stable":"বাংলা"})"));
 
-  const std::string overlongUtf8("\\xC0\\xAF", 2);
-  const std::string surrogateUtf8("\\xED\\xA0\\x80", 3);
-  const std::string truncatedUtf8("\\xE2\\x82", 2);
-  EXPECT_FALSE(dictionary.LoadFromJsonString(
-      std::string("{\\"bad\\":\\"") + overlongUtf8 + "\\"}"));
-  EXPECT_FALSE(dictionary.LoadFromJsonString(
-      std::string("{\\"bad\\":\\"") + surrogateUtf8 + "\\"}"));
-  EXPECT_FALSE(dictionary.LoadFromJsonString(
-      std::string("{\\"bad\\":\\"") + truncatedUtf8 + "\\"}"));
+  const std::string overlongUtf8{static_cast<char>(0xC0), static_cast<char>(0xAF)};
+  const std::string surrogateUtf8{
+      static_cast<char>(0xED), static_cast<char>(0xA0), static_cast<char>(0x80)};
+  const std::string truncatedUtf8{static_cast<char>(0xE2), static_cast<char>(0x82)};
+  const std::string jsonPrefix = R"({"bad":")";
+  const std::string jsonSuffix = R"("})";
+  EXPECT_FALSE(dictionary.LoadFromJsonString(jsonPrefix + overlongUtf8 + jsonSuffix));
+  EXPECT_FALSE(dictionary.LoadFromJsonString(jsonPrefix + surrogateUtf8 + jsonSuffix));
+  EXPECT_FALSE(dictionary.LoadFromJsonString(jsonPrefix + truncatedUtf8 + jsonSuffix));
 
   std::string value;
   EXPECT_TRUE(dictionary.Lookup("stable", value));
