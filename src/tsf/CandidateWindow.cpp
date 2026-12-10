@@ -329,7 +329,11 @@ void CandidateWindow::RecalculateSize() {
   SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
   const int r = MulDiv(8, static_cast<int>(currentDpi_), 96);
   HRGN rgn = CreateRoundRectRgn(0, 0, width_ + 1, height_ + 1, r, r);
-  SetWindowRgn(hwnd_, rgn, TRUE);
+  if (!rgn) return;
+  // Ownership transfers to Windows only when SetWindowRgn succeeds.
+  if (!SetWindowRgn(hwnd_, rgn, TRUE)) {
+    DeleteObject(rgn);
+  }
 }
 
 int CandidateWindow::HitTest(int x, int y) const noexcept {
