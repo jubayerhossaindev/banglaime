@@ -57,7 +57,6 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "autostart"; Description: "Start Suborno IME tray helper automatically with Windows"; GroupDescription: "Startup Options:"; Flags: unchecked
 
 [Files]
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
@@ -77,10 +76,6 @@ Name: "{group}\Suborno On-Screen Keyboard"; Filename: "{app}\{#MyAppExeName}"; P
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
-[Registry]
-; Optional autostart entry in HKCU Run
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "SubornoIME"; ValueData: """{app}\{#MyAppExeName}"" --tray"; Tasks: autostart; Flags: uninsdeletevalue
-
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
@@ -90,21 +85,6 @@ Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; 
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
 
 [Code]
-function HasCommandSwitch(const SwitchName: String): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  for I := 1 to ParamCount do
-  begin
-    if CompareText(ParamStr(I), SwitchName) = 0 then
-    begin
-      Result := True;
-      Exit;
-    end;
-  end;
-end;
-
 function CompareVersions(const V1, V2: String): Integer;
 var
   P1, P2, I: Integer;
@@ -248,30 +228,6 @@ begin
   end;
 end;
 
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-var
-  UserDataDir: String;
-  ShouldPurge: Boolean;
-begin
-  if CurUninstallStep = usPostUninstall then
-  begin
-    { Preserve user settings and custom dictionaries by default unless explicitly requested }
-    ShouldPurge := HasCommandSwitch('/PURGEUSERDATA');
-    if (not ShouldPurge) and (not UninstallSilent) then
-    begin
-      ShouldPurge := MsgBox(
-        'Do you also want to remove your saved Suborno IME preferences and custom dictionaries?'#13#10 +
-        'Choose No (recommended) to preserve your settings for future upgrades.',
-        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
-    end;
-    if ShouldPurge then
-    begin
-      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Suborno');
-      UserDataDir := ExpandConstant('{userappdata}\Suborno');
-      if DirExists(UserDataDir) then
-      begin
-        DelTree(UserDataDir, True, True, True);
-      end;
-    end;
-  end;
-end;
+{ User settings and per-user files are intentionally not modified by this
+  elevated, machine-wide installer or uninstaller. They belong to the Windows
+  account running Suborno.exe and are managed by the application. }
