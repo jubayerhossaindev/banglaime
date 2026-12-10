@@ -33,6 +33,7 @@ add_executable(suborno_tests
   tests/test_khipro.cpp
   tests/test_fixed_layouts.cpp
   tests/test_ime_engine.cpp
+  tests/test_dictionary.cpp
   tests/test_golden_corpus.cpp
 )
 target_link_libraries(suborno_tests PRIVATE suborno_engine)
