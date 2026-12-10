@@ -15,7 +15,7 @@ namespace suborno::engine {
 namespace {
 
 bool ParseHex4(std::string_view s, size_t pos, uint32_t& out) {
-  if (pos + 4 > s.size()) return false;
+  if (pos > s.size() || s.size() - pos < 4) return false;
   uint32_t val = 0;
   for (size_t i = 0; i < 4; ++i) {
     char c = s[pos + i];
@@ -34,44 +34,54 @@ bool ParseJsonString(std::string_view json, size_t& pos, std::string& out) {
   if (pos >= json.size() || json[pos] != '"') return false;
   ++pos;
   while (pos < json.size()) {
-    char ch = json[pos++];
-    if (ch == '"') {
-      return true;
+    const unsigned char ch = static_cast<unsigned char>(json[pos++]);
+    if (ch == '"') return true;
+    if (ch < 0x20) return false;
+
+    if (ch != '\\') {
+      out.push_back(static_cast<char>(ch));
+      continue;
     }
-    if (ch == '\\') {
-      if (pos >= json.size()) return false;
-      char esc = json[pos++];
-      switch (esc) {
-        case '"':  out.push_back('"'); break;
-        case '\\': out.push_back('\\'); break;
-        case '/':  out.push_back('/'); break;
-        case 'b':  out.push_back('\b'); break;
-        case 'f':  out.push_back('\f'); break;
-        case 'n':  out.push_back('\n'); break;
-        case 'r':  out.push_back('\r'); break;
-        case 't':  out.push_back('\t'); break;
-        case 'u': {
-          uint32_t cp = 0;
-          if (!ParseHex4(json, pos, cp)) return false;
-          pos += 4;
-          if (cp >= 0xD800 && cp <= 0xDBFF && pos + 6 <= json.size() &&
-              json[pos] == '\\' && json[pos + 1] == 'u') {
-            uint32_t low = 0;
-            if (ParseHex4(json, pos + 2, low) && low >= 0xDC00 && low <= 0xDFFF) {
-              cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
-              pos += 6;
-            }
+
+    if (pos >= json.size()) return false;
+    const char esc = json[pos++];
+    switch (esc) {
+      case '"':  out.push_back('"'); break;
+      case '\\': out.push_back('\\'); break;
+      case '/':  out.push_back('/'); break;
+      case 'b':  out.push_back('\b'); break;
+      case 'f':  out.push_back('\f'); break;
+      case 'n':  out.push_back('\n'); break;
+      case 'r':  out.push_back('\r'); break;
+      case 't':  out.push_back('\t'); break;
+      case 'u': {
+        uint32_t cp = 0;
+        if (!ParseHex4(json, pos, cp)) return false;
+        pos += 4;
+
+        if (cp >= 0xD800 && cp <= 0xDBFF) {
+          // A high surrogate is only valid when immediately followed by a
+          // well-formed low-surrogate escape.
+          if (json.size() - pos < 6 || json[pos] != '\\' || json[pos + 1] != 'u') {
+            return false;
           }
-          std::u32string u32(1, static_cast<char32_t>(cp));
-          out += unicode::Utf32ToUtf8(u32);
-          break;
+          uint32_t low = 0;
+          if (!ParseHex4(json, pos + 2, low) || low < 0xDC00 || low > 0xDFFF) {
+            return false;
+          }
+          cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+          pos += 6;
+        } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+          return false;
         }
-        default:
-          out.push_back(esc);
-          break;
+
+        const std::u32string codePoint(1, static_cast<char32_t>(cp));
+        out += unicode::Utf32ToUtf8(codePoint);
+        break;
       }
-    } else {
-      out.push_back(ch);
+      default:
+        // Unknown escape sequences are invalid JSON, not literal characters.
+        return false;
     }
   }
   return false;
@@ -94,11 +104,19 @@ bool AutoCorrectDictionary::LoadFromFile(const std::string& path) {
   std::filesystem::path fsPath(
       reinterpret_cast<const char8_t*>(path.data()),
       reinterpret_cast<const char8_t*>(path.data() + path.size()));
+  std::error_code fileSizeError;
+  constexpr std::uintmax_t kMaximumDictionaryBytes = 16u * 1024u * 1024u;
+  const std::uintmax_t fileSize = std::filesystem::file_size(fsPath, fileSizeError);
+  if (fileSizeError || fileSize > kMaximumDictionaryBytes) {
+    return false;
+  }
+
   std::ifstream in(fsPath, std::ios::binary);
   if (!in.is_open()) {
     return false;
   }
   std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (in.bad()) return false;
   return LoadFromJsonString(content);
 }
 
@@ -110,45 +128,51 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
     return false;
   }
   ++pos;
+  SkipWhitespace(jsonContent, pos);
+
+  if (pos < jsonContent.size() && jsonContent[pos] == '}') {
+    ++pos;
+    SkipWhitespace(jsonContent, pos);
+    if (pos != jsonContent.size()) return false;
+    std::unique_lock lock(mutex_);
+    entries_.clear();
+    loaded_ = true;
+    return true;
+  }
 
   while (pos < jsonContent.size()) {
+    std::string key;
+    if (!ParseJsonString(jsonContent, pos, key)) return false;
+
     SkipWhitespace(jsonContent, pos);
-    if (pos < jsonContent.size() && jsonContent[pos] == ',') {
-      ++pos;
-      SkipWhitespace(jsonContent, pos);
-    }
+    if (pos >= jsonContent.size() || jsonContent[pos] != ':') return false;
+    ++pos;
+
+    SkipWhitespace(jsonContent, pos);
+    std::string value;
+    if (!ParseJsonString(jsonContent, pos, value)) return false;
+    parsed[std::move(key)] = std::move(value);
+
+    SkipWhitespace(jsonContent, pos);
     if (pos >= jsonContent.size()) return false;
     if (jsonContent[pos] == '}') {
+      ++pos;
+      SkipWhitespace(jsonContent, pos);
+      if (pos != jsonContent.size()) return false;
+
       std::unique_lock lock(mutex_);
       entries_ = std::move(parsed);
       loaded_ = true;
       return true;
     }
-    if (jsonContent[pos] != '"') {
-      return false;
-    }
-    std::string key;
-    if (!ParseJsonString(jsonContent, pos, key)) {
-      return false;
-    }
-    SkipWhitespace(jsonContent, pos);
-    if (pos >= jsonContent.size() || jsonContent[pos] != ':') {
-      return false;
-    }
+    if (jsonContent[pos] != ',') return false;
     ++pos;
     SkipWhitespace(jsonContent, pos);
-    if (pos >= jsonContent.size() || jsonContent[pos] != '"') {
-      return false;
-    }
-    std::string val;
-    if (!ParseJsonString(jsonContent, pos, val)) {
-      return false;
-    }
-    parsed[std::move(key)] = std::move(val);
+    // Reject a trailing comma rather than treating it as a complete object.
+    if (pos >= jsonContent.size() || jsonContent[pos] == '}') return false;
   }
   return false;
 }
-
 void AutoCorrectDictionary::Clear() {
   std::unique_lock lock(mutex_);
   entries_.clear();
