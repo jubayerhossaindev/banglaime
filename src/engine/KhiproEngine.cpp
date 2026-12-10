@@ -139,7 +139,7 @@ bool KhiproEngine::LoadFromFile(const std::string& mimPath) {
 
   // Read exactly the size that was checked above. Reject shrink/growth races
   // instead of letting a concurrently replaced file bypass the size limit.
-  std::string spec(static_cast<size_t>(fileSize), '\\0');
+  std::string spec(static_cast<size_t>(fileSize), '\0');
   if (fileSize > 0) {
     in.read(spec.data(), static_cast<std::streamsize>(fileSize));
     if (in.gcount() != static_cast<std::streamsize>(fileSize) || in.bad()) {
