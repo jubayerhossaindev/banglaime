@@ -46,3 +46,16 @@ SUBORNO_TEST(Khipro, RejectsMalformedAndExcessivelyNestedSpecs) {
   EXPECT_FALSE(khipro.IsLoaded());
 }
 
+SUBORNO_TEST(Khipro, PreservesLastKnownGoodLayoutWhenReplacementSpecIsInvalid) {
+  KhiproEngine khipro;
+  EXPECT_TRUE(khipro.LoadFromFile(suborno::test::AssetPath("layouts/bn-khipro.mim")));
+  EXPECT_EQ(khipro.Convert("ami"), "আমি");
+
+  EXPECT_FALSE(khipro.LoadFromSpec(")"));
+  EXPECT_TRUE(khipro.IsLoaded());
+  EXPECT_EQ(khipro.Convert("ami"), "আমি");
+
+  EXPECT_FALSE(khipro.LoadFromSpec(std::string(16u * 1024u * 1024u + 1u, 'x')));
+  EXPECT_TRUE(khipro.IsLoaded());
+  EXPECT_EQ(khipro.Convert("ami"), "আমি");
+}
