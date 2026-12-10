@@ -89,8 +89,10 @@ class KhiproEngine {
     std::string ReadString();
     std::string ReadAtom();
 
+    static constexpr size_t kMaximumNestingDepth = 128;
     std::string_view text_;
     size_t idx_ = 0;
+    size_t depth_ = 0;
   };
 
   void Build(const std::vector<Sexp>& root);
