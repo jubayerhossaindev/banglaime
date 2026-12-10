@@ -20,6 +20,8 @@ All notable changes to **Suborno IME** are documented in this file.
 - Fixed `<initguid.h>` header inclusion and UTF-8 `%APPDATA%` filesystem path resolution for non-ASCII Windows user profiles.
 ### Additional Windows hardening (2026-12-10)
 - Resolve TSF keyboard-disabled and empty-context compartments from the active `ITfContext`, and pass that context into key classification.
+- Refresh shared settings in `OnTestKeyDown` before deciding whether TSF should eat a key; a cached registry last-write stamp detects external changes without reloading all settings on every keystroke.
+- Add a Windows Rich Edit regression that changes `ImeEnabled` externally and verifies the very next key switches between raw ASCII and Bangla conversion.
 - Stabilize Rich Edit TSF profile-switch smoke tests by establishing the text store and editor focus before activation; require the active profile and foreground focus to match before input.
 - Cache the optional TSF diagnostics path so normal keyboard processing does not perform environment lookups or file I/O.
 - Keep user-scoped autostart and preference operations in the user's application session. The elevated machine-wide installer/uninstaller no longer reads, writes, or deletes `HKCU` or per-user app data.
