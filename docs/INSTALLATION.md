@@ -22,7 +22,7 @@ Suborno-Setup-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="C:\Temp\sub
 Common Inno Setup switches:
 - `/SILENT` — Progress window only, no wizard prompts.
 - `/VERYSILENT` — Completely headless installation.
-- `/TASKS="autostart"` or `/TASKS="desktopicon,autostart"` — Select optional tasks silently.
+- `/TASKS="desktopicon"` — Create the optional Desktop shortcut.
 - `/DIR="D:\Apps\Suborno"` — Custom 64-bit install path.
 - `/LOG="path\to\install.log"` — Detailed troubleshooting log.
 
@@ -31,6 +31,7 @@ Common Inno Setup switches:
 Suborno registers its five TSF profiles under **English (United States)** (`0x0409`). You do not need to add or install a separate Bengali Windows language pack, and your Windows display language remains unchanged.
 
 After installation:
+- Open **Suborno Settings → General → Start with Windows** to enable or disable startup for the current Windows account. The elevated machine-wide installer does not write to `HKCU`.
 - Press **`Win + Space`** and choose **Suborno - Borno Phonetic**, **Suborno - Avro Phonetic**, or another Suborno layout under the existing English (United States) input language.
 - Press **`Ctrl + Alt + B`** in any text field to toggle Bangla typing vs. English passthrough.
 - Right-click the **Suborno** Language Bar icon or the System Tray icon to switch between **Borno Phonetic**, **Avro Phonetic**, **Khipro**, **National (Jatiyo)**, and **Probhat**.
