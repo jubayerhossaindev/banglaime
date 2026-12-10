@@ -194,7 +194,27 @@ void SubornoTSF::InitEngineResources() {
 }
 
 void SubornoTSF::ReloadSettings(bool isInitialActivation) {
+  std::uint64_t currentStamp = 0;
+  bool currentStampAvailable = SettingsStore::GetLastWriteStamp(currentStamp);
+  if (!isInitialActivation && settingsStampInitialized_ &&
+      currentStampAvailable == settingsLastWriteStampAvailable_ &&
+      (!currentStampAvailable || currentStamp == settingsLastWriteStamp_)) {
+    return;
+  }
+
   auto st = SettingsStore::Load();
+
+  // Do not publish a mixed snapshot if another process changes the settings
+  // while they are being read. Retry once; a later key test will detect any
+  // further concurrent write through the cached registry timestamp.
+  std::uint64_t loadedStamp = 0;
+  bool loadedStampAvailable = SettingsStore::GetLastWriteStamp(loadedStamp);
+  if (currentStampAvailable != loadedStampAvailable ||
+      (currentStampAvailable && currentStamp != loadedStamp)) {
+    st = SettingsStore::Load();
+    loadedStampAvailable = SettingsStore::GetLastWriteStamp(loadedStamp);
+  }
+
   if (isInitialActivation) {
     if (st.startAs == suborno::engine::StartAsMode::English) {
       st.imeEnabled = false;
@@ -208,6 +228,9 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   engine_.SetSettings(st);
   CandidateWindow::GetInstance().ApplySettings(st);
   SyncGlobalSettings();
+  settingsLastWriteStamp_ = loadedStamp;
+  settingsLastWriteStampAvailable_ = loadedStampAvailable;
+  settingsStampInitialized_ = true;
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
   }
@@ -222,6 +245,7 @@ void SubornoTSF::SyncGlobalSettings() {
 }
 
 void SubornoTSF::ApplyProfileGuid(REFGUID guidProfile) {
+  ReloadSettings(false);
   using suborno::engine::LayoutId;
   auto st = engine_.GetSettings();
   bool matchedProfile = true;
@@ -567,6 +591,10 @@ STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext* pContext,
                                        LPARAM /*lParam*/,
                                        BOOL* pIsEaten) {
   if (!pIsEaten) return E_INVALIDARG;
+  // TSF may skip OnKeyDown when this callback reports that a key is not
+  // eaten. Refresh before classification so external setting changes cannot
+  // leave the service permanently passing ordinary keys through as ASCII.
+  ReloadSettings(false);
   char ch = '\0';
   size_t candIdx = 0;
   *pIsEaten = (ClassifyKeyDown(pContext, wParam, ch, candIdx) != KeyAction::None) ? TRUE : FALSE;
@@ -808,6 +836,7 @@ STDMETHODIMP SubornoTSF::GetLayout(_Out_ TKBLayoutType* ptkblayoutType,
 }
 
 void SubornoTSF::ToggleImeFromUi() {
+  ReloadSettings(false);
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
@@ -825,6 +854,7 @@ void SubornoTSF::ToggleImeFromUi() {
 }
 
 void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
+  ReloadSettings(false);
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
