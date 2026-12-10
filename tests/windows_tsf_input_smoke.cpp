@@ -156,6 +156,68 @@ void DumpServiceDiagnostics() {
 }
 
 
+bool SetImeEnabledForCurrentUser(bool enabled) {
+  HKEY settingsKey = nullptr;
+  const LONG createResult = RegCreateKeyExW(
+      HKEY_CURRENT_USER, SUBORNO_REG_KEY, 0, nullptr, REG_OPTION_NON_VOLATILE,
+      KEY_SET_VALUE, nullptr, &settingsKey, nullptr);
+  if (createResult != ERROR_SUCCESS || !settingsKey) {
+    std::cerr << "[FAIL] Could not open Suborno settings registry key: "
+              << createResult << '\\n';
+    if (settingsKey) RegCloseKey(settingsKey);
+    return false;
+  }
+
+  const DWORD value = enabled ? 1u : 0u;
+  const LONG writeResult = RegSetValueExW(
+      settingsKey, L"ImeEnabled", 0, REG_DWORD,
+      reinterpret_cast<const BYTE*>(&value), sizeof(value));
+  const LONG closeResult = RegCloseKey(settingsKey);
+  if (writeResult != ERROR_SUCCESS || closeResult != ERROR_SUCCESS) {
+    std::cerr << "[FAIL] Could not update ImeEnabled setting. write="
+              << writeResult << ", close=" << closeResult << '\\n';
+    return false;
+  }
+  return true;
+}
+
+bool RunLiveSettingsRefreshTest(HWND editControl, HKL keyboardLayout) {
+  const std::wstring initialText = ReadControlText(editControl);
+  if (initialText != L"আমি ") {
+    std::cerr << "[FAIL] Live settings test requires the committed Borno baseline.\n";
+    return false;
+  }
+
+  if (!SetImeEnabledForCurrentUser(false)) return false;
+  if (!SendText("test ", keyboardLayout)) {
+    SetImeEnabledForCurrentUser(true);
+    std::cerr << "[FAIL] Could not send raw input while IME was disabled.\n";
+    return false;
+  }
+  PumpMessages(350);
+  const std::wstring disabledText = ReadControlText(editControl);
+  if (disabledText != L"আমি test ") {
+    SetImeEnabledForCurrentUser(true);
+    std::cerr << "[FAIL] External IME disable was not applied before TSF key classification.\n";
+    return false;
+  }
+
+  if (!SetImeEnabledForCurrentUser(true)) return false;
+  if (!SendText("ami ", keyboardLayout)) {
+    std::cerr << "[FAIL] Could not send phonetic input after external IME re-enable.\n";
+    return false;
+  }
+  PumpMessages(500);
+  const std::wstring enabledText = ReadControlText(editControl);
+  if (enabledText != L"আমি test আমি ") {
+    std::cerr << "[FAIL] External IME re-enable was not applied in OnTestKeyDown.\n";
+    return false;
+  }
+
+  std::cout << "[PASS] External IME disable/enable refreshed before TSF key classification.\n";
+  return true;
+}
+
 bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
                     HWND hostWindow,
                     HWND editControl,
@@ -355,8 +417,13 @@ int wmain() {
   PumpMessages(350);
 
   bool passed = true;
-  for (const auto& testCase : testCases) {
-    if (!RunProfileTest(profileManager, hostWindow, editControl, keyboardLayout, testCase)) {
+  for (size_t index = 0; index < testCases.size(); ++index) {
+    if (!RunProfileTest(profileManager, hostWindow, editControl, keyboardLayout,
+                        testCases[index])) {
+      passed = false;
+      break;
+    }
+    if (index == 0 && !RunLiveSettingsRefreshTest(editControl, keyboardLayout)) {
       passed = false;
       break;
     }
