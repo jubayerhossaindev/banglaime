@@ -38,7 +38,8 @@ SUBORNO_TEST(Dictionary, RejectsMalformedEscapesAndPreservesPreviousData) {
 
 SUBORNO_TEST(Dictionary, RejectsUnescapedControlCharacters) {
   AutoCorrectDictionary dictionary;
-  const std::string jsonWithNewline = "{"bad":"first\nsecond"}";
+  const std::string jsonWithNewline = R"({"bad":"first
+second"})";
   EXPECT_FALSE(dictionary.LoadFromJsonString(jsonWithNewline));
   EXPECT_FALSE(dictionary.IsLoaded());
 }
