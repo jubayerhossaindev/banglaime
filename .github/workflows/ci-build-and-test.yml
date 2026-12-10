@@ -105,6 +105,10 @@ jobs:
           if (-not (Test-Path "dist\installer\Suborno-Setup-x64.exe")) {
             throw "Suborno-Setup-x64.exe was not generated"
           }
+          $installerScript = Get-Content "installer\windows\suborno_installer.iss" -Raw
+          if ($installerScript -match '(?i)\bHKCU\b|\{userappdata\}|PURGEUSERDATA') {
+            throw "Machine-wide installer script must not directly modify per-user registry or profile data."
+          }
           $hash = (Get-FileHash "dist\installer\Suborno-Setup-x64.exe" -Algorithm SHA256).Hash
           Write-Host "Suborno-Setup-x64.exe SHA256: $hash"
 
