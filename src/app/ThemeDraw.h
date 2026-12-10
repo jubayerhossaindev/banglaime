@@ -37,7 +37,7 @@ class BufferedPaint {
  public:
   BufferedPaint(HWND hwnd, HDC targetDc, const RECT& rc);
   ~BufferedPaint();
-  HDC Dc() const noexcept { return memDc_; }
+  HDC Dc() const noexcept { return memDc_ ? memDc_ : targetDc_; }
 
   BufferedPaint(const BufferedPaint&) = delete;
   BufferedPaint& operator=(const BufferedPaint&) = delete;
