@@ -20,6 +20,27 @@ namespace suborno::tsf {
 
 namespace {
 
+void TraceTsfActivation(const char* phase, HRESULT result = S_OK, WPARAM key = 0) {
+  wchar_t logPath[MAX_PATH]{};
+  const DWORD pathLength =
+      GetEnvironmentVariableW(L"SUBORNO_TSF_DIAGNOSTICS", logPath, ARRAYSIZE(logPath));
+  if (pathLength == 0 || pathLength >= ARRAYSIZE(logPath)) return;
+
+  char line[256]{};
+  const int lineLength = std::snprintf(
+      line, sizeof(line), "%s hr=0x%08lX key=0x%08llX\n", phase,
+      static_cast<unsigned long>(result), static_cast<unsigned long long>(key));
+  if (lineLength <= 0 || static_cast<size_t>(lineLength) >= sizeof(line)) return;
+
+  HANDLE file = CreateFileW(logPath, FILE_APPEND_DATA,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return;
+  DWORD bytesWritten = 0;
+  WriteFile(file, line, static_cast<DWORD>(lineLength), &bytesWritten, nullptr);
+  CloseHandle(file);
+}
+
 std::wstring Utf8ToWide(std::string_view utf8) {
   const std::u16string u16 = suborno::engine::unicode::Utf8ToUtf16(utf8);
   return std::wstring(reinterpret_cast<const wchar_t*>(u16.data()), u16.size());
@@ -229,7 +250,11 @@ void SubornoTSF::ApplyProfileGuid(REFGUID guidProfile) {
 }
 
 STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClientId, DWORD dwFlags) {
-  if (!pThreadMgr) return E_INVALIDARG;
+  TraceTsfActivation("ActivateEx begin");
+  if (!pThreadMgr) {
+    TraceTsfActivation("ActivateEx null thread manager", E_INVALIDARG);
+    return E_INVALIDARG;
+  }
 
   pThreadMgr_ = pThreadMgr;
   pThreadMgr_->AddRef();
@@ -238,15 +263,63 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClien
 
   InitEngineResources();
   ReloadSettings(true);
+  TraceTsfActivation(g_isImeEnabled.load() ? "ActivateEx IME enabled" : "ActivateEx IME disabled");
 
-  if (!InitThreadMgrEventSink() || !InitKeyEventSink() || !InitPreservedKeys() ||
-      !InitActiveLanguageProfileNotifySink() || !InitThreadFocusSink() ||
-      !InitDisplayAttributeGuidAtom() || !InitFunctionProvider()) {
+  if (!InitThreadMgrEventSink()) {
+    TraceTsfActivation("InitThreadMgrEventSink failed", E_FAIL);
     Deactivate();
     return E_FAIL;
   }
+  TraceTsfActivation("InitThreadMgrEventSink succeeded");
 
-  InitLanguageBar();
+  if (!InitKeyEventSink()) {
+    TraceTsfActivation("InitKeyEventSink failed", E_FAIL);
+    Deactivate();
+    return E_FAIL;
+  }
+  TraceTsfActivation("InitKeyEventSink succeeded");
+
+  if (!InitPreservedKeys()) {
+    TraceTsfActivation("InitPreservedKeys failed", E_FAIL);
+    Deactivate();
+    return E_FAIL;
+  }
+  TraceTsfActivation(preservedKeyRegistered_ ? "InitPreservedKeys succeeded" :
+                                               "InitPreservedKeys not preserved");
+
+  if (!InitActiveLanguageProfileNotifySink()) {
+    TraceTsfActivation("InitActiveLanguageProfileNotifySink failed", E_FAIL);
+    Deactivate();
+    return E_FAIL;
+  }
+  TraceTsfActivation("InitActiveLanguageProfileNotifySink succeeded");
+
+  if (!InitThreadFocusSink()) {
+    TraceTsfActivation("InitThreadFocusSink failed", E_FAIL);
+    Deactivate();
+    return E_FAIL;
+  }
+  TraceTsfActivation("InitThreadFocusSink succeeded");
+
+  if (!InitDisplayAttributeGuidAtom()) {
+    TraceTsfActivation("InitDisplayAttributeGuidAtom failed", E_FAIL);
+    Deactivate();
+    return E_FAIL;
+  }
+  TraceTsfActivation("InitDisplayAttributeGuidAtom succeeded");
+
+  if (!InitFunctionProvider()) {
+    TraceTsfActivation("InitFunctionProvider failed", E_FAIL);
+    Deactivate();
+    return E_FAIL;
+  }
+  TraceTsfActivation("InitFunctionProvider succeeded");
+
+  if (!InitLanguageBar()) {
+    TraceTsfActivation("InitLanguageBar failed", E_FAIL);
+  } else {
+    TraceTsfActivation("InitLanguageBar succeeded");
+  }
 
   ITfDocumentMgr* pDocMgrFocus = nullptr;
   if (SUCCEEDED(pThreadMgr_->GetFocus(&pDocMgrFocus)) && pDocMgrFocus) {
@@ -282,10 +355,12 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClien
     }
   });
 
+  TraceTsfActivation("ActivateEx completed");
   return S_OK;
 }
 
 STDMETHODIMP SubornoTSF::Deactivate() {
+  TraceTsfActivation("Deactivate called");
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
@@ -484,6 +559,8 @@ STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext* pContext,
   char ch = '\0';
   size_t candIdx = 0;
   *pIsEaten = (ClassifyKeyDown(pContext, wParam, ch, candIdx) != KeyAction::None) ? TRUE : FALSE;
+  TraceTsfActivation(*pIsEaten ? "OnTestKeyDown eaten" : "OnTestKeyDown passed",
+                     *pIsEaten ? S_OK : S_FALSE, wParam);
   return S_OK;
 }
 
