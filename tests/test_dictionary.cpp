@@ -36,6 +36,26 @@ SUBORNO_TEST(Dictionary, RejectsMalformedEscapesAndPreservesPreviousData) {
   EXPECT_EQ(dictionary.Size(), size_t(1));
 }
 
+SUBORNO_TEST(Dictionary, RejectsInvalidUtf8AndPreservesPreviousData) {
+  AutoCorrectDictionary dictionary;
+  EXPECT_TRUE(dictionary.LoadFromJsonString(R"({"stable":"বাংলা"})"));
+
+  const std::string overlongUtf8("\\xC0\\xAF", 2);
+  const std::string surrogateUtf8("\\xED\\xA0\\x80", 3);
+  const std::string truncatedUtf8("\\xE2\\x82", 2);
+  EXPECT_FALSE(dictionary.LoadFromJsonString(
+      std::string("{\\"bad\\":\\"") + overlongUtf8 + "\\"}"));
+  EXPECT_FALSE(dictionary.LoadFromJsonString(
+      std::string("{\\"bad\\":\\"") + surrogateUtf8 + "\\"}"));
+  EXPECT_FALSE(dictionary.LoadFromJsonString(
+      std::string("{\\"bad\\":\\"") + truncatedUtf8 + "\\"}"));
+
+  std::string value;
+  EXPECT_TRUE(dictionary.Lookup("stable", value));
+  EXPECT_EQ(value, "বাংলা");
+  EXPECT_EQ(dictionary.Size(), size_t(1));
+}
+
 SUBORNO_TEST(Dictionary, RejectsUnescapedControlCharacters) {
   AutoCorrectDictionary dictionary;
   const std::string jsonWithNewline = R"({"bad":"first
