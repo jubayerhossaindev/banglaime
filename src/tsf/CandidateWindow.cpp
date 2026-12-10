@@ -412,7 +412,13 @@ void CandidateWindow::OnPaint(HWND hwnd) {
   const int textPad = MulDiv(10, static_cast<int>(currentDpi_), 96);
   const int itemRadius = MulDiv(6, static_cast<int>(currentDpi_), 96);
   SetBkMode(hdc, TRANSPARENT);
-  HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, font_));
+  HGDIOBJ oldFont = nullptr;
+  if (font_) {
+    HGDIOBJ previousFont = SelectObject(hdc, font_);
+    if (previousFont && previousFont != HGDI_ERROR) {
+      oldFont = previousFont;
+    }
+  }
 
   const int count = std::min(static_cast<int>(candidates_.size()),
                              static_cast<int>(itemRects_.size()));
@@ -438,7 +444,9 @@ void CandidateWindow::OnPaint(HWND hwnd) {
     DrawTextW(hdc, label.c_str(), -1, &rcText, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
   }
 
-  SelectObject(hdc, oldFont);
+  if (oldFont) {
+    SelectObject(hdc, oldFont);
+  }
   if (buffered) {
     BitBlt(hdcScreen, 0, 0, w, h, hdc, 0, 0, SRCCOPY);
     SelectObject(hdc, oldBmp);
