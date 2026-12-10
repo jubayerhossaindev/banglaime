@@ -49,13 +49,13 @@ BufferedPaint::BufferedPaint(HWND hwnd, HDC targetDc, const RECT& rc)
 BufferedPaint::~BufferedPaint() {
   if (!memDc_) return;
 
-  if (oldBmp_) {
-    SelectObject(memDc_, oldBmp_);
-  }
   if (targetDc_) {
     const int w = std::max(1L, rc_.right - rc_.left);
     const int h = std::max(1L, rc_.bottom - rc_.top);
     BitBlt(targetDc_, rc_.left, rc_.top, w, h, memDc_, 0, 0, SRCCOPY);
+  }
+  if (oldBmp_) {
+    SelectObject(memDc_, oldBmp_);
   }
   if (bmp_) DeleteObject(bmp_);
   DeleteDC(memDc_);
