@@ -6,6 +6,7 @@
 #include "Unicode.h"
 
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
