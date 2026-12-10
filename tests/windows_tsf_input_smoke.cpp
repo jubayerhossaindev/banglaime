@@ -163,7 +163,7 @@ bool SetImeEnabledForCurrentUser(bool enabled) {
       KEY_SET_VALUE, nullptr, &settingsKey, nullptr);
   if (createResult != ERROR_SUCCESS || !settingsKey) {
     std::cerr << "[FAIL] Could not open Suborno settings registry key: "
-              << createResult << '\\n';
+              << createResult << '\n';
     if (settingsKey) RegCloseKey(settingsKey);
     return false;
   }
@@ -171,11 +171,11 @@ bool SetImeEnabledForCurrentUser(bool enabled) {
   const DWORD value = enabled ? 1u : 0u;
   const LONG writeResult = RegSetValueExW(
       settingsKey, L"ImeEnabled", 0, REG_DWORD,
-      reinterpret_cast<const BYTE*>(&value), sizeof(value));
+      reinterpret_cast<const BYTE*>(&value), static_cast<DWORD>(sizeof(value)));
   const LONG closeResult = RegCloseKey(settingsKey);
   if (writeResult != ERROR_SUCCESS || closeResult != ERROR_SUCCESS) {
     std::cerr << "[FAIL] Could not update ImeEnabled setting. write="
-              << writeResult << ", close=" << closeResult << '\\n';
+              << writeResult << ", close=" << closeResult << '\n';
     return false;
   }
   return true;
@@ -188,7 +188,10 @@ bool RunLiveSettingsRefreshTest(HWND editControl, HKL keyboardLayout) {
     return false;
   }
 
-  if (!SetImeEnabledForCurrentUser(false)) return false;
+  if (!SetImeEnabledForCurrentUser(false)) {
+    SetImeEnabledForCurrentUser(true);
+    return false;
+  }
   if (!SendText("test ", keyboardLayout)) {
     SetImeEnabledForCurrentUser(true);
     std::cerr << "[FAIL] Could not send raw input while IME was disabled.\n";
@@ -202,7 +205,10 @@ bool RunLiveSettingsRefreshTest(HWND editControl, HKL keyboardLayout) {
     return false;
   }
 
-  if (!SetImeEnabledForCurrentUser(true)) return false;
+  if (!SetImeEnabledForCurrentUser(true)) {
+    SetImeEnabledForCurrentUser(true);
+    return false;
+  }
   if (!SendText("ami ", keyboardLayout)) {
     std::cerr << "[FAIL] Could not send phonetic input after external IME re-enable.\n";
     return false;
