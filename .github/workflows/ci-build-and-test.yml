@@ -7,6 +7,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -110,6 +113,13 @@ jobs:
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
           $installDir = "$env:ProgramFiles\Suborno"
+
+          # Prove that the elevated machine-wide installer does not change
+          # per-user state in the account that invoked it.
+          $userSettingsKey = "HKCU:\Software\Suborno"
+          New-Item -Path $userSettingsKey -Force | Out-Null
+          New-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel" -Value "preserve-me" -PropertyType String -Force | Out-Null
+
           $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-" -Wait -PassThru
           if ($p.ExitCode -ne 0) {
             throw "Silent installer failed with exit code $($p.ExitCode)"
@@ -128,6 +138,10 @@ jobs:
           $expectedDll = Join-Path $installDir "SubornoTSF.dll"
           if ($registeredDll -ine $expectedDll) {
             throw "COM server path mismatch. Expected '$expectedDll', found '$registeredDll'"
+          }
+          $sentinelAfterInstall = (Get-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel").InstallerContextSentinel
+          if ($sentinelAfterInstall -ne "preserve-me") {
+            throw "Elevated installer changed current-user settings unexpectedly."
           }
 
           $profiles = @(
@@ -156,7 +170,7 @@ jobs:
           if (Test-Path $inputStdout) { Get-Content $inputStdout }
           if (Test-Path $inputStderr) { Get-Content $inputStderr }
           if ($inputTestProcess.ExitCode -eq 77) {
-            Write-Warning "TSF Rich Edit typing test skipped: this Windows runner has no interactive input desktop."
+            throw "TSF Rich Edit typing test could not run because no interactive input desktop was available. Release CI must not treat this as a pass."
           } elseif ($inputTestProcess.ExitCode -ne 0) {
             throw "TSF Rich Edit typing test failed with exit code $($inputTestProcess.ExitCode)"
           }
@@ -168,7 +182,7 @@ jobs:
           Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait
           Start-Sleep -Seconds 1
 
-          $uninst = Start-Process -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /PURGEUSERDATA" -Wait -PassThru
+          $uninst = Start-Process -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
           if ($uninst.ExitCode -ne 0) {
             throw "Silent uninstaller failed with exit code $($uninst.ExitCode)"
           }
@@ -183,7 +197,12 @@ jobs:
               throw "TSF LanguageProfile registry key was not cleaned up: $tsfProfilePath"
             }
           }
-          Write-Host "Full silent install, all five TSF profiles, app lifecycle, COM cleanup and uninstall verified."
+          $sentinelAfterUninstall = (Get-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel").InstallerContextSentinel
+          if ($sentinelAfterUninstall -ne "preserve-me") {
+            throw "Elevated uninstaller changed current-user settings unexpectedly."
+          }
+          Remove-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel" -ErrorAction SilentlyContinue
+          Write-Host "Full silent install, all five TSF profiles, app lifecycle, COM cleanup and uninstall verified; per-user sentinel preserved."
 
       - name: Upload x64 staged binaries
         uses: actions/upload-artifact@v4
