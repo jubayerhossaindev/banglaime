@@ -45,7 +45,11 @@ void ApplyRoundedWindowRegion(HWND hwnd, int radiusPx) {
   const int h = rc.bottom - rc.top;
   if (w <= 0 || h <= 0) return;
   HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radiusPx, radiusPx);
-  SetWindowRgn(hwnd, rgn, TRUE);
+  if (!rgn) return;
+  // Ownership transfers to Windows only when SetWindowRgn succeeds.
+  if (!SetWindowRgn(hwnd, rgn, TRUE)) {
+    DeleteObject(rgn);
+  }
 }
 
 void ClampRectToMonitorWorkArea(RECT& rc) {
