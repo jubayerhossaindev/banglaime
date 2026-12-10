@@ -131,11 +131,36 @@ bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
   }
 
   PumpMessages(250);
+
+  TF_INPUTPROCESSORPROFILE activeProfile{};
+  const HRESULT activeProfileResult =
+      profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
+  if (FAILED(activeProfileResult) || activeProfileResult == S_FALSE ||
+      !IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) ||
+      !IsEqualGUID(activeProfile.guidProfile, *testCase.profile)) {
+    std::wcerr << L"[FAIL] Active profile mismatch for " << testCase.name
+               << L", HRESULT=0x" << std::hex
+               << static_cast<unsigned long>(activeProfileResult)
+               << L", active CLSID=" << activeProfile.clsid.Data1
+               << L", active profile=" << activeProfile.guidProfile.Data1 << L"\\n";
+    return false;
+  }
+
   SetWindowTextW(editControl, L"");
   SendMessageW(editControl, EM_SETSEL, 0, 0);
-  SetForegroundWindow(hostWindow);
+  const BOOL foregroundRequested = SetForegroundWindow(hostWindow);
+  SetActiveWindow(hostWindow);
   SetFocus(editControl);
   PumpMessages(100);
+  if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
+    std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus. "
+              << "SetForegroundWindow=" << (foregroundRequested ? 1 : 0)
+              << ", foreground=" << GetForegroundWindow()
+              << ", host=" << hostWindow
+              << ", focus=" << GetFocus()
+              << ", edit=" << editControl << '\\n';
+    return false;
+  }
 
   if (!SendText(testCase.input, keyboardLayout)) {
     std::cerr << "[FAIL] SendInput for input " << testCase.input
