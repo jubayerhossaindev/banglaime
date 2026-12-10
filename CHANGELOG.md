@@ -2,19 +2,25 @@
 
 All notable changes to **Suborno IME** are documented in this file.
 
-## [1.0.0] - 2026-12-09 (Pre-Release / Windows Build Pending)
+## [1.0.0] - 2026-12-09 (Pre-Release / Manual Acceptance Pending)
 
 ### Added
 - Portable C++20 Bangla typing engine (`src/engine/`) covering Borno Phonetic, Avro Phonetic, Khipro (`bn-khipro.mim`), National (Jatiyo), and Probhat layouts.
 - Native Windows x64 TSF/COM Input Processor (`SubornoTSF.dll`) supporting `ITfTextInputProcessorEx`, `ITfKeyEventSink`, `ITfCompositionSink`, `ITfDisplayAttributeProvider`, Language Bar menu, Per-Monitor DPI-aware candidate popup, and `Ctrl+Alt+B` preserved-key toggle.
 - Native Win32 host application (`Suborno.exe`) with system tray icon, quick control panel, layout settings dialog, keymap reference dialog, and About/License attribution dialog.
-- Production Inno Setup 6 x64 installer (`installer/windows/suborno_installer.iss` -> `Suborno-Setup-x64.exe`) with stable AppId upgrades, silent downgrade protection, post-install COM/TSF registration verification + rollback, and optional user-data preservation on uninstall (`/PURGEUSERDATA`).
-- Automated C++20 unit, regression, golden-corpus, and benchmark suite (`tests/`, 21/21 passing on Linux `g++ 12.2.0`).
+- Production Inno Setup 6 x64 installer (`installer/windows/suborno_installer.iss` -> `Suborno-Setup-x64.exe`) with stable AppId upgrades, silent downgrade protection, post-install COM/TSF registration verification + rollback, and strict separation of machine-wide registration from per-user settings.
+- Automated C++23 unit, regression, golden-corpus, and benchmark suite (`tests/`, 23/23 passing on Linux `g++ 13.3.0` and Windows MSVC).
 
 ### Fixed (Relative to Upstream BornoTSF Audit)
 - Replaced byte-level kar deduplication in Borno Phonetic with UTF-32 code-point normalization (`NormalizeConsecutiveKarsUtf8`).
 - Fixed missing digit `'8'` and bitwise `&` bug in Avro Phonetic number parsing; isolated mutable session state into thread-safe `AvroSession`.
-- Replaced `boost::wregex` in National/Probhat layouts with zero-dependency C++20 cluster matching supporting 3+ consonant conjuncts under Traditional kar ordering.
+- Replaced `boost::wregex` in National/Probhat layouts with zero-dependency C++23 cluster matching supporting 3+ consonant conjuncts under Traditional kar ordering.
 - Fixed Khipro MIM parser handling for `?` character literals (`?্`), relative deletes/moves (`@-`, `@-2`, `@-3`, `@-4`, `@-5`), quoted `\"` / `\\` escapes, and `(cond (1 ...))` default branches.
 - Eliminated `System32`/`SysWOW64` DLL deployment in favor of `{app}` installation with safe 64-bit `regsvr32` rollback.
 - Fixed `<initguid.h>` header inclusion and UTF-8 `%APPDATA%` filesystem path resolution for non-ASCII Windows user profiles.
+### Additional Windows hardening (2026-12-10)
+- Resolve TSF keyboard-disabled and empty-context compartments from the active `ITfContext`, and pass that context into key classification.
+- Stabilize Rich Edit TSF profile-switch smoke tests by establishing the text store and editor focus before activation; require the active profile and foreground focus to match before input.
+- Cache the optional TSF diagnostics path so normal keyboard processing does not perform environment lookups or file I/O.
+- Keep user-scoped autostart and preference operations in the user's application session. The elevated machine-wide installer/uninstaller no longer reads, writes, or deletes `HKCU` or per-user app data.
+- Require release-tag versions to match the CMake and Inno Setup versions; run COM export, tray lifecycle, installer, five-layout TSF typing, uninstall, and per-user-state preservation checks before publishing a release.
