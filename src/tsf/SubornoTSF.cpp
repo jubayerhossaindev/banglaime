@@ -343,20 +343,21 @@ STDMETHODIMP SubornoTSF::OnSetFocus(BOOL fForeground) {
   return S_OK;
 }
 
-bool SubornoTSF::IsKeyboardDisabled() const {
-  if (!pThreadMgr_) return true;
-  ITfDocumentMgr* pDocMgr = nullptr;
-  if (FAILED(pThreadMgr_->GetFocus(&pDocMgr)) || !pDocMgr) return true;
+bool SubornoTSF::IsKeyboardDisabled(ITfContext* pContext) const {
+  // These compartments are scoped to the focused ITfContext, not ITfThreadMgr.
+  // Reading them from the thread manager can report stale or unrelated state
+  // and incorrectly allow raw keystrokes to bypass the active text service.
+  if (!pThreadMgr_ || !pContext) return true;
 
   BOOL disabled = FALSE;
-  Compartment compDisabled(pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_DISABLED);
-  compDisabled.GetBool(disabled);
-  if (!disabled) {
-    Compartment compEmpty(pThreadMgr_, tfClientId_, GUID_COMPARTMENT_EMPTYCONTEXT);
-    compEmpty.GetBool(disabled);
-  }
-  pDocMgr->Release();
-  return disabled != FALSE;
+  Compartment compDisabled(pContext, tfClientId_, GUID_COMPARTMENT_KEYBOARD_DISABLED);
+  const HRESULT disabledResult = compDisabled.GetBool(disabled);
+  if (SUCCEEDED(disabledResult) && disabled) return true;
+
+  BOOL emptyContext = FALSE;
+  Compartment compEmpty(pContext, tfClientId_, GUID_COMPARTMENT_EMPTYCONTEXT);
+  const HRESULT emptyContextResult = compEmpty.GetBool(emptyContext);
+  return SUCCEEDED(emptyContextResult) && emptyContext;
 }
 
 wchar_t SubornoTSF::TranslateVirtualKey(UINT vk) const {
@@ -402,10 +403,10 @@ bool SubornoTSF::IsToggleShortcut(WPARAM wParam) const {
   }
 }
 
-SubornoTSF::KeyAction SubornoTSF::ClassifyKeyDown(WPARAM wParam, char& outAscii, size_t& outCandIdx) const {
+SubornoTSF::KeyAction SubornoTSF::ClassifyKeyDown(ITfContext* pContext, WPARAM wParam, char& outAscii, size_t& outCandIdx) const {
   outAscii = '\0';
   outCandIdx = 0;
-  if (IsKeyboardDisabled()) return KeyAction::None;
+  if (IsKeyboardDisabled(pContext)) return KeyAction::None;
 
   if (IsToggleShortcut(wParam)) {
     return KeyAction::ToggleIme;
@@ -482,7 +483,7 @@ STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext* /*pContext*/,
   if (!pIsEaten) return E_INVALIDARG;
   char ch = '\0';
   size_t candIdx = 0;
-  *pIsEaten = (ClassifyKeyDown(wParam, ch, candIdx) != KeyAction::None) ? TRUE : FALSE;
+  *pIsEaten = (ClassifyKeyDown(pContext, wParam, ch, candIdx) != KeyAction::None) ? TRUE : FALSE;
   return S_OK;
 }
 
@@ -495,7 +496,7 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext* pContext,
 
   char ch = '\0';
   size_t candIdx = 0;
-  const KeyAction action = ClassifyKeyDown(wParam, ch, candIdx);
+  const KeyAction action = ClassifyKeyDown(pContext, wParam, ch, candIdx);
   *pIsEaten = (action != KeyAction::None) ? TRUE : FALSE;
 
   switch (action) {
