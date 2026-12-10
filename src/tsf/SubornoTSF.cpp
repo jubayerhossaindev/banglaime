@@ -476,7 +476,7 @@ SubornoTSF::KeyAction SubornoTSF::ClassifyKeyDown(ITfContext* pContext, WPARAM w
   return KeyAction::None;
 }
 
-STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext* /*pContext*/,
+STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext* pContext,
                                        WPARAM wParam,
                                        LPARAM /*lParam*/,
                                        BOOL* pIsEaten) {
