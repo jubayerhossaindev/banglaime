@@ -12,6 +12,7 @@
 #include <fstream>
 #include <system_error>
 #include <stdexcept>
+#include <utility>
 
 namespace suborno::engine {
 
@@ -156,18 +157,21 @@ bool KhiproEngine::LoadFromSpec(std::string_view specText) {
   if (specText.empty() || specText.size() > kMaximumMimSpecBytes) {
     return false;
   }
+
   try {
-    maps_.clear();
-    states_.clear();
-    loaded_ = false;
+    // Parse and build into a staging instance. Keep the last known-good
+    // keyboard layout available until the replacement is fully validated.
+    KhiproEngine candidate;
     Parser parser(specText);
-    Build(parser.ParseAll());
-    loaded_ = !states_.empty();
-    return loaded_;
+    candidate.Build(parser.ParseAll());
+    candidate.loaded_ = !candidate.states_.empty();
+    if (!candidate.loaded_) return false;
+
+    maps_ = std::move(candidate.maps_);
+    states_ = std::move(candidate.states_);
+    loaded_ = true;
+    return true;
   } catch (...) {
-    maps_.clear();
-    states_.clear();
-    loaded_ = false;
     return false;
   }
 }
