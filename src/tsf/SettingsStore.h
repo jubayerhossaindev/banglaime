@@ -4,6 +4,7 @@
 #pragma once
 
 #include "../engine/Types.h"
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 
@@ -12,6 +13,7 @@ namespace suborno::tsf {
 class SettingsStore {
  public:
   static suborno::engine::SettingsState Load();
+  static bool GetLastWriteStamp(std::uint64_t& stamp);
   static bool Save(const suborno::engine::SettingsState& state);
   static void NotifySettingsChanged();
 
