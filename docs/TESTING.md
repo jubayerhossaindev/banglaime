@@ -4,14 +4,14 @@ Suborno IME verification is split into portable engine tests, Windows integratio
 
 ## Latest automated acceptance evidence
 
-### GitHub Actions run #75
+### GitHub Actions run #81
 
-- Commit: de6d1d61d760fd73af961479b9af01f57d3a8ba1 (PR #2 validation head).
+- Commit: fa08f6161574dbaa7984dc704c277b126a565bef (PR #2 validation head).
 - Overall result: SUCCESS on Linux and Windows x64.
-- Linux C++23: GCC 13.3.0, CMake 3.31.6, `-Wall -Wextra -Wpedantic -Werror`; CTest passed 30/30, and direct `g++ -std=c++23 -Werror` verification passed 24/24.
+- Linux C++23: GCC 13.3.0, CMake 3.31.6, `-Wall -Wextra -Wpedantic -Werror`; CTest and the standalone direct test runner each passed 31/31.
 - Windows x64: MSVC C++23 `/W4 /WX`; native engine, SubornoTSF.dll, Suborno.exe, Windows CTest, and all required COM exports passed.
 - Tray host `--tray` / `--quit` lifecycle passed.
-- Inno Setup generated `Suborno-Setup-x64.exe`; the SHA-256 reported by this CI build was `13C552BD6F56F937ECDFF7B842E1F4FBDF2762734283314A84FC9C313B67162C`.
+- Inno Setup generated `Suborno-Setup-x64.exe`; the SHA-256 reported by this CI build was `26DC817D3ABBD5F04C4F4D715F179BD546F321C7FDF3B66E09173DC6569BAE05`.
 - Silent installation verified required binaries/assets, exact COM `InProcServer32` path, and all five TSF profiles registered under English (United States), `0x0409`.
 - The installed TSF was exercised through a real Rich Edit 4.1 text store. Borno Phonetic (`ami ` → `আমি `), Avro Phonetic (`bangla ` → `বাংলা `), Khipro (`baxla ` → `বাংলা `), National (`hfQVf ` → `বাংলা `), and Probhat (`baLla ` → `বাংলা `) all passed.
 - Live settings regression passed in the same TSF session: changing `ImeEnabled` externally to `false` caused the next key to pass through as raw ASCII; changing it back to `true` caused the next phonetic input to convert to Bangla before `OnKeyDown` processing.
@@ -24,6 +24,7 @@ Suborno IME verification is split into portable engine tests, Windows integratio
 - Autocorrect JSON parsing now rejects unknown escapes, unescaped control characters, isolated UTF-16 surrogates, malformed UTF-8, trailing commas, trailing JSON data, and inputs over 16 MiB. A rejected reload preserves the previously loaded dictionary.
 - Dictionary and Khipro MIM file reads enforce a 16 MiB limit, read exactly the previously checked file size, and reject concurrent file-size changes. Direct string-based parser entry points enforce the same limit.
 - Khipro MIM parsing rejects unmatched closing parentheses, unsupported string escapes, and nesting deeper than 128 levels; malformed input fails rather than looping without consuming input.
+- Khipro loads replacement specs into a staging engine and only swaps the active mappings after successful parsing; a rejected reload preserves the last known-good layout.
 - SyncType clipboard feedback is shown only after the clipboard accepts ownership of the text buffer; failed clipboard operations release their allocations.
 - `SetWindowRgn` failure paths release the untransferred region. Buffered painting and the candidate popup use the target paint DC when compatible DC/bitmap allocation fails, and release partial GDI allocations safely.
 
@@ -46,18 +47,18 @@ Suborno IME verification is split into portable engine tests, Windows integratio
 
 | Gate | Required evidence | Status |
 |---|---|---|
-| Linux C++23 engine tests | 30/30 | PASS (run #75) |
-| Direct strict C++23 verification | `g++ -std=c++23 -Werror` | 24/24 PASS (run #75) |
-| Windows x64 strict build | MSVC C++23 `/W4 /WX` | PASS (run #75) |
-| Windows CTest | CTest success | PASS (run #75) |
-| COM DLL exports | Four required exports verified by dumpbin | PASS (run #75) |
-| Tray lifecycle | `--tray` starts and `--quit` exits | PASS (run #75) |
-| Installer compilation | `Suborno-Setup-x64.exe` generated | PASS (run #75) |
-| Silent installation and file deployment | Required binaries and assets exist | PASS (run #75) |
-| COM registration | CLSID, exact `InProcServer32` path and all five `0x0409` profiles | PASS (run #75) |
-| TSF typing smoke test | Rich Edit 4.1, all five installed layouts and live settings refresh | PASS (run #75) |
-| Silent uninstall | COM server and all five profiles removed | PASS (run #75) |
-| Installer user-context handling | Elevated install/uninstall preserve a current-user registry sentinel; installer contains no `HKCU` or `{userappdata}` mutations | PASS (run #75) |
+| Linux C++23 engine tests | 31/31 | PASS (run #81) |
+| Direct strict C++23 verification | `g++ -std=c++23 -Werror` | 31/31 PASS (run #81) |
+| Windows x64 strict build | MSVC C++23 `/W4 /WX` | PASS (run #81) |
+| Windows CTest | CTest success | PASS (run #81) |
+| COM DLL exports | Four required exports verified by dumpbin | PASS (run #81) |
+| Tray lifecycle | `--tray` starts and `--quit` exits | PASS (run #81) |
+| Installer compilation | `Suborno-Setup-x64.exe` generated | PASS (run #81) |
+| Silent installation and file deployment | Required binaries and assets exist | PASS (run #81) |
+| COM registration | CLSID, exact `InProcServer32` path and all five `0x0409` profiles | PASS (run #81) |
+| TSF typing smoke test | Rich Edit 4.1, all five installed layouts and live settings refresh | PASS (run #81) |
+| Silent uninstall | COM server and all five profiles removed | PASS (run #81) |
+| Installer user-context handling | Elevated install/uninstall preserve a current-user registry sentinel; installer contains no `HKCU` or `{userappdata}` mutations | PASS (run #81) |
 | Interactive application acceptance | Notepad, Word, browser and VS Code across all layouts | Pending manual desktop acceptance |
 | Mixed-DPI and accessibility | Per-monitor DPI, UI Automation and keyboard-only checks | Pending manual desktop acceptance |
 | Upgrade/rollback matrix | Upgrade over a previous release and forced registration-failure rollback | Pending dedicated Windows tests |
