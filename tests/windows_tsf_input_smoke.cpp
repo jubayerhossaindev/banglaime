@@ -113,6 +113,17 @@ std::wstring ReadControlText(HWND editControl) {
 }
 
 void DumpTsfThreadState() {
+  HMODULE loadedTextService = GetModuleHandleW(L"SubornoTSF.dll");
+  if (loadedTextService) {
+    wchar_t modulePath[MAX_PATH]{};
+    const DWORD modulePathLength =
+        GetModuleFileNameW(loadedTextService, modulePath, ARRAYSIZE(modulePath));
+    std::wcerr << L"[DIAG] SubornoTSF.dll loaded at "
+               << (modulePathLength > 0 ? modulePath : L"<path unavailable>") << L"\n";
+  } else {
+    std::cerr << "[DIAG] SubornoTSF.dll is not loaded in the smoke-test process.\n";
+  }
+
   ITfThreadMgr* threadManager = nullptr;
   HRESULT hr = CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_ITfThreadMgr, reinterpret_cast<void**>(&threadManager));
