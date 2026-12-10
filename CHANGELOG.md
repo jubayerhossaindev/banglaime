@@ -9,7 +9,7 @@ All notable changes to **Suborno IME** are documented in this file.
 - Native Windows x64 TSF/COM Input Processor (`SubornoTSF.dll`) supporting `ITfTextInputProcessorEx`, `ITfKeyEventSink`, `ITfCompositionSink`, `ITfDisplayAttributeProvider`, Language Bar menu, Per-Monitor DPI-aware candidate popup, and `Ctrl+Alt+B` preserved-key toggle.
 - Native Win32 host application (`Suborno.exe`) with system tray icon, quick control panel, layout settings dialog, keymap reference dialog, and About/License attribution dialog.
 - Production Inno Setup 6 x64 installer (`installer/windows/suborno_installer.iss` -> `Suborno-Setup-x64.exe`) with stable AppId upgrades, silent downgrade protection, post-install COM/TSF registration verification + rollback, and strict separation of machine-wide registration from per-user settings.
-- Automated C++23 unit, regression, golden-corpus, and benchmark suite (`tests/`, 30/30 passing on Linux `g++ 13.3.0` and Windows MSVC).
+- Automated C++23 unit, regression, golden-corpus, and benchmark suite (`tests/`, 31/31 passing on Linux `g++ 13.3.0` and Windows MSVC).
 
 ### Fixed (Relative to Upstream BornoTSF Audit)
 - Replaced byte-level kar deduplication in Borno Phonetic with UTF-32 code-point normalization (`NormalizeConsecutiveKarsUtf8`).
@@ -28,4 +28,5 @@ All notable changes to **Suborno IME** are documented in this file.
 - Require release-tag versions to match the CMake and Inno Setup versions; run COM export, tray lifecycle, installer, five-layout TSF typing, uninstall, and per-user-state preservation checks before publishing a release.
 - Harden autocorrect JSON and UTF-8 parsing against invalid escapes, control characters, surrogate errors, malformed UTF-8, trailing data, and oversized inputs; preserve the last known-good dictionary when a reload is rejected.
 - Bound Khipro MIM parser input and nesting, reject unmatched closing tokens and unsupported escapes, and add malformed-input tests to prevent parser hangs.
+- Build replacement Khipro maps in a staging engine and preserve the last known-good layout if a new MIM spec fails validation.
 - Make SyncType clipboard feedback and allocation ownership accurate; add safe GDI cleanup when `SetWindowRgn`, buffered DC/bitmap allocation, or candidate-popup buffering fails.
