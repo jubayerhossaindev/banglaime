@@ -22,10 +22,16 @@ namespace suborno::tsf {
 namespace {
 
 void TraceTsfActivation(const char* phase, HRESULT result = S_OK, WPARAM key = 0) {
-  wchar_t logPath[MAX_PATH]{};
-  const DWORD pathLength =
-      GetEnvironmentVariableW(L"SUBORNO_TSF_DIAGNOSTICS", logPath, ARRAYSIZE(logPath));
-  if (pathLength == 0 || pathLength >= ARRAYSIZE(logPath)) return;
+  // Resolve the opt-in diagnostic destination once. In normal installations
+  // this leaves the hot keyboard path with only a cached empty-string check.
+  static const std::wstring diagnosticPath = [] {
+    wchar_t logPath[MAX_PATH]{};
+    const DWORD pathLength = GetEnvironmentVariableW(
+        L"SUBORNO_TSF_DIAGNOSTICS", logPath, ARRAYSIZE(logPath));
+    if (pathLength == 0 || pathLength >= ARRAYSIZE(logPath)) return std::wstring{};
+    return std::wstring(logPath, pathLength);
+  }();
+  if (diagnosticPath.empty()) return;
 
   char line[256]{};
   const int lineLength = std::snprintf(
@@ -33,7 +39,7 @@ void TraceTsfActivation(const char* phase, HRESULT result = S_OK, WPARAM key = 0
       static_cast<unsigned long>(result), static_cast<unsigned long long>(key));
   if (lineLength <= 0 || static_cast<size_t>(lineLength) >= sizeof(line)) return;
 
-  HANDLE file = CreateFileW(logPath, FILE_APPEND_DATA,
+  HANDLE file = CreateFileW(diagnosticPath.c_str(), FILE_APPEND_DATA,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (file == INVALID_HANDLE_VALUE) return;
