@@ -136,8 +136,19 @@ bool KhiproEngine::LoadFromFile(const std::string& mimPath) {
   if (!in.is_open()) {
     return false;
   }
-  std::string spec((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  if (in.bad()) return false;
+
+  // Read exactly the size that was checked above. Reject shrink/growth races
+  // instead of letting a concurrently replaced file bypass the size limit.
+  std::string spec(static_cast<size_t>(fileSize), '\\0');
+  if (fileSize > 0) {
+    in.read(spec.data(), static_cast<std::streamsize>(fileSize));
+    if (in.gcount() != static_cast<std::streamsize>(fileSize) || in.bad()) {
+      return false;
+    }
+  }
+  if (in.peek() != std::char_traits<char>::eof() || in.bad()) {
+    return false;
+  }
   return LoadFromSpec(spec);
 }
 
