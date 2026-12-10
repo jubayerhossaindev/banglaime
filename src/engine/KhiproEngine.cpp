@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -55,6 +56,10 @@ KhiproEngine::Sexp KhiproEngine::Parser::ReadExpr() {
     throw std::runtime_error("Unexpected EOF in MIM spec");
   }
   if (text_[idx_] == '(') {
+    if (depth_ >= kMaximumNestingDepth) {
+      throw std::runtime_error("Maximum nesting depth exceeded in MIM spec");
+    }
+    ++depth_;
     ++idx_;
     Sexp list_node;
     list_node.is_atom = false;
@@ -65,7 +70,11 @@ KhiproEngine::Sexp KhiproEngine::Parser::ReadExpr() {
       throw std::runtime_error("Unclosed list in MIM spec");
     }
     ++idx_;
+    --depth_;
     return list_node;
+  }
+  if (text_[idx_] == ')') {
+    throw std::runtime_error("Unexpected closing parenthesis in MIM spec");
   }
   if (text_[idx_] == '"') {
     return Sexp{true, ReadString(), {}};
@@ -77,13 +86,17 @@ std::string KhiproEngine::Parser::ReadString() {
   std::string out;
   ++idx_;
   while (idx_ < text_.size() && text_[idx_] != '"') {
-    if (text_[idx_] == '\\' && idx_ + 1 < text_.size()) {
-      const char next = text_[idx_ + 1];
-      if (next == '\\' || next == '"') {
-        out.push_back(next);
-        idx_ += 2;
-        continue;
+    if (text_[idx_] == '\\') {
+      if (idx_ + 1 >= text_.size()) {
+        throw std::runtime_error("Incomplete escape in MIM string");
       }
+      const char next = text_[idx_ + 1];
+      if (next != '\\' && next != '"') {
+        throw std::runtime_error("Unsupported escape in MIM string");
+      }
+      out.push_back(next);
+      idx_ += 2;
+      continue;
     }
     out.push_back(text_[idx_++]);
   }
@@ -100,6 +113,9 @@ std::string KhiproEngine::Parser::ReadAtom() {
          text_[idx_] != '(' && text_[idx_] != ')') {
     ++idx_;
   }
+  if (idx_ == start) {
+    throw std::runtime_error("Unexpected token in MIM spec");
+  }
   return std::string(text_.substr(start, idx_ - start));
 }
 
@@ -107,11 +123,19 @@ bool KhiproEngine::LoadFromFile(const std::string& mimPath) {
   std::filesystem::path fsPath(
       reinterpret_cast<const char8_t*>(mimPath.data()),
       reinterpret_cast<const char8_t*>(mimPath.data() + mimPath.size()));
+  std::error_code fileSizeError;
+  constexpr std::uintmax_t kMaximumSpecBytes = 16u * 1024u * 1024u;
+  const std::uintmax_t fileSize = std::filesystem::file_size(fsPath, fileSizeError);
+  if (fileSizeError || fileSize > kMaximumSpecBytes) {
+    return false;
+  }
+
   std::ifstream in(fsPath, std::ios::binary);
   if (!in.is_open()) {
     return false;
   }
   std::string spec((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (in.bad()) return false;
   return LoadFromSpec(spec);
 }
 
