@@ -24,7 +24,7 @@ Native 64-bit Windows Bangla Input Method Editor (IME) written in **C++23**, **W
 - `src/tsf/` — Windows x64 TSF/COM DLL (`SubornoTSF.dll`).
 - `src/app/` — Native Win32 tray & control panel host (`Suborno.exe`).
 - `assets/` — Auto-correct dictionary (`ac.json`), Khipro MIM spec (`bn-khipro.mim`), and layout `.ico` icons.
-- `tests/` — C++23 unit, regression, and golden corpus test suite (`23` test cases).
+- `tests/` — C++23 unit, regression, and golden corpus test suite (`30` CTest cases plus `24` direct strict-verification checks).
 - `.github/workflows/` — GitHub Actions CI/CD pipelines (`ci-build-and-test.yml`, `release.yml`) for Linux C++23, Windows x64 MSVC C++23, COM/TSF export checks, and Inno Setup verification.
 - `installer/windows/suborno_installer.iss` — Inno Setup 6 production installer script (`Suborno-Setup-x64.exe`).
 - `scripts/` — Windows build/installer batch scripts and Linux engine test runner.
