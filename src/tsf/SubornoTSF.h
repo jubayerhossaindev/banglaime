@@ -137,8 +137,8 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
     ToggleIme,
   };
 
-  KeyAction ClassifyKeyDown(WPARAM wParam, char& outAscii, size_t& outCandIdx) const;
-  bool IsKeyboardDisabled() const;
+  KeyAction ClassifyKeyDown(ITfContext* pContext, WPARAM wParam, char& outAscii, size_t& outCandIdx) const;
+  bool IsKeyboardDisabled(ITfContext* pContext) const;
   bool IsComposing() const noexcept { return pComposition_ != nullptr; }
   wchar_t TranslateVirtualKey(UINT vk) const;
   bool IsToggleShortcut(WPARAM wParam) const;

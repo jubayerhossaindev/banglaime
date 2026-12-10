@@ -111,11 +111,76 @@ std::wstring ReadControlText(HWND editControl) {
   return text;
 }
 
+std::wstring g_diagnosticLogPath;
+
+void ConfigureServiceDiagnostics() {
+  wchar_t temporaryDirectory[MAX_PATH]{};
+  const DWORD pathLength =
+      GetTempPathW(ARRAYSIZE(temporaryDirectory), temporaryDirectory);
+  if (pathLength == 0 || pathLength >= ARRAYSIZE(temporaryDirectory)) return;
+
+  g_diagnosticLogPath = std::wstring(temporaryDirectory) + L"SubornoTSF-activation.log";
+  DeleteFileW(g_diagnosticLogPath.c_str());
+  SetEnvironmentVariableW(L"SUBORNO_TSF_DIAGNOSTICS", g_diagnosticLogPath.c_str());
+  std::wcerr << L"[DIAG] TSF activation log: " << g_diagnosticLogPath << L"\n";
+}
+
+void DumpServiceDiagnostics() {
+  if (g_diagnosticLogPath.empty()) return;
+  HANDLE file = CreateFileW(g_diagnosticLogPath.c_str(), GENERIC_READ,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    std::cerr << "[DIAG] No TSF activation log was written.\n";
+    return;
+  }
+
+  const DWORD fileSize = GetFileSize(file, nullptr);
+  if (fileSize == INVALID_FILE_SIZE || fileSize == 0 || fileSize > 64 * 1024) {
+    std::cerr << "[DIAG] TSF activation log is empty or invalid.\n";
+    CloseHandle(file);
+    return;
+  }
+
+  std::vector<char> contents(static_cast<size_t>(fileSize) + 1, '\0');
+  DWORD bytesRead = 0;
+  const BOOL readSucceeded =
+      ReadFile(file, contents.data(), fileSize, &bytesRead, nullptr);
+  CloseHandle(file);
+  if (!readSucceeded) {
+    std::cerr << "[DIAG] Reading TSF activation log failed: " << GetLastError() << '\n';
+    return;
+  }
+  std::cerr << "[DIAG] TSF activation trace:\n"
+            << std::string(contents.data(), static_cast<size_t>(bytesRead));
+}
+
+
 bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
                     HWND hostWindow,
                     HWND editControl,
                     HKL keyboardLayout,
                     const ProfileTestCase& testCase) {
+  // Reset the text store and establish the target editor focus before changing
+  // the active TSF profile. Resetting Rich Edit after profile activation can
+  // transiently change its TSF document manager and move the key sink to the
+  // background while the smoke test is sending input.
+  SetWindowTextW(editControl, L"");
+  SendMessageW(editControl, EM_SETSEL, 0, 0);
+  const BOOL initialForegroundRequest = SetForegroundWindow(hostWindow);
+  SetFocus(editControl);
+  PumpMessages(100);
+  if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
+    std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus before "
+              << "profile activation. SetForegroundWindow="
+              << (initialForegroundRequest ? 1 : 0)
+              << ", foreground=" << GetForegroundWindow()
+              << ", host=" << hostWindow
+              << ", focus=" << GetFocus()
+              << ", edit=" << editControl << '\n';
+    return false;
+  }
+
   const HRESULT activationResult = profileManager->ActivateProfile(
       TF_PROFILETYPE_INPUTPROCESSOR,
       TEXTSERVICE_LANGID,
@@ -131,11 +196,34 @@ bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
   }
 
   PumpMessages(250);
-  SetWindowTextW(editControl, L"");
-  SendMessageW(editControl, EM_SETSEL, 0, 0);
-  SetForegroundWindow(hostWindow);
-  SetFocus(editControl);
+
+  TF_INPUTPROCESSORPROFILE activeProfile{};
+  const HRESULT activeProfileResult =
+      profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
+  if (FAILED(activeProfileResult) || activeProfileResult == S_FALSE ||
+      !IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) ||
+      !IsEqualGUID(activeProfile.guidProfile, *testCase.profile)) {
+    std::wcerr << L"[FAIL] Active profile mismatch for " << testCase.name
+               << L", HRESULT=0x" << std::hex
+               << static_cast<unsigned long>(activeProfileResult)
+               << L", active CLSID=" << activeProfile.clsid.Data1
+               << L", active profile=" << activeProfile.guidProfile.Data1 << L"\n";
+    return false;
+  }
+
+  // Reassert focus only if profile activation actually moved it. Avoid
+  // SetActiveWindow here: SetForegroundWindow + child SetFocus are sufficient.
+  if (GetForegroundWindow() != hostWindow) SetForegroundWindow(hostWindow);
+  if (GetFocus() != editControl) SetFocus(editControl);
   PumpMessages(100);
+  if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
+    std::cerr << "[FAIL] Test editor lost foreground keyboard focus after profile "
+              << "activation. foreground=" << GetForegroundWindow()
+              << ", host=" << hostWindow
+              << ", focus=" << GetFocus()
+              << ", edit=" << editControl << '\n';
+    return false;
+  }
 
   if (!SendText(testCase.input, keyboardLayout)) {
     std::cerr << "[FAIL] SendInput for input " << testCase.input
@@ -146,6 +234,7 @@ bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
   PumpMessages(500);
   const std::wstring actual = ReadControlText(editControl);
   if (actual != testCase.expected) {
+    DumpServiceDiagnostics();
     std::cerr << "[FAIL] input=" << testCase.input << " expected-utf16:";
     for (const wchar_t* codeUnit = testCase.expected; *codeUnit != L'\0'; ++codeUnit) {
       std::cerr << " 0x" << std::hex
@@ -178,6 +267,8 @@ int wmain() {
               << static_cast<unsigned long>(comResult) << "\n";
     return 1;
   }
+
+  ConfigureServiceDiagnostics();
 
   int exitCode = 1;
   HMODULE richEditModule = LoadLibraryW(L"Msftedit.dll");
