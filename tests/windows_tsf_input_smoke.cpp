@@ -142,7 +142,7 @@ bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
                << L", HRESULT=0x" << std::hex
                << static_cast<unsigned long>(activeProfileResult)
                << L", active CLSID=" << activeProfile.clsid.Data1
-               << L", active profile=" << activeProfile.guidProfile.Data1 << L"\\n";
+               << L", active profile=" << activeProfile.guidProfile.Data1 << L"\n";
     return false;
   }
 
@@ -158,7 +158,7 @@ bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
               << ", foreground=" << GetForegroundWindow()
               << ", host=" << hostWindow
               << ", focus=" << GetFocus()
-              << ", edit=" << editControl << '\\n';
+              << ", edit=" << editControl << '\n';
     return false;
   }
 
