@@ -15,6 +15,8 @@
 namespace suborno::engine {
 
 namespace {
+constexpr std::uintmax_t kMaximumMimSpecBytes = 16u * 1024u * 1024u;
+
 int ParseIntOrDefault(const std::string& s, int fallback) {
   try {
     size_t consumed = 0;
@@ -124,9 +126,8 @@ bool KhiproEngine::LoadFromFile(const std::string& mimPath) {
       reinterpret_cast<const char8_t*>(mimPath.data()),
       reinterpret_cast<const char8_t*>(mimPath.data() + mimPath.size()));
   std::error_code fileSizeError;
-  constexpr std::uintmax_t kMaximumSpecBytes = 16u * 1024u * 1024u;
   const std::uintmax_t fileSize = std::filesystem::file_size(fsPath, fileSizeError);
-  if (fileSizeError || fileSize > kMaximumSpecBytes) {
+  if (fileSizeError || fileSize > kMaximumMimSpecBytes) {
     return false;
   }
 
@@ -140,7 +141,7 @@ bool KhiproEngine::LoadFromFile(const std::string& mimPath) {
 }
 
 bool KhiproEngine::LoadFromSpec(std::string_view specText) {
-  if (specText.empty()) {
+  if (specText.empty() || specText.size() > kMaximumMimSpecBytes) {
     return false;
   }
   try {
