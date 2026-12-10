@@ -8,10 +8,8 @@
    ```
 2. Run `Suborno-Setup-x64.exe` (UAC will prompt for Administrator privileges so `SubornoTSF.dll` can be registered per-machine in COM/TSF).
 3. Accept the **GNU GPL v3.0 or later** license.
-4. Choose optional tasks:
-   - Create Desktop shortcut
-   - Start `Suborno.exe --tray` automatically with Windows (`HKCU\...\Run`)
-5. Complete installation. Suborno installs cleanly into `C:\Program Files\Suborno` (no files copied to `System32` or `SysWOW64`), registers `SubornoTSF.dll` via 64-bit `regsvr32`, verifies TSF registry entries, and optionally launches the tray helper.
+4. Choose the optional Desktop shortcut.
+5. Complete installation. Suborno installs cleanly into `C:\Program Files\Suborno` (no files copied to `System32` or `SysWOW64`), registers `SubornoTSF.dll` via 64-bit `regsvr32`, and verifies TSF registry entries. The elevated installer does not write per-user settings or startup entries.
 
 ## Silent Enterprise / Scripted Installation
 
