@@ -15,7 +15,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Verify release tag matches project and installer versions
         if: startsWith(github.ref, 'refs/tags/v')
@@ -38,9 +38,50 @@ jobs:
           Write-Host "Release version verified: $tagVersion"
 
       - name: Setup MSVC x64 Developer Environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) {
+            throw "Visual Studio Installer vswhere.exe was not found."
+          }
+          $installationPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($installationPath)) {
+            throw "A Visual Studio installation with the MSVC x64 toolset was not found."
+          }
+          $vsDevCmd = Join-Path $installationPath "Common7\Tools\VsDevCmd.bat"
+          if (-not (Test-Path $vsDevCmd)) {
+            throw "VsDevCmd.bat was not found at $vsDevCmd"
+          }
+
+          $command = 'call "' + $vsDevCmd + '" -arch=x64 -host_arch=x64 -no_logo >nul && set'
+          $environmentLines = & $env:ComSpec /d /c $command
+          if ($LASTEXITCODE -ne 0) {
+            throw "VsDevCmd.bat failed to initialize the MSVC x64 environment."
+          }
+
+          $vsEnvironment = @{}
+          foreach ($line in $environmentLines) {
+            $separator = $line.IndexOf('=')
+            if ($separator -le 0) { continue }
+            $name = $line.Substring(0, $separator)
+            if ($name -match '^(GITHUB_|RUNNER_|ACTIONS_)') { continue }
+            $vsEnvironment[$name] = $line.Substring($separator + 1)
+          }
+
+          foreach ($requiredVariable in @("PATH", "INCLUDE", "LIB")) {
+            if (-not $vsEnvironment.ContainsKey($requiredVariable) -or
+                [string]::IsNullOrWhiteSpace($vsEnvironment[$requiredVariable])) {
+              throw "VsDevCmd did not initialize required environment variable $requiredVariable."
+            }
+          }
+          if ($vsEnvironment["PATH"] -notmatch 'VC\\Tools\\MSVC') {
+            throw "The initialized PATH does not contain the MSVC compiler toolchain."
+          }
+
+          foreach ($name in $vsEnvironment.Keys) {
+            "$name=$($vsEnvironment[$name])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          Write-Host "Initialized x64 MSVC environment using $installationPath"
 
       - name: Install Inno Setup 6
         shell: pwsh
@@ -196,7 +237,7 @@ jobs:
           Write-Host "Silent install, five TSF profiles, exact COM path, five-layout Rich Edit typing, clean uninstall and per-user data preservation verified."
 
       - name: Upload Release Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: suborno-release-x64
           path: |
