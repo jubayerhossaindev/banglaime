@@ -29,8 +29,8 @@ This document defines the release checklist for publishing **Suborno IME** (`Sub
    - Sign `dist\staging-x64\Suborno.exe`, `dist\staging-x64\SubornoTSF.dll` prior to `ISCC.exe`, then sign `dist\installer\Suborno-Setup-x64.exe` with `signtool.exe`.
 5. Run clean VM smoke tests on Windows 10 and Windows 11 x64:
    - Interactive install & launch tray host
-   - Silent install (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`)
-   - Typing in Notepad, Chrome/Edge, Microsoft Word, and VS Code across all 5 layouts + `Ctrl+Alt+B`
-   - In-place upgrade over previous version
-   - Uninstall (both default setting-preserving and `/PURGEUSERDATA`)
+   - Silent install (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), all five TSF profile registrations, Rich Edit 4.1 typing smoke test for every profile, and silent uninstall.
+   - Typing in Notepad, Chrome/Edge, Microsoft Word, and VS Code across all 5 layouts + `Ctrl+Alt+B`.
+   - In-place upgrade over a previous version and installer registration-failure rollback.
+   - Verify user settings and files are preserved by elevated install/uninstall; do not write or purge `HKCU` from machine-wide setup code.
 6. Tag release (`v1.0.0`) and publish `Suborno-Setup-x64.exe` + `SHA256SUMS.txt`.
