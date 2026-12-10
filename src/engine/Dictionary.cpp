@@ -15,6 +15,8 @@ namespace suborno::engine {
 
 namespace {
 
+constexpr std::uintmax_t kMaximumDictionaryBytes = 16u * 1024u * 1024u;
+
 bool ParseHex4(std::string_view s, size_t pos, uint32_t& out) {
   if (pos > s.size() || s.size() - pos < 4) return false;
   uint32_t val = 0;
@@ -166,7 +168,6 @@ bool AutoCorrectDictionary::LoadFromFile(const std::string& path) {
       reinterpret_cast<const char8_t*>(path.data()),
       reinterpret_cast<const char8_t*>(path.data() + path.size()));
   std::error_code fileSizeError;
-  constexpr std::uintmax_t kMaximumDictionaryBytes = 16u * 1024u * 1024u;
   const std::uintmax_t fileSize = std::filesystem::file_size(fsPath, fileSizeError);
   if (fileSizeError || fileSize > kMaximumDictionaryBytes) {
     return false;
@@ -182,7 +183,7 @@ bool AutoCorrectDictionary::LoadFromFile(const std::string& path) {
 }
 
 bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
-  if (!IsValidUtf8(jsonContent)) return false;
+  if (jsonContent.size() > kMaximumDictionaryBytes || !IsValidUtf8(jsonContent)) return false;
 
   std::unordered_map<std::string, std::string> parsed;
   size_t pos = 0;
