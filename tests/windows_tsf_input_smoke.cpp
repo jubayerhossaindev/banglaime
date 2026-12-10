@@ -161,6 +161,26 @@ bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
                     HWND editControl,
                     HKL keyboardLayout,
                     const ProfileTestCase& testCase) {
+  // Reset the text store and establish the target editor focus before changing
+  // the active TSF profile. Resetting Rich Edit after profile activation can
+  // transiently change its TSF document manager and move the key sink to the
+  // background while the smoke test is sending input.
+  SetWindowTextW(editControl, L"");
+  SendMessageW(editControl, EM_SETSEL, 0, 0);
+  const BOOL initialForegroundRequest = SetForegroundWindow(hostWindow);
+  SetFocus(editControl);
+  PumpMessages(100);
+  if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
+    std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus before "
+              << "profile activation. SetForegroundWindow="
+              << (initialForegroundRequest ? 1 : 0)
+              << ", foreground=" << GetForegroundWindow()
+              << ", host=" << hostWindow
+              << ", focus=" << GetFocus()
+              << ", edit=" << editControl << '\n';
+    return false;
+  }
+
   const HRESULT activationResult = profileManager->ActivateProfile(
       TF_PROFILETYPE_INPUTPROCESSOR,
       TEXTSERVICE_LANGID,
@@ -191,16 +211,14 @@ bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
     return false;
   }
 
-  SetWindowTextW(editControl, L"");
-  SendMessageW(editControl, EM_SETSEL, 0, 0);
-  const BOOL foregroundRequested = SetForegroundWindow(hostWindow);
-  SetActiveWindow(hostWindow);
-  SetFocus(editControl);
+  // Reassert focus only if profile activation actually moved it. Avoid
+  // SetActiveWindow here: SetForegroundWindow + child SetFocus are sufficient.
+  if (GetForegroundWindow() != hostWindow) SetForegroundWindow(hostWindow);
+  if (GetFocus() != editControl) SetFocus(editControl);
   PumpMessages(100);
   if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
-    std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus. "
-              << "SetForegroundWindow=" << (foregroundRequested ? 1 : 0)
-              << ", foreground=" << GetForegroundWindow()
+    std::cerr << "[FAIL] Test editor lost foreground keyboard focus after profile "
+              << "activation. foreground=" << GetForegroundWindow()
               << ", host=" << hostWindow
               << ", focus=" << GetFocus()
               << ", edit=" << editControl << '\n';
