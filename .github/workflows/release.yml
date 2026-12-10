@@ -94,6 +94,10 @@ jobs:
           if (-not (Test-Path $installer)) {
             throw "Missing installer output: $installer"
           }
+          $installerScript = Get-Content "installer\windows\suborno_installer.iss" -Raw
+          if ($installerScript -match '(?i)\bHKCU\b|\{userappdata\}|PURGEUSERDATA') {
+            throw "Machine-wide installer script must not directly modify per-user registry or profile data."
+          }
           $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
           "$hash  Suborno-Setup-x64.exe" | Out-File -FilePath "dist\installer\SHA256SUMS.txt" -Encoding ascii
           Get-Content "dist\installer\SHA256SUMS.txt"
