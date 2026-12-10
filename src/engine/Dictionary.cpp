@@ -88,6 +88,66 @@ bool ParseJsonString(std::string_view json, size_t& pos, std::string& out) {
   return false;
 }
 
+bool IsValidUtf8(std::string_view text) {
+  const auto continuation = [](unsigned char value) {
+    return (value & 0xC0U) == 0x80U;
+  };
+
+  size_t index = 0;
+  while (index < text.size()) {
+    const unsigned char lead = static_cast<unsigned char>(text[index]);
+    if (lead <= 0x7F) {
+      ++index;
+      continue;
+    }
+
+    if (lead >= 0xC2 && lead <= 0xDF) {
+      if (text.size() - index < 2 ||
+          !continuation(static_cast<unsigned char>(text[index + 1]))) {
+        return false;
+      }
+      index += 2;
+      continue;
+    }
+
+    if (lead >= 0xE0 && lead <= 0xEF) {
+      if (text.size() - index < 3) return false;
+      const unsigned char second = static_cast<unsigned char>(text[index + 1]);
+      const unsigned char third = static_cast<unsigned char>(text[index + 2]);
+      if (!continuation(third)) return false;
+      if (lead == 0xE0) {
+        if (second < 0xA0 || second > 0xBF) return false;
+      } else if (lead == 0xED) {
+        if (second < 0x80 || second > 0x9F) return false;
+      } else if (!continuation(second)) {
+        return false;
+      }
+      index += 3;
+      continue;
+    }
+
+    if (lead >= 0xF0 && lead <= 0xF4) {
+      if (text.size() - index < 4) return false;
+      const unsigned char second = static_cast<unsigned char>(text[index + 1]);
+      const unsigned char third = static_cast<unsigned char>(text[index + 2]);
+      const unsigned char fourth = static_cast<unsigned char>(text[index + 3]);
+      if (!continuation(third) || !continuation(fourth)) return false;
+      if (lead == 0xF0) {
+        if (second < 0x90 || second > 0xBF) return false;
+      } else if (lead == 0xF4) {
+        if (second < 0x80 || second > 0x8F) return false;
+      } else if (!continuation(second)) {
+        return false;
+      }
+      index += 4;
+      continue;
+    }
+
+    return false;
+  }
+  return true;
+}
+
 void SkipWhitespace(std::string_view s, size_t& pos) {
   while (pos < s.size()) {
     unsigned char c = static_cast<unsigned char>(s[pos]);
@@ -122,6 +182,8 @@ bool AutoCorrectDictionary::LoadFromFile(const std::string& path) {
 }
 
 bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
+  if (!IsValidUtf8(jsonContent)) return false;
+
   std::unordered_map<std::string, std::string> parsed;
   size_t pos = 0;
   SkipWhitespace(jsonContent, pos);
