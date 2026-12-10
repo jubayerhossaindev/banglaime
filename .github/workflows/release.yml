@@ -17,6 +17,26 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Verify release tag matches project and installer versions
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tagVersion = $env:GITHUB_REF_NAME.Substring(1)
+          $cmakeText = Get-Content CMakeLists.txt -Raw
+          $installerText = Get-Content installer\windows\suborno_installer.iss -Raw
+          if ($cmakeText -notmatch 'project\(SubornoIME VERSION ([0-9]+\.[0-9]+\.[0-9]+)') {
+            throw "Could not read project version from CMakeLists.txt"
+          }
+          $projectVersion = $Matches[1]
+          if ($installerText -notmatch '#define MyAppVersion "([0-9]+\.[0-9]+\.[0-9]+)"') {
+            throw "Could not read MyAppVersion from installer script"
+          }
+          $installerVersion = $Matches[1]
+          if ($tagVersion -ne $projectVersion -or $tagVersion -ne $installerVersion) {
+            throw "Release tag v$tagVersion does not match CMake project version $projectVersion and installer version $installerVersion"
+          }
+          Write-Host "Release version verified: $tagVersion"
+
       - name: Setup MSVC x64 Developer Environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -26,13 +46,47 @@ jobs:
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
-          Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files (x86)\Inno Setup 6"
+          $innoDir = "C:\Program Files (x86)\Inno Setup 6"
+          if (-not (Test-Path "$innoDir\ISCC.exe")) {
+            throw "Inno Setup 6 ISCC.exe not found at $innoDir"
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $innoDir
 
       - name: Build x64 Release binaries & run C++23 unit/regression tests
         shell: cmd
         run: scripts\build_windows.bat
 
-      - name: Package Inno Setup x64 Installer & generate SHA256SUMS.txt
+      - name: Verify SubornoTSF.dll x64 COM exports
+        shell: pwsh
+        run: |
+          $exports = dumpbin /EXPORTS dist\staging-x64\SubornoTSF.dll | Out-String
+          foreach ($sym in @("DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer")) {
+            if ($exports -notmatch $sym) {
+              throw "Missing required COM export '$sym' in SubornoTSF.dll"
+            }
+          }
+
+      - name: Smoke test Suborno.exe tray & UI host (--tray / --quit)
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "dist\staging-x64\Suborno.exe").Path
+          $proc = Start-Process -FilePath $exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 2
+          if ($proc.HasExited) {
+            throw "Suborno.exe exited prematurely with code $($proc.ExitCode)"
+          }
+          $quitProc = Start-Process -FilePath $exe -ArgumentList "--quit" -Wait -PassThru
+          if ($quitProc.ExitCode -ne 0) {
+            throw "Suborno.exe --quit returned exit code $($quitProc.ExitCode)"
+          }
+          Start-Sleep -Seconds 2
+          $remaining = Get-Process -Name "Suborno" -ErrorAction SilentlyContinue
+          if ($remaining) {
+            $remaining | Stop-Process -Force
+            throw "Suborno.exe did not exit cleanly on --quit"
+          }
+
+      - name: Package Inno Setup x64 Installer
         shell: pwsh
         run: |
           ISCC.exe /O"dist\installer" installer\windows\suborno_installer.iss
@@ -43,6 +97,99 @@ jobs:
           $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
           "$hash  Suborno-Setup-x64.exe" | Out-File -FilePath "dist\installer\SHA256SUMS.txt" -Encoding ascii
           Get-Content "dist\installer\SHA256SUMS.txt"
+
+      - name: End-to-end silent install, TSF registration, typing & uninstall test
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
+          $installDir = "$env:ProgramFiles\Suborno"
+
+          $userSettingsKey = "HKCU:\Software\Suborno"
+          New-Item -Path $userSettingsKey -Force | Out-Null
+          New-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel" -Value "preserve-me" -PropertyType String -Force | Out-Null
+
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            throw "Silent installer failed with exit code $($p.ExitCode)"
+          }
+
+          foreach ($rel in @("Suborno.exe", "SubornoTSF.dll", "LICENSE.md", "assets\dictionaries\ac.json", "assets\layouts\bn-khipro.mim", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $installDir $rel))) {
+              throw "Installed file missing: $rel"
+            }
+          }
+
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
+          if (-not (Test-Path $inprocPath)) { throw "COM InProcServer32 key missing: $inprocPath" }
+          $registeredDll = (Get-Item -Path $inprocPath).GetValue("")
+          $expectedDll = Join-Path $installDir "SubornoTSF.dll"
+          if ($registeredDll -ine $expectedDll) {
+            throw "COM server path mismatch. Expected '$expectedDll', found '$registeredDll'"
+          }
+
+          $sentinelAfterInstall = (Get-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel").InstallerContextSentinel
+          if ($sentinelAfterInstall -ne "preserve-me") {
+            throw "Elevated installer changed current-user settings unexpectedly."
+          }
+
+          $profiles = @(
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
+          )
+          foreach ($profileGuid in $profiles) {
+            $tsfProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
+            if (-not (Test-Path $tsfProfilePath)) {
+              throw "TSF LanguageProfile registry key missing: $tsfProfilePath"
+            }
+          }
+
+          $inputTest = (Resolve-Path "build\win-x64-release\suborno_tsf_input_smoke.exe").Path
+          $inputStdout = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stdout.log"
+          $inputStderr = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stderr.log"
+          $inputTestProcess = Start-Process -FilePath $inputTest -PassThru -RedirectStandardOutput $inputStdout -RedirectStandardError $inputStderr
+          if (-not $inputTestProcess.WaitForExit(45000)) {
+            Stop-Process -Id $inputTestProcess.Id -Force
+            throw "TSF Rich Edit input smoke test exceeded 45 seconds"
+          }
+          if (Test-Path $inputStdout) { Get-Content $inputStdout }
+          if (Test-Path $inputStderr) { Get-Content $inputStderr }
+          if ($inputTestProcess.ExitCode -eq 77) {
+            throw "TSF Rich Edit typing test could not run because no interactive input desktop was available. Release CI must not treat this as a pass."
+          } elseif ($inputTestProcess.ExitCode -ne 0) {
+            throw "TSF Rich Edit typing test failed with exit code $($inputTestProcess.ExitCode)"
+          }
+
+          $installedExe = Join-Path $installDir "Suborno.exe"
+          Start-Process -FilePath $installedExe -ArgumentList "--tray"
+          Start-Sleep -Seconds 2
+          Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait
+          Start-Sleep -Seconds 1
+
+          $uninst = Start-Process -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
+          if ($uninst.ExitCode -ne 0) {
+            throw "Silent uninstaller failed with exit code $($uninst.ExitCode)"
+          }
+          Start-Sleep -Seconds 2
+
+          if (Test-Path $inprocPath) {
+            throw "COM InProcServer32 key was not cleaned up by uninstaller"
+          }
+          foreach ($profileGuid in $profiles) {
+            $tsfProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
+            if (Test-Path $tsfProfilePath) {
+              throw "TSF LanguageProfile registry key was not cleaned up: $tsfProfilePath"
+            }
+          }
+          $sentinelAfterUninstall = (Get-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel").InstallerContextSentinel
+          if ($sentinelAfterUninstall -ne "preserve-me") {
+            throw "Elevated uninstaller changed current-user settings unexpectedly."
+          }
+          Remove-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel" -ErrorAction SilentlyContinue
+          Write-Host "Silent install, five TSF profiles, exact COM path, five-layout Rich Edit typing, clean uninstall and per-user data preservation verified."
 
       - name: Upload Release Artifacts
         uses: actions/upload-artifact@v4
