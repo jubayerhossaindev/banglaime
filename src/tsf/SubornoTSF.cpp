@@ -397,6 +397,8 @@ STDMETHODIMP SubornoTSF::OnUninitDocumentMgr(_In_ ITfDocumentMgr* /*pDocMgr*/) {
 
 STDMETHODIMP SubornoTSF::OnSetFocus(_In_ ITfDocumentMgr* pDocMgrFocus,
                                     _In_ ITfDocumentMgr* /*pDocMgrPrevFocus*/) {
+  TraceTsfActivation(pDocMgrFocus ? "OnSetFocus document manager" :
+                                     "OnSetFocus null document manager");
   InitTextEditSink(pDocMgrFocus);
   return S_OK;
 }
@@ -411,6 +413,8 @@ STDMETHODIMP SubornoTSF::OnEndEdit(_In_ ITfContext* /*pContext*/,
 }
 
 STDMETHODIMP SubornoTSF::OnSetFocus(BOOL fForeground) {
+  TraceTsfActivation(fForeground ? "OnSetFocus key sink foreground" :
+                                   "OnSetFocus key sink background");
   if (!fForeground) {
     RequestSimpleCommit();
     showingNextWordPredictions_ = false;
@@ -731,6 +735,9 @@ STDMETHODIMP SubornoTSF::GetDisplayAttributeInfo(_In_ REFGUID guidInfo,
 STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid,
                                      _In_ REFGUID guidProfile,
                                      _In_ BOOL isActivated) {
+  TraceTsfActivation(isActivated ? "OnActivated profile enabled" :
+                                   "OnActivated profile disabled",
+                     S_OK, guidProfile.Data1);
   if (!IsEqualCLSID(clsid, SubornoTSFCLSID)) return S_OK;
   if (isActivated) {
     ApplyProfileGuid(guidProfile);
@@ -743,9 +750,13 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid,
   return S_OK;
 }
 
-STDMETHODIMP SubornoTSF::OnSetThreadFocus() { return S_OK; }
+STDMETHODIMP SubornoTSF::OnSetThreadFocus() {
+  TraceTsfActivation("OnSetThreadFocus");
+  return S_OK;
+}
 
 STDMETHODIMP SubornoTSF::OnKillThreadFocus() {
+  TraceTsfActivation("OnKillThreadFocus");
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().Hide();
