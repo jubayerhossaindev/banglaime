@@ -12,6 +12,7 @@
 #include "SettingsStore.h"
 #include "../engine/Unicode.h"
 
+#include <cstdio>
 #include <functional>
 #include <limits>
 #include <new>
