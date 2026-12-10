@@ -246,9 +246,18 @@ jobs:
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/installer/Suborno-Setup-x64.exe
-            dist/installer/SHA256SUMS.txt
-          generate_release_notes: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+            throw "GitHub CLI was not found on the hosted runner."
+          }
+          $tag = $env:GITHUB_REF_NAME
+          gh release create $tag `
+            "dist/installer/Suborno-Setup-x64.exe" `
+            "dist/installer/SHA256SUMS.txt" `
+            --verify-tag --generate-notes
+          if ($LASTEXITCODE -ne 0) {
+            throw "GitHub CLI failed to publish release $tag (exit code $LASTEXITCODE)."
+          }
