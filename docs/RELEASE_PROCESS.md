@@ -25,8 +25,9 @@ This document defines the release checklist for publishing **Suborno IME** (`Sub
    scripts\build_installer.bat
    ```
 3. Record the real SHA-256 checksum output by `certutil -hashfile dist\installer\Suborno-Setup-x64.exe SHA256` (never fabricate checksums).
-4. Optional code signing (if Authenticode certificate is configured):
-   - Sign `dist\staging-x64\Suborno.exe`, `dist\staging-x64\SubornoTSF.dll` prior to `ISCC.exe`, then sign `dist\installer\Suborno-Setup-x64.exe` with `signtool.exe`.
+4. Authenticode signing is a required production-release gate:
+   - Sign `dist\staging-x64\Suborno.exe` and `dist\staging-x64\SubornoTSF.dll` before `ISCC.exe`, then sign `dist\installer\Suborno-Setup-x64.exe` with `signtool.exe`.
+   - Verify the publisher certificate chain and timestamp on all three files with `signtool verify /pa /all`. Do not publish a production release while signing is unavailable.
 5. Run clean VM smoke tests on Windows 10 and Windows 11 x64:
    - Interactive install & launch tray host
    - Silent install (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), all five TSF profile registrations, Rich Edit 4.1 typing smoke test for every profile, and silent uninstall.
