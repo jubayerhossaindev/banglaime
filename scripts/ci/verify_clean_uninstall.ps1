@@ -76,9 +76,7 @@ if ($sentinelAfterInstall -ne "preserve-me") {
 }
 
 $profileGuids = @(
-  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}"
-)
-$legacyProfileGuids = @(
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
   "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
   "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
   "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
@@ -86,16 +84,11 @@ $legacyProfileGuids = @(
 )
 foreach ($profileGuid in $profileGuids) {
   $profilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
-  if (-not (Test-Path -LiteralPath $profilePath)) {
-    throw "Suborno TSF LanguageProfile registration is missing: $profilePath"
+  if (Test-Path -LiteralPath $profilePath) {
+    throw "Suborno must not register any Windows input profile before uninstall: $profilePath"
   }
 }
-foreach ($profileGuid in $legacyProfileGuids) {
-  $legacyProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
-  if (Test-Path -LiteralPath $legacyProfilePath) {
-    throw "Legacy Suborno layout is still registered as a separate Windows keyboard: $legacyProfilePath"
-  }
-}
+Write-Host "[PASS] Clean-uninstall precondition: all five Suborno TSF profiles are absent from the Windows input list."
 
 # This job runs on a fresh GitHub-hosted Windows VM and deliberately does not
 # activate the TSF profile or launch text clients. The separate runtime job
