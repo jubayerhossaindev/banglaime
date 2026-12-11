@@ -216,7 +216,9 @@ jobs:
           $inputTest = (Resolve-Path "build\win-x64-release\suborno_tsf_input_smoke.exe").Path
           $inputStdout = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stdout.log"
           $inputStderr = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stderr.log"
-          $inputTestProcess = Start-Process -FilePath $inputTest -PassThru -RedirectStandardOutput $inputStdout -RedirectStandardError $inputStderr
+          $installedExe = Join-Path $installDir "Suborno.exe"
+          $inputTestArguments = '--osk-smoke "' + $installedExe + '"'
+          $inputTestProcess = Start-Process -FilePath $inputTest -ArgumentList $inputTestArguments -PassThru -RedirectStandardOutput $inputStdout -RedirectStandardError $inputStderr
           if (-not $inputTestProcess.WaitForExit(45000)) {
             Stop-Process -Id $inputTestProcess.Id -Force
             throw "TSF Rich Edit input smoke test exceeded 45 seconds"
@@ -229,7 +231,6 @@ jobs:
             throw "TSF Rich Edit typing test failed with exit code $($inputTestProcess.ExitCode)"
           }
 
-          $installedExe = Join-Path $installDir "Suborno.exe"
           $trayProcess = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 2
           if ($trayProcess.HasExited) {
