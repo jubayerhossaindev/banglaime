@@ -291,6 +291,7 @@ bool UnregisterInstalledTsfServer(const std::filesystem::path& tsfDllPath) {
 // already loaded the in-process text service. Use Restart Manager to request
 // graceful shutdown, unregister the service, and restart restartable clients.
 bool PrepareTsfDllForUninstall(bool silent) {
+  WriteUninstallCleanupDiagnostic(L"Starting Restart Manager-based TSF uninstall preparation.");
   if (!RequestRunningTrayHostToQuit()) {
     WriteUninstallCleanupDiagnostic(
         L"Suborno tray process did not exit before uninstall preparation.");
@@ -310,8 +311,8 @@ bool PrepareTsfDllForUninstall(bool silent) {
   const std::filesystem::path tsfDllPath =
       std::filesystem::path(modulePath).parent_path() / L"SubornoTSF.dll";
   if (!std::filesystem::exists(tsfDllPath)) {
-    WriteUninstallCleanupDiagnostic(L"SubornoTSF.dll is already absent; no client shutdown is needed.");
-    return true;
+    WriteUninstallCleanupDiagnostic(L"SubornoTSF.dll is already absent; cleaning current-user data.");
+    return CleanupInstallOwnerDataForCurrentUser();
   }
 
   DWORD sessionHandle = 0;
@@ -421,12 +422,6 @@ bool PrepareTsfDllForUninstall(bool silent) {
     return false;
   }
 
-  if (!CleanupInstallOwnerDataForCurrentUser()) {
-    if (hasAffectedProcesses) RmRestart(sessionHandle, 0, nullptr);
-    endSession();
-    return false;
-  }
-
   if (hasAffectedProcesses) {
     const DWORD restartResult = RmRestart(sessionHandle, 0, nullptr);
     if (restartResult != ERROR_SUCCESS) {
@@ -440,7 +435,7 @@ bool PrepareTsfDllForUninstall(bool silent) {
   }
 
   endSession();
-  return true;
+  return CleanupInstallOwnerDataForCurrentUser();
 }
 
 // Delete only this installation's own user data. If UAC used credentials for
