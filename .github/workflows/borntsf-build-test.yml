@@ -105,7 +105,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "regsvr32 failed: $LASTEXITCODE" }
 
           $clsid = '{E81A2B3C-4F5D-6E7A-8B9C-0D1E2F3A4B5C}'
-          $lang = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
+          $machineBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
+          $userBase = "Registry::HKEY_CURRENT_USER\Software\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
           $guids = @(
             '{A71F9B3C-4E28-49F1-8B56-1C7D9A2E3F40}',
             '{B82E0C4D-5F39-4A02-9C67-2D8E0B3F4A51}',
@@ -113,10 +114,29 @@ jobs:
             '{DA402E6F-7B51-4C24-BE89-4FA02D5B6C73}',
             '{EB513F70-8C62-4D35-CF90-5AB13E6C7D84}'
           )
-          foreach ($guid in $guids) {
-            if (-not (Test-Path (Join-Path $lang $guid))) { throw "Bengali TSF profile missing: $guid" }
+          $profileBase = $null
+          foreach ($candidateBase in @($userBase, $machineBase)) {
+            $registeredCount = @($guids | Where-Object { Test-Path (Join-Path $candidateBase $_) }).Count
+            if ($registeredCount -eq $guids.Count) {
+              $profileBase = $candidateBase
+              break
+            }
           }
-          Write-Host 'PASS: COM exports and all five Bengali TSF profiles registered.'
+          if (-not $profileBase) {
+            Write-Host 'User hive profile tree:'
+            if (Test-Path "Registry::HKEY_CURRENT_USER\Software\Microsoft\CTF\TIP") {
+              Get-ChildItem "Registry::HKEY_CURRENT_USER\Software\Microsoft\CTF\TIP" -Recurse -ErrorAction SilentlyContinue |
+                Select-Object -ExpandProperty Name | Write-Host
+            }
+            Write-Host 'Machine hive profile tree:'
+            if (Test-Path "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP") {
+              Get-ChildItem "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP" -Recurse -ErrorAction SilentlyContinue |
+                Select-Object -ExpandProperty Name | Write-Host
+            }
+            throw 'All five Bengali TSF profiles were not found in either the per-user or machine profile registry.'
+          }
+          Write-Host "PASS: all five Bengali TSF profiles registered at $profileBase."
+
 
       - name: Run genuine Rich Edit 4.1 typing test
         shell: pwsh
