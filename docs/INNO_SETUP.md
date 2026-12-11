@@ -36,14 +36,16 @@ No `.pdb` debug symbols, build folders, source files, or `System32`/`SysWOW64` D
    - Automatic restart is explicitly disabled (`AlwaysRestart=no`, `RestartIfNeededByRun=no`).
    - Because the decision is based on the files in use, it works with the selected `{app}` directory, including custom paths. No nested installer-launched copy of `Suborno.exe` is required.
 3. **`DllRegisterServer` during install/upgrade**:
-   - Registers exactly one TSF profile, `Suborno`, under English (United States) (`0x0409`), using stable profile GUID `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`.
-   - Removes the four legacy per-layout profile GUIDs from previous releases (Avro, Khipro, National and Probhat), preventing duplicate Windows input-switcher entries after upgrades.
-4. **`CurStepChanged(ssPostInstall)`**:
-   - Verifies the COM `InProcServer32` path and the single canonical `Suborno` language profile.
-   - Fails installation verification if any of the four legacy per-layout profile registry keys remains.
-5. **`[UninstallRun]`**:
-   - Sends `Suborno.exe --quit` and waits for the tray process to exit before Inno unregisters and removes the TSF DLL.
-   - Always preserves per-user settings and custom dictionaries. The elevated machine-wide uninstaller never deletes another user's profile data.
+   - Registers five BornoTSF-style TSF profiles under Bengali (Bangladesh), LANGID 0x0445, using stable profile GUIDs ...E501 through ...E505.
+   - Uses the built-in US keyboard HKL as the profile's substitute keyboard, matching BornoTSF physical-key mapping.
+   - Migrates the previous Suborno profile registrations out of English (United States), 0x0409, so no English-US Suborno input profile remains.
+4. **CurStepChanged(ssPostInstall)**:
+   - Verifies the COM InProcServer32 path and all five Bengali (0x0445) TSF profile registry keys.
+   - Fails installation verification if any of the five old English-US (0x0409) profile keys remains.
+5. **[UninstallRun]**:
+   - Sends Suborno.exe --quit and waits for the tray process to exit before Inno unregisters and removes the TSF DLL.
+   - Unregisters all five Bengali profiles and cleans up any migrated English-US profile registrations.
+   - Preserves per-user settings and custom dictionaries. The shared Noto Sans Bengali font intentionally remains installed.
 
 Per-user autostart is configured by the native Settings UI. The machine-wide installer does not write to `HKCU`, avoiding cross-user profile corruption and the Inno Setup per-user-area compiler warning.
 
