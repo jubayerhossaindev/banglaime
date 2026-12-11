@@ -2,16 +2,16 @@
 
 ## Clean uninstall
 
-1. Save your work. Close applications that may be using Suborno's TSF service (Word, Notepad, browsers, terminals, File Explorer, and other text applications).
+1. Save your work and close the Suborno tray application. The current English-only build does not register a Windows input profile; Restart Manager remains as a safety check for DLLs loaded by older builds.
 2. Open **Windows Settings → Apps → Installed apps** or Start Menu → **Uninstall Suborno**.
 3. Approve UAC using the same Windows account that installed Suborno.
-4. Before deleting files, the uninstaller uses Windows Restart Manager to identify every process that has `SubornoTSF.dll` loaded. In interactive mode it lists those applications and asks permission. Windows is asked to close them only with `RmShutdownOnlyRegistered`: **every affected application must have registered for restart**. The uninstaller never force-kills a process.
+4. Before deleting files, the uninstaller uses Windows Restart Manager to identify any process that still has `SubornoTSF.dll` loaded (for example, an older installed build). In interactive mode it lists those applications and asks permission. Windows is asked to close them only with `RmShutdownOnlyRegistered`: **every affected application must have registered for restart**. The uninstaller never force-kills a process.
 5. If even one affected application has not registered for restart, Restart Manager shuts down none of them and the uninstall is cancelled before files are removed. Save your work, close the named applications manually, and retry. This avoids terminating shells, terminals, or other applications that cannot be safely restarted.
 6. After the TSF clients are released, the uninstaller removes application files and empty product directories, then removes the installing user's settings, startup entry, and `%APPDATA%\Suborno` learned data.
 
 The installer stores an owner marker under the original interactive user's settings. Uninstall cleanup verifies that marker before deleting user data. If UAC is supplied credentials for a different administrator, cleanup must not touch that administrator's profile or another user's files. In that situation, sign in as the original user and use the manual commands below.
 
-Windows Restart Manager can restart only applications that registered for restart. Any affected application that does not support automatic restart may need to be reopened manually after uninstall.
+Windows Restart Manager can restart only applications that registered for restart. Any affected application that does not support automatic restart may need to be reopened manually after uninstall. The current Windows installer also removes every Suborno language profile and the old keyboard category during upgrade, so the Windows input switcher remains English-only (or retains only the other layouts already configured in Windows).
 
 ## Silent uninstall
 
