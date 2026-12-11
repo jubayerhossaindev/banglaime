@@ -153,7 +153,77 @@ void OskWindow::RebuildLayout() {
   }
 }
 
-void OskWindow::Show() {
+void OskWindow::CaptureInputTargetFromForeground() {
+  const HWND foregroundWindow = GetForegroundWindow();
+  if (!foregroundWindow || foregroundWindow == hwnd_) return;
+
+  DWORD foregroundProcessId = 0;
+  const DWORD foregroundThreadId =
+      GetWindowThreadProcessId(foregroundWindow, &foregroundProcessId);
+  if (foregroundThreadId == 0 || foregroundProcessId == GetCurrentProcessId()) return;
+
+  inputTargetWindow_ = foregroundWindow;
+  inputFocusWindow_ = foregroundWindow;
+
+  GUITHREADINFO threadInfo{};
+  threadInfo.cbSize = sizeof(threadInfo);
+  if (GetGUIThreadInfo(foregroundThreadId, &threadInfo) && threadInfo.hwndFocus &&
+      (threadInfo.hwndFocus == foregroundWindow ||
+       IsChild(foregroundWindow, threadInfo.hwndFocus))) {
+    inputFocusWindow_ = threadInfo.hwndFocus;
+  }
+}
+
+bool OskWindow::RestoreInputTargetFocus() {
+  // The OSK is a no-activate topmost window. Preserve the last external editor
+  // even when opening the tray menu temporarily changes the foreground window.
+  CaptureInputTargetFromForeground();
+
+  if (!inputTargetWindow_ || !IsWindow(inputTargetWindow_)) return false;
+
+  DWORD targetProcessId = 0;
+  const DWORD targetThreadId =
+      GetWindowThreadProcessId(inputTargetWindow_, &targetProcessId);
+  if (targetThreadId == 0 || targetProcessId == GetCurrentProcessId()) return false;
+
+  if (GetForegroundWindow() != inputTargetWindow_ &&
+      !SetForegroundWindow(inputTargetWindow_)) {
+    OutputDebugStringW(
+        L"Suborno OSK: Windows refused to restore the target editor as foreground.\\n");
+    return false;
+  }
+
+  const bool validFocusWindow =
+      inputFocusWindow_ && IsWindow(inputFocusWindow_) &&
+      (inputFocusWindow_ == inputTargetWindow_ ||
+       IsChild(inputTargetWindow_, inputFocusWindow_));
+  if (validFocusWindow) {
+    const DWORD currentThreadId = GetCurrentThreadId();
+    const bool attached =
+        currentThreadId != targetThreadId &&
+        AttachThreadInput(currentThreadId, targetThreadId, TRUE) != FALSE;
+    if (currentThreadId == targetThreadId || attached) {
+      if (GetFocus() != inputFocusWindow_) {
+        SetFocus(inputFocusWindow_);
+      }
+      if (attached) {
+        AttachThreadInput(currentThreadId, targetThreadId, FALSE);
+      }
+    }
+  }
+
+  return GetForegroundWindow() == inputTargetWindow_;
+}
+
+void OskWindow::Show(HWND inputTargetWindow, HWND inputFocusWindow) {
+  if (inputTargetWindow && IsWindow(inputTargetWindow)) {
+    inputTargetWindow_ = inputTargetWindow;
+    inputFocusWindow_ =
+        inputFocusWindow && IsWindow(inputFocusWindow) ? inputFocusWindow : inputTargetWindow;
+  } else {
+    CaptureInputTargetFromForeground();
+  }
+
   settings_ = suborno::tsf::SettingsStore::Load();
   const std::wstring dictPath = suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\ac.json");
   if (!dictPath.empty()) {
@@ -260,6 +330,10 @@ void OskWindow::SendVirtualKeyClick(const KeyDef& kd) {
     return;
   }
   if (kd.vk == VK_CAPITAL) {
+    if (!RestoreInputTargetFocus()) {
+      OutputDebugStringW(L"Suborno OSK: Caps Lock click has no valid focused editor target.\\n");
+      return;
+    }
     capsActive_ = !capsActive_;
     INPUT in[2]{};
     in[0].type = INPUT_KEYBOARD;
@@ -267,7 +341,10 @@ void OskWindow::SendVirtualKeyClick(const KeyDef& kd) {
     in[1].type = INPUT_KEYBOARD;
     in[1].ki.wVk = VK_CAPITAL;
     in[1].ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(2, in, sizeof(INPUT));
+    const UINT sent = SendInput(2, in, sizeof(INPUT));
+    if (sent != ARRAYSIZE(in)) {
+      OutputDebugStringW(L"Suborno OSK: Caps Lock SendInput did not inject both key events.\\n");
+    }
     InvalidateRect(hwnd_, nullptr, FALSE);
     return;
   }
@@ -286,6 +363,11 @@ void OskWindow::SendVirtualKeyClick(const KeyDef& kd) {
     seq.push_back(in);
   };
 
+  if (!RestoreInputTargetFocus()) {
+    OutputDebugStringW(L"Suborno OSK: key click has no valid focused editor target.\\n");
+    return;
+  }
+
   if (shiftSticky_) pushKey(VK_SHIFT, 0);
   if (ctrlSticky_) pushKey(VK_CONTROL, 0);
   pushKey(kd.vk, 0);
@@ -293,7 +375,11 @@ void OskWindow::SendVirtualKeyClick(const KeyDef& kd) {
   if (ctrlSticky_) pushKey(VK_CONTROL, KEYEVENTF_KEYUP);
   if (shiftSticky_) pushKey(VK_SHIFT, KEYEVENTF_KEYUP);
 
-  SendInput(static_cast<UINT>(seq.size()), seq.data(), sizeof(INPUT));
+  const UINT sent = SendInput(static_cast<UINT>(seq.size()), seq.data(), sizeof(INPUT));
+  if (sent != seq.size()) {
+    OutputDebugStringW(L"Suborno OSK: SendInput did not inject the complete key sequence. "
+                       L"Check target integrity level and keyboard focus.\\n");
+  }
   if (shiftSticky_ || ctrlSticky_) {
     shiftSticky_ = false;
     ctrlSticky_ = false;
