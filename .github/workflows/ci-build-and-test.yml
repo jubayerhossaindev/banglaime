@@ -181,7 +181,7 @@ jobs:
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
-          $installArguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '"'
+          $installArguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /LOGCLOSEAPPLICATIONS /DIR="' + $installDir + '"'
           $firstInstallLog = Join-Path $env:RUNNER_TEMP "suborno-install-first.log"
           $upgradeInstallLog = Join-Path $env:RUNNER_TEMP "suborno-install-upgrade.log"
           $firstInstallArguments = $installArguments + ' /LOG="' + $firstInstallLog + '"'
@@ -202,7 +202,7 @@ jobs:
             }
           }
 
-          $expectedVersion = "1.0.1.0"
+          $expectedVersion = "1.0.2.0"
           foreach ($binary in @("Suborno.exe", "SubornoTSF.dll")) {
             $version = (Get-Item (Join-Path $installDir $binary)).VersionInfo.FileVersion
             if ($version -ne $expectedVersion) {

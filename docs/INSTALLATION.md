@@ -40,7 +40,8 @@ After installation:
 ## Upgrade and uninstall behavior
 
 - Uses a fixed `AppId` (`{{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}`) for in-place upgrades.
-- Stops the running `Suborno.exe` process and waits for it to exit before replacing files, including when a custom install directory was selected.
+- Uses Windows Restart Manager to close processes holding the installed `Suborno.exe` or `SubornoTSF.dll` before replacing files. This is based on the files in use, not a hard-coded default install path, so custom installation directories are supported.
+- The installer does not automatically restart the tray host after an upgrade; launch Suborno again after setup completes.
 - Blocks silent downgrades if a newer installed version is detected.
 - Preserves `%APPDATA%\Suborno` overrides and `HKCU\Software\Suborno` preferences across upgrades and uninstall.
 

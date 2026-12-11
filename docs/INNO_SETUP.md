@@ -29,9 +29,10 @@ No `.pdb` debug symbols, build folders, source files, or `System32`/`SysWOW64` D
    - Reads `HKLM64\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1\DisplayVersion`.
    - Compares semantic versions (`CompareVersions`); blocks silent downgrades and prompts before interactive downgrades.
    - Checks installed version and blocks silent downgrades.
-2. **`PrepareToInstall`**:
-   - Uses the selected `{app}` directory, including custom installation paths.
-   - Requests `--quit` and waits for the actual tray process to terminate before any binary is replaced. Installation aborts if shutdown fails.
+2. **Windows Restart Manager (`CloseApplications=yes`)**:
+   - Inno Setup detects processes using the files being replaced, including `Suborno.exe` and `SubornoTSF.dll`.
+   - Silent installations close those processes before file replacement; `RestartApplications=no` prevents the previous tray process from being restarted against the new binaries.
+   - Because the decision is based on the files in use, it works with the selected `{app}` directory, including custom paths. No nested installer-launched copy of `Suborno.exe` is required.
 3. **`CurStepChanged(ssPostInstall)`**:
    - Verifies both `HKCR64\CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\InProcServer32` and `HKLM64\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\LanguageProfile\0x00000409\{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`.
    - If missing, retries 64-bit `regsvr32.exe /s "{app}\SubornoTSF.dll"`.

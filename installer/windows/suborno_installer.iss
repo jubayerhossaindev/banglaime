@@ -11,8 +11,8 @@
 #endif
 
 #define MyAppName "Suborno"
-#define MyAppVersion "1.0.1"
-#define MyAppVersionFull "1.0.1.0"
+#define MyAppVersion "1.0.2"
+#define MyAppVersionFull "1.0.2.0"
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
 #define MyTsfDllName "SubornoTSF.dll"
@@ -46,8 +46,11 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 PrivilegesRequired=admin
+; Use Windows Restart Manager to close apps holding the installed executable or TSF DLL.
+; Do not auto-restart the tray host during an in-place upgrade.
 CloseApplications=yes
-RestartApplications=yes
+CloseApplicationsFilter=Suborno.exe,SubornoTSF.dll
+RestartApplications=no
 ChangesEnvironment=no
 SetupLogging=yes
 AllowNoIcons=yes
@@ -145,30 +148,6 @@ begin
     end;
   end;
 
-end;
-
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  ErrorCode: Integer;
-  AppExe: String;
-begin
-  Result := '';
-  AppExe := ExpandConstant('{app}\{#MyAppExeName}');
-  if FileExists(AppExe) then
-  begin
-    Log('Requesting existing Suborno process to exit before replacing installed files.');
-    if not Exec(AppExe, '--quit', ExpandConstant('{app}'), SW_HIDE,
-                ewWaitUntilTerminated, ErrorCode) then
-    begin
-      Result := 'Unable to start Suborno shutdown request: ' + SysErrorMessage(ErrorCode);
-      Exit;
-    end;
-    if ErrorCode <> 0 then
-    begin
-      Result := 'Suborno is still running and could not be closed safely. Close Suborno and try again.';
-      Exit;
-    end;
-  end;
 end;
 
 function IsTsfProfileRegistered(const ProfileGuid: String): Boolean;

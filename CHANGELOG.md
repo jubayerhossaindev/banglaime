@@ -2,6 +2,13 @@
 
 All notable changes to **Suborno IME** are documented in this file.
 
+## [1.0.2] - 2026-12-11
+
+### Fixed
+- Replaced the nested installer-to-tray shutdown callback with Inno Setup's Windows Restart Manager so silent upgrades close processes holding Suborno binaries before replacement.
+- Disabled automatic tray-host restart during upgrades to avoid leaving an old process running against newly installed files.
+- Added explicit CI verification of custom-path in-place upgrades using Restart Manager and per-user-data preservation.
+
 ## [1.0.1] - 2026-12-11
 
 ### Fixed

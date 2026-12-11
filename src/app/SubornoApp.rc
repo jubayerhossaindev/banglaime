@@ -7,8 +7,8 @@ IDI_APP_ICON ICON "../../assets/icons/BornoTSF.ico"
 1 24 "Suborno.exe.manifest"
 
 1 VERSIONINFO
- FILEVERSION 1,0,1,0
- PRODUCTVERSION 1,0,1,0
+ FILEVERSION 1,0,2,0
+ PRODUCTVERSION 1,0,2,0
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -25,12 +25,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Suborno IME Contributors"
             VALUE "FileDescription", "Suborno IME - Native Bangla Input Host"
-            VALUE "FileVersion", "1.0.1.0"
+            VALUE "FileVersion", "1.0.2.0"
             VALUE "InternalName", "Suborno.exe"
             VALUE "LegalCopyright", "GPL-3.0-or-later (Derived from BornoTSF)"
             VALUE "OriginalFilename", "Suborno.exe"
             VALUE "ProductName", "Suborno IME"
-            VALUE "ProductVersion", "1.0.1.0"
+            VALUE "ProductVersion", "1.0.2.0"
         END
     END
     BLOCK "VarFileInfo"
