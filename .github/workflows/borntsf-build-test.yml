@@ -42,6 +42,12 @@ jobs:
           }
 
           $env:VCPKG_ROOT = Split-Path $vcpkg
+          $baseline = git -C $env:VCPKG_ROOT rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or -not $baseline) { throw 'Could not resolve the checked-out vcpkg registry baseline.' }
+          $manifest = Get-Content vcpkg.json -Raw | ConvertFrom-Json
+          $manifest | Add-Member -NotePropertyName 'builtin-baseline' -NotePropertyValue $baseline -Force
+          $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath vcpkg.json -Encoding utf8NoBOM
+          Write-Host "Using vcpkg baseline: $baseline"
           & $vcpkg install --triplet x64-windows-static --disable-metrics
           if ($LASTEXITCODE -ne 0) { throw 'Boost.Regex installation failed.' }
 
