@@ -49,11 +49,20 @@ jobs:
           & $vcpkg install --triplet x64-windows-static --disable-metrics
           if ($LASTEXITCODE -ne 0) { throw 'Boost.Regex installation failed.' }
 
-          $boostRoot = Join-Path $PWD 'vcpkg_installed\x64-windows-static'
-          $boostInclude = Join-Path $boostRoot 'include'
-          $boostLib = Join-Path $boostRoot 'lib'
-          if (-not (Test-Path (Join-Path $boostInclude 'boost\regex\v5\regex.hpp'))) { throw 'Boost.Regex header missing.' }
-          if (-not (Get-ChildItem -Path $boostLib -Filter '*boost_regex*.lib')) { throw 'Boost.Regex library missing.' }
+          $installedRoot = Join-Path $PWD 'vcpkg_installed'
+          $boostHeader = Get-ChildItem -Path $installedRoot -Filter 'regex.hpp' -Recurse -File |
+            Where-Object { $_.FullName -match '[\\/]boost[\\/]regex[\\/]v5[\\/]regex\.hpp$' } |
+            Select-Object -First 1
+          if (-not $boostHeader) { throw 'Boost.Regex header not found in vcpkg output.' }
+          $includeMarker = '\boost\'
+          $includeIndex = $boostHeader.FullName.IndexOf($includeMarker, [StringComparison]::OrdinalIgnoreCase)
+          if ($includeIndex -lt 0) { throw 'Could not determine Boost include root.' }
+          $boostInclude = $boostHeader.FullName.Substring(0, $includeIndex)
+          $regexLibrary = Get-ChildItem -Path $installedRoot -Filter '*boost_regex*.lib' -Recurse -File | Select-Object -First 1
+          if (-not $regexLibrary) { throw 'Boost.Regex .lib file was not installed.' }
+          $boostLib = Split-Path $regexLibrary.FullName
+          Write-Host "Boost include root: $boostInclude"
+          Write-Host "Boost library: $($regexLibrary.FullName)"
 
           "BOOST_ROOT=$boostInclude" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "LIB=$boostLib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
