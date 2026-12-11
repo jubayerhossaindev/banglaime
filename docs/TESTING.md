@@ -13,29 +13,36 @@ The current branch changes the TSF registration model to match BornoTSF:
 - Installer deploys Noto Sans Bengali and its OFL license. The Windows Rich Edit smoke test verifies that GDI can enumerate the installed font before checking typing.
 - The Rich Edit smoke test activates each of the five TSF profile GUIDs separately, verifies the active profile, and checks real Bengali output.
 
-## Historical evidence
+## Latest automated acceptance evidence
 
-GitHub Actions run #45 tested an earlier 1.0.4 implementation:
+GitHub Actions run #48870495643 completed successfully for the current 1.0.5 source:
 
-- Linux C++23 engine tests and Windows x64 MSVC build passed.
-- Tray lifecycle, COM exports, installer compilation, and Rich Edit typing smoke tests passed for the older one-profile/English-US registration design.
-- This evidence is historical only. It does not verify the current 1.0.5 five-profile Bengali registration or the new font-install path.
+- Linux C++23 engine build, CTest and direct compiler verification passed.
+- Windows x64 MSVC C++23 build and CTest passed with strict warnings.
+- Native TSF DLL exports, tray host lifecycle, and warning-free Inno Setup compilation passed.
+- Installer registered all five profile GUIDs under Bengali (Bangladesh), LANGID 0x0845, and removed the old English-US (0x0409) profiles during the 1.0.2 -> 1.0.5 upgrade.
+- The installed Noto Sans Bengali font was found by GDI.
+- Rich Edit 4.1 typed Bengali text successfully through each of the five BornoTSF-style TSF profiles: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat.
+- Silent uninstall removed COM registration and all five profile GUIDs from both language IDs, preserved HKCU/AppData sentinels, and removed installed application binaries.
+- Setup SHA-256: C2EED3644F56765F1ABB9B9D9BCECD0FA51E9AADC31E9999B6B683383CBF79DE.
+
+The earlier GitHub Actions run #45 tested a previous 1.0.4 one-profile/English-US design and is not used as evidence for the current implementation.
 
 ## Current release gates
 
 | Gate | Required evidence | Status |
 |---|---|---|
-| Linux C++23 engine tests | CMake build, CTest, direct g++ -std=c++23 -Werror suite | Pending current commit |
-| Windows x64 strict build | MSVC C++23 /W4 /WX for engine, TSF, host and smoke test | Pending current commit |
-| Windows CTest | All configured native tests pass | Pending current commit |
-| COM DLL exports | Four required exports verified by dumpbin | Pending current commit |
-| Tray lifecycle | --tray starts and --quit exits | Pending current commit |
-| Installer compilation | Suborno-Setup-x64.exe builds without warnings | Pending current commit |
-| Profile registration | Five GUIDs exist under Bengali 0x0845; none remain under English-US 0x0409 | Pending current commit |
-| TSF typing smoke test | Each of five profiles types Bengali text in Rich Edit 4.1 | Pending current commit |
-| Bengali font install | Noto Sans Bengali installed and enumerated by GDI | Pending current commit |
-| Upgrade E2E | Genuine 1.0.2 install upgrades to 1.0.5; profiles migrate to 0x0845 | Pending current commit |
-| Uninstall E2E | Both language-ID profile sets and COM server are removed; per-user data is preserved | Pending current commit |
+| Linux C++23 engine tests | CMake build, CTest, direct g++ -std=c++23 -Werror suite | PASS (run #48870495643) |
+| Windows x64 strict build | MSVC C++23 /W4 /WX for engine, TSF, host and smoke test | PASS (run #48870495643) |
+| Windows CTest | All configured native tests pass | PASS (run #48870495643) |
+| COM DLL exports | Four required exports verified by dumpbin | PASS (run #48870495643) |
+| Tray lifecycle | --tray starts and --quit exits | PASS (run #48870495643) |
+| Installer compilation | Suborno-Setup-x64.exe builds without warnings | PASS (run #48870495643) |
+| Profile registration | Five GUIDs exist under Bengali 0x0845; none remain under English-US 0x0409 | PASS (run #48870495643) |
+| TSF typing smoke test | Each of five profiles types Bengali text in Rich Edit 4.1 | PASS (run #48870495643) |
+| Bengali font install | Noto Sans Bengali installed and enumerated by GDI | PASS (run #48870495643) |
+| Upgrade E2E | Genuine 1.0.2 install upgrades to 1.0.5; profiles migrate to 0x0845 | PASS (run #48870495643) |
+| Uninstall E2E | Both language-ID profile sets and COM server are removed; per-user data is preserved | PASS (run #48870495643) |
 | Interactive editor acceptance | Notepad, Word, browsers and VS Code across all five layouts | Pending desktop acceptance |
 | Mixed-DPI and accessibility | Per-monitor DPI, UI Automation and keyboard-only checks | Pending desktop acceptance |
 | Authenticode signing | Trusted publisher signature and timestamp | Pending signing certificate |
