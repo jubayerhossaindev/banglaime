@@ -18,6 +18,14 @@ All notable changes to **Suborno IME** are documented in this file.
 - Fixed Khipro MIM parser handling for `?` character literals (`?্`), relative deletes/moves (`@-`, `@-2`, `@-3`, `@-4`, `@-5`), quoted `\"` / `\\` escapes, and `(cond (1 ...))` default branches.
 - Eliminated `System32`/`SysWOW64` DLL deployment in favor of `{app}` installation with safe 64-bit `regsvr32` rollback.
 - Fixed `<initguid.h>` header inclusion and UTF-8 `%APPDATA%` filesystem path resolution for non-ASCII Windows user profiles.
+### Additional Windows usability and verification (2026-12-11)
+- Automatically enable and activate Borno Phonetic for the current Windows user's desktop session on the first normal Suborno launch. The one-time marker preserves the user's later Windows input-profile choices; manual `Win + Space` selection remains available.
+- Add a separate-process TSF verification mode and gate Windows CI on the first-launch active-profile result.
+- Make `Suborno.exe --quit` wait for the original tray-host process to exit, with a bounded timeout and an observable nonzero failure result.
+- Make the installer post-install launch explicitly use the original interactive user's account.
+- Add bounded installer/uninstaller waits, real tray-process lifecycle assertions, a per-user AppData file hash sentinel, and broader static checks against per-user installer paths.
+- Record GitHub Actions run #92 as the latest successful Linux C++23 and Windows x64 build, install, five-layout TSF typing, first-launch activation, and uninstall validation.
+
 ### Additional Windows hardening (2026-12-10)
 - Resolve TSF keyboard-disabled and empty-context compartments from the active `ITfContext`, and pass that context into key classification.
 - Refresh shared settings in `OnTestKeyDown` before deciding whether TSF should eat a key; a cached registry last-write stamp detects external changes without reloading all settings on every keystroke.
