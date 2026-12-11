@@ -364,9 +364,10 @@ bool PrepareTsfDllForUninstall(bool silent) {
                                            : L" (may need to be reopened manually)\r\n";
     }
     confirmation +=
-        L"\r\nSave your work. Windows will ask these applications to close so "
-        L"Suborno can remove its keyboard service. Applications that support "
-        L"Restart Manager will be restarted after the TSF profile is removed.\r\n\r\n"
+        L"\r\nSave your work. Windows will close these applications only if every "
+        L"application using the keyboard service has registered for restart. If any "
+        L"application cannot be restarted, Windows will not shut down any of them and "
+        L"uninstall will be cancelled. Close those applications manually and retry.\r\n\r\n"
         L"Continue with uninstall?";
 
     if (!silent &&
@@ -378,10 +379,10 @@ bool PrepareTsfDllForUninstall(bool silent) {
       return false;
     }
 
-    result = RmShutdown(sessionHandle, 0, nullptr);
+    result = RmShutdown(sessionHandle, RmShutdownOnlyRegistered, nullptr);
     if (result != ERROR_SUCCESS) {
       WriteUninstallCleanupDiagnostic(
-          L"Restart Manager could not gracefully close all applications. Win32 error=" +
+          L"Restart Manager could not complete an all-restartable graceful shutdown; no non-restartable client may be force-closed. Win32 error=" +
           std::to_wstring(result));
       RmRestart(sessionHandle, 0, nullptr);
       endSession();
