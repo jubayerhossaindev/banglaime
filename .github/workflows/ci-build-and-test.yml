@@ -135,14 +135,21 @@ jobs:
 
       - name: End-to-end custom-path install, running-app upgrade, TSF typing & data-preserving uninstall
         shell: pwsh
+        timeout-minutes: 5
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
           $installArguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '"'
+          $firstInstallLog = Join-Path $env:RUNNER_TEMP "suborno-install-first.log"
+          $upgradeInstallLog = Join-Path $env:RUNNER_TEMP "suborno-install-upgrade.log"
+          $firstInstallArguments = $installArguments + ' /LOG="' + $firstInstallLog + '"'
+          $upgradeInstallArguments = $installArguments + ' /LOG="' + $upgradeInstallLog + '"'
           $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
           $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "installer-preservation-test.txt"
 
-          $p = Start-Process -FilePath $setup -ArgumentList $installArguments -Wait -PassThru
+          Write-Host "E2E: starting first installation to the custom path."
+          $p = Start-Process -FilePath $setup -ArgumentList $firstInstallArguments -Wait -PassThru
+          if (Test-Path $firstInstallLog) { Get-Content $firstInstallLog -Tail 80 }
           if ($p.ExitCode -ne 0) {
             throw "Silent installer failed with exit code $($p.ExitCode)"
           }
@@ -215,13 +222,16 @@ jobs:
           }
 
           # Upgrade while the tray host is running. PrepareToInstall must close it in the selected path.
+          Write-Host "E2E: starting tray host before in-place upgrade."
           $installedExe = Join-Path $installDir "Suborno.exe"
           $trayProcess = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 2
           $trayProcess.Refresh()
           if ($trayProcess.HasExited) { throw "Suborno.exe --tray exited before the upgrade test." }
 
-          $upgrade = Start-Process -FilePath $setup -ArgumentList $installArguments -Wait -PassThru
+          Write-Host "E2E: invoking in-place upgrade while tray process PID $($trayProcess.Id) is active."
+          $upgrade = Start-Process -FilePath $setup -ArgumentList $upgradeInstallArguments -Wait -PassThru
+          if (Test-Path $upgradeInstallLog) { Get-Content $upgradeInstallLog -Tail 120 }
           if ($upgrade.ExitCode -ne 0) {
             throw "In-place upgrade while Suborno was running failed with exit code $($upgrade.ExitCode)"
           }
@@ -241,6 +251,7 @@ jobs:
           }
 
           # Exercise the installed app's normal tray and --quit lifecycle.
+          Write-Host "E2E: validating explicit tray startup and --quit before uninstall."
           $trayProcess = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 2
           $quitProcess = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
@@ -249,6 +260,7 @@ jobs:
           $trayProcess.Refresh()
           if (-not $trayProcess.HasExited) { throw "Suborno.exe did not terminate after --quit." }
 
+          Write-Host "E2E: running uninstaller and checking COM/user-data cleanup."
           $uninstaller = Join-Path $installDir "unins000.exe"
           $uninstall = Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
           if ($uninstall.ExitCode -ne 0) {

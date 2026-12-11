@@ -125,6 +125,12 @@ class AppHost final : public suborno::app::IAppController {
     if (syncTypeWin_) syncTypeWin_->Destroy();
     if (aboutWin_) aboutWin_->Destroy();
     Shell_NotifyIconW(NIM_DELETE, &nid_);
+    // Destroy the hidden tray host as well. This makes the window-based
+    // shutdown fallback observable when PROCESS_SYNCHRONIZE access is denied.
+    if (hwndHost_) {
+      DestroyWindow(hwndHost_);
+      hwndHost_ = nullptr;
+    }
   }
 
   void ApplyStartupCommand(const std::wstring& cmdLine) {
