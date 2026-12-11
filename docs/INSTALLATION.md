@@ -6,8 +6,10 @@
    ```bat
    certutil -hashfile Suborno-Setup-x64.exe SHA256
    ```
-2. Run `Suborno-Setup-x64.exe` (UAC will prompt for Administrator privileges so `SubornoTSF.dll` can be registered per-machine in COM/TSF).
+2. Double-click `Suborno-Setup-x64.exe` and approve the normal UAC prompt so `SubornoTSF.dll` can be registered per-machine in COM/TSF.
 3. Accept the **GNU GPL v3.0 or later** license.
+
+> **Important:** Do not use Explorer's **Run as administrator** command with a different administrator account. Run the installer normally and approve its UAC prompt. The post-install launch uses the original interactive user's credentials when Windows provides them; launching Setup from an already elevated or alternate-account process cannot switch back to the original account.
 4. Choose the optional Desktop shortcut.
 5. Complete installation. Suborno installs cleanly into `C:\Program Files\Suborno` (no files copied to `System32` or `SysWOW64`), registers `SubornoTSF.dll` via 64-bit `regsvr32`, and verifies TSF registry entries. The elevated installer does not write per-user settings or startup entries.
 
