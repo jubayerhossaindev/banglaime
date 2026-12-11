@@ -24,7 +24,7 @@ class OskWindow {
   OskWindow(HINSTANCE hInst, IAppController* controller);
   ~OskWindow();
 
-  void Show();
+  void Show(HWND inputTargetWindow = nullptr, HWND inputFocusWindow = nullptr);
   void Hide();
   void Destroy();
   void UpdateFromSettings(const suborno::engine::SettingsState& st);
@@ -53,11 +53,15 @@ class OskWindow {
   void RebuildLayout();
   void RebuildFonts();
   void SendVirtualKeyClick(const KeyDef& kd);
+  void CaptureInputTargetFromForeground();
+  bool RestoreInputTargetFocus();
   std::wstring ComputeKeyLegend(const KeyDef& kd) const;
 
   HINSTANCE hInst_ = nullptr;
   IAppController* controller_ = nullptr;
   HWND hwnd_ = nullptr;
+  HWND inputTargetWindow_ = nullptr;
+  HWND inputFocusWindow_ = nullptr;
   UINT dpi_ = 96;
   int scalePercent_ = 100;
   int width_ = 740;
