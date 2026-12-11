@@ -1,6 +1,0 @@
-{
-  "name": "Suborno IME",
-  "description": "Production-grade native C++23 Windows Bangla IME (TSF + Win32 + Inno Setup) derived from BornoTSF under GPL-3.0-or-later.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
