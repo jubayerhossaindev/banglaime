@@ -37,11 +37,11 @@ void PumpMessages() {
     }
 }
 
-bool SendAscii(HWND target, const wchar_t* input) {
+bool SendAscii(HWND target, const wchar_t* input, HKL usLayout) {
     SetForegroundWindow(GetParent(target));
     SetFocus(target);
     for (const wchar_t* p = input; *p; ++p) {
-        const SHORT mapped = VkKeyScanW(*p);
+        const SHORT mapped = VkKeyScanExW(*p, usLayout);
         if (mapped == -1) return false;
         const WORD key = LOBYTE(mapped);
         const BYTE modifiers = HIBYTE(mapped);
@@ -88,6 +88,13 @@ int wmain() {
     if (FAILED(hr)) {
         std::fwprintf(stderr, L"[FAIL] CoInitializeEx: 0x%08lX\n", hr);
         return 2;
+    }
+
+    const HKL usLayoutForTyping = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
+    if (!usLayoutForTyping) {
+        std::fwprintf(stderr, L"[FAIL] Could not load US keyboard layout for deterministic key mapping.\n");
+        CoUninitialize();
+        return 7;
     }
 
     HMODULE richEdit = LoadLibraryW(L"Msftedit.dll");
@@ -145,7 +152,7 @@ int wmain() {
 
         Sleep(300);
         PumpMessages();
-        if (!SendAscii(edit, L"ami ")) {
+        if (!SendAscii(edit, L"ami ", usLayoutForTyping)) {
             std::fwprintf(stderr, L"[FAIL] %s SendInput failed.\n", kNames[i]);
             ++failures;
             continue;
