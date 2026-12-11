@@ -100,7 +100,6 @@ int wmain() {
         return 4;
     }
 
-    const HKL usLayout = LoadKeyboardLayoutW(L"00000409", KLF_ACTIVATE);
     HWND frame = CreateWindowExW(0, L"STATIC", L"BornoTSF TSF Typing Test",
         WS_OVERLAPPEDWINDOW, 100, 100, 640, 240, nullptr, nullptr,
         GetModuleHandleW(nullptr), nullptr);
@@ -128,7 +127,8 @@ int wmain() {
     for (size_t i = 0; i < ARRAYSIZE(kProfiles); ++i) {
         SetWindowTextW(edit, L"");
         hr = profiles->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, 0x0845,
-            kServiceClsid, kProfiles[i], usLayout, TF_IPPMF_ENABLEPROFILE);
+            kServiceClsid, kProfiles[i], nullptr,
+            TF_IPPMF_ENABLEPROFILE | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
         if (FAILED(hr)) {
             std::fwprintf(stderr, L"[FAIL] %s activation: 0x%08lX\n", kNames[i], hr);
             ++failures;
