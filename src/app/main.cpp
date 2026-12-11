@@ -47,6 +47,59 @@ constexpr UINT WM_TRAY_ICON = WM_APP + 101;
 constexpr wchar_t kTrayClassName[] = L"SubornoIME_TrayHostWindow";
 constexpr wchar_t kRunRegPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValueName[] = L"SubornoIME";
+constexpr wchar_t kInitialProfileActivationValue[] = L"InitialProfileActivationComplete";
+
+// Activate the default Suborno profile once for the real interactive user.
+// The installer is machine-wide and may have been elevated with another
+// administrator account, so profile enablement belongs in the user's session.
+bool ActivateInitialProfileForUser() {
+  RegKey existingSettings;
+  if (existingSettings.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_QUERY_VALUE) ==
+      ERROR_SUCCESS) {
+    DWORD activationComplete = 0;
+    if (existingSettings.QueryDword(kInitialProfileActivationValue, activationComplete) ==
+            ERROR_SUCCESS &&
+        activationComplete == 1) {
+      return true;
+    }
+  }
+
+  const HRESULT comInitialization = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  const bool shouldUninitializeCom =
+      comInitialization == S_OK || comInitialization == S_FALSE;
+  if (FAILED(comInitialization) && comInitialization != RPC_E_CHANGED_MODE) {
+    return false;
+  }
+
+  ITfInputProcessorProfileMgr* profileManager = nullptr;
+  HRESULT activationResult = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
+  if (SUCCEEDED(activationResult) && profileManager) {
+    activationResult = profileManager->ActivateProfile(
+        TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, suborno::tsf::SubornoTSFCLSID,
+        suborno::tsf::GuidProfileBornoPhonetic, nullptr,
+        TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+    profileManager->Release();
+  } else if (SUCCEEDED(activationResult)) {
+    activationResult = E_NOINTERFACE;
+  }
+
+  if (shouldUninitializeCom) {
+    CoUninitialize();
+  }
+
+  if (FAILED(activationResult) || activationResult == S_FALSE) {
+    return false;
+  }
+
+  RegKey userSettings;
+  if (userSettings.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) ==
+      ERROR_SUCCESS) {
+    userSettings.SetDword(kInitialProfileActivationValue, 1);
+  }
+  return true;
+}
 
 class AppHost final : public suborno::app::IAppController {
  public:
@@ -448,6 +501,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     CloseHandle(hMutex);
     return 0;
   }
+
+  // Make the installed IME available immediately without requiring the user
+  // to select it manually with Win+Space on first launch.
+  ActivateInitialProfileForUser();
 
   INITCOMMONCONTROLSEX icc{sizeof(INITCOMMONCONTROLSEX), ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES};
   InitCommonControlsEx(&icc);
