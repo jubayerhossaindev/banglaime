@@ -1,16 +1,8 @@
-# Keyboard Layouts & Shortcuts
+# Bangla Engine Layout Reference
 
-Suborno IME supports five Bangla keyboard layouts with a unified global toggle shortcut (`Ctrl+Alt+B`).
+The Windows build deliberately does **not** register a Suborno TSF input profile or keyboard category. Windows therefore keeps its existing input methods only (for example, **English (United States) — US keyboard**) and the `Win + Space` list does not gain a **Suborno IME** entry.
 
-## Global Shortcuts
-
-| Shortcut | Action |
-| --- | --- |
-| `Ctrl + Alt + B` | Toggle Bangla typing vs. English passthrough (commits active composition safely) |
-| `Win + Space` | Switch between the Windows US keyboard and the single Suborno IME profile; choose Borno/Avro/Khipro/National/Probhat inside Suborno |
-| `Up` / `Down` / `Tab` | Navigate candidate popup (when multiple candidates are visible) |
-| `Space` / `Enter` | Commit selected candidate and insert space/newline |
-| `Esc` / `Ctrl + Backspace` | Cancel active composition buffer |
+The five mappings below remain in the portable C++23 engine and are covered by engine tests. They are **not selectable system keyboards** in this build and do not convert keystrokes in Word, Notepad, browsers or other external applications. Global typing shortcuts and TSF candidate controls are not available while the Windows input profile is removed.
 
 ---
 
