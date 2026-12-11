@@ -324,10 +324,33 @@ jobs:
               throw "Suborno TSF LanguageProfile registry key was not cleaned up: $tsfProfilePath"
             }
           }
+          # Registry keys with outstanding handles are marked for deletion and
+          # disappear when the final handle closes. Poll for that documented behavior.
+          $userRegistryRemovalDeadline = [DateTime]::UtcNow.AddSeconds(10)
+          while ((Test-Path -LiteralPath $userSettingsKey) -and
+                 [DateTime]::UtcNow -lt $userRegistryRemovalDeadline) {
+            Start-Sleep -Milliseconds 200
+          }
           if (Test-Path -LiteralPath $userSettingsKey) {
+            Write-Host "[FAIL] Suborno user registry settings still exist after the registry cleanup deadline."
+            if (Test-Path -LiteralPath $uninstallCleanupLog) {
+              Get-Content -LiteralPath $uninstallCleanupLog -Tail 100
+            }
             throw "Suborno user registry settings were left behind after clean uninstall."
           }
+          $userDataRemovalDeadline = [DateTime]::UtcNow.AddSeconds(10)
+          while ((Test-Path -LiteralPath $userDataDir) -and
+                 [DateTime]::UtcNow -lt $userDataRemovalDeadline) {
+            Start-Sleep -Milliseconds 200
+          }
           if (Test-Path -LiteralPath $userDataDir) {
+            Write-Host "[FAIL] Suborno AppData directory remained after the cleanup deadline."
+            Get-ChildItem -LiteralPath $userDataDir -Force -Recurse -ErrorAction Continue | ForEach-Object {
+              Write-Host "[LEFTOVER-APPDATA] $($_.FullName)"
+            }
+            if (Test-Path -LiteralPath $uninstallCleanupLog) {
+              Get-Content -LiteralPath $uninstallCleanupLog -Tail 100
+            }
             throw "Suborno AppData directory or learned data was left behind after clean uninstall."
           }
           $runRegistryKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\Run", $false)
