@@ -11,8 +11,8 @@
 #endif
 
 #define MyAppName "Suborno"
-#define MyAppVersion "1.0.3"
-#define MyAppVersionFull "1.0.3.0"
+#define MyAppVersion "1.0.4"
+#define MyAppVersionFull "1.0.4.0"
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
 #define MyTsfDllName "SubornoTSF.dll"
@@ -51,6 +51,8 @@ PrivilegesRequired=admin
 CloseApplications=yes
 CloseApplicationsFilter=Suborno.exe,SubornoTSF.dll
 RestartApplications=no
+AlwaysRestart=no
+RestartIfNeededByRun=no
 ChangesEnvironment=no
 SetupLogging=yes
 AllowNoIcons=yes
@@ -63,8 +65,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
-Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion restartreplace
-Source: "{#StagingDir}\{#MyTsfDllName}"; DestDir: "{app}"; Flags: ignoreversion restartreplace regserver 64bit
+Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagingDir}\{#MyTsfDllName}"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit
 Source: "{#StagingDir}\LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist

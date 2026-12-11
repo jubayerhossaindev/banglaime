@@ -32,6 +32,8 @@ No `.pdb` debug symbols, build folders, source files, or `System32`/`SysWOW64` D
 2. **Windows Restart Manager (`CloseApplications=yes`)**:
    - Inno Setup detects processes using the files being replaced, including `Suborno.exe` and `SubornoTSF.dll`.
    - Silent installations close those processes before file replacement; `RestartApplications=no` prevents the previous tray process from being restarted against the new binaries.
+   - The payload does not use `restartreplace`: locked binaries must be closed by Restart Manager or installation fails cleanly. No reboot-deferred replacement is scheduled.
+   - Automatic restart is explicitly disabled (`AlwaysRestart=no`, `RestartIfNeededByRun=no`).
    - Because the decision is based on the files in use, it works with the selected `{app}` directory, including custom paths. No nested installer-launched copy of `Suborno.exe` is required.
 3. **`DllRegisterServer` during install/upgrade**:
    - Registers exactly one TSF profile, `Suborno`, under English (United States) (`0x0409`), using stable profile GUID `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`.

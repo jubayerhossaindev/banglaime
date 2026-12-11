@@ -2,6 +2,13 @@
 
 All notable changes to **Suborno IME** are documented in this file.
 
+## [1.0.4] - 2026-12-11
+
+### Fixed
+- Removed reboot-deferred `restartreplace` payload flags; the installer uses Windows Restart Manager and fails cleanly if files cannot be closed for replacement.
+- Explicitly disabled automatic machine restarts during install, upgrade and uninstall.
+- Reworked Windows installer E2E to install the genuine 1.0.2 package, upgrade it in place to 1.0.4, verify the five-to-one TSF profile migration, test all five internal layouts, then uninstall and verify COM/TSF cleanup and user-data preservation.
+
 ## [1.0.3] - 2026-12-11
 
 ### Fixed
