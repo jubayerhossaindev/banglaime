@@ -214,7 +214,7 @@ function IsTsfProfileAbsent(const ProfileGuid: String): Boolean;
 var
   ProfileKey: String;
 begin
-  ProfileKey := 'SOFTWARE\\Microsoft\\CTF\\TIP\\{#MyTsfClsid}\\LanguageProfile\\0x00000409\\' + ProfileGuid;
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
   Result := not RegKeyExists(HKLM64, ProfileKey);
   if not Result then
   begin
@@ -227,12 +227,12 @@ var
   InprocVal: String;
 begin
   Result := False;
-  if not RegQueryStringValue(HKCR64, 'CLSID\\{#MyTsfClsid}\\InProcServer32', '', InprocVal) then
+  if not RegQueryStringValue(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32', '', InprocVal) then
   begin
     Log('ERROR: Suborno COM server registration missing after installer registration.');
     Exit;
   end;
-  if CompareText(InprocVal, ExpandConstant('{app}\\{#MyTsfDllName}')) <> 0 then
+  if CompareText(InprocVal, ExpandConstant('{app}\{#MyTsfDllName}')) <> 0 then
   begin
     Log('ERROR: Suborno COM server path mismatch: ' + InprocVal);
     Exit;
