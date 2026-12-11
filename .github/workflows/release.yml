@@ -149,6 +149,12 @@ jobs:
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
           $installDir = "$env:ProgramFiles\Suborno"
+          if (Test-Path -LiteralPath $installDir) {
+            Get-ChildItem -LiteralPath $installDir -Force -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host "[PREEXISTING-INSTALL-DIR] $($_.FullName)"
+            }
+            throw "CI precondition failed: the hosted runner already contains the Suborno installation directory."
+          }
 
           $userSettingsKey = "HKCU:\Software\Suborno"
           New-Item -Path $userSettingsKey -Force | Out-Null
@@ -312,6 +318,8 @@ jobs:
             throw "Suborno startup registry value was left behind after clean uninstall."
           }
           if (Test-Path -LiteralPath $installDir) {
+            Write-Host "[DIAG] Processes with SubornoTSF.dll mapped:"
+            & "$env:WINDIR\System32\tasklist.exe" /m SubornoTSF.dll
             Write-Host "[FAIL] Suborno installation directory still exists after the 30-second uninstaller cleanup deadline."
             Get-ChildItem -LiteralPath $installDir -Force -Recurse -ErrorAction Continue | ForEach-Object {
               if ($_.PSIsContainer) {
