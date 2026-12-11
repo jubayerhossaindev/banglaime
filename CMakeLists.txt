@@ -96,7 +96,7 @@ if(WIN32)
     src/tsf/SettingsStore.cpp
     src/app/SubornoApp.rc
   )
-  target_link_libraries(Suborno PRIVATE suborno_engine user32 gdi32 shell32 advapi32 comctl32 ole32 ws2_32)
+  target_link_libraries(Suborno PRIVATE suborno_engine user32 gdi32 shell32 advapi32 comctl32 ole32 rstrtmgr ws2_32)
   target_compile_definitions(Suborno PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
   if(MSVC)
     target_compile_options(Suborno PRIVATE /W4 /WX /utf-8 /permissive-)
