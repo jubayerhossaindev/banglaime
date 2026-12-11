@@ -7,29 +7,18 @@ Suborno separates the **portable Bangla Unicode engine** from the **native Win32
 ```
 +-------------------------------------------------------------------+
 |                     Suborno.exe (Win32 App)                       |
-|  - Single-Instance Guard (Mutex)                                  |
-|  - System Tray Icon & Layout Quick-Switch Menu                    |
-|  - Main Control Window, Settings Dialog, Keymap & About/License   |
-|  - Active Layout & Shortcut (Ctrl+Alt+B) Coordinator              |
+|  - System Tray, Settings, Layout/Keymap Reference                 |
+|  - No TSF profile activation or Windows keyboard registration    |
 +------------------------------+------------------------------------+
-                               | Registry (HKCU\Software\Suborno)
-                               | + Registered Window Broadcast (WM_SUBORNO_SETTINGS_CHANGED)
-+------------------------------v------------------------------------+
-|                  SubornoTSF.dll (x64 COM InProcServer)            |
-|  - ITfTextInputProcessorEx, ITfKeyEventSink, ITfCompositionSink   |
-|  - ITfThreadMgrEventSink, ITfTextEditSink, ITfThreadFocusSink     |
-|  - ITfDisplayAttributeProvider, ITfLangBarItemButton              |
-|  - Per-Monitor v2 DPI-Aware CandidateWindow                       |
-|  - Ctrl+Alt+B Preserved Key + Safe Composition Commit on Switch   |
-+------------------------------+------------------------------------+
-                               | Direct C++23 Calls (UTF-8 / UTF-16)
+                               | Registry (HKCU\\Software\\Suborno)
 +------------------------------v------------------------------------+
 |             suborno_engine (Portable C++23 Core Library)          |
-|  - Unicode (UTF-8/16/32, Grapheme Clusters, Bengali Classifiers)  |
-|  - ImeEngine (Composition, Backspace, Candidates, Layout Switch)  |
-|  - BornoPhonetic, AvroPhonetic, KhiproEngine, FixedLayouts        |
-|  - Dictionary (Thread-Safe ac.json + User Custom Dictionary)      |
+|  - Unicode, Dictionary, Composition and layout regression logic  |
+|  - Borno, Avro, Khipro, National and Probhat mappings             |
 +-------------------------------------------------------------------+
+
+|  SubornoTSF.dll is retained as a COM helper for legacy cleanup;   |
+|  it is not registered as a Windows keyboard input processor.      |
 ```
 
 ## 2. Key Architectural Improvements Over BornoTSF
