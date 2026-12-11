@@ -167,7 +167,7 @@ jobs:
           name: suborno-x64-binaries
           path: dist/staging-x64
 
-      - name: Download current 1.0.4 installer
+      - name: Download current 1.0.5 installer
         uses: actions/download-artifact@v7
         with:
           name: suborno-setup-x64
@@ -240,7 +240,7 @@ jobs:
           Set-Content -LiteralPath $sentinelFile -Value "keep"
           Write-Host "PASS: genuine 1.0.2 installed; all five legacy profiles exist; per-user sentinels seeded."
 
-      - name: Upgrade legacy 1.0.2 to current 1.0.4
+      - name: Upgrade legacy 1.0.2 to current 1.0.5
         shell: pwsh
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
@@ -269,23 +269,23 @@ jobs:
             throw "A Suborno process is still running; upgrade is unsafe."
           }
 
-          Write-Host "E2E: upgrading from real 1.0.2 to 1.0.4 using Windows Restart Manager."
+          Write-Host "E2E: upgrading from real 1.0.2 to 1.0.5 using Windows Restart Manager."
           $upgrade = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
           if (Test-Path $upgradeLog) { Get-Content $upgradeLog -Tail 180 }
           if ($upgrade.ExitCode -ne 0) {
-            throw "1.0.2 -> 1.0.4 upgrade failed with exit code $($upgrade.ExitCode)"
+            throw "1.0.2 -> 1.0.5 upgrade failed with exit code $($upgrade.ExitCode)"
           }
 
           foreach ($file in @("Suborno.exe", "SubornoTSF.dll")) {
             $version = (Get-Item (Join-Path $installDir $file)).VersionInfo.FileVersion
-            if ($version -ne "1.0.4.0") {
-              throw "Upgrade did not replace $file. Expected 1.0.4.0, found $version"
+            if ($version -ne "1.0.5.0") {
+              throw "Upgrade did not replace $file. Expected 1.0.5.0, found $version"
             }
           }
           $uninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
           $displayVersion = (Get-ItemProperty -Path $uninstallKey).DisplayVersion
-          if ($displayVersion -ne "1.0.4") {
-            throw "Uninstall registry version was not upgraded to 1.0.4; found $displayVersion"
+          if ($displayVersion -ne "1.0.5") {
+            throw "Uninstall registry version was not upgraded to 1.0.5; found $displayVersion"
           }
 
           $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
@@ -293,28 +293,29 @@ jobs:
           $expectedDll = Join-Path $installDir "SubornoTSF.dll"
           if (-not (Test-Path $inprocPath)) { throw "COM InProcServer32 missing after upgrade." }
           if ((Get-Item -Path $inprocPath).GetValue("") -ine $expectedDll) {
-            throw "COM InProcServer32 was not updated to the 1.0.4 install path."
+            throw "COM InProcServer32 was not updated to the 1.0.5 install path."
           }
 
-          $profileGuid = "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}"
-          $legacyProfiles = @(
+          $profiles = @(
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
           )
-          $tsfBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409"
-          if (-not (Test-Path (Join-Path $tsfBase $profileGuid))) {
-            throw "Canonical Suborno TSF profile missing after upgrade."
-          }
-          foreach ($legacyGuid in $legacyProfiles) {
-            if (Test-Path (Join-Path $tsfBase $legacyGuid)) {
-              throw "Legacy layout-specific profile remains after upgrade: $legacyGuid"
+          $banglaProfileBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000445"
+          $englishProfileBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409"
+          foreach ($guid in $profiles) {
+            if (-not (Test-Path (Join-Path $banglaProfileBase $guid))) {
+              throw "BornoTSF-compatible Bengali profile missing after upgrade: $guid"
+            }
+            if (Test-Path (Join-Path $englishProfileBase $guid)) {
+              throw "Suborno profile remains registered under English (United States): $guid"
             }
           }
-          Write-Host "PASS: true 1.0.2 -> 1.0.4 in-place upgrade; binary versions, COM path, one canonical profile and four legacy profile removals verified."
+          Write-Host "PASS: true 1.0.2 -> 1.0.5 upgrade; all five Bengali TSF profiles registered, old English (US) profiles removed, COM path and binaries verified."
 
-      - name: Verify all five layouts type under the single profile
+      - name: Verify all five layouts type under their individual Bengali TSF profiles
         shell: pwsh
         run: |
           $inputTest = (Resolve-Path "build\win-x64-release\suborno_tsf_input_smoke.exe").Path
@@ -336,12 +337,12 @@ jobs:
           $output = Get-Content -Raw $inputStdout
           foreach ($layout in @("Borno Phonetic","Avro Phonetic","Khipro","National (Jatiyo)","Probhat")) {
             if ($output -notmatch [regex]::Escape("[PASS] $layout")) {
-              throw "The one-profile TSF smoke test did not report PASS for $layout."
+              throw "The five-profile TSF smoke test did not report PASS for $layout."
             }
           }
-          Write-Host "PASS: all five keyboard layouts produced real Bengali text under one Windows input profile."
+          Write-Host "PASS: all five keyboard layouts produced real Bengali text under their five Bengali Windows input profiles."
 
-      - name: Uninstall 1.0.4 and verify cleanup/data preservation
+      - name: Uninstall 1.0.5 and verify cleanup/data preservation
         shell: pwsh
         run: |
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
@@ -362,7 +363,7 @@ jobs:
           $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
           if (Test-Path $uninstallLog) { Get-Content $uninstallLog -Tail 160 }
           if ($uninstall.ExitCode -ne 0) {
-            throw "Silent 1.0.4 uninstaller failed with exit code $($uninstall.ExitCode)"
+            throw "Silent 1.0.5 uninstaller failed with exit code $($uninstall.ExitCode)"
           }
 
           $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
@@ -375,10 +376,15 @@ jobs:
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
           )
-          $tsfBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409"
-          foreach ($guid in $allProfileGuids) {
-            if (Test-Path (Join-Path $tsfBase $guid)) {
-              throw "TSF LanguageProfile remains after uninstall: $guid"
+          $tsfBases = @(
+            "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000445",
+            "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409"
+          )
+          foreach ($tsfBase in $tsfBases) {
+            foreach ($guid in $allProfileGuids) {
+              if (Test-Path (Join-Path $tsfBase $guid)) {
+                throw "TSF LanguageProfile remains after uninstall: $($tsfBase)\$guid"
+              }
             }
           }
 
@@ -395,7 +401,7 @@ jobs:
           if (Test-Path $uninstallRegistryKey) {
             throw "Suborno uninstall registration remains after uninstall."
           }
-          Write-Host "PASS: 1.0.4 uninstall removed COM and all five TSF profile GUIDs, preserved HKCU/AppData sentinels, and removed installed binaries."
+          Write-Host "PASS: 1.0.5 uninstall removed COM and all five TSF profile GUIDs, preserved HKCU/AppData sentinels, and removed installed binaries."
 
       - name: Upload installation, upgrade, typing and uninstall diagnostics
         if: always()
