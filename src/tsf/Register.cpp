@@ -71,7 +71,7 @@ void UnregisterServer() {
   RegKey::RecurseDeleteKey(HKEY_CLASSES_ROOT, keyPath.c_str());
 }
 
-BOOL RegisterProfiles() {
+BOOL RemoveAllWindowsInputProfiles() {
   // Keep COM registration for cleanup and compatibility, but never publish a
   // Suborno language profile to Windows. TF_URP_ALLPROFILES also removes entries
   // created by earlier installers, including profiles no longer in this source.
