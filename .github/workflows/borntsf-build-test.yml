@@ -58,14 +58,9 @@ jobs:
           $includeIndex = $boostHeader.FullName.IndexOf($includeMarker, [StringComparison]::OrdinalIgnoreCase)
           if ($includeIndex -lt 0) { throw 'Could not determine Boost include root.' }
           $boostInclude = $boostHeader.FullName.Substring(0, $includeIndex)
-          $regexLibrary = Get-ChildItem -Path $installedRoot -Filter '*boost_regex*.lib' -Recurse -File | Select-Object -First 1
-          if (-not $regexLibrary) { throw 'Boost.Regex .lib file was not installed.' }
-          $boostLib = Split-Path $regexLibrary.FullName
           Write-Host "Boost include root: $boostInclude"
-          Write-Host "Boost library: $($regexLibrary.FullName)"
 
           "BOOST_ROOT=$boostInclude" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "LIB=$boostLib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Build BornoTSF Release x64
         shell: pwsh
