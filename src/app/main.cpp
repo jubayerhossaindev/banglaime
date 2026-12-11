@@ -117,41 +117,106 @@ bool RegisterInstallOwnerForCurrentUser() {
   return settings.SetString(kInstallOwnerValueName, kInstallOwnerValue) == ERROR_SUCCESS;
 }
 
+// Append uninstall diagnostics outside the application directory so failed
+// cleanup can be inspected after the uninstaller removes its own files.
+void WriteUninstallCleanupDiagnostic(const std::wstring& message) {
+  wchar_t temporaryDirectory[MAX_PATH + 1] = {};
+  const DWORD directoryLength =
+      GetTempPathW(static_cast<DWORD>(ARRAYSIZE(temporaryDirectory)), temporaryDirectory);
+  if (directoryLength == 0 || directoryLength >= ARRAYSIZE(temporaryDirectory)) return;
+
+  std::wstring logPath(temporaryDirectory, directoryLength);
+  logPath += L"Suborno-UninstallCleanup.log";
+  HANDLE logFile = CreateFileW(
+      logPath.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+      nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (logFile == INVALID_HANDLE_VALUE) return;
+
+  SYSTEMTIME timestamp{};
+  GetLocalTime(&timestamp);
+  const std::wstring line =
+      std::to_wstring(timestamp.wYear) + L"-" +
+      std::to_wstring(timestamp.wMonth) + L"-" +
+      std::to_wstring(timestamp.wDay) + L" " +
+      std::to_wstring(timestamp.wHour) + L":" +
+      std::to_wstring(timestamp.wMinute) + L":" +
+      std::to_wstring(timestamp.wSecond) + L" " + message + L"\r\n";
+  DWORD bytesWritten = 0;
+  WriteFile(logFile, line.data(),
+            static_cast<DWORD>(line.size() * sizeof(wchar_t)),
+            &bytesWritten, nullptr);
+  CloseHandle(logFile);
+}
+
 // Delete only this installation's own user data. If UAC used credentials for
 // another administrator, the owner marker will not match and no other user's
 // registry or profile data will be touched.
 bool CleanupInstallOwnerDataForCurrentUser() {
+  WriteUninstallCleanupDiagnostic(L"Starting current-user uninstall cleanup.");
+
   RegKey settings;
-  if (settings.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_QUERY_VALUE) != ERROR_SUCCESS) {
-    OutputDebugStringW(L"Suborno uninstall cleanup: owner marker is missing.\n");
+  const LONG settingsOpenResult =
+      settings.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_QUERY_VALUE);
+  if (settingsOpenResult != ERROR_SUCCESS) {
+    WriteUninstallCleanupDiagnostic(
+        L"Owner settings key could not be opened. Win32 error=" +
+        std::to_wstring(settingsOpenResult));
     return false;
   }
 
   std::wstring installOwner;
-  if (settings.QueryString(kInstallOwnerValueName, installOwner) != ERROR_SUCCESS ||
-      installOwner != kInstallOwnerValue) {
-    OutputDebugStringW(L"Suborno uninstall cleanup: current account is not the install owner.\n");
+  const LONG ownerQueryResult = settings.QueryString(kInstallOwnerValueName, installOwner);
+  if (ownerQueryResult != ERROR_SUCCESS) {
+    WriteUninstallCleanupDiagnostic(
+        L"Install-owner marker could not be read. Win32 error=" +
+        std::to_wstring(ownerQueryResult));
+    return false;
+  }
+  if (installOwner != kInstallOwnerValue) {
+    WriteUninstallCleanupDiagnostic(
+        L"Current account does not own this installation; user-data deletion was refused.");
     return false;
   }
   settings.Close();
 
   const DWORD appDataLength = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
-  if (appDataLength == 0) return false;
+  if (appDataLength == 0) {
+    WriteUninstallCleanupDiagnostic(
+        L"APPDATA environment variable is missing. Win32 error=" +
+        std::to_wstring(GetLastError()));
+    return false;
+  }
+
   std::wstring appData(appDataLength, L'\0');
   const DWORD copiedLength =
       GetEnvironmentVariableW(L"APPDATA", appData.data(), appDataLength);
-  if (copiedLength == 0 || copiedLength >= appDataLength) return false;
+  if (copiedLength == 0 || copiedLength >= appDataLength) {
+    WriteUninstallCleanupDiagnostic(
+        L"APPDATA path could not be copied. Win32 error=" +
+        std::to_wstring(GetLastError()));
+    return false;
+  }
   appData.resize(copiedLength);
 
   const std::filesystem::path userDataDirectory =
       std::filesystem::path(appData) / L"Suborno";
   std::error_code filesystemError;
-  std::filesystem::remove_all(userDataDirectory, filesystemError);
-  if (filesystemError ||
-      std::filesystem::exists(userDataDirectory, filesystemError) ||
-      filesystemError) {
+  const std::uintmax_t removedDataItems =
+      std::filesystem::remove_all(userDataDirectory, filesystemError);
+  if (filesystemError) {
+    WriteUninstallCleanupDiagnostic(
+        L"APPDATA Suborno removal failed. Filesystem error=" +
+        std::to_wstring(filesystemError.value()));
     return false;
   }
+  if (std::filesystem::exists(userDataDirectory, filesystemError) || filesystemError) {
+    WriteUninstallCleanupDiagnostic(
+        L"APPDATA Suborno directory still exists after remove_all. Filesystem error=" +
+        std::to_wstring(filesystemError.value()));
+    return false;
+  }
+  WriteUninstallCleanupDiagnostic(
+      L"APPDATA cleanup completed. Removed entries=" + std::to_wstring(removedDataItems));
 
   HKEY runKey = nullptr;
   LONG registryResult = RegOpenKeyExW(
@@ -160,13 +225,32 @@ bool CleanupInstallOwnerDataForCurrentUser() {
     registryResult = RegDeleteValueW(runKey, kRunValueName);
     RegCloseKey(runKey);
     if (registryResult != ERROR_SUCCESS && registryResult != ERROR_FILE_NOT_FOUND) {
+      WriteUninstallCleanupDiagnostic(
+          L"Suborno startup value deletion failed. Win32 error=" +
+          std::to_wstring(registryResult));
       return false;
     }
   } else if (registryResult != ERROR_FILE_NOT_FOUND) {
+    WriteUninstallCleanupDiagnostic(
+        L"Current-user Run key could not be opened. Win32 error=" +
+        std::to_wstring(registryResult));
+    return false;
+  }
+  WriteUninstallCleanupDiagnostic(L"Suborno startup value cleanup completed.");
+
+  const LONG settingsDeleteResult =
+      RegDeleteTreeW(HKEY_CURRENT_USER, SUBORNO_REG_KEY);
+  if (settingsDeleteResult != ERROR_SUCCESS &&
+      settingsDeleteResult != ERROR_FILE_NOT_FOUND) {
+    WriteUninstallCleanupDiagnostic(
+        L"Recursive Suborno registry deletion failed. Win32 error=" +
+        std::to_wstring(settingsDeleteResult));
     return false;
   }
 
-  return RegKey::RecurseDeleteKey(HKEY_CURRENT_USER, SUBORNO_REG_KEY) == ERROR_SUCCESS;
+  WriteUninstallCleanupDiagnostic(L"Current-user Suborno registry cleanup completed.");
+  WriteUninstallCleanupDiagnostic(L"Current-user uninstall cleanup succeeded.");
+  return true;
 }
 
 class AppHost final : public suborno::app::IAppController {
