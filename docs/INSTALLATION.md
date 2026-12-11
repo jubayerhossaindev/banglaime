@@ -30,7 +30,7 @@ Configure autostart in **Suborno Settings → General → Start with Windows**. 
 
 ## Activating in Windows Language Bar
 
-Suborno registers five independent TSF profiles under **Bengali (Bangladesh)** (`0x0445`), following BornoTSF. Each profile corresponds to one layout: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat. The US keyboard layout is loaded internally only to translate physical key positions; Suborno does not register an English (United States) input profile.
+Suborno registers five independent TSF profiles under **Bengali (Bangladesh)** (`0x0845`), following BornoTSF. Each profile corresponds to one layout: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat. The US keyboard layout is loaded internally only to translate physical key positions; Suborno does not register an English (United States) input profile.
 
 After installation:
 - Press **`Win + Space`** and select the Suborno layout you want under **Bengali (Bangladesh)**.
