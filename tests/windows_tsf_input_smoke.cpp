@@ -129,7 +129,7 @@ int VerifyDefaultProfileActivation() {
   const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   if (FAILED(comResult)) {
     std::cerr << "[FAIL] Default-profile verification CoInitializeEx HRESULT=0x"
-              << std::hex << static_cast<unsigned long>(comResult) << "\\n";
+              << std::hex << static_cast<unsigned long>(comResult) << "\n";
     return 1;
   }
 
@@ -138,7 +138,7 @@ int VerifyDefaultProfileActivation() {
       CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
       IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
   if (FAILED(result) || !profileManager) {
-    std::cerr << "[FAIL] Could not create ITfInputProcessorProfileMgr for first-launch verification.\\n";
+    std::cerr << "[FAIL] Could not create ITfInputProcessorProfileMgr for first-launch verification.\n";
     if (profileManager) profileManager->Release();
     CoUninitialize();
     return 1;
@@ -159,11 +159,11 @@ int VerifyDefaultProfileActivation() {
     std::cerr << "[FAIL] First launch did not activate the Suborno Borno Phonetic profile. HRESULT=0x"
               << std::hex << static_cast<unsigned long>(result)
               << ", active CLSID=0x" << activeProfile.clsid.Data1
-              << ", active profile=0x" << activeProfile.guidProfile.Data1 << "\\n";
+              << ", active profile=0x" << activeProfile.guidProfile.Data1 << "\n";
     return 1;
   }
 
-  std::cout << "[PASS] First launch activated Suborno Borno Phonetic for the current Windows session.\\n";
+  std::cout << "[PASS] First launch activated Suborno Borno Phonetic for the current Windows session.\n";
   return 0;
 }
 
