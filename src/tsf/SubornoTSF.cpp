@@ -428,7 +428,7 @@ wchar_t SubornoTSF::TranslateVirtualKey(UINT vk) const {
     keyboardState[VK_CAPITAL] = static_cast<BYTE>(keyboardState[VK_CAPITAL] & 0xFEU);
   }
 
-  wchar_t translatedCharacter = L'\\0';
+  wchar_t translatedCharacter = L'\0';
   if (ToUnicodeEx(vk, scanCode, keyboardState, &translatedCharacter, 1, 0,
                   keyboardLayout) == 1) {
     return translatedCharacter;
