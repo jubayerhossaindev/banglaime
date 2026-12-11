@@ -425,8 +425,8 @@ bool RunInternalLayoutTest(ITfInputProcessorProfileMgr* profileManager,
   if (!VerifySingleSubornoProfile(profileManager)) return false;
 
   if (!SendText(testCase.input, keyboardLayout)) {
-    std::cerr << "[FAIL] SendInput for internal layout " << testCase.name
-              << ", GetLastError=" << GetLastError() << '\n';
+    std::wcerr << L"[FAIL] SendInput for internal layout " << testCase.name
+               << L", GetLastError=" << GetLastError() << L'\n';
     return false;
   }
 
