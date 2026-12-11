@@ -254,4 +254,4 @@ begin
 end;
 
 { The install-owner marker is recorded under the original interactive user.
-  Uninstall cleanup checks this marker before removing HKCU and APPDATA data. }
+  Uninstall cleanup verifies this marker before deleting the matching user profile data. }
