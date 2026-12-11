@@ -140,10 +140,13 @@ jobs:
           if ($installerCodeOnly -match '(?i)\bHKCU(?:64)?\b|\bHKEY_CURRENT_USER\b|\bPURGEUSERDATA\b|\{(?:userappdata|localappdata|userprofile|userdocs|userdesktop|userstartmenu|userprograms|userfonts|usersendto)\}') {
             throw "Machine-wide installer script must not directly modify per-user registry or profile data."
           }
-          $uninstallRunLines = ($installerScript -split '\r?\n' | Select-String -Pattern '^\s*Filename:.*--(?:quit|uninstall-cleanup)').Line
-          if ($uninstallRunLines.Count -ne 2 -or
-              ($uninstallRunLines | Where-Object { $_ -notmatch 'WorkingDir:\s*"{sys}"' }).Count -ne 0) {
-            throw "Both uninstall helper commands must use the guaranteed existing Windows system directory as WorkingDir."
+          if (-not $installerCodeOnly.Contains("function InitializeUninstall(): Boolean;") -or
+              -not $installerCodeOnly.Contains("Parameters := '--uninstall-prepare';") -or
+              -not $installerCodeOnly.Contains("ExpandConstant('{sys}')")) {
+            throw "Uninstaller must run Restart Manager preparation from InitializeUninstall before deleting the TSF DLL."
+          }
+          if ($installerCodeOnly -match '(?im)^\s*Filename:.*--uninstall-prepare') {
+            throw "TSF unload preparation must be checked by InitializeUninstall so failures can abort removal."
           }
           $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
           "$hash  Suborno-Setup-x64.exe" | Out-File -FilePath "dist\installer\SHA256SUMS.txt" -Encoding ascii
