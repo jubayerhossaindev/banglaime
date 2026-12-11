@@ -49,15 +49,9 @@ jobs:
           & $vcpkg install --triplet x64-windows-static --disable-metrics
           if ($LASTEXITCODE -ne 0) { throw 'Boost.Regex installation failed.' }
 
-          $installedRoot = Join-Path $PWD 'vcpkg_installed'
-          $boostHeader = Get-ChildItem -Path $installedRoot -Filter 'regex.hpp' -Recurse -File |
-            Where-Object { $_.FullName -match '[\\/]boost[\\/]regex[\\/]v5[\\/]regex\.hpp$' } |
-            Select-Object -First 1
-          if (-not $boostHeader) { throw 'Boost.Regex header not found in vcpkg output.' }
-          $includeMarker = '\boost\'
-          $includeIndex = $boostHeader.FullName.IndexOf($includeMarker, [StringComparison]::OrdinalIgnoreCase)
-          if ($includeIndex -lt 0) { throw 'Could not determine Boost include root.' }
-          $boostInclude = $boostHeader.FullName.Substring(0, $includeIndex)
+          $boostRoot = Join-Path $PWD 'vcpkg_installed\vcpkg\pkgs\boost-regex_x64-windows-static'
+          $boostInclude = Join-Path $boostRoot 'include'
+          if (-not (Test-Path (Join-Path $boostInclude 'boost\regex\v5\regex.hpp'))) { throw 'Boost.Regex header missing from its vcpkg package.' }
           Write-Host "Boost include root: $boostInclude"
 
           "BOOST_ROOT=$boostInclude" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
