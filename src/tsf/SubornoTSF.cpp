@@ -237,36 +237,14 @@ void SubornoTSF::SyncGlobalSettings() {
 }
 
 void SubornoTSF::ApplyProfileGuid(REFGUID guidProfile) {
-  ReloadSettings(false);
-  using suborno::engine::LayoutId;
-  auto st = engine_.GetSettings();
-  bool matchedProfile = true;
-  if (IsEqualGUID(guidProfile, GuidProfileBornoPhonetic)) {
-    st.currentLayout = LayoutId::BornoPhonetic;
-  } else if (IsEqualGUID(guidProfile, GuidProfileAvroPhonetic)) {
-    st.currentLayout = LayoutId::AvroPhonetic;
-  } else if (IsEqualGUID(guidProfile, GuidProfileKhipro)) {
-    st.currentLayout = LayoutId::Khipro;
-  } else if (IsEqualGUID(guidProfile, GuidProfileNational)) {
-    st.currentLayout = LayoutId::National;
-  } else if (IsEqualGUID(guidProfile, GuidProfileProbhat)) {
-    st.currentLayout = LayoutId::Probhat;
-  } else {
-    matchedProfile = false;
-  }
-  if (!matchedProfile) return;
+  // Windows has exactly one Suborno TSF profile under English (United States).
+  // The five typing layouts are internal settings and must never be mapped to
+  // separate Windows input-language entries.
+  if (!IsEqualGUID(guidProfile, GuidProfileBornoPhonetic)) return;
 
-  // OnKeyDown refreshes settings from the shared store. Persist the profile
-  // selection here so that a Win+Space/Language Bar switch is not immediately
-  // overwritten by the previously stored layout on the next keystroke.
-  engine_.SetSettings(st);
-  CandidateWindow::GetInstance().ApplySettings(st);
-  if (SettingsStore::Save(st)) {
-    SettingsStore::NotifySettingsChanged();
-  } else {
-    OutputDebugStringW(L"Suborno IME: failed to persist the activated TSF profile layout.\n");
-  }
-  SyncGlobalSettings();
+  // Preserve the last layout selected inside Suborno when the user switches
+  // back from the system US keyboard or another input method.
+  ReloadSettings(false);
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
   }
