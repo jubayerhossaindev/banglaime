@@ -416,10 +416,27 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
 
   if (cmdLine.find(L"--quit") != std::wstring::npos) {
     HWND existing = FindWindowW(kTrayClassName, nullptr);
-    if (existing) {
-      PostMessageW(existing, WM_CLOSE, 0, 0);
+    if (!existing) return 0;
+
+    DWORD processId = 0;
+    if (GetWindowThreadProcessId(existing, &processId) == 0 || processId == 0) {
+      return FindWindowW(kTrayClassName, nullptr) == nullptr ? 0 : 1;
     }
-    return 0;
+
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, processId);
+    if (!process) {
+      return FindWindowW(kTrayClassName, nullptr) == nullptr ? 0 : 1;
+    }
+
+    if (!PostMessageW(existing, WM_CLOSE, 0, 0)) {
+      const DWORD alreadyExited = WaitForSingleObject(process, 0);
+      CloseHandle(process);
+      return alreadyExited == WAIT_OBJECT_0 ? 0 : 1;
+    }
+
+    const DWORD waitResult = WaitForSingleObject(process, 15000);
+    CloseHandle(process);
+    return waitResult == WAIT_OBJECT_0 ? 0 : 1;
   }
 
   HANDLE hMutex = CreateMutexW(nullptr, TRUE, SUBORNO_SINGLE_MUTEX);
