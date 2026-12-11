@@ -188,7 +188,9 @@ jobs:
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
           $installDir = "$env:ProgramFiles\Suborno"
           $uninstallCleanupLog = Join-Path $env:TEMP "Suborno-UninstallCleanup.log"
+          $registrationLog = Join-Path $env:TEMP "Suborno-TSF-Registration.log"
           Remove-Item -LiteralPath $uninstallCleanupLog -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath $registrationLog -Force -ErrorAction SilentlyContinue
           if (Test-Path -LiteralPath $installDir) {
             Get-ChildItem -LiteralPath $installDir -Force -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
               Write-Host "[PREEXISTING-INSTALL-DIR] $($_.FullName)"
@@ -229,7 +231,15 @@ jobs:
 
           $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
           $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
-          if (-not (Test-Path $inprocPath)) { throw "COM InProcServer32 key missing: $inprocPath" }
+          if (-not (Test-Path $inprocPath)) {
+            if (Test-Path -LiteralPath $registrationLog) {
+              Write-Host "----- Suborno TSF registration diagnostics -----"
+              Get-Content -LiteralPath $registrationLog
+            } else {
+              Write-Host "[DIAG] The TSF DLL did not write its registration diagnostic log."
+            }
+            throw "COM InProcServer32 key missing: $inprocPath"
+          }
           $registeredDll = (Get-Item -Path $inprocPath).GetValue("")
           $expectedDll = Join-Path $installDir "SubornoTSF.dll"
           if ($registeredDll -ine $expectedDll) {
