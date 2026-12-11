@@ -19,6 +19,9 @@ Suborno IME uses **Inno Setup 6** (`ISCC.exe`) as its official packaging and dis
 | `LICENSE.md` | `{app}\LICENSE.md` | `ignoreversion` |
 | `assets\dictionaries\ac.json` | `{app}\assets\dictionaries\ac.json` | `ignoreversion` |
 | `assets\layouts\bn-khipro.mim` | `{app}\assets\layouts\bn-khipro.mim` | `ignoreversion` |
+| `assets\fonts\NotoSansBengali.ttf` | `{autofonts}` | FontInstall: Noto Sans Bengali; retained after uninstall |
+| `assets\fonts\NotoSansBengali.ttf` | `{app}\assets\fonts\NotoSansBengali.ttf` | `ignoreversion` |
+| `assets\fonts\OFL.txt` | `{app}\licenses\NotoSansBengali-OFL.txt` | `ignoreversion` |
 | `assets\icons\*` | `{app}\assets\icons\*` | `ignoreversion recursesubdirs` |
 
 No `.pdb` debug symbols, build folders, source files, or `System32`/`SysWOW64` DLL copies are included.
