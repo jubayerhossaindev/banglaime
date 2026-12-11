@@ -81,13 +81,6 @@ Filename: "{app}\{#MyAppExeName}"; Parameters: "--register-install-owner"; Flags
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
 
-[UninstallRun]
-; Use the guaranteed existing Windows system directory. Inno Setup's private
-; {tmp} directory can be unavailable during second-phase uninstallation.
-; This avoids CreateProcess ERROR_DIRECTORY (267) for both helper commands.
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; WorkingDir: "{sys}"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--uninstall-cleanup"; WorkingDir: "{sys}"; RunOnceId: "SubornoCleanCurrentUserData"; Flags: runhidden waituntilterminated
-
 [UninstallDelete]
 ; Remove only known product-created empty directories, deepest paths first.
 ; dirifempty deliberately preserves any user-created files or unknown directories.
@@ -175,6 +168,46 @@ begin
     end;
     Sleep(300);
   end;
+end;
+
+function InitializeUninstall(): Boolean;
+var
+  AppExe: String;
+  Parameters: String;
+  ErrorCode: Integer;
+begin
+  Result := True;
+  AppExe := ExpandConstant('{app}\{#MyAppExeName}');
+  if not FileExists(AppExe) then
+  begin
+    Log('Suborno.exe is missing; continuing with the remaining registered uninstall operations.');
+    Exit;
+  end;
+
+  Parameters := '--uninstall-prepare';
+  if UninstallSilent() then
+    Parameters := Parameters + ' --silent';
+
+  if not Exec(AppExe, Parameters, ExpandConstant('{sys}'), SW_HIDE,
+              ewWaitUntilTerminated, ErrorCode) then
+  begin
+    Log('ERROR: Could not start Suborno uninstall preparation. Win32 error=' + IntToStr(ErrorCode));
+    if not UninstallSilent() then
+      MsgBox('Suborno could not prepare a safe uninstall. Close applications using the Suborno keyboard service and retry.', mbError, MB_OK);
+    Result := False;
+    Exit;
+  end;
+
+  if ErrorCode <> 0 then
+  begin
+    Log('ERROR: Suborno uninstall preparation failed with exit code ' + IntToStr(ErrorCode));
+    if not UninstallSilent() then
+      MsgBox('Some applications are still using Suborno. Save your work, close those applications, and run Uninstall Suborno again.', mbError, MB_OK);
+    Result := False;
+    Exit;
+  end;
+
+  Log('Restart Manager released SubornoTSF.dll clients, TSF registration was removed, and per-user data cleanup completed.');
 end;
 
 function IsTsfProfileRegistered(const ProfileGuid: String): Boolean;
