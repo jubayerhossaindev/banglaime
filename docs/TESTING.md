@@ -2,7 +2,7 @@
 
 Suborno IME verification is split into portable engine tests, Windows integration tests, and interactive desktop acceptance. Source implementation is not treated as runtime proof.
 
-## Latest automated acceptance evidence
+## Historical automated acceptance evidence (previous profile-enabled build)
 
 ### GitHub Actions run #114
 
@@ -51,38 +51,33 @@ Suborno IME verification is split into portable engine tests, Windows integratio
 - Optional TSF activation tracing is disabled unless `SUBORNO_TSF_DIAGNOSTICS` is set. The diagnostic path is cached once, so normal keystroke handling does not perform an environment lookup or file I/O.
 - Failures preserve expected Bengali output and report diagnostics; the test does not convert a typing failure into a skip.
 
-## English-only Windows installation
+## English-only Windows installation policy (current build)
 
-- TSF language ID: English (United States), `0x0409`.
-- Exactly one Suborno TSF profile is registered under the existing English input language.
-- The app's five typing layouts are internal settings; they must never be registered as separate Windows input profiles.
-- Installer and CI verify the single Borno-backed Suborno profile, reject all four legacy profile GUIDs, and remove the single plus legacy registrations on uninstall.
-- A separate Bengali Windows language pack is not required.
+- The Windows build must not register or enable a Suborno TSF language profile. `RegisterProfile()` and `EnableLanguageProfile()` are forbidden in the current registration source.
+- The Windows build must not register `GUID_TFCAT_TIP_KEYBOARD`. `RegisterCategories()` explicitly removes the category left by earlier Suborno builds.
+- `RemoveAllWindowsInputProfiles()` calls `ITfInputProcessorProfileMgr::UnregisterProfile(..., TF_URP_ALLPROFILES)` during COM registration. All five GUIDs used by current and former builds are checked absent by the Windows installer and CI.
+- `Suborno.exe` does not call `ActivateProfile()` at startup. The Windows input switcher must retain only the keyboard layouts already installed by the user, such as **English (United States) — US keyboard**.
+- Borno, Avro, Khipro, National and Probhat remain portable C++23 engine mappings and regression-test cases; they are not registered Windows keyboards in this configuration.
+- **Expected limitation:** because the Suborno TSF keyboard profile is deliberately removed, Windows TSF does not route external application keystrokes through Suborno. Bangla typing and TSF-based OSK injection in Word, Notepad, browsers and other external apps are intentionally unavailable in this English-only configuration.
 
 ## Release gates
 
 | Gate | Required evidence | Status |
 |---|---|---|
-| Linux C++23 engine tests | 31/31 | PASS (run #114) |
-| Direct strict C++23 verification | `g++ -std=c++23 -Werror` | 31/31 PASS (run #114) |
-| Windows x64 strict build | MSVC C++23 `/W4 /WX` | PASS (run #114) |
-| Windows CTest | CTest success | PASS (run #114) |
-| COM DLL exports | Four required exports verified by dumpbin | PASS (run #114) |
-| Tray lifecycle | `--tray` starts and `--quit` exits | PASS (run #114) |
-| Installer compilation | `Suborno-Setup-x64.exe` generated | PASS (run #114) |
-| Silent installation and file deployment | Required binaries and assets exist | PASS (run #114) |
-| COM registration | CLSID, exact `InProcServer32` path, exactly one `0x0409` Suborno profile and absence of all four legacy profiles | PASS (run #114) |
-| TSF typing smoke test | Rich Edit 4.1, five internal layouts through the same active profile and live settings refresh | PASS (run #114) |
-| OSK mouse-to-TSF input | Click A/M/I/Space on the actual OSK; verify `আমি ` in the previously focused Rich Edit with focus retained | PASS (run #114) |
-| Silent uninstall | COM server, the single Suborno profile and all four legacy registrations removed | PASS (run #114) |
-| Installer user-context handling | Elevated install/uninstall preserve a current-user registry sentinel; static guards reject per-user registry and profile paths | PASS (run #114) |
-| Per-user file preservation | SHA-256 checked `%APPDATA%\\Suborno` sentinel survives elevated install and uninstall | PASS (run #114) |
-| First-launch activation | Fresh process confirms Borno Phonetic is active for the current desktop session after first app launch | PASS (run #114) |
-| Tray shutdown | `--quit` waits for the original tray process and the process exits before uninstall | PASS (run #114) |
-| Installer/uninstaller deadlines | CI fails and terminates processes that exceed bounded install/uninstall waits | PASS (run #114) |
-| Interactive application acceptance | Notepad, Word, browser and VS Code across all layouts | Pending manual desktop acceptance |
+| Linux C++23 engine tests | 31/31 | PASS (historical run #148; rerun current head) |
+| Direct strict C++23 verification | `g++ -std=c++23 -Werror` | PASS (historical run #148; rerun current head) |
+| Windows x64 strict build | MSVC C++23 `/W4 /WX` | Pending current English-only build |
+| Windows CTest | CTest success | Pending current English-only build |
+| COM registration | CLSID and exact `InProcServer32` path; all five Suborno profile GUIDs absent | Pending current Windows E2E |
+| Windows keyboard category | No `GUID_TFCAT_TIP_KEYBOARD` registration remains for Suborno | Pending current Windows E2E |
+| First-launch profile activation | No Suborno profile activation or registration at startup | N/A — intentionally removed |
+| External-app TSF typing | No Suborno Windows keyboard profile | N/A — intentionally disabled by English-only requirement |
+| TSF-based OSK typing | No Suborno Windows keyboard profile | N/A — intentionally disabled by English-only requirement |
+| Silent uninstall | COM server, all Suborno profiles, HKCU settings, AppData and startup entry removed | Pending current isolated uninstall E2E |
+| Installer user-context handling | Elevated install/uninstall preserve current-user registry and AppData sentinels | Pending current Windows E2E |
+| Interactive Windows input list | Existing Windows keyboards remain; no Suborno entry added | Pending current Windows E2E |
 | Mixed-DPI and accessibility | Per-monitor DPI, UI Automation and keyboard-only checks | Pending manual desktop acceptance |
-| Upgrade/rollback matrix | Upgrade over a previous release and forced registration-failure rollback | Pending dedicated Windows tests |
+| Upgrade/rollback matrix | Upgrade over previous profile-enabled build and verify old profiles disappear; registration rollback | Pending dedicated Windows test |
 | Authenticode signing | Trusted publisher signature and timestamp | Pending signing certificate |
 
-The hosted-runner Rich Edit test proves that the installed TSF receives and converts keyboard input in that TSF-enabled text store, including settings changes observed before key classification. It does not replace acceptance in every editor, browser, mixed-DPI setup, or accessibility workflow. Elevated machine-wide setup and uninstall now deliberately leave per-user state to the user's Suborno session; CI verifies preservation of a current-user sentinel. Production sign-off still requires the remaining application, accessibility, DPI, upgrade/rollback, and signing gates above.
+The Rich Edit TSF typing evidence above belongs to earlier profile-enabled builds and does not apply to the current English-only configuration. Current CI must prove that Suborno does not add a Windows keyboard entry, while separately verifying the COM helper, Win32 tray host, portable C++23 tests and complete uninstall. The English-only behavior is intentional: external-app TSF typing is unavailable unless a Windows input profile is reintroduced, which would also reintroduce an input-switcher entry.
