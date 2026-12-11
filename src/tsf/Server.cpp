@@ -10,6 +10,7 @@
 
 namespace suborno::tsf {
 BOOL RegisterServer();
+void WriteTsfRegistrationDiagnostic(const char* stage, HRESULT status);
 void UnregisterServer();
 BOOL RemoveAllWindowsInputProfiles();
 void UnregisterProfiles();
@@ -118,11 +119,30 @@ STDAPI DllUnregisterServer() {
 }
 
 STDAPI DllRegisterServer() {
-  if (!suborno::tsf::RegisterServer() ||
-      !suborno::tsf::RemoveAllWindowsInputProfiles() ||
-      !suborno::tsf::RegisterCategories()) {
+  const BOOL serverRegistered = suborno::tsf::RegisterServer();
+  suborno::tsf::WriteTsfRegistrationDiagnostic(
+      "DllRegisterServer.RegisterServer", serverRegistered ? S_OK : E_FAIL);
+  if (!serverRegistered) {
     DllUnregisterServer();
     return E_FAIL;
   }
+
+  const BOOL profilesRemoved = suborno::tsf::RemoveAllWindowsInputProfiles();
+  suborno::tsf::WriteTsfRegistrationDiagnostic(
+      "DllRegisterServer.RemoveAllWindowsInputProfiles", profilesRemoved ? S_OK : E_FAIL);
+  if (!profilesRemoved) {
+    DllUnregisterServer();
+    return E_FAIL;
+  }
+
+  const BOOL categoriesRegistered = suborno::tsf::RegisterCategories();
+  suborno::tsf::WriteTsfRegistrationDiagnostic(
+      "DllRegisterServer.RegisterCategories", categoriesRegistered ? S_OK : E_FAIL);
+  if (!categoriesRegistered) {
+    DllUnregisterServer();
+    return E_FAIL;
+  }
+
+  suborno::tsf::WriteTsfRegistrationDiagnostic("DllRegisterServer.Success", S_OK);
   return S_OK;
 }
