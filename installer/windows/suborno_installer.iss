@@ -11,8 +11,8 @@
 #endif
 
 #define MyAppName "Suborno"
-#define MyAppVersion "1.0.4"
-#define MyAppVersionFull "1.0.4.0"
+#define MyAppVersion "1.0.5"
+#define MyAppVersionFull "1.0.5.0"
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
 #define MyTsfDllName "SubornoTSF.dll"
@@ -72,6 +72,9 @@ Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: 
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\assets\dictionaries\ac.json"; DestDir: "{app}\assets\dictionaries"; Flags: ignoreversion
 Source: "{#StagingDir}\assets\layouts\bn-khipro.mim"; DestDir: "{app}\assets\layouts"; Flags: ignoreversion
+Source: "{#StagingDir}\assets\fonts\NotoSansBengali.ttf"; DestDir: "{app}\assets\fonts"; Flags: ignoreversion
+Source: "{#StagingDir}\assets\fonts\NotoSansBengali.ttf"; DestDir: "{autofonts}"; FontInstall: "Noto Sans Bengali"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#StagingDir}\assets\fonts\OFL.txt"; DestDir: "{app}\licenses"; DestName: "NotoSansBengali-OFL.txt"; Flags: ignoreversion
 Source: "{#StagingDir}\assets\icons\*"; DestDir: "{app}\assets\icons"; Flags: ignoreversion recursesubdirs
 
 [Icons]
@@ -156,6 +159,14 @@ function IsTsfProfileRegistered(const ProfileGuid: String): Boolean;
 var
   ProfileKey: String;
 begin
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000445\' + ProfileGuid;
+  Result := RegKeyExists(HKLM64, ProfileKey);
+end;
+
+function IsLegacyEnglishProfileRegistered(const ProfileGuid: String): Boolean;
+var
+  ProfileKey: String;
+begin
   ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
   Result := RegKeyExists(HKLM64, ProfileKey);
 end;
@@ -175,31 +186,43 @@ begin
     Log('ERROR: COM InProcServer32 points to an unexpected DLL path: ' + InprocVal);
     Exit;
   end;
+
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then
   begin
-    Log('ERROR: The canonical Suborno TSF profile is missing.');
+    Log('ERROR: Borno Phonetic profile is missing under Bengali (Bangladesh).');
     Exit;
   end;
-  if IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then
+  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then
   begin
-    Log('ERROR: Legacy Avro TSF profile remains registered.');
+    Log('ERROR: Avro Phonetic profile is missing under Bengali (Bangladesh).');
     Exit;
   end;
-  if IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then
+  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then
   begin
-    Log('ERROR: Legacy Khipro TSF profile remains registered.');
+    Log('ERROR: Khipro profile is missing under Bengali (Bangladesh).');
     Exit;
   end;
-  if IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then
+  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then
   begin
-    Log('ERROR: Legacy National TSF profile remains registered.');
+    Log('ERROR: National (Jatiyo) profile is missing under Bengali (Bangladesh).');
     Exit;
   end;
-  if IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
+  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
   begin
-    Log('ERROR: Legacy Probhat TSF profile remains registered.');
+    Log('ERROR: Probhat profile is missing under Bengali (Bangladesh).');
     Exit;
   end;
+
+  if IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') or
+     IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
+     IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
+     IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
+     IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
+  begin
+    Log('ERROR: A legacy Suborno profile is still registered under English (United States).');
+    Exit;
+  end;
+
   Result := True;
 end;
 
