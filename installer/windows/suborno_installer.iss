@@ -83,7 +83,7 @@ Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; 
 
 [UninstallRun]
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--uninstall-cleanup"; RunOnceId: "SubornoCleanCurrentUserData"; Flags: runhidden waituntilterminated runasoriginaluser
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--uninstall-cleanup"; RunOnceId: "SubornoCleanCurrentUserData"; Flags: runhidden waituntilterminated
 
 [UninstallDelete]
 Type: dirifempty; Name: "{app}"
