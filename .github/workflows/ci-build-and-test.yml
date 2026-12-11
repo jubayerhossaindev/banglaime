@@ -287,7 +287,8 @@ jobs:
           if (Test-Path $inprocPath) {
             throw "COM InProcServer32 key was not cleaned up by uninstaller"
           }
-          foreach ($profileGuid in @($profiles) + @($legacyProfiles)) {
+          $allRegisteredProfileGuids = @($profiles) + @($legacyProfiles)
+          foreach ($profileGuid in $allRegisteredProfileGuids) {
             $tsfProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
             if (Test-Path $tsfProfilePath) {
               throw "Suborno TSF LanguageProfile registry key was not cleaned up: $tsfProfilePath"
