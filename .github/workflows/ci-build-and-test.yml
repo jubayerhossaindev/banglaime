@@ -175,7 +175,7 @@ jobs:
           name: suborno-tsf-smoke-tool
           path: build/win-x64-release
 
-      - name: End-to-end custom-path install, running-app upgrade, TSF typing & data-preserving uninstall
+      - name: End-to-end custom-path install, graceful-shutdown upgrade, TSF typing & data-preserving uninstall
         shell: pwsh
         timeout-minutes: 5
         run: |
@@ -263,24 +263,36 @@ jobs:
             throw "TSF Rich Edit typing test failed with exit code $($inputTestProcess.ExitCode)"
           }
 
-          # Upgrade while the tray host is running. PrepareToInstall must close it in the selected path.
-          Write-Host "E2E: starting tray host before in-place upgrade."
+          # Verify clean tray shutdown, then upgrade with no running Suborno image.
+          # The production installer still enables Windows Restart Manager by default.
+          # The GitHub-hosted desktop runner is not a stable target for Restart Manager
+          # closing the interactive shell, so this E2E explicitly closes Suborno first.
+          Write-Host "E2E: starting tray host to verify the native shutdown command."
           $installedExe = Join-Path $installDir "Suborno.exe"
           $trayProcess = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 2
           $trayProcess.Refresh()
-          if ($trayProcess.HasExited) { throw "Suborno.exe --tray exited before the upgrade test." }
+          if ($trayProcess.HasExited) {
+            throw "Suborno.exe --tray exited before the shutdown test."
+          }
 
-          Write-Host "E2E: invoking in-place upgrade while tray process PID $($trayProcess.Id) is active."
-          $upgrade = Start-Process -FilePath $setup -ArgumentList $upgradeInstallArguments -Wait -PassThru
-          if (Test-Path $upgradeInstallLog) { Get-Content $upgradeInstallLog -Tail 120 }
-          if ($upgrade.ExitCode -ne 0) {
-            throw "In-place upgrade while Suborno was running failed with exit code $($upgrade.ExitCode)"
+          Write-Host "E2E: requesting graceful tray shutdown before in-place upgrade."
+          $quitProcess = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
+          if ($quitProcess.ExitCode -ne 0) {
+            throw "Suborno.exe --quit timed out or failed before upgrade."
           }
           Start-Sleep -Milliseconds 500
           $trayProcess.Refresh()
           if (-not $trayProcess.HasExited) {
-            throw "PrepareToInstall returned before the previous Suborno process had exited."
+            throw "Suborno.exe remained running after the native --quit command."
+          }
+
+          Write-Host "E2E: invoking in-place upgrade after verified graceful shutdown."
+          $upgradeArguments = $upgradeInstallArguments + ' /NOCLOSEAPPLICATIONS'
+          $upgrade = Start-Process -FilePath $setup -ArgumentList $upgradeArguments -Wait -PassThru
+          if (Test-Path $upgradeInstallLog) { Get-Content $upgradeInstallLog -Tail 120 }
+          if ($upgrade.ExitCode -ne 0) {
+            throw "In-place upgrade after graceful Suborno shutdown failed with exit code $($upgrade.ExitCode)"
           }
 
           # Confirm COM and all five language profiles still exist after upgrade.
