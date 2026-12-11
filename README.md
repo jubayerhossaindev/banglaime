@@ -6,7 +6,7 @@ Native 64-bit Windows Bangla Input Method Editor (IME) written in **C++23**, **W
 
 ## Features
 
-- **Native Windows TSF Architecture**: No Electron, browser runtime, or background web service. Exactly one **Suborno** TSF profile is registered under the existing **English (United States)** input language (`0x0409`). Borno, Avro, Khipro, National and Probhat are internal layouts selected from the Suborno tray menu; no separate Bengali Windows language pack is required.
+- **Native Windows TSF Architecture**: No Electron, browser runtime, global keyboard hook, or background web service. Follows BornoTSF's native TSF registration model with five selectable profiles under **Bengali (Bangladesh)** (`0x0445`): Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat. Each Windows input profile activates its matching C++23 layout. The US keyboard layout is used internally for physical key mapping; Suborno does not register an English (United States) input profile.
   - `SubornoTSF.dll` — In-process x64 COM/TSF Text Input Processor (`ITfTextInputProcessorEx`, `ITfKeyEventSink`, `ITfCompositionSink`, `ITfDisplayAttributeProvider`, Language Bar integration, Per-Monitor DPI-aware Candidate Window).
   - `Suborno.exe` — Native Win32 tray host and settings/keymap/about control panel (`--tray`, `--settings`, `--quit`).
 - **Five Bangla Keyboard Layouts**:
@@ -16,14 +16,15 @@ Native 64-bit Windows Bangla Input Method Editor (IME) written in **C++23**, **W
   4. **National (Jatiyo)** (both **Normal** Unicode order and **Traditional** pre-base kar order, including multi-consonant conjuncts).
   5. **Probhat** (both **Normal** and **Traditional** kar order).
 - **Safe Editing & Composition**: Switching layouts or toggling Bangla/English (`Ctrl+Alt+B`), losing focus, or deactivating TSF safely commits active composition text without text corruption.
-- **Zero `System32` Pollution**: All binaries (`Suborno.exe`, `SubornoTSF.dll`) and assets remain inside `{app}` (`C:\Program Files\Suborno`), registered cleanly via 64-bit COM/TSF (`regsvr32`).
+- **Bundled Bengali Font**: Noto Sans Bengali is installed as a Windows font from its SIL Open Font License bundle; it is not a Windows language pack.
+- **Zero `System32` Pollution**: Application binaries and application assets remain inside `{app}` (`C:\Program Files\Suborno`); the shared font is installed in Windows Fonts and the TSF DLL is registered cleanly via 64-bit COM.
 
 ## Project Structure
 
 - `src/engine/` — Portable C++23 Bangla typing engine (`Unicode`, `Dictionary`, `BornoPhonetic`, `AvroPhonetic`, `KhiproEngine`, `FixedLayouts`, `ImeEngine`).
 - `src/tsf/` — Windows x64 TSF/COM DLL (`SubornoTSF.dll`).
 - `src/app/` — Native Win32 tray & control panel host (`Suborno.exe`).
-- `assets/` — Auto-correct dictionary (`ac.json`), Khipro MIM spec (`bn-khipro.mim`), and layout `.ico` icons.
+- `assets/` — Auto-correct dictionary (`ac.json`), Khipro MIM spec (`bn-khipro.mim`), Noto Sans Bengali font and OFL license, and layout `.ico` icons.
 - `tests/` — C++23 unit, regression, and golden corpus test suite (`23` test cases).
 - `.github/workflows/` — GitHub Actions CI/CD pipelines (`ci-build-and-test.yml`, `release.yml`) for Linux C++23, Windows x64 MSVC C++23, COM/TSF export checks, and Inno Setup verification.
 - `installer/windows/suborno_installer.iss` — Inno Setup 6 production installer script (`Suborno-Setup-x64.exe`).
