@@ -162,7 +162,7 @@ begin
     begin
       Log('ERROR: Suborno.exe could not shut down cleanly before file replacement.');
       if not WizardSilent() then
-        MsgBox('Close Suborno and applications using its keyboard service, then run Setup again.', mbError, MB_OK);
+        MsgBox('Close Suborno, then run Setup again.', mbError, MB_OK);
       Result := False;
       Exit;
     end;
@@ -193,7 +193,7 @@ begin
   begin
     Log('ERROR: Could not start Suborno uninstall preparation. Win32 error=' + IntToStr(ErrorCode));
     if not UninstallSilent() then
-      MsgBox('Suborno could not prepare a safe uninstall. Close applications using the Suborno keyboard service and retry.', mbError, MB_OK);
+      MsgBox('Suborno could not prepare a safe uninstall. Close any application that still has the Suborno helper DLL loaded and retry.', mbError, MB_OK);
     Result := False;
     Exit;
   end;
@@ -275,7 +275,7 @@ begin
         RollbackRegistration();
         if not WizardSilent() then
         begin
-          MsgBox('Suborno IME failed to verify Windows TSF registration. Partial registration has been rolled back.', mbError, MB_OK);
+          MsgBox('Suborno failed to verify the English-only Windows input configuration. Partial registration has been rolled back.', mbError, MB_OK);
         end;
         Abort();
       end;
