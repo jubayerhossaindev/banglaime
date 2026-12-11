@@ -4,21 +4,20 @@ Suborno IME verification is split into portable engine tests, Windows integratio
 
 ## Latest automated acceptance evidence
 
-### GitHub Actions run #108
+### GitHub Actions run #114
 
-- Commit: `c94ef37d0aacc568851d7a95ebb531a566b5786a` (PR #2 validation head).
+- Commit: `e93a44bb834102609e48d7534d582c467af912b8` (PR #2 validation head).
 - Overall result: SUCCESS on Linux and Windows x64.
 - Linux C++23: GCC 13.3.0; CTest passed 31/31 and standalone strict `g++ -std=c++23 -Werror` verification passed 31/31.
-- Windows x64: MSVC C++23 `/W4 /WX`; native engine, `SubornoTSF.dll`, `Suborno.exe`, CTest and required COM exports passed.
-- Installer compiled and silent install/uninstall completed successfully.
-- Exactly one Suborno TSF profile (`Suborno IME`) was registered under English (United States), `0x0409`. All four legacy layout-specific profile GUIDs were verified absent after install.
-- A separate TSF-enabled Rich Edit 4.1 host verified Borno, Avro, Khipro, National and Probhat typing while the same single Suborno profile remained active. No layout change activated a second Windows input profile.
-- Live settings regression passed: external `ImeEnabled=false` passed raw ASCII; switching it back to `true` restored phonetic conversion.
-- First-launch and profile migration verification passed. The app activated the single Suborno profile for the current desktop session; a one-time migration marker ensures older five-profile installations are reactivated once after upgrade.
-- Tray lifecycle and graceful shutdown passed. Silent uninstall removed the COM server, the single current profile and legacy profile registrations.
-- Elevated install/uninstall preserved the current user's HKCU registry sentinel and SHA-256-checked `%APPDATA%\\Suborno` file sentinel.
-- Installer SHA-256: `4E993B83F60AE4F15E90417CC97F9836FBEAA197B3DEC2D419E014598A17FF15`.
-- Installer artifact: 2,399,920 bytes (about 2.40 MB). The artifact is unsigned; Authenticode signing and interactive Word/File Explorer/browser acceptance remain release gates.
+- Windows x64: MSVC C++23 `/W4 /WX`; engine, `SubornoTSF.dll`, `Suborno.exe`, CTest and required COM exports passed.
+- Inno Setup generated the x64 installer; silent install and uninstall completed successfully.
+- Exactly one Suborno TSF profile (`Suborno IME`) was registered under English (United States), `0x0409`. All four legacy layout-specific profile GUIDs were absent after installation.
+- Rich Edit 4.1 typing passed for Borno, Avro, Khipro, National and Probhat while the same single Suborno profile remained active.
+- **OSK input regression passed:** CI launched the real installed `Suborno.exe --osk`, clicked its A, M, I and Space keys with mouse input while Rich Edit retained keyboard focus, and verified the target editor received `আমি `. Focus remained on the Rich Edit control after each OSK click.
+- The OSK now captures the external foreground editor and its focused child before the tray menu opens, restores that focus before injecting keys, and checks the full `SendInput` result. A second-instance `--osk` command is routed to the running tray host instead of opening Settings.
+- Live settings regression, tray shutdown, COM cleanup and uninstall all passed. Elevated install/uninstall preserved both current-user registry and SHA-256-checked AppData file sentinels.
+- Installer SHA-256: `1F37735EA36B93FE8C485AF0F7743C5649104C0EBAFCE4CF0B9CDA963912F1DF`.
+- Installer size: 2,400,547 bytes (about 2.40 MB). The artifact is unsigned; Authenticode signing and acceptance in Word/File Explorer/browser remain release gates.
 
 ### GitHub Actions run #81
 
@@ -64,22 +63,23 @@ Suborno IME verification is split into portable engine tests, Windows integratio
 
 | Gate | Required evidence | Status |
 |---|---|---|
-| Linux C++23 engine tests | 31/31 | PASS (run #108) |
-| Direct strict C++23 verification | `g++ -std=c++23 -Werror` | 31/31 PASS (run #108) |
-| Windows x64 strict build | MSVC C++23 `/W4 /WX` | PASS (run #108) |
-| Windows CTest | CTest success | PASS (run #108) |
-| COM DLL exports | Four required exports verified by dumpbin | PASS (run #108) |
-| Tray lifecycle | `--tray` starts and `--quit` exits | PASS (run #108) |
-| Installer compilation | `Suborno-Setup-x64.exe` generated | PASS (run #108) |
-| Silent installation and file deployment | Required binaries and assets exist | PASS (run #108) |
-| COM registration | CLSID, exact `InProcServer32` path, exactly one `0x0409` Suborno profile and absence of all four legacy profiles | PASS (run #108) |
-| TSF typing smoke test | Rich Edit 4.1, all five internal layouts through the same active Suborno profile and live settings refresh | PASS (run #108) |
-| Silent uninstall | COM server, the single Suborno profile and all four legacy registrations removed | PASS (run #108) |
-| Installer user-context handling | Elevated install/uninstall preserve a current-user registry sentinel; static guards reject per-user registry and profile paths | PASS (run #108) |
-| Per-user file preservation | SHA-256 checked `%APPDATA%\\Suborno` sentinel survives elevated install and uninstall | PASS (run #108) |
-| First-launch activation | Fresh process confirms Borno Phonetic is active for the current desktop session after first app launch | PASS (run #108) |
-| Tray shutdown | `--quit` waits for the original tray process and the process exits before uninstall | PASS (run #108) |
-| Installer/uninstaller deadlines | CI fails and terminates processes that exceed bounded install/uninstall waits | PASS (run #108) |
+| Linux C++23 engine tests | 31/31 | PASS (run #114) |
+| Direct strict C++23 verification | `g++ -std=c++23 -Werror` | 31/31 PASS (run #114) |
+| Windows x64 strict build | MSVC C++23 `/W4 /WX` | PASS (run #114) |
+| Windows CTest | CTest success | PASS (run #114) |
+| COM DLL exports | Four required exports verified by dumpbin | PASS (run #114) |
+| Tray lifecycle | `--tray` starts and `--quit` exits | PASS (run #114) |
+| Installer compilation | `Suborno-Setup-x64.exe` generated | PASS (run #114) |
+| Silent installation and file deployment | Required binaries and assets exist | PASS (run #114) |
+| COM registration | CLSID, exact `InProcServer32` path, exactly one `0x0409` Suborno profile and absence of all four legacy profiles | PASS (run #114) |
+| TSF typing smoke test | Rich Edit 4.1, five internal layouts through the same active profile and live settings refresh | PASS (run #114) |
+| OSK mouse-to-TSF input | Click A/M/I/Space on the actual OSK; verify `আমি ` in the previously focused Rich Edit with focus retained | PASS (run #114) |
+| Silent uninstall | COM server, the single Suborno profile and all four legacy registrations removed | PASS (run #114) |
+| Installer user-context handling | Elevated install/uninstall preserve a current-user registry sentinel; static guards reject per-user registry and profile paths | PASS (run #114) |
+| Per-user file preservation | SHA-256 checked `%APPDATA%\\Suborno` sentinel survives elevated install and uninstall | PASS (run #114) |
+| First-launch activation | Fresh process confirms Borno Phonetic is active for the current desktop session after first app launch | PASS (run #114) |
+| Tray shutdown | `--quit` waits for the original tray process and the process exits before uninstall | PASS (run #114) |
+| Installer/uninstaller deadlines | CI fails and terminates processes that exceed bounded install/uninstall waits | PASS (run #114) |
 | Interactive application acceptance | Notepad, Word, browser and VS Code across all layouts | Pending manual desktop acceptance |
 | Mixed-DPI and accessibility | Per-monitor DPI, UI Automation and keyboard-only checks | Pending manual desktop acceptance |
 | Upgrade/rollback matrix | Upgrade over a previous release and forced registration-failure rollback | Pending dedicated Windows tests |
