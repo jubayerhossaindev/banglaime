@@ -148,6 +148,16 @@ void WriteUninstallCleanupDiagnostic(const std::wstring& message) {
   CloseHandle(logFile);
 }
 
+void RemoveUninstallCleanupDiagnostic() {
+  wchar_t temporaryDirectory[MAX_PATH + 1] = {};
+  const DWORD directoryLength =
+      GetTempPathW(static_cast<DWORD>(ARRAYSIZE(temporaryDirectory)), temporaryDirectory);
+  if (directoryLength == 0 || directoryLength >= ARRAYSIZE(temporaryDirectory)) return;
+  std::wstring logPath(temporaryDirectory, directoryLength);
+  logPath += L"Suborno-UninstallCleanup.log";
+  DeleteFileW(logPath.c_str());
+}
+
 // Delete only this installation's own user data. If UAC used credentials for
 // another administrator, the owner marker will not match and no other user's
 // registry or profile data will be touched.
@@ -250,6 +260,7 @@ bool CleanupInstallOwnerDataForCurrentUser() {
 
   WriteUninstallCleanupDiagnostic(L"Current-user Suborno registry cleanup completed.");
   WriteUninstallCleanupDiagnostic(L"Current-user uninstall cleanup succeeded.");
+  RemoveUninstallCleanupDiagnostic();
   return true;
 }
 
