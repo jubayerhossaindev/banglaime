@@ -45,7 +45,8 @@ jobs:
           $baselineLine = git ls-remote https://github.com/microsoft/vcpkg.git HEAD
           if ($LASTEXITCODE -ne 0 -or -not $baselineLine) { throw 'Could not resolve the official vcpkg registry baseline.' }
           $baseline = ($baselineLine -split '\s+')[0]
-          if ($baseline.Length -ne 40 -or $baseline -notmatch '^[0-9a-f]+
+          if ($baseline.Length -ne 40 -or $baseline -notmatch '^[0-9a-f]+$') { throw "Invalid vcpkg baseline: $baseline" }
+          $manifest = Get-Content vcpkg.json -Raw | ConvertFrom-Json
           $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath vcpkg.json -Encoding utf8NoBOM
           Write-Host "Using vcpkg baseline: $baseline"
           & $vcpkg install --triplet x64-windows-static --disable-metrics
