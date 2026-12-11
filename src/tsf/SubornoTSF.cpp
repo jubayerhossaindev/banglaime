@@ -747,6 +747,11 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid,
   if (static_cast<uint32_t>(layout) == 0) return S_OK;
 
   if (isActivated) {
+    // Finish the outgoing profile's composition before changing the active layout.
+    RequestSimpleCommit();
+    showingNextWordPredictions_ = false;
+    CandidateWindow::GetInstance().ClearCandidates();
+
     // Each registered BornoTSF-style TSF profile selects its matching internal
     // C++23 layout. Preserve all other user preferences when Windows switches.
     auto settings = SettingsStore::Load();
