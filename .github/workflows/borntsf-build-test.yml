@@ -115,6 +115,20 @@ jobs:
           & "$env:WINDIR\System32\regsvr32.exe" /s "$dll"
           if ($LASTEXITCODE -ne 0) { throw "regsvr32 failed: $LASTEXITCODE" }
 
+          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          $probeSource = (Resolve-Path tests\borntsf_profile_registration_probe.cpp).Path
+          $probeExe = Join-Path $PWD artifacts\borntsf_profile_registration_probe.exe
+          $probeBuild = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE "' + $probeSource + '" /Fe:"' + $probeExe + '" /link ole32.lib user32.lib msctf.lib uuid.lib'
+          cmd.exe /d /s /c $probeBuild
+          if ($LASTEXITCODE -ne 0) { throw "Profile registration probe compile failed: $LASTEXITCODE" }
+          $probe = Start-Process -FilePath $probeExe -PassThru -Wait -NoNewWindow
+          if ($probe.ExitCode -ne 0) {
+            throw "Profile manager registration/enumeration probe failed: $($probe.ExitCode). Inspect its HRESULT output above."
+          }
+          Write-Host 'PASS: TSF profile manager enumerated all five BornoTSF profiles after registration probe.'
+
           $clsid = '{E81A2B3C-4F5D-6E7A-8B9C-0D1E2F3A4B5C}'
           $machineBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
           $userBase = "Registry::HKEY_CURRENT_USER\Software\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
