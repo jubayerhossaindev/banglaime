@@ -11,6 +11,9 @@
 #include <atomic>
 #include <string>
 
+static_assert(TEXTSERVICE_LANGID == 0x0845,
+              "Suborno TSF profiles must use Bengali (Bangladesh), not Bengali (India).");
+
 void DllAddRef();
 void DllRelease();
 
