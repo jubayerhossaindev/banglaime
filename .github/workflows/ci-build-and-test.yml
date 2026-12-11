@@ -258,10 +258,7 @@ jobs:
           Write-Host "[PASS] No Suborno keyboard profile is registered; Windows retains its built-in English keyboard only."
           $installedExe = Join-Path $installDir "Suborno.exe"
 
-          # Launch the native tray UI. No Suborno TSF keyboard profile is installed.
-          $trayProcess = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
-
-          # Launch installed Suborno.exe and gracefully shut down before uninstallation          # Launch installed Suborno.exe and gracefully shut down before uninstallation
+          # Launch the installed Win32 tray host; no Suborno keyboard profile is registered.
           $trayProcess = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 2
           if ($trayProcess.HasExited) {
