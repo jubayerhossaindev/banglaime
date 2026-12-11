@@ -167,6 +167,18 @@ begin
   end;
 end;
 
+function IsLegacyTsfProfileAbsent(const ProfileGuid: String): Boolean;
+var
+  ProfileKey: String;
+begin
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
+  Result := not RegKeyExists(HKLM64, ProfileKey);
+  if not Result then
+  begin
+    Log('ERROR: Legacy Suborno TSF profile must not be visible in Windows input switcher: ' + ProfileKey);
+  end;
+end;
+
 function VerifyTsfRegistration(): Boolean;
 var
   InprocVal: String;
@@ -182,11 +194,12 @@ begin
     Log('ERROR: COM InProcServer32 points to an unexpected DLL path: ' + InprocVal);
     Exit;
   end;
+  { One Suborno TSF profile only; all five typing layouts live inside the app. }
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then Exit;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then Exit;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then Exit;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then Exit;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then Exit;
+  if not IsLegacyTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then Exit;
+  if not IsLegacyTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then Exit;
+  if not IsLegacyTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then Exit;
+  if not IsLegacyTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then Exit;
   Result := True;
 end;
 
