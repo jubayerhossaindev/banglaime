@@ -60,8 +60,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
-Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion restartreplace
-Source: "{#StagingDir}\{#MyTsfDllName}"; DestDir: "{app}"; Flags: ignoreversion restartreplace regserver 64bit
+Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagingDir}\{#MyTsfDllName}"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit uninsrestartdelete
 Source: "{#StagingDir}\LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
@@ -77,12 +77,16 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--register-install-owner"; Flags: runhidden waituntilterminated runasoriginaluser
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
 
 [UninstallRun]
-; Gracefully shut down running Suborno.exe before TSF DLL unregistration
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--uninstall-cleanup"; RunOnceId: "SubornoCleanCurrentUserData"; Flags: runhidden waituntilterminated runasoriginaluser
+
+[UninstallDelete]
+Type: dirifempty; Name: "{app}"
 
 [Code]
 function CompareVersions(const V1, V2: String): Integer;
@@ -150,7 +154,15 @@ begin
   AppExe := ExpandConstant('{autopf64}\{#MyAppName}\{#MyAppExeName}');
   if FileExists(AppExe) then
   begin
-    Exec(AppExe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ErrorCode);
+    if not Exec(AppExe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ErrorCode) or
+       (ErrorCode <> 0) then
+    begin
+      Log('ERROR: Suborno.exe could not shut down cleanly before file replacement.');
+      if not WizardSilent() then
+        MsgBox('Close Suborno and applications using its keyboard service, then run Setup again.', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
     Sleep(300);
   end;
 end;
@@ -241,6 +253,5 @@ begin
   end;
 end;
 
-{ User settings and per-user files are intentionally not modified by this
-  elevated, machine-wide installer or uninstaller. They belong to the Windows
-  account running Suborno.exe and are managed by the application. }
+{ The install-owner marker is recorded under the original interactive user.
+  Uninstall cleanup checks this marker before removing HKCU and APPDATA data. }
