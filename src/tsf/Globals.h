@@ -34,11 +34,11 @@ extern std::atomic<DWORD> g_currentLayout;
 
 // CLSID & Profile GUIDs (Suborno IME unique identifiers)
 extern const CLSID SubornoTSFCLSID;
-extern const GUID GuidProfileBornoPhonetic;
-extern const GUID GuidProfileAvroPhonetic;
-extern const GUID GuidProfileKhipro;
-extern const GUID GuidProfileNational;
-extern const GUID GuidProfileProbhat;
+extern const GUID GuidProfileSuborno;
+extern const GUID GuidLegacyProfileAvroPhonetic;
+extern const GUID GuidLegacyProfileKhipro;
+extern const GUID GuidLegacyProfileNational;
+extern const GUID GuidLegacyProfileProbhat;
 extern const GUID GuidToggleImePreserveKey;
 extern const GUID GuidLangBarIMEMode;
 extern const GUID GuidDisplayAttributeInput;

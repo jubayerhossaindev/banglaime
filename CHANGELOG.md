@@ -2,6 +2,14 @@
 
 All notable changes to **Suborno IME** are documented in this file.
 
+## [1.0.3] - 2026-12-11
+
+### Fixed
+- Windows input switching now registers one **English (United States) → Suborno** TSF profile instead of exposing five separate layout entries.
+- Upgrade registration removes the four legacy Avro, Khipro, National and Probhat profiles while preserving the selected internal layout.
+- Borno Phonetic, Avro Phonetic, Khipro, National and Probhat remain selectable from the Suborno tray menu.
+- Windows integration tests activate one TSF profile and verify real typing across all five internal layouts.
+
 ## [1.0.2] - 2026-12-11
 
 ### Fixed

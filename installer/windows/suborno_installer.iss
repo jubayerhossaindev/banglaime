@@ -156,10 +156,6 @@ var
 begin
   ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
   Result := RegKeyExists(HKLM64, ProfileKey);
-  if not Result then
-  begin
-    Log('ERROR: TSF LanguageProfile registry key missing: ' + ProfileKey);
-  end;
 end;
 
 function VerifyTsfRegistration(): Boolean;
@@ -177,7 +173,11 @@ begin
     Log('ERROR: COM InProcServer32 points to an unexpected DLL path: ' + InprocVal);
     Exit;
   end;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then Exit;
+  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then
+  begin
+    Log('ERROR: The canonical Suborno TSF profile is missing.');
+    Exit;
+  end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then Exit;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then Exit;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then Exit;

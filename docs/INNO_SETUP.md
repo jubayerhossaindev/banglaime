@@ -33,11 +33,13 @@ No `.pdb` debug symbols, build folders, source files, or `System32`/`SysWOW64` D
    - Inno Setup detects processes using the files being replaced, including `Suborno.exe` and `SubornoTSF.dll`.
    - Silent installations close those processes before file replacement; `RestartApplications=no` prevents the previous tray process from being restarted against the new binaries.
    - Because the decision is based on the files in use, it works with the selected `{app}` directory, including custom paths. No nested installer-launched copy of `Suborno.exe` is required.
-3. **`CurStepChanged(ssPostInstall)`**:
-   - Verifies both `HKCR64\CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\InProcServer32` and `HKLM64\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\LanguageProfile\0x00000409\{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`.
-   - If missing, retries 64-bit `regsvr32.exe /s "{app}\SubornoTSF.dll"`.
-   - If verification still fails, calls `RollbackRegistration()` (`regsvr32 /u /s`) and aborts cleanly.
-4. **`[UninstallRun]`**:
+3. **`DllRegisterServer` during install/upgrade**:
+   - Registers exactly one TSF profile, `Suborno`, under English (United States) (`0x0409`), using stable profile GUID `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`.
+   - Removes the four legacy per-layout profile GUIDs from previous releases (Avro, Khipro, National and Probhat), preventing duplicate Windows input-switcher entries after upgrades.
+4. **`CurStepChanged(ssPostInstall)`**:
+   - Verifies the COM `InProcServer32` path and the single canonical `Suborno` language profile.
+   - Fails installation verification if any of the four legacy per-layout profile registry keys remains.
+5. **`[UninstallRun]`**:
    - Sends `Suborno.exe --quit` and waits for the tray process to exit before Inno unregisters and removes the TSF DLL.
    - Always preserves per-user settings and custom dictionaries. The elevated machine-wide uninstaller never deletes another user's profile data.
 

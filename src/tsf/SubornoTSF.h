@@ -146,7 +146,6 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
 
   void InitEngineResources();
   void SyncGlobalSettings();
-  void ApplyProfileGuid(REFGUID guidProfile);
 
   HRESULT EnsureComposition(TfEditCookie ec, ITfContext* pContext);
   HRESULT SetCompositionText(TfEditCookie ec, ITfContext* pContext, const std::wstring& text);

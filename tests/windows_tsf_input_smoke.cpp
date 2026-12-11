@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Windows integration smoke test for the installed Suborno TSF profiles.
+// Windows integration smoke test for one Suborno TSF profile and five internal layouts.
 // Requires an interactive Windows input desktop; returns 77 when none is available.
 
 #define _RICHEDIT_VER 0x0800
 #include "../src/tsf/Globals.h"
 
 #include <richedit.h>
+#include <array>
 
 #include <array>
 #include <iostream>
@@ -17,8 +18,8 @@ namespace {
 constexpr int kSkipExitCode = 77;
 constexpr wchar_t kHostWindowClass[] = L"SubornoTsfInputSmokeHost";
 
-struct ProfileTestCase {
-  const GUID* profile;
+struct LayoutTestCase {
+  DWORD layoutId;
   const wchar_t* name;
   const char* input;
   const wchar_t* expected;
@@ -39,6 +40,29 @@ void PumpMessages(DWORD durationMs) {
     }
     Sleep(5);
   } while (GetTickCount64() < deadline);
+}
+
+bool SetCurrentLayout(DWORD layoutId) {
+  HKEY settingsKey = nullptr;
+  const LSTATUS openStatus = RegCreateKeyExW(
+      HKEY_CURRENT_USER, L"Software\\Suborno", 0, nullptr, 0,
+      KEY_SET_VALUE, nullptr, &settingsKey, nullptr);
+  if (openStatus != ERROR_SUCCESS) {
+    std::cerr << "[FAIL] Could not open Suborno settings, Win32 error="
+              << openStatus << '\\n';
+    return false;
+  }
+
+  const LSTATUS writeStatus = RegSetValueExW(
+      settingsKey, L"CurrentLayout", 0, REG_DWORD,
+      reinterpret_cast<const BYTE*>(&layoutId), sizeof(layoutId));
+  RegCloseKey(settingsKey);
+  if (writeStatus != ERROR_SUCCESS) {
+    std::cerr << "[FAIL] Could not set CurrentLayout=" << layoutId
+              << ", Win32 error=" << writeStatus << '\\n';
+    return false;
+  }
+  return true;
 }
 
 bool IsInteractiveInputDesktopAvailable() {
@@ -156,78 +180,34 @@ void DumpServiceDiagnostics() {
 }
 
 
-bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
-                    HWND hostWindow,
-                    HWND editControl,
-                    HKL keyboardLayout,
-                    const ProfileTestCase& testCase) {
-  // Reset the text store and establish the target editor focus before changing
-  // the active TSF profile. Resetting Rich Edit after profile activation can
-  // transiently change its TSF document manager and move the key sink to the
-  // background while the smoke test is sending input.
+bool RunLayoutTest(HWND hostWindow,
+                   HWND editControl,
+                   HKL keyboardLayout,
+                   const LayoutTestCase& testCase) {
+  // The active Windows profile remains GuidProfileSuborno for every layout.
+  // OnKeyDown reloads CurrentLayout from HKCU before processing each key.
+  if (!SetCurrentLayout(testCase.layoutId)) return false;
+
   SetWindowTextW(editControl, L"");
   SendMessageW(editControl, EM_SETSEL, 0, 0);
-  const BOOL initialForegroundRequest = SetForegroundWindow(hostWindow);
+  const BOOL foregroundRequest = SetForegroundWindow(hostWindow);
   SetFocus(editControl);
   PumpMessages(100);
   if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
-    std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus before "
-              << "profile activation. SetForegroundWindow="
-              << (initialForegroundRequest ? 1 : 0)
+    std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus for "
+              << testCase.name << ". SetForegroundWindow="
+              << (foregroundRequest ? 1 : 0)
               << ", foreground=" << GetForegroundWindow()
               << ", host=" << hostWindow
               << ", focus=" << GetFocus()
-              << ", edit=" << editControl << '\n';
-    return false;
-  }
-
-  const HRESULT activationResult = profileManager->ActivateProfile(
-      TF_PROFILETYPE_INPUTPROCESSOR,
-      TEXTSERVICE_LANGID,
-      suborno::tsf::SubornoTSFCLSID,
-      *testCase.profile,
-      nullptr,
-      TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
-  if (FAILED(activationResult) || activationResult == S_FALSE) {
-    std::wcerr << L"[FAIL] Activate profile " << testCase.name
-               << L", HRESULT=0x" << std::hex
-               << static_cast<unsigned long>(activationResult) << L"\n";
-    return false;
-  }
-
-  PumpMessages(250);
-
-  TF_INPUTPROCESSORPROFILE activeProfile{};
-  const HRESULT activeProfileResult =
-      profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
-  if (FAILED(activeProfileResult) || activeProfileResult == S_FALSE ||
-      !IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) ||
-      !IsEqualGUID(activeProfile.guidProfile, *testCase.profile)) {
-    std::wcerr << L"[FAIL] Active profile mismatch for " << testCase.name
-               << L", HRESULT=0x" << std::hex
-               << static_cast<unsigned long>(activeProfileResult)
-               << L", active CLSID=" << activeProfile.clsid.Data1
-               << L", active profile=" << activeProfile.guidProfile.Data1 << L"\n";
-    return false;
-  }
-
-  // Reassert focus only if profile activation actually moved it. Avoid
-  // SetActiveWindow here: SetForegroundWindow + child SetFocus are sufficient.
-  if (GetForegroundWindow() != hostWindow) SetForegroundWindow(hostWindow);
-  if (GetFocus() != editControl) SetFocus(editControl);
-  PumpMessages(100);
-  if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
-    std::cerr << "[FAIL] Test editor lost foreground keyboard focus after profile "
-              << "activation. foreground=" << GetForegroundWindow()
-              << ", host=" << hostWindow
-              << ", focus=" << GetFocus()
-              << ", edit=" << editControl << '\n';
+              << ", edit=" << editControl << '\\n';
     return false;
   }
 
   if (!SendText(testCase.input, keyboardLayout)) {
-    std::cerr << "[FAIL] SendInput for input " << testCase.input
-              << ", GetLastError=" << GetLastError() << '\n';
+    std::cerr << "[FAIL] SendInput for " << testCase.name
+              << " input " << testCase.input
+              << ", GetLastError=" << GetLastError() << '\\n';
     return false;
   }
 
@@ -235,8 +215,10 @@ bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
   const std::wstring actual = ReadControlText(editControl);
   if (actual != testCase.expected) {
     DumpServiceDiagnostics();
-    std::cerr << "[FAIL] input=" << testCase.input << " expected-utf16:";
-    for (const wchar_t* codeUnit = testCase.expected; *codeUnit != L'\0'; ++codeUnit) {
+    std::cerr << "[FAIL] layout=";
+    std::wcerr << testCase.name;
+    std::cerr << " input=" << testCase.input << " expected-utf16:";
+    for (const wchar_t* codeUnit = testCase.expected; *codeUnit != L'\\0'; ++codeUnit) {
       std::cerr << " 0x" << std::hex
                 << static_cast<unsigned int>(static_cast<unsigned short>(*codeUnit));
     }
@@ -245,11 +227,11 @@ bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
       std::cerr << " 0x" << std::hex
                 << static_cast<unsigned int>(static_cast<unsigned short>(codeUnit));
     }
-    std::cerr << std::dec << '\n';
+    std::cerr << std::dec << '\\n';
     return false;
   }
 
-  std::cout << "[PASS] " << testCase.input << '\n';
+  std::wcout << L"[PASS] " << testCase.name << L"\\n";
   return true;
 }
 
@@ -342,12 +324,45 @@ int wmain() {
     return 1;
   }
 
-  const std::array<ProfileTestCase, 5> testCases = {{
-      {&suborno::tsf::GuidProfileBornoPhonetic, L"Borno Phonetic", "ami ", L"আমি "},
-      {&suborno::tsf::GuidProfileAvroPhonetic, L"Avro Phonetic", "bangla ", L"বাংলা "},
-      {&suborno::tsf::GuidProfileKhipro, L"Khipro", "baxla ", L"বাংলা "},
-      {&suborno::tsf::GuidProfileNational, L"National", "hfQVf ", L"বাংলা "},
-      {&suborno::tsf::GuidProfileProbhat, L"Probhat", "baLla ", L"বাংলা "},
+  const HRESULT activationResult = profileManager->ActivateProfile(
+      TF_PROFILETYPE_INPUTPROCESSOR,
+      TEXTSERVICE_LANGID,
+      suborno::tsf::SubornoTSFCLSID,
+      suborno::tsf::GuidProfileSuborno,
+      nullptr,
+      TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+  if (FAILED(activationResult) || activationResult == S_FALSE) {
+    std::cerr << "[FAIL] Could not activate the single Suborno profile, HRESULT=0x"
+              << std::hex << static_cast<unsigned long>(activationResult) << "\\n";
+    profileManager->Release();
+    DestroyWindow(hostWindow);
+    FreeLibrary(richEditModule);
+    CoUninitialize();
+    return 1;
+  }
+  PumpMessages(250);
+
+  TF_INPUTPROCESSORPROFILE activeProfile{};
+  const HRESULT activeProfileResult =
+      profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
+  if (FAILED(activeProfileResult) || activeProfileResult == S_FALSE ||
+      !IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) ||
+      !IsEqualGUID(activeProfile.guidProfile, suborno::tsf::GuidProfileSuborno)) {
+    std::cerr << "[FAIL] Windows did not activate the single Suborno TSF profile. HRESULT=0x"
+              << std::hex << static_cast<unsigned long>(activeProfileResult) << "\\n";
+    profileManager->Release();
+    DestroyWindow(hostWindow);
+    FreeLibrary(richEditModule);
+    CoUninitialize();
+    return 1;
+  }
+
+  const std::array<LayoutTestCase, 5> testCases = {{
+      {1, L"Borno Phonetic", "ami ", L"আমি "},
+      {3, L"Avro Phonetic", "bangla ", L"বাংলা "},
+      {2, L"Khipro", "baxla ", L"বাংলা "},
+      {5, L"National (Jatiyo)", "hfQVf ", L"বাংলা "},
+      {6, L"Probhat", "baLla ", L"বাংলা "},
   }};
 
   SetForegroundWindow(hostWindow);
@@ -356,7 +371,7 @@ int wmain() {
 
   bool passed = true;
   for (const auto& testCase : testCases) {
-    if (!RunProfileTest(profileManager, hostWindow, editControl, keyboardLayout, testCase)) {
+    if (!RunLayoutTest(hostWindow, editControl, keyboardLayout, testCase)) {
       passed = false;
       break;
     }
@@ -368,7 +383,7 @@ int wmain() {
   CoUninitialize();
 
   if (passed) {
-    std::cout << "[PASS] All five installed TSF profiles typed into Rich Edit 4.1.\n";
+    std::cout << "[PASS] All five layouts typed under one Suborno TSF profile in Rich Edit 4.1.\n";
     exitCode = 0;
   }
   return exitCode;

@@ -221,40 +221,6 @@ void SubornoTSF::SyncGlobalSettings() {
   g_currentLayout.store(static_cast<DWORD>(st.currentLayout));
 }
 
-void SubornoTSF::ApplyProfileGuid(REFGUID guidProfile) {
-  using suborno::engine::LayoutId;
-  auto st = engine_.GetSettings();
-  bool matchedProfile = true;
-  if (IsEqualGUID(guidProfile, GuidProfileBornoPhonetic)) {
-    st.currentLayout = LayoutId::BornoPhonetic;
-  } else if (IsEqualGUID(guidProfile, GuidProfileAvroPhonetic)) {
-    st.currentLayout = LayoutId::AvroPhonetic;
-  } else if (IsEqualGUID(guidProfile, GuidProfileKhipro)) {
-    st.currentLayout = LayoutId::Khipro;
-  } else if (IsEqualGUID(guidProfile, GuidProfileNational)) {
-    st.currentLayout = LayoutId::National;
-  } else if (IsEqualGUID(guidProfile, GuidProfileProbhat)) {
-    st.currentLayout = LayoutId::Probhat;
-  } else {
-    matchedProfile = false;
-  }
-  if (!matchedProfile) return;
-
-  // OnKeyDown refreshes settings from the shared store. Persist the profile
-  // selection here so that a Win+Space/Language Bar switch is not immediately
-  // overwritten by the previously stored layout on the next keystroke.
-  engine_.SetSettings(st);
-  CandidateWindow::GetInstance().ApplySettings(st);
-  if (SettingsStore::Save(st)) {
-    SettingsStore::NotifySettingsChanged();
-  } else {
-    OutputDebugStringW(L"Suborno IME: failed to persist the activated TSF profile layout.\n");
-  }
-  SyncGlobalSettings();
-  if (pLangBarButton_) {
-    pLangBarButton_->UpdateUI();
-  }
-}
 
 STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClientId, DWORD dwFlags) {
   TraceTsfActivation("ActivateEx begin");
@@ -761,11 +727,13 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid,
                      S_OK, guidProfile.Data1);
   if (!IsEqualCLSID(clsid, SubornoTSFCLSID)) return S_OK;
   if (isActivated) {
-    ApplyProfileGuid(guidProfile);
+    if (!IsEqualGUID(guidProfile, GuidProfileSuborno)) return S_OK;
+    // Windows activates the single Suborno service profile. It must not reset
+    // the independently persisted Borno/Avro/Khipro/National/Probhat layout.
     if (pLangBarButton_) {
       pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, FALSE);
     }
-  } else if (pLangBarButton_) {
+  } else if (IsEqualGUID(guidProfile, GuidProfileSuborno) && pLangBarButton_) {
     pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, TRUE);
   }
   return S_OK;

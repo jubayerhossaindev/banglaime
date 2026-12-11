@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(SubornoIME VERSION 1.0.2 LANGUAGES CXX)
+project(SubornoIME VERSION 1.0.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -53,7 +53,7 @@ if(WIN32)
     src/tsf/Globals.cpp
   )
   target_include_directories(suborno_tsf_input_smoke PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-  target_link_libraries(suborno_tsf_input_smoke PRIVATE user32 ole32 shell32)
+  target_link_libraries(suborno_tsf_input_smoke PRIVATE user32 ole32 shell32 advapi32)
   target_compile_definitions(suborno_tsf_input_smoke PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
   if(MSVC)
     target_compile_options(suborno_tsf_input_smoke PRIVATE /W4 /WX /utf-8 /permissive-)

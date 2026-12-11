@@ -9,7 +9,7 @@
 2. Run `Suborno-Setup-x64.exe` (UAC will prompt for Administrator privileges so `SubornoTSF.dll` can be registered per-machine in COM/TSF).
 3. Accept the **GNU GPL v3.0 or later** license.
 4. Optionally select **Create Desktop shortcut**.
-5. Complete installation. Suborno registers its native TSF component and verifies all five profiles. No files are copied to `System32` or `SysWOW64`.
+5. Complete installation. Suborno registers its native TSF component and verifies exactly one Suborno input profile. No files are copied to `System32` or `SysWOW64`.
 
 Autostart is a per-user preference. After launching Suborno, open **Settings → General → Start with Windows**. The native application creates its own current-user Run entry; the elevated machine-wide installer does not modify another user's profile.
 

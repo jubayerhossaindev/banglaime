@@ -8,7 +8,6 @@
 #include "RegKey.h"
 #include "SettingsStore.h"
 
-#include <algorithm>
 #include <array>
 #include <string>
 
@@ -27,19 +26,21 @@ const std::array<GUID, 7> kSupportCategories = {
     GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
 };
 
-struct ProfileItem {
-  const GUID* guid;
-  const wchar_t* desc;
-  DWORD layoutId;
-};
-
-constexpr std::array<ProfileItem, 5> kProfileItems = {{
-    {&GuidProfileBornoPhonetic, L"Suborno - Borno Phonetic", 1},
-    {&GuidProfileAvroPhonetic, L"Suborno - Avro Phonetic", 3},
-    {&GuidProfileKhipro, L"Suborno - Khipro", 2},
-    {&GuidProfileNational, L"Suborno - National (Jatiyo)", 5},
-    {&GuidProfileProbhat, L"Suborno - Probhat", 6},
+constexpr std::array<const GUID*, 4> kLegacyProfileGuids = {{
+    &GuidLegacyProfileAvroPhonetic,
+    &GuidLegacyProfileKhipro,
+    &GuidLegacyProfileNational,
+    &GuidLegacyProfileProbhat,
 }};
+
+void UnregisterLegacyProfiles(ITfInputProcessorProfileMgr* profileManager) {
+  if (!profileManager) return;
+  for (const GUID* legacyGuid : kLegacyProfileGuids) {
+    if (legacyGuid) {
+      profileManager->UnregisterProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *legacyGuid, 0);
+    }
+  }
+}
 
 }  // namespace
 
@@ -87,81 +88,62 @@ void UnregisterServer() {
 }
 
 BOOL RegisterProfiles() {
-  ITfInputProcessorProfileMgr* pMgr = nullptr;
-  HRESULT hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&pMgr));
-  if (FAILED(hr) || !pMgr) {
-    return FALSE;
-  }
+  ITfInputProcessorProfileMgr* profileManager = nullptr;
+  HRESULT hr = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
+  if (FAILED(hr) || !profileManager) return FALSE;
 
-  ITfInputProcessorProfiles* pProfiles = nullptr;
-  hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                        IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&pProfiles));
-  if (FAILED(hr) || !pProfiles) {
-    pMgr->Release();
+  ITfInputProcessorProfiles* profiles = nullptr;
+  hr = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&profiles));
+  if (FAILED(hr) || !profiles) {
+    profileManager->Release();
     return FALSE;
   }
 
   wchar_t iconFile[MAX_PATH] = {};
-  const DWORD iconLen = GetModuleFileNameW(g_dllInstance, iconFile, ARRAYSIZE(iconFile));
-  const bool hasIcon = (iconLen > 0 && iconLen < ARRAYSIZE(iconFile));
+  const DWORD iconLength = GetModuleFileNameW(g_dllInstance, iconFile, ARRAYSIZE(iconFile));
+  const bool hasIcon = iconLength > 0 && iconLength < ARRAYSIZE(iconFile);
+  constexpr wchar_t kProfileDescription[] = L"Suborno";
 
-  // TSF profile registration does not load or replace a Windows keyboard layout.
-  const auto settings = SettingsStore::Load();
+  hr = profileManager->RegisterProfile(
+      SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno,
+      kProfileDescription, static_cast<ULONG>(ARRAYSIZE(kProfileDescription) - 1),
+      hasIcon ? iconFile : L"", hasIcon ? static_cast<ULONG>(iconLength) : 0,
+      0, nullptr, 0, TRUE, 0);
 
-  auto isEnabled = [&](DWORD layoutId) {
-    return std::any_of(settings.enabledLayouts.begin(), settings.enabledLayouts.end(),
-                       [&](auto id) { return static_cast<DWORD>(id) == layoutId; });
-  };
-
-  size_t registeredCount = 0;
-  for (const auto& item : kProfileItems) {
-    size_t descLen = 0;
-    if (FAILED(StringCchLengthW(item.desc, STRSAFE_MAX_CCH, &descLen))) {
-      hr = E_FAIL;
-      break;
-    }
-
-    hr = pMgr->RegisterProfile(
-        SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, item.desc,
-        static_cast<ULONG>(descLen), hasIcon ? iconFile : L"",
-        hasIcon ? static_cast<ULONG>(iconLen) : 0, 0, nullptr, 0, TRUE, 0);
-    if (FAILED(hr)) {
-      break;
-    }
-
-    const BOOL show = isEnabled(item.layoutId) ? TRUE : FALSE;
-    const HRESULT hrEnable =
-        pProfiles->EnableLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, show);
-    if (FAILED(hrEnable)) {
-      // Non-fatal in non-interactive session 0 installers, keep registration valid
-    }
-    ++registeredCount;
+  if (SUCCEEDED(hr)) {
+    hr = profiles->EnableLanguageProfile(
+        SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno, TRUE);
   }
 
-  if (FAILED(hr)) {
-    for (size_t i = 0; i < registeredCount; ++i) {
-      pMgr->UnregisterProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *kProfileItems[i].guid, 0);
-    }
+  if (SUCCEEDED(hr)) {
+    // Migrate older releases that exposed each keyboard layout as a separate
+    // Windows input profile. Layout selection now lives inside Suborno.
+    UnregisterLegacyProfiles(profileManager);
+  } else {
+    profileManager->UnregisterProfile(
+        SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno, 0);
   }
 
-  pProfiles->Release();
-  pMgr->Release();
+  profiles->Release();
+  profileManager->Release();
   return SUCCEEDED(hr) ? TRUE : FALSE;
 }
 
 void UnregisterProfiles() {
-  ITfInputProcessorProfileMgr* pMgr = nullptr;
-  const HRESULT hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr,
-                                      CLSCTX_INPROC_SERVER, IID_ITfInputProcessorProfileMgr,
-                                      reinterpret_cast<void**>(&pMgr));
-  if (FAILED(hr) || !pMgr) {
-    return;
-  }
-  for (const auto& item : kProfileItems) {
-    pMgr->UnregisterProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, 0);
-  }
-  pMgr->Release();
+  ITfInputProcessorProfileMgr* profileManager = nullptr;
+  const HRESULT hr = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
+  if (FAILED(hr) || !profileManager) return;
+
+  profileManager->UnregisterProfile(
+      SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno, 0);
+  UnregisterLegacyProfiles(profileManager);
+  profileManager->Release();
 }
 
 BOOL UpdateProfileRegistration(REFGUID guidProfile, BOOL enable) {

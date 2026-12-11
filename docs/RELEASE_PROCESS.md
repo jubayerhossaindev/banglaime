@@ -31,6 +31,7 @@ This document defines the release checklist for publishing **Suborno IME** (`Sub
    - Interactive and silent installation to default and custom paths
    - Launch and close the tray host with `--quit`, then verify in-place upgrade to the selected custom path
    - Verify the production installer uses Windows Restart Manager to close processes holding Suborno binaries
-   - All five TSF profiles, real typing in Rich Edit and supported applications, and `Ctrl+Alt+B`
+   - Exactly one English (United States) Suborno TSF profile; verify all four legacy per-layout profile GUIDs are absent
+   - Real typing for all five internal layouts through that single profile, and `Ctrl+Alt+B`
    - Uninstall with COM/TSF cleanup and per-user data preservation
-6. Tag release (`v1.0.2`) and publish `Suborno-Setup-x64.exe` + `SHA256SUMS.txt`.
+6. Tag release (`v1.0.3`) and publish `Suborno-Setup-x64.exe` + `SHA256SUMS.txt`.
