@@ -82,10 +82,18 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait 
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
 
 [UninstallRun]
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--uninstall-cleanup"; RunOnceId: "SubornoCleanCurrentUserData"; Flags: runhidden waituntilterminated
+; Never give helper processes the application directory as their current directory.
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; WorkingDir: "{tmp}"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--uninstall-cleanup"; WorkingDir: "{tmp}"; RunOnceId: "SubornoCleanCurrentUserData"; Flags: runhidden waituntilterminated
 
 [UninstallDelete]
+; Remove only known product-created empty directories, deepest paths first.
+; dirifempty deliberately preserves any user-created files or unknown directories.
+Type: dirifempty; Name: "{app}\assets\icons"
+Type: dirifempty; Name: "{app}\assets\dictionaries"
+Type: dirifempty; Name: "{app}\assets\layouts"
+Type: dirifempty; Name: "{app}\assets"
+Type: dirifempty; Name: "{app}\docs"
 Type: dirifempty; Name: "{app}"
 
 [Code]
