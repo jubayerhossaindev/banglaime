@@ -148,7 +148,7 @@ int VerifyDefaultProfileActivation() {
   result = profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
   const bool isDefaultProfileActive =
       SUCCEEDED(result) && result != S_FALSE &&
-      activeProfile.langid == suborno::tsf::TEXTSERVICE_LANGID &&
+      activeProfile.langid == TEXTSERVICE_LANGID &&
       IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) &&
       IsEqualGUID(activeProfile.guidProfile, suborno::tsf::GuidProfileBornoPhonetic);
 
