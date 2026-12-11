@@ -44,6 +44,7 @@ using suborno::tsf::RegKey;
 using suborno::tsf::SettingsStore;
 
 constexpr UINT WM_TRAY_ICON = WM_APP + 101;
+constexpr UINT IDM_TRAY_SHOW_OSK = IDM_TRAY_OPEN + 1;
 constexpr wchar_t kTrayClassName[] = L"SubornoIME_TrayHostWindow";
 constexpr wchar_t kRunRegPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValueName[] = L"SubornoIME";
@@ -229,7 +230,9 @@ class AppHost final : public suborno::app::IAppController {
   }
 
   void ShowOsk() override {
-    if (oskWin_) oskWin_->Show();
+    if (!oskWin_) return;
+    if (!IsWindow(oskTargetWindow_)) CaptureOskInputTarget();
+    oskWin_->Show(oskTargetWindow_, oskTargetFocusWindow_);
   }
 
   void ShowLayoutEditor() override {
@@ -273,6 +276,27 @@ class AppHost final : public suborno::app::IAppController {
   }
 
  private:
+  void CaptureOskInputTarget() {
+    const HWND foregroundWindow = GetForegroundWindow();
+    if (!foregroundWindow) return;
+
+    DWORD foregroundProcessId = 0;
+    const DWORD foregroundThreadId =
+        GetWindowThreadProcessId(foregroundWindow, &foregroundProcessId);
+    if (foregroundThreadId == 0 || foregroundProcessId == GetCurrentProcessId()) return;
+
+    oskTargetWindow_ = foregroundWindow;
+    oskTargetFocusWindow_ = foregroundWindow;
+
+    GUITHREADINFO threadInfo{};
+    threadInfo.cbSize = sizeof(threadInfo);
+    if (GetGUIThreadInfo(foregroundThreadId, &threadInfo) && threadInfo.hwndFocus &&
+        (threadInfo.hwndFocus == foregroundWindow ||
+         IsChild(foregroundWindow, threadInfo.hwndFocus))) {
+      oskTargetFocusWindow_ = threadInfo.hwndFocus;
+    }
+  }
+
   void SetAutoStartEnabled(bool enable) {
     RegKey key;
     if (key.Create(HKEY_CURRENT_USER, kRunRegPath, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) return;
@@ -314,6 +338,9 @@ class AppHost final : public suborno::app::IAppController {
   }
 
   void ShowTrayMenu() {
+    // Capture the editor before TrackPopupMenu can activate the tray host.
+    CaptureOskInputTarget();
+
     enum TrayCmd : UINT {
       T_SHOW_TOPBAR = 7001,
       T_SYNCTYPE,
@@ -437,6 +464,11 @@ class AppHost final : public suborno::app::IAppController {
           self->ShowSettings();
           return 0;
         }
+        if (LOWORD(wParam) == IDM_TRAY_SHOW_OSK) {
+          self->CaptureOskInputTarget();
+          self->ShowOsk();
+          return 0;
+        }
         break;
       case WM_CLOSE:
       case WM_DESTROY:
@@ -450,6 +482,8 @@ class AppHost final : public suborno::app::IAppController {
 
   HINSTANCE hInst_ = nullptr;
   HWND hwndHost_ = nullptr;
+  HWND oskTargetWindow_ = nullptr;
+  HWND oskTargetFocusWindow_ = nullptr;
   NOTIFYICONDATAW nid_{};
   UINT wmSettingsChanged_ = 0;
   SettingsState settings_;
@@ -496,7 +530,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
   if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
     HWND existing = FindWindowW(kTrayClassName, nullptr);
     if (existing) {
-      PostMessageW(existing, WM_COMMAND, IDM_TRAY_OPEN, 0);
+      const UINT command = cmdLine.find(L"--osk") != std::wstring::npos
+                               ? IDM_TRAY_SHOW_OSK
+                               : IDM_TRAY_OPEN;
+      PostMessageW(existing, WM_COMMAND, command, 0);
     }
     CloseHandle(hMutex);
     return 0;
