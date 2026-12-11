@@ -250,7 +250,7 @@ jobs:
             }
           }
 
-          # Exercise all five profiles with real input in a TSF-enabled Rich Edit 4.1 text store.
+          # Exercise all five internal layouts under the single Suborno profile in a TSF-enabled Rich Edit 4.1 text store.
           $inputTest = (Resolve-Path "build\win-x64-release\suborno_tsf_input_smoke.exe").Path
           $inputStdout = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stdout.log"
           $inputStderr = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stderr.log"

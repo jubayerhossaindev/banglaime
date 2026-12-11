@@ -325,6 +325,26 @@ int wmain() {
     return 1;
   }
 
+  // TSF requires the target editor to be the active foreground text store before
+  // the input profile is switched. Keep the test host focused during activation.
+  const BOOL activationFocusRequest = SetForegroundWindow(hostWindow);
+  SetFocus(editControl);
+  PumpMessages(100);
+  if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
+    std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus before "
+              << "single-profile activation. SetForegroundWindow="
+              << (activationFocusRequest ? 1 : 0)
+              << ", foreground=" << GetForegroundWindow()
+              << ", host=" << hostWindow
+              << ", focus=" << GetFocus()
+              << ", edit=" << editControl << '\n';
+    profileManager->Release();
+    DestroyWindow(hostWindow);
+    FreeLibrary(richEditModule);
+    CoUninitialize();
+    return 1;
+  }
+
   const HRESULT activationResult = profileManager->ActivateProfile(
       TF_PROFILETYPE_INPUTPROCESSOR,
       TEXTSERVICE_LANGID,
@@ -333,6 +353,7 @@ int wmain() {
       nullptr,
       TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
   if (FAILED(activationResult) || activationResult == S_FALSE) {
+    DumpServiceDiagnostics();
     std::cerr << "[FAIL] Could not activate the single Suborno profile, HRESULT=0x"
               << std::hex << static_cast<unsigned long>(activationResult) << "\n";
     profileManager->Release();
@@ -342,6 +363,19 @@ int wmain() {
     return 1;
   }
   PumpMessages(250);
+  if (GetForegroundWindow() != hostWindow) SetForegroundWindow(hostWindow);
+  if (GetFocus() != editControl) SetFocus(editControl);
+  PumpMessages(100);
+  if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
+    std::cerr << "[FAIL] The test editor lost foreground keyboard focus after "
+              << "single-profile activation.\n";
+    DumpServiceDiagnostics();
+    profileManager->Release();
+    DestroyWindow(hostWindow);
+    FreeLibrary(richEditModule);
+    CoUninitialize();
+    return 1;
+  }
 
   TF_INPUTPROCESSORPROFILE activeProfile{};
   const HRESULT activeProfileResult =
@@ -365,10 +399,6 @@ int wmain() {
       {5, "National (Jatiyo)", "hfQVf ", L"বাংলা "},
       {6, "Probhat", "baLla ", L"বাংলা "},
   }};
-
-  SetForegroundWindow(hostWindow);
-  SetFocus(editControl);
-  PumpMessages(350);
 
   bool passed = true;
   for (const auto& testCase : testCases) {
