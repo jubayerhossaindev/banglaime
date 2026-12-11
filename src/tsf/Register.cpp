@@ -26,22 +26,37 @@ const std::array<GUID, 7> kSupportCategories = {
     GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
 };
 
-constexpr std::array<const GUID*, 4> kLegacyProfileGuids = {{
-    &GuidLegacyProfileAvroPhonetic,
-    &GuidLegacyProfileKhipro,
-    &GuidLegacyProfileNational,
-    &GuidLegacyProfileProbhat,
+struct ProfileItem {
+  const GUID* guid;
+  const wchar_t* description;
+  suborno::engine::LayoutId layout;
+};
+
+constexpr std::array<ProfileItem, 5> kProfileItems = {{
+    {&GuidProfileSuborno, L"Suborno - Borno Phonetic", suborno::engine::LayoutId::BornoPhonetic},
+    {&GuidProfileAvroPhonetic, L"Suborno - Avro Phonetic", suborno::engine::LayoutId::AvroPhonetic},
+    {&GuidProfileKhipro, L"Suborno - Khipro", suborno::engine::LayoutId::Khipro},
+    {&GuidProfileNational, L"Suborno - National (Jatiyo)", suborno::engine::LayoutId::National},
+    {&GuidProfileProbhat, L"Suborno - Probhat", suborno::engine::LayoutId::Probhat},
 }};
 
-void UnregisterLegacyProfiles(ITfInputProcessorProfileMgr* profileManager) {
-  if (!profileManager) return;
-  for (const GUID* legacyGuid : kLegacyProfileGuids) {
-    if (legacyGuid) {
-      profileManager->UnregisterProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *legacyGuid, 0);
-    }
+constexpr LANGID kPreviousEnglishLanguageId =
+    MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
+
+bool IsLayoutEnabled(const suborno::engine::SettingsState& settings,
+                     suborno::engine::LayoutId layout) {
+  if (settings.enabledLayouts.empty()) {
+    return layout == suborno::engine::LayoutId::BornoPhonetic;
   }
+  return std::ranges::find(settings.enabledLayouts, layout) != settings.enabledLayouts.end();
 }
 
+void UnregisterProfileSet(ITfInputProcessorProfileMgr* profileManager, LANGID languageId) {
+  if (!profileManager) return;
+  for (const ProfileItem& item : kProfileItems) {
+    profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *item.guid, 0);
+  }
+}
 }  // namespace
 
 BOOL RegisterServer() {
@@ -103,31 +118,51 @@ BOOL RegisterProfiles() {
     return FALSE;
   }
 
-  wchar_t iconFile[MAX_PATH] = {};
+  // BornoTSF maps physical key positions through the built-in US keyboard.
+  // This does not install or add an English input language.
+  const HKL usKeyboard = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
+  if (!usKeyboard) {
+    profiles->Release();
+    profileManager->Release();
+    return FALSE;
+  }
+
+  wchar_t iconFile[MAX_PATH]{};
   const DWORD iconLength = GetModuleFileNameW(g_dllInstance, iconFile, ARRAYSIZE(iconFile));
-  const bool hasIcon = iconLength > 0 && iconLength < ARRAYSIZE(iconFile);
-  constexpr wchar_t kProfileDescription[] = L"Suborno";
+  if (iconLength == 0 || iconLength >= ARRAYSIZE(iconFile)) {
+    profiles->Release();
+    profileManager->Release();
+    return FALSE;
+  }
 
-  hr = profileManager->RegisterProfile(
-      SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno,
-      kProfileDescription, static_cast<ULONG>(ARRAYSIZE(kProfileDescription) - 1),
-      hasIcon ? iconFile : L"", hasIcon ? static_cast<ULONG>(iconLength) : 0,
-      0, nullptr, 0, TRUE, 0);
+  const auto settings = SettingsStore::Load();
+  size_t registeredCount = 0;
+  for (const ProfileItem& item : kProfileItems) {
+    const size_t descriptionLength = std::wcslen(item.description);
+    hr = profileManager->RegisterProfile(
+        SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid,
+        item.description, static_cast<ULONG>(descriptionLength),
+        iconFile, iconLength, static_cast<ULONG>(-1),
+        usKeyboard, 0, TRUE, 0);
+    if (FAILED(hr)) break;
 
-  if (SUCCEEDED(hr)) {
+    ++registeredCount;
     hr = profiles->EnableLanguageProfile(
-        SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno, TRUE);
+        SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid,
+        IsLayoutEnabled(settings, item.layout) ? TRUE : FALSE);
+    if (FAILED(hr)) break;
   }
 
-  if (SUCCEEDED(hr)) {
-    // Migrate older releases that exposed each keyboard layout as a separate
-    // Windows input profile. Layout selection now lives inside Suborno.
-    UnregisterLegacyProfiles(profileManager);
+  if (FAILED(hr)) {
+    // Registration is transactional: do not leave a partial set of layouts.
+    UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
   } else {
-    profileManager->UnregisterProfile(
-        SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno, 0);
+    // Remove the previous releases' English (US) registrations. The five
+    // profile GUIDs now belong only to the proper Bengali (Bangladesh) language.
+    UnregisterProfileSet(profileManager, kPreviousEnglishLanguageId);
   }
 
+  (void)registeredCount;
   profiles->Release();
   profileManager->Release();
   return SUCCEEDED(hr) ? TRUE : FALSE;
@@ -140,9 +175,8 @@ void UnregisterProfiles() {
       IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
   if (FAILED(hr) || !profileManager) return;
 
-  profileManager->UnregisterProfile(
-      SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno, 0);
-  UnregisterLegacyProfiles(profileManager);
+  UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+  UnregisterProfileSet(profileManager, kPreviousEnglishLanguageId);
   profileManager->Release();
 }
 
