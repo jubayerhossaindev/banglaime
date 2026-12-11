@@ -210,51 +210,39 @@ begin
   Log('Restart Manager released SubornoTSF.dll clients, TSF registration was removed, and per-user data cleanup completed.');
 end;
 
-function IsTsfProfileRegistered(const ProfileGuid: String): Boolean;
+function IsTsfProfileAbsent(const ProfileGuid: String): Boolean;
 var
   ProfileKey: String;
 begin
-  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
-  Result := RegKeyExists(HKLM64, ProfileKey);
-  if not Result then
-  begin
-    Log('ERROR: TSF LanguageProfile registry key missing: ' + ProfileKey);
-  end;
-end;
-
-function IsLegacyTsfProfileAbsent(const ProfileGuid: String): Boolean;
-var
-  ProfileKey: String;
-begin
-  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
+  ProfileKey := 'SOFTWARE\\Microsoft\\CTF\\TIP\\{#MyTsfClsid}\\LanguageProfile\\0x00000409\\' + ProfileGuid;
   Result := not RegKeyExists(HKLM64, ProfileKey);
   if not Result then
   begin
-    Log('ERROR: Legacy Suborno TSF profile must not be visible in Windows input switcher: ' + ProfileKey);
+    Log('ERROR: Suborno must not add an input entry to the Windows language switcher: ' + ProfileKey);
   end;
 end;
 
-function VerifyTsfRegistration(): Boolean;
+function VerifyNoSubornoWindowsInputProfile(): Boolean;
 var
   InprocVal: String;
 begin
   Result := False;
-  if not RegQueryStringValue(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32', '', InprocVal) then
+  if not RegQueryStringValue(HKCR64, 'CLSID\\{#MyTsfClsid}\\InProcServer32', '', InprocVal) then
   begin
-    Log('ERROR: COM CLSID {#MyTsfClsid} InProcServer32 missing after registration.');
+    Log('ERROR: Suborno COM server registration missing after installer registration.');
     Exit;
   end;
-  if CompareText(InprocVal, ExpandConstant('{app}\{#MyTsfDllName}')) <> 0 then
+  if CompareText(InprocVal, ExpandConstant('{app}\\{#MyTsfDllName}')) <> 0 then
   begin
-    Log('ERROR: COM InProcServer32 points to an unexpected DLL path: ' + InprocVal);
+    Log('ERROR: Suborno COM server path mismatch: ' + InprocVal);
     Exit;
   end;
-  { One Suborno TSF profile only; all five typing layouts live inside the app. }
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then Exit;
-  if not IsLegacyTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then Exit;
-  if not IsLegacyTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then Exit;
-  if not IsLegacyTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then Exit;
-  if not IsLegacyTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then Exit;
+
+  if not IsTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then Exit;
+  if not IsTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then Exit;
+  if not IsTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then Exit;
+  if not IsTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then Exit;
+  if not IsTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then Exit;
   Result := True;
 end;
 
@@ -277,12 +265,12 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
-    if not VerifyTsfRegistration() then
+    if not VerifyNoSubornoWindowsInputProfile() then
     begin
-      Log('Retrying explicit 64-bit regsvr32 registration for SubornoTSF.dll...');
+      Log('Retrying explicit 64-bit COM registration without a Windows input profile...');
       DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
       Exec(ExpandConstant('{sys}\regsvr32.exe'), '/s "' + DllPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-      if (ResultCode <> 0) or (not VerifyTsfRegistration()) then
+      if (ResultCode <> 0) or (not VerifyNoSubornoWindowsInputProfile()) then
       begin
         RollbackRegistration();
         if not WizardSilent() then
@@ -292,7 +280,7 @@ begin
         Abort();
       end;
     end;
-    Log('Verified COM CLSID and TSF LanguageProfile registration for SubornoTSF.dll.');
+    Log('Verified Suborno COM registration and confirmed no Suborno keyboard profile is registered with Windows.');
   end;
 end;
 
