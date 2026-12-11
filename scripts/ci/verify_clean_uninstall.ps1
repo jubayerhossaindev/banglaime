@@ -101,6 +101,25 @@ foreach ($profileGuid in $legacyProfileGuids) {
 # activate the TSF profile or launch text clients. The separate runtime job
 # exercises real TSF typing. This job validates the actual complete uninstall
 # without asking Restart Manager to close the runner's desktop or agent.
+# Fail before launching the uninstaller if any process has loaded the TSF DLL.
+# This is a hard CI safety boundary: an active DLL client must never be mistaken
+# for a clean-uninstall test precondition.
+$moduleOwnersOutput = & "$env:WINDIR\System32\tasklist.exe" /m SubornoTSF.dll /fo csv /nh 2>&1
+if ($LASTEXITCODE -ne 0) {
+  throw "Could not enumerate processes using SubornoTSF.dll before uninstall."
+}
+$moduleOwners = @(
+  $moduleOwnersOutput |
+    ConvertFrom-Csv -Header @("ImageName", "ProcessId", "Modules") |
+    Where-Object { $_.Modules -match "(?i)SubornoTSF\.dll" }
+)
+if ($moduleOwners.Count -gt 0) {
+  foreach ($owner in $moduleOwners) {
+    Write-Host "[BLOCKED-TSF-CLIENT] $($owner.ImageName) PID=$($owner.ProcessId)"
+  }
+  throw "Clean-uninstall E2E safety gate blocked removal because a process still has SubornoTSF.dll loaded. No uninstall was started."
+}
+
 $uninstallerPath = Join-Path $installDir "unins000.exe"
 $uninstallerArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$uninstallLog"
 $uninstallerProcess = Start-Process -FilePath $uninstallerPath -ArgumentList $uninstallerArguments -PassThru
