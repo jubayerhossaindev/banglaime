@@ -28,13 +28,14 @@ Common Inno Setup switches:
 
 ## Activating in Windows Language Bar
 
-Suborno registers its five TSF profiles under **English (United States)** (`0x0409`). You do not need to add or install a separate Bengali Windows language pack, and your Windows display language remains unchanged.
+Suborno registers exactly **one** TSF input profile, named **Suborno IME**, under **English (United States)** (`0x0409`). Windows keeps its built-in **US keyboard**. Borno Phonetic, Avro Phonetic, Khipro, National and Probhat are switched inside Suborno; they are not separate Windows keyboard entries. You do not need to add or install a Bengali Windows language pack, and your Windows display language remains English.
 
 After the first launch:
-- Suborno automatically enables and activates **Borno Phonetic** for the current Windows account and desktop session. You do not need to press `Win + Space` for the initial selection.
-- Press **`Ctrl + Alt + B`** in any text field to toggle Bangla typing vs. English passthrough.
-- Right-click the **Suborno** Language Bar icon or the System Tray icon to switch between **Borno Phonetic**, **Avro Phonetic**, **Khipro**, **National (Jatiyo)**, and **Probhat**.
-- You can still use **`Win + Space`** to select a different Windows input profile manually. Suborno performs its automatic initial selection only once and respects later user choices.
+- Suborno automatically activates its single **Suborno IME** profile for the current Windows account and desktop session on first launch.
+- The Windows input switcher should show the built-in **English (United States) — US keyboard** plus **one** **Suborno IME** entry. It must not show five Suborno keyboard entries.
+- Press **`Ctrl + Alt + B`** in Word, Notepad, browser text fields or other TSF-enabled editors to toggle Bangla typing vs. English passthrough.
+- Change between **Borno Phonetic**, **Avro Phonetic**, **Khipro**, **National (Jatiyo)** and **Probhat** from the Suborno tray/Language Bar layout menu or the configured in-app layout shortcut. Do not select a different Windows keyboard for each layout.
+- `Win + Space` remains available to switch between the normal US keyboard and the single Suborno IME profile.
 
 ## Upgrade Behavior
 
