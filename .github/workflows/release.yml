@@ -263,7 +263,9 @@ jobs:
           }
 
           $uninstallerPath = Join-Path $installDir "unins000.exe"
-          $uninstallerProcess = Start-Process -FilePath $uninstallerPath -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -PassThru
+          $uninstallLog = Join-Path $env:RUNNER_TEMP "Suborno-Uninstall.log"
+          $uninstallerArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$uninstallLog"
+          $uninstallerProcess = Start-Process -FilePath $uninstallerPath -ArgumentList $uninstallerArguments -PassThru
           if (-not $uninstallerProcess.WaitForExit(120000)) {
             Stop-Process -Id $uninstallerProcess.Id -Force -ErrorAction SilentlyContinue
             throw "Silent uninstaller exceeded the 120-second deadline."
@@ -274,7 +276,12 @@ jobs:
           if (Get-Process -Name "Suborno" -ErrorAction SilentlyContinue) {
             throw "Suborno.exe is still running after uninstall."
           }
-          Start-Sleep -Seconds 2
+          # Inno Setup returns an exit code before its TEMP clone finishes deleting
+          # the original uninstaller executable and its now-empty parent directory.
+          $directoryRemovalDeadline = [DateTime]::UtcNow.AddSeconds(30)
+          while ((Test-Path -LiteralPath $installDir) -and [DateTime]::UtcNow -lt $directoryRemovalDeadline) {
+            Start-Sleep -Milliseconds 250
+          }
 
           if (Test-Path $inprocPath) {
             throw "COM InProcServer32 key was not cleaned up by uninstaller"
@@ -305,8 +312,34 @@ jobs:
             throw "Suborno startup registry value was left behind after clean uninstall."
           }
           if (Test-Path -LiteralPath $installDir) {
-            throw "Suborno installation directory was left behind after clean uninstall."
+            Write-Host "[FAIL] Suborno installation directory still exists after the 30-second uninstaller cleanup deadline."
+            Get-ChildItem -LiteralPath $installDir -Force -Recurse -ErrorAction Continue | ForEach-Object {
+              if ($_.PSIsContainer) {
+                Write-Host "[LEFTOVER-DIR] $($_.FullName)"
+              } else {
+                Write-Host "[LEFTOVER-FILE] $($_.FullName) ($($_.Length) bytes)"
+              }
+            }
+            if (Test-Path -LiteralPath $uninstallLog) {
+              Write-Host "----- Inno Setup uninstall log (last 120 lines) -----"
+              Get-Content -LiteralPath $uninstallLog -Tail 120
+            }
+            $sessionManagerKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("SYSTEM\\CurrentControlSet\\Control\\Session Manager", $false)
+            if ($null -ne $sessionManagerKey) {
+              try {
+                $pendingOperations = $sessionManagerKey.GetValue("PendingFileRenameOperations", $null)
+                foreach ($pendingOperation in $pendingOperations) {
+                  if ($pendingOperation -like "*\\Suborno\\*") {
+                    Write-Host "[PENDING-REBOOT-OPERATION] $pendingOperation"
+                  }
+                }
+              } finally {
+                $sessionManagerKey.Dispose()
+              }
+            }
+            throw "Suborno installation directory was not completely removed. See exact leftover paths and Inno Setup log above."
           }
+          Write-Host "[PASS] Suborno installation directory and all installed files were removed."
           Write-Host "Release clean uninstall verified: application files, TSF/COM, HKCU, AppData and autostart removed."
 
       - name: Upload Release Artifacts
