@@ -18,6 +18,14 @@ All notable changes to **Suborno IME** are documented in this file.
 - Fixed Khipro MIM parser handling for `?` character literals (`?্`), relative deletes/moves (`@-`, `@-2`, `@-3`, `@-4`, `@-5`), quoted `\"` / `\\` escapes, and `(cond (1 ...))` default branches.
 - Eliminated `System32`/`SysWOW64` DLL deployment in favor of `{app}` installation with safe 64-bit `regsvr32` rollback.
 - Fixed `<initguid.h>` header inclusion and UTF-8 `%APPDATA%` filesystem path resolution for non-ASCII Windows user profiles.
+### On-screen keyboard input repair (2026-12-11)
+- Preserve the external target editor and its focused child control before opening the tray popup and OSK.
+- Restore the original editor focus before each virtual-key injection while keeping the OSK window topmost and non-activating.
+- Check the complete `SendInput` result for regular keys and Caps Lock; emit diagnostics instead of silently ignoring injection failures.
+- Route a second-instance `Suborno.exe --osk` request to the existing tray process rather than redirecting it to Settings.
+- Add a Windows end-to-end regression that mouse-clicks A, M, I and Space on the actual installed OSK and verifies `আমি ` appears in the previously focused TSF-enabled Rich Edit control.
+- GitHub Actions run #114 passed this OSK regression together with the Windows installer/TSF tests and Linux C++23 verification (31/31).
+
 ### Windows input-switcher simplification (2026-12-11)
 - Register exactly one TSF profile named `Suborno IME` under the existing English (United States) input language.
 - Keep Borno, Avro, Khipro, National and Probhat as internal application layouts selected from the Suborno tray/Language Bar menu or in-app shortcut; do not expose them as independent Windows keyboards.
