@@ -6,7 +6,7 @@
 2. Open **Windows Settings → Apps → Installed apps** or Start Menu → **Uninstall Suborno**.
 3. Approve UAC using the same Windows account that installed Suborno.
 4. The uninstaller stops Suborno, unregisters its COM/TSF components, removes shortcuts and installed files, then removes the installing user's settings, startup entry, and `%APPDATA%\Suborno` learned data.
-5. The uninstaller removes the known empty product directories from the deepest folder upward. Its helper processes run with `%TEMP%` as their working directory so they do not keep the installation directory as their current directory.
+5. The uninstaller removes the known empty product directories from the deepest folder upward. Its helper processes run with the Windows system directory as their working directory; this directory is guaranteed to exist throughout second-phase uninstallation.
 
 The installer stores an owner marker under the original interactive user's settings. Uninstall cleanup verifies that marker before deleting user data. If UAC is supplied credentials for a different administrator, cleanup must not touch that administrator's profile or another user's files. In that situation, sign in as the original user and use the manual commands below.
 
