@@ -54,8 +54,9 @@ Suborno IME verification is split into portable engine tests, Windows integratio
 ## English-only Windows installation
 
 - TSF language ID: English (United States), `0x0409`.
-- The five Suborno profiles are registered under the user's existing English input language.
-- The installer and CI verify all five profile registry keys under `0x0409` and remove them on uninstall.
+- Exactly one Suborno TSF profile is registered under the existing English input language.
+- The app's five typing layouts are internal settings; they must never be registered as separate Windows input profiles.
+- Installer and CI verify the single Borno-backed Suborno profile, reject all four legacy profile GUIDs, and remove the single plus legacy registrations on uninstall.
 - A separate Bengali Windows language pack is not required.
 
 ## Release gates
