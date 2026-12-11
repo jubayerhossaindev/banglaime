@@ -184,6 +184,8 @@ void RemoveUninstallCleanupDiagnostic() {
   DeleteFileW(logPath.c_str());
 }
 
+bool CleanupInstallOwnerDataForCurrentUser();
+
 bool GetRestartManagerProcesses(DWORD sessionHandle,
                                 std::vector<RM_PROCESS_INFO>& processes,
                                 DWORD& rebootReasons) {
@@ -347,10 +349,11 @@ bool PrepareTsfDllForUninstall(bool silent) {
     endSession();
     return false;
   }
+  const bool hasAffectedProcesses = !affectedProcesses.empty();
   LogRestartManagerProcesses(affectedProcesses,
                              L"Restart Manager clients currently using SubornoTSF.dll:");
 
-  if (!affectedProcesses.empty()) {
+  if (hasAffectedProcesses) {
     std::wstring confirmation =
         L"Suborno IME is currently loaded by these applications:\r\n\r\n";
     for (const RM_PROCESS_INFO& process : affectedProcesses) {
@@ -418,7 +421,13 @@ bool PrepareTsfDllForUninstall(bool silent) {
     return false;
   }
 
-  if (!affectedProcesses.empty()) {
+  if (!CleanupInstallOwnerDataForCurrentUser()) {
+    if (hasAffectedProcesses) RmRestart(sessionHandle, 0, nullptr);
+    endSession();
+    return false;
+  }
+
+  if (hasAffectedProcesses) {
     const DWORD restartResult = RmRestart(sessionHandle, 0, nullptr);
     if (restartResult != ERROR_SUCCESS) {
       WriteUninstallCleanupDiagnostic(
