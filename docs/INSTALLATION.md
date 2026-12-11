@@ -30,10 +30,12 @@ Configure autostart in **Suborno Settings → General → Start with Windows**. 
 
 ## Activating in Windows Language Bar
 
-Suborno registers its five TSF profiles under **English (United States)** (`0x0409`). You do not need to add or install a separate Bengali Windows language pack, and your Windows display language remains unchanged.
+Suborno registers five independent TSF profiles under **Bengali (Bangladesh)** (`0x0445`), following BornoTSF. Each profile corresponds to one layout: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat. The US keyboard layout is loaded internally only to translate physical key positions; Suborno does not register an English (United States) input profile.
 
 After installation:
-- Press **`Win + Space`** and choose **Suborno - Borno Phonetic**, **Suborno - Avro Phonetic**, or another Suborno layout under the existing English (United States) input language.
+- Press **`Win + Space`** and select the Suborno layout you want under **Bengali (Bangladesh)**.
+- Choose the same five layouts from the Suborno tray menu or Language Bar menu.
+- Press **`Ctrl + Alt + B`** in any text field to toggle Bangla typing vs. English passthrough.
 - Press **`Ctrl + Alt + B`** in any text field to toggle Bangla typing vs. English passthrough.
 - Right-click the **Suborno** Language Bar icon or the System Tray icon to switch between **Borno Phonetic**, **Avro Phonetic**, **Khipro**, **National (Jatiyo)**, and **Probhat**.
 
