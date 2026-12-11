@@ -8,9 +8,38 @@
 #include "RegKey.h"
 
 #include <array>
+#include <cstdio>
 #include <string>
 
 namespace suborno::tsf {
+
+void WriteTsfRegistrationDiagnostic(const char* stage, HRESULT status) {
+  wchar_t temporaryDirectory[MAX_PATH + 1] = {};
+  const DWORD directoryLength =
+      GetTempPathW(static_cast<DWORD>(std::size(temporaryDirectory)), temporaryDirectory);
+  if (directoryLength == 0 || directoryLength >= std::size(temporaryDirectory)) {
+    return;
+  }
+
+  std::wstring logPath(temporaryDirectory, directoryLength);
+  logPath += L"Suborno-TSF-Registration.log";
+  HANDLE logFile = CreateFileW(logPath.c_str(), FILE_APPEND_DATA,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                               OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (logFile == INVALID_HANDLE_VALUE) {
+    return;
+  }
+
+  char line[192] = {};
+  const int lineLength = sprintf_s(
+      line, "%s HRESULT=0x%08lX\r\n", stage,
+      static_cast<unsigned long>(status));
+  if (lineLength > 0) {
+    DWORD bytesWritten = 0;
+    WriteFile(logFile, line, static_cast<DWORD>(lineLength), &bytesWritten, nullptr);
+  }
+  CloseHandle(logFile);
+}
 
 namespace {
 
@@ -79,12 +108,14 @@ BOOL RemoveAllWindowsInputProfiles() {
   const HRESULT createResult = CoCreateInstance(
       CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
       IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
+  WriteTsfRegistrationDiagnostic("ProfileManager.CoCreateInstance", createResult);
   if (FAILED(createResult) || !profileManager) {
     return FALSE;
   }
 
   IEnumTfInputProcessorProfiles* profileEnumerator = nullptr;
   const HRESULT enumerateResult = profileManager->EnumProfiles(0, &profileEnumerator);
+  WriteTsfRegistrationDiagnostic("ProfileManager.EnumProfiles", enumerateResult);
   if (FAILED(enumerateResult) || !profileEnumerator) {
     profileManager->Release();
     return FALSE;
@@ -99,6 +130,7 @@ BOOL RemoveAllWindowsInputProfiles() {
       break;
     }
     if (FAILED(nextResult) || fetchedCount != 1) {
+      WriteTsfRegistrationDiagnostic("ProfileEnumerator.Next", nextResult);
       profileEnumerator->Release();
       profileManager->Release();
       return FALSE;
@@ -110,12 +142,14 @@ BOOL RemoveAllWindowsInputProfiles() {
 
   profileEnumerator->Release();
   if (!hasSubornoProfile) {
+    WriteTsfRegistrationDiagnostic("ProfileRemoval.NoSubornoProfiles", S_FALSE);
     profileManager->Release();
     return TRUE;
   }
 
   const HRESULT unregisterResult = profileManager->UnregisterProfile(
       SubornoTSFCLSID, 0, GUID_NULL, TF_URP_ALLPROFILES);
+  WriteTsfRegistrationDiagnostic("ProfileManager.UnregisterProfile", unregisterResult);
   profileManager->Release();
   return SUCCEEDED(unregisterResult) ? TRUE : FALSE;
 }
