@@ -148,10 +148,24 @@ jobs:
           }
           $installerScript = Get-Content "installer\windows\suborno_installer.iss" -Raw
           $applicationSource = Get-Content "src\app\main.cpp" -Raw
+          $registrationSource = Get-Content "src\tsf\Register.cpp" -Raw
           foreach ($requiredSymbol in @("RmRegisterResources(", "RmShutdown(", "RmShutdownOnlyRegistered", "RmRestart(", '"DllUnregisterServer"')) {
             if (-not $applicationSource.Contains($requiredSymbol)) {
               throw "Native uninstall preparation is missing required Restart Manager/TSF symbol: $requiredSymbol"
             }
+          }
+          if ($applicationSource.Contains("ActivateInitialProfileForUser") -or
+              $applicationSource.Contains("ActivateProfile(")) {
+            throw "Suborno must not automatically activate an extra Windows input profile."
+          }
+          if ($registrationSource.Contains("RegisterProfile(") -or
+              $registrationSource.Contains("EnableLanguageProfile(") -or
+              $registrationSource.Contains("RegisterCategory(SubornoTSFCLSID, GUID_TFCAT_TIP_KEYBOARD")) {
+            throw "Suborno must never register or enable a Windows keyboard input profile."
+          }
+          if (-not $registrationSource.Contains("TF_URP_ALLPROFILES") -or
+              -not $registrationSource.Contains("UnregisterCategory(")) {
+            throw "Installer registration must remove all profiles and the previous keyboard category."
           }
           $installerCodeOnly = ($installerScript -split '\r?\n' | Where-Object { $_ -notmatch '^\s*;' }) -join "`n"
           if ($installerCodeOnly -match '(?i)\bHKCU(?:64)?\b|\bHKEY_CURRENT_USER\b|\bPURGEUSERDATA\b|\{(?:userappdata|localappdata|userprofile|userdocs|userdesktop|userstartmenu|userprograms|userfonts|usersendto)\}') {
@@ -168,7 +182,7 @@ jobs:
           $hash = (Get-FileHash "dist\installer\Suborno-Setup-x64.exe" -Algorithm SHA256).Hash
           Write-Host "Suborno-Setup-x64.exe SHA256: $hash"
 
-      - name: End-to-end install, TSF registration, runtime & typing smoke test
+      - name: End-to-end install, Windows English-only input & tray smoke test
         shell: pwsh
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
@@ -228,61 +242,30 @@ jobs:
             throw "Elevated installer changed current-user settings unexpectedly."
           }
 
-          $profiles = @(
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}"
-          )
-          $legacyProfiles = @(
+          $profileGuids = @(
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
           )
-          foreach ($profileGuid in $profiles) {
-            $tsfProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
-            if (-not (Test-Path $tsfProfilePath)) {
-              throw "Single Suborno TSF LanguageProfile registry key missing: $tsfProfilePath"
+          foreach ($profileGuid in $profileGuids) {
+            $profilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
+            if (Test-Path -LiteralPath $profilePath) {
+              throw "Suborno must not register a keyboard under Windows English (United States): $profilePath"
             }
           }
-          foreach ($profileGuid in $legacyProfiles) {
-            $legacyProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
-            if (Test-Path $legacyProfilePath) {
-              throw "Legacy Suborno layout is still registered as a separate Windows keyboard: $legacyProfilePath"
-            }
-          }
-
-          # Exercise the installed TSF in a real TSF-enabled Rich Edit 4.1 text store.
-          $inputTest = (Resolve-Path "build\win-x64-release\suborno_tsf_input_smoke.exe").Path
-          $inputStdout = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stdout.log"
-          $inputStderr = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stderr.log"
+          Write-Host "[PASS] No Suborno keyboard profile is registered; Windows retains its built-in English keyboard only."
           $installedExe = Join-Path $installDir "Suborno.exe"
-          $inputTestArguments = '--osk-smoke "' + $installedExe + '"'
-          $inputTestProcess = Start-Process -FilePath $inputTest -ArgumentList $inputTestArguments -PassThru -RedirectStandardOutput $inputStdout -RedirectStandardError $inputStderr
-          if (-not $inputTestProcess.WaitForExit(45000)) {
-            Stop-Process -Id $inputTestProcess.Id -Force
-            throw "TSF Rich Edit input smoke test exceeded 45 seconds"
-          }
-          if (Test-Path $inputStdout) { Get-Content $inputStdout }
-          if (Test-Path $inputStderr) { Get-Content $inputStderr }
-          if ($inputTestProcess.ExitCode -eq 77) {
-            throw "TSF Rich Edit typing test could not run because no interactive input desktop was available. Release CI must not treat this as a pass."
-          } elseif ($inputTestProcess.ExitCode -ne 0) {
-            throw "TSF Rich Edit typing test failed with exit code $($inputTestProcess.ExitCode)"
-          }
 
-          # Launch installed Suborno.exe and gracefully shut down before uninstallation
+          # Launch the native tray UI. No Suborno TSF keyboard profile is installed.
+          $trayProcess = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
+
+          # Launch installed Suborno.exe and gracefully shut down before uninstallation          # Launch installed Suborno.exe and gracefully shut down before uninstallation
           $trayProcess = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 2
           if ($trayProcess.HasExited) {
             throw "Installed Suborno.exe --tray exited before the shutdown test (exit code $($trayProcess.ExitCode))."
-          }
-
-          $profileCheckProcess = Start-Process -FilePath $inputTest -ArgumentList "--verify-default-profile" -PassThru
-          if (-not $profileCheckProcess.WaitForExit(15000)) {
-            Stop-Process -Id $profileCheckProcess.Id -Force -ErrorAction SilentlyContinue
-            throw "First-launch default TSF profile verification exceeded the 15-second deadline."
-          }
-          if ($profileCheckProcess.ExitCode -ne 0) {
-            throw "Suborno did not automatically activate the current user's Borno Phonetic profile on first launch."
           }
 
           $quitProcess = Start-Process -FilePath $installedExe -ArgumentList "--quit" -PassThru
