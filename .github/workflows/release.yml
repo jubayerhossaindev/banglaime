@@ -161,9 +161,10 @@ jobs:
               $registrationSource.Contains("RegisterCategory(SubornoTSFCLSID, GUID_TFCAT_TIP_KEYBOARD")) {
             throw "Suborno must never register or enable a Windows keyboard input profile."
           }
-          if (-not $registrationSource.Contains("TF_URP_ALLPROFILES") -or
+          if (-not $registrationSource.Contains("EnumProfiles(0,") -or
+              -not $registrationSource.Contains("TF_URP_ALLPROFILES") -or
               -not $registrationSource.Contains("UnregisterCategory(")) {
-            throw "Installer registration must remove all profiles and the previous keyboard category."
+            throw "Installer registration must enumerate existing profiles, remove all Suborno profiles, and remove the previous keyboard category."
           }
           $installerCodeOnly = ($installerScript -split '\r?\n' | Where-Object { $_ -notmatch '^\s*;' }) -join "`n"
           if ($installerCodeOnly -match '(?i)\bHKCU(?:64)?\b|\bHKEY_CURRENT_USER\b|\bPURGEUSERDATA\b|\{(?:userappdata|localappdata|userprofile|userdocs|userdesktop|userstartmenu|userprograms|userfonts|usersendto)\}') {
