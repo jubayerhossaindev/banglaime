@@ -47,7 +47,7 @@ constexpr UINT WM_TRAY_ICON = WM_APP + 101;
 constexpr wchar_t kTrayClassName[] = L"SubornoIME_TrayHostWindow";
 constexpr wchar_t kRunRegPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValueName[] = L"SubornoIME";
-constexpr wchar_t kInitialProfileActivationValue[] = L"InitialProfileActivationComplete";
+constexpr wchar_t kSingleProfileMigrationValue[] = L"SingleProfileMigrationComplete";
 
 // Activate the default Suborno profile once for the real interactive user.
 // The installer is machine-wide and may have been elevated with another
@@ -56,10 +56,10 @@ bool ActivateInitialProfileForUser() {
   RegKey existingSettings;
   if (existingSettings.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_QUERY_VALUE) ==
       ERROR_SUCCESS) {
-    DWORD activationComplete = 0;
-    if (existingSettings.QueryDword(kInitialProfileActivationValue, activationComplete) ==
+    DWORD migrationComplete = 0;
+    if (existingSettings.QueryDword(kSingleProfileMigrationValue, migrationComplete) ==
             ERROR_SUCCESS &&
-        activationComplete == 1) {
+        migrationComplete == 1) {
       return true;
     }
   }
@@ -96,7 +96,7 @@ bool ActivateInitialProfileForUser() {
   RegKey userSettings;
   if (userSettings.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) ==
       ERROR_SUCCESS) {
-    userSettings.SetDword(kInitialProfileActivationValue, 1);
+    userSettings.SetDword(kSingleProfileMigrationValue, 1);
   }
   return true;
 }
