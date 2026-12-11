@@ -46,44 +46,21 @@ constexpr std::array<const GUID*, 4> kLegacyProfileGuids = {{
     &GuidProfileProbhat,
 }};
 
-bool IsLegacySubornoProfile(REFGUID guidProfile) {
+// Best-effort migration of layout-specific profiles created by older versions.
+// The installer performs a strict post-registration registry check and aborts if
+// any legacy entry remains; a missing legacy GUID must not roll back the new CLSID.
+void UnregisterLegacyProfiles(ITfInputProcessorProfileMgr* profileManager) {
+  if (!profileManager) return;
   for (const GUID* legacyGuid : kLegacyProfileGuids) {
-    if (IsEqualGUID(guidProfile, *legacyGuid)) return true;
-  }
-  return false;
-}
-
-HRESULT UnregisterLegacyProfiles(ITfInputProcessorProfileMgr* profileManager) {
-  if (!profileManager) return E_INVALIDARG;
-
-  IEnumTfInputProcessorProfiles* enumerator = nullptr;
-  HRESULT result = profileManager->EnumProfiles(TEXTSERVICE_LANGID, &enumerator);
-  if (FAILED(result) || !enumerator) return FAILED(result) ? result : E_NOINTERFACE;
-
-  std::array<GUID, kLegacyProfileGuids.size()> registeredLegacyProfiles{};
-  size_t registeredLegacyCount = 0;
-  TF_INPUTPROCESSORPROFILE profile{};
-  ULONG fetched = 0;
-
-  while ((result = enumerator->Next(1, &profile, &fetched)) == S_OK && fetched == 1) {
-    if (IsEqualCLSID(profile.clsid, SubornoTSFCLSID) &&
-        IsLegacySubornoProfile(profile.guidProfile) &&
-        registeredLegacyCount < registeredLegacyProfiles.size()) {
-      registeredLegacyProfiles[registeredLegacyCount++] = profile.guidProfile;
+    const HRESULT result = profileManager->UnregisterProfile(
+        SubornoTSFCLSID, TEXTSERVICE_LANGID, *legacyGuid, 0);
+    if (FAILED(result)) {
+      OutputDebugStringW(
+          L"Suborno IME: legacy TSF profile cleanup did not complete; "
+          L"installer verification will check for remaining Windows keyboard entries.\\n");
     }
-    fetched = 0;
   }
-  enumerator->Release();
-  if (FAILED(result)) return result;
-
-  for (size_t index = 0; index < registeredLegacyCount; ++index) {
-    result = profileManager->UnregisterProfile(
-        SubornoTSFCLSID, TEXTSERVICE_LANGID, registeredLegacyProfiles[index], 0);
-    if (FAILED(result)) return result;
-  }
-  return S_OK;
 }
-
 }  // namespace
 
 BOOL RegisterServer() {
@@ -174,7 +151,7 @@ BOOL RegisterProfiles() {
         SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, TRUE);
   }
   if (SUCCEEDED(hr)) {
-    hr = UnregisterLegacyProfiles(pMgr);
+    UnregisterLegacyProfiles(pMgr);
   }
 
   if (FAILED(hr)) {
