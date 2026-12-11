@@ -13,8 +13,10 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "../engine/Types.h"
@@ -49,6 +51,8 @@ constexpr wchar_t kTrayClassName[] = L"SubornoIME_TrayHostWindow";
 constexpr wchar_t kRunRegPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValueName[] = L"SubornoIME";
 constexpr wchar_t kSingleProfileMigrationValue[] = L"SingleProfileMigrationComplete";
+constexpr wchar_t kInstallOwnerValueName[] = L"MachineInstallOwner";
+constexpr wchar_t kInstallOwnerValue[] = L"{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}";
 
 // Activate the default Suborno profile once for the real interactive user.
 // The installer is machine-wide and may have been elevated with another
@@ -100,6 +104,69 @@ bool ActivateInitialProfileForUser() {
     userSettings.SetDword(kSingleProfileMigrationValue, 1);
   }
   return true;
+}
+
+// Record the interactive account that owns this machine-wide installation.
+// Inno Setup invokes this mode with its runasoriginaluser flag.
+bool RegisterInstallOwnerForCurrentUser() {
+  RegKey settings;
+  if (settings.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) !=
+      ERROR_SUCCESS) {
+    return false;
+  }
+  return settings.SetString(kInstallOwnerValueName, kInstallOwnerValue) == ERROR_SUCCESS;
+}
+
+// Delete only this installation's own user data. If UAC used credentials for
+// another administrator, the owner marker will not match and no other user's
+// registry or profile data will be touched.
+bool CleanupInstallOwnerDataForCurrentUser() {
+  RegKey settings;
+  if (settings.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_QUERY_VALUE) != ERROR_SUCCESS) {
+    OutputDebugStringW(L"Suborno uninstall cleanup: owner marker is missing.\n");
+    return false;
+  }
+
+  std::wstring installOwner;
+  if (settings.QueryString(kInstallOwnerValueName, installOwner) != ERROR_SUCCESS ||
+      installOwner != kInstallOwnerValue) {
+    OutputDebugStringW(L"Suborno uninstall cleanup: current account is not the install owner.\n");
+    return false;
+  }
+  settings.Close();
+
+  const DWORD appDataLength = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
+  if (appDataLength == 0) return false;
+  std::wstring appData(appDataLength, L'\\0');
+  const DWORD copiedLength =
+      GetEnvironmentVariableW(L"APPDATA", appData.data(), appDataLength);
+  if (copiedLength == 0 || copiedLength >= appDataLength) return false;
+  appData.resize(copiedLength);
+
+  const std::filesystem::path userDataDirectory =
+      std::filesystem::path(appData) / L"Suborno";
+  std::error_code filesystemError;
+  std::filesystem::remove_all(userDataDirectory, filesystemError);
+  if (filesystemError ||
+      std::filesystem::exists(userDataDirectory, filesystemError) ||
+      filesystemError) {
+    return false;
+  }
+
+  HKEY runKey = nullptr;
+  LONG registryResult = RegOpenKeyExW(
+      HKEY_CURRENT_USER, kRunRegPath, 0, KEY_SET_VALUE, &runKey);
+  if (registryResult == ERROR_SUCCESS) {
+    registryResult = RegDeleteValueW(runKey, kRunValueName);
+    RegCloseKey(runKey);
+    if (registryResult != ERROR_SUCCESS && registryResult != ERROR_FILE_NOT_FOUND) {
+      return false;
+    }
+  } else if (registryResult != ERROR_FILE_NOT_FOUND) {
+    return false;
+  }
+
+  return RegKey::RecurseDeleteKey(HKEY_CURRENT_USER, SUBORNO_REG_KEY) == ERROR_SUCCESS;
 }
 
 class AppHost final : public suborno::app::IAppController {
@@ -500,6 +567,13 @@ class AppHost final : public suborno::app::IAppController {
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, int /*nCmdShow*/) {
   const std::wstring cmdLine = lpCmdLine ? lpCmdLine : L"";
+
+  if (cmdLine.find(L"--register-install-owner") != std::wstring::npos) {
+    return RegisterInstallOwnerForCurrentUser() ? 0 : 2;
+  }
+  if (cmdLine.find(L"--uninstall-cleanup") != std::wstring::npos) {
+    return CleanupInstallOwnerDataForCurrentUser() ? 0 : 3;
+  }
 
   if (cmdLine.find(L"--quit") != std::wstring::npos) {
     HWND existing = FindWindowW(kTrayClassName, nullptr);
