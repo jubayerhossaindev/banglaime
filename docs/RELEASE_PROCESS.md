@@ -30,9 +30,9 @@ This document defines the release checklist for publishing **Suborno IME** (`Sub
    - Verify the publisher certificate chain and timestamp on all three files with `signtool verify /pa /all`. Do not publish a production release while signing is unavailable.
 5. Run clean VM smoke tests on Windows 10 and Windows 11 x64:
    - Interactive install & launch tray host
-   - Silent install (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), exactly one TSF profile under English (United States), absence of the four legacy profile registrations, Rich Edit 4.1 typing tests for all five internal layouts while the same profile remains active, and silent uninstall.
-   - Typing in Notepad, File Explorer text fields, Chrome/Edge, Microsoft Word, and VS Code while the single Suborno IME profile is active; change all 5 layouts from inside Suborno and verify `Ctrl+Alt+B`.
-   - Click A/M/I/Space on the installed On-Screen Keyboard while a TSF-enabled editor is focused; verify the text is inserted in that editor without the OSK stealing focus.
+   - Silent install (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), correct COM helper path, absence of all five Suborno TSF profiles, absence of the Suborno keyboard category, and silent uninstall.
+   - Confirm the Windows input switcher contains only the user's pre-existing Windows keyboard layouts (for example, English (United States) — US keyboard) and does not add a Suborno entry.
+   - Verify the native app shell and settings UI launch correctly without activating or registering a Windows input profile.
    - In-place upgrade over a previous version and installer registration-failure rollback.
    - Verify user settings and files are preserved by elevated install/uninstall; do not write or purge `HKCU` from machine-wide setup code.
 6. Tag release (`v1.0.0`) and publish `Suborno-Setup-x64.exe` + `SHA256SUMS.txt`.
