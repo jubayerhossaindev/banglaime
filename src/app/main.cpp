@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <msctf.h>
+#include <restartmanager.h>
 #include <shellapi.h>
 
 #include <algorithm>
@@ -117,6 +118,31 @@ bool RegisterInstallOwnerForCurrentUser() {
   return settings.SetString(kInstallOwnerValueName, kInstallOwnerValue) == ERROR_SUCCESS;
 }
 
+bool RequestRunningTrayHostToQuit() {
+  HWND existing = FindWindowW(kTrayClassName, nullptr);
+  if (!existing) return true;
+
+  DWORD processId = 0;
+  if (GetWindowThreadProcessId(existing, &processId) == 0 || processId == 0) {
+    return FindWindowW(kTrayClassName, nullptr) == nullptr;
+  }
+
+  HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, processId);
+  if (!process) {
+    return FindWindowW(kTrayClassName, nullptr) == nullptr;
+  }
+
+  if (!PostMessageW(existing, WM_CLOSE, 0, 0)) {
+    const DWORD alreadyExited = WaitForSingleObject(process, 0);
+    CloseHandle(process);
+    return alreadyExited == WAIT_OBJECT_0;
+  }
+
+  const DWORD waitResult = WaitForSingleObject(process, 15000);
+  CloseHandle(process);
+  return waitResult == WAIT_OBJECT_0;
+}
+
 // Append uninstall diagnostics outside the application directory so failed
 // cleanup can be inspected after the uninstaller removes its own files.
 void WriteUninstallCleanupDiagnostic(const std::wstring& message) {
@@ -156,6 +182,256 @@ void RemoveUninstallCleanupDiagnostic() {
   std::wstring logPath(temporaryDirectory, directoryLength);
   logPath += L"Suborno-UninstallCleanup.log";
   DeleteFileW(logPath.c_str());
+}
+
+bool GetRestartManagerProcesses(DWORD sessionHandle,
+                                std::vector<RM_PROCESS_INFO>& processes,
+                                DWORD& rebootReasons) {
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    UINT processInfoNeeded = 0;
+    UINT processInfoCount = 0;
+    rebootReasons = RmRebootReasonNone;
+
+    DWORD result = RmGetList(
+        sessionHandle, &processInfoNeeded, &processInfoCount, nullptr, &rebootReasons);
+    if (result == ERROR_SUCCESS) {
+      processes.clear();
+      return true;
+    }
+    if (result != ERROR_MORE_DATA) {
+      WriteUninstallCleanupDiagnostic(
+          L"Restart Manager could not enumerate DLL users. Win32 error=" +
+          std::to_wstring(result));
+      return false;
+    }
+
+    processes.assign(processInfoNeeded, RM_PROCESS_INFO{});
+    processInfoCount = processInfoNeeded;
+    result = RmGetList(sessionHandle, &processInfoNeeded, &processInfoCount,
+                       processes.data(), &rebootReasons);
+    if (result == ERROR_SUCCESS) {
+      processes.resize(processInfoCount);
+      return true;
+    }
+    if (result != ERROR_MORE_DATA) {
+      WriteUninstallCleanupDiagnostic(
+          L"Restart Manager could not read DLL user details. Win32 error=" +
+          std::to_wstring(result));
+      return false;
+    }
+  }
+
+  WriteUninstallCleanupDiagnostic(
+      L"Restart Manager process list changed repeatedly during enumeration.");
+  return false;
+}
+
+void LogRestartManagerProcesses(const std::vector<RM_PROCESS_INFO>& processes,
+                                const wchar_t* heading) {
+  WriteUninstallCleanupDiagnostic(heading);
+  for (const RM_PROCESS_INFO& process : processes) {
+    WriteUninstallCleanupDiagnostic(
+        std::wstring(L"Process=") + process.strAppName +
+        L", PID=" + std::to_wstring(process.Process.dwProcessId) +
+        L", Restartable=" + (process.bRestartable ? L"yes" : L"no") +
+        L", Status=" + std::to_wstring(static_cast<DWORD>(process.AppStatus)));
+  }
+}
+
+bool UnregisterInstalledTsfServer(const std::filesystem::path& tsfDllPath) {
+  const HRESULT comInitialization = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  if (FAILED(comInitialization)) {
+    WriteUninstallCleanupDiagnostic(
+        L"COM initialization failed before TSF unregistration. HRESULT=" +
+        std::to_wstring(static_cast<unsigned long>(comInitialization)));
+    return false;
+  }
+
+  HMODULE tsfModule = LoadLibraryExW(tsfDllPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+  if (!tsfModule) {
+    const DWORD error = GetLastError();
+    CoUninitialize();
+    WriteUninstallCleanupDiagnostic(
+        L"SubornoTSF.dll could not be loaded for profile unregistration. Win32 error=" +
+        std::to_wstring(error));
+    return false;
+  }
+
+  using DllUnregisterServerFunction = HRESULT(STDAPICALLTYPE*)();
+  const auto unregisterServer = reinterpret_cast<DllUnregisterServerFunction>(
+      GetProcAddress(tsfModule, "DllUnregisterServer"));
+  if (!unregisterServer) {
+    const DWORD error = GetLastError();
+    FreeLibrary(tsfModule);
+    CoUninitialize();
+    WriteUninstallCleanupDiagnostic(
+        L"DllUnregisterServer export was not found. Win32 error=" +
+        std::to_wstring(error));
+    return false;
+  }
+
+  const HRESULT unregisterResult = unregisterServer();
+  FreeLibrary(tsfModule);
+  CoUninitialize();
+  if (FAILED(unregisterResult)) {
+    WriteUninstallCleanupDiagnostic(
+        L"Suborno TSF profile/category/COM unregistration failed. HRESULT=" +
+        std::to_wstring(static_cast<unsigned long>(unregisterResult)));
+    return false;
+  }
+
+  WriteUninstallCleanupDiagnostic(
+      L"Suborno TSF profiles, categories and COM class registration were removed.");
+  return true;
+}
+
+// Unregistering a TSF profile does not unload its DLL from applications that
+// already loaded the in-process text service. Use Restart Manager to request
+// graceful shutdown, unregister the service, and restart restartable clients.
+bool PrepareTsfDllForUninstall(bool silent) {
+  if (!RequestRunningTrayHostToQuit()) {
+    WriteUninstallCleanupDiagnostic(
+        L"Suborno tray process did not exit before uninstall preparation.");
+    return false;
+  }
+
+  wchar_t modulePath[MAX_PATH + 1] = {};
+  const DWORD modulePathLength =
+      GetModuleFileNameW(nullptr, modulePath, static_cast<DWORD>(ARRAYSIZE(modulePath)));
+  if (modulePathLength == 0 || modulePathLength >= ARRAYSIZE(modulePath)) {
+    WriteUninstallCleanupDiagnostic(
+        L"Suborno.exe path could not be resolved. Win32 error=" +
+        std::to_wstring(GetLastError()));
+    return false;
+  }
+
+  const std::filesystem::path tsfDllPath =
+      std::filesystem::path(modulePath).parent_path() / L"SubornoTSF.dll";
+  if (!std::filesystem::exists(tsfDllPath)) {
+    WriteUninstallCleanupDiagnostic(L"SubornoTSF.dll is already absent; no client shutdown is needed.");
+    return true;
+  }
+
+  DWORD sessionHandle = 0;
+  wchar_t sessionKey[CCH_RM_SESSION_KEY + 1] = {};
+  DWORD result = RmStartSession(&sessionHandle, 0, sessionKey);
+  if (result != ERROR_SUCCESS) {
+    WriteUninstallCleanupDiagnostic(
+        L"Restart Manager session could not be started. Win32 error=" +
+        std::to_wstring(result));
+    return false;
+  }
+
+  bool sessionActive = true;
+  const auto endSession = [&]() {
+    if (sessionActive) {
+      RmEndSession(sessionHandle);
+      sessionActive = false;
+    }
+  };
+
+  const std::wstring tsfDllPathString = tsfDllPath.native();
+  LPCWSTR resources[] = {tsfDllPathString.c_str()};
+  result = RmRegisterResources(sessionHandle, 1, resources, 0, nullptr, 0, nullptr);
+  if (result != ERROR_SUCCESS) {
+    WriteUninstallCleanupDiagnostic(
+        L"SubornoTSF.dll could not be registered with Restart Manager. Win32 error=" +
+        std::to_wstring(result));
+    endSession();
+    return false;
+  }
+
+  std::vector<RM_PROCESS_INFO> affectedProcesses;
+  DWORD rebootReasons = RmRebootReasonNone;
+  if (!GetRestartManagerProcesses(sessionHandle, affectedProcesses, rebootReasons)) {
+    endSession();
+    return false;
+  }
+  LogRestartManagerProcesses(affectedProcesses,
+                             L"Restart Manager clients currently using SubornoTSF.dll:");
+
+  if (!affectedProcesses.empty()) {
+    std::wstring confirmation =
+        L"Suborno IME is currently loaded by these applications:\r\n\r\n";
+    for (const RM_PROCESS_INFO& process : affectedProcesses) {
+      confirmation += L"• ";
+      confirmation += process.strAppName;
+      confirmation += process.bRestartable ? L" (will be restarted when supported)\r\n"
+                                           : L" (may need to be reopened manually)\r\n";
+    }
+    confirmation +=
+        L"\r\nSave your work. Windows will ask these applications to close so "
+        L"Suborno can remove its keyboard service. Applications that support "
+        L"Restart Manager will be restarted after the TSF profile is removed.\r\n\r\n"
+        L"Continue with uninstall?";
+
+    if (!silent &&
+        MessageBoxW(nullptr, confirmation.c_str(), L"Suborno IME Uninstall",
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDYES) {
+      WriteUninstallCleanupDiagnostic(
+          L"User declined Restart Manager shutdown; uninstall was safely cancelled.");
+      endSession();
+      return false;
+    }
+
+    result = RmShutdown(sessionHandle, 0, nullptr);
+    if (result != ERROR_SUCCESS) {
+      WriteUninstallCleanupDiagnostic(
+          L"Restart Manager could not gracefully close all applications. Win32 error=" +
+          std::to_wstring(result));
+      RmRestart(sessionHandle, 0, nullptr);
+      endSession();
+      return false;
+    }
+
+    affectedProcesses.clear();
+    if (!GetRestartManagerProcesses(sessionHandle, affectedProcesses, rebootReasons)) {
+      RmRestart(sessionHandle, 0, nullptr);
+      endSession();
+      return false;
+    }
+
+    bool hasRunningClient = false;
+    for (const RM_PROCESS_INFO& process : affectedProcesses) {
+      if ((process.AppStatus & RmStatusRunning) != 0 ||
+          (process.AppStatus & RmStatusErrorOnStop) != 0 ||
+          process.AppStatus == RmStatusUnknown) {
+        hasRunningClient = true;
+        break;
+      }
+    }
+    if (hasRunningClient) {
+      LogRestartManagerProcesses(
+          affectedProcesses,
+          L"Restart Manager clients that remained active after graceful shutdown:");
+      WriteUninstallCleanupDiagnostic(
+          L"At least one process still uses SubornoTSF.dll; uninstall was cancelled.");
+      RmRestart(sessionHandle, 0, nullptr);
+      endSession();
+      return false;
+    }
+  }
+
+  if (!UnregisterInstalledTsfServer(tsfDllPath)) {
+    RmRestart(sessionHandle, 0, nullptr);
+    endSession();
+    return false;
+  }
+
+  if (!affectedProcesses.empty()) {
+    const DWORD restartResult = RmRestart(sessionHandle, 0, nullptr);
+    if (restartResult != ERROR_SUCCESS) {
+      WriteUninstallCleanupDiagnostic(
+          L"One or more applications could not be restarted automatically. Win32 error=" +
+          std::to_wstring(restartResult));
+    } else {
+      WriteUninstallCleanupDiagnostic(
+          L"Restart Manager restarted applications registered for restart.");
+    }
+  }
+
+  endSession();
+  return true;
 }
 
 // Delete only this installation's own user data. If UAC used credentials for
@@ -669,30 +945,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
   if (cmdLine.find(L"--uninstall-cleanup") != std::wstring::npos) {
     return CleanupInstallOwnerDataForCurrentUser() ? 0 : 3;
   }
+  if (cmdLine.find(L"--uninstall-prepare") != std::wstring::npos) {
+    const bool silent = cmdLine.find(L"--silent") != std::wstring::npos;
+    return PrepareTsfDllForUninstall(silent) ? 0 : 4;
+  }
 
   if (cmdLine.find(L"--quit") != std::wstring::npos) {
-    HWND existing = FindWindowW(kTrayClassName, nullptr);
-    if (!existing) return 0;
-
-    DWORD processId = 0;
-    if (GetWindowThreadProcessId(existing, &processId) == 0 || processId == 0) {
-      return FindWindowW(kTrayClassName, nullptr) == nullptr ? 0 : 1;
-    }
-
-    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, processId);
-    if (!process) {
-      return FindWindowW(kTrayClassName, nullptr) == nullptr ? 0 : 1;
-    }
-
-    if (!PostMessageW(existing, WM_CLOSE, 0, 0)) {
-      const DWORD alreadyExited = WaitForSingleObject(process, 0);
-      CloseHandle(process);
-      return alreadyExited == WAIT_OBJECT_0 ? 0 : 1;
-    }
-
-    const DWORD waitResult = WaitForSingleObject(process, 15000);
-    CloseHandle(process);
-    return waitResult == WAIT_OBJECT_0 ? 0 : 1;
+    return RequestRunningTrayHostToQuit() ? 0 : 1;
   }
 
   HANDLE hMutex = CreateMutexW(nullptr, TRUE, SUBORNO_SINGLE_MUTEX);
