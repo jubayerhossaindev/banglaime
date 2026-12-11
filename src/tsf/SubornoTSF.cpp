@@ -338,7 +338,7 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClien
     if (pContext_) {
       RunEditSession(pContext_, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
                      [this, idx](TfEditCookie ec) {
-                       return DoEditSessionCandidateSelect(ec, pContext_, idx, 0);
+                       return DoEditSessionCandidateSelect(ec, pContext_, idx, false);
                      });
     } else if (showingNextWordPredictions_ && pThreadMgr_) {
       ITfDocumentMgr* pDoc = nullptr;
@@ -606,7 +606,7 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext* pContext,
         RunEditSession(pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
                        [this, pContext, utf8](TfEditCookie ec) {
                          if (IsComposing()) {
-                           DoEditSessionCommit(ec, pContext, 0);
+                           DoEditSessionCommit(ec, pContext, false);
                          }
                          return DoEditSessionDirectUtf8(ec, pContext, utf8);
                        });
@@ -976,7 +976,7 @@ void SubornoTSF::RequestSimpleCommit() {
   if (!IsComposing() || !pContext_) return;
   RunEditSession(pContext_, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
                  [this](TfEditCookie ec) {
-                   return DoEditSessionCommit(ec, pContext_, 0);
+                   return DoEditSessionCommit(ec, pContext_, false);
                  });
 }
 
