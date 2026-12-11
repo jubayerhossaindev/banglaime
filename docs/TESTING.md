@@ -73,7 +73,11 @@ Suborno IME verification is split into portable engine tests, Windows integratio
 | COM registration | CLSID, exact `InProcServer32` path and all five `0x0409` profiles | PASS (run #92) |
 | TSF typing smoke test | Rich Edit 4.1, all five installed layouts and live settings refresh | PASS (run #92) |
 | Silent uninstall | COM server and all five profiles removed | PASS (run #92) |
-| Installer user-context handling | Elevated install/uninstall preserve a current-user registry sentinel; installer contains no `HKCU` or `{userappdata}` mutations | PASS (run #92) |
+| Installer user-context handling | Elevated install/uninstall preserve a current-user registry sentinel; static guards reject per-user registry and profile paths | PASS (run #92) |
+| Per-user file preservation | SHA-256 checked `%APPDATA%\\Suborno` sentinel survives elevated install and uninstall | PASS (run #92) |
+| First-launch activation | Fresh process confirms Borno Phonetic is active for the current desktop session after first app launch | PASS (run #92) |
+| Tray shutdown | `--quit` waits for the original tray process and the process exits before uninstall | PASS (run #92) |
+| Installer/uninstaller deadlines | CI fails and terminates processes that exceed bounded install/uninstall waits | PASS (run #92) |
 | Interactive application acceptance | Notepad, Word, browser and VS Code across all layouts | Pending manual desktop acceptance |
 | Mixed-DPI and accessibility | Per-monitor DPI, UI Automation and keyboard-only checks | Pending manual desktop acceptance |
 | Upgrade/rollback matrix | Upgrade over a previous release and forced registration-failure rollback | Pending dedicated Windows tests |
