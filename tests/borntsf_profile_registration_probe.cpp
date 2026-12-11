@@ -51,6 +51,22 @@ int wmain() {
         return 3;
     }
 
+    IEnumTfInputProcessorProfiles* beforeEnumerator = nullptr;
+    hr = manager->EnumProfiles(0x0845, &beforeEnumerator);
+    unsigned int beforeCount = 0;
+    if (SUCCEEDED(hr) && beforeEnumerator) {
+        TF_INPUTPROCESSORPROFILE current{};
+        ULONG fetched = 0;
+        while (beforeEnumerator->Next(1, &current, &fetched) == S_OK && fetched == 1) {
+            if (current.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+                IsEqualCLSID(current.clsid, kClsid)) {
+                ++beforeCount;
+            }
+        }
+        beforeEnumerator->Release();
+    }
+    std::wprintf(L"BEFORE_DLL_PROFILE_COUNT: %u\n", beforeCount);
+
     bool registrationFailed = false;
     for (const auto& profile : kProfiles) {
         const ULONG descLength = static_cast<ULONG>(std::wcslen(profile.description));
