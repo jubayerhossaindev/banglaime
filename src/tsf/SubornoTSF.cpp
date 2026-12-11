@@ -453,10 +453,10 @@ wchar_t SubornoTSF::TranslateVirtualKey(UINT vk) const {
   if (engine_.GetSettings().ignoreCapsLock) {
     kbdState[VK_CAPITAL] &= ~0x01;
   }
-  static HKL hklUS = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
-  HKL hkl = hklUS ? hklUS : GetKeyboardLayout(0);
+  const HKL activeKeyboardLayout = GetKeyboardLayout(0);
+  if (!activeKeyboardLayout) return 0;
   wchar_t wch = 0;
-  if (ToUnicodeEx(vk, scan, kbdState, &wch, 1, 0, hkl) == 1) {
+  if (ToUnicodeEx(vk, scan, kbdState, &wch, 1, 0, activeKeyboardLayout) == 1) {
     return wch;
   }
   return 0;
@@ -627,18 +627,33 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext* pContext,
                      });
       break;
     case KeyAction::Commit:
+      RunEditSession(pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+                     [this, pContext](TfEditCookie ec) {
+                       return DoEditSessionCommit(ec, pContext, false);
+                     });
+      break;
     case KeyAction::CommitAndForward: {
-      const UINT forwardVk = (action == KeyAction::CommitAndForward) ? static_cast<UINT>(wParam) : 0;
+      const bool showNextWordPredictions = (wParam == VK_SPACE);
       const int selIdx = CandidateWindow::GetInstance().IsVisible()
                              ? CandidateWindow::GetInstance().GetSelectedIndex()
                              : 0;
-      RunEditSession(pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
-                     [this, pContext, selIdx, forwardVk](TfEditCookie ec) {
-                       if (CandidateWindow::GetInstance().IsVisible() && !showingNextWordPredictions_) {
-                         return DoEditSessionCandidateSelect(ec, pContext, static_cast<size_t>(selIdx), forwardVk);
-                       }
-                       return DoEditSessionCommit(ec, pContext, forwardVk);
-                     });
+      // Commit synchronously in the TSF key callback. Windows then delivers the
+      // original key to the application; the IME does not inject a synthetic key.
+      const HRESULT commitResult = RunEditSession(
+          pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
+          [this, pContext, selIdx, showNextWordPredictions](TfEditCookie ec) {
+            if (CandidateWindow::GetInstance().IsVisible() && !showingNextWordPredictions_) {
+              return DoEditSessionCandidateSelect(ec, pContext, static_cast<size_t>(selIdx),
+                                                  showNextWordPredictions);
+            }
+            return DoEditSessionCommit(ec, pContext, showNextWordPredictions);
+          });
+      if (FAILED(commitResult)) {
+        TraceTsfActivation("OnKeyDown commit-before-forward failed", commitResult, wParam);
+        *pIsEaten = TRUE;
+      } else {
+        *pIsEaten = FALSE;
+      }
       break;
     }
     case KeyAction::CandidateSelect:
@@ -654,7 +669,7 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext* pContext,
                          }
                          return S_OK;
                        }
-                       return DoEditSessionCandidateSelect(ec, pContext, candIdx, 0);
+                       return DoEditSessionCandidateSelect(ec, pContext, candIdx, false);
                      });
       break;
     case KeyAction::CandidateNext:
@@ -1108,7 +1123,7 @@ HRESULT SubornoTSF::DoEditSessionCancel(TfEditCookie ec, ITfContext* pContext) {
   return S_OK;
 }
 
-HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext* pContext, UINT forwardVk) {
+HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext* pContext, bool showNextWordPredictions) {
   const std::string pendingRawKeys = engine_.RawKeys();
   std::string committedUtf8;
   if (!pendingRawKeys.empty()) {
@@ -1127,16 +1142,7 @@ HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext* pContext, U
   CandidateWindow::GetInstance().ClearCandidates();
   EndComposition(ec, pContext);
 
-  if (forwardVk != 0) {
-    INPUT inputs[2]{};
-    inputs[0].type = INPUT_KEYBOARD;
-    inputs[0].ki.wVk = static_cast<WORD>(forwardVk);
-    inputs[1].type = INPUT_KEYBOARD;
-    inputs[1].ki.wVk = static_cast<WORD>(forwardVk);
-    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(2, inputs, sizeof(INPUT));
-  }
-  if (forwardVk == VK_SPACE && !upd.committedUtf8.empty()) {
+  if (showNextWordPredictions && !upd.committedUtf8.empty()) {
     ShowNextWordPredictions(ec, pContext, upd.committedUtf8);
   }
   return S_OK;
@@ -1145,7 +1151,7 @@ HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext* pContext, U
 HRESULT SubornoTSF::DoEditSessionCandidateSelect(TfEditCookie ec,
                                                  ITfContext* pContext,
                                                  size_t idx,
-                                                 UINT forwardVk) {
+                                                 bool showNextWordPredictions) {
   const std::string rawKeys = engine_.RawKeys();
   std::string chosenUtf8;
   if (!rawKeys.empty()) {
@@ -1166,16 +1172,7 @@ HRESULT SubornoTSF::DoEditSessionCandidateSelect(TfEditCookie ec,
   CandidateWindow::GetInstance().ClearCandidates();
   EndComposition(ec, pContext);
 
-  if (forwardVk != 0) {
-    INPUT inputs[2]{};
-    inputs[0].type = INPUT_KEYBOARD;
-    inputs[0].ki.wVk = static_cast<WORD>(forwardVk);
-    inputs[1].type = INPUT_KEYBOARD;
-    inputs[1].ki.wVk = static_cast<WORD>(forwardVk);
-    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(2, inputs, sizeof(INPUT));
-  }
-  if (forwardVk == VK_SPACE && !upd.committedUtf8.empty()) {
+  if (showNextWordPredictions && !upd.committedUtf8.empty()) {
     ShowNextWordPredictions(ec, pContext, upd.committedUtf8);
   }
   return S_OK;

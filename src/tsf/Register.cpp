@@ -106,7 +106,7 @@ BOOL RegisterProfiles() {
   const DWORD iconLen = GetModuleFileNameW(g_dllInstance, iconFile, ARRAYSIZE(iconFile));
   const bool hasIcon = (iconLen > 0 && iconLen < ARRAYSIZE(iconFile));
 
-  HKL hklUS = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
+  // TSF profile registration does not load or replace a Windows keyboard layout.
   const auto settings = SettingsStore::Load();
 
   auto isEnabled = [&](DWORD layoutId) {
@@ -125,7 +125,7 @@ BOOL RegisterProfiles() {
     hr = pMgr->RegisterProfile(
         SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, item.desc,
         static_cast<ULONG>(descLen), hasIcon ? iconFile : L"",
-        hasIcon ? static_cast<ULONG>(iconLen) : 0, 0, hklUS, 0, TRUE, 0);
+        hasIcon ? static_cast<ULONG>(iconLen) : 0, 0, nullptr, 0, TRUE, 0);
     if (FAILED(hr)) {
       break;
     }
