@@ -70,9 +70,9 @@
 
 ## 3. Current Suborno TSF alignment with BornoTSF
 
-- Language ID: MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH), 0x0445. Suborno registers five layout profiles under Bengali (Bangladesh), not English (United States).
+- Language ID: MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH), 0x0845. Suborno registers five layout profiles under Bengali (Bangladesh), not English (United States).
 - Profile set: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat each have their own TSF profile GUID, matching the upstream BornoTSF model.
 - Physical keyboard mapping: the TSF input handler uses LoadKeyboardLayoutW("00000409", KLF_NOTELLSHELL) as an internal US-keyboard HKL substitute and MapVirtualKey/ToUnicodeEx for physical key translation.
 - Key input path: ITfKeyEventSink classifies the keystroke and requests a read/write TSF edit session with TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, following BornoTSF's event-to-composition model while using the portable C++23 Suborno engine.
-- Upgrade migration: registration removes all five previous English-US (0x0409) entries and installs the profiles under Bengali (0x0445); uninstall removes registrations from both language IDs.
+- Upgrade migration: registration removes all five previous English-US (0x0409) entries and installs the profiles under Bengali (0x0845); uninstall removes registrations from both language IDs.
 - Font packaging: Noto Sans Bengali is bundled with its OFL 1.1 license and installed as a Windows font, independently of Windows language/profile registration.
