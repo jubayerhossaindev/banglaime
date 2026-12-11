@@ -28,6 +28,32 @@ LRESULT CALLBACK HostWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
   return DefWindowProcW(hwnd, message, wParam, lParam);
 }
 
+int CALLBACK MatchNotoSansBengaliFont(const LOGFONTW* font,
+                                     const TEXTMETRICW*,
+                                     DWORD,
+                                     LPARAM context) {
+  if (font && context &&
+      _wcsicmp(font->lfFaceName, L"Noto Sans Bengali") == 0) {
+    *reinterpret_cast<bool*>(context) = true;
+    return 0;
+  }
+  return 1;
+}
+
+bool IsNotoSansBengaliFontInstalled() {
+  HDC deviceContext = GetDC(nullptr);
+  if (!deviceContext) return false;
+
+  LOGFONTW filter{};
+  filter.lfCharSet = DEFAULT_CHARSET;
+  wcscpy_s(filter.lfFaceName, L"Noto Sans Bengali");
+  bool found = false;
+  EnumFontFamiliesExW(deviceContext, &filter, MatchNotoSansBengaliFont,
+                      reinterpret_cast<LPARAM>(&found), 0);
+  ReleaseDC(nullptr, deviceContext);
+  return found;
+}
+
 void PumpMessages(DWORD durationMs) {
   const ULONGLONG deadline = GetTickCount64() + durationMs;
   do {
@@ -251,6 +277,12 @@ bool RunLayoutTest(HWND hostWindow,
 }  // namespace
 
 int wmain() {
+  if (!IsNotoSansBengaliFontInstalled()) {
+    std::cerr << "[FAIL] Noto Sans Bengali is not installed or visible to GDI.\n";
+    return 1;
+  }
+  std::cout << "[PASS] Noto Sans Bengali font installed and visible to GDI.\n";
+
   if (!IsInteractiveInputDesktopAvailable()) {
     std::cout << "[SKIP] No interactive Windows input desktop is available.\n";
     return kSkipExitCode;
