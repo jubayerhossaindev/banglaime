@@ -140,6 +140,11 @@ jobs:
           if ($installerCodeOnly -match '(?i)\bHKCU(?:64)?\b|\bHKEY_CURRENT_USER\b|\bPURGEUSERDATA\b|\{(?:userappdata|localappdata|userprofile|userdocs|userdesktop|userstartmenu|userprograms|userfonts|usersendto)\}') {
             throw "Machine-wide installer script must not directly modify per-user registry or profile data."
           }
+          $uninstallRunLines = ($installerScript -split '\r?\n' | Select-String -Pattern '^\s*Filename:.*--(?:quit|uninstall-cleanup)').Line
+          if ($uninstallRunLines.Count -ne 2 -or
+              ($uninstallRunLines | Where-Object { $_ -notmatch 'WorkingDir:\s*"{sys}"' }).Count -ne 0) {
+            throw "Both uninstall helper commands must use the guaranteed existing Windows system directory as WorkingDir."
+          }
           $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
           "$hash  Suborno-Setup-x64.exe" | Out-File -FilePath "dist\installer\SHA256SUMS.txt" -Encoding ascii
           Get-Content "dist\installer\SHA256SUMS.txt"
@@ -284,6 +289,12 @@ jobs:
           if (Test-Path -LiteralPath $uninstallLog) {
             Write-Host "----- Inno Setup uninstall log (last 160 lines) -----"
             Get-Content -LiteralPath $uninstallLog -Tail 160
+          }
+          if (Test-Path -LiteralPath $uninstallLog) {
+            $innoUninstallLogText = Get-Content -LiteralPath $uninstallLog -Raw
+            if ($innoUninstallLogText -match 'CreateProcess failed') {
+              throw "Inno Setup could not launch an uninstall helper process. Check its WorkingDir and the error code in the uninstall log."
+            }
           }
           if (Test-Path -LiteralPath $uninstallCleanupLog) {
             Write-Host "----- Suborno user-data cleanup diagnostics -----"
