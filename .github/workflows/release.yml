@@ -228,6 +228,15 @@ jobs:
             throw "Installed Suborno.exe --tray exited before the shutdown test (exit code $($trayProcess.ExitCode))."
           }
 
+          $profileCheckProcess = Start-Process -FilePath $inputTest -ArgumentList "--verify-default-profile" -PassThru
+          if (-not $profileCheckProcess.WaitForExit(15000)) {
+            Stop-Process -Id $profileCheckProcess.Id -Force -ErrorAction SilentlyContinue
+            throw "First-launch default TSF profile verification exceeded the 15-second deadline."
+          }
+          if ($profileCheckProcess.ExitCode -ne 0) {
+            throw "Suborno did not automatically activate the current user's Borno Phonetic profile on first launch."
+          }
+
           $quitProcess = Start-Process -FilePath $installedExe -ArgumentList "--quit" -PassThru
           if (-not $quitProcess.WaitForExit(20000)) {
             Stop-Process -Id $quitProcess.Id -Force -ErrorAction SilentlyContinue
