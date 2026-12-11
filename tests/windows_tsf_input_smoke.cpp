@@ -234,6 +234,7 @@ bool RunLayoutTest(HWND hostWindow,
   const HRESULT activeProfileResult =
       profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
   if (FAILED(activeProfileResult) || activeProfileResult == S_FALSE ||
+      activeProfile.langid != TEXTSERVICE_LANGID ||
       !IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) ||
       !IsEqualGUID(activeProfile.guidProfile, *testCase.profileGuid)) {
     std::cerr << "[FAIL] Windows did not activate the requested " << testCase.name
