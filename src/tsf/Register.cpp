@@ -8,7 +8,9 @@
 #include "RegKey.h"
 #include "SettingsStore.h"
 
+#include <algorithm>
 #include <array>
+#include <cwchar>
 #include <string>
 
 namespace suborno::tsf {
@@ -136,7 +138,6 @@ BOOL RegisterProfiles() {
   }
 
   const auto settings = SettingsStore::Load();
-  size_t registeredCount = 0;
   for (const ProfileItem& item : kProfileItems) {
     const size_t descriptionLength = std::wcslen(item.description);
     hr = profileManager->RegisterProfile(
@@ -146,7 +147,6 @@ BOOL RegisterProfiles() {
         usKeyboard, 0, TRUE, 0);
     if (FAILED(hr)) break;
 
-    ++registeredCount;
     hr = profiles->EnableLanguageProfile(
         SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid,
         IsLayoutEnabled(settings, item.layout) ? TRUE : FALSE);
@@ -162,7 +162,6 @@ BOOL RegisterProfiles() {
     UnregisterProfileSet(profileManager, kPreviousEnglishLanguageId);
   }
 
-  (void)registeredCount;
   profiles->Release();
   profileManager->Release();
   return SUCCEEDED(hr) ? TRUE : FALSE;
