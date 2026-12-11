@@ -6,7 +6,7 @@ Suborno IME uses three separate verification levels: portable C++23 engine tests
 
 The current branch changes the TSF registration model to match BornoTSF:
 
-- Five profiles are registered under Bengali (Bangladesh), LANGID 0x0445.
+- Five profiles are registered under Bengali (Bangladesh), LANGID 0x0845.
 - The five profiles map individually to Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat.
 - The built-in US keyboard HKL is used only for physical-key translation; no Suborno profile is registered under English (United States), 0x0409.
 - Upgrade removes the five previous English-US profile registrations.
@@ -31,10 +31,10 @@ GitHub Actions run #45 tested an earlier 1.0.4 implementation:
 | COM DLL exports | Four required exports verified by dumpbin | Pending current commit |
 | Tray lifecycle | --tray starts and --quit exits | Pending current commit |
 | Installer compilation | Suborno-Setup-x64.exe builds without warnings | Pending current commit |
-| Profile registration | Five GUIDs exist under Bengali 0x0445; none remain under English-US 0x0409 | Pending current commit |
+| Profile registration | Five GUIDs exist under Bengali 0x0845; none remain under English-US 0x0409 | Pending current commit |
 | TSF typing smoke test | Each of five profiles types Bengali text in Rich Edit 4.1 | Pending current commit |
 | Bengali font install | Noto Sans Bengali installed and enumerated by GDI | Pending current commit |
-| Upgrade E2E | Genuine 1.0.2 install upgrades to 1.0.5; profiles migrate to 0x0445 | Pending current commit |
+| Upgrade E2E | Genuine 1.0.2 install upgrades to 1.0.5; profiles migrate to 0x0845 | Pending current commit |
 | Uninstall E2E | Both language-ID profile sets and COM server are removed; per-user data is preserved | Pending current commit |
 | Interactive editor acceptance | Notepad, Word, browsers and VS Code across all five layouts | Pending desktop acceptance |
 | Mixed-DPI and accessibility | Per-monitor DPI, UI Automation and keyboard-only checks | Pending desktop acceptance |
