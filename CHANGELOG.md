@@ -18,6 +18,12 @@ All notable changes to **Suborno IME** are documented in this file.
 - Fixed Khipro MIM parser handling for `?` character literals (`?্`), relative deletes/moves (`@-`, `@-2`, `@-3`, `@-4`, `@-5`), quoted `\"` / `\\` escapes, and `(cond (1 ...))` default branches.
 - Eliminated `System32`/`SysWOW64` DLL deployment in favor of `{app}` installation with safe 64-bit `regsvr32` rollback.
 - Fixed `<initguid.h>` header inclusion and UTF-8 `%APPDATA%` filesystem path resolution for non-ASCII Windows user profiles.
+### Windows input-switcher simplification (2026-12-11)
+- Register exactly one TSF profile named `Suborno IME` under the existing English (United States) input language.
+- Keep Borno, Avro, Khipro, National and Probhat as internal application layouts selected from the Suborno tray/Language Bar menu or in-app shortcut; do not expose them as independent Windows keyboards.
+- On registration/upgrade, unregister the four legacy layout-specific TSF profile GUIDs; on uninstall, remove both the new profile and any legacy profiles.
+- Verify in Windows integration tests that only one Suborno profile is registered and remains active while all five internal layout conversions succeed.
+
 ### Additional Windows usability and verification (2026-12-11)
 - Automatically enable and activate Borno Phonetic for the current Windows user's desktop session on the first normal Suborno launch. The one-time marker preserves the user's later Windows input-profile choices; manual `Win + Space` selection remains available.
 - Add a separate-process TSF verification mode and gate Windows CI on the first-launch active-profile result.
