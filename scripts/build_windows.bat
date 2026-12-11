@@ -51,6 +51,7 @@ if exist "%STAGING%" rmdir /s /q "%STAGING%"
 mkdir "%STAGING%\assets\dictionaries"
 mkdir "%STAGING%\assets\layouts"
 mkdir "%STAGING%\assets\icons"
+mkdir "%STAGING%\assets\fonts"
 mkdir "%STAGING%\docs"
 
 copy /y "build\win-x64-release\Suborno.exe" "%STAGING%\Suborno.exe" >nul
@@ -66,6 +67,10 @@ if errorlevel 1 exit /b 1
 copy /y "assets\dictionaries\ac.json" "%STAGING%\assets\dictionaries\ac.json" >nul
 if errorlevel 1 exit /b 1
 copy /y "assets\layouts\bn-khipro.mim" "%STAGING%\assets\layouts\bn-khipro.mim" >nul
+if errorlevel 1 exit /b 1
+copy /y "assets\fonts\NotoSansBengali.ttf" "%STAGING%\assets\fonts\NotoSansBengali.ttf" >nul
+if errorlevel 1 exit /b 1
+copy /y "assets\fonts\OFL.txt" "%STAGING%\assets\fonts\OFL.txt" >nul
 if errorlevel 1 exit /b 1
 copy /y "assets\icons\*.ico" "%STAGING%\assets\icons\" >nul
 if errorlevel 1 exit /b 1
