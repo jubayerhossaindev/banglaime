@@ -6,7 +6,6 @@
 #include "../src/tsf/Globals.h"
 
 #include <richedit.h>
-#include <array>
 
 #include <array>
 #include <iostream>
@@ -49,7 +48,7 @@ bool SetCurrentLayout(DWORD layoutId) {
       KEY_SET_VALUE, nullptr, &settingsKey, nullptr);
   if (openStatus != ERROR_SUCCESS) {
     std::cerr << "[FAIL] Could not open Suborno settings, Win32 error="
-              << openStatus << '\\n';
+              << openStatus << '\n';
     return false;
   }
 
@@ -59,7 +58,7 @@ bool SetCurrentLayout(DWORD layoutId) {
   RegCloseKey(settingsKey);
   if (writeStatus != ERROR_SUCCESS) {
     std::cerr << "[FAIL] Could not set CurrentLayout=" << layoutId
-              << ", Win32 error=" << writeStatus << '\\n';
+              << ", Win32 error=" << writeStatus << '\n';
     return false;
   }
   return true;
@@ -200,14 +199,14 @@ bool RunLayoutTest(HWND hostWindow,
               << ", foreground=" << GetForegroundWindow()
               << ", host=" << hostWindow
               << ", focus=" << GetFocus()
-              << ", edit=" << editControl << '\\n';
+              << ", edit=" << editControl << '\n';
     return false;
   }
 
   if (!SendText(testCase.input, keyboardLayout)) {
     std::cerr << "[FAIL] SendInput for " << testCase.name
               << " input " << testCase.input
-              << ", GetLastError=" << GetLastError() << '\\n';
+              << ", GetLastError=" << GetLastError() << '\n';
     return false;
   }
 
@@ -227,11 +226,11 @@ bool RunLayoutTest(HWND hostWindow,
       std::cerr << " 0x" << std::hex
                 << static_cast<unsigned int>(static_cast<unsigned short>(codeUnit));
     }
-    std::cerr << std::dec << '\\n';
+    std::cerr << std::dec << '\n';
     return false;
   }
 
-  std::wcout << L"[PASS] " << testCase.name << L"\\n";
+  std::wcout << L"[PASS] " << testCase.name << L"\n";
   return true;
 }
 
@@ -333,7 +332,7 @@ int wmain() {
       TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
   if (FAILED(activationResult) || activationResult == S_FALSE) {
     std::cerr << "[FAIL] Could not activate the single Suborno profile, HRESULT=0x"
-              << std::hex << static_cast<unsigned long>(activationResult) << "\\n";
+              << std::hex << static_cast<unsigned long>(activationResult) << "\n";
     profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
@@ -349,7 +348,7 @@ int wmain() {
       !IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) ||
       !IsEqualGUID(activeProfile.guidProfile, suborno::tsf::GuidProfileSuborno)) {
     std::cerr << "[FAIL] Windows did not activate the single Suborno TSF profile. HRESULT=0x"
-              << std::hex << static_cast<unsigned long>(activeProfileResult) << "\\n";
+              << std::hex << static_cast<unsigned long>(activeProfileResult) << "\n";
     profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);

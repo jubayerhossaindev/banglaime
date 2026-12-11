@@ -11,8 +11,8 @@
 #endif
 
 #define MyAppName "Suborno"
-#define MyAppVersion "1.0.2"
-#define MyAppVersionFull "1.0.2.0"
+#define MyAppVersion "1.0.3"
+#define MyAppVersionFull "1.0.3.0"
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
 #define MyTsfDllName "SubornoTSF.dll"
@@ -178,10 +178,26 @@ begin
     Log('ERROR: The canonical Suborno TSF profile is missing.');
     Exit;
   end;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then Exit;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then Exit;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then Exit;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then Exit;
+  if IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then
+  begin
+    Log('ERROR: Legacy Avro TSF profile remains registered.');
+    Exit;
+  end;
+  if IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then
+  begin
+    Log('ERROR: Legacy Khipro TSF profile remains registered.');
+    Exit;
+  end;
+  if IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then
+  begin
+    Log('ERROR: Legacy National TSF profile remains registered.');
+    Exit;
+  end;
+  if IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
+  begin
+    Log('ERROR: Legacy Probhat TSF profile remains registered.');
+    Exit;
+  end;
   Result := True;
 end;
 
