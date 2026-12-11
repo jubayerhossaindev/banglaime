@@ -39,11 +39,11 @@ No `.pdb` debug symbols, build folders, source files, or `System32`/`SysWOW64` D
    - Automatic restart is explicitly disabled (`AlwaysRestart=no`, `RestartIfNeededByRun=no`).
    - Because the decision is based on the files in use, it works with the selected `{app}` directory, including custom paths. No nested installer-launched copy of `Suborno.exe` is required.
 3. **`DllRegisterServer` during install/upgrade**:
-   - Registers five BornoTSF-style TSF profiles under Bengali (Bangladesh), LANGID 0x0445, using stable profile GUIDs ...E501 through ...E505.
+   - Registers five BornoTSF-style TSF profiles under Bengali (Bangladesh), LANGID 0x0845, using stable profile GUIDs ...E501 through ...E505.
    - Uses the built-in US keyboard HKL as the profile's substitute keyboard, matching BornoTSF physical-key mapping.
    - Migrates the previous Suborno profile registrations out of English (United States), 0x0409, so no English-US Suborno input profile remains.
 4. **CurStepChanged(ssPostInstall)**:
-   - Verifies the COM InProcServer32 path and all five Bengali (0x0445) TSF profile registry keys.
+   - Verifies the COM InProcServer32 path and all five Bengali (0x0845) TSF profile registry keys.
    - Fails installation verification if any of the five old English-US (0x0409) profile keys remains.
 5. **[UninstallRun]**:
    - Sends Suborno.exe --quit and waits for the tray process to exit before Inno unregisters and removes the TSF DLL.
