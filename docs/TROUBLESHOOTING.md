@@ -2,7 +2,9 @@
 
 ## 1. Suborno Does Not Appear in Windows Language Bar (`Win + Space`)
 
-Suborno is registered under **English (United States)** (`0x0409`); a Bengali Windows language pack is not required. Check the English (United States) input methods in Windows Language & region settings.
+Suborno is registered under **English (United States)** (`0x0409`); a Bengali Windows language pack is not required. The Windows input switcher should show the normal **US keyboard** and exactly one **Suborno IME** entry—not separate Borno, Avro, Khipro, National and Probhat entries. The five layouts are selected inside Suborno.
+
+To type in Word, Notepad, File Explorer text fields or another TSF-enabled editor, the active input method must be **Suborno IME**. Selecting only **English (United States) — US keyboard** sends raw English keystrokes; Suborno cannot convert those keys while its TSF profile is inactive. Use `Win + Space` once to select the single Suborno IME entry, then change Borno/Avro/Khipro/National/Probhat from the Suborno tray/Language Bar menu or in-app shortcut.
 
 1. Verify `SubornoTSF.dll` is registered for 64-bit COM/TSF in an **Elevated Command Prompt**:
    ```bat
