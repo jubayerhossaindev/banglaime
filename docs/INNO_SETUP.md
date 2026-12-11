@@ -28,14 +28,19 @@ No `.pdb` debug symbols, build folders, source files, or `System32`/`SysWOW64` D
 1. **`InitializeSetup`**:
    - Reads `HKLM64\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1\DisplayVersion`.
    - Compares semantic versions (`CompareVersions`); blocks silent downgrades and prompts before interactive downgrades.
-   - Executes existing `{autopf64}\Suborno\Suborno.exe --quit` so locked tray processes exit cleanly prior to file replacement.
-2. **`CurStepChanged(ssPostInstall)`**:
+   - Checks installed version and blocks silent downgrades.
+2. **`PrepareToInstall`**:
+   - Uses the selected `{app}` directory, including custom installation paths.
+   - Requests `--quit` and waits for the actual tray process to terminate before any binary is replaced. Installation aborts if shutdown fails.
+3. **`CurStepChanged(ssPostInstall)`**:
    - Verifies both `HKCR64\CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\InProcServer32` and `HKLM64\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\LanguageProfile\0x00000409\{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`.
    - If missing, retries 64-bit `regsvr32.exe /s "{app}\SubornoTSF.dll"`.
    - If verification still fails, calls `RollbackRegistration()` (`regsvr32 /u /s`) and aborts cleanly.
-3. **`[UninstallRun]` & `CurUninstallStepChanged(usPostUninstall)`**:
-   - Sends `Suborno.exe --quit` prior to Inno's built-in `unins000` DLL unregistration (`regserver`).
-   - Preserves `HKCU\Software\Suborno` and `%APPDATA%\Suborno` by default unless `/PURGEUSERDATA` is passed or the user confirms removal interactively.
+4. **`[UninstallRun]`**:
+   - Sends `Suborno.exe --quit` and waits for the tray process to exit before Inno unregisters and removes the TSF DLL.
+   - Always preserves per-user settings and custom dictionaries. The elevated machine-wide uninstaller never deletes another user's profile data.
+
+Per-user autostart is configured by the native Settings UI. The machine-wide installer does not write to `HKCU`, avoiding cross-user profile corruption and the Inno Setup per-user-area compiler warning.
 
 ## Command-Line Compilation
 

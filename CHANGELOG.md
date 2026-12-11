@@ -2,6 +2,18 @@
 
 All notable changes to **Suborno IME** are documented in this file.
 
+## [1.0.1] - 2026-12-11
+
+### Fixed
+- The installer now shuts down an existing tray process completely before replacing files and uses the selected installation directory, including custom paths.
+- Per-user autostart remains controlled by the native Settings UI; the machine-wide installer no longer writes to HKCU.
+- Uninstallation preserves per-user settings and dictionaries instead of deleting whichever HKCU profile happens to be elevated.
+- Updated CI action runtimes and made Windows toolchain discovery self-contained.
+
+### Verified
+- Native TSF input remains registered under the built-in English (United States) language profile only.
+- No global keyboard hooks or synthetic key injection are used by the TSF keyboard-processing path.
+
 ## [1.0.0] - 2026-12-09 (Pre-Release / Windows Build Pending)
 
 ### Added

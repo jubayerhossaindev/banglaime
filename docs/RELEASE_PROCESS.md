@@ -28,9 +28,8 @@ This document defines the release checklist for publishing **Suborno IME** (`Sub
 4. Optional code signing (if Authenticode certificate is configured):
    - Sign `dist\staging-x64\Suborno.exe`, `dist\staging-x64\SubornoTSF.dll` prior to `ISCC.exe`, then sign `dist\installer\Suborno-Setup-x64.exe` with `signtool.exe`.
 5. Run clean VM smoke tests on Windows 10 and Windows 11 x64:
-   - Interactive install & launch tray host
-   - Silent install (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`)
-   - Typing in Notepad, Chrome/Edge, Microsoft Word, and VS Code across all 5 layouts + `Ctrl+Alt+B`
-   - In-place upgrade over previous version
-   - Uninstall (both default setting-preserving and `/PURGEUSERDATA`)
-6. Tag release (`v1.0.0`) and publish `Suborno-Setup-x64.exe` + `SHA256SUMS.txt`.
+   - Interactive and silent installation to default and custom paths
+   - Launch and in-place upgrade while the tray host is running; verify process shutdown completes before file replacement
+   - All five TSF profiles, real typing in Rich Edit and supported applications, and `Ctrl+Alt+B`
+   - Uninstall with COM/TSF cleanup and per-user data preservation
+6. Tag release (`v1.0.1`) and publish `Suborno-Setup-x64.exe` + `SHA256SUMS.txt`.

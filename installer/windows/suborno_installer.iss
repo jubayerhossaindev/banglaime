@@ -11,8 +11,8 @@
 #endif
 
 #define MyAppName "Suborno"
-#define MyAppVersion "1.0.0"
-#define MyAppVersionFull "1.0.0.0"
+#define MyAppVersion "1.0.1"
+#define MyAppVersionFull "1.0.1.0"
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
 #define MyTsfDllName "SubornoTSF.dll"
@@ -57,7 +57,6 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "autostart"; Description: "Start Suborno IME tray helper automatically with Windows"; GroupDescription: "Startup Options:"; Flags: unchecked
 
 [Files]
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
@@ -77,9 +76,6 @@ Name: "{group}\Suborno On-Screen Keyboard"; Filename: "{app}\{#MyAppExeName}"; P
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
-[Registry]
-; Optional autostart entry in HKCU Run
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "SubornoIME"; ValueData: """{app}\{#MyAppExeName}"" --tray"; Tasks: autostart; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent
@@ -90,21 +86,6 @@ Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; 
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
 
 [Code]
-function HasCommandSwitch(const SwitchName: String): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  for I := 1 to ParamCount do
-  begin
-    if CompareText(ParamStr(I), SwitchName) = 0 then
-    begin
-      Result := True;
-      Exit;
-    end;
-  end;
-end;
-
 function CompareVersions(const V1, V2: String): Integer;
 var
   P1, P2, I: Integer;
@@ -141,8 +122,6 @@ end;
 function InitializeSetup(): Boolean;
 var
   ExistingVer: String;
-  ErrorCode: Integer;
-  AppExe: String;
 begin
   Result := True;
 
@@ -166,12 +145,29 @@ begin
     end;
   end;
 
-  { Gracefully ask any running Suborno.exe instance to exit before replacing files }
-  AppExe := ExpandConstant('{autopf64}\{#MyAppName}\{#MyAppExeName}');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ErrorCode: Integer;
+  AppExe: String;
+begin
+  Result := '';
+  AppExe := ExpandConstant('{app}\{#MyAppExeName}');
   if FileExists(AppExe) then
   begin
-    Exec(AppExe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ErrorCode);
-    Sleep(300);
+    Log('Requesting existing Suborno process to exit before replacing installed files.');
+    if not Exec(AppExe, '--quit', ExpandConstant('{app}'), SW_HIDE,
+                ewWaitUntilTerminated, ErrorCode) then
+    begin
+      Result := 'Unable to start Suborno shutdown request: ' + SysErrorMessage(ErrorCode);
+      Exit;
+    end;
+    if ErrorCode <> 0 then
+    begin
+      Result := 'Suborno is still running and could not be closed safely. Close Suborno and try again.';
+      Exit;
+    end;
   end;
 end;
 
@@ -248,30 +244,5 @@ begin
   end;
 end;
 
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-var
-  UserDataDir: String;
-  ShouldPurge: Boolean;
-begin
-  if CurUninstallStep = usPostUninstall then
-  begin
-    { Preserve user settings and custom dictionaries by default unless explicitly requested }
-    ShouldPurge := HasCommandSwitch('/PURGEUSERDATA');
-    if (not ShouldPurge) and (not UninstallSilent) then
-    begin
-      ShouldPurge := MsgBox(
-        'Do you also want to remove your saved Suborno IME preferences and custom dictionaries?'#13#10 +
-        'Choose No (recommended) to preserve your settings for future upgrades.',
-        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
-    end;
-    if ShouldPurge then
-    begin
-      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Suborno');
-      UserDataDir := ExpandConstant('{userappdata}\Suborno');
-      if DirExists(UserDataDir) then
-      begin
-        DelTree(UserDataDir, True, True, True);
-      end;
-    end;
-  end;
-end;
+{ Per-user settings and dictionaries are intentionally preserved on uninstall.
+  User-level cleanup is handled by the application while running as that user. }

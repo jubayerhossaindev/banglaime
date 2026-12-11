@@ -45,6 +45,35 @@ using suborno::tsf::SettingsStore;
 
 constexpr UINT WM_TRAY_ICON = WM_APP + 101;
 constexpr wchar_t kTrayClassName[] = L"SubornoIME_TrayHostWindow";
+constexpr DWORD kApplicationShutdownTimeoutMs = 5000;
+
+int RequestApplicationShutdown() {
+  HWND existingWindow = FindWindowW(kTrayClassName, nullptr);
+  if (!existingWindow) return 0;
+
+  DWORD processId = 0;
+  if (GetWindowThreadProcessId(existingWindow, &processId) == 0 || processId == 0) {
+    return IsWindow(existingWindow) ? 1 : 0;
+  }
+
+  HANDLE processHandle = OpenProcess(SYNCHRONIZE, FALSE, processId);
+  if (!PostMessageW(existingWindow, WM_CLOSE, 0, 0)) {
+    if (processHandle) CloseHandle(processHandle);
+    return IsWindow(existingWindow) ? 1 : 0;
+  }
+
+  if (processHandle) {
+    const DWORD waitResult = WaitForSingleObject(processHandle, kApplicationShutdownTimeoutMs);
+    CloseHandle(processHandle);
+    return waitResult == WAIT_OBJECT_0 ? 0 : 1;
+  }
+
+  const ULONGLONG deadline = GetTickCount64() + kApplicationShutdownTimeoutMs;
+  while (IsWindow(existingWindow) && GetTickCount64() < deadline) {
+    Sleep(50);
+  }
+  return IsWindow(existingWindow) ? 1 : 0;
+}
 constexpr wchar_t kRunRegPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValueName[] = L"SubornoIME";
 
@@ -414,16 +443,13 @@ class AppHost final : public suborno::app::IAppController {
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, int /*nCmdShow*/) {
   const std::wstring cmdLine = lpCmdLine ? lpCmdLine : L"";
 
-  if (cmdLine.find(L"--quit") != std::wstring::npos) {
-    HWND existing = FindWindowW(kTrayClassName, nullptr);
-    if (existing) {
-      PostMessageW(existing, WM_CLOSE, 0, 0);
-    }
-    return 0;
+  if (cmdLine == L"--quit") {
+    return RequestApplicationShutdown();
   }
 
   HANDLE hMutex = CreateMutexW(nullptr, TRUE, SUBORNO_SINGLE_MUTEX);
-  if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+  if (!hMutex) return 1;
+  if (GetLastError() == ERROR_ALREADY_EXISTS) {
     HWND existing = FindWindowW(kTrayClassName, nullptr);
     if (existing) {
       PostMessageW(existing, WM_COMMAND, IDM_TRAY_OPEN, 0);
@@ -437,7 +463,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
 
   AppHost host(hInstance);
   if (!host.Create()) {
-    if (hMutex) CloseHandle(hMutex);
+    CloseHandle(hMutex);
     return 1;
   }
   host.ApplyStartupCommand(cmdLine);
@@ -449,6 +475,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
   }
 
   host.Shutdown();
-  if (hMutex) CloseHandle(hMutex);
+  CloseHandle(hMutex);
   return static_cast<int>(msg.wParam);
 }
