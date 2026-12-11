@@ -147,7 +147,8 @@ jobs:
             throw "Suborno-Setup-x64.exe was not generated"
           }
           $installerScript = Get-Content "installer\windows\suborno_installer.iss" -Raw
-          if ($installerScript -match '(?i)\bHKCU(?:64)?\b|\bHKEY_CURRENT_USER\b|\bPURGEUSERDATA\b|\{(?:userappdata|localappdata|userprofile|userdocs|userdesktop|userstartmenu|userprograms|userfonts|usersendto)\}') {
+          $installerCodeOnly = ($installerScript -split '\r?\n' | Where-Object { $_ -notmatch '^\s*;' }) -join "`n"
+          if ($installerCodeOnly -match '(?i)\bHKCU(?:64)?\b|\bHKEY_CURRENT_USER\b|\bPURGEUSERDATA\b|\{(?:userappdata|localappdata|userprofile|userdocs|userdesktop|userstartmenu|userprograms|userfonts|usersendto)\}') {
             throw "Machine-wide installer script must not directly modify per-user registry or profile data."
           }
           $hash = (Get-FileHash "dist\installer\Suborno-Setup-x64.exe" -Algorithm SHA256).Hash
