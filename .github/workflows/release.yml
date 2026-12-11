@@ -292,8 +292,16 @@ jobs:
           if (Test-Path -LiteralPath $userDataDir) {
             throw "Suborno AppData directory or learned data was left behind after clean uninstall."
           }
-          $remainingStartupValue = Get-ItemPropertyValue -Path $runKeyPath -Name "SubornoIME" -ErrorAction SilentlyContinue
-          if ($remainingStartupValue) {
+          $runRegistryKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\Run", $false)
+          $remainingStartupValue = $null
+          if ($null -ne $runRegistryKey) {
+            try {
+              $remainingStartupValue = $runRegistryKey.GetValue("SubornoIME", $null)
+            } finally {
+              $runRegistryKey.Dispose()
+            }
+          }
+          if ($null -ne $remainingStartupValue) {
             throw "Suborno startup registry value was left behind after clean uninstall."
           }
           if (Test-Path -LiteralPath $installDir) {
