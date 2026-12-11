@@ -44,11 +44,8 @@ Suborno IME separates **pure Bangla Unicode text processing** from **Windows TSF
 ## 3. TSF Registration Model
 
 - **CLSID (`SubornoTSFCLSID`)**: `{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}`
-- **Language ID**: `MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US)` (`0x0409`). Suborno appears under the existing English (United States) input language; a Bengali Windows language pack is not required.
-- **Profile GUIDs**:
-  - Borno Phonetic: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`
-  - Avro Phonetic: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}`
-  - Khipro: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}`
-  - National (Jatiyo): `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}`
-  - Probhat: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}`
+- **Language ID**: `MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US)` (`0x0409`). Exactly one Suborno input profile is registered under the existing English (United States) language; a Bengali Windows language pack is not required.
+- **Registered Profile GUID**: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}` (display name: **Suborno IME**).
+- **Legacy Profile GUIDs**: `...E502` (Avro), `...E503` (Khipro), `...E504` (National), and `...E505` (Probhat) are retained only so upgrades and uninstall can unregister old entries created by earlier versions. They are not registered by the current build.
+- **Internal Layouts**: Borno, Avro, Khipro, National and Probhat are selected through Suborno's tray/Language Bar menu or in-app shortcut. Changing layout does not activate or register another Windows profile.
 - **User Settings Registry Key**: `HKEY_CURRENT_USER\Software\Suborno`
