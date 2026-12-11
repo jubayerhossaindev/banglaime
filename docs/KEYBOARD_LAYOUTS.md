@@ -7,7 +7,7 @@ Suborno IME supports five Bangla keyboard layouts with a unified global toggle s
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl + Alt + B` | Toggle Bangla typing vs. English passthrough (commits active composition safely) |
-| `Win + Space` | Switch Windows input language / TSF profile |
+| `Win + Space` | Switch between the Windows US keyboard and the single Suborno IME profile; choose Borno/Avro/Khipro/National/Probhat inside Suborno |
 | `Up` / `Down` / `Tab` | Navigate candidate popup (when multiple candidates are visible) |
 | `Space` / `Enter` | Commit selected candidate and insert space/newline |
 | `Esc` / `Ctrl + Backspace` | Cancel active composition buffer |
