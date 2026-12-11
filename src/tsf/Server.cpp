@@ -11,7 +11,7 @@
 namespace suborno::tsf {
 BOOL RegisterServer();
 void UnregisterServer();
-BOOL RegisterProfiles();
+BOOL RemoveAllWindowsInputProfiles();
 void UnregisterProfiles();
 BOOL RegisterCategories();
 void UnregisterCategories();
@@ -118,7 +118,7 @@ STDAPI DllUnregisterServer() {
 }
 
 STDAPI DllRegisterServer() {
-  if (!suborno::tsf::RegisterServer() || !suborno::tsf::RegisterProfiles() ||
+  if (!suborno::tsf::RegisterServer() || !suborno::tsf::RemoveAllWindowsInputProfiles() ||
       !suborno::tsf::RegisterCategories()) {
     DllUnregisterServer();
     return E_FAIL;
