@@ -303,7 +303,7 @@ jobs:
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
           )
-          $banglaProfileBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000445"
+          $banglaProfileBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
           $englishProfileBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409"
           foreach ($guid in $profiles) {
             if (-not (Test-Path (Join-Path $banglaProfileBase $guid))) {
@@ -377,7 +377,7 @@ jobs:
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
           )
           $tsfBases = @(
-            "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000445",
+            "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845",
             "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409"
           )
           foreach ($tsfBase in $tsfBases) {
