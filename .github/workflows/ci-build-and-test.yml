@@ -150,9 +150,9 @@ jobs:
           $applicationSource = Get-Content "src\app\main.cpp" -Raw
           $registrationSource = Get-Content "src\tsf\Register.cpp" -Raw
           $registrationServerSource = Get-Content "src\tsf\Server.cpp" -Raw
-          $registerServerIndex = $registrationServerSource.IndexOf("!suborno::tsf::RegisterServer()")
-          $removeProfilesIndex = $registrationServerSource.IndexOf("!suborno::tsf::RemoveAllWindowsInputProfiles()")
-          $registerCategoriesIndex = $registrationServerSource.IndexOf("!suborno::tsf::RegisterCategories()")
+          $registerServerIndex = $registrationServerSource.IndexOf("suborno::tsf::RegisterServer()")
+          $removeProfilesIndex = $registrationServerSource.IndexOf("suborno::tsf::RemoveAllWindowsInputProfiles()")
+          $registerCategoriesIndex = $registrationServerSource.IndexOf("suborno::tsf::RegisterCategories()")
           if ($registerServerIndex -lt 0 -or $removeProfilesIndex -lt 0 -or $registerCategoriesIndex -lt 0 -or
               $registerServerIndex -ge $removeProfilesIndex -or
               $removeProfilesIndex -ge $registerCategoriesIndex) {
