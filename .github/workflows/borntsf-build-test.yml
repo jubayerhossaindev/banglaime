@@ -103,17 +103,6 @@ jobs:
 
           Write-Host 'Windows language environment before TSF registration:'
           Get-WinUserLanguageList | Format-Table LanguageTag,InputMethodTips -AutoSize | Out-String | Write-Host
-          if (Get-Command Install-Language -ErrorAction SilentlyContinue) {
-            try {
-              Install-Language -Language 'bn-BD' -CopyToSettings -ErrorAction Stop
-              Write-Host 'PASS: Bengali (Bangladesh) language pack is installed.'
-            } catch {
-              Write-Warning "Install-Language bn-BD was unavailable: $($_.Exception.Message)"
-            }
-          } else {
-            Write-Host 'Install-Language cmdlet is not available on this runner image.'
-          }
-
           $languageList = Get-WinUserLanguageList
           if (-not ($languageList | Where-Object { $_.LanguageTag -ieq 'bn-BD' })) {
             $banglaEntry = (New-WinUserLanguageList -Language 'bn-BD')[0]
