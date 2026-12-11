@@ -137,7 +137,7 @@ bool CleanupInstallOwnerDataForCurrentUser() {
 
   const DWORD appDataLength = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
   if (appDataLength == 0) return false;
-  std::wstring appData(appDataLength, L'\\0');
+  std::wstring appData(appDataLength, L'\0');
   const DWORD copiedLength =
       GetEnvironmentVariableW(L"APPDATA", appData.data(), appDataLength);
   if (copiedLength == 0 || copiedLength >= appDataLength) return false;
