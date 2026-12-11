@@ -82,9 +82,11 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait 
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
 
 [UninstallRun]
-; Never give helper processes the application directory as their current directory.
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; WorkingDir: "{tmp}"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--uninstall-cleanup"; WorkingDir: "{tmp}"; RunOnceId: "SubornoCleanCurrentUserData"; Flags: runhidden waituntilterminated
+; Use the guaranteed existing Windows system directory. Inno Setup's private
+; {tmp} directory can be unavailable during second-phase uninstallation.
+; This avoids CreateProcess ERROR_DIRECTORY (267) for both helper commands.
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; WorkingDir: "{sys}"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--uninstall-cleanup"; WorkingDir: "{sys}"; RunOnceId: "SubornoCleanCurrentUserData"; Flags: runhidden waituntilterminated
 
 [UninstallDelete]
 ; Remove only known product-created empty directories, deepest paths first.
@@ -162,7 +164,7 @@ begin
   AppExe := ExpandConstant('{autopf64}\{#MyAppName}\{#MyAppExeName}');
   if FileExists(AppExe) then
   begin
-    if not Exec(AppExe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ErrorCode) or
+    if not Exec(AppExe, '--quit', ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, ErrorCode) or
        (ErrorCode <> 0) then
     begin
       Log('ERROR: Suborno.exe could not shut down cleanly before file replacement.');
