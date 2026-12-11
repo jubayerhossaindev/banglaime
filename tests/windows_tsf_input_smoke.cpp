@@ -455,9 +455,205 @@ bool RunInternalLayoutTest(ITfInputProcessorProfileMgr* profileManager,
   return true;
 }
 
+
+int ScaleOskDimension(int logicalPixels, UINT dpi) {
+  return MulDiv(logicalPixels, static_cast<int>(dpi), 96);
+}
+
+bool GetOskKeyClientCenter(HWND oskWindow, UINT dpi, size_t rowIndex,
+                           size_t keyIndex, POINT& center) {
+  static const std::array<std::vector<int>, 5> rowWidths = {{
+      {100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 150},
+      {150, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100},
+      {175, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 175},
+      {225, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 225},
+      {150, 1150, 150},
+  }};
+  if (rowIndex >= rowWidths.size() || keyIndex >= rowWidths[rowIndex].size()) return false;
+
+  const int marginX = ScaleOskDimension(14, dpi);
+  const int titleHeight = ScaleOskDimension(36, dpi);
+  const int rowHeight = ScaleOskDimension(38, dpi);
+  const int rowGap = ScaleOskDimension(5, dpi);
+  const int keyGap = ScaleOskDimension(4, dpi);
+  const int unitWidth = ScaleOskDimension(44, dpi);
+  const int rowsTotalWidth = MulDiv(1450, unitWidth, 100) + keyGap * 13;
+  const int availableWidth =
+      rowsTotalWidth - (static_cast<int>(rowWidths[rowIndex].size()) - 1) * keyGap;
+  const int pillY = titleHeight + ScaleOskDimension(4, dpi);
+  const int rowsStartY =
+      pillY + ScaleOskDimension(28, dpi) + ScaleOskDimension(8, dpi);
+
+  int x = marginX;
+  for (size_t index = 0; index <= keyIndex; ++index) {
+    const int width = index + 1 == rowWidths[rowIndex].size()
+                          ? marginX + rowsTotalWidth - x
+                          : MulDiv(availableWidth, rowWidths[rowIndex][index], 1450);
+    if (index == keyIndex) {
+      center.x = x + width / 2;
+      center.y = rowsStartY + static_cast<int>(rowIndex) * (rowHeight + rowGap) +
+                 rowHeight / 2;
+      return true;
+    }
+    x += width + keyGap;
+  }
+  (void)oskWindow;
+  return false;
+}
+
+bool SendOskMouseClick(HWND oskWindow, POINT clientPoint) {
+  POINT screenPoint{clientPoint.x, clientPoint.y};
+  if (!ClientToScreen(oskWindow, &screenPoint) ||
+      !SetCursorPos(screenPoint.x, screenPoint.y)) {
+    std::cerr << "[FAIL] Could not position the mouse over the OSK key. GetLastError="
+              << GetLastError() << '\n';
+    return false;
+  }
+
+  INPUT mouseDown{};
+  mouseDown.type = INPUT_MOUSE;
+  mouseDown.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+  INPUT mouseUp{};
+  mouseUp.type = INPUT_MOUSE;
+  mouseUp.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+  const UINT downSent = SendInput(1, &mouseDown, sizeof(INPUT));
+  const UINT upSent = SendInput(1, &mouseUp, sizeof(INPUT));
+  if (downSent != 1 || upSent != 1) {
+    std::cerr << "[FAIL] Could not click the OSK window. down=" << downSent
+              << ", up=" << upSent << ", GetLastError=" << GetLastError() << '\n';
+    return false;
+  }
+  return true;
+}
+
+bool StopSubornoHost(const std::wstring& installedExe) {
+  std::wstring commandLine = L"\"" + installedExe + L"\" --quit";
+  STARTUPINFOW startupInfo{};
+  startupInfo.cb = sizeof(startupInfo);
+  PROCESS_INFORMATION processInfo{};
+  if (!CreateProcessW(installedExe.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0,
+                      nullptr, nullptr, &startupInfo, &processInfo)) {
+    return FindWindowW(L"SubornoIME_TrayHostWindow", nullptr) == nullptr;
+  }
+
+  CloseHandle(processInfo.hThread);
+  const DWORD waitResult = WaitForSingleObject(processInfo.hProcess, 20000);
+  DWORD exitCode = 1;
+  if (waitResult == WAIT_OBJECT_0) GetExitCodeProcess(processInfo.hProcess, &exitCode);
+  CloseHandle(processInfo.hProcess);
+  return waitResult == WAIT_OBJECT_0 && exitCode == 0 &&
+         FindWindowW(L"SubornoIME_TrayHostWindow", nullptr) == nullptr;
+}
+
+bool RunOskInputSmoke(HWND hostWindow, HWND editControl, const std::wstring& installedExe) {
+  if (installedExe.empty()) {
+    std::cerr << "[FAIL] OSK smoke test requires the installed Suborno.exe path.\n";
+    return false;
+  }
+  if (!SetCurrentLayoutForCurrentUser(1) || !SetImeEnabledForCurrentUser(true)) {
+    std::cerr << "[FAIL] Could not configure Borno Phonetic before the OSK smoke test.\n";
+    return false;
+  }
+
+  SetWindowTextW(editControl, L"");
+  SendMessageW(editControl, EM_SETSEL, 0, 0);
+  if (!SetForegroundWindow(hostWindow)) {
+    std::cerr << "[FAIL] Could not foreground the OSK smoke-test editor.\n";
+    return false;
+  }
+  SetFocus(editControl);
+  PumpMessages(150);
+
+  std::wstring commandLine = L"\"" + installedExe + L"\" --osk";
+  STARTUPINFOW startupInfo{};
+  startupInfo.cb = sizeof(startupInfo);
+  PROCESS_INFORMATION processInfo{};
+  if (!CreateProcessW(installedExe.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0,
+                      nullptr, nullptr, &startupInfo, &processInfo)) {
+    std::cerr << "[FAIL] Could not launch Suborno.exe --osk. GetLastError="
+              << GetLastError() << '\n';
+    return false;
+  }
+  CloseHandle(processInfo.hThread);
+  CloseHandle(processInfo.hProcess);
+
+  HWND oskWindow = nullptr;
+  const ULONGLONG deadline = GetTickCount64() + 10000;
+  while (GetTickCount64() < deadline) {
+    oskWindow = FindWindowW(L"SubornoOnScreenKeyboard", L"Suborno On-Screen Keyboard");
+    if (oskWindow && IsWindowVisible(oskWindow)) break;
+    PumpMessages(10);
+  }
+  if (!oskWindow || !IsWindowVisible(oskWindow)) {
+    StopSubornoHost(installedExe);
+    std::cerr << "[FAIL] Suborno On-Screen Keyboard did not appear after --osk.\n";
+    return false;
+  }
+
+  // This is the same focus arrangement as a user typing into an editor with
+  // the non-activating topmost OSK visible.
+  if (!SetForegroundWindow(hostWindow)) {
+    StopSubornoHost(installedExe);
+    std::cerr << "[FAIL] Could not restore the Rich Edit target after showing the OSK.\n";
+    return false;
+  }
+  SetFocus(editControl);
+  PumpMessages(100);
+  if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
+    StopSubornoHost(installedExe);
+    std::cerr << "[FAIL] Showing the OSK stole focus from the target Rich Edit control.\n";
+    return false;
+  }
+
+  UINT dpi = GetDpiForWindow(oskWindow);
+  if (dpi == 0) dpi = 96;
+  const std::array<std::pair<size_t, size_t>, 4> keyPositions = {{
+      {2, 1},  // A
+      {3, 7},  // M
+      {1, 8},  // I
+      {4, 1},  // Space
+  }};
+  for (const auto& [row, column] : keyPositions) {
+    POINT keyCenter{};
+    if (!GetOskKeyClientCenter(oskWindow, dpi, row, column, keyCenter) ||
+        !SendOskMouseClick(oskWindow, keyCenter)) {
+      StopSubornoHost(installedExe);
+      return false;
+    }
+    PumpMessages(180);
+    if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
+      StopSubornoHost(installedExe);
+      std::cerr << "[FAIL] An OSK mouse click stole focus from the target editor.\n";
+      return false;
+    }
+  }
+
+  PumpMessages(400);
+  const std::wstring actual = ReadControlText(editControl);
+  const bool typedCorrectly = actual == L"আমি ";
+  if (!typedCorrectly) {
+    std::cerr << "[FAIL] OSK mouse clicks did not type through the active TSF profile. "
+              << "Expected Bengali 'আমি ', actual UTF-16 length=" << actual.size() << '\n';
+  } else {
+    std::cout << "[PASS] OSK mouse clicks typed 'আমি ' into the previously focused Rich Edit control.\n";
+  }
+
+  const bool stopped = StopSubornoHost(installedExe);
+  if (!stopped) {
+    std::cerr << "[FAIL] Suborno tray host did not shut down cleanly after the OSK smoke test.\n";
+    return false;
+  }
+  return typedCorrectly;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t* argv[]) {
+  std::wstring installedExecutablePath;
+  if (argc == 3 && std::wstring(argv[1]) == L"--osk-smoke") {
+    installedExecutablePath = argv[2];
+  }
+
   if (argc == 2 && std::wstring(argv[1]) == L"--verify-default-profile") {
     return VerifyDefaultProfileActivation();
   }
@@ -568,6 +764,9 @@ int wmain(int argc, wchar_t* argv[]) {
   for (size_t index = 1; passed && index < testCases.size(); ++index) {
     passed = RunInternalLayoutTest(
         profileManager, hostWindow, editControl, keyboardLayout, testCases[index]);
+  }
+  if (passed && !installedExecutablePath.empty()) {
+    passed = RunOskInputSmoke(hostWindow, editControl, installedExecutablePath);
   }
 
   profileManager->Release();
