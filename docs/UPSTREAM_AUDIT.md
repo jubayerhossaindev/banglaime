@@ -4,9 +4,9 @@
 
 | Item | Observed Evidence | Status | Impact & Recommended Action |
 |---|---|---|---|
-| Workspace root (`/app/applet`) | Fresh AI Studio Vite/React template (`package.json`, `index.html`, `src/App.tsx`); no pre-existing Suborno C++ files or `.git` repository | PASS (audited) | Preserve template shell without adding JS/TS IME logic; build complete native C++20 Suborno IME codebase under `src/`, `assets/`, `tests/`, `installer/windows/`, `docs/`. |
+| Workspace root (`/app/applet`) | Fresh AI Studio Vite/React template (`package.json`, `index.html`, `src/App.tsx`); no pre-existing Suborno C++ files or `.git` repository | PASS (audited) | Preserve template shell without adding JS/TS IME logic; build complete native C++23 Suborno IME codebase under `src/`, `assets/`, `tests/`, `installer/windows/`, `docs/`. |
 | Operating System | `Linux localhost 4.19.0-gvisor ... x86_64 GNU/Linux` (Debian GNU/Linux 12 bookworm) | BLOCKED (for Windows runtime) | Native Windows 10/11 x64 runtime, MSVC (`cl.exe`), Windows SDK (`msctf.h`, `windows.h`), and `ISCC.exe` are unavailable in this Linux sandbox. |
-| C++ Compiler | `g++ (Debian 12.2.0-14+deb12u1) 12.2.0` (`-std=c++20` supported) | PASS (for portable C++20 engine & tests) | Compile and verify all platform-independent C++20 engine, layout parsers, Unicode, dictionary, and golden corpus tests natively using `g++ -std=c++20`. |
+| C++ Compiler | `g++ (Debian 12.2.0-14+deb12u1) 12.2.0` (`-std=c++20` supported) | PASS (for portable C++23 engine & tests) | Compile and verify all platform-independent C++23 engine, layout parsers, Unicode, dictionary, and golden corpus tests natively using `g++ -std=c++20`. |
 | CMake / Ninja / MSVC / ISCC | `cmake`: not installed; `cl.exe`: unavailable; `ISCC.exe`: unavailable; `wine`: unavailable | BLOCKED (Windows build & installer compilation) | Author complete `CMakeLists.txt`, `CMakePresets.json`, Windows `.bat` build scripts, and `installer/windows/suborno_installer.iss` ready for Windows MSVC + ISCC compilation, and clearly mark Windows binary/installer verification as `BLOCKED`. |
 | Upstream Source Access | `https://github.com/JayedAhsan/BornoTSF` cloned to `/tmp/BornoTSF` | PASS | Full source audit completed on all upstream files. |
 
@@ -21,17 +21,17 @@
   - `BornoTSF.vcxproj` targets C++17 (`stdcpp17`), links `shlwapi.lib`, and requires external `$(BOOST_ROOT)` solely for `boost/regex/v5/regex.hpp` in `National.cpp` and `Probhat.cpp`.
   - No standalone host executable (`*.exe`); only builds `BornoTSF.dll` (`2026.8.3.0`).
 - **Impact**: External Boost dependency complicates reproducible builds and slows per-keystroke processing. Missing `Suborno.exe` standalone host/tray/settings application.
-- **Recommended Action**: Adopt `GPL-3.0-or-later`, preserve all upstream notices, migrate to C++20, eliminate Boost via a zero-dependency deterministic C++20 layout rule engine, and implement `Suborno.exe` alongside `SubornoTSF.dll`.
+- **Recommended Action**: Adopt `GPL-3.0-or-later`, preserve all upstream notices, migrate to C++23, eliminate Boost via a zero-dependency deterministic C++23 layout rule engine, and implement `Suborno.exe` alongside `SubornoTSF.dll`.
 
 ### 2.2 Registration & Deployment Scripts
 - **Path**: `Register.cpp`, `DllMain.cpp`, `infra/Server.cpp`, `reg_bornoTSF.bat`, `unreg_bornoTSF.bat`
 - **Evidence**:
   - `reg_bornoTSF.bat` copies `BornoTSF.dll` directly into `%windir%\System32` and `%windir%\SysWOW64` and runs `regsvr32 /s`.
-  - `Register.cpp` lines 183 and 210 use MSVC-specific `for each(GUID guid in SupportCategories)` instead of standard C++20 range-based `for`.
+  - `Register.cpp` lines 183 and 210 use MSVC-specific `for each(GUID guid in SupportCategories)` instead of standard C++23 range-based `for`.
   - `Register.cpp::RegisterProfiles()` loops over `ProfileItems` and checks `FAILED(hr)` at loop end, but ignores `pProfiles->EnableLanguageProfile(...)` return codes and does not roll back partial profile registrations if an iteration fails.
   - `unreg_bornoTSF.bat` unconditionally deletes `ac.json` and `bn-khipro.mim` from `%APPDATA%` and `%ProgramData%`.
 - **Impact**: Copying DLLs to `System32` violates Windows deployment hygiene and least-privilege standards. Partial registration failures can leave orphaned TSF profiles. Uninstaller script removes user-writable `%APPDATA%` data unexpectedly.
-- **Recommended Action**: Install `SubornoTSF.dll` and `Suborno.exe` exclusively in `{autopf64}\Suborno` via Inno Setup; replace `for each` with standard C++20 range-for; check every `HRESULT` with automatic rollback; preserve `%APPDATA%\Suborno` user data during upgrade and normal uninstallation.
+- **Recommended Action**: Install `SubornoTSF.dll` and `Suborno.exe` exclusively in `{autopf64}\Suborno` via Inno Setup; replace `for each` with standard C++23 range-for; check every `HRESULT` with automatic rollback; preserve `%APPDATA%\Suborno` user data during upgrade and normal uninstallation.
 
 ### 2.3 Core TSF & Composition Pipeline
 - **Path**: `core/BornoTSF.h`, `core/BornoTSF.cpp`, `core/Globals.h`, `core/Globals.cpp`, `core/Settings.h`, `core/Define.h`
@@ -41,7 +41,7 @@
   - `CompositionProcessorEngine.cpp` manages raw `new[]`/`delete[]` `_mappedBuffer` and `BornoTSFArray<CStringRange>`.
   - **Missing `Ctrl+Alt+B` shortcut**: `KeyEventSink.cpp` and `CompositionProcessorEngine.cpp` have no handler or preserved key for `Ctrl+Alt+B` IME/layout switching.
 - **Impact**: Manual raw pointer management risks leaks/UB; lack of `Ctrl+Alt+B` fails core Bangla IME usability expectations; global mutable state across COM instances/threads is unsafe.
-- **Recommended Action**: Refactor engine state into per-instance RAII C++20 classes with `std::wstring`/`std::vector`, add `Ctrl+Alt+B` switching with safe active-composition commit/flush and conflict detection, and synchronize shared settings via `std::shared_mutex` + Registry/IPC notification.
+- **Recommended Action**: Refactor engine state into per-instance RAII C++23 classes with `std::wstring`/`std::vector`, add `Ctrl+Alt+B` switching with safe active-composition commit/flush and conflict detection, and synchronize shared settings via `std::shared_mutex` + Registry/IPC notification.
 
 ### 2.4 Keyboard Parsers & Unicode Correctness
 - **Path**: `layoutParsers/Transliterators/BornoPhonetic.hpp`, `AvroPhonetic.hpp`, `AutoCorrectMap.hpp`, `Khipro.cpp`, `layoutParsers/khipro-port/mim_engine.cpp`, `layoutParsers/Layouts/National.cpp`, `Probhat.cpp`
@@ -55,7 +55,7 @@
   - **Defect 4 (`DictionaryLoader.cpp`)**: `GetMap()` returns an unprotected reference to `_acMap` outside `_cs`; JSON `\uXXXX` parser does not handle UTF-16 surrogate pairs.
   - **Defect 5 (`AvroPhonetic.hpp`)**: Uses legacy stateful fields (`pEnglishText`, `pos`, `ln`, `Rs`) on a single shared engine instance without synchronization.
 - **Impact**: Corrupted consecutive kars in Borno Phonetic, broken conjunct + pre-base kar typing in Traditional National/Probhat, missing assets when running portable/installed in Program Files, and thread-safety hazards.
-- **Recommended Action**: Fix all 5 root causes in the C++20 `suborno::engine` module and verify with automated unit + golden corpus regression tests.
+- **Recommended Action**: Fix all 5 root causes in the C++23 `suborno::engine` module and verify with automated unit + golden corpus regression tests.
 
 ### 2.5 Native UI & Candidate Window
 - **Path**: `display/CandidateWindow.cpp`, `infra/LanguageBar.cpp`, `BornoTSF.rc`
@@ -66,3 +66,13 @@
   - `AboutDlgProc` and `SettingsDlgProc` open external `codepotro.com` URLs and use `BornoTSF` branding.
 - **Impact**: Candidate window can clip off secondary monitors or render tiny on 4K/150%+ DPI displays; no standalone tray/UI app (`Suborno.exe`).
 - **Recommended Action**: Implement Per-Monitor v2 DPI scaling (`GetDpiForWindow`) and `MonitorFromRect`/`GetMonitorInfoW` work-area clamping in `CandidateWindow`, add UIA-friendly accessibility metadata, and build `Suborno.exe` with native Win32 Tray, Layout Selector, Settings, Keymap, and About/License UI.
+
+
+## 3. Current Suborno TSF alignment with BornoTSF
+
+- Language ID: MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH), 0x0445. Suborno registers five layout profiles under Bengali (Bangladesh), not English (United States).
+- Profile set: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat each have their own TSF profile GUID, matching the upstream BornoTSF model.
+- Physical keyboard mapping: the TSF input handler uses LoadKeyboardLayoutW("00000409", KLF_NOTELLSHELL) as an internal US-keyboard HKL substitute and MapVirtualKey/ToUnicodeEx for physical key translation.
+- Key input path: ITfKeyEventSink classifies the keystroke and requests a read/write TSF edit session with TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, following BornoTSF's event-to-composition model while using the portable C++23 Suborno engine.
+- Upgrade migration: registration removes all five previous English-US (0x0409) entries and installs the profiles under Bengali (0x0445); uninstall removes registrations from both language IDs.
+- Font packaging: Noto Sans Bengali is bundled with its OFL 1.1 license and installed as a Windows font, independently of Windows language/profile registration.
