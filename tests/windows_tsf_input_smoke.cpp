@@ -19,7 +19,7 @@ constexpr wchar_t kHostWindowClass[] = L"SubornoTsfInputSmokeHost";
 
 struct LayoutTestCase {
   DWORD layoutId;
-  const wchar_t* name;
+  const char* name;
   const char* input;
   const wchar_t* expected;
 };
@@ -193,8 +193,9 @@ bool RunLayoutTest(HWND hostWindow,
   SetFocus(editControl);
   PumpMessages(100);
   if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
-    std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus for "
-              << testCase.name << ". SetForegroundWindow="
+    std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus for ";
+    std::cerr << testCase.name;
+    std::cerr << ". SetForegroundWindow="
               << (foregroundRequest ? 1 : 0)
               << ", foreground=" << GetForegroundWindow()
               << ", host=" << hostWindow
@@ -204,8 +205,9 @@ bool RunLayoutTest(HWND hostWindow,
   }
 
   if (!SendText(testCase.input, keyboardLayout)) {
-    std::cerr << "[FAIL] SendInput for " << testCase.name
-              << " input " << testCase.input
+    std::cerr << "[FAIL] SendInput for ";
+    std::cerr << testCase.name;
+    std::cerr << " input " << testCase.input
               << ", GetLastError=" << GetLastError() << '\n';
     return false;
   }
@@ -215,9 +217,9 @@ bool RunLayoutTest(HWND hostWindow,
   if (actual != testCase.expected) {
     DumpServiceDiagnostics();
     std::cerr << "[FAIL] layout=";
-    std::wcerr << testCase.name;
+    std::cerr << testCase.name;
     std::cerr << " input=" << testCase.input << " expected-utf16:";
-    for (const wchar_t* codeUnit = testCase.expected; *codeUnit != L'\\0'; ++codeUnit) {
+    for (const wchar_t* codeUnit = testCase.expected; *codeUnit != L'\0'; ++codeUnit) {
       std::cerr << " 0x" << std::hex
                 << static_cast<unsigned int>(static_cast<unsigned short>(*codeUnit));
     }
@@ -230,7 +232,7 @@ bool RunLayoutTest(HWND hostWindow,
     return false;
   }
 
-  std::wcout << L"[PASS] " << testCase.name << L"\n";
+  std::cout << "[PASS] " << testCase.name << '\n';
   return true;
 }
 
@@ -357,11 +359,11 @@ int wmain() {
   }
 
   const std::array<LayoutTestCase, 5> testCases = {{
-      {1, L"Borno Phonetic", "ami ", L"আমি "},
-      {3, L"Avro Phonetic", "bangla ", L"বাংলা "},
-      {2, L"Khipro", "baxla ", L"বাংলা "},
-      {5, L"National (Jatiyo)", "hfQVf ", L"বাংলা "},
-      {6, L"Probhat", "baLla ", L"বাংলা "},
+      {1, "Borno Phonetic", "ami ", L"আমি "},
+      {3, "Avro Phonetic", "bangla ", L"বাংলা "},
+      {2, "Khipro", "baxla ", L"বাংলা "},
+      {5, "National (Jatiyo)", "hfQVf ", L"বাংলা "},
+      {6, "Probhat", "baLla ", L"বাংলা "},
   }};
 
   SetForegroundWindow(hostWindow);

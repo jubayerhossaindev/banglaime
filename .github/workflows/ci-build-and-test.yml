@@ -330,7 +330,8 @@ jobs:
           Start-Sleep -Seconds 2
 
           if (Test-Path $inprocPath) { throw "COM InProcServer32 key was not cleaned up by uninstaller." }
-          foreach ($removedProfileGuid in @($profileGuid) + $legacyProfiles) {
+          $allProfileGuids = @($profileGuid) + $legacyProfiles
+          foreach ($removedProfileGuid in $allProfileGuids) {
             $removedProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$removedProfileGuid"
             if (Test-Path $removedProfilePath) {
               throw "TSF LanguageProfile registry key was not removed by uninstaller: $removedProfilePath"
