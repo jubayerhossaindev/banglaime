@@ -6,12 +6,12 @@
    ```bat
    certutil -hashfile Suborno-Setup-x64.exe SHA256
    ```
-2. Double-click `Suborno-Setup-x64.exe` and approve the normal UAC prompt so `SubornoTSF.dll` can be registered per-machine in COM/TSF.
+2. Double-click `Suborno-Setup-x64.exe` and approve the normal UAC prompt for the machine-wide application installation.
 3. Accept the **GNU GPL v3.0 or later** license.
 
 > **Important:** Do not use Explorer's **Run as administrator** command with a different administrator account. Run the installer normally and approve its UAC prompt. The post-install launch uses the original interactive user's credentials when Windows provides them; launching Setup from an already elevated or alternate-account process cannot switch back to the original account.
 4. Choose the optional Desktop shortcut.
-5. Complete installation. Suborno installs cleanly into `C:\Program Files\Suborno` (no files copied to `System32` or `SysWOW64`), registers `SubornoTSF.dll` via 64-bit `regsvr32`, and verifies TSF registry entries. The elevated installer does not write per-user settings or startup entries.
+5. Complete installation. Suborno installs cleanly into `C:\Program Files\Suborno` (no files copied to `System32` or `SysWOW64`). Its COM helper DLL is retained for legacy cleanup, but the installer does not register a Windows keyboard profile or keyboard category. The elevated installer does not write per-user settings or startup entries.
 
 ## Silent Enterprise / Scripted Installation
 
@@ -26,16 +26,11 @@ Common Inno Setup switches:
 - `/DIR="D:\Apps\Suborno"` — Custom 64-bit install path.
 - `/LOG="path\to\install.log"` — Detailed troubleshooting log.
 
-## Activating in Windows Language Bar
+## Windows Input List (English Only)
 
-Suborno registers exactly **one** TSF input profile, named **Suborno IME**, under **English (United States)** (`0x0409`). Windows keeps its built-in **US keyboard**. Borno Phonetic, Avro Phonetic, Khipro, National and Probhat are switched inside Suborno; they are not separate Windows keyboard entries. You do not need to add or install a Bengali Windows language pack, and your Windows display language remains English.
+Suborno intentionally does **not** register or enable a TSF language profile. The Windows input switcher (`Win + Space`) therefore remains limited to the keyboard layouts already installed in Windows—for example, **English (United States) — US keyboard**. It will not add an **English (United States) — Suborno IME** entry or a Bengali language pack.
 
-After the first launch:
-- Suborno automatically activates its single **Suborno IME** profile for the current Windows account and desktop session on first launch.
-- The Windows input switcher should show the built-in **English (United States) — US keyboard** plus **one** **Suborno IME** entry. It must not show five Suborno keyboard entries.
-- Press **`Ctrl + Alt + B`** in Word, Notepad, browser text fields or other TSF-enabled editors to toggle Bangla typing vs. English passthrough.
-- Change between **Borno Phonetic**, **Avro Phonetic**, **Khipro**, **National (Jatiyo)** and **Probhat** from the Suborno tray/Language Bar layout menu or the configured in-app layout shortcut. Do not select a different Windows keyboard for each layout.
-- `Win + Space` remains available to switch between the normal US keyboard and the single Suborno IME profile.
+This also means the Windows build does not receive or convert keystrokes in external applications through Suborno's TSF service. The portable C++23 Bangla engine and its layout regression tests remain in the repository, but are not exposed as a Windows input method in this configuration.
 
 ## Upgrade Behavior
 
