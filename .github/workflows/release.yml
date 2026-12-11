@@ -157,6 +157,9 @@ jobs:
           $userFileSentinel = Join-Path $userDataDir "installer-context-sentinel.txt"
           [System.IO.File]::WriteAllText($userFileSentinel, "preserve-me")
           $userFileSentinelHash = (Get-FileHash -LiteralPath $userFileSentinel -Algorithm SHA256).Hash
+          $runKeyPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          New-Item -Path $runKeyPath -Force | Out-Null
+          New-ItemProperty -Path $runKeyPath -Name "SubornoIME" -Value '"C:\Program Files\Suborno\Suborno.exe" --tray' -PropertyType String -Force | Out-Null
 
           $installProcess = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-" -PassThru
           if (-not $installProcess.WaitForExit(120000)) {
@@ -282,17 +285,20 @@ jobs:
               throw "Suborno TSF LanguageProfile registry key was not cleaned up: $tsfProfilePath"
             }
           }
-          $sentinelAfterUninstall = (Get-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel").InstallerContextSentinel
-          if ($sentinelAfterUninstall -ne "preserve-me") {
-            throw "Elevated uninstaller changed current-user settings unexpectedly."
+          if (Test-Path -LiteralPath $userSettingsKey) {
+            throw "Suborno user registry settings were left behind after clean uninstall."
           }
-          if (-not (Test-Path -LiteralPath $userFileSentinel) -or
-              (Get-FileHash -LiteralPath $userFileSentinel -Algorithm SHA256).Hash -ne $userFileSentinelHash) {
-            throw "Elevated uninstaller changed or deleted the current-user AppData sentinel."
+          if (Test-Path -LiteralPath $userDataDir) {
+            throw "Suborno AppData directory or learned data was left behind after clean uninstall."
           }
-          Remove-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel" -ErrorAction SilentlyContinue
-          Remove-Item -LiteralPath $userFileSentinel -Force -ErrorAction SilentlyContinue
-          Write-Host "Silent install, exactly one English-US Suborno TSF profile, five internal layouts typed through it, exact COM path, clean uninstall and per-user data preservation verified."
+          $remainingStartupValue = Get-ItemPropertyValue -Path $runKeyPath -Name "SubornoIME" -ErrorAction SilentlyContinue
+          if ($remainingStartupValue) {
+            throw "Suborno startup registry value was left behind after clean uninstall."
+          }
+          if (Test-Path -LiteralPath $installDir) {
+            throw "Suborno installation directory was left behind after clean uninstall."
+          }
+          Write-Host "Release clean uninstall verified: application files, TSF/COM, HKCU, AppData and autostart removed."
 
       - name: Upload Release Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
