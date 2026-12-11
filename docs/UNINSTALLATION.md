@@ -1,31 +1,25 @@
 # Uninstalling Suborno IME
 
-## Interactive Uninstall
+## Clean uninstall
 
-1. Open **Windows Settings → Apps → Installed apps** (or Start Menu → **Uninstall Suborno**).
-2. Confirm removal. The uninstaller will:
-   - Gracefully close a running `Suborno.exe`.
-   - Unregister `SubornoTSF.dll` COM CLSID, TSF Language Profiles, and TSF Categories.
-   - Remove Start Menu / Desktop shortcuts and machine-wide application files.
-   - Preserve `HKCU\Software\Suborno`, `%APPDATA%\Suborno`, and per-user startup state.
+1. Close applications that may be using Suborno's TSF service (Word, Notepad, browsers, File Explorer, etc.).
+2. Open **Windows Settings → Apps → Installed apps** or Start Menu → **Uninstall Suborno**.
+3. Approve UAC using the same Windows account that installed Suborno.
+4. The uninstaller stops Suborno, unregisters its COM/TSF components, removes shortcuts and installed files, then removes the installing user's settings, startup entry, and `%APPDATA%\Suborno` learned data.
 
-The installer is machine-wide and elevated. The uninstaller intentionally does not read, write, or delete per-user registry keys or files: when UAC is supplied with another administrator account, `HKCU` and `%APPDATA%` refer to that administrator, not necessarily the account that uses Suborno. This prevents accidentally changing or deleting another account's data.
+The installer stores an owner marker under the original interactive user's settings. Uninstall cleanup verifies that marker before deleting user data. If UAC is supplied credentials for a different administrator, cleanup must not touch that administrator's profile or another user's files. In that situation, sign in as the original user and use the manual commands below.
 
-Before uninstalling, disable **Suborno Settings → General → Start with Windows** in the Windows account that uses Suborno. This removes that account's startup entry safely.
+## Silent uninstall
 
-## Silent Uninstall
-
-Preserve user settings and custom dictionaries (always):
+Run from the same Windows account that installed Suborno:
 
 ```bat
 "%ProgramFiles%\Suborno\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
-The uninstaller intentionally does not accept `/PURGEUSERDATA`. An elevated uninstaller cannot reliably identify the original Windows account when alternate administrator credentials were supplied.
+## Manual cleanup when a different administrator account was used
 
-## Optional Per-User Data Cleanup
-
-After uninstalling, run these commands in a **non-elevated Command Prompt opened under the same Windows account that used Suborno**:
+Open a non-elevated Command Prompt as the original user:
 
 ```bat
 reg delete "HKCU\Software\Suborno" /f
@@ -33,11 +27,15 @@ rmdir /s /q "%APPDATA%\Suborno"
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "SubornoIME" /f
 ```
 
-A message that the startup value does not exist is harmless.
+## Restart-required warning
 
-## Manual Cleanup Fallback (Only If Installer Was Interrupted)
+The message **“The installation/removal of a previous program was not completed”** means an earlier Setup or Uninstall queued a file operation for the next reboot. Restart Windows once to complete that already-pending operation, then run Setup again.
 
-Run in an **Elevated (Administrator) Command Prompt**:
+The installer no longer uses deferred replacement for the EXE or TSF DLL. If Windows cannot release a locked file, Setup stops and asks you to close Suborno and retry. The TSF DLL is marked for deletion at reboot only if Windows still has it locked during uninstall.
+
+## Interrupted uninstall recovery
+
+Run in an elevated Command Prompt:
 
 ```bat
 "%ProgramFiles%\Suborno\Suborno.exe" --quit
