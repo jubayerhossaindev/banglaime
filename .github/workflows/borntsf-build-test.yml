@@ -42,10 +42,10 @@ jobs:
           }
 
           $env:VCPKG_ROOT = Split-Path $vcpkg
-          & $vcpkg install boost-regex:x64-windows-static --disable-metrics
+          & $vcpkg install --triplet x64-windows-static --disable-metrics
           if ($LASTEXITCODE -ne 0) { throw 'Boost.Regex installation failed.' }
 
-          $boostRoot = Join-Path $env:VCPKG_ROOT 'installed\x64-windows-static'
+          $boostRoot = Join-Path $PWD 'vcpkg_installed\x64-windows-static'
           $boostInclude = Join-Path $boostRoot 'include'
           $boostLib = Join-Path $boostRoot 'lib'
           if (-not (Test-Path (Join-Path $boostInclude 'boost\regex\v5\regex.hpp'))) {
