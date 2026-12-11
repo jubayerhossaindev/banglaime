@@ -10,20 +10,16 @@ permissions:
   contents: read
   actions: read
 
-concurrency:
-  group: borntsf-build-test
-  cancel-in-progress: true
-
 jobs:
   windows-x64-build-and-typing:
-    name: Windows x64 MSVC build, COM registration and 5-profile typing
+    name: Windows x64 MSVC build and five-profile typing
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
-      - name: Checkout BornoTSF branch
+      - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install Boost.Regex
+      - name: Install Boost.Regex through vcpkg manifest
         shell: pwsh
         run: |
           $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -41,209 +37,60 @@ jobs:
             $vcpkg = Join-Path $root 'vcpkg.exe'
           }
 
-          $env:VCPKG_ROOT = Split-Path $vcpkg
           $baselineLine = git ls-remote https://github.com/microsoft/vcpkg.git HEAD
-          if ($LASTEXITCODE -ne 0 -or -not $baselineLine) { throw 'Could not resolve the official vcpkg registry baseline.' }
+          if ($LASTEXITCODE -ne 0 -or -not $baselineLine) { throw 'Could not resolve official vcpkg baseline.' }
           $baseline = ($baselineLine -split '\s+')[0]
-          if ($baseline.Length -ne 40 -or $baseline -notmatch '^[0-9a-f]+$') { throw "Invalid vcpkg baseline: $baseline" }
-          $manifest = Get-Content vcpkg.json -Raw | ConvertFrom-Json
-          $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath vcpkg.json -Encoding utf8NoBOM
-          Write-Host "Using vcpkg baseline: $baseline"
-          & $vcpkg install --triplet x64-windows-static --disable-metrics
-          if ($LASTEXITCODE -ne 0) { throw 'Boost.Regex installation failed.' }
+          if ($baseline.Length -ne 40) { throw "Invalid vcpkg baseline: $baseline" }
 
-          $boostRoot = Join-Path $PWD 'vcpkg_installed\x64-windows-static'
-          $boostInclude = Join-Path $boostRoot 'include'
-          $boostLib = Join-Path $boostRoot 'lib'
-          if (-not (Test-Path (Join-Path $boostInclude 'boost\regex\v5\regex.hpp'))) {
-            throw 'Expected Boost.Regex header was not installed.'
-          }
-          $regexLibraries = @(Get-ChildItem -Path $boostLib -Filter '*boost_regex*.lib')
-          if ($regexLibraries.Count -eq 0) { throw 'Boost.Regex library was not installed.' }
-
-          "BOOST_ROOT=$boostInclude" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "LIB=$boostLib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Boost headers: $boostInclude"
-          $regexLibraries | Select-Object -ExpandProperty Name | Write-Host
-
-      - name: Build BornoTSF Release x64 with MSVC v145
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw 'Visual Studio installation not found.' }
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          if (-not (Test-Path $devCmd)) { throw "VsDevCmd.bat missing: $devCmd" }
-
-          $log = Join-Path $env:RUNNER_TEMP 'borntsf-msbuild-x64.log'
-          $project = Join-Path $PWD 'BornoTSF.vcxproj'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && msbuild "' + $project + '" /m /nologo /v:minimal /fl /flp:logfile="' + $log + '";verbosity=normal /p:Configuration=Release /p:Platform=x64'
-          cmd.exe /d /s /c $command
-          $buildExitCode = $LASTEXITCODE
-
-          if (Test-Path $log) {
-            $diagnostics = Select-String -Path $log -Pattern ':\s*(warning|error)\s+[A-Z]+\d+|fatal error'
-            Write-Host "MSBuild warning/error diagnostic lines: $($diagnostics.Count)"
-            $diagnostics | ForEach-Object { Write-Host $_.Line }
-          }
-          if ($buildExitCode -ne 0) { throw "BornoTSF x64 build failed: $buildExitCode" }
-
-          $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File |
-            Where-Object { $_.FullName -match '[\\/]x64[\\/]Release[\\/]' } |
-            Select-Object -First 1
-          if (-not $dll) { $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File | Select-Object -First 1 }
-          if (-not $dll) { throw 'BornoTSF.dll missing after successful MSBuild.' }
-
-          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
-          Copy-Item -LiteralPath $dll.FullName -Destination artifacts\BornoTSF.dll -Force
-          Copy-Item -LiteralPath $log -Destination artifacts\borntsf-msbuild-x64.log -Force
-          Get-FileHash artifacts\BornoTSF.dll -Algorithm SHA256 | Format-List
-          Write-Host "Built: $($dll.FullName)"
-
-      - name: Verify COM exports, copy Borno assets and register profiles
-        shell: pwsh
-        run: |
-          $dll = (Resolve-Path 'artifacts\BornoTSF.dll').Path
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $dumpbin = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory |
-            Sort-Object Name -Descending | Select-Object -First 1 |
-            ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\dumpbin.exe' }
-          if (-not (Test-Path $dumpbin)) { throw 'dumpbin.exe missing.' }
-
-          $exports = & $dumpbin /EXPORTS $dll | Out-String
-          foreach ($symbol in @('DllCanUnloadNow','DllGetClassObject','DllRegisterServer','DllUnregisterServer')) {
-            if ($exports -notmatch $symbol) { throw "Missing COM export: $symbol" }
-          }
-
-          foreach ($base in @((Join-Path $env:APPDATA 'BornoTSF'),(Join-Path $env:ProgramData 'BornoTSF'))) {
-            New-Item -ItemType Directory -Path (Join-Path $base 'dictionaries') -Force | Out-Null
-            New-Item -ItemType Directory -Path (Join-Path $base 'layouts') -Force | Out-Null
-            Copy-Item assets\entries\ac.json (Join-Path $base 'dictionaries\ac.json') -Force
-            Copy-Item layoutParsers\khipro-port\bn-khipro.mim (Join-Path $base 'layouts\bn-khipro.mim') -Force
-          }
-
-          & "$env:WINDIR\System32\regsvr32.exe" /s "$dll"
-          if ($LASTEXITCODE -ne 0) { throw "regsvr32 failed: $LASTEXITCODE" }
-
-          $clsid = '{E81A2B3C-4F5D-6E7A-8B9C-0D1E2F3A4B5C}'
-          $lang = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
-          $guids = @(
-            '{A71F9B3C-4E28-49F1-8B56-1C7D9A2E3F40}',
-            '{B82E0C4D-5F39-4A02-9C67-2D8E0B3F4A51}',
-            '{C93F1D5E-6A40-4B13-AD78-3E9F1C4A5B62}',
-            '{DA402E6F-7B51-4C24-BE89-4FA02D5B6C73}',
-            '{EB513F70-8C62-4D35-CF90-5AB13E6C7D84}'
-          )
-          foreach ($guid in $guids) {
-            if (-not (Test-Path (Join-Path $lang $guid))) { throw "TSF profile not registered under Bengali (Bangladesh): $guid" }
-          }
-          Write-Host 'PASS: x64 COM exports and all five Bengali TSF profiles registered.'
-
-      - name: Compile and run genuine Rich Edit 4.1 typing test
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          $source = (Resolve-Path 'tests\borntsf_typing_smoke.cpp').Path
-          $exe = Join-Path $PWD 'artifacts\borntsf_typing_smoke.exe'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE "' + $source + '" /Fe:"' + $exe + '" /link ole32.lib user32.lib gdi32.lib msctf.lib uuid.lib'
-          cmd.exe /d /s /c $command
-          if ($LASTEXITCODE -ne 0) { throw "Typing test harness compilation failed: $LASTEXITCODE" }
-
-          $process = Start-Process -FilePath $exe -PassThru -Wait -NoNewWindow
-          if ($process.ExitCode -eq 77) { throw 'BLOCKED: no interactive input desktop; typing test cannot be marked PASS.' }
-          if ($process.ExitCode -ne 0) { throw "Real TSF typing test failed: $($process.ExitCode)" }
-          Write-Host 'PASS: all five BornoTSF layouts typed Bengali into Rich Edit 4.1.'
-
-      - name: Unregister BornoTSF after test
-        if: always()
-        shell: pwsh
-        run: |
-          $dll = Join-Path $PWD 'artifacts\BornoTSF.dll'
-          if (Test-Path $dll) {
-            & "$env:WINDIR\System32\regsvr32.exe" /u /s $dll
-            if ($LASTEXITCODE -ne 0) { Write-Warning "Unregister returned $LASTEXITCODE." }
-          }
-
-      - name: Upload build and typing diagnostics
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: borntsf-windows-x64-build-test
-          path: artifacts/**
-          if-no-files-found: warn
-          retention-days: 14
-) { throw "Invalid vcpkg baseline: $baseline" }
           $manifest = Get-Content vcpkg.json -Raw | ConvertFrom-Json
           $manifest | Add-Member -NotePropertyName 'builtin-baseline' -NotePropertyValue $baseline -Force
           $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath vcpkg.json -Encoding utf8NoBOM
-          Write-Host "Using vcpkg baseline: $baseline"
+
           & $vcpkg install --triplet x64-windows-static --disable-metrics
           if ($LASTEXITCODE -ne 0) { throw 'Boost.Regex installation failed.' }
 
           $boostRoot = Join-Path $PWD 'vcpkg_installed\x64-windows-static'
           $boostInclude = Join-Path $boostRoot 'include'
           $boostLib = Join-Path $boostRoot 'lib'
-          if (-not (Test-Path (Join-Path $boostInclude 'boost\regex\v5\regex.hpp'))) {
-            throw 'Expected Boost.Regex header was not installed.'
-          }
-          $regexLibraries = @(Get-ChildItem -Path $boostLib -Filter '*boost_regex*.lib')
-          if ($regexLibraries.Count -eq 0) { throw 'Boost.Regex library was not installed.' }
+          if (-not (Test-Path (Join-Path $boostInclude 'boost\regex\v5\regex.hpp'))) { throw 'Boost.Regex header missing.' }
+          if (-not (Get-ChildItem -Path $boostLib -Filter '*boost_regex*.lib')) { throw 'Boost.Regex library missing.' }
 
           "BOOST_ROOT=$boostInclude" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "LIB=$boostLib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Boost headers: $boostInclude"
-          $regexLibraries | Select-Object -ExpandProperty Name | Write-Host
 
-      - name: Build BornoTSF Release x64 with MSVC v145
+      - name: Build BornoTSF Release x64
         shell: pwsh
         run: |
           $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw 'Visual Studio installation not found.' }
           $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          if (-not (Test-Path $devCmd)) { throw "VsDevCmd.bat missing: $devCmd" }
-
           $log = Join-Path $env:RUNNER_TEMP 'borntsf-msbuild-x64.log'
           $project = Join-Path $PWD 'BornoTSF.vcxproj'
           $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && msbuild "' + $project + '" /m /nologo /v:minimal /fl /flp:logfile="' + $log + '";verbosity=normal /p:Configuration=Release /p:Platform=x64'
           cmd.exe /d /s /c $command
-          $buildExitCode = $LASTEXITCODE
-
-          if (Test-Path $log) {
-            $diagnostics = Select-String -Path $log -Pattern ':\s*(warning|error)\s+[A-Z]+\d+|fatal error'
-            Write-Host "MSBuild warning/error diagnostic lines: $($diagnostics.Count)"
-            $diagnostics | ForEach-Object { Write-Host $_.Line }
-          }
-          if ($buildExitCode -ne 0) { throw "BornoTSF x64 build failed: $buildExitCode" }
+          if ($LASTEXITCODE -ne 0) { throw "BornoTSF x64 build failed: $LASTEXITCODE" }
 
           $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File |
             Where-Object { $_.FullName -match '[\\/]x64[\\/]Release[\\/]' } |
             Select-Object -First 1
           if (-not $dll) { $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File | Select-Object -First 1 }
-          if (-not $dll) { throw 'BornoTSF.dll missing after successful MSBuild.' }
+          if (-not $dll) { throw 'BornoTSF.dll missing after build.' }
 
           New-Item -ItemType Directory -Path artifacts -Force | Out-Null
-          Copy-Item -LiteralPath $dll.FullName -Destination artifacts\BornoTSF.dll -Force
-          Copy-Item -LiteralPath $log -Destination artifacts\borntsf-msbuild-x64.log -Force
+          Copy-Item $dll.FullName artifacts\BornoTSF.dll -Force
+          Copy-Item $log artifacts\borntsf-msbuild-x64.log -Force
+          $diagnostics = Select-String -Path $log -Pattern ':\s*(warning|error)\s+[A-Z]+\d+|fatal error'
+          Write-Host "MSBuild warnings/errors: $($diagnostics.Count)"
+          $diagnostics | ForEach-Object { Write-Host $_.Line }
           Get-FileHash artifacts\BornoTSF.dll -Algorithm SHA256 | Format-List
-          Write-Host "Built: $($dll.FullName)"
 
-      - name: Verify COM exports, copy Borno assets and register profiles
+      - name: Register COM and verify five Bengali profiles
         shell: pwsh
         run: |
-          $dll = (Resolve-Path 'artifacts\BornoTSF.dll').Path
+          $dll = (Resolve-Path artifacts\BornoTSF.dll).Path
           $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $dumpbin = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory |
-            Sort-Object Name -Descending | Select-Object -First 1 |
-            ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\dumpbin.exe' }
-          if (-not (Test-Path $dumpbin)) { throw 'dumpbin.exe missing.' }
-
+          $dumpbin = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory | Sort-Object Name -Descending | Select-Object -First 1 | ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\dumpbin.exe' }
           $exports = & $dumpbin /EXPORTS $dll | Out-String
           foreach ($symbol in @('DllCanUnloadNow','DllGetClassObject','DllRegisterServer','DllUnregisterServer')) {
             if ($exports -notmatch $symbol) { throw "Missing COM export: $symbol" }
@@ -269,830 +116,36 @@ jobs:
             '{EB513F70-8C62-4D35-CF90-5AB13E6C7D84}'
           )
           foreach ($guid in $guids) {
-            if (-not (Test-Path (Join-Path $lang $guid))) { throw "TSF profile not registered under Bengali (Bangladesh): $guid" }
+            if (-not (Test-Path (Join-Path $lang $guid))) { throw "Bengali TSF profile missing: $guid" }
           }
-          Write-Host 'PASS: x64 COM exports and all five Bengali TSF profiles registered.'
+          Write-Host 'PASS: COM exports and all five Bengali TSF profiles registered.'
 
-      - name: Compile and run genuine Rich Edit 4.1 typing test
+      - name: Run genuine Rich Edit 4.1 typing test
         shell: pwsh
         run: |
           $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          $source = (Resolve-Path 'tests\borntsf_typing_smoke.cpp').Path
-          $exe = Join-Path $PWD 'artifacts\borntsf_typing_smoke.exe'
+          $source = (Resolve-Path tests\borntsf_typing_smoke.cpp).Path
+          $exe = Join-Path $PWD artifacts\borntsf_typing_smoke.exe
           $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE "' + $source + '" /Fe:"' + $exe + '" /link ole32.lib user32.lib gdi32.lib msctf.lib uuid.lib'
           cmd.exe /d /s /c $command
-          if ($LASTEXITCODE -ne 0) { throw "Typing test harness compilation failed: $LASTEXITCODE" }
+          if ($LASTEXITCODE -ne 0) { throw "Typing harness compile failed: $LASTEXITCODE" }
 
           $process = Start-Process -FilePath $exe -PassThru -Wait -NoNewWindow
-          if ($process.ExitCode -eq 77) { throw 'BLOCKED: no interactive input desktop; typing test cannot be marked PASS.' }
-          if ($process.ExitCode -ne 0) { throw "Real TSF typing test failed: $($process.ExitCode)" }
-          Write-Host 'PASS: all five BornoTSF layouts typed Bengali into Rich Edit 4.1.'
+          if ($process.ExitCode -eq 77) { throw 'BLOCKED: runner has no interactive desktop.' }
+          if ($process.ExitCode -ne 0) { throw "Real TSF typing failed: $($process.ExitCode)" }
 
-      - name: Unregister BornoTSF after test
+      - name: Unregister BornoTSF
         if: always()
         shell: pwsh
         run: |
-          $dll = Join-Path $PWD 'artifacts\BornoTSF.dll'
+          $dll = Join-Path $PWD artifacts\BornoTSF.dll
           if (Test-Path $dll) {
             & "$env:WINDIR\System32\regsvr32.exe" /u /s $dll
-            if ($LASTEXITCODE -ne 0) { Write-Warning "Unregister returned $LASTEXITCODE." }
           }
 
-      - name: Upload build and typing diagnostics
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: borntsf-windows-x64-build-test
-          path: artifacts/**
-          if-no-files-found: warn
-          retention-days: 14
-) { throw "Invalid vcpkg baseline: $baseline" }
-          $manifest = Get-Content vcpkg.json -Raw | ConvertFrom-Json
-          $manifest | Add-Member -NotePropertyName 'builtin-baseline' -NotePropertyValue $baseline -Force
-          $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath vcpkg.json -Encoding utf8NoBOM
-          Write-Host "Using vcpkg baseline: $baseline"
-          & $vcpkg install --triplet x64-windows-static --disable-metrics
-          if ($LASTEXITCODE -ne 0) { throw 'Boost.Regex installation failed.' }
-
-          $boostRoot = Join-Path $PWD 'vcpkg_installed\x64-windows-static'
-          $boostInclude = Join-Path $boostRoot 'include'
-          $boostLib = Join-Path $boostRoot 'lib'
-          if (-not (Test-Path (Join-Path $boostInclude 'boost\regex\v5\regex.hpp'))) {
-            throw 'Expected Boost.Regex header was not installed.'
-          }
-          $regexLibraries = @(Get-ChildItem -Path $boostLib -Filter '*boost_regex*.lib')
-          if ($regexLibraries.Count -eq 0) { throw 'Boost.Regex library was not installed.' }
-
-          "BOOST_ROOT=$boostInclude" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "LIB=$boostLib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Boost headers: $boostInclude"
-          $regexLibraries | Select-Object -ExpandProperty Name | Write-Host
-
-      - name: Build BornoTSF Release x64 with MSVC v145
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw 'Visual Studio installation not found.' }
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          if (-not (Test-Path $devCmd)) { throw "VsDevCmd.bat missing: $devCmd" }
-
-          $log = Join-Path $env:RUNNER_TEMP 'borntsf-msbuild-x64.log'
-          $project = Join-Path $PWD 'BornoTSF.vcxproj'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && msbuild "' + $project + '" /m /nologo /v:minimal /fl /flp:logfile="' + $log + '";verbosity=normal /p:Configuration=Release /p:Platform=x64'
-          cmd.exe /d /s /c $command
-          $buildExitCode = $LASTEXITCODE
-
-          if (Test-Path $log) {
-            $diagnostics = Select-String -Path $log -Pattern ':\s*(warning|error)\s+[A-Z]+\d+|fatal error'
-            Write-Host "MSBuild warning/error diagnostic lines: $($diagnostics.Count)"
-            $diagnostics | ForEach-Object { Write-Host $_.Line }
-          }
-          if ($buildExitCode -ne 0) { throw "BornoTSF x64 build failed: $buildExitCode" }
-
-          $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File |
-            Where-Object { $_.FullName -match '[\\/]x64[\\/]Release[\\/]' } |
-            Select-Object -First 1
-          if (-not $dll) { $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File | Select-Object -First 1 }
-          if (-not $dll) { throw 'BornoTSF.dll missing after successful MSBuild.' }
-
-          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
-          Copy-Item -LiteralPath $dll.FullName -Destination artifacts\BornoTSF.dll -Force
-          Copy-Item -LiteralPath $log -Destination artifacts\borntsf-msbuild-x64.log -Force
-          Get-FileHash artifacts\BornoTSF.dll -Algorithm SHA256 | Format-List
-          Write-Host "Built: $($dll.FullName)"
-
-      - name: Verify COM exports, copy Borno assets and register profiles
-        shell: pwsh
-        run: |
-          $dll = (Resolve-Path 'artifacts\BornoTSF.dll').Path
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $dumpbin = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory |
-            Sort-Object Name -Descending | Select-Object -First 1 |
-            ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\dumpbin.exe' }
-          if (-not (Test-Path $dumpbin)) { throw 'dumpbin.exe missing.' }
-
-          $exports = & $dumpbin /EXPORTS $dll | Out-String
-          foreach ($symbol in @('DllCanUnloadNow','DllGetClassObject','DllRegisterServer','DllUnregisterServer')) {
-            if ($exports -notmatch $symbol) { throw "Missing COM export: $symbol" }
-          }
-
-          foreach ($base in @((Join-Path $env:APPDATA 'BornoTSF'),(Join-Path $env:ProgramData 'BornoTSF'))) {
-            New-Item -ItemType Directory -Path (Join-Path $base 'dictionaries') -Force | Out-Null
-            New-Item -ItemType Directory -Path (Join-Path $base 'layouts') -Force | Out-Null
-            Copy-Item assets\entries\ac.json (Join-Path $base 'dictionaries\ac.json') -Force
-            Copy-Item layoutParsers\khipro-port\bn-khipro.mim (Join-Path $base 'layouts\bn-khipro.mim') -Force
-          }
-
-          & "$env:WINDIR\System32\regsvr32.exe" /s "$dll"
-          if ($LASTEXITCODE -ne 0) { throw "regsvr32 failed: $LASTEXITCODE" }
-
-          $clsid = '{E81A2B3C-4F5D-6E7A-8B9C-0D1E2F3A4B5C}'
-          $lang = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
-          $guids = @(
-            '{A71F9B3C-4E28-49F1-8B56-1C7D9A2E3F40}',
-            '{B82E0C4D-5F39-4A02-9C67-2D8E0B3F4A51}',
-            '{C93F1D5E-6A40-4B13-AD78-3E9F1C4A5B62}',
-            '{DA402E6F-7B51-4C24-BE89-4FA02D5B6C73}',
-            '{EB513F70-8C62-4D35-CF90-5AB13E6C7D84}'
-          )
-          foreach ($guid in $guids) {
-            if (-not (Test-Path (Join-Path $lang $guid))) { throw "TSF profile not registered under Bengali (Bangladesh): $guid" }
-          }
-          Write-Host 'PASS: x64 COM exports and all five Bengali TSF profiles registered.'
-
-      - name: Compile and run genuine Rich Edit 4.1 typing test
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          $source = (Resolve-Path 'tests\borntsf_typing_smoke.cpp').Path
-          $exe = Join-Path $PWD 'artifacts\borntsf_typing_smoke.exe'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE "' + $source + '" /Fe:"' + $exe + '" /link ole32.lib user32.lib gdi32.lib msctf.lib uuid.lib'
-          cmd.exe /d /s /c $command
-          if ($LASTEXITCODE -ne 0) { throw "Typing test harness compilation failed: $LASTEXITCODE" }
-
-          $process = Start-Process -FilePath $exe -PassThru -Wait -NoNewWindow
-          if ($process.ExitCode -eq 77) { throw 'BLOCKED: no interactive input desktop; typing test cannot be marked PASS.' }
-          if ($process.ExitCode -ne 0) { throw "Real TSF typing test failed: $($process.ExitCode)" }
-          Write-Host 'PASS: all five BornoTSF layouts typed Bengali into Rich Edit 4.1.'
-
-      - name: Unregister BornoTSF after test
-        if: always()
-        shell: pwsh
-        run: |
-          $dll = Join-Path $PWD 'artifacts\BornoTSF.dll'
-          if (Test-Path $dll) {
-            & "$env:WINDIR\System32\regsvr32.exe" /u /s $dll
-            if ($LASTEXITCODE -ne 0) { Write-Warning "Unregister returned $LASTEXITCODE." }
-          }
-
-      - name: Upload build and typing diagnostics
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: borntsf-windows-x64-build-test
-          path: artifacts/**
-          if-no-files-found: warn
-          retention-days: 14
-) { throw "Invalid vcpkg baseline: $baseline" }
-          $manifest = Get-Content vcpkg.json -Raw | ConvertFrom-Json
-          $manifest | Add-Member -NotePropertyName 'builtin-baseline' -NotePropertyValue $baseline -Force
-          $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath vcpkg.json -Encoding utf8NoBOM
-          Write-Host "Using vcpkg baseline: $baseline"
-          & $vcpkg install --triplet x64-windows-static --disable-metrics
-          if ($LASTEXITCODE -ne 0) { throw 'Boost.Regex installation failed.' }
-
-          $boostRoot = Join-Path $PWD 'vcpkg_installed\x64-windows-static'
-          $boostInclude = Join-Path $boostRoot 'include'
-          $boostLib = Join-Path $boostRoot 'lib'
-          if (-not (Test-Path (Join-Path $boostInclude 'boost\regex\v5\regex.hpp'))) {
-            throw 'Expected Boost.Regex header was not installed.'
-          }
-          $regexLibraries = @(Get-ChildItem -Path $boostLib -Filter '*boost_regex*.lib')
-          if ($regexLibraries.Count -eq 0) { throw 'Boost.Regex library was not installed.' }
-
-          "BOOST_ROOT=$boostInclude" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "LIB=$boostLib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Boost headers: $boostInclude"
-          $regexLibraries | Select-Object -ExpandProperty Name | Write-Host
-
-      - name: Build BornoTSF Release x64 with MSVC v145
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw 'Visual Studio installation not found.' }
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          if (-not (Test-Path $devCmd)) { throw "VsDevCmd.bat missing: $devCmd" }
-
-          $log = Join-Path $env:RUNNER_TEMP 'borntsf-msbuild-x64.log'
-          $project = Join-Path $PWD 'BornoTSF.vcxproj'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && msbuild "' + $project + '" /m /nologo /v:minimal /fl /flp:logfile="' + $log + '";verbosity=normal /p:Configuration=Release /p:Platform=x64'
-          cmd.exe /d /s /c $command
-          $buildExitCode = $LASTEXITCODE
-
-          if (Test-Path $log) {
-            $diagnostics = Select-String -Path $log -Pattern ':\s*(warning|error)\s+[A-Z]+\d+|fatal error'
-            Write-Host "MSBuild warning/error diagnostic lines: $($diagnostics.Count)"
-            $diagnostics | ForEach-Object { Write-Host $_.Line }
-          }
-          if ($buildExitCode -ne 0) { throw "BornoTSF x64 build failed: $buildExitCode" }
-
-          $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File |
-            Where-Object { $_.FullName -match '[\\/]x64[\\/]Release[\\/]' } |
-            Select-Object -First 1
-          if (-not $dll) { $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File | Select-Object -First 1 }
-          if (-not $dll) { throw 'BornoTSF.dll missing after successful MSBuild.' }
-
-          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
-          Copy-Item -LiteralPath $dll.FullName -Destination artifacts\BornoTSF.dll -Force
-          Copy-Item -LiteralPath $log -Destination artifacts\borntsf-msbuild-x64.log -Force
-          Get-FileHash artifacts\BornoTSF.dll -Algorithm SHA256 | Format-List
-          Write-Host "Built: $($dll.FullName)"
-
-      - name: Verify COM exports, copy Borno assets and register profiles
-        shell: pwsh
-        run: |
-          $dll = (Resolve-Path 'artifacts\BornoTSF.dll').Path
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $dumpbin = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory |
-            Sort-Object Name -Descending | Select-Object -First 1 |
-            ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\dumpbin.exe' }
-          if (-not (Test-Path $dumpbin)) { throw 'dumpbin.exe missing.' }
-
-          $exports = & $dumpbin /EXPORTS $dll | Out-String
-          foreach ($symbol in @('DllCanUnloadNow','DllGetClassObject','DllRegisterServer','DllUnregisterServer')) {
-            if ($exports -notmatch $symbol) { throw "Missing COM export: $symbol" }
-          }
-
-          foreach ($base in @((Join-Path $env:APPDATA 'BornoTSF'),(Join-Path $env:ProgramData 'BornoTSF'))) {
-            New-Item -ItemType Directory -Path (Join-Path $base 'dictionaries') -Force | Out-Null
-            New-Item -ItemType Directory -Path (Join-Path $base 'layouts') -Force | Out-Null
-            Copy-Item assets\entries\ac.json (Join-Path $base 'dictionaries\ac.json') -Force
-            Copy-Item layoutParsers\khipro-port\bn-khipro.mim (Join-Path $base 'layouts\bn-khipro.mim') -Force
-          }
-
-          & "$env:WINDIR\System32\regsvr32.exe" /s "$dll"
-          if ($LASTEXITCODE -ne 0) { throw "regsvr32 failed: $LASTEXITCODE" }
-
-          $clsid = '{E81A2B3C-4F5D-6E7A-8B9C-0D1E2F3A4B5C}'
-          $lang = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
-          $guids = @(
-            '{A71F9B3C-4E28-49F1-8B56-1C7D9A2E3F40}',
-            '{B82E0C4D-5F39-4A02-9C67-2D8E0B3F4A51}',
-            '{C93F1D5E-6A40-4B13-AD78-3E9F1C4A5B62}',
-            '{DA402E6F-7B51-4C24-BE89-4FA02D5B6C73}',
-            '{EB513F70-8C62-4D35-CF90-5AB13E6C7D84}'
-          )
-          foreach ($guid in $guids) {
-            if (-not (Test-Path (Join-Path $lang $guid))) { throw "TSF profile not registered under Bengali (Bangladesh): $guid" }
-          }
-          Write-Host 'PASS: x64 COM exports and all five Bengali TSF profiles registered.'
-
-      - name: Compile and run genuine Rich Edit 4.1 typing test
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          $source = (Resolve-Path 'tests\borntsf_typing_smoke.cpp').Path
-          $exe = Join-Path $PWD 'artifacts\borntsf_typing_smoke.exe'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE "' + $source + '" /Fe:"' + $exe + '" /link ole32.lib user32.lib gdi32.lib msctf.lib uuid.lib'
-          cmd.exe /d /s /c $command
-          if ($LASTEXITCODE -ne 0) { throw "Typing test harness compilation failed: $LASTEXITCODE" }
-
-          $process = Start-Process -FilePath $exe -PassThru -Wait -NoNewWindow
-          if ($process.ExitCode -eq 77) { throw 'BLOCKED: no interactive input desktop; typing test cannot be marked PASS.' }
-          if ($process.ExitCode -ne 0) { throw "Real TSF typing test failed: $($process.ExitCode)" }
-          Write-Host 'PASS: all five BornoTSF layouts typed Bengali into Rich Edit 4.1.'
-
-      - name: Unregister BornoTSF after test
-        if: always()
-        shell: pwsh
-        run: |
-          $dll = Join-Path $PWD 'artifacts\BornoTSF.dll'
-          if (Test-Path $dll) {
-            & "$env:WINDIR\System32\regsvr32.exe" /u /s $dll
-            if ($LASTEXITCODE -ne 0) { Write-Warning "Unregister returned $LASTEXITCODE." }
-          }
-
-      - name: Upload build and typing diagnostics
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: borntsf-windows-x64-build-test
-          path: artifacts/**
-          if-no-files-found: warn
-          retention-days: 14
-) { throw "Invalid vcpkg baseline: $baseline" }
-          $manifest = Get-Content vcpkg.json -Raw | ConvertFrom-Json
-          $manifest | Add-Member -NotePropertyName 'builtin-baseline' -NotePropertyValue $baseline -Force
-          $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath vcpkg.json -Encoding utf8NoBOM
-          Write-Host "Using vcpkg baseline: $baseline"
-          & $vcpkg install --triplet x64-windows-static --disable-metrics
-          if ($LASTEXITCODE -ne 0) { throw 'Boost.Regex installation failed.' }
-
-          $boostRoot = Join-Path $PWD 'vcpkg_installed\x64-windows-static'
-          $boostInclude = Join-Path $boostRoot 'include'
-          $boostLib = Join-Path $boostRoot 'lib'
-          if (-not (Test-Path (Join-Path $boostInclude 'boost\regex\v5\regex.hpp'))) {
-            throw 'Expected Boost.Regex header was not installed.'
-          }
-          $regexLibraries = @(Get-ChildItem -Path $boostLib -Filter '*boost_regex*.lib')
-          if ($regexLibraries.Count -eq 0) { throw 'Boost.Regex library was not installed.' }
-
-          "BOOST_ROOT=$boostInclude" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "LIB=$boostLib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Boost headers: $boostInclude"
-          $regexLibraries | Select-Object -ExpandProperty Name | Write-Host
-
-      - name: Build BornoTSF Release x64 with MSVC v145
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw 'Visual Studio installation not found.' }
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          if (-not (Test-Path $devCmd)) { throw "VsDevCmd.bat missing: $devCmd" }
-
-          $log = Join-Path $env:RUNNER_TEMP 'borntsf-msbuild-x64.log'
-          $project = Join-Path $PWD 'BornoTSF.vcxproj'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && msbuild "' + $project + '" /m /nologo /v:minimal /fl /flp:logfile="' + $log + '";verbosity=normal /p:Configuration=Release /p:Platform=x64'
-          cmd.exe /d /s /c $command
-          $buildExitCode = $LASTEXITCODE
-
-          if (Test-Path $log) {
-            $diagnostics = Select-String -Path $log -Pattern ':\s*(warning|error)\s+[A-Z]+\d+|fatal error'
-            Write-Host "MSBuild warning/error diagnostic lines: $($diagnostics.Count)"
-            $diagnostics | ForEach-Object { Write-Host $_.Line }
-          }
-          if ($buildExitCode -ne 0) { throw "BornoTSF x64 build failed: $buildExitCode" }
-
-          $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File |
-            Where-Object { $_.FullName -match '[\\/]x64[\\/]Release[\\/]' } |
-            Select-Object -First 1
-          if (-not $dll) { $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File | Select-Object -First 1 }
-          if (-not $dll) { throw 'BornoTSF.dll missing after successful MSBuild.' }
-
-          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
-          Copy-Item -LiteralPath $dll.FullName -Destination artifacts\BornoTSF.dll -Force
-          Copy-Item -LiteralPath $log -Destination artifacts\borntsf-msbuild-x64.log -Force
-          Get-FileHash artifacts\BornoTSF.dll -Algorithm SHA256 | Format-List
-          Write-Host "Built: $($dll.FullName)"
-
-      - name: Verify COM exports, copy Borno assets and register profiles
-        shell: pwsh
-        run: |
-          $dll = (Resolve-Path 'artifacts\BornoTSF.dll').Path
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $dumpbin = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory |
-            Sort-Object Name -Descending | Select-Object -First 1 |
-            ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\dumpbin.exe' }
-          if (-not (Test-Path $dumpbin)) { throw 'dumpbin.exe missing.' }
-
-          $exports = & $dumpbin /EXPORTS $dll | Out-String
-          foreach ($symbol in @('DllCanUnloadNow','DllGetClassObject','DllRegisterServer','DllUnregisterServer')) {
-            if ($exports -notmatch $symbol) { throw "Missing COM export: $symbol" }
-          }
-
-          foreach ($base in @((Join-Path $env:APPDATA 'BornoTSF'),(Join-Path $env:ProgramData 'BornoTSF'))) {
-            New-Item -ItemType Directory -Path (Join-Path $base 'dictionaries') -Force | Out-Null
-            New-Item -ItemType Directory -Path (Join-Path $base 'layouts') -Force | Out-Null
-            Copy-Item assets\entries\ac.json (Join-Path $base 'dictionaries\ac.json') -Force
-            Copy-Item layoutParsers\khipro-port\bn-khipro.mim (Join-Path $base 'layouts\bn-khipro.mim') -Force
-          }
-
-          & "$env:WINDIR\System32\regsvr32.exe" /s "$dll"
-          if ($LASTEXITCODE -ne 0) { throw "regsvr32 failed: $LASTEXITCODE" }
-
-          $clsid = '{E81A2B3C-4F5D-6E7A-8B9C-0D1E2F3A4B5C}'
-          $lang = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
-          $guids = @(
-            '{A71F9B3C-4E28-49F1-8B56-1C7D9A2E3F40}',
-            '{B82E0C4D-5F39-4A02-9C67-2D8E0B3F4A51}',
-            '{C93F1D5E-6A40-4B13-AD78-3E9F1C4A5B62}',
-            '{DA402E6F-7B51-4C24-BE89-4FA02D5B6C73}',
-            '{EB513F70-8C62-4D35-CF90-5AB13E6C7D84}'
-          )
-          foreach ($guid in $guids) {
-            if (-not (Test-Path (Join-Path $lang $guid))) { throw "TSF profile not registered under Bengali (Bangladesh): $guid" }
-          }
-          Write-Host 'PASS: x64 COM exports and all five Bengali TSF profiles registered.'
-
-      - name: Compile and run genuine Rich Edit 4.1 typing test
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          $source = (Resolve-Path 'tests\borntsf_typing_smoke.cpp').Path
-          $exe = Join-Path $PWD 'artifacts\borntsf_typing_smoke.exe'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE "' + $source + '" /Fe:"' + $exe + '" /link ole32.lib user32.lib gdi32.lib msctf.lib uuid.lib'
-          cmd.exe /d /s /c $command
-          if ($LASTEXITCODE -ne 0) { throw "Typing test harness compilation failed: $LASTEXITCODE" }
-
-          $process = Start-Process -FilePath $exe -PassThru -Wait -NoNewWindow
-          if ($process.ExitCode -eq 77) { throw 'BLOCKED: no interactive input desktop; typing test cannot be marked PASS.' }
-          if ($process.ExitCode -ne 0) { throw "Real TSF typing test failed: $($process.ExitCode)" }
-          Write-Host 'PASS: all five BornoTSF layouts typed Bengali into Rich Edit 4.1.'
-
-      - name: Unregister BornoTSF after test
-        if: always()
-        shell: pwsh
-        run: |
-          $dll = Join-Path $PWD 'artifacts\BornoTSF.dll'
-          if (Test-Path $dll) {
-            & "$env:WINDIR\System32\regsvr32.exe" /u /s $dll
-            if ($LASTEXITCODE -ne 0) { Write-Warning "Unregister returned $LASTEXITCODE." }
-          }
-
-      - name: Upload build and typing diagnostics
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: borntsf-windows-x64-build-test
-          path: artifacts/**
-          if-no-files-found: warn
-          retention-days: 14
-) { throw "Invalid vcpkg baseline: $baseline" }
-          $manifest = Get-Content vcpkg.json -Raw | ConvertFrom-Json
-          $manifest | Add-Member -NotePropertyName 'builtin-baseline' -NotePropertyValue $baseline -Force
-          $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath vcpkg.json -Encoding utf8NoBOM
-          Write-Host "Using vcpkg baseline: $baseline"
-          & $vcpkg install --triplet x64-windows-static --disable-metrics
-          if ($LASTEXITCODE -ne 0) { throw 'Boost.Regex installation failed.' }
-
-          $boostRoot = Join-Path $PWD 'vcpkg_installed\x64-windows-static'
-          $boostInclude = Join-Path $boostRoot 'include'
-          $boostLib = Join-Path $boostRoot 'lib'
-          if (-not (Test-Path (Join-Path $boostInclude 'boost\regex\v5\regex.hpp'))) {
-            throw 'Expected Boost.Regex header was not installed.'
-          }
-          $regexLibraries = @(Get-ChildItem -Path $boostLib -Filter '*boost_regex*.lib')
-          if ($regexLibraries.Count -eq 0) { throw 'Boost.Regex library was not installed.' }
-
-          "BOOST_ROOT=$boostInclude" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "LIB=$boostLib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Boost headers: $boostInclude"
-          $regexLibraries | Select-Object -ExpandProperty Name | Write-Host
-
-      - name: Build BornoTSF Release x64 with MSVC v145
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw 'Visual Studio installation not found.' }
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          if (-not (Test-Path $devCmd)) { throw "VsDevCmd.bat missing: $devCmd" }
-
-          $log = Join-Path $env:RUNNER_TEMP 'borntsf-msbuild-x64.log'
-          $project = Join-Path $PWD 'BornoTSF.vcxproj'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && msbuild "' + $project + '" /m /nologo /v:minimal /fl /flp:logfile="' + $log + '";verbosity=normal /p:Configuration=Release /p:Platform=x64'
-          cmd.exe /d /s /c $command
-          $buildExitCode = $LASTEXITCODE
-
-          if (Test-Path $log) {
-            $diagnostics = Select-String -Path $log -Pattern ':\s*(warning|error)\s+[A-Z]+\d+|fatal error'
-            Write-Host "MSBuild warning/error diagnostic lines: $($diagnostics.Count)"
-            $diagnostics | ForEach-Object { Write-Host $_.Line }
-          }
-          if ($buildExitCode -ne 0) { throw "BornoTSF x64 build failed: $buildExitCode" }
-
-          $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File |
-            Where-Object { $_.FullName -match '[\\/]x64[\\/]Release[\\/]' } |
-            Select-Object -First 1
-          if (-not $dll) { $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File | Select-Object -First 1 }
-          if (-not $dll) { throw 'BornoTSF.dll missing after successful MSBuild.' }
-
-          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
-          Copy-Item -LiteralPath $dll.FullName -Destination artifacts\BornoTSF.dll -Force
-          Copy-Item -LiteralPath $log -Destination artifacts\borntsf-msbuild-x64.log -Force
-          Get-FileHash artifacts\BornoTSF.dll -Algorithm SHA256 | Format-List
-          Write-Host "Built: $($dll.FullName)"
-
-      - name: Verify COM exports, copy Borno assets and register profiles
-        shell: pwsh
-        run: |
-          $dll = (Resolve-Path 'artifacts\BornoTSF.dll').Path
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $dumpbin = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory |
-            Sort-Object Name -Descending | Select-Object -First 1 |
-            ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\dumpbin.exe' }
-          if (-not (Test-Path $dumpbin)) { throw 'dumpbin.exe missing.' }
-
-          $exports = & $dumpbin /EXPORTS $dll | Out-String
-          foreach ($symbol in @('DllCanUnloadNow','DllGetClassObject','DllRegisterServer','DllUnregisterServer')) {
-            if ($exports -notmatch $symbol) { throw "Missing COM export: $symbol" }
-          }
-
-          foreach ($base in @((Join-Path $env:APPDATA 'BornoTSF'),(Join-Path $env:ProgramData 'BornoTSF'))) {
-            New-Item -ItemType Directory -Path (Join-Path $base 'dictionaries') -Force | Out-Null
-            New-Item -ItemType Directory -Path (Join-Path $base 'layouts') -Force | Out-Null
-            Copy-Item assets\entries\ac.json (Join-Path $base 'dictionaries\ac.json') -Force
-            Copy-Item layoutParsers\khipro-port\bn-khipro.mim (Join-Path $base 'layouts\bn-khipro.mim') -Force
-          }
-
-          & "$env:WINDIR\System32\regsvr32.exe" /s "$dll"
-          if ($LASTEXITCODE -ne 0) { throw "regsvr32 failed: $LASTEXITCODE" }
-
-          $clsid = '{E81A2B3C-4F5D-6E7A-8B9C-0D1E2F3A4B5C}'
-          $lang = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
-          $guids = @(
-            '{A71F9B3C-4E28-49F1-8B56-1C7D9A2E3F40}',
-            '{B82E0C4D-5F39-4A02-9C67-2D8E0B3F4A51}',
-            '{C93F1D5E-6A40-4B13-AD78-3E9F1C4A5B62}',
-            '{DA402E6F-7B51-4C24-BE89-4FA02D5B6C73}',
-            '{EB513F70-8C62-4D35-CF90-5AB13E6C7D84}'
-          )
-          foreach ($guid in $guids) {
-            if (-not (Test-Path (Join-Path $lang $guid))) { throw "TSF profile not registered under Bengali (Bangladesh): $guid" }
-          }
-          Write-Host 'PASS: x64 COM exports and all five Bengali TSF profiles registered.'
-
-      - name: Compile and run genuine Rich Edit 4.1 typing test
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          $source = (Resolve-Path 'tests\borntsf_typing_smoke.cpp').Path
-          $exe = Join-Path $PWD 'artifacts\borntsf_typing_smoke.exe'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE "' + $source + '" /Fe:"' + $exe + '" /link ole32.lib user32.lib gdi32.lib msctf.lib uuid.lib'
-          cmd.exe /d /s /c $command
-          if ($LASTEXITCODE -ne 0) { throw "Typing test harness compilation failed: $LASTEXITCODE" }
-
-          $process = Start-Process -FilePath $exe -PassThru -Wait -NoNewWindow
-          if ($process.ExitCode -eq 77) { throw 'BLOCKED: no interactive input desktop; typing test cannot be marked PASS.' }
-          if ($process.ExitCode -ne 0) { throw "Real TSF typing test failed: $($process.ExitCode)" }
-          Write-Host 'PASS: all five BornoTSF layouts typed Bengali into Rich Edit 4.1.'
-
-      - name: Unregister BornoTSF after test
-        if: always()
-        shell: pwsh
-        run: |
-          $dll = Join-Path $PWD 'artifacts\BornoTSF.dll'
-          if (Test-Path $dll) {
-            & "$env:WINDIR\System32\regsvr32.exe" /u /s $dll
-            if ($LASTEXITCODE -ne 0) { Write-Warning "Unregister returned $LASTEXITCODE." }
-          }
-
-      - name: Upload build and typing diagnostics
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: borntsf-windows-x64-build-test
-          path: artifacts/**
-          if-no-files-found: warn
-          retention-days: 14
-) { throw "Invalid vcpkg baseline: $baseline" }
-          $manifest = Get-Content vcpkg.json -Raw | ConvertFrom-Json
-          $manifest | Add-Member -NotePropertyName 'builtin-baseline' -NotePropertyValue $baseline -Force
-          $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath vcpkg.json -Encoding utf8NoBOM
-          Write-Host "Using vcpkg baseline: $baseline"
-          & $vcpkg install --triplet x64-windows-static --disable-metrics
-          if ($LASTEXITCODE -ne 0) { throw 'Boost.Regex installation failed.' }
-
-          $boostRoot = Join-Path $PWD 'vcpkg_installed\x64-windows-static'
-          $boostInclude = Join-Path $boostRoot 'include'
-          $boostLib = Join-Path $boostRoot 'lib'
-          if (-not (Test-Path (Join-Path $boostInclude 'boost\regex\v5\regex.hpp'))) {
-            throw 'Expected Boost.Regex header was not installed.'
-          }
-          $regexLibraries = @(Get-ChildItem -Path $boostLib -Filter '*boost_regex*.lib')
-          if ($regexLibraries.Count -eq 0) { throw 'Boost.Regex library was not installed.' }
-
-          "BOOST_ROOT=$boostInclude" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "LIB=$boostLib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Boost headers: $boostInclude"
-          $regexLibraries | Select-Object -ExpandProperty Name | Write-Host
-
-      - name: Build BornoTSF Release x64 with MSVC v145
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw 'Visual Studio installation not found.' }
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          if (-not (Test-Path $devCmd)) { throw "VsDevCmd.bat missing: $devCmd" }
-
-          $log = Join-Path $env:RUNNER_TEMP 'borntsf-msbuild-x64.log'
-          $project = Join-Path $PWD 'BornoTSF.vcxproj'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && msbuild "' + $project + '" /m /nologo /v:minimal /fl /flp:logfile="' + $log + '";verbosity=normal /p:Configuration=Release /p:Platform=x64'
-          cmd.exe /d /s /c $command
-          $buildExitCode = $LASTEXITCODE
-
-          if (Test-Path $log) {
-            $diagnostics = Select-String -Path $log -Pattern ':\s*(warning|error)\s+[A-Z]+\d+|fatal error'
-            Write-Host "MSBuild warning/error diagnostic lines: $($diagnostics.Count)"
-            $diagnostics | ForEach-Object { Write-Host $_.Line }
-          }
-          if ($buildExitCode -ne 0) { throw "BornoTSF x64 build failed: $buildExitCode" }
-
-          $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File |
-            Where-Object { $_.FullName -match '[\\/]x64[\\/]Release[\\/]' } |
-            Select-Object -First 1
-          if (-not $dll) { $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File | Select-Object -First 1 }
-          if (-not $dll) { throw 'BornoTSF.dll missing after successful MSBuild.' }
-
-          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
-          Copy-Item -LiteralPath $dll.FullName -Destination artifacts\BornoTSF.dll -Force
-          Copy-Item -LiteralPath $log -Destination artifacts\borntsf-msbuild-x64.log -Force
-          Get-FileHash artifacts\BornoTSF.dll -Algorithm SHA256 | Format-List
-          Write-Host "Built: $($dll.FullName)"
-
-      - name: Verify COM exports, copy Borno assets and register profiles
-        shell: pwsh
-        run: |
-          $dll = (Resolve-Path 'artifacts\BornoTSF.dll').Path
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $dumpbin = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory |
-            Sort-Object Name -Descending | Select-Object -First 1 |
-            ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\dumpbin.exe' }
-          if (-not (Test-Path $dumpbin)) { throw 'dumpbin.exe missing.' }
-
-          $exports = & $dumpbin /EXPORTS $dll | Out-String
-          foreach ($symbol in @('DllCanUnloadNow','DllGetClassObject','DllRegisterServer','DllUnregisterServer')) {
-            if ($exports -notmatch $symbol) { throw "Missing COM export: $symbol" }
-          }
-
-          foreach ($base in @((Join-Path $env:APPDATA 'BornoTSF'),(Join-Path $env:ProgramData 'BornoTSF'))) {
-            New-Item -ItemType Directory -Path (Join-Path $base 'dictionaries') -Force | Out-Null
-            New-Item -ItemType Directory -Path (Join-Path $base 'layouts') -Force | Out-Null
-            Copy-Item assets\entries\ac.json (Join-Path $base 'dictionaries\ac.json') -Force
-            Copy-Item layoutParsers\khipro-port\bn-khipro.mim (Join-Path $base 'layouts\bn-khipro.mim') -Force
-          }
-
-          & "$env:WINDIR\System32\regsvr32.exe" /s "$dll"
-          if ($LASTEXITCODE -ne 0) { throw "regsvr32 failed: $LASTEXITCODE" }
-
-          $clsid = '{E81A2B3C-4F5D-6E7A-8B9C-0D1E2F3A4B5C}'
-          $lang = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
-          $guids = @(
-            '{A71F9B3C-4E28-49F1-8B56-1C7D9A2E3F40}',
-            '{B82E0C4D-5F39-4A02-9C67-2D8E0B3F4A51}',
-            '{C93F1D5E-6A40-4B13-AD78-3E9F1C4A5B62}',
-            '{DA402E6F-7B51-4C24-BE89-4FA02D5B6C73}',
-            '{EB513F70-8C62-4D35-CF90-5AB13E6C7D84}'
-          )
-          foreach ($guid in $guids) {
-            if (-not (Test-Path (Join-Path $lang $guid))) { throw "TSF profile not registered under Bengali (Bangladesh): $guid" }
-          }
-          Write-Host 'PASS: x64 COM exports and all five Bengali TSF profiles registered.'
-
-      - name: Compile and run genuine Rich Edit 4.1 typing test
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          $source = (Resolve-Path 'tests\borntsf_typing_smoke.cpp').Path
-          $exe = Join-Path $PWD 'artifacts\borntsf_typing_smoke.exe'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE "' + $source + '" /Fe:"' + $exe + '" /link ole32.lib user32.lib gdi32.lib msctf.lib uuid.lib'
-          cmd.exe /d /s /c $command
-          if ($LASTEXITCODE -ne 0) { throw "Typing test harness compilation failed: $LASTEXITCODE" }
-
-          $process = Start-Process -FilePath $exe -PassThru -Wait -NoNewWindow
-          if ($process.ExitCode -eq 77) { throw 'BLOCKED: no interactive input desktop; typing test cannot be marked PASS.' }
-          if ($process.ExitCode -ne 0) { throw "Real TSF typing test failed: $($process.ExitCode)" }
-          Write-Host 'PASS: all five BornoTSF layouts typed Bengali into Rich Edit 4.1.'
-
-      - name: Unregister BornoTSF after test
-        if: always()
-        shell: pwsh
-        run: |
-          $dll = Join-Path $PWD 'artifacts\BornoTSF.dll'
-          if (Test-Path $dll) {
-            & "$env:WINDIR\System32\regsvr32.exe" /u /s $dll
-            if ($LASTEXITCODE -ne 0) { Write-Warning "Unregister returned $LASTEXITCODE." }
-          }
-
-      - name: Upload build and typing diagnostics
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: borntsf-windows-x64-build-test
-          path: artifacts/**
-          if-no-files-found: warn
-          retention-days: 14
-) { throw "Invalid vcpkg baseline: $baseline" }
-          $manifest = Get-Content vcpkg.json -Raw | ConvertFrom-Json
-          $manifest | Add-Member -NotePropertyName 'builtin-baseline' -NotePropertyValue $baseline -Force
-          $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath vcpkg.json -Encoding utf8NoBOM
-          Write-Host "Using vcpkg baseline: $baseline"
-          & $vcpkg install --triplet x64-windows-static --disable-metrics
-          if ($LASTEXITCODE -ne 0) { throw 'Boost.Regex installation failed.' }
-
-          $boostRoot = Join-Path $PWD 'vcpkg_installed\x64-windows-static'
-          $boostInclude = Join-Path $boostRoot 'include'
-          $boostLib = Join-Path $boostRoot 'lib'
-          if (-not (Test-Path (Join-Path $boostInclude 'boost\regex\v5\regex.hpp'))) {
-            throw 'Expected Boost.Regex header was not installed.'
-          }
-          $regexLibraries = @(Get-ChildItem -Path $boostLib -Filter '*boost_regex*.lib')
-          if ($regexLibraries.Count -eq 0) { throw 'Boost.Regex library was not installed.' }
-
-          "BOOST_ROOT=$boostInclude" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "LIB=$boostLib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Boost headers: $boostInclude"
-          $regexLibraries | Select-Object -ExpandProperty Name | Write-Host
-
-      - name: Build BornoTSF Release x64 with MSVC v145
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw 'Visual Studio installation not found.' }
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          if (-not (Test-Path $devCmd)) { throw "VsDevCmd.bat missing: $devCmd" }
-
-          $log = Join-Path $env:RUNNER_TEMP 'borntsf-msbuild-x64.log'
-          $project = Join-Path $PWD 'BornoTSF.vcxproj'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && msbuild "' + $project + '" /m /nologo /v:minimal /fl /flp:logfile="' + $log + '";verbosity=normal /p:Configuration=Release /p:Platform=x64'
-          cmd.exe /d /s /c $command
-          $buildExitCode = $LASTEXITCODE
-
-          if (Test-Path $log) {
-            $diagnostics = Select-String -Path $log -Pattern ':\s*(warning|error)\s+[A-Z]+\d+|fatal error'
-            Write-Host "MSBuild warning/error diagnostic lines: $($diagnostics.Count)"
-            $diagnostics | ForEach-Object { Write-Host $_.Line }
-          }
-          if ($buildExitCode -ne 0) { throw "BornoTSF x64 build failed: $buildExitCode" }
-
-          $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File |
-            Where-Object { $_.FullName -match '[\\/]x64[\\/]Release[\\/]' } |
-            Select-Object -First 1
-          if (-not $dll) { $dll = Get-ChildItem -Path . -Filter 'BornoTSF.dll' -Recurse -File | Select-Object -First 1 }
-          if (-not $dll) { throw 'BornoTSF.dll missing after successful MSBuild.' }
-
-          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
-          Copy-Item -LiteralPath $dll.FullName -Destination artifacts\BornoTSF.dll -Force
-          Copy-Item -LiteralPath $log -Destination artifacts\borntsf-msbuild-x64.log -Force
-          Get-FileHash artifacts\BornoTSF.dll -Algorithm SHA256 | Format-List
-          Write-Host "Built: $($dll.FullName)"
-
-      - name: Verify COM exports, copy Borno assets and register profiles
-        shell: pwsh
-        run: |
-          $dll = (Resolve-Path 'artifacts\BornoTSF.dll').Path
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $dumpbin = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory |
-            Sort-Object Name -Descending | Select-Object -First 1 |
-            ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\dumpbin.exe' }
-          if (-not (Test-Path $dumpbin)) { throw 'dumpbin.exe missing.' }
-
-          $exports = & $dumpbin /EXPORTS $dll | Out-String
-          foreach ($symbol in @('DllCanUnloadNow','DllGetClassObject','DllRegisterServer','DllUnregisterServer')) {
-            if ($exports -notmatch $symbol) { throw "Missing COM export: $symbol" }
-          }
-
-          foreach ($base in @((Join-Path $env:APPDATA 'BornoTSF'),(Join-Path $env:ProgramData 'BornoTSF'))) {
-            New-Item -ItemType Directory -Path (Join-Path $base 'dictionaries') -Force | Out-Null
-            New-Item -ItemType Directory -Path (Join-Path $base 'layouts') -Force | Out-Null
-            Copy-Item assets\entries\ac.json (Join-Path $base 'dictionaries\ac.json') -Force
-            Copy-Item layoutParsers\khipro-port\bn-khipro.mim (Join-Path $base 'layouts\bn-khipro.mim') -Force
-          }
-
-          & "$env:WINDIR\System32\regsvr32.exe" /s "$dll"
-          if ($LASTEXITCODE -ne 0) { throw "regsvr32 failed: $LASTEXITCODE" }
-
-          $clsid = '{E81A2B3C-4F5D-6E7A-8B9C-0D1E2F3A4B5C}'
-          $lang = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
-          $guids = @(
-            '{A71F9B3C-4E28-49F1-8B56-1C7D9A2E3F40}',
-            '{B82E0C4D-5F39-4A02-9C67-2D8E0B3F4A51}',
-            '{C93F1D5E-6A40-4B13-AD78-3E9F1C4A5B62}',
-            '{DA402E6F-7B51-4C24-BE89-4FA02D5B6C73}',
-            '{EB513F70-8C62-4D35-CF90-5AB13E6C7D84}'
-          )
-          foreach ($guid in $guids) {
-            if (-not (Test-Path (Join-Path $lang $guid))) { throw "TSF profile not registered under Bengali (Bangladesh): $guid" }
-          }
-          Write-Host 'PASS: x64 COM exports and all five Bengali TSF profiles registered.'
-
-      - name: Compile and run genuine Rich Edit 4.1 typing test
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          $source = (Resolve-Path 'tests\borntsf_typing_smoke.cpp').Path
-          $exe = Join-Path $PWD 'artifacts\borntsf_typing_smoke.exe'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE "' + $source + '" /Fe:"' + $exe + '" /link ole32.lib user32.lib gdi32.lib msctf.lib uuid.lib'
-          cmd.exe /d /s /c $command
-          if ($LASTEXITCODE -ne 0) { throw "Typing test harness compilation failed: $LASTEXITCODE" }
-
-          $process = Start-Process -FilePath $exe -PassThru -Wait -NoNewWindow
-          if ($process.ExitCode -eq 77) { throw 'BLOCKED: no interactive input desktop; typing test cannot be marked PASS.' }
-          if ($process.ExitCode -ne 0) { throw "Real TSF typing test failed: $($process.ExitCode)" }
-          Write-Host 'PASS: all five BornoTSF layouts typed Bengali into Rich Edit 4.1.'
-
-      - name: Unregister BornoTSF after test
-        if: always()
-        shell: pwsh
-        run: |
-          $dll = Join-Path $PWD 'artifacts\BornoTSF.dll'
-          if (Test-Path $dll) {
-            & "$env:WINDIR\System32\regsvr32.exe" /u /s $dll
-            if ($LASTEXITCODE -ne 0) { Write-Warning "Unregister returned $LASTEXITCODE." }
-          }
-
-      - name: Upload build and typing diagnostics
+      - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v7
         with:
