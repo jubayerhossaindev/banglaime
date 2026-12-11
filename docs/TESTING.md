@@ -4,6 +4,21 @@ Suborno IME verification is split into portable engine tests, Windows integratio
 
 ## Latest automated acceptance evidence
 
+### GitHub Actions run #92
+
+- Commit: `8dde4b6d65491cb1ce0cf3ec5b8875e4c6ad9f41` (PR #2 validation head).
+- Overall result: SUCCESS on Linux and Windows x64.
+- Linux C++23: GCC 13.3.0; CTest passed 31/31 and the standalone strict `g++ -std=c++23 -Werror` runner passed 31/31.
+- Windows x64: MSVC C++23 `/W4 /WX`; native engine, `SubornoTSF.dll`, `Suborno.exe`, CTest and all required COM exports passed.
+- The x64 Inno Setup installer was generated and the hosted Windows runner completed silent installation and uninstallation.
+- Rich Edit 4.1 exercised all five installed profiles: Borno (`ami ` → `আমি `), Avro (`bangla ` → `বাংলা `), Khipro (`baxla ` → `বাংলা `), National (`hfQVf ` → `বাংলা `), and Probhat (`baLla ` → `বাংলা `).
+- Live settings regression passed: external `ImeEnabled=false` passed raw ASCII; switching it back to `true` restored phonetic conversion.
+- First-launch regression passed: the installed tray host launched in the test user's desktop session, and a separate verifier process confirmed Suborno Borno Phonetic was the active keyboard profile.
+- The original tray process exited after `--quit`; bounded installer/uninstaller waits completed; COM and all five TSF profile registrations were removed.
+- An HKCU registry sentinel and a SHA-256-checked file under the current user's `%APPDATA%\\Suborno` survived both elevated install and uninstall.
+- Installer artifact SHA-256: `76b78dcc7bac04e53bec5274b87e9e206175c38fd6e3482365625aa933e9216a`.
+- The installer is an unsigned CI artifact. Authenticode signing and interactive desktop acceptance remain release gates.
+
 ### GitHub Actions run #81
 
 - Commit: fa08f6161574dbaa7984dc704c277b126a565bef (PR #2 validation head).
@@ -47,18 +62,18 @@ Suborno IME verification is split into portable engine tests, Windows integratio
 
 | Gate | Required evidence | Status |
 |---|---|---|
-| Linux C++23 engine tests | 31/31 | PASS (run #81) |
-| Direct strict C++23 verification | `g++ -std=c++23 -Werror` | 31/31 PASS (run #81) |
-| Windows x64 strict build | MSVC C++23 `/W4 /WX` | PASS (run #81) |
-| Windows CTest | CTest success | PASS (run #81) |
-| COM DLL exports | Four required exports verified by dumpbin | PASS (run #81) |
-| Tray lifecycle | `--tray` starts and `--quit` exits | PASS (run #81) |
-| Installer compilation | `Suborno-Setup-x64.exe` generated | PASS (run #81) |
-| Silent installation and file deployment | Required binaries and assets exist | PASS (run #81) |
-| COM registration | CLSID, exact `InProcServer32` path and all five `0x0409` profiles | PASS (run #81) |
-| TSF typing smoke test | Rich Edit 4.1, all five installed layouts and live settings refresh | PASS (run #81) |
-| Silent uninstall | COM server and all five profiles removed | PASS (run #81) |
-| Installer user-context handling | Elevated install/uninstall preserve a current-user registry sentinel; installer contains no `HKCU` or `{userappdata}` mutations | PASS (run #81) |
+| Linux C++23 engine tests | 31/31 | PASS (run #92) |
+| Direct strict C++23 verification | `g++ -std=c++23 -Werror` | 31/31 PASS (run #92) |
+| Windows x64 strict build | MSVC C++23 `/W4 /WX` | PASS (run #92) |
+| Windows CTest | CTest success | PASS (run #92) |
+| COM DLL exports | Four required exports verified by dumpbin | PASS (run #92) |
+| Tray lifecycle | `--tray` starts and `--quit` exits | PASS (run #92) |
+| Installer compilation | `Suborno-Setup-x64.exe` generated | PASS (run #92) |
+| Silent installation and file deployment | Required binaries and assets exist | PASS (run #92) |
+| COM registration | CLSID, exact `InProcServer32` path and all five `0x0409` profiles | PASS (run #92) |
+| TSF typing smoke test | Rich Edit 4.1, all five installed layouts and live settings refresh | PASS (run #92) |
+| Silent uninstall | COM server and all five profiles removed | PASS (run #92) |
+| Installer user-context handling | Elevated install/uninstall preserve a current-user registry sentinel; installer contains no `HKCU` or `{userappdata}` mutations | PASS (run #92) |
 | Interactive application acceptance | Notepad, Word, browser and VS Code across all layouts | Pending manual desktop acceptance |
 | Mixed-DPI and accessibility | Per-monitor DPI, UI Automation and keyboard-only checks | Pending manual desktop acceptance |
 | Upgrade/rollback matrix | Upgrade over a previous release and forced registration-failure rollback | Pending dedicated Windows tests |
