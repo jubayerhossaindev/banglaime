@@ -6,19 +6,48 @@
 #include "Globals.h"
 #include "Define.h"
 #include "RegKey.h"
-#include "SettingsStore.h"
 
-#include <algorithm>
 #include <array>
+#include <cstdio>
 #include <string>
 
 namespace suborno::tsf {
 
+void WriteTsfRegistrationDiagnostic(const char* stage, HRESULT status) {
+  wchar_t temporaryDirectory[MAX_PATH + 1] = {};
+  const DWORD directoryLength =
+      GetTempPathW(static_cast<DWORD>(std::size(temporaryDirectory)), temporaryDirectory);
+  if (directoryLength == 0 || directoryLength >= std::size(temporaryDirectory)) {
+    return;
+  }
+
+  std::wstring logPath(temporaryDirectory, directoryLength);
+  logPath += L"Suborno-TSF-Registration.log";
+  HANDLE logFile = CreateFileW(logPath.c_str(), FILE_APPEND_DATA,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                               OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (logFile == INVALID_HANDLE_VALUE) {
+    return;
+  }
+
+  char line[192] = {};
+  const int lineLength = sprintf_s(
+      line, "%s HRESULT=0x%08lX\r\n", stage,
+      static_cast<unsigned long>(status));
+  if (lineLength > 0) {
+    DWORD bytesWritten = 0;
+    WriteFile(logFile, line, static_cast<DWORD>(lineLength), &bytesWritten, nullptr);
+  }
+  CloseHandle(logFile);
+}
+
 namespace {
 
 // Windows SDK category GUIDs are exported extern const objects, not constexpr values.
-const std::array<GUID, 7> kSupportCategories = {
-    GUID_TFCAT_TIP_KEYBOARD,
+// Register only non-keyboard TSF support categories. Suborno deliberately does
+// not register GUID_TFCAT_TIP_KEYBOARD or any language profile, so Windows keeps
+// its built-in keyboard list unchanged.
+const std::array<GUID, 6> kSupportCategories = {
     GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
     GUID_TFCAT_TIPCAP_SECUREMODE,
     GUID_TFCAT_TIPCAP_COMLESS,
@@ -26,21 +55,6 @@ const std::array<GUID, 7> kSupportCategories = {
     GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
     GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
 };
-
-struct ProfileItem {
-  const GUID* guid;
-  const wchar_t* desc;
-  DWORD layoutId;
-};
-
-constexpr std::array<ProfileItem, 5> kProfileItems = {{
-    {&GuidProfileBornoPhonetic, L"Suborno - Borno Phonetic", 1},
-    {&GuidProfileAvroPhonetic, L"Suborno - Avro Phonetic", 3},
-    {&GuidProfileKhipro, L"Suborno - Khipro", 2},
-    {&GuidProfileNational, L"Suborno - National (Jatiyo)", 5},
-    {&GuidProfileProbhat, L"Suborno - Probhat", 6},
-}};
-
 }  // namespace
 
 BOOL RegisterServer() {
@@ -86,96 +100,72 @@ void UnregisterServer() {
   RegKey::RecurseDeleteKey(HKEY_CLASSES_ROOT, keyPath.c_str());
 }
 
-BOOL RegisterProfiles() {
-  ITfInputProcessorProfileMgr* pMgr = nullptr;
-  HRESULT hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&pMgr));
-  if (FAILED(hr) || !pMgr) {
+BOOL RemoveAllWindowsInputProfiles() {
+  // Keep COM registration for cleanup and compatibility, but never publish a
+  // Suborno language profile to Windows. Enumerating first makes clean installs
+  // idempotent: do not call UnregisterProfile when this CLSID has no profiles.
+  ITfInputProcessorProfileMgr* profileManager = nullptr;
+  const HRESULT createResult = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
+  WriteTsfRegistrationDiagnostic("ProfileManager.CoCreateInstance", createResult);
+  if (FAILED(createResult) || !profileManager) {
     return FALSE;
   }
 
-  ITfInputProcessorProfiles* pProfiles = nullptr;
-  hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                        IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&pProfiles));
-  if (FAILED(hr) || !pProfiles) {
-    pMgr->Release();
+  IEnumTfInputProcessorProfiles* profileEnumerator = nullptr;
+  const HRESULT enumerateResult = profileManager->EnumProfiles(0, &profileEnumerator);
+  WriteTsfRegistrationDiagnostic("ProfileManager.EnumProfiles", enumerateResult);
+  if (FAILED(enumerateResult) || !profileEnumerator) {
+    profileManager->Release();
     return FALSE;
   }
 
-  wchar_t iconFile[MAX_PATH] = {};
-  const DWORD iconLen = GetModuleFileNameW(g_dllInstance, iconFile, ARRAYSIZE(iconFile));
-  const bool hasIcon = (iconLen > 0 && iconLen < ARRAYSIZE(iconFile));
-
-  HKL hklUS = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
-  const auto settings = SettingsStore::Load();
-
-  auto isEnabled = [&](DWORD layoutId) {
-    return std::any_of(settings.enabledLayouts.begin(), settings.enabledLayouts.end(),
-                       [&](auto id) { return static_cast<DWORD>(id) == layoutId; });
-  };
-
-  size_t registeredCount = 0;
-  for (const auto& item : kProfileItems) {
-    size_t descLen = 0;
-    if (FAILED(StringCchLengthW(item.desc, STRSAFE_MAX_CCH, &descLen))) {
-      hr = E_FAIL;
+  bool hasSubornoProfile = false;
+  for (;;) {
+    TF_INPUTPROCESSORPROFILE profile{};
+    ULONG fetchedCount = 0;
+    const HRESULT nextResult = profileEnumerator->Next(1, &profile, &fetchedCount);
+    if (nextResult == S_FALSE) {
       break;
     }
-
-    hr = pMgr->RegisterProfile(
-        SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, item.desc,
-        static_cast<ULONG>(descLen), hasIcon ? iconFile : L"",
-        hasIcon ? static_cast<ULONG>(iconLen) : 0, 0, hklUS, 0, TRUE, 0);
-    if (FAILED(hr)) {
-      break;
+    if (FAILED(nextResult) || fetchedCount != 1) {
+      WriteTsfRegistrationDiagnostic("ProfileEnumerator.Next", nextResult);
+      profileEnumerator->Release();
+      profileManager->Release();
+      return FALSE;
     }
-
-    const BOOL show = isEnabled(item.layoutId) ? TRUE : FALSE;
-    const HRESULT hrEnable =
-        pProfiles->EnableLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, show);
-    if (FAILED(hrEnable)) {
-      // Non-fatal in non-interactive session 0 installers, keep registration valid
-    }
-    ++registeredCount;
-  }
-
-  if (FAILED(hr)) {
-    for (size_t i = 0; i < registeredCount; ++i) {
-      pMgr->UnregisterProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *kProfileItems[i].guid, 0);
+    if (IsEqualCLSID(profile.clsid, SubornoTSFCLSID)) {
+      hasSubornoProfile = true;
     }
   }
 
-  pProfiles->Release();
-  pMgr->Release();
-  return SUCCEEDED(hr) ? TRUE : FALSE;
+  profileEnumerator->Release();
+  if (!hasSubornoProfile) {
+    WriteTsfRegistrationDiagnostic("ProfileRemoval.NoSubornoProfiles", S_FALSE);
+    profileManager->Release();
+    return TRUE;
+  }
+
+  const HRESULT unregisterResult = profileManager->UnregisterProfile(
+      SubornoTSFCLSID, 0, GUID_NULL, TF_URP_ALLPROFILES);
+  WriteTsfRegistrationDiagnostic("ProfileManager.UnregisterProfile", unregisterResult);
+  profileManager->Release();
+  return SUCCEEDED(unregisterResult) ? TRUE : FALSE;
 }
 
 void UnregisterProfiles() {
-  ITfInputProcessorProfileMgr* pMgr = nullptr;
-  const HRESULT hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr,
-                                      CLSCTX_INPROC_SERVER, IID_ITfInputProcessorProfileMgr,
-                                      reinterpret_cast<void**>(&pMgr));
-  if (FAILED(hr) || !pMgr) {
+  ITfInputProcessorProfileMgr* profileManager = nullptr;
+  const HRESULT createResult = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
+  if (FAILED(createResult) || !profileManager) {
     return;
   }
-  for (const auto& item : kProfileItems) {
-    pMgr->UnregisterProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, 0);
-  }
-  pMgr->Release();
-}
 
-BOOL UpdateProfileRegistration(REFGUID guidProfile, BOOL enable) {
-  ITfInputProcessorProfiles* pProfiles = nullptr;
-  const HRESULT hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr,
-                                      CLSCTX_INPROC_SERVER, IID_ITfInputProcessorProfiles,
-                                      reinterpret_cast<void**>(&pProfiles));
-  if (FAILED(hr) || !pProfiles) {
-    return FALSE;
-  }
-  const HRESULT hrEnable =
-      pProfiles->EnableLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, guidProfile, enable);
-  pProfiles->Release();
-  return SUCCEEDED(hrEnable) ? TRUE : FALSE;
+  profileManager->UnregisterProfile(
+      SubornoTSFCLSID, 0, GUID_NULL, TF_URP_ALLPROFILES);
+  profileManager->Release();
 }
 
 BOOL RegisterCategories() {
@@ -185,6 +175,10 @@ BOOL RegisterCategories() {
   if (FAILED(hr) || !pCatMgr) {
     return FALSE;
   }
+
+  // Remove the keyboard category left by previous Suborno builds.
+  pCatMgr->UnregisterCategory(
+      SubornoTSFCLSID, GUID_TFCAT_TIP_KEYBOARD, SubornoTSFCLSID);
 
   size_t registeredCount = 0;
   for (const GUID& guid : kSupportCategories) {
@@ -210,6 +204,8 @@ void UnregisterCategories() {
   if (FAILED(hr) || !pCatMgr) {
     return;
   }
+  pCatMgr->UnregisterCategory(
+      SubornoTSFCLSID, GUID_TFCAT_TIP_KEYBOARD, SubornoTSFCLSID);
   for (const GUID& guid : kSupportCategories) {
     pCatMgr->UnregisterCategory(SubornoTSFCLSID, guid, SubornoTSFCLSID);
   }

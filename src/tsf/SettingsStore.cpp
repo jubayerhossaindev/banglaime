@@ -64,6 +64,26 @@ std::wstring GetUserSubornoDir() {
 
 }  // namespace
 
+bool SettingsStore::GetLastWriteStamp(std::uint64_t& stamp) {
+  stamp = 0;
+  RegKey key;
+  if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_QUERY_VALUE) != ERROR_SUCCESS) {
+    return false;
+  }
+
+  FILETIME lastWriteTime{};
+  const LONG result = RegQueryInfoKeyW(
+      key.Get(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+      nullptr, nullptr, nullptr, nullptr, &lastWriteTime);
+  if (result != ERROR_SUCCESS) return false;
+
+  ULARGE_INTEGER value{};
+  value.LowPart = lastWriteTime.dwLowDateTime;
+  value.HighPart = lastWriteTime.dwHighDateTime;
+  stamp = value.QuadPart;
+  return true;
+}
+
 SettingsState SettingsStore::Load() {
   SettingsState st;
   RegKey key;

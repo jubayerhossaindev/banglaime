@@ -57,12 +57,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "autostart"; Description: "Start Suborno IME tray helper automatically with Windows"; GroupDescription: "Startup Options:"; Flags: unchecked
 
 [Files]
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
-Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion restartreplace
-Source: "{#StagingDir}\{#MyTsfDllName}"; DestDir: "{app}"; Flags: ignoreversion restartreplace regserver 64bit
+Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagingDir}\{#MyTsfDllName}"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit uninsrestartdelete
 Source: "{#StagingDir}\LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
@@ -77,34 +76,22 @@ Name: "{group}\Suborno On-Screen Keyboard"; Filename: "{app}\{#MyAppExeName}"; P
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
-[Registry]
-; Optional autostart entry in HKCU Run
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "SubornoIME"; ValueData: """{app}\{#MyAppExeName}"" --tray"; Tasks: autostart; Flags: uninsdeletevalue
-
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--register-install-owner"; Flags: runhidden waituntilterminated runasoriginaluser
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
 
-[UninstallRun]
-; Gracefully shut down running Suborno.exe before TSF DLL unregistration
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
+[UninstallDelete]
+; Remove only known product-created empty directories, deepest paths first.
+; dirifempty deliberately preserves any user-created files or unknown directories.
+Type: dirifempty; Name: "{app}\assets\icons"
+Type: dirifempty; Name: "{app}\assets\dictionaries"
+Type: dirifempty; Name: "{app}\assets\layouts"
+Type: dirifempty; Name: "{app}\assets"
+Type: dirifempty; Name: "{app}\docs"
+Type: dirifempty; Name: "{app}"
 
 [Code]
-function HasCommandSwitch(const SwitchName: String): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  for I := 1 to ParamCount do
-  begin
-    if CompareText(ParamStr(I), SwitchName) = 0 then
-    begin
-      Result := True;
-      Exit;
-    end;
-  end;
-end;
-
 function CompareVersions(const V1, V2: String): Integer;
 var
   P1, P2, I: Integer;
@@ -170,43 +157,92 @@ begin
   AppExe := ExpandConstant('{autopf64}\{#MyAppName}\{#MyAppExeName}');
   if FileExists(AppExe) then
   begin
-    Exec(AppExe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ErrorCode);
+    if not Exec(AppExe, '--quit', ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, ErrorCode) or
+       (ErrorCode <> 0) then
+    begin
+      Log('ERROR: Suborno.exe could not shut down cleanly before file replacement.');
+      if not WizardSilent() then
+        MsgBox('Close Suborno, then run Setup again.', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
     Sleep(300);
   end;
 end;
 
-function IsTsfProfileRegistered(const ProfileGuid: String): Boolean;
+function InitializeUninstall(): Boolean;
+var
+  AppExe: String;
+  Parameters: String;
+  ErrorCode: Integer;
+begin
+  Result := True;
+  AppExe := ExpandConstant('{app}\{#MyAppExeName}');
+  if not FileExists(AppExe) then
+  begin
+    Log('Suborno.exe is missing; continuing with the remaining registered uninstall operations.');
+    Exit;
+  end;
+
+  Parameters := '--uninstall-prepare';
+  if UninstallSilent() then
+    Parameters := Parameters + ' --silent';
+
+  if not Exec(AppExe, Parameters, ExpandConstant('{sys}'), SW_HIDE,
+              ewWaitUntilTerminated, ErrorCode) then
+  begin
+    Log('ERROR: Could not start Suborno uninstall preparation. Win32 error=' + IntToStr(ErrorCode));
+    if not UninstallSilent() then
+      MsgBox('Suborno could not prepare a safe uninstall. Close any application that still has the Suborno helper DLL loaded and retry.', mbError, MB_OK);
+    Result := False;
+    Exit;
+  end;
+
+  if ErrorCode <> 0 then
+  begin
+    Log('ERROR: Suborno uninstall preparation failed with exit code ' + IntToStr(ErrorCode));
+    if not UninstallSilent() then
+      MsgBox('Some applications are still using Suborno. Save your work, close those applications, and run Uninstall Suborno again.', mbError, MB_OK);
+    Result := False;
+    Exit;
+  end;
+
+  Log('Restart Manager released SubornoTSF.dll clients, TSF registration was removed, and per-user data cleanup completed.');
+end;
+
+function IsTsfProfileAbsent(const ProfileGuid: String): Boolean;
 var
   ProfileKey: String;
 begin
   ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
-  Result := RegKeyExists(HKLM64, ProfileKey);
+  Result := not RegKeyExists(HKLM64, ProfileKey);
   if not Result then
   begin
-    Log('ERROR: TSF LanguageProfile registry key missing: ' + ProfileKey);
+    Log('ERROR: Suborno must not add an input entry to the Windows language switcher: ' + ProfileKey);
   end;
 end;
 
-function VerifyTsfRegistration(): Boolean;
+function VerifyNoSubornoWindowsInputProfile(): Boolean;
 var
   InprocVal: String;
 begin
   Result := False;
   if not RegQueryStringValue(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32', '', InprocVal) then
   begin
-    Log('ERROR: COM CLSID {#MyTsfClsid} InProcServer32 missing after registration.');
+    Log('ERROR: Suborno COM server registration missing after installer registration.');
     Exit;
   end;
   if CompareText(InprocVal, ExpandConstant('{app}\{#MyTsfDllName}')) <> 0 then
   begin
-    Log('ERROR: COM InProcServer32 points to an unexpected DLL path: ' + InprocVal);
+    Log('ERROR: Suborno COM server path mismatch: ' + InprocVal);
     Exit;
   end;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then Exit;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then Exit;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then Exit;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then Exit;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then Exit;
+
+  if not IsTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then Exit;
+  if not IsTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then Exit;
+  if not IsTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then Exit;
+  if not IsTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then Exit;
+  if not IsTsfProfileAbsent('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then Exit;
   Result := True;
 end;
 
@@ -229,49 +265,24 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
-    if not VerifyTsfRegistration() then
+    if not VerifyNoSubornoWindowsInputProfile() then
     begin
-      Log('Retrying explicit 64-bit regsvr32 registration for SubornoTSF.dll...');
+      Log('Retrying explicit 64-bit COM registration without a Windows input profile...');
       DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
       Exec(ExpandConstant('{sys}\regsvr32.exe'), '/s "' + DllPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-      if (ResultCode <> 0) or (not VerifyTsfRegistration()) then
+      if (ResultCode <> 0) or (not VerifyNoSubornoWindowsInputProfile()) then
       begin
         RollbackRegistration();
         if not WizardSilent() then
         begin
-          MsgBox('Suborno IME failed to verify Windows TSF registration. Partial registration has been rolled back.', mbError, MB_OK);
+          MsgBox('Suborno failed to verify the English-only Windows input configuration. Partial registration has been rolled back.', mbError, MB_OK);
         end;
         Abort();
       end;
     end;
-    Log('Verified COM CLSID and TSF LanguageProfile registration for SubornoTSF.dll.');
+    Log('Verified Suborno COM registration and confirmed no Suborno keyboard profile is registered with Windows.');
   end;
 end;
 
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-var
-  UserDataDir: String;
-  ShouldPurge: Boolean;
-begin
-  if CurUninstallStep = usPostUninstall then
-  begin
-    { Preserve user settings and custom dictionaries by default unless explicitly requested }
-    ShouldPurge := HasCommandSwitch('/PURGEUSERDATA');
-    if (not ShouldPurge) and (not UninstallSilent) then
-    begin
-      ShouldPurge := MsgBox(
-        'Do you also want to remove your saved Suborno IME preferences and custom dictionaries?'#13#10 +
-        'Choose No (recommended) to preserve your settings for future upgrades.',
-        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
-    end;
-    if ShouldPurge then
-    begin
-      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Suborno');
-      UserDataDir := ExpandConstant('{userappdata}\Suborno');
-      if DirExists(UserDataDir) then
-      begin
-        DelTree(UserDataDir, True, True, True);
-      end;
-    end;
-  end;
-end;
+{ The install-owner marker is recorded under the original interactive user.
+  Uninstall cleanup verifies this marker before deleting the matching user profile data. }

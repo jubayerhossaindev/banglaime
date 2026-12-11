@@ -7,6 +7,7 @@
 #include "Private.h"
 #include "../engine/ImeEngine.h"
 
+#include <cstdint>
 #include <string>
 
 namespace suborno::tsf {
@@ -188,6 +189,9 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
   bool showingNextWordPredictions_ = false;
 
   suborno::engine::ImeEngine engine_;
+  std::uint64_t settingsLastWriteStamp_ = 0;
+  bool settingsLastWriteStampAvailable_ = false;
+  bool settingsStampInitialized_ = false;
   LONG refCount_ = 1;
 };
 

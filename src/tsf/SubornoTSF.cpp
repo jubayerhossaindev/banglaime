@@ -194,7 +194,19 @@ void SubornoTSF::InitEngineResources() {
 }
 
 void SubornoTSF::ReloadSettings(bool isInitialActivation) {
+  std::uint64_t currentStamp = 0;
+  const bool currentStampAvailable = SettingsStore::GetLastWriteStamp(currentStamp);
+  if (!isInitialActivation && settingsStampInitialized_ &&
+      currentStampAvailable == settingsLastWriteStampAvailable_ &&
+      (!currentStampAvailable || currentStamp == settingsLastWriteStamp_)) {
+    return;
+  }
+
+  // Cache the stamp observed before reading values. If another process writes
+  // during this read, the next OnTestKeyDown observes a newer stamp and
+  // reloads instead of accidentally caching a mixed/stale registry snapshot.
   auto st = SettingsStore::Load();
+
   if (isInitialActivation) {
     if (st.startAs == suborno::engine::StartAsMode::English) {
       st.imeEnabled = false;
@@ -208,6 +220,9 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   engine_.SetSettings(st);
   CandidateWindow::GetInstance().ApplySettings(st);
   SyncGlobalSettings();
+  settingsLastWriteStamp_ = currentStamp;
+  settingsLastWriteStampAvailable_ = currentStampAvailable;
+  settingsStampInitialized_ = true;
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
   }
@@ -222,35 +237,14 @@ void SubornoTSF::SyncGlobalSettings() {
 }
 
 void SubornoTSF::ApplyProfileGuid(REFGUID guidProfile) {
-  using suborno::engine::LayoutId;
-  auto st = engine_.GetSettings();
-  bool matchedProfile = true;
-  if (IsEqualGUID(guidProfile, GuidProfileBornoPhonetic)) {
-    st.currentLayout = LayoutId::BornoPhonetic;
-  } else if (IsEqualGUID(guidProfile, GuidProfileAvroPhonetic)) {
-    st.currentLayout = LayoutId::AvroPhonetic;
-  } else if (IsEqualGUID(guidProfile, GuidProfileKhipro)) {
-    st.currentLayout = LayoutId::Khipro;
-  } else if (IsEqualGUID(guidProfile, GuidProfileNational)) {
-    st.currentLayout = LayoutId::National;
-  } else if (IsEqualGUID(guidProfile, GuidProfileProbhat)) {
-    st.currentLayout = LayoutId::Probhat;
-  } else {
-    matchedProfile = false;
-  }
-  if (!matchedProfile) return;
+  // Windows has exactly one Suborno TSF profile under English (United States).
+  // The five typing layouts are internal settings and must never be mapped to
+  // separate Windows input-language entries.
+  if (!IsEqualGUID(guidProfile, GuidProfileBornoPhonetic)) return;
 
-  // OnKeyDown refreshes settings from the shared store. Persist the profile
-  // selection here so that a Win+Space/Language Bar switch is not immediately
-  // overwritten by the previously stored layout on the next keystroke.
-  engine_.SetSettings(st);
-  CandidateWindow::GetInstance().ApplySettings(st);
-  if (SettingsStore::Save(st)) {
-    SettingsStore::NotifySettingsChanged();
-  } else {
-    OutputDebugStringW(L"Suborno IME: failed to persist the activated TSF profile layout.\n");
-  }
-  SyncGlobalSettings();
+  // Preserve the last layout selected inside Suborno when the user switches
+  // back from the system US keyboard or another input method.
+  ReloadSettings(false);
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
   }
@@ -567,6 +561,10 @@ STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext* pContext,
                                        LPARAM /*lParam*/,
                                        BOOL* pIsEaten) {
   if (!pIsEaten) return E_INVALIDARG;
+  // TSF may skip OnKeyDown when this callback reports that a key is not
+  // eaten. Refresh before classification so external setting changes cannot
+  // leave the service permanently passing ordinary keys through as ASCII.
+  ReloadSettings(false);
   char ch = '\0';
   size_t candIdx = 0;
   *pIsEaten = (ClassifyKeyDown(pContext, wParam, ch, candIdx) != KeyAction::None) ? TRUE : FALSE;
@@ -808,6 +806,7 @@ STDMETHODIMP SubornoTSF::GetLayout(_Out_ TKBLayoutType* ptkblayoutType,
 }
 
 void SubornoTSF::ToggleImeFromUi() {
+  ReloadSettings(false);
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
@@ -825,6 +824,7 @@ void SubornoTSF::ToggleImeFromUi() {
 }
 
 void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
+  ReloadSettings(false);
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();

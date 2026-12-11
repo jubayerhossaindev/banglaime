@@ -7,6 +7,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -17,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install C++23 toolchain and CMake
         run: |
@@ -42,12 +45,53 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup MSVC x64 Developer Environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) {
+            throw "Visual Studio Installer vswhere.exe was not found."
+          }
+          $installationPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($installationPath)) {
+            throw "A Visual Studio installation with the MSVC x64 toolset was not found."
+          }
+          $vsDevCmd = Join-Path $installationPath "Common7\Tools\VsDevCmd.bat"
+          if (-not (Test-Path $vsDevCmd)) {
+            throw "VsDevCmd.bat was not found at $vsDevCmd"
+          }
+
+          $command = 'call "' + $vsDevCmd + '" -arch=x64 -host_arch=x64 -no_logo >nul && set'
+          $environmentLines = & $env:ComSpec /d /c $command
+          if ($LASTEXITCODE -ne 0) {
+            throw "VsDevCmd.bat failed to initialize the MSVC x64 environment."
+          }
+
+          $vsEnvironment = @{}
+          foreach ($line in $environmentLines) {
+            $separator = $line.IndexOf('=')
+            if ($separator -le 0) { continue }
+            $name = $line.Substring(0, $separator)
+            if ($name -match '^(GITHUB_|RUNNER_|ACTIONS_)') { continue }
+            $vsEnvironment[$name] = $line.Substring($separator + 1)
+          }
+
+          foreach ($requiredVariable in @("PATH", "INCLUDE", "LIB")) {
+            if (-not $vsEnvironment.ContainsKey($requiredVariable) -or
+                [string]::IsNullOrWhiteSpace($vsEnvironment[$requiredVariable])) {
+              throw "VsDevCmd did not initialize required environment variable $requiredVariable."
+            }
+          }
+          if ($vsEnvironment["PATH"] -notmatch 'VC\\Tools\\MSVC') {
+            throw "The initialized PATH does not contain the MSVC compiler toolchain."
+          }
+
+          foreach ($name in $vsEnvironment.Keys) {
+            "$name=$($vsEnvironment[$name])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          Write-Host "Initialized x64 MSVC environment using $installationPath"
 
       - name: Install Inno Setup 6
         shell: pwsh
@@ -102,17 +146,93 @@ jobs:
           if (-not (Test-Path "dist\installer\Suborno-Setup-x64.exe")) {
             throw "Suborno-Setup-x64.exe was not generated"
           }
+          $installerScript = Get-Content "installer\windows\suborno_installer.iss" -Raw
+          $applicationSource = Get-Content "src\app\main.cpp" -Raw
+          $registrationSource = Get-Content "src\tsf\Register.cpp" -Raw
+          $registrationServerSource = Get-Content "src\tsf\Server.cpp" -Raw
+          $registerServerIndex = $registrationServerSource.IndexOf("suborno::tsf::RegisterServer()")
+          $removeProfilesIndex = $registrationServerSource.IndexOf("suborno::tsf::RemoveAllWindowsInputProfiles()")
+          $registerCategoriesIndex = $registrationServerSource.IndexOf("suborno::tsf::RegisterCategories()")
+          if ($registerServerIndex -lt 0 -or $removeProfilesIndex -lt 0 -or $registerCategoriesIndex -lt 0 -or
+              $registerServerIndex -ge $removeProfilesIndex -or
+              $removeProfilesIndex -ge $registerCategoriesIndex) {
+            throw "DllRegisterServer must register the COM CLSID before removing legacy profiles, then register non-keyboard categories."
+          }
+          foreach ($requiredSymbol in @("RmRegisterResources(", "RmShutdown(", "RmShutdownOnlyRegistered", "RmRestart(", '"DllUnregisterServer"')) {
+            if (-not $applicationSource.Contains($requiredSymbol)) {
+              throw "Native uninstall preparation is missing required Restart Manager/TSF symbol: $requiredSymbol"
+            }
+          }
+          if ($applicationSource.Contains("ActivateInitialProfileForUser") -or
+              $applicationSource.Contains("ActivateProfile(")) {
+            throw "Suborno must not automatically activate an extra Windows input profile."
+          }
+          if ($registrationSource.Contains("RegisterProfile(") -or
+              $registrationSource.Contains("EnableLanguageProfile(") -or
+              $registrationSource.Contains("RegisterCategory(SubornoTSFCLSID, GUID_TFCAT_TIP_KEYBOARD")) {
+            throw "Suborno must never register or enable a Windows keyboard input profile."
+          }
+          if (-not $registrationSource.Contains("EnumProfiles(0,") -or
+              -not $registrationSource.Contains("TF_URP_ALLPROFILES") -or
+              -not $registrationSource.Contains("UnregisterCategory(")) {
+            throw "Installer registration must enumerate existing profiles, remove all Suborno profiles, and remove the previous keyboard category."
+          }
+          $installerCodeOnly = ($installerScript -split '\r?\n' | Where-Object { $_ -notmatch '^\s*;' }) -join "`n"
+          if ($installerCodeOnly -match '(?i)\bHKCU(?:64)?\b|\bHKEY_CURRENT_USER\b|\bPURGEUSERDATA\b|\{(?:userappdata|localappdata|userprofile|userdocs|userdesktop|userstartmenu|userprograms|userfonts|usersendto)\}') {
+            throw "Machine-wide installer script must not directly modify per-user registry or profile data."
+          }
+          if (-not $installerCodeOnly.Contains("function InitializeUninstall(): Boolean;") -or
+              -not $installerCodeOnly.Contains("Parameters := '--uninstall-prepare';") -or
+              -not $installerCodeOnly.Contains("ExpandConstant('{sys}')")) {
+            throw "Uninstaller must run Restart Manager preparation from InitializeUninstall before deleting the TSF DLL."
+          }
+          if ($installerCodeOnly -match '(?im)^\s*Filename:.*--uninstall-prepare') {
+            throw "TSF unload preparation must be checked by InitializeUninstall so failures can abort removal."
+          }
           $hash = (Get-FileHash "dist\installer\Suborno-Setup-x64.exe" -Algorithm SHA256).Hash
           Write-Host "Suborno-Setup-x64.exe SHA256: $hash"
 
-      - name: End-to-end silent install, TSF registration, runtime & silent uninstall test
+      - name: End-to-end install, Windows English-only input & tray smoke test
         shell: pwsh
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
           $installDir = "$env:ProgramFiles\Suborno"
-          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-" -Wait -PassThru
-          if ($p.ExitCode -ne 0) {
-            throw "Silent installer failed with exit code $($p.ExitCode)"
+          $uninstallCleanupLog = Join-Path $env:TEMP "Suborno-UninstallCleanup.log"
+          $registrationLog = Join-Path $env:TEMP "Suborno-TSF-Registration.log"
+          Remove-Item -LiteralPath $uninstallCleanupLog -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath $registrationLog -Force -ErrorAction SilentlyContinue
+          if (Test-Path -LiteralPath $installDir) {
+            Get-ChildItem -LiteralPath $installDir -Force -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host "[PREEXISTING-INSTALL-DIR] $($_.FullName)"
+            }
+            throw "CI precondition failed: the hosted runner already contains the Suborno installation directory."
+          }
+
+          # Prove that the elevated machine-wide installer does not change
+          # per-user state in the account that invoked it.
+          $userSettingsKey = "HKCU:\Software\Suborno"
+          New-Item -Path $userSettingsKey -Force | Out-Null
+          New-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel" -Value "preserve-me" -PropertyType String -Force | Out-Null
+          $userDataDir = Join-Path $env:APPDATA "Suborno"
+          New-Item -ItemType Directory -Path $userDataDir -Force | Out-Null
+          $userFileSentinel = Join-Path $userDataDir "installer-context-sentinel.txt"
+          [System.IO.File]::WriteAllText($userFileSentinel, "preserve-me")
+          $userFileSentinelHash = (Get-FileHash -LiteralPath $userFileSentinel -Algorithm SHA256).Hash
+          $runKeyPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          New-Item -Path $runKeyPath -Force | Out-Null
+          New-ItemProperty -Path $runKeyPath -Name "SubornoIME" -Value '"C:\Program Files\Suborno\Suborno.exe" --tray' -PropertyType String -Force | Out-Null
+
+          $installProcess = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-" -PassThru
+          if (-not $installProcess.WaitForExit(120000)) {
+            Stop-Process -Id $installProcess.Id -Force -ErrorAction SilentlyContinue
+            throw "Silent installer exceeded the 120-second deadline."
+          }
+          if ($installProcess.ExitCode -ne 0) {
+            throw "Silent installer failed with exit code $($installProcess.ExitCode)"
+          }
+          if (-not (Test-Path -LiteralPath $userFileSentinel) -or
+              (Get-FileHash -LiteralPath $userFileSentinel -Algorithm SHA256).Hash -ne $userFileSentinelHash) {
+            throw "Elevated installer changed or deleted the current-user AppData sentinel."
           }
 
           foreach ($rel in @("Suborno.exe", "SubornoTSF.dll", "LICENSE.md", "assets\dictionaries\ac.json", "assets\layouts\bn-khipro.mim", "unins000.exe")) {
@@ -123,76 +243,86 @@ jobs:
 
           $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
           $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
-          if (-not (Test-Path $inprocPath)) { throw "COM InProcServer32 key missing: $inprocPath" }
+          if (-not (Test-Path $inprocPath)) {
+            if (Test-Path -LiteralPath $registrationLog) {
+              Write-Host "----- Suborno TSF registration diagnostics -----"
+              Get-Content -LiteralPath $registrationLog
+            } else {
+              Write-Host "[DIAG] The TSF DLL did not write its registration diagnostic log."
+            }
+            throw "COM InProcServer32 key missing: $inprocPath"
+          }
           $registeredDll = (Get-Item -Path $inprocPath).GetValue("")
           $expectedDll = Join-Path $installDir "SubornoTSF.dll"
           if ($registeredDll -ine $expectedDll) {
             throw "COM server path mismatch. Expected '$expectedDll', found '$registeredDll'"
           }
+          $sentinelAfterInstall = (Get-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel").InstallerContextSentinel
+          if ($sentinelAfterInstall -ne "preserve-me") {
+            throw "Elevated installer changed current-user settings unexpectedly."
+          }
 
-          $profiles = @(
+          $profileGuids = @(
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
           )
-          foreach ($profileGuid in $profiles) {
-            $tsfProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
-            if (-not (Test-Path $tsfProfilePath)) {
-              throw "TSF LanguageProfile registry key missing: $tsfProfilePath"
+          foreach ($profileGuid in $profileGuids) {
+            $profilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
+            if (Test-Path -LiteralPath $profilePath) {
+              throw "Suborno must not register a keyboard under Windows English (United States): $profilePath"
             }
           }
-
-          # Exercise the installed TSF in a real TSF-enabled Rich Edit 4.1 text store.
-          $inputTest = (Resolve-Path "build\win-x64-release\suborno_tsf_input_smoke.exe").Path
-          $inputStdout = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stdout.log"
-          $inputStderr = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stderr.log"
-          $inputTestProcess = Start-Process -FilePath $inputTest -PassThru -RedirectStandardOutput $inputStdout -RedirectStandardError $inputStderr
-          if (-not $inputTestProcess.WaitForExit(45000)) {
-            Stop-Process -Id $inputTestProcess.Id -Force
-            throw "TSF Rich Edit input smoke test exceeded 45 seconds"
-          }
-          if (Test-Path $inputStdout) { Get-Content $inputStdout }
-          if (Test-Path $inputStderr) { Get-Content $inputStderr }
-          if ($inputTestProcess.ExitCode -eq 77) {
-            Write-Warning "TSF Rich Edit typing test skipped: this Windows runner has no interactive input desktop."
-          } elseif ($inputTestProcess.ExitCode -ne 0) {
-            throw "TSF Rich Edit typing test failed with exit code $($inputTestProcess.ExitCode)"
-          }
-
-          # Launch installed Suborno.exe and gracefully shut down before uninstallation
+          Write-Host "[PASS] No Suborno keyboard profile is registered; Windows retains its built-in English keyboard only."
           $installedExe = Join-Path $installDir "Suborno.exe"
-          Start-Process -FilePath $installedExe -ArgumentList "--tray"
-          Start-Sleep -Seconds 2
-          Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait
-          Start-Sleep -Seconds 1
 
-          $uninst = Start-Process -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /PURGEUSERDATA" -Wait -PassThru
-          if ($uninst.ExitCode -ne 0) {
-            throw "Silent uninstaller failed with exit code $($uninst.ExitCode)"
-          }
+          # Launch the installed Win32 tray host; no Suborno keyboard profile is registered.
+          $trayProcess = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 2
+          if ($trayProcess.HasExited) {
+            throw "Installed Suborno.exe --tray exited before the shutdown test (exit code $($trayProcess.ExitCode))."
+          }
 
-          if (Test-Path $inprocPath) {
-            throw "COM InProcServer32 key was not cleaned up by uninstaller"
+          $quitProcess = Start-Process -FilePath $installedExe -ArgumentList "--quit" -PassThru
+          if (-not $quitProcess.WaitForExit(20000)) {
+            Stop-Process -Id $quitProcess.Id -Force -ErrorAction SilentlyContinue
+            throw "Installed Suborno.exe --quit exceeded the 20-second deadline."
           }
-          foreach ($profileGuid in $profiles) {
-            $tsfProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
-            if (Test-Path $tsfProfilePath) {
-              throw "TSF LanguageProfile registry key was not cleaned up: $tsfProfilePath"
-            }
+          if ($quitProcess.ExitCode -ne 0) {
+            throw "Installed Suborno.exe --quit failed with exit code $($quitProcess.ExitCode)."
           }
-          Write-Host "Full silent install, all five TSF profiles, app lifecycle, COM cleanup and uninstall verified."
+          if (-not $trayProcess.WaitForExit(5000)) {
+            throw "The original installed Suborno tray process remained alive after --quit."
+          }
 
       - name: Upload x64 staged binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: suborno-x64-binaries
           path: dist/staging-x64/
 
       - name: Upload x64 Windows Installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: suborno-setup-x64
           path: dist/installer/Suborno-Setup-x64.exe
+
+  windows-x64-clean-uninstall-e2e:
+    name: Isolated Windows x64 Clean Uninstall E2E
+    needs: windows-x64-full-build-test-and-installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download installer from the build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: suborno-setup-x64
+          path: dist/installer
+
+      - name: Verify complete silent uninstall on a fresh Windows VM
+        shell: pwsh
+        run: scripts\ci\verify_clean_uninstall.ps1

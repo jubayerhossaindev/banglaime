@@ -1,20 +1,18 @@
 # Troubleshooting
 
-## 1. Suborno Does Not Appear in Windows Language Bar (`Win + Space`)
+## 1. Unexpected Suborno Entry in Windows Input Switcher
 
-Suborno is registered under **English (United States)** (`0x0409`); a Bengali Windows language pack is not required. Check the English (United States) input methods in Windows Language & region settings.
+The current Windows build is designed to keep the Windows input list unchanged. It does not register a Suborno TSF language profile or keyboard category. Only keyboard layouts already installed in Windows should appear (for example, **English (United States) — US keyboard**).
 
-1. Verify `SubornoTSF.dll` is registered for 64-bit COM/TSF in an **Elevated Command Prompt**:
-   ```bat
-   reg query "HKCR\CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\InProcServer32"
-   reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\LanguageProfile\0x00000409" /s
-   ```
-2. If keys are missing, re-register cleanly from the installation folder (Administrator prompt):
-   ```bat
-   regsvr32 "C:\Program Files\Suborno\SubornoTSF.dll"
-   ```
-3. Restart `ctfmon.exe` or sign out and back in if Windows TSF cache is stale.
+When upgrading from an older build, the installer unregisters every Suborno TSF profile by CLSID. If an old **Suborno IME** entry remains visible in the current session after upgrade, run this from an **Elevated Command Prompt**:
 
+```bat
+"%SystemRoot%\System32\regsvr32.exe" /u /s "%ProgramFiles%\Suborno\SubornoTSF.dll"
+```
+
+Then sign out of Windows and sign back in so the input switcher refreshes its cached profile list. This unregisters the old Suborno text service and its profiles.
+
+**Compatibility note:** With the Suborno TSF profile removed, Suborno does not convert keyboard input in Word, Notepad, browsers or other external applications. The system's built-in English keyboard continues to work normally.
 ## 2. Bangla Text Appears Garbled or Missing Conjuncts in Specific Fonts
 
 - Ensure Windows uses a Unicode OpenType Bangla-capable font (e.g., `Nirmala UI`, `Vrinda`, `SolaimanLipi`, `Noto Sans Bengali`, `Kalpurush`).
@@ -25,9 +23,9 @@ Suborno is registered under **English (United States)** (`0x0409`); a Bengali Wi
 - Ensure Per-Monitor v2 DPI manifest is embedded in `Suborno.exe` (`src/app/Suborno.exe.manifest`) and Windows SDK 10.0.17763+ was used during compilation.
 - Note that inside third-party legacy GDI/non-DPI-aware host apps, TSF `ITfContextView::GetTextExt` returns coordinates scaled by the host process; `CandidateWindow::MoveToComposition` falls back to `GetGUIThreadInfo` caret and clamps to `MONITORINFO::rcWork`.
 
-## 4. `Ctrl+Alt+B` Conflicts With Another Application
+## 4. Keyboard Shortcut Compatibility
 
-- If another application intercepts `Ctrl+Alt+B` globally before TSF `ITfKeystrokeMgr::PreserveKey`, click the **Suborno** Language Bar icon or System Tray icon (`Suborno.exe`) to switch between Bangla and English.
+- `Ctrl+Alt+B` TSF input switching is not available in the English-only Windows configuration because no Suborno keyboard profile is registered.
 
 ## 5. Settings or Custom Dictionaries Not Loading (`%APPDATA%\Suborno`)
 

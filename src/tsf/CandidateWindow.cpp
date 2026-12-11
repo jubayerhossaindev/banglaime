@@ -282,7 +282,16 @@ void CandidateWindow::MoveToComposition(TfEditCookie ec,
 void CandidateWindow::RecalculateSize() {
   if (!hwnd_ || candidates_.empty()) return;
   HDC hdc = GetDC(hwnd_);
-  HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, font_));
+  if (!hdc) return;
+
+  HGDIOBJ oldFont = nullptr;
+  if (font_) {
+    oldFont = SelectObject(hdc, font_);
+    if (!oldFont || oldFont == HGDI_ERROR) {
+      ReleaseDC(hwnd_, hdc);
+      return;
+    }
+  }
 
   const int count = std::min(static_cast<int>(candidates_.size()), kMaxVisibleCandidates);
   const int itemH = ItemHeightForDpi(currentDpi_);
@@ -323,13 +332,19 @@ void CandidateWindow::RecalculateSize() {
     }
   }
 
-  SelectObject(hdc, oldFont);
+  if (oldFont) {
+    SelectObject(hdc, oldFont);
+  }
   ReleaseDC(hwnd_, hdc);
 
   SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
   const int r = MulDiv(8, static_cast<int>(currentDpi_), 96);
   HRGN rgn = CreateRoundRectRgn(0, 0, width_ + 1, height_ + 1, r, r);
-  SetWindowRgn(hwnd_, rgn, TRUE);
+  if (!rgn) return;
+  // Ownership transfers to Windows only when SetWindowRgn succeeds.
+  if (!SetWindowRgn(hwnd_, rgn, TRUE)) {
+    DeleteObject(rgn);
+  }
 }
 
 int CandidateWindow::HitTest(int x, int y) const noexcept {
@@ -345,6 +360,10 @@ int CandidateWindow::HitTest(int x, int y) const noexcept {
 void CandidateWindow::OnPaint(HWND hwnd) {
   PAINTSTRUCT ps{};
   HDC hdcScreen = BeginPaint(hwnd, &ps);
+  if (!hdcScreen) {
+    EndPaint(hwnd, &ps);
+    return;
+  }
 
   RECT rcClient{};
   GetClientRect(hwnd, &rcClient);
@@ -352,8 +371,28 @@ void CandidateWindow::OnPaint(HWND hwnd) {
   const int h = rcClient.bottom - rcClient.top;
 
   HDC hdc = CreateCompatibleDC(hdcScreen);
-  HBITMAP bmp = CreateCompatibleBitmap(hdcScreen, std::max(1, w), std::max(1, h));
-  HBITMAP oldBmp = static_cast<HBITMAP>(SelectObject(hdc, bmp));
+  HBITMAP bmp = nullptr;
+  HBITMAP oldBmp = nullptr;
+  bool buffered = false;
+  if (hdc) {
+    bmp = CreateCompatibleBitmap(hdcScreen, std::max(1, w), std::max(1, h));
+    if (bmp) {
+      HGDIOBJ previousObject = SelectObject(hdc, bmp);
+      if (previousObject && previousObject != HGDI_ERROR) {
+        oldBmp = static_cast<HBITMAP>(previousObject);
+        buffered = true;
+      }
+    }
+    if (!buffered) {
+      if (bmp) DeleteObject(bmp);
+      DeleteDC(hdc);
+      hdc = hdcScreen;
+      bmp = nullptr;
+    }
+  } else {
+    // Paint directly to the WM_PAINT DC if allocating a compatible DC fails.
+    hdc = hdcScreen;
+  }
 
   const ThemePalette& pal = GetThemePalette(theme_);
 
@@ -373,7 +412,13 @@ void CandidateWindow::OnPaint(HWND hwnd) {
   const int textPad = MulDiv(10, static_cast<int>(currentDpi_), 96);
   const int itemRadius = MulDiv(6, static_cast<int>(currentDpi_), 96);
   SetBkMode(hdc, TRANSPARENT);
-  HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, font_));
+  HGDIOBJ oldFont = nullptr;
+  if (font_) {
+    HGDIOBJ previousFont = SelectObject(hdc, font_);
+    if (previousFont && previousFont != HGDI_ERROR) {
+      oldFont = previousFont;
+    }
+  }
 
   const int count = std::min(static_cast<int>(candidates_.size()),
                              static_cast<int>(itemRects_.size()));
@@ -399,11 +444,15 @@ void CandidateWindow::OnPaint(HWND hwnd) {
     DrawTextW(hdc, label.c_str(), -1, &rcText, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
   }
 
-  SelectObject(hdc, oldFont);
-  BitBlt(hdcScreen, 0, 0, w, h, hdc, 0, 0, SRCCOPY);
-  SelectObject(hdc, oldBmp);
-  DeleteObject(bmp);
-  DeleteDC(hdc);
+  if (oldFont) {
+    SelectObject(hdc, oldFont);
+  }
+  if (buffered) {
+    BitBlt(hdcScreen, 0, 0, w, h, hdc, 0, 0, SRCCOPY);
+    SelectObject(hdc, oldBmp);
+    DeleteObject(bmp);
+    DeleteDC(hdc);
+  }
   EndPaint(hwnd, &ps);
 }
 

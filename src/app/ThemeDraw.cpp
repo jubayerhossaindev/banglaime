@@ -21,19 +21,43 @@ std::string WideToUtf8(std::wstring_view wide) {
 
 BufferedPaint::BufferedPaint(HWND hwnd, HDC targetDc, const RECT& rc)
     : hwnd_(hwnd), targetDc_(targetDc), rc_(rc) {
+  if (!targetDc_) return;
+
   const int w = std::max(1L, rc.right - rc.left);
   const int h = std::max(1L, rc.bottom - rc.top);
-  memDc_ = CreateCompatibleDC(targetDc);
-  bmp_ = CreateCompatibleBitmap(targetDc, w, h);
-  oldBmp_ = static_cast<HBITMAP>(SelectObject(memDc_, bmp_));
+  memDc_ = CreateCompatibleDC(targetDc_);
+  if (!memDc_) return;
+
+  bmp_ = CreateCompatibleBitmap(targetDc_, w, h);
+  if (!bmp_) {
+    DeleteDC(memDc_);
+    memDc_ = nullptr;
+    return;
+  }
+
+  HGDIOBJ previousObject = SelectObject(memDc_, bmp_);
+  if (!previousObject || previousObject == HGDI_ERROR) {
+    DeleteObject(bmp_);
+    bmp_ = nullptr;
+    DeleteDC(memDc_);
+    memDc_ = nullptr;
+    return;
+  }
+  oldBmp_ = static_cast<HBITMAP>(previousObject);
 }
 
 BufferedPaint::~BufferedPaint() {
-  const int w = std::max(1L, rc_.right - rc_.left);
-  const int h = std::max(1L, rc_.bottom - rc_.top);
-  BitBlt(targetDc_, rc_.left, rc_.top, w, h, memDc_, 0, 0, SRCCOPY);
-  SelectObject(memDc_, oldBmp_);
-  DeleteObject(bmp_);
+  if (!memDc_) return;
+
+  if (targetDc_) {
+    const int w = std::max(1L, rc_.right - rc_.left);
+    const int h = std::max(1L, rc_.bottom - rc_.top);
+    BitBlt(targetDc_, rc_.left, rc_.top, w, h, memDc_, 0, 0, SRCCOPY);
+  }
+  if (oldBmp_) {
+    SelectObject(memDc_, oldBmp_);
+  }
+  if (bmp_) DeleteObject(bmp_);
   DeleteDC(memDc_);
 }
 
@@ -45,7 +69,11 @@ void ApplyRoundedWindowRegion(HWND hwnd, int radiusPx) {
   const int h = rc.bottom - rc.top;
   if (w <= 0 || h <= 0) return;
   HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radiusPx, radiusPx);
-  SetWindowRgn(hwnd, rgn, TRUE);
+  if (!rgn) return;
+  // Ownership transfers to Windows only when SetWindowRgn succeeds.
+  if (!SetWindowRgn(hwnd, rgn, TRUE)) {
+    DeleteObject(rgn);
+  }
 }
 
 void ClampRectToMonitorWorkArea(RECT& rc) {

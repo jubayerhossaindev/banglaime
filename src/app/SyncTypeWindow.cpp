@@ -217,22 +217,30 @@ void SyncTypeWindow::RefreshNetworkInfo() {
 }
 
 void SyncTypeWindow::CopyIpToClipboard() {
-  if (!OpenClipboard(hwnd_)) return;
-  EmptyClipboard();
-  const size_t bytes = (localIp_.size() + 1) * sizeof(wchar_t);
-  HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-  if (hMem) {
-    void* dst = GlobalLock(hMem);
-    if (dst) {
-      memcpy(dst, localIp_.c_str(), bytes);
-      GlobalUnlock(hMem);
-      SetClipboardData(CF_UNICODETEXT, hMem);
-    } else {
-      GlobalFree(hMem);
+  bool copied = false;
+  if (OpenClipboard(hwnd_)) {
+    if (EmptyClipboard()) {
+      const size_t bytes = (localIp_.size() + 1) * sizeof(wchar_t);
+      HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+      if (hMem) {
+        void* dst = GlobalLock(hMem);
+        if (dst) {
+          memcpy(dst, localIp_.c_str(), bytes);
+          GlobalUnlock(hMem);
+          if (SetClipboardData(CF_UNICODETEXT, hMem)) {
+            // Ownership transfers to the clipboard only on success.
+            copied = true;
+          } else {
+            GlobalFree(hMem);
+          }
+        } else {
+          GlobalFree(hMem);
+        }
+      }
     }
+    CloseClipboard();
   }
-  CloseClipboard();
-  copiedFeedback_ = true;
+  copiedFeedback_ = copied;
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
 

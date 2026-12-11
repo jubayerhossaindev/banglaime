@@ -30,12 +30,12 @@ No `.pdb` debug symbols, build folders, source files, or `System32`/`SysWOW64` D
    - Compares semantic versions (`CompareVersions`); blocks silent downgrades and prompts before interactive downgrades.
    - Executes existing `{autopf64}\Suborno\Suborno.exe --quit` so locked tray processes exit cleanly prior to file replacement.
 2. **`CurStepChanged(ssPostInstall)`**:
-   - Verifies both `HKCR64\CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\InProcServer32` and `HKLM64\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\LanguageProfile\0x00000409\{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`.
-   - If missing, retries 64-bit `regsvr32.exe /s "{app}\SubornoTSF.dll"`.
+   - Verifies the `HKCR64` COM `InProcServer32` path and confirms that none of the five Suborno LanguageProfile GUIDs remain under `HKLM64\\SOFTWARE\\Microsoft\\CTF\\TIP`.
+   - If the COM path is missing, retries 64-bit `regsvr32.exe /s \"{app}\\SubornoTSF.dll\"`; `DllRegisterServer` removes all old Suborno profiles and never registers a Windows keyboard.
    - If verification still fails, calls `RollbackRegistration()` (`regsvr32 /u /s`) and aborts cleanly.
-3. **`[UninstallRun]` & `CurUninstallStepChanged(usPostUninstall)`**:
-   - Sends `Suborno.exe --quit` prior to Inno's built-in `unins000` DLL unregistration (`regserver`).
-   - Preserves `HKCU\Software\Suborno` and `%APPDATA%\Suborno` by default unless `/PURGEUSERDATA` is passed or the user confirms removal interactively.
+3. **`[UninstallRun]`**:
+   - Sends `Suborno.exe --quit` before Inno's built-in `unins000` DLL unregistration (`regserver`).
+   - Does not read, write, or delete `HKCU` or `{userappdata}`. User preferences, custom dictionaries, and autostart are managed by Suborno in the user's own session. Elevated machine-wide setup code must not modify another user's profile.
 
 ## Command-Line Compilation
 

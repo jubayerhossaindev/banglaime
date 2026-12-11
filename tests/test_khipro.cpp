@@ -31,3 +31,31 @@ SUBORNO_TEST(Khipro, ConjunctsAndDiacritics) {
   EXPECT_EQ(khipro.Convert("rz"), "র‍্য");
   EXPECT_EQ(khipro.Convert("desh"), "দেশ");
 }
+
+SUBORNO_TEST(Khipro, RejectsMalformedAndExcessivelyNestedSpecs) {
+  KhiproEngine khipro;
+  EXPECT_FALSE(khipro.LoadFromSpec(")"));
+  EXPECT_FALSE(khipro.LoadFromSpec("(input-method bn khipro))"));
+  EXPECT_FALSE(khipro.LoadFromSpec("(input-method bn khipro"));
+  EXPECT_FALSE(khipro.LoadFromSpec(R"((input-method bn khipro) (title "bad\q"))"));
+
+  std::string deeplyNested(129, '(');
+  deeplyNested += "x";
+  deeplyNested.append(129, ')');
+  EXPECT_FALSE(khipro.LoadFromSpec(deeplyNested));
+  EXPECT_FALSE(khipro.IsLoaded());
+}
+
+SUBORNO_TEST(Khipro, PreservesLastKnownGoodLayoutWhenReplacementSpecIsInvalid) {
+  KhiproEngine khipro;
+  EXPECT_TRUE(khipro.LoadFromFile(suborno::test::AssetPath("layouts/bn-khipro.mim")));
+  EXPECT_EQ(khipro.Convert("ami"), "আমি");
+
+  EXPECT_FALSE(khipro.LoadFromSpec(")"));
+  EXPECT_TRUE(khipro.IsLoaded());
+  EXPECT_EQ(khipro.Convert("ami"), "আমি");
+
+  EXPECT_FALSE(khipro.LoadFromSpec(std::string(16u * 1024u * 1024u + 1u, 'x')));
+  EXPECT_TRUE(khipro.IsLoaded());
+  EXPECT_EQ(khipro.Convert("ami"), "আমি");
+}
