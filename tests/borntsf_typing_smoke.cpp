@@ -58,7 +58,15 @@ bool SendAscii(HWND target, const wchar_t* input) {
             INPUT up{}; up.type = INPUT_KEYBOARD; up.ki.wVk = VK_SHIFT; up.ki.dwFlags = KEYEVENTF_KEYUP;
             events.push_back(up);
         }
-        if (SendInput(static_cast<UINT>(events.size()), events.data(), sizeof(INPUT)) != events.size()) return false;
+        SetLastError(ERROR_SUCCESS);
+        const UINT sent = SendInput(static_cast<UINT>(events.size()), events.data(), sizeof(INPUT));
+        const DWORD sendError = GetLastError();
+        if (sent != events.size()) {
+            std::fwprintf(stderr,
+                L"[INPUT_BLOCKED] SendInput sent %u/%zu events, GetLastError=%lu, foreground=%p, focus=%p, target=%p\n",
+                sent, events.size(), sendError, GetForegroundWindow(), GetFocus(), target);
+            return false;
+        }
         Sleep(45);
         PumpMessages();
     }
