@@ -6,9 +6,7 @@
 #include "Globals.h"
 #include "Define.h"
 #include "RegKey.h"
-#include "SettingsStore.h"
 
-#include <algorithm>
 #include <array>
 #include <string>
 
@@ -29,17 +27,62 @@ const std::array<GUID, 7> kSupportCategories = {
 
 struct ProfileItem {
   const GUID* guid;
-  const wchar_t* desc;
-  DWORD layoutId;
+  const wchar_t* description;
 };
 
-constexpr std::array<ProfileItem, 5> kProfileItems = {{
-    {&GuidProfileBornoPhonetic, L"Suborno - Borno Phonetic", 1},
-    {&GuidProfileAvroPhonetic, L"Suborno - Avro Phonetic", 3},
-    {&GuidProfileKhipro, L"Suborno - Khipro", 2},
-    {&GuidProfileNational, L"Suborno - National (Jatiyo)", 5},
-    {&GuidProfileProbhat, L"Suborno - Probhat", 6},
+// One TSF profile is registered under the existing English (United States)
+// language. Borno, Avro, Khipro, National and Probhat are internal Suborno
+// layouts, not separate Windows input profiles.
+constexpr std::array<ProfileItem, 1> kProfileItems = {{
+    {&GuidProfileBornoPhonetic, L"Suborno IME"},
 }};
+
+// Remove profiles created by older Suborno versions. Keeping their GUIDs
+// stable here lets an in-place upgrade clean the old five-entry language list.
+constexpr std::array<const GUID*, 4> kLegacyProfileGuids = {{
+    &GuidProfileAvroPhonetic,
+    &GuidProfileKhipro,
+    &GuidProfileNational,
+    &GuidProfileProbhat,
+}};
+
+bool IsLegacySubornoProfile(REFGUID guidProfile) {
+  for (const GUID* legacyGuid : kLegacyProfileGuids) {
+    if (IsEqualGUID(guidProfile, *legacyGuid)) return true;
+  }
+  return false;
+}
+
+HRESULT UnregisterLegacyProfiles(ITfInputProcessorProfileMgr* profileManager) {
+  if (!profileManager) return E_INVALIDARG;
+
+  IEnumTfInputProcessorProfiles* enumerator = nullptr;
+  HRESULT result = profileManager->EnumProfiles(TEXTSERVICE_LANGID, &enumerator);
+  if (FAILED(result) || !enumerator) return FAILED(result) ? result : E_NOINTERFACE;
+
+  std::array<GUID, kLegacyProfileGuids.size()> registeredLegacyProfiles{};
+  size_t registeredLegacyCount = 0;
+  TF_INPUTPROCESSORPROFILE profile{};
+  ULONG fetched = 0;
+
+  while ((result = enumerator->Next(1, &profile, &fetched)) == S_OK && fetched == 1) {
+    if (IsEqualCLSID(profile.clsid, SubornoTSFCLSID) &&
+        IsLegacySubornoProfile(profile.guidProfile) &&
+        registeredLegacyCount < registeredLegacyProfiles.size()) {
+      registeredLegacyProfiles[registeredLegacyCount++] = profile.guidProfile;
+    }
+    fetched = 0;
+  }
+  enumerator->Release();
+  if (FAILED(result)) return result;
+
+  for (size_t index = 0; index < registeredLegacyCount; ++index) {
+    result = profileManager->UnregisterProfile(
+        SubornoTSFCLSID, TEXTSERVICE_LANGID, registeredLegacyProfiles[index], 0);
+    if (FAILED(result)) return result;
+  }
+  return S_OK;
+}
 
 }  // namespace
 
@@ -105,44 +148,37 @@ BOOL RegisterProfiles() {
   wchar_t iconFile[MAX_PATH] = {};
   const DWORD iconLen = GetModuleFileNameW(g_dllInstance, iconFile, ARRAYSIZE(iconFile));
   const bool hasIcon = (iconLen > 0 && iconLen < ARRAYSIZE(iconFile));
+  const size_t iconLength = hasIcon ? static_cast<size_t>(iconLen) : 0;
 
   HKL hklUS = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
-  const auto settings = SettingsStore::Load();
+  if (!hklUS) {
+    pProfiles->Release();
+    pMgr->Release();
+    return FALSE;
+  }
 
-  auto isEnabled = [&](DWORD layoutId) {
-    return std::any_of(settings.enabledLayouts.begin(), settings.enabledLayouts.end(),
-                       [&](auto id) { return static_cast<DWORD>(id) == layoutId; });
-  };
+  const auto& item = kProfileItems.front();
+  size_t descriptionLength = 0;
+  if (FAILED(StringCchLengthW(item.description, STRSAFE_MAX_CCH, &descriptionLength))) {
+    pProfiles->Release();
+    pMgr->Release();
+    return FALSE;
+  }
 
-  size_t registeredCount = 0;
-  for (const auto& item : kProfileItems) {
-    size_t descLen = 0;
-    if (FAILED(StringCchLengthW(item.desc, STRSAFE_MAX_CCH, &descLen))) {
-      hr = E_FAIL;
-      break;
-    }
-
-    hr = pMgr->RegisterProfile(
-        SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, item.desc,
-        static_cast<ULONG>(descLen), hasIcon ? iconFile : L"",
-        hasIcon ? static_cast<ULONG>(iconLen) : 0, 0, hklUS, 0, TRUE, 0);
-    if (FAILED(hr)) {
-      break;
-    }
-
-    const BOOL show = isEnabled(item.layoutId) ? TRUE : FALSE;
-    const HRESULT hrEnable =
-        pProfiles->EnableLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, show);
-    if (FAILED(hrEnable)) {
-      // Non-fatal in non-interactive session 0 installers, keep registration valid
-    }
-    ++registeredCount;
+  hr = pMgr->RegisterProfile(
+      SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, item.description,
+      static_cast<ULONG>(descriptionLength), hasIcon ? iconFile : L"",
+      static_cast<ULONG>(iconLength), 0, hklUS, 0, TRUE, 0);
+  if (SUCCEEDED(hr)) {
+    hr = pProfiles->EnableLanguageProfile(
+        SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, TRUE);
+  }
+  if (SUCCEEDED(hr)) {
+    hr = UnregisterLegacyProfiles(pMgr);
   }
 
   if (FAILED(hr)) {
-    for (size_t i = 0; i < registeredCount; ++i) {
-      pMgr->UnregisterProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *kProfileItems[i].guid, 0);
-    }
+    pMgr->UnregisterProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, 0);
   }
 
   pProfiles->Release();
@@ -160,6 +196,9 @@ void UnregisterProfiles() {
   }
   for (const auto& item : kProfileItems) {
     pMgr->UnregisterProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, 0);
+  }
+  for (const GUID* legacyGuid : kLegacyProfileGuids) {
+    pMgr->UnregisterProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *legacyGuid, 0);
   }
   pMgr->Release();
 }
