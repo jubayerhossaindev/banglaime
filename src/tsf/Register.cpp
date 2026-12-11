@@ -73,14 +73,45 @@ void UnregisterServer() {
 
 BOOL RemoveAllWindowsInputProfiles() {
   // Keep COM registration for cleanup and compatibility, but never publish a
-  // Suborno language profile to Windows. TF_URP_ALLPROFILES also removes entries
-  // created by earlier installers, including profiles no longer in this source.
+  // Suborno language profile to Windows. Enumerating first makes clean installs
+  // idempotent: do not call UnregisterProfile when this CLSID has no profiles.
   ITfInputProcessorProfileMgr* profileManager = nullptr;
   const HRESULT createResult = CoCreateInstance(
       CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
       IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
   if (FAILED(createResult) || !profileManager) {
     return FALSE;
+  }
+
+  IEnumTfInputProcessorProfiles* profileEnumerator = nullptr;
+  const HRESULT enumerateResult = profileManager->EnumProfiles(0, &profileEnumerator);
+  if (FAILED(enumerateResult) || !profileEnumerator) {
+    profileManager->Release();
+    return FALSE;
+  }
+
+  bool hasSubornoProfile = false;
+  for (;;) {
+    TF_INPUTPROCESSORPROFILE profile{};
+    ULONG fetchedCount = 0;
+    const HRESULT nextResult = profileEnumerator->Next(1, &profile, &fetchedCount);
+    if (nextResult == S_FALSE) {
+      break;
+    }
+    if (FAILED(nextResult) || fetchedCount != 1) {
+      profileEnumerator->Release();
+      profileManager->Release();
+      return FALSE;
+    }
+    if (IsEqualCLSID(profile.clsid, SubornoTSFCLSID)) {
+      hasSubornoProfile = true;
+    }
+  }
+
+  profileEnumerator->Release();
+  if (!hasSubornoProfile) {
+    profileManager->Release();
+    return TRUE;
   }
 
   const HRESULT unregisterResult = profileManager->UnregisterProfile(
