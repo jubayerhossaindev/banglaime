@@ -136,7 +136,7 @@ jobs:
             throw "Missing installer output: $installer"
           }
           $installerScript = Get-Content "installer\windows\suborno_installer.iss" -Raw
-          if ($installerScript -match '(?i)\bHKCU(?:64)?\b|\bHKEY_CURRENT_USER\b|\{userappdata\}|PURGEUSERDATA') {
+          if ($installerScript -match '(?i)\bHKCU(?:64)?\b|\bHKEY_CURRENT_USER\b|\bPURGEUSERDATA\b|\{(?:userappdata|localappdata|userprofile|userdocs|userdesktop|userstartmenu|userprograms|userfonts|usersendto)\}') {
             throw "Machine-wide installer script must not directly modify per-user registry or profile data."
           }
           $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
@@ -152,10 +152,23 @@ jobs:
           $userSettingsKey = "HKCU:\Software\Suborno"
           New-Item -Path $userSettingsKey -Force | Out-Null
           New-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel" -Value "preserve-me" -PropertyType String -Force | Out-Null
+          $userDataDir = Join-Path $env:APPDATA "Suborno"
+          New-Item -ItemType Directory -Path $userDataDir -Force | Out-Null
+          $userFileSentinel = Join-Path $userDataDir "installer-context-sentinel.txt"
+          [System.IO.File]::WriteAllText($userFileSentinel, "preserve-me")
+          $userFileSentinelHash = (Get-FileHash -LiteralPath $userFileSentinel -Algorithm SHA256).Hash
 
-          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-" -Wait -PassThru
-          if ($p.ExitCode -ne 0) {
-            throw "Silent installer failed with exit code $($p.ExitCode)"
+          $installProcess = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-" -PassThru
+          if (-not $installProcess.WaitForExit(120000)) {
+            Stop-Process -Id $installProcess.Id -Force -ErrorAction SilentlyContinue
+            throw "Silent installer exceeded the 120-second deadline."
+          }
+          if ($installProcess.ExitCode -ne 0) {
+            throw "Silent installer failed with exit code $($installProcess.ExitCode)"
+          }
+          if (-not (Test-Path -LiteralPath $userFileSentinel) -or
+              (Get-FileHash -LiteralPath $userFileSentinel -Algorithm SHA256).Hash -ne $userFileSentinelHash) {
+            throw "Elevated installer changed or deleted the current-user AppData sentinel."
           }
 
           foreach ($rel in @("Suborno.exe", "SubornoTSF.dll", "LICENSE.md", "assets\dictionaries\ac.json", "assets\layouts\bn-khipro.mim", "unins000.exe")) {
@@ -209,14 +222,35 @@ jobs:
           }
 
           $installedExe = Join-Path $installDir "Suborno.exe"
-          Start-Process -FilePath $installedExe -ArgumentList "--tray"
+          $trayProcess = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 2
-          Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait
-          Start-Sleep -Seconds 1
+          if ($trayProcess.HasExited) {
+            throw "Installed Suborno.exe --tray exited before the shutdown test (exit code $($trayProcess.ExitCode))."
+          }
 
-          $uninst = Start-Process -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
-          if ($uninst.ExitCode -ne 0) {
-            throw "Silent uninstaller failed with exit code $($uninst.ExitCode)"
+          $quitProcess = Start-Process -FilePath $installedExe -ArgumentList "--quit" -PassThru
+          if (-not $quitProcess.WaitForExit(20000)) {
+            Stop-Process -Id $quitProcess.Id -Force -ErrorAction SilentlyContinue
+            throw "Installed Suborno.exe --quit exceeded the 20-second deadline."
+          }
+          if ($quitProcess.ExitCode -ne 0) {
+            throw "Installed Suborno.exe --quit failed with exit code $($quitProcess.ExitCode)."
+          }
+          if (-not $trayProcess.WaitForExit(5000)) {
+            throw "The original installed Suborno tray process remained alive after --quit."
+          }
+
+          $uninstallerPath = Join-Path $installDir "unins000.exe"
+          $uninstallerProcess = Start-Process -FilePath $uninstallerPath -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -PassThru
+          if (-not $uninstallerProcess.WaitForExit(120000)) {
+            Stop-Process -Id $uninstallerProcess.Id -Force -ErrorAction SilentlyContinue
+            throw "Silent uninstaller exceeded the 120-second deadline."
+          }
+          if ($uninstallerProcess.ExitCode -ne 0) {
+            throw "Silent uninstaller failed with exit code $($uninstallerProcess.ExitCode)"
+          }
+          if (Get-Process -Name "Suborno" -ErrorAction SilentlyContinue) {
+            throw "Suborno.exe is still running after uninstall."
           }
           Start-Sleep -Seconds 2
 
@@ -233,7 +267,12 @@ jobs:
           if ($sentinelAfterUninstall -ne "preserve-me") {
             throw "Elevated uninstaller changed current-user settings unexpectedly."
           }
+          if (-not (Test-Path -LiteralPath $userFileSentinel) -or
+              (Get-FileHash -LiteralPath $userFileSentinel -Algorithm SHA256).Hash -ne $userFileSentinelHash) {
+            throw "Elevated uninstaller changed or deleted the current-user AppData sentinel."
+          }
           Remove-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel" -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath $userFileSentinel -Force -ErrorAction SilentlyContinue
           Write-Host "Silent install, five TSF profiles, exact COM path, five-layout Rich Edit typing, clean uninstall and per-user data preservation verified."
 
       - name: Upload Release Artifacts
