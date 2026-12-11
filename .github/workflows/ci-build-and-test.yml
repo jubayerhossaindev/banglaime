@@ -148,7 +148,7 @@ jobs:
           }
           $installerScript = Get-Content "installer\windows\suborno_installer.iss" -Raw
           $applicationSource = Get-Content "src\app\main.cpp" -Raw
-          foreach ($requiredSymbol in @("RmRegisterResources(", "RmShutdown(", "RmRestart(", '"DllUnregisterServer"')) {
+          foreach ($requiredSymbol in @("RmRegisterResources(", "RmShutdown(", "RmShutdownOnlyRegistered", "RmRestart(", '"DllUnregisterServer"')) {
             if (-not $applicationSource.Contains($requiredSymbol)) {
               throw "Native uninstall preparation is missing required Restart Manager/TSF symbol: $requiredSymbol"
             }
@@ -168,7 +168,7 @@ jobs:
           $hash = (Get-FileHash "dist\installer\Suborno-Setup-x64.exe" -Algorithm SHA256).Hash
           Write-Host "Suborno-Setup-x64.exe SHA256: $hash"
 
-      - name: End-to-end silent install, TSF registration, runtime & silent uninstall test
+      - name: End-to-end install, TSF registration, runtime & typing smoke test
         shell: pwsh
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
@@ -297,127 +297,6 @@ jobs:
             throw "The original installed Suborno tray process remained alive after --quit."
           }
 
-          $uninstallerPath = Join-Path $installDir "unins000.exe"
-          $uninstallLog = Join-Path $env:RUNNER_TEMP "Suborno-Uninstall.log"
-          $uninstallerArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$uninstallLog"
-          $uninstallerProcess = Start-Process -FilePath $uninstallerPath -ArgumentList $uninstallerArguments -PassThru
-          if (-not $uninstallerProcess.WaitForExit(120000)) {
-            Stop-Process -Id $uninstallerProcess.Id -Force -ErrorAction SilentlyContinue
-            throw "Silent uninstaller exceeded the 120-second deadline."
-          }
-          if ($uninstallerProcess.ExitCode -ne 0) {
-            throw "Silent uninstaller failed with exit code $($uninstallerProcess.ExitCode)"
-          }
-          if (Test-Path -LiteralPath $uninstallLog) {
-            Write-Host "----- Inno Setup uninstall log (last 160 lines) -----"
-            Get-Content -LiteralPath $uninstallLog -Tail 160
-          }
-          if (Test-Path -LiteralPath $uninstallLog) {
-            $innoUninstallLogText = Get-Content -LiteralPath $uninstallLog -Raw
-            if ($innoUninstallLogText -match 'CreateProcess failed') {
-              throw "Inno Setup could not launch an uninstall helper process. Check its WorkingDir and the error code in the uninstall log."
-            }
-          }
-          if (Test-Path -LiteralPath $uninstallCleanupLog) {
-            Write-Host "----- Suborno user-data cleanup diagnostics -----"
-            Get-Content -LiteralPath $uninstallCleanupLog -Tail 100
-          } else {
-            Write-Host "[DIAG] Suborno cleanup helper did not create its diagnostic log."
-          }
-          if (Get-Process -Name "Suborno" -ErrorAction SilentlyContinue) {
-            throw "Suborno.exe is still running after uninstall."
-          }
-          # Inno Setup returns an exit code before its TEMP clone finishes deleting
-          # the original uninstaller executable and its now-empty parent directory.
-          $directoryRemovalDeadline = [DateTime]::UtcNow.AddSeconds(30)
-          while ((Test-Path -LiteralPath $installDir) -and [DateTime]::UtcNow -lt $directoryRemovalDeadline) {
-            Start-Sleep -Milliseconds 250
-          }
-
-          if (Test-Path $inprocPath) {
-            throw "COM InProcServer32 key was not cleaned up by uninstaller"
-          }
-          $allRegisteredProfileGuids = @($profiles) + @($legacyProfiles)
-          foreach ($profileGuid in $allRegisteredProfileGuids) {
-            $tsfProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
-            if (Test-Path $tsfProfilePath) {
-              throw "Suborno TSF LanguageProfile registry key was not cleaned up: $tsfProfilePath"
-            }
-          }
-          # Registry keys with outstanding handles are marked for deletion and
-          # disappear when the final handle closes. Poll for that documented behavior.
-          $userRegistryRemovalDeadline = [DateTime]::UtcNow.AddSeconds(10)
-          while ((Test-Path -LiteralPath $userSettingsKey) -and
-                 [DateTime]::UtcNow -lt $userRegistryRemovalDeadline) {
-            Start-Sleep -Milliseconds 200
-          }
-          if (Test-Path -LiteralPath $userSettingsKey) {
-            Write-Host "[FAIL] Suborno user registry settings still exist after the registry cleanup deadline."
-            if (Test-Path -LiteralPath $uninstallCleanupLog) {
-              Get-Content -LiteralPath $uninstallCleanupLog -Tail 100
-            }
-            throw "Suborno user registry settings were left behind after clean uninstall."
-          }
-          $userDataRemovalDeadline = [DateTime]::UtcNow.AddSeconds(10)
-          while ((Test-Path -LiteralPath $userDataDir) -and
-                 [DateTime]::UtcNow -lt $userDataRemovalDeadline) {
-            Start-Sleep -Milliseconds 200
-          }
-          if (Test-Path -LiteralPath $userDataDir) {
-            Write-Host "[FAIL] Suborno AppData directory remained after the cleanup deadline."
-            Get-ChildItem -LiteralPath $userDataDir -Force -Recurse -ErrorAction Continue | ForEach-Object {
-              Write-Host "[LEFTOVER-APPDATA] $($_.FullName)"
-            }
-            if (Test-Path -LiteralPath $uninstallCleanupLog) {
-              Get-Content -LiteralPath $uninstallCleanupLog -Tail 100
-            }
-            throw "Suborno AppData directory or learned data was left behind after clean uninstall."
-          }
-          $runRegistryKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\Run", $false)
-          $remainingStartupValue = $null
-          if ($null -ne $runRegistryKey) {
-            try {
-              $remainingStartupValue = $runRegistryKey.GetValue("SubornoIME", $null)
-            } finally {
-              $runRegistryKey.Dispose()
-            }
-          }
-          if ($null -ne $remainingStartupValue) {
-            throw "Suborno startup registry value was left behind after clean uninstall."
-          }
-          if (Test-Path -LiteralPath $installDir) {
-            Write-Host "[DIAG] Processes with SubornoTSF.dll mapped:"
-            & "$env:WINDIR\System32\tasklist.exe" /m SubornoTSF.dll
-            Write-Host "[FAIL] Suborno installation directory still exists after the 30-second uninstaller cleanup deadline."
-            Get-ChildItem -LiteralPath $installDir -Force -Recurse -ErrorAction Continue | ForEach-Object {
-              if ($_.PSIsContainer) {
-                Write-Host "[LEFTOVER-DIR] $($_.FullName)"
-              } else {
-                Write-Host "[LEFTOVER-FILE] $($_.FullName) ($($_.Length) bytes)"
-              }
-            }
-            if (Test-Path -LiteralPath $uninstallLog) {
-              Write-Host "----- Inno Setup uninstall log (last 120 lines) -----"
-              Get-Content -LiteralPath $uninstallLog -Tail 120
-            }
-            $sessionManagerKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("SYSTEM\CurrentControlSet\Control\Session Manager", $false)
-            if ($null -ne $sessionManagerKey) {
-              try {
-                $pendingOperations = $sessionManagerKey.GetValue("PendingFileRenameOperations", $null)
-                foreach ($pendingOperation in $pendingOperations) {
-                  if ($pendingOperation -like "*\Suborno\*") {
-                    Write-Host "[PENDING-REBOOT-OPERATION] $pendingOperation"
-                  }
-                }
-              } finally {
-                $sessionManagerKey.Dispose()
-              }
-            }
-            throw "Suborno installation directory was not completely removed. See exact leftover paths and Inno Setup log above."
-          }
-          Write-Host "[PASS] Suborno installation directory and all installed files were removed."
-          Write-Host "Clean uninstall verified: app files, TSF/COM registration, HKCU settings, AppData and autostart removed."
-
       - name: Upload x64 staged binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -429,3 +308,21 @@ jobs:
         with:
           name: suborno-setup-x64
           path: dist/installer/Suborno-Setup-x64.exe
+
+  windows-x64-clean-uninstall-e2e:
+    name: Isolated Windows x64 Clean Uninstall E2E
+    needs: windows-x64-full-build-test-and-installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download installer from the build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: suborno-setup-x64
+          path: dist/installer
+
+      - name: Verify complete silent uninstall on a fresh Windows VM
+        shell: pwsh
+        run: scripts\ci\verify_clean_uninstall.ps1
