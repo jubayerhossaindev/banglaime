@@ -149,6 +149,15 @@ jobs:
           $installerScript = Get-Content "installer\windows\suborno_installer.iss" -Raw
           $applicationSource = Get-Content "src\app\main.cpp" -Raw
           $registrationSource = Get-Content "src\tsf\Register.cpp" -Raw
+          $registrationServerSource = Get-Content "src\tsf\Server.cpp" -Raw
+          $registerServerIndex = $registrationServerSource.IndexOf("!suborno::tsf::RegisterServer()")
+          $removeProfilesIndex = $registrationServerSource.IndexOf("!suborno::tsf::RemoveAllWindowsInputProfiles()")
+          $registerCategoriesIndex = $registrationServerSource.IndexOf("!suborno::tsf::RegisterCategories()")
+          if ($registerServerIndex -lt 0 -or $removeProfilesIndex -lt 0 -or $registerCategoriesIndex -lt 0 -or
+              $registerServerIndex -ge $removeProfilesIndex -or
+              $removeProfilesIndex -ge $registerCategoriesIndex) {
+            throw "DllRegisterServer must register the COM CLSID before removing legacy profiles, then register non-keyboard categories."
+          }
           foreach ($requiredSymbol in @("RmRegisterResources(", "RmShutdown(", "RmShutdownOnlyRegistered", "RmRestart(", '"DllUnregisterServer"')) {
             if (-not $applicationSource.Contains($requiredSymbol)) {
               throw "Native uninstall preparation is missing required Restart Manager/TSF symbol: $requiredSymbol"
