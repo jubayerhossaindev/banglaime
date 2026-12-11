@@ -192,7 +192,9 @@ jobs:
           }
 
           $profiles = @(
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}"
+          )
+          $legacyProfiles = @(
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
@@ -201,7 +203,13 @@ jobs:
           foreach ($profileGuid in $profiles) {
             $tsfProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
             if (-not (Test-Path $tsfProfilePath)) {
-              throw "TSF LanguageProfile registry key missing: $tsfProfilePath"
+              throw "Single Suborno TSF LanguageProfile registry key missing: $tsfProfilePath"
+            }
+          }
+          foreach ($profileGuid in $legacyProfiles) {
+            $legacyProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
+            if (Test-Path $legacyProfilePath) {
+              throw "Legacy Suborno layout is still registered as a separate Windows keyboard: $legacyProfilePath"
             }
           }
 
@@ -266,10 +274,10 @@ jobs:
           if (Test-Path $inprocPath) {
             throw "COM InProcServer32 key was not cleaned up by uninstaller"
           }
-          foreach ($profileGuid in $profiles) {
+          foreach ($profileGuid in @($profiles) + @($legacyProfiles)) {
             $tsfProfilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$profileGuid"
             if (Test-Path $tsfProfilePath) {
-              throw "TSF LanguageProfile registry key was not cleaned up: $tsfProfilePath"
+              throw "Suborno TSF LanguageProfile registry key was not cleaned up: $tsfProfilePath"
             }
           }
           $sentinelAfterUninstall = (Get-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel").InstallerContextSentinel
@@ -282,7 +290,7 @@ jobs:
           }
           Remove-ItemProperty -Path $userSettingsKey -Name "InstallerContextSentinel" -ErrorAction SilentlyContinue
           Remove-Item -LiteralPath $userFileSentinel -Force -ErrorAction SilentlyContinue
-          Write-Host "Silent install, five TSF profiles, exact COM path, five-layout Rich Edit typing, clean uninstall and per-user data preservation verified."
+          Write-Host "Silent install, exactly one English-US Suborno TSF profile, five internal layouts typed through it, exact COM path, clean uninstall and per-user data preservation verified."
 
       - name: Upload Release Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
