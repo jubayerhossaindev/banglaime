@@ -413,17 +413,25 @@ bool SubornoTSF::IsKeyboardDisabled(ITfContext* pContext) const {
 }
 
 wchar_t SubornoTSF::TranslateVirtualKey(UINT vk) const {
-  const UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
-  BYTE kbdState[256] = {};
-  if (!GetKeyboardState(kbdState)) return 0;
+  // Match BornoTSF: physical keys are interpreted through the built-in US
+  // keyboard layout even when the active Windows language/profile is Bengali.
+  static const HKL englishUsLayout =
+      LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
+  const HKL keyboardLayout =
+      englishUsLayout ? englishUsLayout : GetKeyboardLayout(0);
+  if (!keyboardLayout) return 0;
+
+  const UINT scanCode = MapVirtualKeyW(vk, 0);
+  BYTE keyboardState[256]{};
+  if (!GetKeyboardState(keyboardState)) return 0;
   if (engine_.GetSettings().ignoreCapsLock) {
-    kbdState[VK_CAPITAL] &= ~0x01;
+    keyboardState[VK_CAPITAL] = static_cast<BYTE>(keyboardState[VK_CAPITAL] & 0xFEU);
   }
-  const HKL activeKeyboardLayout = GetKeyboardLayout(0);
-  if (!activeKeyboardLayout) return 0;
-  wchar_t wch = 0;
-  if (ToUnicodeEx(vk, scan, kbdState, &wch, 1, 0, activeKeyboardLayout) == 1) {
-    return wch;
+
+  wchar_t translatedCharacter = L'\\0';
+  if (ToUnicodeEx(vk, scanCode, keyboardState, &translatedCharacter, 1, 0,
+                  keyboardLayout) == 1) {
+    return translatedCharacter;
   }
   return 0;
 }
