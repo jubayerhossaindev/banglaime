@@ -125,6 +125,48 @@ void ConfigureServiceDiagnostics() {
   std::wcerr << L"[DIAG] TSF activation log: " << g_diagnosticLogPath << L"\n";
 }
 
+int VerifyDefaultProfileActivation() {
+  const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  if (FAILED(comResult)) {
+    std::cerr << "[FAIL] Default-profile verification CoInitializeEx HRESULT=0x"
+              << std::hex << static_cast<unsigned long>(comResult) << "\\n";
+    return 1;
+  }
+
+  ITfInputProcessorProfileMgr* profileManager = nullptr;
+  HRESULT result = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
+  if (FAILED(result) || !profileManager) {
+    std::cerr << "[FAIL] Could not create ITfInputProcessorProfileMgr for first-launch verification.\\n";
+    if (profileManager) profileManager->Release();
+    CoUninitialize();
+    return 1;
+  }
+
+  TF_INPUTPROCESSORPROFILE activeProfile{};
+  result = profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
+  const bool isDefaultProfileActive =
+      SUCCEEDED(result) && result != S_FALSE &&
+      activeProfile.langid == suborno::tsf::TEXTSERVICE_LANGID &&
+      IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) &&
+      IsEqualGUID(activeProfile.guidProfile, suborno::tsf::GuidProfileBornoPhonetic);
+
+  profileManager->Release();
+  CoUninitialize();
+
+  if (!isDefaultProfileActive) {
+    std::cerr << "[FAIL] First launch did not activate the Suborno Borno Phonetic profile. HRESULT=0x"
+              << std::hex << static_cast<unsigned long>(result)
+              << ", active CLSID=0x" << activeProfile.clsid.Data1
+              << ", active profile=0x" << activeProfile.guidProfile.Data1 << "\\n";
+    return 1;
+  }
+
+  std::cout << "[PASS] First launch activated Suborno Borno Phonetic for the current Windows session.\\n";
+  return 0;
+}
+
 void DumpServiceDiagnostics() {
   if (g_diagnosticLogPath.empty()) return;
   HANDLE file = CreateFileW(g_diagnosticLogPath.c_str(), GENERIC_READ,
@@ -323,7 +365,11 @@ bool RunProfileTest(ITfInputProcessorProfileMgr* profileManager,
 
 }  // namespace
 
-int wmain() {
+int wmain(int argc, wchar_t* argv[]) {
+  if (argc == 2 && std::wstring(argv[1]) == L"--verify-default-profile") {
+    return VerifyDefaultProfileActivation();
+  }
+
   if (!IsInteractiveInputDesktopAvailable()) {
     std::cout << "[SKIP] No interactive Windows input desktop is available.\n";
     return kSkipExitCode;
