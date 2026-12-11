@@ -337,12 +337,12 @@ jobs:
               Write-Host "----- Inno Setup uninstall log (last 120 lines) -----"
               Get-Content -LiteralPath $uninstallLog -Tail 120
             }
-            $sessionManagerKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("SYSTEM\\CurrentControlSet\\Control\\Session Manager", $false)
+            $sessionManagerKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("SYSTEM\CurrentControlSet\Control\Session Manager", $false)
             if ($null -ne $sessionManagerKey) {
               try {
                 $pendingOperations = $sessionManagerKey.GetValue("PendingFileRenameOperations", $null)
                 foreach ($pendingOperation in $pendingOperations) {
-                  if ($pendingOperation -like "*\\Suborno\\*") {
+                  if ($pendingOperation -like "*\Suborno\*") {
                     Write-Host "[PENDING-REBOOT-OPERATION] $pendingOperation"
                   }
                 }
