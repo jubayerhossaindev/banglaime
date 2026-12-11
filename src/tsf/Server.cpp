@@ -118,8 +118,8 @@ STDAPI DllUnregisterServer() {
 }
 
 STDAPI DllRegisterServer() {
-  if (!suborno::tsf::RegisterServer() || !suborno::tsf::RemoveAllWindowsInputProfiles() ||
-      !suborno::tsf::RegisterCategories()) {
+  if (!suborno::tsf::RemoveAllWindowsInputProfiles() ||
+      !suborno::tsf::RegisterServer() || !suborno::tsf::RegisterCategories()) {
     DllUnregisterServer();
     return E_FAIL;
   }
