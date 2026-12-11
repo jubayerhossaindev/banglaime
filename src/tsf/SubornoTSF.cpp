@@ -726,14 +726,34 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid,
                                    "OnActivated profile disabled",
                      S_OK, guidProfile.Data1);
   if (!IsEqualCLSID(clsid, SubornoTSFCLSID)) return S_OK;
+
+  using suborno::engine::LayoutId;
+  const LayoutId layout =
+      IsEqualGUID(guidProfile, GuidProfileSuborno) ? LayoutId::BornoPhonetic :
+      IsEqualGUID(guidProfile, GuidProfileAvroPhonetic) ? LayoutId::AvroPhonetic :
+      IsEqualGUID(guidProfile, GuidProfileKhipro) ? LayoutId::Khipro :
+      IsEqualGUID(guidProfile, GuidProfileNational) ? LayoutId::National :
+      IsEqualGUID(guidProfile, GuidProfileProbhat) ? LayoutId::Probhat :
+      static_cast<LayoutId>(0);
+
+  if (static_cast<uint32_t>(layout) == 0) return S_OK;
+
   if (isActivated) {
-    if (!IsEqualGUID(guidProfile, GuidProfileSuborno)) return S_OK;
-    // Windows activates the single Suborno service profile. It must not reset
-    // the independently persisted Borno/Avro/Khipro/National/Probhat layout.
+    // Each registered BornoTSF-style TSF profile selects its matching internal
+    // C++23 layout. Preserve all other user preferences when Windows switches.
+    auto settings = SettingsStore::Load();
+    settings.currentLayout = layout;
+    engine_.SetSettings(settings);
+    CandidateWindow::GetInstance().ApplySettings(settings);
+    SyncGlobalSettings();
+    SettingsStore::Save(settings);
+    SettingsStore::NotifySettingsChanged();
+
     if (pLangBarButton_) {
       pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, FALSE);
+      pLangBarButton_->UpdateUI();
     }
-  } else if (IsEqualGUID(guidProfile, GuidProfileSuborno) && pLangBarButton_) {
+  } else if (pLangBarButton_) {
     pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, TRUE);
   }
   return S_OK;
