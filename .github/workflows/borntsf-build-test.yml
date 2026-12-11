@@ -64,7 +64,7 @@ jobs:
           $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
           $log = Join-Path $env:RUNNER_TEMP 'borntsf-msbuild-x64.log'
           $project = Join-Path $PWD 'BornoTSF.vcxproj'
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && msbuild "' + $project + '" /m /nologo /v:minimal /fl /flp:logfile="' + $log + '";verbosity=normal /p:Configuration=Release /p:Platform=x64'
+          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && msbuild "' + $project + '" /m /nologo /v:minimal /p:AdditionalOptions=/utf-8 /fl /flp:logfile="' + $log + '";verbosity=normal /p:Configuration=Release /p:Platform=x64'
           cmd.exe /d /s /c $command
           if ($LASTEXITCODE -ne 0) { throw "BornoTSF x64 build failed: $LASTEXITCODE" }
 
@@ -120,7 +120,7 @@ jobs:
           $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
           $probeSource = (Resolve-Path tests\borntsf_profile_registration_probe.cpp).Path
           $probeExe = Join-Path $PWD artifacts\borntsf_profile_registration_probe.exe
-          $probeBuild = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE "' + $probeSource + '" /Fe:"' + $probeExe + '" /link ole32.lib user32.lib msctf.lib uuid.lib'
+          $probeBuild = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE "' + $probeSource + '" /Fe:"' + $probeExe + '" /link ole32.lib user32.lib uuid.lib'
           cmd.exe /d /s /c $probeBuild
           if ($LASTEXITCODE -ne 0) { throw "Profile registration probe compile failed: $LASTEXITCODE" }
           $probe = Start-Process -FilePath $probeExe -PassThru -Wait -NoNewWindow
@@ -171,7 +171,7 @@ jobs:
           $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
           $source = (Resolve-Path tests\borntsf_typing_smoke.cpp).Path
           $exe = Join-Path $PWD artifacts\borntsf_typing_smoke.exe
-          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE "' + $source + '" /Fe:"' + $exe + '" /link ole32.lib user32.lib gdi32.lib msctf.lib uuid.lib'
+          $command = '"' + $devCmd + '" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE "' + $source + '" /Fe:"' + $exe + '" /link ole32.lib user32.lib gdi32.lib uuid.lib'
           cmd.exe /d /s /c $command
           if ($LASTEXITCODE -ne 0) { throw "Typing harness compile failed: $LASTEXITCODE" }
 
