@@ -159,6 +159,8 @@ jobs:
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
           $installDir = "$env:ProgramFiles\Suborno"
+          $uninstallCleanupLog = Join-Path $env:TEMP "Suborno-UninstallCleanup.log"
+          Remove-Item -LiteralPath $uninstallCleanupLog -Force -ErrorAction SilentlyContinue
           if (Test-Path -LiteralPath $installDir) {
             Get-ChildItem -LiteralPath $installDir -Force -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
               Write-Host "[PREEXISTING-INSTALL-DIR] $($_.FullName)"
@@ -291,6 +293,16 @@ jobs:
           }
           if ($uninstallerProcess.ExitCode -ne 0) {
             throw "Silent uninstaller failed with exit code $($uninstallerProcess.ExitCode)"
+          }
+          if (Test-Path -LiteralPath $uninstallLog) {
+            Write-Host "----- Inno Setup uninstall log (last 160 lines) -----"
+            Get-Content -LiteralPath $uninstallLog -Tail 160
+          }
+          if (Test-Path -LiteralPath $uninstallCleanupLog) {
+            Write-Host "----- Suborno user-data cleanup diagnostics -----"
+            Get-Content -LiteralPath $uninstallCleanupLog -Tail 100
+          } else {
+            Write-Host "[DIAG] Suborno cleanup helper did not create its diagnostic log."
           }
           if (Get-Process -Name "Suborno" -ErrorAction SilentlyContinue) {
             throw "Suborno.exe is still running after uninstall."
