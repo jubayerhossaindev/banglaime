@@ -11,8 +11,8 @@
 #endif
 
 #define MyAppName "Suborno"
-#define MyAppVersion "1.0.6"
-#define MyAppVersionFull "1.0.6.0"
+#define MyAppVersion "1.0.7"
+#define MyAppVersionFull "1.0.7.0"
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
 #define MyTsfDllName "SubornoTSF.dll"
@@ -86,7 +86,7 @@ Name: "{autodesktop}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; Tasks: des
 
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
 
 [UninstallRun]
@@ -209,7 +209,7 @@ begin
     end;
 
     MsgBox(
-      'Suborno 1.0.6 requires English (United States) with the standard US keyboard (0409:00000409) in the current Windows user language list.' + #13#10 + #13#10 +
+      'Suborno 1.0.7 requires English (United States) with the standard US keyboard (0409:00000409) in the current Windows user language list.' + #13#10 + #13#10 +
       'Open Settings > Time & language > Language & region, add English (United States), and ensure the US keyboard is present. Then run this installer again.' + #13#10 + #13#10 +
       'Suborno will not add a Bengali Windows language or change your Windows display language.',
       mbError,
