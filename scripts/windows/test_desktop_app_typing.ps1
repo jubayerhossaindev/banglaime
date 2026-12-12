@@ -213,15 +213,22 @@ function Test-WordPad([string]$wordPadExe) {
     $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }"
     [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
     $leaf=[IO.Path]::GetFileName($file)
-    $null=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34)
+    $startedAt=Get-Date
+    $startedProcess=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34) -PassThru
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
     do {
       $window=Get-Process wordpad -ErrorAction SilentlyContinue |
-        Where-Object {$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*"} |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2)} |
+        Sort-Object StartTime -Descending |
         Select-Object -First 1
       if(!$window){Start-Sleep -Milliseconds 250}
     } while(!$window -and [DateTime]::UtcNow -lt $until)
-    if(!$window){throw "WordPad window not found for $leaf."}
+    if(!$window){
+      $processDiagnostics=Get-Process -Name wordpad -ErrorAction SilentlyContinue |
+        Select-Object Id,StartTime,MainWindowHandle,MainWindowTitle |
+        Format-Table -AutoSize | Out-String
+      throw "WordPad main window was not found for $leaf. Processes: $processDiagnostics"
+    }
     try {
       Activate-Profile $p
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
