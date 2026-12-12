@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(SubornoIME VERSION 1.0.6 LANGUAGES CXX)
+project(SubornoIME VERSION 1.0.7 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,6 +62,7 @@ if(WIN32)
   add_executable(suborno_tsf_profile_activate
     tests/windows_tsf_profile_activate.cpp
     src/tsf/Globals.cpp
+    src/tsf/ProfileActivation.cpp
   )
   target_include_directories(suborno_tsf_profile_activate PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   target_link_libraries(suborno_tsf_profile_activate PRIVATE ole32 oleaut32 shell32 advapi32)
@@ -130,6 +131,7 @@ if(WIN32)
 
   add_executable(Suborno WIN32
     src/app/main.cpp
+    src/tsf/ProfileActivation.cpp
     src/app/ThemeDraw.cpp
     src/app/ThemedMenu.cpp
     src/app/TopbarWindow.cpp

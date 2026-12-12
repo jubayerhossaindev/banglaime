@@ -83,7 +83,7 @@ struct SettingsState {
   // General tab
   bool rememberLastLayout = true;
   StartAsMode startAs = StartAsMode::LastState;
-  SwitchingMode switchingMode = SwitchingMode::PerApp;
+  SwitchingMode switchingMode = SwitchingMode::Global;
 
   // Interface tab
   ThemeId theme = ThemeId::Default;
@@ -233,9 +233,8 @@ inline void ClampSettings(SettingsState& st) noexcept {
   if (static_cast<uint32_t>(st.startAs) > static_cast<uint32_t>(StartAsMode::Bangla)) {
     st.startAs = StartAsMode::LastState;
   }
-  if (static_cast<uint32_t>(st.switchingMode) > static_cast<uint32_t>(SwitchingMode::Global)) {
-    st.switchingMode = SwitchingMode::PerApp;
-  }
+  // TSF profile activation is desktop-session global; discard legacy per-app mode.
+  st.switchingMode = SwitchingMode::Global;
   if (static_cast<uint32_t>(st.orientation) > static_cast<uint32_t>(CandidateOrientation::Horizontal)) {
     st.orientation = CandidateOrientation::Vertical;
   }

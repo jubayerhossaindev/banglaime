@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <msctf.h>
+#include <objbase.h>
 #include <shellapi.h>
 
 #include <algorithm>
@@ -22,6 +23,7 @@
 #include "../tsf/Globals.h"
 #include "../tsf/RegKey.h"
 #include "../tsf/SettingsStore.h"
+#include "../tsf/ProfileActivation.h"
 #include "../tsf/Theme.h"
 #include "AboutWindow.h"
 #include "AppController.h"
@@ -114,6 +116,11 @@ class AppHost final : public suborno::app::IAppController {
     aboutWin_ = std::make_unique<suborno::app::AboutWindow>(hInst_);
 
     topbar_->Create();
+    EnsureAutoStartConfigured();
+    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
+    if (activationResult != S_OK) {
+      OutputDebugStringW(L"Suborno: failed to restore the selected TSF profile at startup.\n");
+    }
     return true;
   }
 
@@ -156,8 +163,10 @@ class AppHost final : public suborno::app::IAppController {
     settings_ = newState;
     suborno::engine::ClampSettings(settings_);
     SettingsStore::Save(settings_);
-    if (updateAutoStart) {
-      SetAutoStartEnabled(autoStartEnabled);
+    if (updateAutoStart && !SetAutoStartEnabled(autoStartEnabled)) {
+      MessageBoxW(hwndHost_,
+                  L"Windows could not update Suborno startup settings. Check your user account permissions and try again.",
+                  L"Suborno - Startup Settings", MB_OK | MB_ICONERROR);
     }
     SettingsStore::NotifySettingsChanged();
     BroadcastRefreshToWindows();
@@ -176,6 +185,15 @@ class AppHost final : public suborno::app::IAppController {
   }
 
   void SetLayoutAndStyle(LayoutId layout, TypingStyle style) override {
+    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout);
+    if (activationResult != S_OK) {
+      const std::wstring message =
+          std::wstring(L"Windows could not activate the selected Suborno keyboard layout.\n\n") +
+          L"Make sure Suborno is installed correctly and English (United States) is available.\n\nHRESULT (decimal): " +
+          std::to_wstring(static_cast<long>(activationResult));
+      MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Activation Failed", MB_OK | MB_ICONERROR);
+      return;
+    }
     settings_.currentLayout = layout;
     settings_.typingStyle = style;
     settings_.imeEnabled = true;
@@ -255,17 +273,53 @@ class AppHost final : public suborno::app::IAppController {
   }
 
  private:
-  void SetAutoStartEnabled(bool enable) {
-    RegKey key;
-    if (key.Create(HKEY_CURRENT_USER, kRunRegPath, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) return;
+  bool WriteAutoStartRegistration(bool enable) {
+    RegKey runKey;
+    if (runKey.Create(HKEY_CURRENT_USER, kRunRegPath, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) return false;
     if (enable) {
       wchar_t exePath[MAX_PATH] = {};
-      if (GetModuleFileNameW(nullptr, exePath, ARRAYSIZE(exePath)) > 0) {
-        const std::wstring cmd = std::wstring(L"\"") + exePath + L"\" --tray";
-        key.SetString(kRunValueName, cmd);
+      const DWORD length = GetModuleFileNameW(nullptr, exePath, ARRAYSIZE(exePath));
+      if (length == 0 || length >= ARRAYSIZE(exePath)) return false;
+      const std::wstring command = std::wstring(L"\"") + exePath + L"\" --tray";
+      return runKey.SetString(kRunValueName, command) == ERROR_SUCCESS;
+    }
+    const LONG result = RegDeleteValueW(runKey.Get(), kRunValueName);
+    return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND;
+  }
+
+  bool SetAutoStartEnabled(bool enable) {
+    if (!WriteAutoStartRegistration(enable)) return false;
+    RegKey settingsKey;
+    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) return false;
+    return settingsKey.SetDword(L"AutoStartConfigured", 1) == ERROR_SUCCESS;
+  }
+
+  void EnsureAutoStartConfigured() {
+    RegKey settingsKey;
+    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
+      OutputDebugStringW(L"Suborno: cannot open per-user settings to configure startup.\n");
+      return;
+    }
+    DWORD configured = 0;
+    const LONG queryResult = settingsKey.QueryDword(L"AutoStartConfigured", configured);
+    if (queryResult == ERROR_SUCCESS) {
+      // Respect a user's explicit opt-out; refresh the path only when enabled.
+      if (IsAutoStartEnabled() && !WriteAutoStartRegistration(true)) {
+        OutputDebugStringW(L"Suborno: failed to refresh the existing startup entry.\n");
+      }
+      return;
+    }
+    if (queryResult != ERROR_FILE_NOT_FOUND) {
+      OutputDebugStringW(L"Suborno: cannot read the startup preference marker.\n");
+      return;
+    }
+    // First launch: enable startup once and persist the marker only on success.
+    if (WriteAutoStartRegistration(true)) {
+      if (settingsKey.SetDword(L"AutoStartConfigured", 1) != ERROR_SUCCESS) {
+        OutputDebugStringW(L"Suborno: failed to persist startup preference marker.\n");
       }
     } else {
-      RegDeleteValueW(key.Get(), kRunValueName);
+      OutputDebugStringW(L"Suborno: failed to create default startup entry.\n");
     }
   }
 
@@ -464,11 +518,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     return 0;
   }
 
+  const HRESULT comInitializationResult =
+      CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  if (FAILED(comInitializationResult)) {
+    MessageBoxW(nullptr,
+                L"Suborno could not initialize its Windows Text Services COM apartment.",
+                L"Suborno", MB_OK | MB_ICONERROR);
+    CloseHandle(hMutex);
+    return 1;
+  }
+
   INITCOMMONCONTROLSEX icc{sizeof(INITCOMMONCONTROLSEX), ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES};
   InitCommonControlsEx(&icc);
 
   AppHost host(hInstance);
   if (!host.Create()) {
+    CoUninitialize();
     CloseHandle(hMutex);
     return 1;
   }
@@ -481,6 +546,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
   }
 
   host.Shutdown();
+  CoUninitialize();
   CloseHandle(hMutex);
   return static_cast<int>(msg.wParam);
 }

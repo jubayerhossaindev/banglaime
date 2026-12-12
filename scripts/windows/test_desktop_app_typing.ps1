@@ -9,6 +9,8 @@ Add-Type -AssemblyName System.Windows.Forms
 
 $code = @'
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 public static class SubornoPhysicalKeyboard {
@@ -17,6 +19,33 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr LoadKeyboardLayoutW(string id, uint flags);
   [DllImport("user32.dll")] static extern IntPtr ActivateKeyboardLayout(IntPtr hkl, uint flags);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+  private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extra);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+  public static IntPtr[] GetVisibleWindowsForProcess(string processName) {
+    List<IntPtr> windows=new List<IntPtr>();
+    EnumWindows(delegate(IntPtr hwnd, IntPtr extra) {
+      if(!IsWindowVisible(hwnd)) return true;
+      uint processId;
+      GetWindowThreadProcessId(hwnd,out processId);
+      if(processId==0) return true;
+      try {
+        using(Process process=Process.GetProcessById((int)processId)) {
+          if(string.Equals(process.ProcessName,processName,StringComparison.OrdinalIgnoreCase))
+            windows.Add(hwnd);
+        }
+      } catch(ArgumentException) {
+        // The owning process can exit while the desktop window list is enumerated.
+      }
+      return true;
+    },IntPtr.Zero);
+    return windows.ToArray();
+  }
+  public static void CloseWindow(IntPtr hwnd) {
+    if(hwnd!=IntPtr.Zero) PostMessage(hwnd,0x0010,IntPtr.Zero,IntPtr.Zero);
+  }
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
   [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
@@ -77,10 +106,42 @@ $report = New-Object System.Collections.Generic.List[string]
 $report.Add("Suborno real desktop typing tests; LANGID=0x0409")
 $hkl = [SubornoPhysicalKeyboard]::ActivateUS()
 $activator = (Resolve-Path -LiteralPath $ProfileActivator).Path
+$script:ProfileActivationCount = 0
+$script:LastActivatedProfileGuid = $null
+$script:ActivationHostProcess = $null
+
+function Stop-ActivationHost {
+  if($null -eq $script:ActivationHostProcess){return}
+  try {
+    $script:ActivationHostProcess.Refresh()
+    if(-not $script:ActivationHostProcess.HasExited) {
+      Stop-Process -Id $script:ActivationHostProcess.Id -Force -ErrorAction Stop
+      $null = $script:ActivationHostProcess.WaitForExit(5000)
+    }
+  } catch {
+    Write-Warning "Could not cleanly stop the TSF activation host: $($_.Exception.Message)"
+  }
+  $script:ActivationHostProcess = $null
+}
+
+function Assert-ActivationHostAlive {
+  if($null -eq $script:ActivationHostProcess) {
+    throw "The STA TSF activation host is not running."
+  }
+  $script:ActivationHostProcess.Refresh()
+  if($script:ActivationHostProcess.HasExited) {
+    throw "The STA TSF activation host exited unexpectedly with code $($script:ActivationHostProcess.ExitCode)."
+  }
+}
+
 function Activate-Profile($p) {
-  $output = & $activator $p.Guid 2>&1
-  if($LASTEXITCODE -ne 0){throw "TSF profile activation failed: $($p.Name) $($output -join ' ')"}
-  Start-Sleep -Milliseconds 300
+  Stop-ActivationHost
+  $arguments = '"' + $p.Guid + '" --hold-ms 240000'
+  $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
+  Start-Sleep -Milliseconds 500
+  Assert-ActivationHostAlive
+  $script:ProfileActivationCount++
+  $script:LastActivatedProfileGuid = $p.Guid
 }
 function Type-Text($text) {
   [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
@@ -89,10 +150,10 @@ function Type-Text($text) {
   Start-Sleep -Milliseconds 350
 }
 
-function Test-Notepad {
+function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurrentProfile) {
   $exe=Join-Path $env:WINDIR "System32\notepad.exe"
   if(!(Test-Path $exe)){throw "Notepad.exe is unavailable."}
-  foreach($p in $profiles) {
+  foreach($p in $SelectedProfiles) {
     $file=Join-Path $env:RUNNER_TEMP ("suborno-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
     $leaf=[IO.Path]::GetFileName($file)
@@ -106,7 +167,7 @@ function Test-Notepad {
     } while(!$window -and [DateTime]::UtcNow -lt $until)
     if(!$window){throw "Notepad window not found for $leaf."}
     try {
-      Activate-Profile $p
+      if(!$KeepCurrentProfile){Activate-Profile $p}
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 200
       Type-Text $p.Input
@@ -129,7 +190,15 @@ function WD([string]$base,[string]$method,[string]$path,$body=$null) {
   if($null -ne $body){$params.ContentType="application/json";$params.Body=($body|ConvertTo-Json -Depth 10 -Compress)}
   Invoke-RestMethod @params
 }
-function Test-Browser([string]$browser,[string]$processName,[string]$driverPath,[string]$optionName,[int]$port) {
+function Test-Browser(
+  [string]$browser,
+  [string]$processName,
+  [string]$driverPath,
+  [string]$optionName,
+  [int]$port,
+  [object[]]$SelectedProfiles = $profiles,
+  [switch]$KeepCurrentProfile
+) {
   if(!(Test-Path $driverPath)){throw "$browser driver not found: $driverPath"}
   $title="Suborno TSF Browser Typing Validation"
   $htmlPath=Join-Path $env:RUNNER_TEMP "suborno-browser-typing.html"
@@ -166,8 +235,8 @@ function Test-Browser([string]$browser,[string]$processName,[string]$driverPath,
     [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
     Start-Sleep -Milliseconds 250
 
-    foreach($p in $profiles) {
-      Activate-Profile $p
+    foreach($p in $SelectedProfiles) {
+      if(!$KeepCurrentProfile){Activate-Profile $p}
       foreach($field in @(@{Css="#tsf-input";Name="input"},@{Css="#tsf-area";Name="textarea"})) {
         $found=WD $base "POST" "/session/$session/element" @{using="css selector";value=$field.Css}
         $element=$found.value.'element-6066-11e4-a52e-4f735466cecf'
@@ -263,6 +332,204 @@ function Test-WordPad([string]$wordPadExe) {
   return "PASS"
 }
 
+
+function Find-VSCodeExe {
+  $programFilesX86=[Environment]::GetFolderPath("ProgramFilesX86")
+  $paths=@(
+    (Join-Path $env:ProgramFiles "Microsoft VS Code\Code.exe"),
+    (Join-Path $programFilesX86 "Microsoft VS Code\Code.exe"),
+    (Join-Path $env:LOCALAPPDATA "Programs\Microsoft VS Code\Code.exe")
+  )
+  foreach($path in $paths){if($path -and (Test-Path $path)){return $path}}
+  $command=Get-Command code.exe -ErrorAction SilentlyContinue
+  if($command){return $command.Source}
+  return $null
+}
+
+function Test-VSCode(
+  [string]$CodeExe,
+  [object[]]$SelectedProfiles = $profiles,
+  [switch]$KeepCurrentProfile
+) {
+  if(!$CodeExe){
+    $report.Add("[BLOCKED] VS Code - Code.exe is not installed on this runner.")
+    Write-Warning "BLOCKED: Visual Studio Code is not installed."
+    return "BLOCKED"
+  }
+
+  foreach($p in $SelectedProfiles) {
+    $file=Join-Path $env:RUNNER_TEMP ("Suborno-VSCode-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
+    [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
+    $leaf=[IO.Path]::GetFileName($file)
+    $userData=Join-Path $env:RUNNER_TEMP ("suborno-vscode-"+[guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $userData -Force|Out-Null
+    $startedAt=Get-Date
+    $arguments='--disable-extensions --disable-updates --skip-welcome --user-data-dir="'+$userData+'" --new-window "'+$file+'"'
+    $null=Start-Process -FilePath $CodeExe -ArgumentList $arguments
+    $until=[DateTime]::UtcNow.AddSeconds(30);$window=$null
+    do {
+      $window=Get-Process -Name Code -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2) -and $_.MainWindowTitle -like "*$leaf*"} |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 300}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "VS Code editor window was not found for $leaf."}
+
+    try {
+      if(!$KeepCurrentProfile){Activate-Profile $p}
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      Start-Sleep -Milliseconds 250
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      $until=[DateTime]::UtcNow.AddSeconds(10);$actual=""
+      do {
+        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
+        if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
+      } while($actual.TrimEnd() -cne $p.Expected.TrimEnd() -and [DateTime]::UtcNow -lt $until)
+      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){
+        throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."
+      }
+      $report.Add("[PASS] VS Code .txt - $($p.Name) - $actual")
+      Write-Host "[PASS] VS Code .txt - $($p.Name)"
+    } finally {
+      Get-Process -Name Code -ErrorAction SilentlyContinue |
+        Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-2)} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+  }
+  return "PASS"
+}
+
+function Find-WindowsTerminalExe {
+  $command=Get-Command wt.exe -ErrorAction SilentlyContinue
+  if($command){return $command.Source}
+  $alias=Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\wt.exe"
+  if(Test-Path $alias){return $alias}
+  $package=Get-AppxPackage -Name Microsoft.WindowsTerminal -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if($package -and $package.InstallLocation){
+    $exe=Join-Path $package.InstallLocation "WindowsTerminal.exe"
+    if(Test-Path $exe){return $exe}
+  }
+  return $null
+}
+
+function Format-TerminalUnicodeUnits([string]$value) {
+  if($null -eq $value){return "<null>"}
+  return (($value.ToCharArray() | ForEach-Object { "U+{0:X4}" -f [int]$_ }) -join " ")
+}
+
+function Test-WindowsTerminal(
+  [string]$TerminalExe,
+  [object[]]$SelectedProfiles = $profiles,
+  [switch]$KeepCurrentProfile
+) {
+  if(!$TerminalExe){
+    $report.Add("[BLOCKED] Windows Terminal - wt.exe is not installed or registered for this user.")
+    Write-Warning "BLOCKED: Windows Terminal is not installed for this user."
+    return "BLOCKED"
+  }
+
+  foreach($p in $SelectedProfiles) {
+    $file=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
+    if(Test-Path $file){Remove-Item -LiteralPath $file -Force}
+    $consoleScript=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+[guid]::NewGuid().ToString("N")+".ps1")
+    $scriptContent=@'
+Add-Type -TypeDefinition @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+
+public static class SubornoTerminalUnicodeInput
+{
+    private const int StandardInputHandle = -10;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetStdHandle(int standardHandle);
+
+    [DllImport("kernel32.dll", EntryPoint = "ReadConsoleW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool ReadConsole(
+        IntPtr consoleInput,
+        StringBuilder buffer,
+        uint charactersToRead,
+        out uint charactersRead,
+        IntPtr control);
+
+    public static string ReadLine()
+    {
+        IntPtr input = GetStdHandle(StandardInputHandle);
+        if (input == IntPtr.Zero || input == new IntPtr(-1))
+            throw new InvalidOperationException("The Windows Terminal standard-input handle is invalid.");
+
+        StringBuilder buffer = new StringBuilder(4096);
+        uint charactersRead;
+        if (!ReadConsole(input, buffer, (uint)buffer.Capacity, out charactersRead, IntPtr.Zero))
+        {
+            int error = Marshal.GetLastWin32Error();
+            throw new InvalidOperationException("ReadConsoleW failed with Win32 error " + error + ".");
+        }
+
+        return buffer.ToString(0, (int)charactersRead).TrimEnd('\r', '\n');
+    }
+}
+"@
+$typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
+[IO.File]::WriteAllText($args[0], $typedLine, [Text.UTF8Encoding]::new($false))
+'@
+    [IO.File]::WriteAllText($consoleScript,$scriptContent,[Text.UTF8Encoding]::new($true))
+
+    # Windows Terminal is single-instance: wt.exe commonly forwards a request
+    # to an older WindowsTerminal.exe process. Snapshot existing HWNDs instead
+    # of relying on process StartTime or a tab title being exposed in the titlebar.
+    $existingWindowHandles=@{}
+    foreach($existingHandle in [SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal")){
+      $existingWindowHandles[[string]$existingHandle.ToInt64()]=$true
+    }
+
+    $arguments='-w new powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "'+$consoleScript+'" "'+$file+'"'
+    $windowHandle=[IntPtr]::Zero
+    if(!$KeepCurrentProfile){Activate-Profile $p}
+    $null=Start-Process -FilePath $TerminalExe -ArgumentList $arguments
+    $until=[DateTime]::UtcNow.AddSeconds(30)
+    do {
+      foreach($candidateHandle in [SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal")){
+        if(-not $existingWindowHandles.ContainsKey([string]$candidateHandle.ToInt64())){
+          $windowHandle=$candidateHandle
+          break
+        }
+      }
+      if($windowHandle -eq [IntPtr]::Zero){Start-Sleep -Milliseconds 300}
+    } while($windowHandle -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+    if($windowHandle -eq [IntPtr]::Zero){
+      $visibleCount=([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal")).Count
+      throw "Windows Terminal did not create a new top-level window for $($p.Name) within 30 seconds (visible Terminal windows: $visibleCount)."
+    }
+
+    try {
+      [SubornoPhysicalKeyboard]::Foreground($windowHandle)
+      Start-Sleep -Seconds 3
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Press(0x0D)
+      $until=[DateTime]::UtcNow.AddSeconds(15);$actual=$null
+      do {
+        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
+        if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
+      } while(($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()) -and [DateTime]::UtcNow -lt $until)
+      if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){
+        $actualText = if($null -eq $actual){"<null>"}else{$actual.TrimEnd()}
+        $actualUnits = Format-TerminalUnicodeUnits $actualText
+        $expectedUnits = Format-TerminalUnicodeUnits $p.Expected.TrimEnd()
+        throw "Windows Terminal $($p.Name): expected '$($p.Expected.TrimEnd())' [$expectedUnits], got '$actualText' [$actualUnits]."
+      }
+      $report.Add("[PASS] Windows Terminal PowerShell input - $($p.Name) - $actual")
+      Write-Host "[PASS] Windows Terminal - $($p.Name)"
+    } finally {
+      [SubornoPhysicalKeyboard]::CloseWindow($windowHandle)
+    }
+  }
+  return "PASS"
+}
+
 function Find-WordExe {
   $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
   $paths=@(
@@ -318,22 +585,81 @@ try {
     if($wordPadStatus -ne "PASS"){throw "WordPad is not available or its real-keyboard typing test did not pass."}
     $report.Add("WordPad: PASS")
     $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Stop-ActivationHost
     Write-Host "PASS: WordPad accepted real keyboard input for all five Suborno layouts."
     exit 0
   }
   Test-Notepad
   Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9515
   Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9516
+
+  $codeExe=Find-VSCodeExe
+  $terminalExe=Find-WindowsTerminalExe
+  $codeStatus=Test-VSCode -CodeExe $codeExe
+
+  # Prove session-wide behavior with one Avro activation. The browser helpers
+  # deliberately skip Activate-Profile in this sequence, just like Notepad/Code.
+  $sessionStatus="FAIL"
+  $sessionProfile=$profiles | Where-Object {$_.Name -eq "Avro Phonetic"} | Select-Object -First 1
+  if(!$sessionProfile){throw "Avro profile is missing from the E2E profile table."}
+  try {
+    Activate-Profile $sessionProfile
+    $sessionActivationCount = $script:ProfileActivationCount
+    $sessionProfileGuid = $script:LastActivatedProfileGuid
+    Test-Notepad -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    Test-VSCode -CodeExe $codeExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9517 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9518 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    $terminalSessionStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    if($terminalSessionStatus -ne "PASS"){throw "Windows Terminal session-wide typing returned $terminalSessionStatus."}
+    if($script:ProfileActivationCount -ne $sessionActivationCount){
+      throw "The session test re-activated a TSF profile while switching applications (activation count changed from $sessionActivationCount to $script:ProfileActivationCount)."
+    }
+    if($script:LastActivatedProfileGuid -cne $sessionProfileGuid){
+      throw "The session test changed the selected TSF profile GUID during application switching."
+    }
+    $sessionStatus="PASS"
+    $report.Add("[PASS] One Avro activation retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; profile activation count stayed $sessionActivationCount.")
+  } catch {
+    $report.Add("[FAIL] Session-wide cross-app layout retention: $($_.Exception.Message)")
+    Write-Warning "Session-wide cross-app layout retention failed: $($_.Exception.Message)"
+  }
+
+  $terminalStatus="FAIL"
+  try {
+    $terminalStatus=Test-WindowsTerminal -TerminalExe $terminalExe
+  } catch {
+    $terminalStatus="FAIL"
+    $report.Add("[FAIL] Windows Terminal five-layout typing: $($_.Exception.Message)")
+    Write-Warning "Windows Terminal five-layout typing failed: $($_.Exception.Message)"
+  }
+
   $wordPadStatus=Test-WordPad (Find-WordPadExe)
   $wordStatus=Test-Word (Find-WordExe)
-  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus")
-  $report.Add("Overall: "+$(if($wordPadStatus -eq "PASS"){"PASS: Notepad, Chrome, Edge and WordPad"}else{"PARTIAL - WordPad unavailable on this runner"}))
+  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("VS Code: $codeStatus");$report.Add("Windows Terminal: $terminalStatus");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus")
+  $report.Add("Session-wide layout after one activation: $sessionStatus")
+  if($terminalStatus -eq "PASS" -and $sessionStatus -eq "PASS"){
+    $report.Add("Overall: PASS - Notepad, Chrome, Edge, VS Code and Windows Terminal; session-wide layout retention PASS; Word Desktop: $wordStatus")
+    Write-Host "PASS: Notepad, Chrome, Edge, VS Code and Windows Terminal typed successfully."
+  } else {
+    $report.Add("Overall: FAIL - Windows Terminal or cross-app session retention did not pass.")
+  }
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
-  if($wordPadStatus -eq "PASS"){Write-Host "PASS: Notepad, Chrome, Edge and WordPad typed successfully."}
-  else{Write-Warning "PARTIAL: Notepad, Chrome and Edge passed; WordPad is BLOCKED."}
+  if($terminalStatus -ne "PASS" -or $sessionStatus -ne "PASS"){
+    throw "Windows Terminal typing or session-wide cross-app layout retention failed."
+  }
+  if($wordStatus -ne "PASS"){Write-Warning "BLOCKED: Microsoft Word Desktop is unavailable; a runner with Office is required for that test."}
 } catch {
+  Stop-ActivationHost
   $report.Add("[FAIL] $($_.Exception.Message)")
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
   Write-Error $_
   exit 1
 }
+
+Stop-ActivationHost

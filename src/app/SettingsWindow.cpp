@@ -239,12 +239,9 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT& boxRc) {
           draft_.startAs == m, false));
     }
   } else if (dropdownId == Z_DD_SWITCH_MODE) {
-    for (int i = 0; i <= 1; ++i) {
-      const auto m = static_cast<suborno::engine::SwitchingMode>(i);
-      items.push_back(ThemedMenuItem::Action(
-          static_cast<UINT>(110 + i), draw::Utf8ToWide(suborno::engine::SwitchingModeDisplayName(m)),
-          draft_.switchingMode == m, false));
-    }
+    const auto mode = suborno::engine::SwitchingMode::Global;
+    items.push_back(ThemedMenuItem::Action(
+        111, draw::Utf8ToWide(suborno::engine::SwitchingModeDisplayName(mode)), true, false));
   } else if (dropdownId == Z_DD_THEME) {
     for (int i = 0; i <= static_cast<int>(suborno::engine::ThemeId::Silk); ++i) {
       const auto tid = static_cast<suborno::engine::ThemeId>(i);
