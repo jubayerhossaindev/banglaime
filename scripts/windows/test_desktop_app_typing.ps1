@@ -10,6 +10,35 @@ param(
 $ErrorActionPreference = "Stop"
 if ([string]::IsNullOrWhiteSpace($ProgressLogPath)) { $ProgressLogPath = ($ReportPath + ".progress.log") }
 $script:TopbarProgressLogPath = $ProgressLogPath
+$script:TopbarImeSettingCaptured = $false
+$script:TopbarImeSettingExisted = $false
+$script:TopbarImeOriginalValue = 1
+function Set-TopbarImeDisabledForRegression {
+  $path = "HKCU:\Software\Suborno"
+  if (Test-Path $path) {
+    $property = Get-ItemProperty -Path $path -Name ImeEnabled -ErrorAction SilentlyContinue
+    if ($null -ne $property) {
+      $script:TopbarImeSettingExisted = $true
+      $script:TopbarImeOriginalValue = [uint32]$property.ImeEnabled
+    }
+  }
+  $script:TopbarImeSettingCaptured = $true
+  New-Item -Path $path -Force | Out-Null
+  New-ItemProperty -Path $path -Name ImeEnabled -Value 0 -PropertyType DWord -Force | Out-Null
+  Write-TopbarProgress "Regression setup: persisted IME disabled before selecting Avro from the Top Bar."
+}
+function Restore-TopbarImeSetting {
+  if (-not $script:TopbarImeSettingCaptured) { return }
+  $path = "HKCU:\Software\Suborno"
+  if ($script:TopbarImeSettingExisted) {
+    New-Item -Path $path -Force | Out-Null
+    New-ItemProperty -Path $path -Name ImeEnabled -Value $script:TopbarImeOriginalValue -PropertyType DWord -Force | Out-Null
+  } elseif (Test-Path $path) {
+    Remove-ItemProperty -Path $path -Name ImeEnabled -ErrorAction SilentlyContinue
+  }
+  $script:TopbarImeSettingCaptured = $false
+  Write-TopbarProgress "Restored the original persisted IME enabled preference."
+}
 function Write-TopbarProgress([string]$Message) {
   if (-not $UseTopbar) { return }
   $entry = "{0:o} {1}{2}" -f [DateTime]::UtcNow, $Message, [Environment]::NewLine
@@ -903,7 +932,8 @@ function Test-Word([string]$wordExe) {
 
 try {
   if($UseTopbar) {
-    Write-TopbarProgress "Starting the fresh installed Top Bar application host."
+    Set-TopbarImeDisabledForRegression
+    Write-TopbarProgress "Starting the fresh installed Top Bar application host with IME disabled."
     Start-SubornoTopbarHost
     Assert-ActivationHostAlive
     Write-TopbarProgress "Top Bar host is alive; beginning five-app physical click sequence."
@@ -946,6 +976,7 @@ try {
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
     Write-TopbarProgress "All five applications and both layouts passed. Stopping Top Bar host."
     Stop-SubornoTopbarHost
+    Restore-TopbarImeSetting
     Write-TopbarProgress "Top Bar host cleanup completed."
     Write-Host "PASS: physical Top Bar click -> Borno/Avro -> verified Bengali Unicode typing in all five desktop applications."
     exit 0
@@ -1033,6 +1064,7 @@ try {
 } catch {
   Stop-ActivationHost
   Stop-SubornoTopbarHost
+  Restore-TopbarImeSetting
   $report.Add("[FAIL] $($_.Exception.Message)")
   if($UseTopbar){Write-TopbarProgress "FAIL: $($_.Exception.Message)"}
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
