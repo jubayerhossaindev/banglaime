@@ -65,6 +65,20 @@ jobs:
         shell: cmd
         run: scripts\build_windows.bat
 
+      - name: Verify TSF unregister failures propagate and can be retried
+        shell: pwsh
+        run: |
+          $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+          if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            throw "TSF unregister failure-injection test requires an elevated Windows runner."
+          }
+          cmake --build build\win-x64-release --target SubornoTSFFailureTest suborno_tsf_unregister_failure_test --parallel
+          if ($LASTEXITCODE -ne 0) { throw "Could not build the CI-only TSF failure-injection targets." }
+          $testExe = (Resolve-Path "build\win-x64-release\suborno_tsf_unregister_failure_test.exe").Path
+          $testDll = (Resolve-Path "build\win-x64-release\SubornoTSFFailureTest.dll").Path
+          & $testExe $testDll
+          if ($LASTEXITCODE -ne 0) { throw "TSF unregister failure propagation/retry test failed." }
+
       - name: Verify native TSF architecture and absence of global keyboard hooks
         shell: pwsh
         run: |
@@ -136,6 +150,12 @@ jobs:
           }
           $hash = (Get-FileHash "dist\installer\Suborno-Setup-x64.exe" -Algorithm SHA256).Hash
           Write-Host "Suborno-Setup-x64.exe SHA256: $hash"
+
+      - name: Verify installer blocks missing English (US) prerequisites
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_installer_en_us_prerequisite.ps1" -InstallerPath "dist\installer\Suborno-Setup-x64.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Installer English (US) prerequisite negative tests failed." }
 
       - name: Upload x64 staged binaries
         uses: actions/upload-artifact@v7

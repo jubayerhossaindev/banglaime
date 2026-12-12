@@ -50,13 +50,85 @@ bool IsLayoutEnabled(const suborno::engine::SettingsState& settings,
   return std::ranges::find(settings.enabledLayouts, layout) != settings.enabledLayouts.end();
 }
 
+#ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
+bool ShouldInjectUnregisterFailure(const wchar_t* stage) noexcept {
+  wchar_t configuredStage[32]{};
+  const DWORD capacity = static_cast<DWORD>(std::size(configuredStage));
+  const DWORD length = GetEnvironmentVariableW(
+      L"SUBORNO_TSF_TEST_FAIL_UNREGISTER", configuredStage, capacity);
+  return length > 0 && length < capacity &&
+         _wcsicmp(configuredStage, stage) == 0;
+}
+#endif
+
+HRESULT IsProfileRegistered(ITfInputProcessorProfileMgr* profileManager,
+                            LANGID languageId,
+                            REFGUID profileGuid,
+                            bool* isRegistered) {
+  if (!profileManager || !isRegistered) return E_POINTER;
+  *isRegistered = false;
+
+  IEnumTfInputProcessorProfiles* enumerator = nullptr;
+  HRESULT hr = profileManager->EnumProfiles(languageId, &enumerator);
+  if (FAILED(hr)) return hr;
+  if (!enumerator) return E_UNEXPECTED;
+
+  while (true) {
+    TF_INPUTPROCESSORPROFILE profile{};
+    ULONG fetched = 0;
+    hr = enumerator->Next(1, &profile, &fetched);
+    if (hr == S_FALSE) {
+      hr = S_OK;
+      break;
+    }
+    if (FAILED(hr)) break;
+    if (fetched != 1) {
+      hr = E_UNEXPECTED;
+      break;
+    }
+
+    if (profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+        profile.langid == languageId &&
+        IsEqualCLSID(profile.clsid, SubornoTSFCLSID) &&
+        IsEqualGUID(profile.guidProfile, profileGuid)) {
+      *isRegistered = true;
+      hr = S_OK;
+      break;
+    }
+  }
+
+  enumerator->Release();
+  return hr;
+}
+
 HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr* profileManager, LANGID languageId) {
   if (!profileManager) return E_POINTER;
 
   HRESULT firstFailure = S_OK;
+#ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
+  bool injectedProfileFailure = false;
+#endif
+
   for (const ProfileItem& item : kProfileItems) {
-    const HRESULT hr =
-        profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *item.guid, 0);
+    bool isRegistered = false;
+    HRESULT hr = IsProfileRegistered(profileManager, languageId, *item.guid, &isRegistered);
+    if (FAILED(hr)) {
+      if (SUCCEEDED(firstFailure)) firstFailure = hr;
+      continue;
+    }
+    if (!isRegistered) continue;
+
+#ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
+    if (!injectedProfileFailure && ShouldInjectUnregisterFailure(L"profiles")) {
+      hr = E_ACCESSDENIED;
+      injectedProfileFailure = true;
+    } else {
+      hr = profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *item.guid, 0);
+    }
+#else
+    hr = profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *item.guid, 0);
+#endif
+
     if (FAILED(hr) && SUCCEEDED(firstFailure)) {
       firstFailure = hr;
     }
@@ -233,6 +305,9 @@ HRESULT RegisterCategories() {
 }
 
 HRESULT UnregisterCategories() {
+#ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
+  if (ShouldInjectUnregisterFailure(L"categories")) return E_ACCESSDENIED;
+#endif
   ITfCategoryMgr* pCatMgr = nullptr;
   HRESULT hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_ITfCategoryMgr, reinterpret_cast<void**>(&pCatMgr));
