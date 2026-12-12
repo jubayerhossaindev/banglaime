@@ -438,13 +438,8 @@ jobs:
           Remove-Item -LiteralPath @($report,$stdout,$stderr) -Force -ErrorAction SilentlyContinue
 
           Write-Host "TOPBAR E2E: starting focused Borno/Avro physical-click test (15-minute hard limit)."
-          $arguments = @(
-            "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-            "scripts\\windows\\test_desktop_app_typing.ps1",
-            "-UseTopbar", "-SubornoExePath", $subornoExe,
-            "-ProfileActivator", $profileVerifier, "-ReportPath", $report
-          )
-          $child = Start-Process -FilePath "powershell.exe" -ArgumentList $arguments -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "scripts\\windows\\test_desktop_app_typing.ps1" -UseTopbar -SubornoExePath "' + $subornoExe + '" -ProfileActivator "' + $profileVerifier + '" -ReportPath "' + $report + '"'
+          $child = Start-Process -FilePath "powershell.exe" -ArgumentList $argumentLine -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           $deadline = [DateTime]::UtcNow.AddMinutes(14)
           $lastStdoutLength = 0
           $lastStderrLength = 0
