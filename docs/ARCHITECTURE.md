@@ -44,7 +44,9 @@ Suborno IME separates **pure Bangla Unicode text processing** from **Windows TSF
 ## 3. TSF Registration Model
 
 - **CLSID (`SubornoTSFCLSID`)**: `{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}`
-- **Language ID**: `MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH)` (`0x0845`), matching BornoTSF. Five TSF language profiles appear under Bengali (Bangladesh). The pre-installed English (United States) keyboard layout is used only as the internal physical-key mapping HKL and is not registered as a Suborno input profile.
+- **Language ID**: `TEXTSERVICE_LANGID` resolves to English (United States), `0x0409`. All five Suborno TSF profiles are registered only under this existing Windows language.
+- **Keyboard mapping**: The built-in English (US) keyboard HKL is used for physical-key translation. It does not install or register any additional Windows language.
+- **Registration scope**: Registration, profile-state inspection, and unregistration operate only on the five Suborno profiles under `0x0409`; no cross-language migration or legacy-language cleanup is performed.
 - **Profile GUIDs** (five independent TSF profiles, same model as BornoTSF):
   - Borno Phonetic: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`
   - Avro Phonetic: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}`
