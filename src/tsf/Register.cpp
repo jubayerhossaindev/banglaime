@@ -42,9 +42,6 @@ constexpr std::array<ProfileItem, 5> kProfileItems = {{
     {&GuidProfileProbhat, L"Suborno - Probhat", suborno::engine::LayoutId::Probhat},
 }};
 
-constexpr LANGID kPreviousBengaliLanguageId =
-    MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH);
-
 bool IsLayoutEnabled(const suborno::engine::SettingsState& settings,
                      suborno::engine::LayoutId layout) {
   if (settings.enabledLayouts.empty()) {
@@ -157,10 +154,6 @@ BOOL RegisterProfiles() {
   if (FAILED(hr)) {
     // Registration is transactional: do not leave a partial set of layouts.
     UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
-  } else {
-    // Remove the previous releases' Bengali (Bangladesh) registrations.
-    // All five Suborno layouts now belong to the existing English (US) language.
-    UnregisterProfileSet(profileManager, kPreviousBengaliLanguageId);
   }
 
   profiles->Release();
@@ -176,7 +169,6 @@ void UnregisterProfiles() {
   if (FAILED(hr) || !profileManager) return;
 
   UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
-  UnregisterProfileSet(profileManager, kPreviousBengaliLanguageId);
   profileManager->Release();
 }
 
