@@ -1,5 +1,5 @@
 # Verifies that shipped Suborno binaries do not import the dynamic MSVC CRT.
-# The Windows build is configured with /MT; this check prevents accidental /MD regressions.
+# The Windows Release build is configured with /MT; this gate prevents /MD regressions.
 
 [CmdletBinding()]
 param(
@@ -28,9 +28,39 @@ $shippingBinaries = @(
     'SubornoTSF.dll'
 )
 
-# Reject the MSVC C/C++ runtime DLL families, including the requested
-# MSVCP140.dll, VCRUNTIME140.dll and VCRUNTIME140_1.dll dependencies.
-$runtimeImportPattern = '(?i)^\s*(?:MSVCP\d+(?:_[A-Z0-9]+)*|VCRUNTIME\d+(?:_[A-Z0-9]+)*|CONCRT\d+|MSVCR\d+|UCRTBASE|(?:API|EXT)-MS-WIN-CRT-[A-Z0-9-]+)\.DLL\s*$'
+# Match release and debug variants, including version-suffixed CRT DLLs.
+$runtimeImportPattern = '(?i)^\s*(?:MSVCP\d+D?(?:_[A-Z0-9]+)*|VCRUNTIME\d+D?(?:_[A-Z0-9]+)*|CONCRT\d+D?|MSVCR\d+D?|UCRTBASE(?:D)?|(?:API|EXT)-MS-WIN-CRT-[A-Z0-9-]+)\.DLL\s*$'
+
+# Guard the guard itself: known dynamic CRT names must match, while normal
+# Windows system DLLs must not be classified as MSVC/UCRT runtime imports.
+$runtimeImportExamples = @(
+    'MSVCP140.dll',
+    'MSVCP140_1.dll',
+    'MSVCP140D.dll',
+    'MSVCP140D_ATOMIC_WAIT.dll',
+    'VCRUNTIME140.dll',
+    'VCRUNTIME140_1.dll',
+    'VCRUNTIME140D.dll',
+    'CONCRT140.dll',
+    'MSVCR120.dll',
+    'ucrtbase.dll',
+    'ucrtbased.dll',
+    'api-ms-win-crt-runtime-l1-1-0.dll',
+    'ext-ms-win-crt-heap-l1-1-0.dll'
+)
+foreach ($example in $runtimeImportExamples) {
+    if ($example -notmatch $runtimeImportPattern) {
+        throw "Runtime-import detector regression: expected '$example' to be rejected."
+    }
+}
+
+$allowedSystemDllExamples = @('KERNEL32.dll', 'USER32.dll', 'OLE32.dll', 'COMCTL32.dll')
+foreach ($example in $allowedSystemDllExamples) {
+    if ($example -match $runtimeImportPattern) {
+        throw "Runtime-import detector regression: Windows system DLL '$example' was incorrectly classified."
+    }
+}
+Write-Host '[PASS] Runtime-import detector recognizes release/debug CRT DLLs and allows Windows system DLLs.'
 
 foreach ($binaryName in $shippingBinaries) {
     $binaryPath = Join-Path $resolvedBinaryDirectory $binaryName
@@ -60,4 +90,4 @@ foreach ($binaryName in $shippingBinaries) {
     Write-Host "[PASS] $binaryName has no dynamic MSVC/UCRT runtime imports."
 }
 
-Write-Host "[PASS] Suborno.exe and SubornoTSF.dll are free of dynamic MSVC CRT imports."
+Write-Host '[PASS] Suborno.exe and SubornoTSF.dll are free of dynamic MSVC CRT imports.'
