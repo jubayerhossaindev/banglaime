@@ -48,7 +48,9 @@ After installation:
 
 - Uses the fixed `AppId` (`{{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}`) for in-place upgrades.
 - Installs the TSF server under a version-specific filename (for example, `SubornoTSF-1.0.8.dll`) and registers that exact path in COM/TSF.
-- Before upgrading, closes the Suborno tray host and uses Windows Restart Manager to release applications holding any previous `SubornoTSF*.dll`. If a DLL cannot be released and deleted immediately, setup stops; it never queues a DLL for deletion at restart.
+- Before upgrading, closes the Suborno tray host. In an interactive setup, Windows Restart Manager requests normal shutdown of applications holding an old `SubornoTSF*.dll`; if an application does not release the DLL, the installer explains the remaining lock and asks before any force-close.
+- Silent setup never sends shutdown/close requests to text applications and never force-closes them. If any application still maps a Suborno TSF DLL, setup returns an error without unregistering COM/TSF or deleting files; close those applications and retry.
+- If a TSF DLL cannot be released and deleted immediately, setup stops; it never queues a DLL for deletion at restart.
 - Unregisters the previous TSF profiles/categories and COM server before removing the previous versioned DLL. The new version is registered and verified during the same setup run.
 - The installer does not automatically restart the tray host after an upgrade; launch Suborno again after setup completes.
 - Blocks silent downgrades if a newer installed version is detected.
