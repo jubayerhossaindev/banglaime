@@ -28,6 +28,35 @@ const std::array<const GUID*, 5> kProfileGuids = {
     &suborno::tsf::GuidProfileProbhat,
 };
 
+bool SetFailureMode(const wchar_t* mode) {
+  if (SetEnvironmentVariableW(kFailureEnvironmentVariable, mode)) return true;
+  std::wcerr << L"[FAIL] Could not set failure-injection environment variable. Win32="
+             << GetLastError() << L"\n";
+  return false;
+}
+
+bool IsComRegistrationPresent(bool* isPresent) {
+  if (!isPresent) return false;
+  *isPresent = false;
+
+  HKEY key = nullptr;
+  const LONG status = RegOpenKeyExW(
+      HKEY_CLASSES_ROOT, kClsidRegistryPath, 0,
+      KEY_READ | KEY_WOW64_64KEY, &key);
+  if (status == ERROR_SUCCESS) {
+    RegCloseKey(key);
+    *isPresent = true;
+    return true;
+  }
+  if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND) {
+    return true;
+  }
+
+  std::wcerr << L"[FAIL] Could not inspect COM CLSID registration. Win32="
+             << status << L"\n";
+  return false;
+}
+
 bool ReadRegisteredProfiles(std::array<bool, 5>* registeredProfiles) {
   if (!registeredProfiles) return false;
   registeredProfiles->fill(false);
