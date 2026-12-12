@@ -108,12 +108,40 @@ $hkl = [SubornoPhysicalKeyboard]::ActivateUS()
 $activator = (Resolve-Path -LiteralPath $ProfileActivator).Path
 $script:ProfileActivationCount = 0
 $script:LastActivatedProfileGuid = $null
+$script:ActivationHostProcess = $null
+
+function Stop-ActivationHost {
+  if($null -eq $script:ActivationHostProcess){return}
+  try {
+    $script:ActivationHostProcess.Refresh()
+    if(-not $script:ActivationHostProcess.HasExited) {
+      Stop-Process -Id $script:ActivationHostProcess.Id -Force -ErrorAction Stop
+      $null = $script:ActivationHostProcess.WaitForExit(5000)
+    }
+  } catch {
+    Write-Warning "Could not cleanly stop the TSF activation host: $($_.Exception.Message)"
+  }
+  $script:ActivationHostProcess = $null
+}
+
+function Assert-ActivationHostAlive {
+  if($null -eq $script:ActivationHostProcess) {
+    throw "The STA TSF activation host is not running."
+  }
+  $script:ActivationHostProcess.Refresh()
+  if($script:ActivationHostProcess.HasExited) {
+    throw "The STA TSF activation host exited unexpectedly with code $($script:ActivationHostProcess.ExitCode)."
+  }
+}
+
 function Activate-Profile($p) {
-  $output = & $activator $p.Guid 2>&1
-  if($LASTEXITCODE -ne 0){throw "TSF profile activation failed: $($p.Name) $($output -join ' ')"}
+  Stop-ActivationHost
+  $arguments = '"' + $p.Guid + '" --hold-ms 240000'
+  $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
+  Start-Sleep -Milliseconds 500
+  Assert-ActivationHostAlive
   $script:ProfileActivationCount++
   $script:LastActivatedProfileGuid = $p.Guid
-  Start-Sleep -Milliseconds 300
 }
 function Type-Text($text) {
   [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
@@ -557,6 +585,7 @@ try {
     if($wordPadStatus -ne "PASS"){throw "WordPad is not available or its real-keyboard typing test did not pass."}
     $report.Add("WordPad: PASS")
     $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Stop-ActivationHost
     Write-Host "PASS: WordPad accepted real keyboard input for all five Suborno layouts."
     exit 0
   }
@@ -578,10 +607,15 @@ try {
     $sessionActivationCount = $script:ProfileActivationCount
     $sessionProfileGuid = $script:LastActivatedProfileGuid
     Test-Notepad -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
     Test-VSCode -CodeExe $codeExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
     Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9517 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
     Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9518 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
     $terminalSessionStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
     if($terminalSessionStatus -ne "PASS"){throw "Windows Terminal session-wide typing returned $terminalSessionStatus."}
     if($script:ProfileActivationCount -ne $sessionActivationCount){
       throw "The session test re-activated a TSF profile while switching applications (activation count changed from $sessionActivationCount to $script:ProfileActivationCount)."
@@ -621,8 +655,11 @@ try {
   }
   if($wordStatus -ne "PASS"){Write-Warning "BLOCKED: Microsoft Word Desktop is unavailable; a runner with Office is required for that test."}
 } catch {
+  Stop-ActivationHost
   $report.Add("[FAIL] $($_.Exception.Message)")
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
   Write-Error $_
   exit 1
 }
+
+Stop-ActivationHost
