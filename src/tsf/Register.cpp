@@ -42,8 +42,8 @@ constexpr std::array<ProfileItem, 5> kProfileItems = {{
     {&GuidProfileProbhat, L"Suborno - Probhat", suborno::engine::LayoutId::Probhat},
 }};
 
-constexpr LANGID kPreviousEnglishLanguageId =
-    MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
+constexpr LANGID kPreviousBengaliLanguageId =
+    MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH);
 
 bool IsLayoutEnabled(const suborno::engine::SettingsState& settings,
                      suborno::engine::LayoutId layout) {
@@ -120,8 +120,9 @@ BOOL RegisterProfiles() {
     return FALSE;
   }
 
-  // BornoTSF maps physical key positions through the built-in US keyboard.
-  // This does not install or add an English input language.
+  // Use the built-in US keyboard table for physical-key translation.
+  // The TSF profiles attach to the existing English (US) language; this does
+  // not install a Bengali language pack or add a separate Windows language.
   const HKL usKeyboard = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
   if (!usKeyboard) {
     profiles->Release();
@@ -157,9 +158,9 @@ BOOL RegisterProfiles() {
     // Registration is transactional: do not leave a partial set of layouts.
     UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
   } else {
-    // Remove the previous releases' English (US) registrations. The five
-    // profile GUIDs now belong only to the proper Bengali (Bangladesh) language.
-    UnregisterProfileSet(profileManager, kPreviousEnglishLanguageId);
+    // Remove the previous releases' Bengali (Bangladesh) registrations.
+    // All five Suborno layouts now belong to the existing English (US) language.
+    UnregisterProfileSet(profileManager, kPreviousBengaliLanguageId);
   }
 
   profiles->Release();
@@ -175,7 +176,7 @@ void UnregisterProfiles() {
   if (FAILED(hr) || !profileManager) return;
 
   UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
-  UnregisterProfileSet(profileManager, kPreviousEnglishLanguageId);
+  UnregisterProfileSet(profileManager, kPreviousBengaliLanguageId);
   profileManager->Release();
 }
 
