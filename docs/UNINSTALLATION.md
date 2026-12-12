@@ -20,7 +20,7 @@ If a process cannot release the DLL or a cleanup step fails, uninstall stops bef
 "%ProgramFiles%\Suborno\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
-Silent uninstall first requests normal application shutdown. It does not force-close applications because there is no interactive confirmation. If any process still holds a Suborno TSF DLL, uninstall exits with an error and leaves the remaining installation/data in place. Close the text applications and rerun the command.
+Silent uninstall does not send `WM_QUERYENDSESSION`, `WM_CLOSE`, or any other shutdown request to text applications, and it never force-closes a process. If any process still holds a Suborno TSF DLL, uninstall returns an error immediately and leaves COM/TSF registration, program files, user settings, and AppData untouched. Close the text applications yourself, then rerun the command.
 
 `/NORESTART` is included as an additional guard; successful uninstall does not require it and never schedules Suborno files for reboot deletion.
 
