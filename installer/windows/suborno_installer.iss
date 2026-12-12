@@ -47,7 +47,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 PrivilegesRequired=admin
-; Use Windows Restart Manager to close apps holding the installed executable or TSF DLL.
+; Restart Manager handles the host and current versioned DLL, never old TSF DLLs held by text apps.
 ; Do not auto-restart the tray host during an in-place upgrade.
 CloseApplications=yes
 CloseApplicationsFilter=Suborno.exe,{#MyTsfDllName}
@@ -325,11 +325,11 @@ begin
     must never block registering the current version. Remove every stale DLL
     now, or queue its deletion for restart if Windows still has it loaded. }
   CleanupFailed := False;
-  CurrentDllPath := ExpandConstant('{app}\\{#MyTsfDllName}');
-  if not FindFirst(ExpandConstant('{app}\\SubornoTSF*.dll'), FindRec) then Exit;
+  CurrentDllPath := ExpandConstant('{app}\{#MyTsfDllName}');
+  if not FindFirst(ExpandConstant('{app}\SubornoTSF*.dll'), FindRec) then Exit;
   try
     repeat
-      PreviousDllPath := ExpandConstant('{app}\\') + FindRec.Name;
+      PreviousDllPath := ExpandConstant('{app}\') + FindRec.Name;
       if CompareText(PreviousDllPath, CurrentDllPath) <> 0 then
       begin
         if DeleteFile(PreviousDllPath) then
