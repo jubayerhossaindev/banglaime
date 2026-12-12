@@ -189,6 +189,64 @@ function Test-Browser([string]$browser,[string]$processName,[string]$driverPath,
   }
 }
 
+function Find-WordPadExe {
+  $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
+  $paths=@(
+    (Join-Path $env:ProgramFiles "Windows NT\Accessories\wordpad.exe"),
+    (Join-Path $pf86 "Windows NT\Accessories\wordpad.exe"),
+    (Join-Path $env:WINDIR "write.exe")
+  )
+  foreach($path in $paths){if($path -and (Test-Path $path)){return $path}}
+  $command=Get-Command wordpad.exe -ErrorAction SilentlyContinue
+  if($command){return $command.Source}
+  return $null
+}
+function Test-WordPad([string]$wordPadExe) {
+  if(!$wordPadExe){
+    $report.Add("[BLOCKED] WordPad - wordpad.exe is not installed on this Windows runner.")
+    Write-Warning "BLOCKED: WordPad is not installed on this Windows runner."
+    return "BLOCKED"
+  }
+  foreach($p in $profiles) {
+    $file=Join-Path $env:RUNNER_TEMP ("Suborno-WordPad-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".rtf")
+    $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }"
+    [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
+    $leaf=[IO.Path]::GetFileName($file)
+    $null=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34)
+    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+    do {
+      $window=Get-Process wordpad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*"} |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 250}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "WordPad window not found for $leaf."}
+    try {
+      Activate-Profile $p
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      Start-Sleep -Milliseconds 200
+      Type-Text $p.Input
+      Set-Clipboard -Value "Suborno-Clipboard-Seed"
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x43)
+      Start-Sleep -Milliseconds 250
+      $actual=[string](Get-Clipboard -Raw)
+      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){
+        throw "WordPad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."
+      }
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      Start-Sleep -Milliseconds 250
+      $report.Add("[PASS] WordPad - $($p.Name) - $($actual.TrimEnd())")
+      Write-Host "[PASS] WordPad - $($p.Name)"
+    } finally {
+      Get-Process wordpad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+  }
+  return "PASS"
+}
+
 function Find-WordExe {
   $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
   $paths=@(
@@ -242,12 +300,13 @@ try {
   Test-Notepad
   Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9515
   Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9516
+  $wordPadStatus=Test-WordPad (Find-WordPadExe)
   $wordStatus=Test-Word (Find-WordExe)
-  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("Word: $wordStatus")
-  $report.Add("Overall: "+$(if($wordStatus -eq "PASS"){"PASS"}else{"PARTIAL - Word unavailable on hosted image"}))
+  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus")
+  $report.Add("Overall: "+$(if($wordPadStatus -eq "PASS"){"PASS: Notepad, Chrome, Edge and WordPad"}else{"PARTIAL - WordPad unavailable on this runner"}))
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
-  if($wordStatus -eq "PASS"){Write-Host "PASS: all four target applications typed successfully."}
-  else{Write-Warning "PARTIAL: Notepad, Chrome and Edge passed; Word Desktop is BLOCKED."}
+  if($wordPadStatus -eq "PASS"){Write-Host "PASS: Notepad, Chrome, Edge and WordPad typed successfully."}
+  else{Write-Warning "PARTIAL: Notepad, Chrome and Edge passed; WordPad is BLOCKED."}
 } catch {
   $report.Add("[FAIL] $($_.Exception.Message)")
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
