@@ -167,7 +167,7 @@ function Test-Browser([string]$browser,[string]$processName,[string]$driverPath,
         [SubornoPhysicalKeyboard]::Foreground($window.MainWindowHandle)
         Start-Sleep -Milliseconds 150
         Type-Text $p.Input
-        $result=WD $base "GET" "/session/$session/element/$element/attribute/value"
+        $result=WD $base "GET" "/session/$session/element/$element/property/value"
         $actual=[string]$result.value
         if($actual -cne $p.Expected){throw "$browser $($field.Name) $($p.Name): expected '$($p.Expected)', got '$actual'."}
         $report.Add("[PASS] $browser $($field.Name) — $($p.Name) — $actual")
