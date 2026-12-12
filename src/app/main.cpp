@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <msctf.h>
+#include <objbase.h>
 #include <shellapi.h>
 
 #include <algorithm>
@@ -517,11 +518,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     return 0;
   }
 
+  const HRESULT comInitializationResult =
+      CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  if (FAILED(comInitializationResult)) {
+    MessageBoxW(nullptr,
+                L"Suborno could not initialize its Windows Text Services COM apartment.",
+                L"Suborno", MB_OK | MB_ICONERROR);
+    CloseHandle(hMutex);
+    return 1;
+  }
+
   INITCOMMONCONTROLSEX icc{sizeof(INITCOMMONCONTROLSEX), ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES};
   InitCommonControlsEx(&icc);
 
   AppHost host(hInstance);
   if (!host.Create()) {
+    CoUninitialize();
     CloseHandle(hMutex);
     return 1;
   }
@@ -534,6 +546,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
   }
 
   host.Shutdown();
+  CoUninitialize();
   CloseHandle(hMutex);
   return static_cast<int>(msg.wParam);
 }
