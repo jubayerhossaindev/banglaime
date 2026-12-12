@@ -716,44 +716,52 @@ jobs:
           $uninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
 
           # Silent uninstall must never terminate a process that maps the TSF DLL.
-          $blockedUninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
-          if (Test-Path $uninstallLog) { Get-Content $uninstallLog -Tail 120 }
+          # Exercise the exact installed-helper mode used by silent InitializeUninstall.
+          # Running an Inno uninstaller that aborts from InitializeUninstall can
+          # close its first-phase UI host; this direct contract test preserves logs
+          # while proving the helper itself refuses without touching the install.
+          $installedCleanupHelper = Join-Path $installDir "SubornoTsfCleanup.exe"
+          $blockedSilentCleanup = Start-Process -FilePath $installedCleanupHelper -ArgumentList ('"' + $installDir + '" --silent') -Wait -PassThru -NoNewWindow
           $uninstallHolder.Refresh()
-          if ($blockedUninstall.ExitCode -eq 0) {
-            throw "Silent uninstall unexpectedly succeeded while the current TSF DLL was locked."
+          if ($blockedSilentCleanup.ExitCode -ne 170) {
+            throw "Silent uninstall cleanup helper must return ERROR_BUSY (170) while the current TSF DLL is locked; received $($blockedSilentCleanup.ExitCode)."
           }
           if ($uninstallHolder.HasExited -or -not (Test-Path -LiteralPath $installedDll)) {
-            throw "Silent uninstall closed the holder or deleted the locked TSF DLL instead of refusing."
+            throw "Silent uninstall cleanup closed the holder or deleted the locked TSF DLL instead of refusing."
           }
           if (-not (Test-Path -LiteralPath $uninstaller) -or
               -not (Test-Path -LiteralPath (Join-Path $installDir "Suborno.exe"))) {
-            throw "Silent uninstall partially removed program files after refusing a locked DLL."
+            throw "Silent cleanup partially removed program files after refusing a locked DLL."
           }
           if (-not (Test-Path -LiteralPath $inprocPath) -or
               (Get-Item -LiteralPath $inprocPath).GetValue("") -ine $installedDll) {
-            throw "Silent uninstall changed COM registration despite the locked DLL."
+            throw "Silent cleanup changed COM registration despite the locked DLL."
           }
           if (-not (Test-Path -LiteralPath $sentinelFile) -or
               -not (Test-Path -LiteralPath "HKCU:\Software\Suborno")) {
-            throw "Silent uninstall changed user data/settings despite refusing the locked DLL."
+            throw "Silent cleanup changed user data/settings despite refusing the locked DLL."
           }
-          Write-Host "PASS: silent uninstall refused the locked DLL and left application, COM, and user data untouched."
+          $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          $runValue = (Get-ItemProperty -Path $runKey -Name "SubornoIME").SubornoIME
+          if (-not $runValue) {
+            throw "Silent cleanup removed the Suborno startup entry despite refusing the locked DLL."
+          }
+          Write-Host "PASS: silent cleanup returned ERROR_BUSY and left the holder, DLL, COM, program files, Run entry, settings, and AppData untouched."
 
-          # The CI harness now releases only its disposable holder and retries.
+          # Release only the disposable CI holder and retry cleanup.
           Stop-Process -Id $uninstallHolder.Id -Force
           if (-not $uninstallHolder.WaitForExit(10000)) {
             throw "Could not release the CI-only uninstall DLL lock-holder."
           }
 
           # Close any remaining desktop-test applications through a separate,
-          # graceful-only operation. This mode cannot force-close anything and
-          # explicitly protects the PowerShell/runner parent process chain.
-          $installedCleanupHelper = Join-Path $installDir "SubornoTsfCleanup.exe"
+          # graceful-only operation. It cannot force-close anything and protects
+          # the PowerShell/runner parent process chain.
           $remainingAppCleanup = Start-Process -FilePath $installedCleanupHelper -ArgumentList ('"' + $installDir + '" --graceful-only') -Wait -PassThru -NoNewWindow
           if ($remainingAppCleanup.ExitCode -ne 0) {
-            throw "Graceful-only cleanup could not release all remaining test-app TSF DLL users; exit code $($remainingAppCleanup.ExitCode)."
+            throw "Graceful-only cleanup could not release remaining test-app TSF DLL users; exit code $($remainingAppCleanup.ExitCode)."
           }
-          Write-Host "PASS: any remaining desktop-test TSF DLL users were gracefully closed without force-close or runner shutdown."
+          Write-Host "PASS: all remaining test-app DLL users were gracefully closed without force-close or runner shutdown."
 
           $uninstallLogRetry = Join-Path $env:RUNNER_TEMP "suborno-uninstall-after-unlock.log"
           $uninstall = Start-Process -FilePath $uninstaller -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLogRetry + '"') -Wait -PassThru
