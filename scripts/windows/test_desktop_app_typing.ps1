@@ -106,9 +106,13 @@ $report = New-Object System.Collections.Generic.List[string]
 $report.Add("Suborno real desktop typing tests; LANGID=0x0409")
 $hkl = [SubornoPhysicalKeyboard]::ActivateUS()
 $activator = (Resolve-Path -LiteralPath $ProfileActivator).Path
+$script:ProfileActivationCount = 0
+$script:LastActivatedProfileGuid = $null
 function Activate-Profile($p) {
   $output = & $activator $p.Guid 2>&1
   if($LASTEXITCODE -ne 0){throw "TSF profile activation failed: $($p.Name) $($output -join ' ')"}
+  $script:ProfileActivationCount++
+  $script:LastActivatedProfileGuid = $p.Guid
   Start-Sleep -Milliseconds 300
 }
 function Type-Text($text) {
@@ -415,7 +419,7 @@ public static class SubornoTerminalUnicodeInput
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr GetStdHandle(int standardHandle);
 
-    [DllImport("kernel32.dll", EntryPoint = "ReadConsoleW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [DllImport("kernel32.dll", EntryPoint = "ReadConsoleW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern bool ReadConsole(
         IntPtr consoleInput,
         StringBuilder buffer,
@@ -571,13 +575,22 @@ try {
   if(!$sessionProfile){throw "Avro profile is missing from the E2E profile table."}
   try {
     Activate-Profile $sessionProfile
+    $sessionActivationCount = $script:ProfileActivationCount
+    $sessionProfileGuid = $script:LastActivatedProfileGuid
     Test-Notepad -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
     Test-VSCode -CodeExe $codeExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
     Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9517 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
     Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9518 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
-    Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    $terminalSessionStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    if($terminalSessionStatus -ne "PASS"){throw "Windows Terminal session-wide typing returned $terminalSessionStatus."}
+    if($script:ProfileActivationCount -ne $sessionActivationCount){
+      throw "The session test re-activated a TSF profile while switching applications (activation count changed from $sessionActivationCount to $script:ProfileActivationCount)."
+    }
+    if($script:LastActivatedProfileGuid -cne $sessionProfileGuid){
+      throw "The session test changed the selected TSF profile GUID during application switching."
+    }
     $sessionStatus="PASS"
-    $report.Add("[PASS] One Avro activation retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal without re-activation.")
+    $report.Add("[PASS] One Avro activation retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; profile activation count stayed $sessionActivationCount.")
   } catch {
     $report.Add("[FAIL] Session-wide cross-app layout retention: $($_.Exception.Message)")
     Write-Warning "Session-wide cross-app layout retention failed: $($_.Exception.Message)"
