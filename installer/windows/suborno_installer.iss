@@ -310,7 +310,7 @@ function ResolveCleanupExecutable(AllowBootstrap: Boolean;
   var CleanupExecutable: String): Boolean;
 begin
   Result := False;
-  CleanupExecutable := ExpandConstant('{app}\\SubornoTsfCleanup.exe');
+  CleanupExecutable := ExpandConstant('{app}\SubornoTsfCleanup.exe');
   if FileExists(CleanupExecutable) then
   begin
     Result := True;
@@ -328,7 +328,7 @@ begin
     The current helper is copied into {app} before setup completes; the
     uninstaller always runs that installed copy and never extracts a temp file. }
   ExtractTemporaryFile('SubornoTsfCleanupBootstrap.exe');
-  CleanupExecutable := ExpandConstant('{tmp}\\SubornoTsfCleanupBootstrap.exe');
+  CleanupExecutable := ExpandConstant('{tmp}\SubornoTsfCleanupBootstrap.exe');
   if not FileExists(CleanupExecutable) then
   begin
     Log('ERROR: Embedded native TSF cleanup bootstrap could not be extracted.');
@@ -490,7 +490,7 @@ var
   ResultCode: Integer;
 begin
   Result := False;
-  AppExePath := ExpandConstant('{app}\\{#MyAppExeName}');
+  AppExePath := ExpandConstant('{app}\{#MyAppExeName}');
 
   if FileExists(AppExePath) then
   begin
