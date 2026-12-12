@@ -185,19 +185,27 @@ class AppHost final : public suborno::app::IAppController {
   }
 
   void SetLayoutAndStyle(LayoutId layout, TypingStyle style) override {
+    // Persist the new Bangla mode before activating the TSF profile. The
+    // profile activation callback reads HKCU settings and synchronizes
+    // GUID_COMPARTMENT_KEYBOARD_OPENCLOSE; activating first would let it see
+    // the previous English (closed) state and leave the newly selected
+    // profile unable to receive keystrokes.
+    const SettingsState previousSettings = settings_;
+    settings_.currentLayout = layout;
+    settings_.typingStyle = style;
+    settings_.imeEnabled = true;
+    PersistAndSync();
+
     const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout);
     if (activationResult != S_OK) {
+      settings_ = previousSettings;
+      PersistAndSync();
       const std::wstring message =
           std::wstring(L"Windows could not activate the selected Suborno keyboard layout.\n\n") +
           L"Make sure Suborno is installed correctly and English (United States) is available.\n\nHRESULT (decimal): " +
           std::to_wstring(static_cast<long>(activationResult));
       MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Activation Failed", MB_OK | MB_ICONERROR);
-      return;
     }
-    settings_.currentLayout = layout;
-    settings_.typingStyle = style;
-    settings_.imeEnabled = true;
-    PersistAndSync();
   }
 
   void SetTheme(ThemeId theme) override {
