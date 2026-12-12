@@ -67,7 +67,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
 Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#MyTsfDllName}"; Flags: ignoreversion 64bit
-Source: "{#StagingDir}\SubornoTsfCleanup.exe"; Flags: dontcopy
+Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
@@ -312,8 +312,12 @@ var
   CleanupArguments: String;
 begin
   Result := False;
-  ExtractTemporaryFile('SubornoTsfCleanup.exe');
-  CleanupExecutable := ExpandConstant('{tmp}\SubornoTsfCleanup.exe');
+  CleanupExecutable := ExpandConstant('{app}\SubornoTsfCleanup.exe');
+  if not FileExists(CleanupExecutable) then
+  begin
+    Log('ERROR: Installed native TSF cleanup helper is missing: ' + CleanupExecutable);
+    Exit;
+  end;
   CleanupArguments := '"' + ExpandConstant('{app}') + '" --delete-dlls';
 
   if not Exec(CleanupExecutable, CleanupArguments, '', SW_HIDE,
@@ -334,8 +338,12 @@ var
   CleanupArguments: String;
 begin
   Result := False;
-  ExtractTemporaryFile('SubornoTsfCleanup.exe');
-  CleanupExecutable := ExpandConstant('{tmp}\SubornoTsfCleanup.exe');
+  CleanupExecutable := ExpandConstant('{app}\SubornoTsfCleanup.exe');
+  if not FileExists(CleanupExecutable) then
+  begin
+    Log('ERROR: Installed native TSF cleanup helper is missing: ' + CleanupExecutable);
+    Exit;
+  end;
   CleanupArguments := '"' + ExpandConstant('{app}') + '"';
   if Silent then
     CleanupArguments := CleanupArguments + ' --silent';
