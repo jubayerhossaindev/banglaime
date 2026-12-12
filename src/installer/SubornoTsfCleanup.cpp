@@ -118,6 +118,8 @@ DWORD IsOriginalProcessRunning(const RM_UNIQUE_PROCESS& process,
   }
 
   const DWORD waitStatus = WaitForSingleObject(processHandle, 0);
+  const DWORD waitError =
+      waitStatus == WAIT_FAILED ? GetLastError() : ERROR_SUCCESS;
   CloseHandle(processHandle);
   if (waitStatus == WAIT_OBJECT_0) {
     return ERROR_SUCCESS;
@@ -127,7 +129,7 @@ DWORD IsOriginalProcessRunning(const RM_UNIQUE_PROCESS& process,
     return ERROR_SUCCESS;
   }
   if (waitStatus == WAIT_FAILED) {
-    return GetLastError();
+    return waitError;
   }
   return ERROR_GEN_FAILURE;
 }
