@@ -426,7 +426,7 @@ begin
     end;
   end;
 
-  RoamingAppData := GetEnvironmentVariable('APPDATA');
+  RoamingAppData := GetEnv('APPDATA');
   if RoamingAppData = '' then
   begin
     ErrorMessage := 'Could not resolve the current Windows user AppData directory.';
@@ -436,7 +436,7 @@ begin
   SubornoDataDirectory := AddBackslash(RoamingAppData) + 'Suborno';
   if DirExists(SubornoDataDirectory) then
   begin
-    if not DelTree(SubornoDataDirectory, True, True, False) or
+    if not DelTree(SubornoDataDirectory, True, True, True) or
        DirExists(SubornoDataDirectory) then
     begin
       ErrorMessage := 'Could not completely remove Suborno user data: ' + SubornoDataDirectory;
