@@ -382,6 +382,11 @@ function Find-WindowsTerminalExe {
   return $null
 }
 
+function Format-TerminalUnicodeUnits([string]$value) {
+  if($null -eq $value){return "<null>"}
+  return (($value.ToCharArray() | ForEach-Object { "U+{0:X4}" -f [int]$_ }) -join " ")
+}
+
 function Test-WindowsTerminal(
   [string]$TerminalExe,
   [object[]]$SelectedProfiles = $profiles,
@@ -398,7 +403,45 @@ function Test-WindowsTerminal(
     if(Test-Path $file){Remove-Item -LiteralPath $file -Force}
     $consoleScript=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+[guid]::NewGuid().ToString("N")+".ps1")
     $scriptContent=@'
-$typedLine = [Console]::In.ReadLine()
+Add-Type -TypeDefinition @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+
+public static class SubornoTerminalUnicodeInput
+{
+    private const int StandardInputHandle = -10;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetStdHandle(int standardHandle);
+
+    [DllImport("kernel32.dll", EntryPoint = "ReadConsoleW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ReadConsole(
+        IntPtr consoleInput,
+        StringBuilder buffer,
+        uint charactersToRead,
+        out uint charactersRead,
+        IntPtr control);
+
+    public static string ReadLine()
+    {
+        IntPtr input = GetStdHandle(StandardInputHandle);
+        if (input == IntPtr.Zero || input == new IntPtr(-1))
+            throw new InvalidOperationException("The Windows Terminal standard-input handle is invalid.");
+
+        StringBuilder buffer = new StringBuilder(4096);
+        uint charactersRead;
+        if (!ReadConsole(input, buffer, (uint)buffer.Capacity, out charactersRead, IntPtr.Zero))
+        {
+            int error = Marshal.GetLastWin32Error();
+            throw new InvalidOperationException("ReadConsoleW failed with Win32 error " + error + ".");
+        }
+
+        return buffer.ToString(0, (int)charactersRead).TrimEnd('\\r', '\\n');
+    }
+}
+"@
+$typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 [IO.File]::WriteAllText($args[0], $typedLine, [Text.UTF8Encoding]::new($false))
 '@
     [IO.File]::WriteAllText($consoleScript,$scriptContent,[Text.UTF8Encoding]::new($true))
@@ -441,7 +484,10 @@ $typedLine = [Console]::In.ReadLine()
         if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
       } while(($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()) -and [DateTime]::UtcNow -lt $until)
       if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){
-        throw "Windows Terminal $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."
+        $actualText = if($null -eq $actual){"<null>"}else{$actual.TrimEnd()}
+        $actualUnits = Format-TerminalUnicodeUnits $actualText
+        $expectedUnits = Format-TerminalUnicodeUnits $p.Expected.TrimEnd()
+        throw "Windows Terminal $($p.Name): expected '$($p.Expected.TrimEnd())' [$expectedUnits], got '$actualText' [$actualUnits]."
       }
       $report.Add("[PASS] Windows Terminal PowerShell input - $($p.Name) - $actual")
       Write-Host "[PASS] Windows Terminal - $($p.Name)"
