@@ -583,6 +583,17 @@ jobs:
           Write-Host "PASS: startup Run command relaunched the tray host after a clean process exit."
 
           $uninstaller = Join-Path $installDir "unins000.exe"
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class SubornoNativeModule {
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            public static extern IntPtr LoadLibraryW(string fileName);
+            [DllImport("kernel32.dll", SetLastError = true)]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            public static extern bool FreeLibrary(IntPtr module);
+          }
+          "@
           $installedDll = Join-Path $installDir "SubornoTSF-1.0.8.dll"
           $uninstallModule = [SubornoNativeModule]::LoadLibraryW($installedDll)
           if ($uninstallModule -eq [IntPtr]::Zero) {
