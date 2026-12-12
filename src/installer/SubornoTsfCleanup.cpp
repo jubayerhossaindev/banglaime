@@ -83,65 +83,32 @@ DWORD GetAffectedProcesses(DWORD sessionHandle,
   return ERROR_MORE_DATA;
 }
 
-// RmGetList may retain a process record after Restart Manager reports
-// RmStatusStopped. Verify the exact process instance has exited before allowing
-// deletion; this also prevents a reused PID from being mistaken for the old app.
-DWORD IsOriginalProcessRunning(const RM_UNIQUE_PROCESS& process,
-                               bool& isRunning) {
-  isRunning = false;
-  HANDLE processHandle = OpenProcess(
-      SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
-      FALSE, process.dwProcessId);
-  if (processHandle == nullptr) {
-    const DWORD error = GetLastError();
-    if (error == ERROR_INVALID_PARAMETER) {
-      return ERROR_SUCCESS;  // The original process no longer exists.
-    }
-    return error;
-  }
-
-  FILETIME creationTime{};
-  FILETIME exitTime{};
-  FILETIME kernelTime{};
-  FILETIME userTime{};
-  if (!GetProcessTimes(processHandle, &creationTime, &exitTime,
-                       &kernelTime, &userTime)) {
-    const DWORD error = GetLastError();
-    CloseHandle(processHandle);
-    return error;
-  }
-
-  if (CompareFileTime(&creationTime, &process.ProcessStartTime) != 0) {
-    // The PID now belongs to a different process instance.
-    CloseHandle(processHandle);
-    return ERROR_SUCCESS;
-  }
-
-  const DWORD waitStatus = WaitForSingleObject(processHandle, 0);
-  const DWORD waitError =
-      waitStatus == WAIT_FAILED ? GetLastError() : ERROR_SUCCESS;
-  CloseHandle(processHandle);
-  if (waitStatus == WAIT_OBJECT_0) {
-    return ERROR_SUCCESS;
-  }
-  if (waitStatus == WAIT_TIMEOUT) {
-    isRunning = true;
-    return ERROR_SUCCESS;
-  }
-  if (waitStatus == WAIT_FAILED) {
-    return waitError;
-  }
-  return ERROR_GEN_FAILURE;
+// RM_PROCESS_INFO::AppStatus is a bit mask describing Restart Manager's
+// shutdown result. RmStatusStopped/RmStatusStoppedOther means the application
+// no longer holds the registered resource even if its process record remains
+// visible in RmGetList. Any running/restarted/error/masked state remains blocked.
+bool IsTsfResourceReleased(const RM_PROCESS_INFO& process) {
+  const ULONG status = process.AppStatus;
+  constexpr ULONG kStoppedFlags =
+      static_cast<ULONG>(RmStatusStopped) |
+      static_cast<ULONG>(RmStatusStoppedOther);
+  constexpr ULONG kUnsafeFlags =
+      static_cast<ULONG>(RmStatusRunning) |
+      static_cast<ULONG>(RmStatusRestarted) |
+      static_cast<ULONG>(RmStatusErrorOnStop) |
+      static_cast<ULONG>(RmStatusErrorOnRestart) |
+      static_cast<ULONG>(RmStatusShutdownMasked) |
+      static_cast<ULONG>(RmStatusRestartMasked);
+  return (status & kStoppedFlags) != 0 && (status & kUnsafeFlags) == 0;
 }
 
-// RmShutdown initiates normal application shutdown. Poll both the RM resource
-// list and the original process handles; a stopped RM record can remain in the
-// list briefly after the app has closed its DLL and exited.
-DWORD WaitForAffectedProcessesToExit(
+// RmGetList can retain stopped process records after RmShutdown. Wait for the
+// registered-resource status to become stopped; the caller then verifies actual
+// immediate DLL deletion with DeleteSubornoTsfDlls (no reboot-delete fallback).
+DWORD WaitForTsfResourcesToBeReleased(
     DWORD sessionHandle, std::vector<RM_PROCESS_INFO>& processes,
     DWORD timeoutMilliseconds) {
   const ULONGLONG deadline = GetTickCount64() + timeoutMilliseconds;
-  DWORD lastQueryError = ERROR_SUCCESS;
   for (;;) {
     const DWORD status = GetAffectedProcesses(sessionHandle, processes);
     if (status != ERROR_SUCCESS) {
@@ -150,32 +117,22 @@ DWORD WaitForAffectedProcessesToExit(
                    << status << L"\n";
         return status;
       }
-      lastQueryError = status;
     } else {
-      lastQueryError = ERROR_SUCCESS;
-      bool anyOriginalProcessRunning = false;
-      for (const RM_PROCESS_INFO& process : processes) {
-        bool isRunning = false;
-        const DWORD processStatus =
-            IsOriginalProcessRunning(process.Process, isRunning);
-        if (processStatus != ERROR_SUCCESS) {
-          std::wcerr << L"Could not verify process exit for PID "
-                     << process.Process.dwProcessId << L": "
-                     << processStatus << L"\n";
-          return processStatus;
+      const bool allResourcesReleased =
+          std::all_of(processes.begin(), processes.end(),
+                      IsTsfResourceReleased);
+      if (allResourcesReleased) {
+        for (const RM_PROCESS_INFO& process : processes) {
+          std::wcout << L"Restart Manager released the TSF DLL resource for "
+                     << process.strAppName << L" (PID "
+                     << process.Process.dwProcessId << L", status "
+                     << process.AppStatus << L").\n";
         }
-        anyOriginalProcessRunning = anyOriginalProcessRunning || isRunning;
-      }
-      if (!anyOriginalProcessRunning) {
         return ERROR_SUCCESS;
       }
     }
 
     if (GetTickCount64() >= deadline) {
-      if (lastQueryError != ERROR_SUCCESS) {
-        std::wcerr << L"RmGetList remained temporarily unavailable after shutdown: "
-                   << lastQueryError << L"\n";
-      }
       return ERROR_TIMEOUT;
     }
     Sleep(100);
@@ -349,7 +306,7 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
     std::wcerr << L"Graceful RmShutdown failed: " << status << L"\n";
   }
 
-  status = WaitForAffectedProcessesToExit(
+  status = WaitForTsfResourcesToBeReleased(
       session.handle(), affectedProcesses, 5000);
   if (status != ERROR_SUCCESS && status != ERROR_TIMEOUT) {
     std::wcerr << L"Could not verify TSF DLL users after graceful shutdown: "
