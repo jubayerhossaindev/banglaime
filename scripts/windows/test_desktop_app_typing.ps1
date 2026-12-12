@@ -441,7 +441,7 @@ public static class SubornoTerminalUnicodeInput
             throw new InvalidOperationException("ReadConsoleW failed with Win32 error " + error + ".");
         }
 
-        return buffer.ToString(0, (int)charactersRead).TrimEnd('\\r', '\\n');
+        return buffer.ToString(0, (int)charactersRead).TrimEnd('\r', '\n');
     }
 }
 "@
