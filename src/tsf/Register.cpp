@@ -42,6 +42,11 @@ constexpr std::array<ProfileItem, 5> kProfileItems = {{
     {&GuidProfileProbhat, L"Suborno - Probhat", suborno::engine::LayoutId::Probhat},
 }};
 
+// Older Suborno releases registered these same TSF profiles under Bengali (Bangladesh).
+// Keep the legacy LANGID only as a migration/unregistration target; new profiles use en-US.
+constexpr LANGID kLegacyBanglaLanguageId =
+    MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH);
+
 bool IsLayoutEnabled(const suborno::engine::SettingsState& settings,
                      suborno::engine::LayoutId layout) {
   if (settings.enabledLayouts.empty()) {
@@ -66,7 +71,10 @@ HRESULT IsProfileRegistered(LANGID languageId,
                             bool* isRegistered) {
   if (!isRegistered) return E_POINTER;
   *isRegistered = false;
-  if (languageId != TEXTSERVICE_LANGID) return E_INVALIDARG;
+  if (languageId != TEXTSERVICE_LANGID &&
+      languageId != kLegacyBanglaLanguageId) {
+    return E_INVALIDARG;
+  }
 
   wchar_t clsidText[CLSID_STRLEN + 1]{};
   wchar_t profileText[CLSID_STRLEN + 1]{};
@@ -75,9 +83,18 @@ HRESULT IsProfileRegistered(LANGID languageId,
     return E_FAIL;
   }
 
+  wchar_t languageIdText[11]{};
+  const int languageIdLength = std::swprintf(
+      languageIdText, std::size(languageIdText), L"0x%08X",
+      static_cast<unsigned int>(languageId));
+  if (languageIdLength < 0 ||
+      static_cast<size_t>(languageIdLength) >= std::size(languageIdText)) {
+    return E_FAIL;
+  }
+
   const std::wstring profileKeyPath =
       std::wstring(L"SOFTWARE\\Microsoft\\CTF\\TIP\\") + clsidText +
-      L"\\LanguageProfile\\0x00000409\\" + profileText;
+      L"\\LanguageProfile\\" + languageIdText + L"\\" + profileText;
   RegKey profileKey;
   const LONG status = profileKey.Open(
       HKEY_LOCAL_MACHINE,
@@ -235,6 +252,16 @@ HRESULT RegisterProfiles() {
     if (FAILED(rollbackResult)) {
       hr = rollbackResult;
     }
+  } else {
+    // Migrate old releases: remove the five legacy Bengali (Bangladesh) profiles.
+    // This removes only Suborno TSF registrations, never a Windows language pack.
+    const HRESULT legacyCleanupResult =
+        UnregisterProfileSet(profileManager, kLegacyBanglaLanguageId);
+    if (FAILED(legacyCleanupResult)) {
+      const HRESULT rollbackResult =
+          UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+      hr = FAILED(rollbackResult) ? rollbackResult : legacyCleanupResult;
+    }
   }
 
   profiles->Release();
@@ -250,9 +277,14 @@ HRESULT UnregisterProfiles() {
   if (FAILED(hr)) return hr;
   if (!profileManager) return E_UNEXPECTED;
 
-  hr = UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+  const HRESULT englishCleanupResult =
+      UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+  const HRESULT legacyBanglaCleanupResult =
+      UnregisterProfileSet(profileManager, kLegacyBanglaLanguageId);
   profileManager->Release();
-  return hr;
+  return FAILED(englishCleanupResult)
+             ? englishCleanupResult
+             : legacyBanglaCleanupResult;
 }
 
 BOOL UpdateProfileRegistration(REFGUID guidProfile, BOOL enable) {
