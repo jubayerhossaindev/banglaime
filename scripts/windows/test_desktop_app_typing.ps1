@@ -17,6 +17,28 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr LoadKeyboardLayoutW(string id, uint flags);
   [DllImport("user32.dll")] static extern IntPtr ActivateKeyboardLayout(IntPtr hkl, uint flags);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+  private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extra);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder text, int max);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+  public static IntPtr FindVisibleWindowByTitle(string titleToken) {
+    IntPtr found=IntPtr.Zero;
+    EnumWindows(delegate(IntPtr hwnd, IntPtr extra) {
+      if(!IsWindowVisible(hwnd)) return true;
+      System.Text.StringBuilder title=new System.Text.StringBuilder(512);
+      GetWindowText(hwnd,title,title.Capacity);
+      if(title.ToString().IndexOf(titleToken,StringComparison.OrdinalIgnoreCase)>=0) {
+        found=hwnd;
+        return false;
+      }
+      return true;
+    },IntPtr.Zero);
+    return found;
+  }
+  public static void CloseWindow(IntPtr hwnd) {
+    if(hwnd!=IntPtr.Zero) PostMessage(hwnd,0x0010,IntPtr.Zero,IntPtr.Zero);
+  }
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
   [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
@@ -360,27 +382,28 @@ function Test-WindowsTerminal(
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     if(Test-Path $file){Remove-Item -LiteralPath $file -Force}
     $consoleScript=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+[guid]::NewGuid().ToString("N")+".ps1")
+    $windowToken="Suborno-E2E-"+[guid]::NewGuid().ToString("N")
     $scriptContent=@'
+$Host.UI.RawUI.WindowTitle = $args[1]
 $typedLine = [Console]::In.ReadLine()
 [IO.File]::WriteAllText($args[0], $typedLine, [Text.UTF8Encoding]::new($false))
 '@
     [IO.File]::WriteAllText($consoleScript,$scriptContent,[Text.UTF8Encoding]::new($true))
-    $arguments='-w new powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "'+$consoleScript+'" "'+$file+'"'
-    $startedAt=Get-Date
+    $arguments='-w new powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "'+$consoleScript+'" "'+$file+'" "'+$windowToken+'"'
+    $windowHandle=[IntPtr]::Zero
     if(!$KeepCurrentProfile){Activate-Profile $p}
     $null=Start-Process -FilePath $TerminalExe -ArgumentList $arguments
-    $until=[DateTime]::UtcNow.AddSeconds(30);$window=$null
+    $until=[DateTime]::UtcNow.AddSeconds(30)
     do {
-      $window=Get-Process -Name WindowsTerminal -ErrorAction SilentlyContinue |
-        Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2)} |
-        Sort-Object StartTime -Descending |
-        Select-Object -First 1
-      if(!$window){Start-Sleep -Milliseconds 300}
-    } while(!$window -and [DateTime]::UtcNow -lt $until)
-    if(!$window){throw "Windows Terminal window was not found for $($p.Name)."}
+      $windowHandle=[SubornoPhysicalKeyboard]::FindVisibleWindowByTitle($windowToken)
+      if($windowHandle -eq [IntPtr]::Zero){Start-Sleep -Milliseconds 300}
+    } while($windowHandle -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+    if($windowHandle -eq [IntPtr]::Zero){
+      throw "Windows Terminal window was not found for $($p.Name); unique window title '$windowToken' was not exposed."
+    }
 
     try {
-      [SubornoPhysicalKeyboard]::Foreground($window.MainWindowHandle)
+      [SubornoPhysicalKeyboard]::Foreground($windowHandle)
       Start-Sleep -Seconds 3
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Press(0x0D)
@@ -395,9 +418,7 @@ $typedLine = [Console]::In.ReadLine()
       $report.Add("[PASS] Windows Terminal PowerShell input - $($p.Name) - $actual")
       Write-Host "[PASS] Windows Terminal - $($p.Name)"
     } finally {
-      Get-Process -Name WindowsTerminal -ErrorAction SilentlyContinue |
-        Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-2)} |
-        Stop-Process -Force -ErrorAction SilentlyContinue
+      [SubornoPhysicalKeyboard]::CloseWindow($windowHandle)
     }
   }
   return "PASS"
