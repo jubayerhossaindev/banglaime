@@ -189,7 +189,7 @@ Write-TopbarProgress "Native input/window interop compiled."
 
 $profiles = @(
   @{Name="Borno Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";Input="ami ";Expected=([string][char]0x0986 + [char]0x09AE + [char]0x09BF + " ")},
-  @{Name="Avro Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}";Input="bangla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
+  @{Name="Avro Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}";Input="amar ";Expected=([string][char]0x0986 + [char]0x09AE + [char]0x09BE + [char]009B0 + " ")},
   @{Name="Khipro";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}";Input="baxla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
   @{Name="National (Jatiyo)";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}";Input="hfQVf ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
   @{Name="Probhat";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}";Input="baLla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")}
@@ -297,6 +297,22 @@ function Start-SubornoTopbarHost {
   if($existingHostWindows.Count -gt 0) {
     throw "Unexpected pre-existing Suborno tray host detected in the fresh installer E2E job."
   }
+
+  # Reproduce the exact field report: start with the IME disabled, then
+  # select Avro from the Top Bar. Avro must persist/activate Bangla mode before
+  # the first key is preflighted by the native TSF service.
+  $settingsKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Software\Suborno")
+  if ($null -eq $settingsKey) {
+    throw "Could not open HKCU\Software\Suborno to seed the disabled-state Avro regression."
+  }
+  try {
+    $settingsKey.SetValue("ImeEnabled", 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+    $settingsKey.SetValue("CurrentLayout", 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+  } finally {
+    $settingsKey.Dispose()
+  }
+  $report.Add("[PASS] Regression precondition seeded: ImeEnabled=0 and initial layout=Borno.")
+  Write-TopbarProgress "Seeded the exact English/IME-disabled startup state for the Avro regression."
 
   Write-TopbarProgress "Launching the freshly installed Suborno.exe directly; no pre-test --quit process is required."
   $script:SubornoTopbarProcess = Start-Process -FilePath $SubornoExePath -PassThru
@@ -909,7 +925,13 @@ try {
     Write-TopbarProgress "Top Bar host is alive; beginning five-app physical click sequence."
   }
   if($UseTopbar) {
-    $topbarProfiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic", "Avro Phonetic") })
+    # Avro must be first: this proves English/IME-disabled -> Top Bar Avro
+    # activation works without a preceding Borno selection turning the IME on.
+    $topbarProfiles = @(
+      $profiles | Where-Object { $_.Name -eq "Avro Phonetic" }
+    ) + @(
+      $profiles | Where-Object { $_.Name -eq "Borno Phonetic" }
+    )
     if($topbarProfiles.Count -ne 2 -or @($topbarProfiles | Where-Object { $_.Guid }).Count -ne 2) {
       throw "Top Bar E2E requires exactly the Borno Phonetic and Avro Phonetic profiles."
     }
@@ -917,6 +939,7 @@ try {
     Write-TopbarProgress "App sequence 1/5: Notepad."
     Write-Host "[TOPBAR E2E] 1/5: real Top Bar click -> Notepad typing."
     Test-Notepad -SelectedProfiles $topbarProfiles
+    $report.Add("[PASS] Disabled-state Avro regression: selecting Avro from the Top Bar typed 'amar ' as 'আমার ' in a Notepad .txt file.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
     Write-TopbarProgress "App sequence 2/5: Chrome."
