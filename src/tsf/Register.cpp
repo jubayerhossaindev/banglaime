@@ -61,44 +61,38 @@ bool ShouldInjectUnregisterFailure(const wchar_t* stage) noexcept {
 }
 #endif
 
-HRESULT IsProfileRegistered(ITfInputProcessorProfileMgr* profileManager,
-                            LANGID languageId,
+HRESULT IsProfileRegistered(LANGID languageId,
                             REFGUID profileGuid,
                             bool* isRegistered) {
-  if (!profileManager || !isRegistered) return E_POINTER;
+  if (!isRegistered) return E_POINTER;
   *isRegistered = false;
+  if (languageId != TEXTSERVICE_LANGID) return E_INVALIDARG;
 
-  IEnumTfInputProcessorProfiles* enumerator = nullptr;
-  HRESULT hr = profileManager->EnumProfiles(languageId, &enumerator);
-  if (FAILED(hr)) return hr;
-  if (!enumerator) return E_UNEXPECTED;
-
-  while (true) {
-    TF_INPUTPROCESSORPROFILE profile{};
-    ULONG fetched = 0;
-    hr = enumerator->Next(1, &profile, &fetched);
-    if (hr == S_FALSE) {
-      hr = S_OK;
-      break;
-    }
-    if (FAILED(hr)) break;
-    if (fetched != 1) {
-      hr = E_UNEXPECTED;
-      break;
-    }
-
-    if (profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
-        profile.langid == languageId &&
-        IsEqualCLSID(profile.clsid, SubornoTSFCLSID) &&
-        IsEqualGUID(profile.guidProfile, profileGuid)) {
-      *isRegistered = true;
-      hr = S_OK;
-      break;
-    }
+  wchar_t clsidText[CLSID_STRLEN + 1]{};
+  wchar_t profileText[CLSID_STRLEN + 1]{};
+  if (!CLSIDToString(SubornoTSFCLSID, clsidText, ARRAYSIZE(clsidText)) ||
+      !CLSIDToString(profileGuid, profileText, ARRAYSIZE(profileText))) {
+    return E_FAIL;
   }
 
-  enumerator->Release();
-  return hr;
+  const std::wstring profileKeyPath =
+      std::wstring(L"SOFTWARE\\Microsoft\\CTF\\TIP\\") + clsidText +
+      L"\\LanguageProfile\\0x00000409\\" + profileText;
+  RegKey profileKey;
+  const LONG status = profileKey.Open(
+      HKEY_LOCAL_MACHINE,
+      profileKeyPath.c_str(),
+      KEY_READ | KEY_WOW64_64KEY);
+
+  if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND) {
+    return S_OK;
+  }
+  if (status != ERROR_SUCCESS) {
+    return HRESULT_FROM_WIN32(status);
+  }
+
+  *isRegistered = true;
+  return S_OK;
 }
 
 HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr* profileManager, LANGID languageId) {
@@ -111,7 +105,7 @@ HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr* profileManager, LANGID
 
   for (const ProfileItem& item : kProfileItems) {
     bool isRegistered = false;
-    HRESULT hr = IsProfileRegistered(profileManager, languageId, *item.guid, &isRegistered);
+    HRESULT hr = IsProfileRegistered(languageId, *item.guid, &isRegistered);
     if (FAILED(hr)) {
       if (SUCCEEDED(firstFailure)) firstFailure = hr;
       continue;

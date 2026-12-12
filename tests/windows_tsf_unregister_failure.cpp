@@ -59,58 +59,40 @@ bool ReadRegisteredProfiles(std::array<bool, 5>* registeredProfiles) {
   if (!registeredProfiles) return false;
   registeredProfiles->fill(false);
 
-  ITfInputProcessorProfileMgr* profileManager = nullptr;
-  HRESULT hr = CoCreateInstance(
-      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-      IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
-  if (FAILED(hr) || !profileManager) {
-    std::wcerr << L"[FAIL] Could not create TSF profile manager. HRESULT=0x"
-               << std::hex << static_cast<unsigned long>(hr) << L"\n";
-    return false;
-  }
+  constexpr wchar_t kProfileRegistryBase[] =
+      L"SOFTWARE\\Microsoft\\CTF\\TIP\\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+      L"\\LanguageProfile\\0x00000409";
 
-  IEnumTfInputProcessorProfiles* enumerator = nullptr;
-  hr = profileManager->EnumProfiles(TEXTSERVICE_LANGID, &enumerator);
-  if (FAILED(hr) || !enumerator) {
-    std::wcerr << L"[FAIL] Could not enumerate TSF profiles. HRESULT=0x"
-               << std::hex << static_cast<unsigned long>(hr) << L"\n";
-    if (enumerator) enumerator->Release();
-    profileManager->Release();
-    return false;
-  }
-
-  bool succeeded = true;
-  while (true) {
-    TF_INPUTPROCESSORPROFILE profile{};
-    ULONG fetched = 0;
-    hr = enumerator->Next(1, &profile, &fetched);
-    if (hr == S_FALSE) break;
-    if (FAILED(hr) || fetched != 1) {
-      std::wcerr << L"[FAIL] TSF profile enumeration failed. HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
-      succeeded = false;
-      break;
+  for (size_t index = 0; index < kProfileGuids.size(); ++index) {
+    wchar_t profileText[39]{};
+    if (!suborno::tsf::CLSIDToString(
+            *kProfileGuids[index], profileText, std::size(profileText))) {
+      std::wcerr << L"[FAIL] Could not format a Suborno profile GUID.\\n";
+      return false;
     }
 
-    if (profile.dwProfileType != TF_PROFILETYPE_INPUTPROCESSOR ||
-        profile.langid != TEXTSERVICE_LANGID ||
-        !IsEqualCLSID(profile.clsid, suborno::tsf::SubornoTSFCLSID)) {
+    const std::wstring profileKeyPath =
+        std::wstring(kProfileRegistryBase) + L"\\" + profileText;
+    HKEY key = nullptr;
+    const LONG status = RegOpenKeyExW(
+        HKEY_LOCAL_MACHINE, profileKeyPath.c_str(), 0,
+        KEY_READ | KEY_WOW64_64KEY, &key);
+    if (status == ERROR_SUCCESS) {
+      (*registeredProfiles)[index] = true;
+      RegCloseKey(key);
+      continue;
+    }
+    if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND) {
       continue;
     }
 
-    for (size_t index = 0; index < kProfileGuids.size(); ++index) {
-      if (IsEqualGUID(profile.guidProfile, *kProfileGuids[index])) {
-        (*registeredProfiles)[index] = true;
-        break;
-      }
-    }
+    std::wcerr << L"[FAIL] Could not inspect TSF profile registry state for "
+               << profileText << L". Win32=" << status << L"\\n";
+    return false;
   }
 
-  enumerator->Release();
-  profileManager->Release();
-  return succeeded;
+  return true;
 }
-
 bool ProfilesMatch(const std::array<bool, 5>& expected) {
   std::array<bool, 5> actual{};
   if (!ReadRegisteredProfiles(&actual)) return false;
