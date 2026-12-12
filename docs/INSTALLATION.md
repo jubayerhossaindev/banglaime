@@ -52,5 +52,5 @@ After installation:
 - Unregisters the previous TSF profiles/categories and COM server before removing the previous versioned DLL. The new version is registered and verified during the same setup run.
 - The installer does not automatically restart the tray host after an upgrade; launch Suborno again after setup completes.
 - Blocks silent downgrades if a newer installed version is detected.
-- Preserves \`%APPDATA%\\Suborno\` and \`HKCU\\Software\\Suborno\` during an in-place upgrade.
+- Preserves \`%APPDATA%\Suborno\` and \`HKCU\\Software\Suborno\` during an in-place upgrade.
 - A full uninstall removes these user settings and dictionaries, the current-user startup value, TSF/COM registration, shortcuts created by setup, and all Suborno program files immediately. It does not preserve a user-data backup and does not require a Windows restart.
