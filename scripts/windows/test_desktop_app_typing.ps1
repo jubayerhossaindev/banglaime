@@ -864,14 +864,15 @@ try {
   } else {
     $report.Add("Overall: FAIL - Windows Terminal or cross-app session retention did not pass.")
   }
-  $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
   if($terminalStatus -ne "PASS" -or $sessionStatus -ne "PASS"){
+    $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
     throw "Windows Terminal typing or session-wide cross-app layout retention failed."
   }
   if($wordStatus -ne "PASS"){Write-Warning "BLOCKED: Microsoft Word Desktop is unavailable; a runner with Office is required for that test."}
   if($UseTopbar) {
     $report.Add("[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal.")
   }
+  $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
 } catch {
   Stop-ActivationHost
   Stop-SubornoTopbarHost
