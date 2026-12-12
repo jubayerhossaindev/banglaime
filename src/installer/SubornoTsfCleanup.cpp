@@ -83,9 +83,58 @@ DWORD GetAffectedProcesses(DWORD sessionHandle,
   return ERROR_MORE_DATA;
 }
 
-// RmShutdown initiates normal application shutdown. Re-query the resource
-// list while the GUI message loop processes WM_ENDSESSION/WM_CLOSE; do not
-// report success until every mapped DLL is actually released.
+// RmGetList may retain a process record after Restart Manager reports
+// RmStatusStopped. Verify the exact process instance has exited before allowing
+// deletion; this also prevents a reused PID from being mistaken for the old app.
+DWORD IsOriginalProcessRunning(const RM_UNIQUE_PROCESS& process,
+                               bool& isRunning) {
+  isRunning = false;
+  HANDLE processHandle = OpenProcess(
+      SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+      FALSE, process.dwProcessId);
+  if (processHandle == nullptr) {
+    const DWORD error = GetLastError();
+    if (error == ERROR_INVALID_PARAMETER) {
+      return ERROR_SUCCESS;  // The original process no longer exists.
+    }
+    return error;
+  }
+
+  FILETIME creationTime{};
+  FILETIME exitTime{};
+  FILETIME kernelTime{};
+  FILETIME userTime{};
+  if (!GetProcessTimes(processHandle, &creationTime, &exitTime,
+                       &kernelTime, &userTime)) {
+    const DWORD error = GetLastError();
+    CloseHandle(processHandle);
+    return error;
+  }
+
+  if (CompareFileTime(&creationTime, &process.ProcessStartTime) != 0) {
+    // The PID now belongs to a different process instance.
+    CloseHandle(processHandle);
+    return ERROR_SUCCESS;
+  }
+
+  const DWORD waitStatus = WaitForSingleObject(processHandle, 0);
+  CloseHandle(processHandle);
+  if (waitStatus == WAIT_OBJECT_0) {
+    return ERROR_SUCCESS;
+  }
+  if (waitStatus == WAIT_TIMEOUT) {
+    isRunning = true;
+    return ERROR_SUCCESS;
+  }
+  if (waitStatus == WAIT_FAILED) {
+    return GetLastError();
+  }
+  return ERROR_GEN_FAILURE;
+}
+
+// RmShutdown initiates normal application shutdown. Poll both the RM resource
+// list and the original process handles; a stopped RM record can remain in the
+// list briefly after the app has closed its DLL and exited.
 DWORD WaitForAffectedProcessesToExit(
     DWORD sessionHandle, std::vector<RM_PROCESS_INFO>& processes,
     DWORD timeoutMilliseconds) {
@@ -93,19 +142,31 @@ DWORD WaitForAffectedProcessesToExit(
   DWORD lastQueryError = ERROR_SUCCESS;
   for (;;) {
     const DWORD status = GetAffectedProcesses(sessionHandle, processes);
-    if (status == ERROR_SUCCESS) {
-      lastQueryError = ERROR_SUCCESS;
-      if (processes.empty()) {
-        return ERROR_SUCCESS;
+    if (status != ERROR_SUCCESS) {
+      if (status != ERROR_BUSY && status != ERROR_SEM_TIMEOUT) {
+        std::wcerr << L"RmGetList failed while verifying shutdown: "
+                   << status << L"\n";
+        return status;
       }
-    } else if (status == ERROR_BUSY || status == ERROR_SEM_TIMEOUT) {
-      // Restart Manager can transiently hold its resource-list mutex while
-      // processing the shutdown request. Retry until the verification deadline.
       lastQueryError = status;
     } else {
-      std::wcerr << L"RmGetList failed while verifying shutdown: "
-                 << status << L"\n";
-      return status;
+      lastQueryError = ERROR_SUCCESS;
+      bool anyOriginalProcessRunning = false;
+      for (const RM_PROCESS_INFO& process : processes) {
+        bool isRunning = false;
+        const DWORD processStatus =
+            IsOriginalProcessRunning(process.Process, isRunning);
+        if (processStatus != ERROR_SUCCESS) {
+          std::wcerr << L"Could not verify process exit for PID "
+                     << process.Process.dwProcessId << L": "
+                     << processStatus << L"\n";
+          return processStatus;
+        }
+        anyOriginalProcessRunning = anyOriginalProcessRunning || isRunning;
+      }
+      if (!anyOriginalProcessRunning) {
+        return ERROR_SUCCESS;
+      }
     }
 
     if (GetTickCount64() >= deadline) {
