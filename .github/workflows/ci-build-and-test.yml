@@ -161,6 +161,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
+      - name: Checkout repository for desktop application test scripts
+        uses: actions/checkout@v7
+
       - name: Download current x64 staged binaries
         uses: actions/download-artifact@v7
         with:
