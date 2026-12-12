@@ -91,8 +91,6 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait 
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
 
 [UninstallDelete]
-; All registered TSF DLLs are unloaded and unregistered before removal.
-Type: files; Name: "{app}\SubornoTSF*.dll"
 Type: dirifempty; Name: "{app}"
 
 [Code]
