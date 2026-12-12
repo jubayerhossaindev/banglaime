@@ -15,15 +15,22 @@ $clsidPath = "CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 $profileRegistrationPath = "SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 
 function Get-RegistryValueState([string]$path, [string]$name) {
-  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($path, $false)
-  if ($null -eq $key) {
-    return @{ KeyExisted = $false; Exists = $false; Value = $null; Kind = $null }
-  }
+  $baseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+    [Microsoft.Win32.RegistryHive]::CurrentUser,
+    [Microsoft.Win32.RegistryView]::Registry64)
+  $key = $null
+
   try {
+    $key = $baseKey.OpenSubKey($path, $false)
+    if ($null -eq $key) {
+      return @{ KeyExisted = $false; Exists = $false; Value = $null; Kind = $null }
+    }
+
     $exists = $key.GetValueNames() -contains $name
     if (-not $exists) {
       return @{ KeyExisted = $true; Exists = $false; Value = $null; Kind = $null }
     }
+
     return @{
       KeyExisted = $true
       Exists = $true
@@ -31,9 +38,11 @@ function Get-RegistryValueState([string]$path, [string]$name) {
       Kind = $key.GetValueKind($name)
     }
   }
-  finally { $key.Dispose() }
+  finally {
+    if ($key) { $key.Dispose() }
+    $baseKey.Dispose()
+  }
 }
-
 function Set-RegistryValue([string]$path, [string]$name, [object]$value,
                            [Microsoft.Win32.RegistryValueKind]$kind) {
   $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path)

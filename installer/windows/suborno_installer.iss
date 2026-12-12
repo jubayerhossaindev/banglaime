@@ -162,13 +162,15 @@ var
 begin
   Result := False;
 
+  { InitializeSetup may run before the installer switches to 64-bit install mode.
+    Read the same 64-bit user registry view used by the Windows x64 language list. }
   if not RegQueryMultiStringValue(
-    HKCU,
+    HKCU64,
     'Control Panel\International\User Profile',
     'Languages',
     UserLanguages) then
   begin
-    Log('English (United States) prerequisite check failed: user language list is unavailable.');
+    Log('English (United States) prerequisite check failed: HKCU64 user language list is unavailable.');
     Exit;
   end;
 
@@ -179,7 +181,7 @@ begin
   end;
 
   if not RegValueExists(
-    HKCU,
+    HKCU64,
     'Control Panel\International\User Profile\en-US',
     '0409:00000409') then
   begin
