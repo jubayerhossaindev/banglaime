@@ -156,60 +156,11 @@ begin
   end;
 end;
 
-function MakeMultiStringReadable(const Values: String): String;
-var
-  Index: Integer;
-begin
-  Result := '';
-  for Index := 1 to Length(Values) do
-  begin
-    if Values[Index] = #0 then
-      Result := Result + '|'
-    else
-      Result := Result + Values[Index];
-  end;
-end;
-
 function HasUsEnglishInputMethod(): Boolean;
 var
   UserLanguages: String;
 begin
   Result := False;
-
-  Log('Prerequisite diagnostics: setup username=' + ExpandConstant('{username}'));
-  if RegQueryMultiStringValue(
-    HKCU32,
-    'Control Panel\International\User Profile',
-    'Languages',
-    UserLanguages) then
-    Log('HKCU32 Languages=' + MakeMultiStringReadable(UserLanguages))
-  else
-    Log('HKCU32 Languages value unavailable.');
-
-  if RegQueryMultiStringValue(
-    HKCU64,
-    'Control Panel\International\User Profile',
-    'Languages',
-    UserLanguages) then
-    Log('HKCU64 Languages=' + MakeMultiStringReadable(UserLanguages))
-  else
-    Log('HKCU64 Languages value unavailable.');
-
-  if RegValueExists(
-    HKCU32,
-    'Control Panel\International\User Profile\en-US',
-    '0409:00000409') then
-    Log('HKCU32 standard US keyboard TIP exists.')
-  else
-    Log('HKCU32 standard US keyboard TIP missing.');
-
-  if RegValueExists(
-    HKCU64,
-    'Control Panel\International\User Profile\en-US',
-    '0409:00000409') then
-    Log('HKCU64 standard US keyboard TIP exists.')
-  else
-    Log('HKCU64 standard US keyboard TIP missing.');
 
   { Read the 64-bit user registry view explicitly because Setup may initially
     execute in a 32-bit bootstrap context before selecting x64 install mode. }
