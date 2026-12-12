@@ -121,7 +121,14 @@ function Invoke-BlockedInstallCase([string]$caseName, [string]$expectedLogText) 
   if ($log -notmatch [regex]::Escape($expectedLogText)) {
     throw "$caseName installer log did not report the expected prerequisite failure."
   }
-  Assert-NoInstallationSideEffects $caseName $installDir
+  try {
+    Assert-NoInstallationSideEffects $caseName $installDir
+  }
+  catch {
+    Write-Host "[FAIL] Unexpected installer side effects. Full Inno Setup log follows:"
+    Get-Content -LiteralPath $logPath
+    throw
+  }
   Write-Host "[PASS] ${caseName}: installer blocked setup (exit=$($process.ExitCode)); no installation side effects."
 }
 
