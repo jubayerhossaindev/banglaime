@@ -1,35 +1,38 @@
 # Uninstalling Suborno IME
 
-## Interactive Uninstall
+A successful full uninstall removes Suborno immediately. **A Windows restart is never used to finish deleting Suborno files.**
 
-1. Open **Windows Settings -> Apps -> Installed apps** (or Start Menu -> **Uninstall Suborno**).
-2. Confirm removal. The uninstaller will:
-   - Gracefully close running `Suborno.exe --quit`.
-   - Unregister the currently installed version-specific TSF DLL's COM CLSID, TSF Language Profiles, and TSF Categories (`regsvr32 /u /s`).
-   - Remove `C:\\Program Files\\Suborno` and all versioned TSF DLLs. If a text application still has the TSF DLL mapped, Windows queues that DLL for deletion at the next restart instead of leaving an untracked orphan.
-   - Remove `HKCU\...\Run\SubornoIME` autostart value (if set) and Start Menu / Desktop shortcuts.
-   - Remove `C:\Program Files\Suborno`.
-   - Ask whether to remove saved user preferences (`HKCU\Software\Suborno`) and `%APPDATA%\Suborno` custom files (**No** is selected by default to preserve settings).
+## Interactive uninstall
 
-## Silent Uninstall
+1. Open **Windows Settings → Apps → Installed apps**, or choose **Uninstall Suborno** from the Start menu.
+2. Save your open documents. The uninstaller closes the Suborno tray process and asks Windows Restart Manager to release every loaded \`SubornoTSF*.dll\`.
+3. If text applications still hold the TSF DLL after the normal close request, the cleanup helper shows the affected applications:
+   - **Yes**: force-close the listed applications and continue. Save your work first; unsaved work may be lost.
+   - **No**: cancel uninstall so you can close the applications yourself and retry.
+4. After DLL users have exited, the uninstaller unregisters the Suborno COM server, all five TSF profiles and TSF categories, then immediately deletes every installed \`SubornoTSF*.dll\`.
+5. It removes the Suborno startup value, \`HKCU\\Software\\Suborno\`, \`%APPDATA%\\Suborno\`, Start menu/Desktop shortcuts created by setup, and the installed application directory.
 
-Preserve user settings and custom dictionaries (default). When a TSF DLL is still loaded by another process, Windows removes the queued file on restart; `/NORESTART` suppresses automatic restarting but does not cancel the queued deletion:
+If a process cannot release the DLL or a cleanup step fails, uninstall stops before continuing with file/data removal. Close the listed applications and run uninstall again. **No pending-delete-at-restart operation is created.**
 
-```bat
-"%ProgramFiles%\Suborno\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
-```
+## Silent uninstall
 
-Also purge `HKCU\Software\Suborno` and `%APPDATA%\Suborno`:
+\`\`\`bat
+"%ProgramFiles%\\Suborno\\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+\`\`\`
 
-```bat
-"%ProgramFiles%\Suborno\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /PURGEUSERDATA
-```
+Silent uninstall first requests normal application shutdown. It does not force-close applications because there is no interactive confirmation. If any process still holds a Suborno TSF DLL, uninstall exits with an error and leaves the remaining installation/data in place. Close the text applications and rerun the command.
 
-## Manual Cleanup Fallback (Only If Installer Was Interrupted)
+\`/NORESTART\` is included as an additional guard; successful uninstall does not require it and never schedules Suborno files for reboot deletion.
 
-Run in an **Elevated (Administrator) Command Prompt**:
+## After uninstall
 
-```bat
-"C:\Program Files\Suborno\Suborno.exe" --quit
-regsvr32 /u "C:\Program Files\Suborno\SubornoTSF.dll"
-```
+The following Suborno-owned locations should no longer exist:
+
+- \`C:\\Program Files\\Suborno\` (or the custom installation directory)
+- \`%APPDATA%\\Suborno\`
+- \`HKCU\\Software\\Suborno\`
+- \`HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\SubornoIME\`
+- Suborno COM/TSF registration and language profiles
+- Start menu and optional Desktop shortcuts created by setup
+
+The Windows language list and the built-in English (US) keyboard are not modified by uninstall.
