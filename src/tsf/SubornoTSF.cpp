@@ -208,6 +208,11 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   engine_.SetSettings(st);
   CandidateWindow::GetInstance().ApplySettings(st);
   SyncGlobalSettings();
+  const HRESULT keyboardModeResult = SyncKeyboardOpenCloseCompartment();
+  if (FAILED(keyboardModeResult)) {
+    TraceTsfActivation("ReloadSettings keyboard open/close synchronization failed",
+                       keyboardModeResult);
+  }
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
   }
@@ -219,6 +224,29 @@ void SubornoTSF::SyncGlobalSettings() {
   g_phoneticCorrection.store(st.phoneticAutoCorrect);
   g_typingStyle.store(static_cast<DWORD>(st.typingStyle));
   g_currentLayout.store(static_cast<DWORD>(st.currentLayout));
+}
+
+HRESULT SubornoTSF::SyncKeyboardOpenCloseCompartment() {
+  if (!pThreadMgr_) return E_UNEXPECTED;
+
+  const bool shouldBeOpen = engine_.GetSettings().imeEnabled;
+  if (keyboardOpenCloseCompartmentKnown_ &&
+      keyboardOpenCloseCompartmentOpen_ == shouldBeOpen) {
+    return S_OK;
+  }
+
+  Compartment keyboardOpenClose(
+      pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
+  const HRESULT result = keyboardOpenClose.SetBool(shouldBeOpen ? TRUE : FALSE);
+  if (SUCCEEDED(result)) {
+    keyboardOpenCloseCompartmentKnown_ = true;
+    keyboardOpenCloseCompartmentOpen_ = shouldBeOpen;
+  }
+  TraceTsfActivation(shouldBeOpen
+                         ? "Keyboard open/close compartment set open"
+                         : "Keyboard open/close compartment set closed",
+                     result);
+  return result;
 }
 
 
@@ -334,6 +362,7 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClien
 
 STDMETHODIMP SubornoTSF::Deactivate() {
   TraceTsfActivation("Deactivate called");
+  keyboardOpenCloseCompartmentKnown_ = false;
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
@@ -541,6 +570,12 @@ STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext* pContext,
                                        LPARAM /*lParam*/,
                                        BOOL* pIsEaten) {
   if (!pIsEaten) return E_INVALIDARG;
+
+  // TSF asks OnTestKeyDown before OnKeyDown. Refresh externally persisted
+  // settings here, otherwise a tray/top-bar switch from English to Bangla
+  // can keep returning FALSE and prevent OnKeyDown from ever being called.
+  ReloadSettings(false);
+
   char ch = '\0';
   size_t candIdx = 0;
   *pIsEaten = (ClassifyKeyDown(pContext, wParam, ch, candIdx) != KeyAction::None) ? TRUE : FALSE;
@@ -554,7 +589,6 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext* pContext,
                                    LPARAM /*lParam*/,
                                    BOOL* pIsEaten) {
   if (!pIsEaten) return E_INVALIDARG;
-  ReloadSettings(false);
 
   char ch = '\0';
   size_t candIdx = 0;
@@ -759,6 +793,11 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid,
     engine_.SetSettings(settings);
     CandidateWindow::GetInstance().ApplySettings(settings);
     SyncGlobalSettings();
+    const HRESULT keyboardModeResult = SyncKeyboardOpenCloseCompartment();
+    if (FAILED(keyboardModeResult)) {
+      TraceTsfActivation("OnActivated keyboard open/close synchronization failed",
+                         keyboardModeResult, guidProfile.Data1);
+    }
     SettingsStore::Save(settings);
     SettingsStore::NotifySettingsChanged();
 
@@ -831,9 +870,10 @@ void SubornoTSF::ToggleImeFromUi() {
   SyncGlobalSettings();
   SettingsStore::Save(engine_.GetSettings());
   SettingsStore::NotifySettingsChanged();
-  if (pThreadMgr_) {
-    Compartment compOpen(pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
-    compOpen.SetBool(engine_.GetSettings().imeEnabled ? TRUE : FALSE);
+  const HRESULT keyboardModeResult = SyncKeyboardOpenCloseCompartment();
+  if (FAILED(keyboardModeResult)) {
+    TraceTsfActivation("ToggleImeFromUi keyboard open/close synchronization failed",
+                       keyboardModeResult);
   }
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
