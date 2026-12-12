@@ -42,22 +42,15 @@ After installation:
 - Press **`Win + Space`** and select the Suborno layout you want under the existing **English (United States)** language.
 - Choose the same five layouts from the Suborno tray menu or Language Bar menu.
 - Press **`Ctrl + Alt + B`** in any text field to toggle Bangla typing vs. English passthrough.
-- Press **`Ctrl + Alt + B`** in any text field to toggle Bangla typing vs. English passthrough.
 - Right-click the **Suborno** Language Bar icon or the System Tray icon to switch between **Borno Phonetic**, **Avro Phonetic**, **Khipro**, **National (Jatiyo)**, and **Probhat**.
 
 ## Upgrade and uninstall behavior
 
-- Uses a fixed `AppId` (`{{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}`) for in-place upgrades.
-- Installs the TSF server under a version-specific filename (for example, `SubornoTSF-1.0.8.dll`) and registers that exact path in COM/TSF. A DLL already loaded by Notepad, a browser, or another text application therefore does not block the next version from installing.
-- Attempts to delete previous `SubornoTSF*.dll` files immediately. When Windows still has an old DLL mapped, the installer schedules its deletion for the next restart; the new version is available immediately and does not require a restart to start typing.
-- Uses Windows Restart Manager for the executable and current versioned DLL being installed; it does not terminate text applications merely because they still hold an older DLL.
+- Uses the fixed \`AppId\` (\`{{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}\`) for in-place upgrades.
+- Installs the TSF server under a version-specific filename (for example, \`SubornoTSF-1.0.8.dll\`) and registers that exact path in COM/TSF.
+- Before upgrading, closes the Suborno tray host and uses Windows Restart Manager to release applications holding any previous \`SubornoTSF*.dll\`. If a DLL cannot be released and deleted immediately, setup stops; it never queues a DLL for deletion at restart.
+- Unregisters the previous TSF profiles/categories and COM server before removing the previous versioned DLL. The new version is registered and verified during the same setup run.
 - The installer does not automatically restart the tray host after an upgrade; launch Suborno again after setup completes.
 - Blocks silent downgrades if a newer installed version is detected.
-- Preserves `%APPDATA%\Suborno` overrides and `HKCU\Software\Suborno` preferences across upgrades and uninstall.
-
-User data is never deleted by the elevated machine-wide uninstaller. To deliberately remove it, close Suborno and run these commands from the affected Windows user account:
-
-```bat
-reg delete "HKCU\Software\Suborno" /f
-rmdir /s /q "%APPDATA%\Suborno"
-```
+- Preserves \`%APPDATA%\\Suborno\` and \`HKCU\\Software\\Suborno\` during an in-place upgrade.
+- A full uninstall removes these user settings and dictionaries, the current-user startup value, TSF/COM registration, shortcuts created by setup, and all Suborno program files immediately. It does not preserve a user-data backup and does not require a Windows restart.
