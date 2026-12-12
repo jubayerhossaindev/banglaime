@@ -186,8 +186,6 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
   TfGuidAtom displayAttrInputAtom_ = TF_INVALID_GUIDATOM;
   bool preservedKeyRegistered_ = false;
   bool showingNextWordPredictions_ = false;
-  bool keyboardOpenCloseCompartmentKnown_ = false;
-  bool keyboardOpenCloseCompartmentOpen_ = false;
 
   suborno::engine::ImeEngine engine_;
   LONG refCount_ = 1;

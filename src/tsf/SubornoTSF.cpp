@@ -208,11 +208,6 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   engine_.SetSettings(st);
   CandidateWindow::GetInstance().ApplySettings(st);
   SyncGlobalSettings();
-  const HRESULT keyboardModeResult = SyncKeyboardOpenCloseCompartment();
-  if (FAILED(keyboardModeResult)) {
-    TraceTsfActivation("ReloadSettings keyboard open/close synchronization failed",
-                       keyboardModeResult);
-  }
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
   }
@@ -230,18 +225,9 @@ HRESULT SubornoTSF::SyncKeyboardOpenCloseCompartment() {
   if (!pThreadMgr_) return E_UNEXPECTED;
 
   const bool shouldBeOpen = engine_.GetSettings().imeEnabled;
-  if (keyboardOpenCloseCompartmentKnown_ &&
-      keyboardOpenCloseCompartmentOpen_ == shouldBeOpen) {
-    return S_OK;
-  }
-
   Compartment keyboardOpenClose(
       pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
   const HRESULT result = keyboardOpenClose.SetBool(shouldBeOpen ? TRUE : FALSE);
-  if (SUCCEEDED(result)) {
-    keyboardOpenCloseCompartmentKnown_ = true;
-    keyboardOpenCloseCompartmentOpen_ = shouldBeOpen;
-  }
   TraceTsfActivation(shouldBeOpen
                          ? "Keyboard open/close compartment set open"
                          : "Keyboard open/close compartment set closed",
@@ -362,7 +348,6 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClien
 
 STDMETHODIMP SubornoTSF::Deactivate() {
   TraceTsfActivation("Deactivate called");
-  keyboardOpenCloseCompartmentKnown_ = false;
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
