@@ -6,8 +6,6 @@ All notable changes to **Suborno IME** are documented in this file.
 
 ### Fixed
 - Register all five Suborno TSF input profiles under the user's existing English (United States) language (`0x0409`).
-- Remove the previous Bengali (Bangladesh) (`0x0845`) Suborno profile registrations during successful registration and uninstall.
-- Verify the installer never leaves Suborno TSF profiles under a separate Bengali language entry.
 - Keep all five Bangla typing layouts available without adding a Bengali Windows language or language pack.
 
 
