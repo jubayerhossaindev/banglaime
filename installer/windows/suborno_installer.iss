@@ -94,7 +94,7 @@ Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; 
 ; Gracefully shut down running Suborno.exe before TSF DLL unregistration
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
 ; RegisterServer is managed explicitly so older DLL versions never unregister the new version's shared CLSID.
-Filename: "{sys}\regsvr32.exe"; Parameters: '/u /s "{app}\{#MyTsfDllName}"'; RunOnceId: "SubornoUnregisterTsf"; Flags: runhidden waituntilterminated
+Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\{#MyTsfDllName}"""; RunOnceId: "SubornoUnregisterTsf"; Flags: runhidden waituntilterminated
 
 [Code]
 const
@@ -358,24 +358,82 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
   DllPath: String;
+  PreviousDllPath: String;
+  UnregisterSucceeded: Boolean;
 begin
   if CurStep = ssPostInstall then
   begin
+    DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
+
+    { During an upgrade, the shared TSF CLSID may still point at the previous
+      release's DLL. Unregister that exact previous server before registering
+      the new one, otherwise duplicate profile GUIDs can block registration. }
+    PreviousDllPath := '';
+    if RegQueryStringValue(
+      HKCR64,
+      'CLSID\\{#MyTsfClsid}\\InProcServer32',
+      '',
+      PreviousDllPath) then
+    begin
+      if CompareText(PreviousDllPath, DllPath) <> 0 then
+      begin
+        if not FileExists(PreviousDllPath) then
+        begin
+          Log('ERROR: Previous TSF COM server path no longer exists: ' + PreviousDllPath);
+          if not WizardSilent() then
+            MsgBox('The previous Suborno TSF registration points to a DLL that no longer exists. Setup cannot safely replace that registration. Run the previous uninstaller or repair the old installation, then retry.', mbError, MB_OK);
+          Abort();
+        end;
+
+        Log('Unregistering previous TSF server before upgrade: ' + PreviousDllPath);
+        UnregisterSucceeded := Exec(
+          ExpandConstant('{sys}\\regsvr32.exe'),
+          '/u /s "' + PreviousDllPath + '"',
+          '',
+          SW_HIDE,
+          ewWaitUntilTerminated,
+          ResultCode);
+        if (not UnregisterSucceeded) or (ResultCode <> 0) then
+        begin
+          Log('ERROR: Previous TSF server unregistration failed with exit code ' + IntToStr(ResultCode));
+          if not WizardSilent() then
+            MsgBox('Setup could not unregister the previous Suborno TSF version. Close all text applications and retry setup. No new version has been registered.', mbError, MB_OK);
+          Abort();
+        end;
+      end;
+    end;
+
     if not VerifyTsfRegistration() then
     begin
       Log('Running explicit 64-bit regsvr32 registration for {#MyTsfDllName}...');
-      DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
-      Exec(ExpandConstant('{sys}\regsvr32.exe'), '/s "' + DllPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-      if (ResultCode <> 0) or (not VerifyTsfRegistration()) then
+      if not Exec(
+        ExpandConstant('{sys}\\regsvr32.exe'),
+        '/s "' + DllPath + '"',
+        '',
+        SW_HIDE,
+        ewWaitUntilTerminated,
+        ResultCode) or
+        (ResultCode <> 0) or
+        (not VerifyTsfRegistration()) then
       begin
         RollbackRegistration();
-        if not WizardSilent() then
+        if (PreviousDllPath <> '') and FileExists(PreviousDllPath) then
         begin
-          MsgBox('Suborno IME failed to verify Windows TSF registration. Partial registration has been rolled back.', mbError, MB_OK);
+          Log('Restoring previous TSF registration after new-version registration failed.');
+          Exec(
+            ExpandConstant('{sys}\\regsvr32.exe'),
+            '/s "' + PreviousDllPath + '"',
+            '',
+            SW_HIDE,
+            ewWaitUntilTerminated,
+            ResultCode);
         end;
+        if not WizardSilent() then
+          MsgBox('Suborno IME failed to verify Windows TSF registration. Registration was rolled back.', mbError, MB_OK);
         Abort();
       end;
     end;
+
     Log('Verified COM CLSID and TSF LanguageProfile registration for {#MyTsfDllName}.');
     CleanupLegacyTsfDlls();
   end;
