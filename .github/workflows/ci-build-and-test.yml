@@ -302,6 +302,33 @@ jobs:
             throw "Legacy registration did not point to the previous stable DLL path."
           }
           Write-Host "PASS: reproduced previous Suborno TSF COM/profile registration before upgrade."
+
+          # A GUI application may veto WM_QUERYENDSESSION to protect unsaved work.
+          # Silent cleanup must report ERROR_BUSY and must not force-terminate it.
+          $cleanupHelperExe = (Resolve-Path "dist\\staging-x64\\SubornoTsfCleanup.exe").Path
+          $refusingHolder = Start-Process -FilePath $lockHolderExe -ArgumentList ('"' + $legacyDll + '" --refuse-shutdown') -PassThru
+          Start-Sleep -Seconds 2
+          $refusingHolder.Refresh()
+          if ($refusingHolder.HasExited) {
+            throw "The refusing TSF DLL lock-holder did not start successfully."
+          }
+          $refusingCleanup = Start-Process -FilePath $cleanupHelperExe -ArgumentList ('"' + $installDir + '" --silent') -Wait -PassThru
+          $refusingHolder.Refresh()
+          if ($refusingCleanup.ExitCode -ne 170) {
+            throw "Silent cleanup should return ERROR_BUSY (170) when an application refuses shutdown; received $($refusingCleanup.ExitCode)."
+          }
+          if ($refusingHolder.HasExited) {
+            throw "Silent cleanup force-closed an application that refused WM_QUERYENDSESSION."
+          }
+          if (-not (Test-Path -LiteralPath $legacyDll)) {
+            throw "Silent cleanup deleted a TSF DLL while its refusing application was still alive."
+          }
+          Write-Host "PASS: silent cleanup preserved the refusing application and locked DLL (ERROR_BUSY 170); no force-close occurred."
+          Stop-Process -Id $refusingHolder.Id -Force
+          if (-not $refusingHolder.WaitForExit(10000)) {
+            throw "Could not release the CI-only refusing DLL lock-holder after the safety test."
+          }
+
           $lockHolderExe = (Resolve-Path "dist\\staging-x64\\suborno_tsf_dll_lock_holder.exe").Path
           $legacyHolder = Start-Process -FilePath $lockHolderExe -ArgumentList ('"' + $legacyDll + '"') -PassThru
           Start-Sleep -Seconds 2
