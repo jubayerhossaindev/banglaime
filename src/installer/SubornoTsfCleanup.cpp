@@ -90,9 +90,11 @@ DWORD FindSubornoTsfDlls(const std::filesystem::path& directory,
   const std::filesystem::file_status directoryStatus =
       std::filesystem::status(directory, error);
 
-  if (error == std::errc::no_such_file_or_directory ||
-      error == std::errc::not_a_directory) {
+  if (error == std::errc::no_such_file_or_directory) {
     return ERROR_SUCCESS;
+  }
+  if (error == std::errc::not_a_directory) {
+    return ERROR_DIRECTORY;
   }
   if (error) {
     return error.value() > 0 ? static_cast<DWORD>(error.value()) : ERROR_ACCESS_DENIED;
