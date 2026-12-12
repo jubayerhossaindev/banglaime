@@ -91,7 +91,7 @@ struct SettingsState {
   bool nextWordPrediction = true;
   CandidateOrientation orientation = CandidateOrientation::Vertical;
   bool fixedHeight = true;
-  bool useOsDefaultBanglaFont = true;
+  bool useOsDefaultBanglaFont = false;
   bool enableSlidingEffect = true;
   bool followMousePointer = true;
   bool rememberTopbarPosition = true;
