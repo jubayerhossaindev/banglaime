@@ -245,7 +245,7 @@ bool RunLayoutTest(HWND hostWindow,
     return false;
   }
 
-  const HRESULT activationResult = profileManager->ActivateProfile(  const HRESULT activationResult = profileManager->ActivateProfile(
+  const HRESULT activationResult = profileManager->ActivateProfile(
       TF_PROFILETYPE_INPUTPROCESSOR,
       TEXTSERVICE_LANGID,
       suborno::tsf::SubornoTSFCLSID,
@@ -272,7 +272,7 @@ bool RunLayoutTest(HWND hostWindow,
     return false;
   }
 
-  TF_INPUTPROCESSORPROFILE activeProfile{};  TF_INPUTPROCESSORPROFILE activeProfile{};
+  TF_INPUTPROCESSORPROFILE activeProfile{};
   const HRESULT activeProfileResult =
       profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
   if (FAILED(activeProfileResult) || activeProfileResult == S_FALSE ||
