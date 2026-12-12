@@ -7,6 +7,7 @@
 #include "../src/tsf/Globals.h"
 
 #include <array>
+#include <cwchar>
 #include <iostream>
 #include <iterator>
 #include <string>
