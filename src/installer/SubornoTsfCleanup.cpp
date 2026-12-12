@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cwchar>
 #include <filesystem>
 #include <iostream>
 #include <string>
