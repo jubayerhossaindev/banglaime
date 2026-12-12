@@ -28,7 +28,8 @@ if errorlevel 1 (
     exit /b 1
 )
 
-cmake --preset windows-x64-release
+rem Always start from a clean CMake cache so a previous /MD build cannot leak into this /MT build.
+cmake --fresh --preset windows-x64-release
 if errorlevel 1 (
     echo [ERROR] CMake configure failed.
     exit /b 1
@@ -74,7 +75,7 @@ copy /y "assets\fonts\NotoSansBengali.ttf" "%STAGING%\assets\fonts\NotoSansBenga
 if errorlevel 1 exit /b 1
 copy /y "assets\fonts\OFL.txt" "%STAGING%\assets\fonts\OFL.txt" >nul
 if errorlevel 1 exit /b 1
-copy /y "assets\icons\*.ico" "%STAGING%\assets\icons\\" >nul
+copy /y "assets\icons\*.ico" "%STAGING%\assets\icons\" >nul
 if errorlevel 1 exit /b 1
 
 where dumpbin >nul 2>&1
