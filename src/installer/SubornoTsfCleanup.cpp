@@ -313,11 +313,13 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
                << status << L"\n";
     return static_cast<int>(status);
   }
-  if (status == ERROR_SUCCESS && affectedProcesses.empty()) {
+  if (status == ERROR_SUCCESS) {
+    // RmGetList may retain records with RmStatusStopped. The wait helper has
+    // verified every listed application no longer holds the registered DLL.
     return ERROR_SUCCESS;
   }
-  std::wcerr << L"Graceful shutdown did not release all Suborno TSF DLLs "
-                L"within 5 seconds. Remaining processes:\n"
+  std::wcerr << L"Graceful shutdown did not release all Suborno TSF DLL resources "
+                L"within 5 seconds. Remaining active processes:\n"
              << FormatAffectedProcesses(affectedProcesses) << L"\n";
 
   if (silent) {
@@ -349,17 +351,13 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
     std::wcerr << L"Forced RmShutdown failed: " << status << L"\n";
   }
 
-  status = GetAffectedProcesses(session.handle(), affectedProcesses);
+  status = WaitForTsfResourcesToBeReleased(
+      session.handle(), affectedProcesses, 5000);
   if (status != ERROR_SUCCESS) {
-    std::wcerr << L"Could not verify TSF DLL users after forced shutdown: "
-               << status << L"\n";
-    return static_cast<int>(status);
-  }
-
-  if (!affectedProcesses.empty()) {
-    std::wcerr << L"Windows still reports applications using the TSF DLLs:\n"
+    std::wcerr << L"Windows did not release every TSF DLL resource after the "
+                  L"approved forced shutdown:\n"
                << FormatAffectedProcesses(affectedProcesses) << L"\n";
-    return ERROR_BUSY;
+    return status == ERROR_TIMEOUT ? ERROR_BUSY : static_cast<int>(status);
   }
 
   return ERROR_SUCCESS;
