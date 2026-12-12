@@ -66,18 +66,18 @@ jobs:
         run: scripts\build_windows.bat
 
       - name: Verify TSF unregister failures propagate and can be retried
-        shell: pwsh
+        shell: cmd
         run: |
-          $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-          if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-            throw "TSF unregister failure-injection test requires an elevated Windows runner."
-          }
+          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          if not exist "%VSWHERE%" exit /b 1
+          for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_INSTALL=%%i"
+          if not defined VS_INSTALL exit /b 1
+          call "%VS_INSTALL%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+          if errorlevel 1 exit /b 1
           cmake --build build\win-x64-release --target SubornoTSFFailureTest suborno_tsf_unregister_failure_test --parallel
-          if ($LASTEXITCODE -ne 0) { throw "Could not build the CI-only TSF failure-injection targets." }
-          $testExe = (Resolve-Path "build\win-x64-release\suborno_tsf_unregister_failure_test.exe").Path
-          $testDll = (Resolve-Path "build\win-x64-release\SubornoTSFFailureTest.dll").Path
-          & $testExe $testDll
-          if ($LASTEXITCODE -ne 0) { throw "TSF unregister failure propagation/retry test failed." }
+          if errorlevel 1 exit /b 1
+          build\win-x64-release\suborno_tsf_unregister_failure_test.exe build\win-x64-release\SubornoTSFFailureTest.dll
+          if errorlevel 1 exit /b 1
 
       - name: Verify native TSF architecture and absence of global keyboard hooks
         shell: pwsh

@@ -314,14 +314,52 @@ HRESULT UnregisterCategories() {
   if (FAILED(hr)) return hr;
   if (!pCatMgr) return E_UNEXPECTED;
 
+  IEnumGUID* categoryEnumerator = nullptr;
+  hr = pCatMgr->EnumCategoriesInItem(SubornoTSFCLSID, &categoryEnumerator);
+  if (FAILED(hr) || !categoryEnumerator) {
+    pCatMgr->Release();
+    return FAILED(hr) ? hr : E_UNEXPECTED;
+  }
+
+  std::array<bool, kSupportCategories.size()> registeredCategories{};
+  while (true) {
+    GUID registeredCategory{};
+    ULONG fetched = 0;
+    hr = categoryEnumerator->Next(1, &registeredCategory, &fetched);
+    if (hr == S_FALSE) {
+      hr = S_OK;
+      break;
+    }
+    if (FAILED(hr)) break;
+    if (fetched != 1) {
+      hr = E_UNEXPECTED;
+      break;
+    }
+
+    for (size_t index = 0; index < kSupportCategories.size(); ++index) {
+      if (IsEqualGUID(registeredCategory, kSupportCategories[index])) {
+        registeredCategories[index] = true;
+        break;
+      }
+    }
+  }
+  categoryEnumerator->Release();
+
+  if (FAILED(hr)) {
+    pCatMgr->Release();
+    return hr;
+  }
+
   HRESULT firstFailure = S_OK;
-  for (const GUID& guid : kSupportCategories) {
-    const HRESULT removeResult =
-        pCatMgr->UnregisterCategory(SubornoTSFCLSID, guid, SubornoTSFCLSID);
+  for (size_t index = 0; index < kSupportCategories.size(); ++index) {
+    if (!registeredCategories[index]) continue;
+    const HRESULT removeResult = pCatMgr->UnregisterCategory(
+        SubornoTSFCLSID, kSupportCategories[index], SubornoTSFCLSID);
     if (FAILED(removeResult) && SUCCEEDED(firstFailure)) {
       firstFailure = removeResult;
     }
   }
+
   pCatMgr->Release();
   return firstFailure;
 }

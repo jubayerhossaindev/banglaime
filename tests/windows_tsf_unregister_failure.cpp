@@ -243,6 +243,17 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     std::wcout << L"[PASS] Failure-injection test verified error propagation, partial cleanup, and successful retry.\n";
+
+    hr = unregisterServer();
+    PrintResult(L"[INFO] Repeated unregister after successful cleanup", hr);
+    if (FAILED(hr) ||
+        !ComRegistrationMatches(false) ||
+        !ProfilesMatch({false, false, false, false, false})) {
+      std::wcerr << L"[FAIL] Repeated unregister was not idempotent.\n";
+      break;
+    }
+
+    std::wcout << L"[PASS] Repeated unregister after cleanup is idempotent.\n";
     exitCode = 0;
   } while (false);
 
