@@ -429,13 +429,13 @@ jobs:
           Start-Sleep -Seconds 2
           $tray.Refresh()
           if ($tray.HasExited) { throw "Freshly installed Suborno 1.0.7 tray process did not start." }
-          $runKey = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+          $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
           $runCommand = (Get-ItemProperty -Path $runKey -Name "SubornoIME").SubornoIME
           $expectedRunCommand = '"' + $installedExe + '" --tray'
           if ($runCommand -cne $expectedRunCommand) {
             throw "First-run startup entry is missing or points to the wrong executable: $runCommand"
           }
-          $autoStartConfigured = (Get-ItemProperty -Path "HKCU:\\Software\\Suborno" -Name "AutoStartConfigured").AutoStartConfigured
+          $autoStartConfigured = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "AutoStartConfigured").AutoStartConfigured
           if ($autoStartConfigured -ne 1) { throw "First-run auto-start preference marker was not persisted." }
           Write-Host "PASS: first launch created the per-user Run entry for Suborno.exe --tray."
           $quit = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
@@ -443,6 +443,18 @@ jobs:
           Start-Sleep -Milliseconds 500
           $tray.Refresh()
           if (-not $tray.HasExited) { throw "Suborno 1.0.7 tray process remained alive before uninstall." }
+
+          # Replay the exact --tray command persisted in HKCU Run.
+          $restartedTray = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 2
+          $restartedTray.Refresh()
+          if ($restartedTray.HasExited) { throw "Suborno failed to relaunch through its startup Run command." }
+          $quitAgain = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
+          if ($quitAgain.ExitCode -ne 0) { throw "Suborno --quit failed after startup-command replay." }
+          Start-Sleep -Milliseconds 500
+          $restartedTray.Refresh()
+          if (-not $restartedTray.HasExited) { throw "Suborno did not exit after startup-command replay." }
+          Write-Host "PASS: startup Run command relaunched the tray host after a clean process exit."
 
           $uninstaller = Join-Path $installDir "unins000.exe"
           $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"

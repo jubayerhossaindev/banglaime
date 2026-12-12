@@ -271,14 +271,15 @@ class AppHost final : public suborno::app::IAppController {
     PostQuitMessage(0);
   }
 
- private:  bool WriteAutoStartRegistration(bool enable) {
+ private:
+  bool WriteAutoStartRegistration(bool enable) {
     RegKey runKey;
     if (runKey.Create(HKEY_CURRENT_USER, kRunRegPath, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) return false;
     if (enable) {
       wchar_t exePath[MAX_PATH] = {};
       const DWORD length = GetModuleFileNameW(nullptr, exePath, ARRAYSIZE(exePath));
       if (length == 0 || length >= ARRAYSIZE(exePath)) return false;
-      const std::wstring command = std::wstring(L"\\\"") + exePath + L"\\\" --tray";
+      const std::wstring command = std::wstring(L"\"") + exePath + L"\" --tray";
       return runKey.SetString(kRunValueName, command) == ERROR_SUCCESS;
     }
     const LONG result = RegDeleteValueW(runKey.Get(), kRunValueName);
