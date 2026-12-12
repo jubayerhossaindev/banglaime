@@ -8,7 +8,7 @@ param(
   [Parameter(Mandatory=$false)][string]$ProgressLogPath
 )
 $ErrorActionPreference = "Stop"
-if ([string]::IsNullOrWhiteSpace($ProgressLogPath)) { $ProgressLogPath = "$ReportPath.progress.log" }
+if ([string]::IsNullOrWhiteSpace($ProgressLogPath)) { $ProgressLogPath = ($ReportPath + ".progress.log") }
 $script:TopbarProgressLogPath = $ProgressLogPath
 function Write-TopbarProgress([string]$Message) {
   if (-not $UseTopbar) { return }
@@ -453,7 +453,7 @@ function Test-Browser(
   [switch]$KeepCurrentProfile
 ) {
   if(!(Test-Path $driverPath)){throw "$browser driver not found: $driverPath"}
-  Write-TopbarProgress "$browser: starting WebDriver/browser session."
+  Write-TopbarProgress "${browser}: starting WebDriver/browser session."
   $title="Suborno TSF Browser Typing Validation"
   $htmlPath=Join-Path $env:RUNNER_TEMP "suborno-browser-typing.html"
   $html=@"
@@ -490,10 +490,10 @@ function Test-Browser(
     Start-Sleep -Milliseconds 250
 
     foreach($p in $SelectedProfiles) {
-      Write-TopbarProgress "$browser: starting profile $($p.Name)."
+      Write-TopbarProgress "${browser}: starting profile $($p.Name)."
       if(!$KeepCurrentProfile){Activate-Profile $p}
       foreach($field in @(@{Css="#tsf-input";Name="input"},@{Css="#tsf-area";Name="textarea"})) {
-        Write-TopbarProgress "$browser: preparing $($field.Name) for $($p.Name)."
+        Write-TopbarProgress "${browser}: preparing $($field.Name) for $($p.Name)."
         $found=WD $base "POST" "/session/$session/element" @{using="css selector";value=$field.Css}
         $element=$found.value.'element-6066-11e4-a52e-4f735466cecf'
         if(!$element){throw "$browser $($field.Name) element was not found."}
