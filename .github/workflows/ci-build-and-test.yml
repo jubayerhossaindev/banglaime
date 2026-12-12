@@ -556,7 +556,7 @@ jobs:
           }
           Write-Host "PASS: physical Top Bar mouse click -> Borno/Avro TSF activation -> verified Bengali Unicode typing in all five desktop applications."
 
-      - name: Uninstall 1.0.8 and verify cleanup/data preservation
+      - name: Uninstall 1.0.8, verify complete deletion, then reinstall immediately
         shell: pwsh
         run: |
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
@@ -663,6 +663,44 @@ jobs:
             throw "Suborno uninstall registration remains after uninstall."
           }
           Write-Host "PASS: uninstall removed COM/TSF registrations, all program files, all user settings, and AppData without restart."
+          # The new setup must run immediately after a complete uninstall.
+          $reinstallLog = Join-Path $env:RUNNER_TEMP "suborno-reinstall-after-uninstall.log"
+          $reinstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $reinstallLog + '"'
+          $reinstall = Start-Process -FilePath $setup -ArgumentList $reinstallArgs -Wait -PassThru
+          if (Test-Path $reinstallLog) { Get-Content $reinstallLog -Tail 120 }
+          if ($reinstall.ExitCode -ne 0) {
+            throw "Immediate reinstall after full uninstall failed with exit code $($reinstall.ExitCode)"
+          }
+          foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $installDir $file))) {
+              throw "Immediate reinstall is missing $file"
+            }
+          }
+          $reinstalledComPath = "Registry::HKEY_CLASSES_ROOT\CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\InProcServer32"
+          if (-not (Test-Path $reinstalledComPath)) {
+            throw "Immediate reinstall did not restore the Suborno COM registration."
+          }
+          if ((Get-Item -LiteralPath $reinstalledComPath).GetValue("") -ine (Join-Path $installDir "SubornoTSF-1.0.8.dll")) {
+            throw "Immediate reinstall COM registration points to the wrong TSF DLL."
+          }
+          Write-Host "PASS: installer ran immediately after complete uninstall without a restart."
+          
+          # Remove the second installation too and verify it leaves no files behind.
+          $secondUninstaller = Join-Path $installDir "unins000.exe"
+          $secondUninstallLog = Join-Path $env:RUNNER_TEMP "suborno-second-uninstall.log"
+          $secondUninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $secondUninstallLog + '"'
+          $secondUninstall = Start-Process -FilePath $secondUninstaller -ArgumentList $secondUninstallArgs -Wait -PassThru
+          if (Test-Path $secondUninstallLog) { Get-Content $secondUninstallLog -Tail 120 }
+          if ($secondUninstall.ExitCode -ne 0) {
+            throw "Uninstall after immediate reinstall failed with exit code $($secondUninstall.ExitCode)"
+          }
+          if (Test-Path $installDir) {
+            throw "Second uninstall left the install directory behind: $installDir"
+          }
+          if (Test-Path $reinstalledComPath) {
+            throw "Second uninstall left the Suborno COM registration behind."
+          }
+          Write-Host "PASS: second uninstall also removed all installed files and COM registration immediately."
 
       - name: Upload 1.0.8 installation, typing and uninstall diagnostics
         if: always()
