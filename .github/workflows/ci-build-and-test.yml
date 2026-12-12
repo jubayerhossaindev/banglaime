@@ -350,12 +350,30 @@ jobs:
           if ($preflight.ExitCode -ne 0) {
             throw "Direct Restart Manager graceful-close preflight failed with exit code $($preflight.ExitCode)."
           }
-          if (-not $legacyHolder.HasExited) {
-            throw "Restart Manager returned success but the original TSF DLL holder process is still alive."
-          }
-          Write-Host "PASS: direct Restart Manager preflight gracefully closed the GUI TSF lock-holder."
 
-          # Recreate the lock so the installer itself must perform the same cleanup.
+          # Restart Manager may retain a stopped process record. The native
+          # delete helper is the authoritative proof that the mapped DLL can
+          # now be unlinked immediately; no reboot-delete fallback is allowed.
+          $preflightDelete = Start-Process -FilePath $cleanupHelperExe -ArgumentList ('"' + $installDir + '" --delete-dlls') -Wait -PassThru -NoNewWindow
+          if ($preflightDelete.ExitCode -ne 0) {
+            throw "Restart Manager reported stopped, but immediate DLL deletion failed with exit code $($preflightDelete.ExitCode)."
+          }
+          if (Test-Path -LiteralPath $legacyDll) {
+            throw "The legacy DLL still exists after Restart Manager reported stopped."
+          }
+          $legacyHolder.Refresh()
+          if (-not $legacyHolder.HasExited) {
+            throw "Restart Manager reported stopped and the DLL path was deleted, but the CI lock-holder process did not exit."
+          }
+          Write-Host "PASS: Restart Manager stopped the lock-holder and native verification deleted the legacy DLL immediately."
+
+          # Recreate the registered legacy DLL and lock it again so the installer
+          # itself must execute the same graceful-shutdown and immediate-delete path.
+          Copy-Item -LiteralPath "dist\staging-x64\SubornoTSF.dll" -Destination $legacyDll -Force
+          $restoreRegistration = Start-Process -FilePath (Join-Path $env:WINDIR "System32\regsvr32.exe") -ArgumentList @("/s", ('"' + $legacyDll + '"')) -Wait -PassThru
+          if ($restoreRegistration.ExitCode -ne 0) {
+            throw "Could not restore the legacy TSF COM/profile registration before the installer test: $($restoreRegistration.ExitCode)"
+          }
           $legacyHolder = Start-Process -FilePath $lockHolderExe -ArgumentList ('"' + $legacyDll + '"') -PassThru
           Start-Sleep -Seconds 2
           $legacyHolder.Refresh()
