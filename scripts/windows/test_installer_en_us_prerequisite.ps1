@@ -185,9 +185,17 @@ Write-Host "[INFO] Original en-US input methods: $(@($originalEnglish.InputMetho
 try {
   # Case 1: Remove en-US through the supported Windows language-list API.
   $withoutEnglish = Get-WinUserLanguageList
-  if (-not $withoutEnglish.Remove("en-US")) {
-    throw "Could not remove en-US from the Windows language-list test fixture."
+  $englishIndex = -1
+  for ($index = 0; $index -lt $withoutEnglish.Count; $index++) {
+    if ($withoutEnglish[$index].LanguageTag -ieq "en-US") {
+      $englishIndex = $index
+      break
+    }
   }
+  if ($englishIndex -lt 0) {
+    throw "Could not find en-US in the Windows language-list test fixture."
+  }
+  $withoutEnglish.RemoveAt($englishIndex)
   if ($withoutEnglish.Count -eq 0) {
     $withoutEnglish = New-WinUserLanguageList -Language "en-GB"
   }
@@ -201,12 +209,15 @@ try {
   # Case 2: Keep en-US but replace the standard US keyboard with US-Dvorak.
   # A valid alternate input method remains, while 0409:00000409 is absent.
   $withoutStandardUs = Get-WinUserLanguageList
+  if (@($withoutStandardUs | Where-Object { $_.LanguageTag -ieq "en-US" }).Count -eq 0) {
+    [void]$withoutStandardUs.Add("en-US")
+  }
   $englishLanguage = $withoutStandardUs |
     Where-Object { $_.LanguageTag -ieq "en-US" } |
     Select-Object -First 1
 
   if ($null -eq $englishLanguage) {
-    throw "Could not find en-US for the standard-keyboard negative test."
+    throw "Could not add en-US for the standard-keyboard negative test."
   }
 
   $englishLanguage.InputMethodTips.Clear()
