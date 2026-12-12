@@ -323,6 +323,7 @@ begin
     Exit;
   end;
 
+  Log('Removed Suborno TSF DLL immediately; native helper verified that no Suborno TSF DLL remains.');
   Result := True;
 end;
 
