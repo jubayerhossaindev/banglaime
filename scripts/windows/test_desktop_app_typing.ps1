@@ -678,6 +678,43 @@ function Find-VSCodeExe {
   return $null
 }
 
+function Read-TextFileWithTransientLockRetry(
+  [string]$Path,
+  [int]$TimeoutMilliseconds = 1000
+) {
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMilliseconds)
+  $lastIOException = $null
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $stream = $null
+    $reader = $null
+    try {
+      $stream = [IO.File]::Open(
+        $Path,
+        [IO.FileMode]::Open,
+        [IO.FileAccess]::Read,
+        ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+      )
+      $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true)
+      return $reader.ReadToEnd()
+    } catch [System.IO.IOException] {
+      # VS Code can briefly hold the document while its save/replace completes.
+      # Retry the read; do not treat a sharing violation as a typing success.
+      $lastIOException = $_.Exception.Message
+    } finally {
+      if ($null -ne $reader) {
+        $reader.Dispose()
+      } elseif ($null -ne $stream) {
+        $stream.Dispose()
+      }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  if ($lastIOException) {
+    throw "Could not read '$Path' after ${TimeoutMilliseconds}ms because another process kept it locked: $lastIOException"
+  }
+  throw "Could not read '$Path' within ${TimeoutMilliseconds}ms."
+}
+
 function Test-VSCode(
   [string]$CodeExe,
   [object[]]$SelectedProfiles = $profiles,
@@ -716,12 +753,23 @@ function Test-VSCode(
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       $until=[DateTime]::UtcNow.AddSeconds(10);$actual=""
+      $lastVscodeReadError = $null
       do {
-        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
+        if(Test-Path -LiteralPath $file){
+          try {
+            $actual = Read-TextFileWithTransientLockRetry -Path $file -TimeoutMilliseconds 1000
+            $lastVscodeReadError = $null
+          } catch [System.IO.IOException] {
+            # The outer bounded loop continues; persistent locking will produce
+            # a clear diagnostic at the end of the existing 10-second deadline.
+            $lastVscodeReadError = $_.Exception.Message
+          }
+        }
         if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
       } while($actual.TrimEnd() -cne $p.Expected.TrimEnd() -and [DateTime]::UtcNow -lt $until)
       if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){
-        throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."
+        $readDiagnostic = if ($lastVscodeReadError) { " Last file-read error: $lastVscodeReadError" } else { "" }
+        throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'.$readDiagnostic"
       }
       $report.Add("[PASS] VS Code .txt - $($p.Name) - $actual")
       Write-TopbarProgress "VS Code: PASS for $($p.Name)."
