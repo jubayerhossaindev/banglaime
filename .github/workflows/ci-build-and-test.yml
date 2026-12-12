@@ -303,8 +303,8 @@ jobs:
           }
           Write-Host "PASS: reproduced previous Suborno TSF COM/profile registration before upgrade."
 
-          # A GUI application may veto WM_QUERYENDSESSION to protect unsaved work.
-          # Silent cleanup must report ERROR_BUSY and must not force-terminate it.
+          # Silent cleanup must not send WM_QUERYENDSESSION, WM_CLOSE, or force-close
+          # any process. A mapped TSF DLL must produce ERROR_BUSY with no side effects.
           $cleanupHelperExe = (Resolve-Path "dist\staging-x64\SubornoTsfCleanup.exe").Path
           $lockHolderExe = (Resolve-Path "dist\staging-x64\suborno_tsf_dll_lock_holder.exe").Path
           $refusingHolder = Start-Process -FilePath $lockHolderExe -ArgumentList ('"' + $legacyDll + '" --refuse-shutdown') -PassThru
@@ -319,12 +319,12 @@ jobs:
             throw "Silent cleanup should return ERROR_BUSY (170) when an application refuses shutdown; received $($refusingCleanup.ExitCode)."
           }
           if ($refusingHolder.HasExited) {
-            throw "Silent cleanup force-closed an application that refused WM_QUERYENDSESSION."
+            throw "Silent cleanup shut down a DLL holder instead of refusing without side effects."
           }
           if (-not (Test-Path -LiteralPath $legacyDll)) {
             throw "Silent cleanup deleted a TSF DLL while its refusing application was still alive."
           }
-          Write-Host "PASS: silent cleanup preserved the refusing application and locked DLL (ERROR_BUSY 170); no force-close occurred."
+          Write-Host "PASS: silent cleanup left the refusing application and locked DLL untouched (ERROR_BUSY 170); no shutdown was requested."
           Stop-Process -Id $refusingHolder.Id -Force
           if (-not $refusingHolder.WaitForExit(10000)) {
             throw "Could not release the CI-only refusing DLL lock-holder after the safety test."
@@ -708,6 +708,10 @@ jobs:
             throw "The uninstall lock-holder failed to load the current Suborno TSF DLL."
           }
           Write-Host "PASS: a separate process is holding the current Suborno TSF DLL open during uninstall."
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
+          $appDataPath = Join-Path $env:APPDATA "Suborno"
+          $sentinelFile = Join-Path $appDataPath "uninstall-removal-sentinel.txt"
           $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"
           $uninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
 
@@ -729,8 +733,8 @@ jobs:
               (Get-Item -LiteralPath $inprocPath).GetValue("") -ine $installedDll) {
             throw "Silent uninstall changed COM registration despite the locked DLL."
           }
-          if (-not (Test-Path -LiteralPath (Join-Path $env:APPDATA "Suborno\\uninstall-removal-sentinel.txt")) -or
-              -not (Test-Path -LiteralPath "HKCU:\\Software\\Suborno")) {
+          if (-not (Test-Path -LiteralPath $sentinelFile) -or
+              -not (Test-Path -LiteralPath "HKCU:\Software\Suborno")) {
             throw "Silent uninstall changed user data/settings despite refusing the locked DLL."
           }
           Write-Host "PASS: silent uninstall refused the locked DLL and left application, COM, and user data untouched."
