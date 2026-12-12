@@ -156,9 +156,9 @@ jobs:
           path: dist/installer/Suborno-Setup-x64.exe
 
   windows-x64-installer-e2e:
-    name: Windows x64 legacy upgrade, TSF typing & uninstall E2E
+    name: Windows Server 2022 legacy upgrade, TSF typing, desktop apps & uninstall E2E
     needs: windows-x64-full-build-test-and-installer
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 15
     steps:
       - name: Checkout repository for desktop application test scripts
@@ -352,6 +352,10 @@ jobs:
           }
           if (Test-Path $report) { Get-Content $report }
           else { throw "Desktop application typing report was not generated." }
+          $desktopReport = Get-Content -Raw $report
+          if ($desktopReport -notmatch '\[PASS\] WordPad -') {
+            throw "WordPad real-keyboard typing verification did not PASS on Windows Server 2022."
+          }
 
       - name: Uninstall 1.0.6 and verify cleanup/data preservation
         shell: pwsh
