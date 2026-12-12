@@ -170,12 +170,16 @@ if($UseTopbar) {
   if([string]::IsNullOrWhiteSpace($SubornoExePath)) {
     throw "-SubornoExePath is required when -UseTopbar is specified."
   }
+  if([string]::IsNullOrWhiteSpace($ProfileActivator)) {
+    throw "-ProfileActivator is required as the read-only TSF verifier when -UseTopbar is specified."
+  }
   $SubornoExePath = (Resolve-Path -LiteralPath $SubornoExePath).Path
+  $profileVerifier = (Resolve-Path -LiteralPath $ProfileActivator).Path
   $profiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic","Avro Phonetic") })
   if($profiles.Count -ne 2) {
     throw "Top Bar E2E must include exactly the Borno and Avro profiles."
   }
-  $report.Add("Activation path: physical Top Bar mouse clicks (no test-only profile activator).")
+  $report.Add("Activation path: physical Top Bar mouse clicks; read-only TSF profile verification.")
   $report.Add("Layouts: Borno Phonetic, Avro Phonetic")
 } else {
   if([string]::IsNullOrWhiteSpace($ProfileActivator)) {
@@ -290,8 +294,13 @@ function Select-Layout-FromTopbar($p) {
     throw "The Top Bar layout menu remained open after selecting $($p.Name)."
   }
   Start-Sleep -Milliseconds 500
+  $verification = Start-Process -FilePath $profileVerifier -ArgumentList ('--verify-active "' + $p.Guid + '"') -Wait -PassThru -NoNewWindow
+  if($verification.ExitCode -ne 0) {
+    throw "Top Bar clicked $($p.Name), but the independent TSF query did not confirm that profile as active."
+  }
+  $report.Add("[PASS] TSF read-only query confirmed active profile: $($p.Name).")
   $report.Add("[PASS] Top Bar click selected $($p.Name).")
-  Write-Host "[PASS] Top Bar click selected $($p.Name)."
+  Write-Host "[PASS] TSF read-only query confirmed active profile: $($p.Name)."
 }
 
 function Stop-ActivationHost {
