@@ -4,8 +4,6 @@ param(
   [Parameter(Mandatory=$true)][string]$ReportPath
 )
 $ErrorActionPreference = "Stop"
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
 
 $code = @'
 using System;
@@ -18,12 +16,32 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll")] static extern IntPtr ActivateKeyboardLayout(IntPtr hkl, uint flags);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
+  [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref POINT point);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
   public static IntPtr ActivateUS() {
     IntPtr h=LoadKeyboardLayoutW("00000409",0x81);
     if(h==IntPtr.Zero) throw new Exception("English US keyboard table unavailable");
     ActivateKeyboardLayout(h,0); return h;
   }
   public static void Foreground(IntPtr h) { if(h!=IntPtr.Zero){ShowWindow(h,9);SetForegroundWindow(h);} }
+  public static void ClickClientCenter(IntPtr h) {
+    if(h==IntPtr.Zero) throw new Exception("Notepad window handle is zero");
+    ShowWindow(h,3);
+    SetForegroundWindow(h);
+    Thread.Sleep(150);
+    RECT r;
+    if(!GetClientRect(h,out r)) throw new Exception("GetClientRect failed");
+    POINT p=new POINT(); p.X=(r.Right-r.Left)/2; p.Y=(r.Bottom-r.Top)/2;
+    if(!ClientToScreen(h,ref p)) throw new Exception("ClientToScreen failed");
+    SetCursorPos(p.X,p.Y);
+    mouse_event(0x0002,0,0,0,UIntPtr.Zero);
+    mouse_event(0x0004,0,0,0,UIntPtr.Zero);
+    Thread.Sleep(150);
+  }
   static void Key(byte vk,bool up){keybd_event(vk,0,up?2u:0u,UIntPtr.Zero);}
   public static void Press(byte vk){Key(vk,false);Key(vk,true);}
   public static void Chord(byte modifier,byte key){Key(modifier,false);Press(key);Key(modifier,true);}
@@ -85,22 +103,9 @@ function Test-Notepad {
       if(!$window){Start-Sleep -Milliseconds 250}
     } while(!$window -and [DateTime]::UtcNow -lt $until)
     if(!$window){throw "Notepad window not found for $leaf."}
-    $root=[System.Windows.Automation.AutomationElement]::FromHandle($window.MainWindowHandle)
-    $cond=[System.Windows.Automation.PropertyCondition]::new(
-      [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-      [System.Windows.Automation.ControlType]::Edit)
-    $edit=$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$cond)
-    if(!$edit){
-      $cond=[System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Document)
-      $edit=$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$cond)
-    }
-    if(!$edit){throw "Notepad edit control not exposed through UI Automation."}
     try {
       Activate-Profile $p
-      $edit.SetFocus()
-      [SubornoPhysicalKeyboard]::Foreground($window.MainWindowHandle)
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 200
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
