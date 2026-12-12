@@ -337,6 +337,33 @@ jobs:
             throw "The legacy TSF DLL lock-holder did not start successfully."
           }
           Write-Host "PASS: a separate process is holding the previous registered SubornoTSF.dll open."
+
+          # Capture native Restart Manager diagnostics before invoking Inno Setup.
+          # This makes RM's application classification/status visible when
+          # graceful shutdown fails, instead of hiding the helper's stderr.
+          $preflightStdout = Join-Path $env:RUNNER_TEMP "suborno-rm-preflight.stdout.log"
+          $preflightStderr = Join-Path $env:RUNNER_TEMP "suborno-rm-preflight.stderr.log"
+          $preflight = Start-Process -FilePath $cleanupHelperExe -ArgumentList ('"' + $installDir + '" --silent') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $preflightStdout -RedirectStandardError $preflightStderr
+          if (Test-Path $preflightStdout) { Get-Content $preflightStdout }
+          if (Test-Path $preflightStderr) { Get-Content $preflightStderr }
+          $legacyHolder.Refresh()
+          if ($preflight.ExitCode -ne 0) {
+            throw "Direct Restart Manager graceful-close preflight failed with exit code $($preflight.ExitCode)."
+          }
+          if (-not $legacyHolder.HasExited) {
+            throw "Restart Manager returned success but the original TSF DLL holder process is still alive."
+          }
+          Write-Host "PASS: direct Restart Manager preflight gracefully closed the GUI TSF lock-holder."
+
+          # Recreate the lock so the installer itself must perform the same cleanup.
+          $legacyHolder = Start-Process -FilePath $lockHolderExe -ArgumentList ('"' + $legacyDll + '"') -PassThru
+          Start-Sleep -Seconds 2
+          $legacyHolder.Refresh()
+          if ($legacyHolder.HasExited) {
+            throw "The recreated legacy TSF DLL lock-holder did not start successfully."
+          }
+          Write-Host "PASS: recreated legacy DLL lock for the actual installer upgrade test."
+
           $installLog = Join-Path $env:RUNNER_TEMP "suborno-install-1.0.8.log"
           $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $installLog + '"'
           Write-Host "E2E: installing Suborno 1.0.8 while the previous SubornoTSF.dll is locked."
