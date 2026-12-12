@@ -7,7 +7,6 @@
 #include "../src/tsf/Globals.h"
 
 #include <array>
-#include <cwchar>
 #include <iostream>
 #include <iterator>
 #include <string>
@@ -166,7 +165,6 @@ int wmain(int argc, wchar_t** argv) {
       std::wcerr << L"[FAIL] CI runner already has Suborno TSF registration; refusing to overwrite it.\n";
       break;
     }
-
 
     HRESULT hr = registerServer();
     PrintResult(L"[INFO] Test-only TSF registration", hr);
