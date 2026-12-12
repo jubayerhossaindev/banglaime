@@ -305,7 +305,8 @@ jobs:
 
           # A GUI application may veto WM_QUERYENDSESSION to protect unsaved work.
           # Silent cleanup must report ERROR_BUSY and must not force-terminate it.
-          $cleanupHelperExe = (Resolve-Path "dist\\staging-x64\\SubornoTsfCleanup.exe").Path
+          $cleanupHelperExe = (Resolve-Path "dist\staging-x64\SubornoTsfCleanup.exe").Path
+          $lockHolderExe = (Resolve-Path "dist\staging-x64\suborno_tsf_dll_lock_holder.exe").Path
           $refusingHolder = Start-Process -FilePath $lockHolderExe -ArgumentList ('"' + $legacyDll + '" --refuse-shutdown') -PassThru
           Start-Sleep -Seconds 2
           $refusingHolder.Refresh()
@@ -329,7 +330,6 @@ jobs:
             throw "Could not release the CI-only refusing DLL lock-holder after the safety test."
           }
 
-          $lockHolderExe = (Resolve-Path "dist\\staging-x64\\suborno_tsf_dll_lock_holder.exe").Path
           $legacyHolder = Start-Process -FilePath $lockHolderExe -ArgumentList ('"' + $legacyDll + '"') -PassThru
           Start-Sleep -Seconds 2
           $legacyHolder.Refresh()
