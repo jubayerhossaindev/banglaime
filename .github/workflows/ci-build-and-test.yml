@@ -417,6 +417,7 @@ jobs:
             throw "Could not release the CI-only legacy DLL lock-holder after the refusal test."
           }
           $installLog = Join-Path $env:RUNNER_TEMP "suborno-install-1.0.8.log"
+          $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $installLog + '"'
           Write-Host "E2E: retrying silent Setup after the DLL lock has been released."
           $install = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
           if (Test-Path $installLog) { Get-Content $installLog -Tail 140 }
