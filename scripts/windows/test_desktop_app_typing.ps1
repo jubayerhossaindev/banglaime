@@ -794,6 +794,45 @@ try {
     Start-SubornoTopbarHost
     Assert-ActivationHostAlive
   }
+  if($UseTopbar) {
+    $topbarProfiles = @(
+      $profiles | Where-Object { $_.Name -eq "Borno Phonetic" },
+      $profiles | Where-Object { $_.Name -eq "Avro Phonetic" }
+    )
+    if($topbarProfiles.Count -ne 2 -or @($topbarProfiles | Where-Object { $_.Guid }).Count -ne 2) {
+      throw "Top Bar E2E requires exactly the Borno Phonetic and Avro Phonetic profiles."
+    }
+
+    Write-Host "[TOPBAR E2E] 1/5: real Top Bar click -> Notepad typing."
+    Test-Notepad -SelectedProfiles $topbarProfiles
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-Host "[TOPBAR E2E] 2/5: real Top Bar click -> Chrome input/textarea typing."
+    Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9525 -SelectedProfiles $topbarProfiles
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-Host "[TOPBAR E2E] 3/5: real Top Bar click -> Edge input/textarea typing."
+    Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9526 -SelectedProfiles $topbarProfiles
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-Host "[TOPBAR E2E] 4/5: real Top Bar click -> VS Code TXT typing."
+    $codeExe = Find-VSCodeExe
+    if(-not $codeExe) { throw "VS Code Code.exe is unavailable for Top Bar E2E." }
+    Test-VSCode -CodeExe $codeExe -SelectedProfiles $topbarProfiles
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-Host "[TOPBAR E2E] 5/5: real Top Bar click -> Windows Terminal PowerShell input."
+    $terminalExe = Find-WindowsTerminalExe
+    if(-not $terminalExe) { throw "Windows Terminal wt.exe is unavailable for Top Bar E2E." }
+    $terminalStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles $topbarProfiles
+    if($terminalStatus -ne "PASS") { throw "Windows Terminal Top Bar typing returned $terminalStatus." }
+    $report.Add("[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal.")
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Stop-SubornoTopbarHost
+    Write-Host "PASS: physical Top Bar click -> Borno/Avro -> verified Bengali Unicode typing in all five desktop applications."
+    exit 0
+  }
+
   if($OnlyWordPad) {
     $wordPadStatus=Test-WordPad (Find-WordPadExe)
     if($wordPadStatus -ne "PASS"){throw "WordPad is not available or its real-keyboard typing test did not pass."}
