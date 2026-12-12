@@ -11,11 +11,12 @@
 #endif
 
 #define MyAppName "Suborno"
-#define MyAppVersion "1.0.7"
-#define MyAppVersionFull "1.0.7.0"
+#define MyAppVersion "1.0.8"
+#define MyAppVersionFull "1.0.8.0"
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
-#define MyTsfDllName "SubornoTSF.dll"
+#define MyTsfDllSourceName "SubornoTSF.dll"
+#define MyTsfDllName "SubornoTSF-1.0.8.dll"
 #define MyTsfClsid "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 
 [Setup]
@@ -49,7 +50,7 @@ PrivilegesRequired=admin
 ; Use Windows Restart Manager to close apps holding the installed executable or TSF DLL.
 ; Do not auto-restart the tray host during an in-place upgrade.
 CloseApplications=yes
-CloseApplicationsFilter=Suborno.exe,SubornoTSF.dll
+CloseApplicationsFilter=Suborno.exe,SubornoTSF*.dll
 RestartApplications=no
 AlwaysRestart=no
 RestartIfNeededByRun=no
@@ -66,7 +67,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
 Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StagingDir}\{#MyTsfDllName}"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit
+Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#MyTsfDllName}"; Flags: ignoreversion regserver 64bit uninsrestartdelete
 Source: "{#StagingDir}\LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
@@ -94,6 +95,12 @@ Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; 
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
 
 [Code]
+const
+  MOVEFILE_DELAY_UNTIL_REBOOT = 4;
+
+function MoveFileExForDelayedDelete(ExistingFileName: String; NewFileName: Integer; Flags: Cardinal): Boolean;
+external 'MoveFileExW@kernel32.dll stdcall';
+
 function CompareVersions(const V1, V2: String): Integer;
 var
   P1, P2, I: Integer;
@@ -305,6 +312,37 @@ begin
   end;
 end;
 
+procedure CleanupLegacyTsfDll();
+var
+  LegacyDllPath: String;
+begin
+  { Releases before 1.0.8 installed the TSF server at the stable filename.
+    A TSF client may still have that image mapped after uninstall. The current
+    release uses a versioned filename, so it can be registered immediately;
+    remove the legacy path now or queue its deletion without blocking setup. }
+  LegacyDllPath := ExpandConstant('{app}\\SubornoTSF.dll');
+  if not FileExists(LegacyDllPath) then Exit;
+
+  if DeleteFile(LegacyDllPath) then
+  begin
+    Log('Removed legacy SubornoTSF.dll from the previous release.');
+    Exit;
+  end;
+
+  if MoveFileExForDelayedDelete(LegacyDllPath, 0, MOVEFILE_DELAY_UNTIL_REBOOT) then
+  begin
+    Log('Legacy SubornoTSF.dll is still loaded; queued its removal for the next Windows restart. New version is active from the versioned DLL path.');
+    if not WizardSilent() then
+      MsgBox('Suborno was installed successfully. A previous TSF DLL is still loaded by Windows and will be removed at the next restart. The new Suborno version is active now; you do not need to restart to use it.', mbInformation, MB_OK);
+  end
+  else
+  begin
+    Log('WARNING: Legacy SubornoTSF.dll could not be deleted or scheduled for deletion. Close all text applications and retry cleanup.');
+    if not WizardSilent() then
+      MsgBox('The new Suborno version was installed, but Windows would not schedule removal of the previous TSF DLL. Close all text applications and restart Windows to finish cleanup.', mbError, MB_OK);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
@@ -327,7 +365,8 @@ begin
         Abort();
       end;
     end;
-    Log('Verified COM CLSID and TSF LanguageProfile registration for SubornoTSF.dll.');
+    Log('Verified COM CLSID and TSF LanguageProfile registration for {#MyTsfDllName}.');
+    CleanupLegacyTsfDll();
   end;
 end;
 
