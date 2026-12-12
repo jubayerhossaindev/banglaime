@@ -83,30 +83,96 @@ DWORD GetAffectedProcesses(DWORD sessionHandle,
   return ERROR_MORE_DATA;
 }
 
-std::vector<std::wstring> FindSubornoTsfDlls(const std::filesystem::path& directory) {
-  std::vector<std::wstring> filePaths;
+DWORD FindSubornoTsfDlls(const std::filesystem::path& directory,
+                          std::vector<std::wstring>& filePaths) {
+  filePaths.clear();
   std::error_code error;
-  if (!std::filesystem::is_directory(directory, error) || error) {
-    return filePaths;
+  const std::filesystem::file_status directoryStatus =
+      std::filesystem::status(directory, error);
+
+  if (error == std::errc::no_such_file_or_directory ||
+      error == std::errc::not_a_directory) {
+    return ERROR_SUCCESS;
+  }
+  if (error) {
+    return error.value() > 0 ? static_cast<DWORD>(error.value()) : ERROR_ACCESS_DENIED;
+  }
+  if (!std::filesystem::exists(directoryStatus)) {
+    return ERROR_SUCCESS;
+  }
+  if (!std::filesystem::is_directory(directoryStatus)) {
+    return ERROR_DIRECTORY;
   }
 
-  for (std::filesystem::directory_iterator iterator(directory, error), end;
-       !error && iterator != end; iterator.increment(error)) {
-    const auto& entry = *iterator;
-    if (!entry.is_regular_file(error) || error) {
-      continue;
+  std::filesystem::directory_iterator iterator(directory, error);
+  if (error) {
+    return error.value() > 0 ? static_cast<DWORD>(error.value()) : ERROR_ACCESS_DENIED;
+  }
+
+  const std::filesystem::directory_iterator end;
+  while (iterator != end) {
+    const std::filesystem::directory_entry& entry = *iterator;
+    const bool regularFile = entry.is_regular_file(error);
+    if (error) {
+      return error.value() > 0 ? static_cast<DWORD>(error.value()) : ERROR_ACCESS_DENIED;
     }
 
-    const std::wstring filename = entry.path().filename().wstring();
-    if (filename.size() >= 13 &&
-        _wcsnicmp(filename.c_str(), L"SubornoTSF", 10) == 0 &&
-        _wcsicmp(entry.path().extension().c_str(), L".dll") == 0) {
-      filePaths.push_back(entry.path().native());
+    if (regularFile) {
+      const std::wstring filename = entry.path().filename().wstring();
+      if (filename.size() >= 13 &&
+          _wcsnicmp(filename.c_str(), L"SubornoTSF", 10) == 0 &&
+          _wcsicmp(entry.path().extension().c_str(), L".dll") == 0) {
+        filePaths.push_back(entry.path().native());
+      }
+    }
+
+    iterator.increment(error);
+    if (error) {
+      return error.value() > 0 ? static_cast<DWORD>(error.value()) : ERROR_ACCESS_DENIED;
     }
   }
 
   std::sort(filePaths.begin(), filePaths.end());
-  return filePaths;
+  return ERROR_SUCCESS;
+}
+
+DWORD DeleteSubornoTsfDlls(const std::filesystem::path& directory) {
+  std::vector<std::wstring> filePaths;
+  DWORD status = FindSubornoTsfDlls(directory, filePaths);
+  if (status != ERROR_SUCCESS) {
+    return status;
+  }
+
+  for (const std::wstring& filePath : filePaths) {
+    std::error_code error;
+    const bool removed = std::filesystem::remove(std::filesystem::path(filePath), error);
+    if (error) {
+      std::wcerr << L"Could not immediately delete TSF DLL: " << filePath
+                 << L" (" << error.value() << L")\\n";
+      return error.value() > 0 ? static_cast<DWORD>(error.value()) : ERROR_ACCESS_DENIED;
+    }
+
+    const bool stillExists = std::filesystem::exists(std::filesystem::path(filePath), error);
+    if (error || stillExists) {
+      std::wcerr << L"TSF DLL still exists after deletion attempt: " << filePath << L"\\n";
+      return error.value() > 0 ? static_cast<DWORD>(error.value()) : ERROR_ACCESS_DENIED;
+    }
+    if (removed) {
+      std::wcout << L"Removed Suborno TSF DLL immediately: " << filePath << L"\\n";
+    }
+  }
+
+  std::vector<std::wstring> remainingFiles;
+  status = FindSubornoTsfDlls(directory, remainingFiles);
+  if (status != ERROR_SUCCESS) {
+    return status;
+  }
+  if (!remainingFiles.empty()) {
+    std::wcerr << L"Suborno TSF DLLs remain after deletion.\\n";
+    return ERROR_BUSY;
+  }
+
+  return ERROR_SUCCESS;
 }
 
 std::wstring FormatAffectedProcesses(const std::vector<RM_PROCESS_INFO>& processes) {
@@ -127,7 +193,13 @@ std::wstring FormatAffectedProcesses(const std::vector<RM_PROCESS_INFO>& process
 }
 
 int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
-  const std::vector<std::wstring> dllPaths = FindSubornoTsfDlls(directory);
+  std::vector<std::wstring> dllPaths;
+  const DWORD enumerationStatus = FindSubornoTsfDlls(directory, dllPaths);
+  if (enumerationStatus != ERROR_SUCCESS) {
+    std::wcerr << L"Could not safely enumerate the Suborno installation directory: "
+               << enumerationStatus << L"\\n";
+    return static_cast<int>(enumerationStatus);
+  }
   if (dllPaths.empty()) {
     return ERROR_SUCCESS;
   }
@@ -234,9 +306,17 @@ int wmain(int argc, wchar_t* argv[]) {
     return ERROR_INVALID_PARAMETER;
   }
 
+  const std::filesystem::path installDirectory(argv[1]);
+  const bool deleteDlls = argc >= 3 && _wcsicmp(argv[2], L"--delete-dlls") == 0;
   const bool silent = argc >= 3 && _wcsicmp(argv[2], L"--silent") == 0;
+  if (argc > 3 || (argc >= 3 && !deleteDlls && !silent)) {
+    return ERROR_INVALID_PARAMETER;
+  }
   try {
-    return CloseTsfDllUsers(std::filesystem::path(argv[1]), silent);
+    if (deleteDlls) {
+      return static_cast<int>(DeleteSubornoTsfDlls(installDirectory));
+    }
+    return CloseTsfDllUsers(installDirectory, silent);
   } catch (const std::filesystem::filesystem_error& exception) {
     std::wcerr << L"Filesystem error while locating Suborno TSF DLLs: "
                << exception.what() << L"\n";
