@@ -334,7 +334,7 @@ begin
   end;
 end;
 
-function CloseSubornoTsfUsers(var ErrorMessage: String): Boolean;
+function CloseSubornoTsfUsers(var ErrorMessage: String; Silent: Boolean): Boolean;
 var
   ResultCode: Integer;
   CleanupExecutable: String;
@@ -344,7 +344,7 @@ begin
   ExtractTemporaryFile('SubornoTsfCleanup.exe');
   CleanupExecutable := ExpandConstant('{tmp}\SubornoTsfCleanup.exe');
   CleanupArguments := '"' + ExpandConstant('{app}') + '"';
-  if WizardSilent() or UninstallSilent then
+  if Silent then
     CleanupArguments := CleanupArguments + ' --silent';
 
   if not Exec(CleanupExecutable, CleanupArguments, '', SW_HIDE,
@@ -383,6 +383,7 @@ begin
 
   if FileExists(DllPath) then
   begin
+    Log('Unregistering installed Suborno TSF server: ' + DllPath);
     if not Exec(ExpandConstant('{sys}\regsvr32.exe'),
                 '/u /s "' + DllPath + '"', '', SW_HIDE,
                 ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
@@ -438,6 +439,7 @@ var
   ResultCode: Integer;
 begin
   Result := '';
+  NeedsRestart := False;
   AppExePath := ExpandConstant('{app}\{#MyAppExeName}');
 
   if FileExists(AppExePath) then
@@ -450,7 +452,7 @@ begin
     end;
   end;
 
-  if not CloseSubornoTsfUsers(ErrorMessage) then
+  if not CloseSubornoTsfUsers(ErrorMessage, WizardSilent()) then
   begin
     Result := ErrorMessage;
     Exit;
@@ -489,7 +491,7 @@ begin
     end;
   end;
 
-  if not CloseSubornoTsfUsers(ErrorMessage) then
+  if not CloseSubornoTsfUsers(ErrorMessage, UninstallSilent) then
   begin
     if not UninstallSilent then
       MsgBox(ErrorMessage, mbError, MB_OK);
@@ -514,6 +516,13 @@ begin
   begin
     if not UninstallSilent then
       MsgBox('Windows could not immediately remove every Suborno TSF DLL. Uninstall has stopped; no files were scheduled for deletion at restart.', mbError, MB_OK);
+    Exit;
+  end;
+
+  if not RemoveCurrentUserSubornoData(ErrorMessage) then
+  begin
+    if not UninstallSilent then
+      MsgBox(ErrorMessage, mbError, MB_OK);
     Exit;
   end;
 
