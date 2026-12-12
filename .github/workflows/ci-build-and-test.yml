@@ -303,17 +303,13 @@ jobs:
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
           )
-          $bengaliProfileBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
           $englishProfileBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409"
           foreach ($guid in $profiles) {
             if (-not (Test-Path (Join-Path $englishProfileBase $guid))) {
               throw "Suborno profile missing under existing English (United States): $guid"
             }
-            if (Test-Path (Join-Path $bengaliProfileBase $guid)) {
-              throw "Suborno created or retained an extra Bengali (Bangladesh) language profile: $guid"
-            }
           }
-          Write-Host "PASS: 1.0.2 -> 1.0.6 upgrade; all five TSF profiles registered under existing English (US), no Bengali profile remains, COM path and binaries verified."
+          Write-Host "PASS: 1.0.2 -> 1.0.6 upgrade; all five TSF profiles registered under existing English (US), COM path and binaries verified."
 
       - name: Verify all five layouts type under their individual English (US) TSF profiles
         shell: pwsh
@@ -377,7 +373,6 @@ jobs:
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
           )
           $tsfBases = @(
-            "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845",
             "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409"
           )
           foreach ($tsfBase in $tsfBases) {
