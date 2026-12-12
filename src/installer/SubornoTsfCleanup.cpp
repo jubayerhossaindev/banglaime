@@ -148,17 +148,17 @@ DWORD DeleteSubornoTsfDlls(const std::filesystem::path& directory) {
     const bool removed = std::filesystem::remove(std::filesystem::path(filePath), error);
     if (error) {
       std::wcerr << L"Could not immediately delete TSF DLL: " << filePath
-                 << L" (" << error.value() << L")\\n";
+                 << L" (" << error.value() << L")\n";
       return error.value() > 0 ? static_cast<DWORD>(error.value()) : ERROR_ACCESS_DENIED;
     }
 
     const bool stillExists = std::filesystem::exists(std::filesystem::path(filePath), error);
     if (error || stillExists) {
-      std::wcerr << L"TSF DLL still exists after deletion attempt: " << filePath << L"\\n";
+      std::wcerr << L"TSF DLL still exists after deletion attempt: " << filePath << L"\n";
       return error.value() > 0 ? static_cast<DWORD>(error.value()) : ERROR_ACCESS_DENIED;
     }
     if (removed) {
-      std::wcout << L"Removed Suborno TSF DLL immediately: " << filePath << L"\\n";
+      std::wcout << L"Removed Suborno TSF DLL immediately: " << filePath << L"\n";
     }
   }
 
@@ -168,7 +168,7 @@ DWORD DeleteSubornoTsfDlls(const std::filesystem::path& directory) {
     return status;
   }
   if (!remainingFiles.empty()) {
-    std::wcerr << L"Suborno TSF DLLs remain after deletion.\\n";
+    std::wcerr << L"Suborno TSF DLLs remain after deletion.\n";
     return ERROR_BUSY;
   }
 
@@ -197,7 +197,7 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
   const DWORD enumerationStatus = FindSubornoTsfDlls(directory, dllPaths);
   if (enumerationStatus != ERROR_SUCCESS) {
     std::wcerr << L"Could not safely enumerate the Suborno installation directory: "
-               << enumerationStatus << L"\\n";
+               << enumerationStatus << L"\n";
     return static_cast<int>(enumerationStatus);
   }
   if (dllPaths.empty()) {
@@ -302,7 +302,7 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
 
 int wmain(int argc, wchar_t* argv[]) {
   if (argc < 2 || argv[1] == nullptr || argv[1][0] == L'\0') {
-    std::wcerr << L"Usage: SubornoTsfCleanup.exe <install-directory> [--silent]\n";
+    std::wcerr << L"Usage: SubornoTsfCleanup.exe <install-directory> [--silent|--delete-dlls]\n";
     return ERROR_INVALID_PARAMETER;
   }
 
