@@ -90,16 +90,30 @@ DWORD WaitForAffectedProcessesToExit(
     DWORD sessionHandle, std::vector<RM_PROCESS_INFO>& processes,
     DWORD timeoutMilliseconds) {
   const ULONGLONG deadline = GetTickCount64() + timeoutMilliseconds;
+  DWORD lastQueryError = ERROR_SUCCESS;
   for (;;) {
     const DWORD status = GetAffectedProcesses(sessionHandle, processes);
-    if (status != ERROR_SUCCESS) {
+    if (status == ERROR_SUCCESS) {
+      lastQueryError = ERROR_SUCCESS;
+      if (processes.empty()) {
+        return ERROR_SUCCESS;
+      }
+    } else if (status == ERROR_BUSY || status == ERROR_SEM_TIMEOUT) {
+      // Restart Manager can transiently hold its resource-list mutex while
+      // processing the shutdown request. Retry until the verification deadline.
+      lastQueryError = status;
+    } else {
+      std::wcerr << L"RmGetList failed while verifying shutdown: "
+                 << status << L"\n";
       return status;
     }
-    if (processes.empty()) {
-      return ERROR_SUCCESS;
-    }
+
     if (GetTickCount64() >= deadline) {
-      return ERROR_BUSY;
+      if (lastQueryError != ERROR_SUCCESS) {
+        std::wcerr << L"RmGetList remained temporarily unavailable after shutdown: "
+                   << lastQueryError << L"\n";
+      }
+      return ERROR_TIMEOUT;
     }
     Sleep(100);
   }
@@ -205,7 +219,7 @@ std::wstring FormatAffectedProcesses(const std::vector<RM_PROCESS_INFO>& process
     if (!output.empty()) {
       output += L"\r\n";
     }
-    output += L"• ";
+    output += L"* ";
     output += process.strAppName[0] != L'\0'
                   ? process.strAppName
                   : L"Unknown application";
@@ -267,13 +281,14 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
 
   // First ask applications to close normally so users can save their work.
   status = RmShutdown(session.handle(), 0, nullptr);
+  std::wcerr << L"RmShutdown returned status: " << status << L"\n";
   if (status != ERROR_SUCCESS && status != ERROR_FAIL_SHUTDOWN) {
     std::wcerr << L"Graceful RmShutdown failed: " << status << L"\n";
   }
 
   status = WaitForAffectedProcessesToExit(
       session.handle(), affectedProcesses, 5000);
-  if (status != ERROR_SUCCESS && status != ERROR_BUSY) {
+  if (status != ERROR_SUCCESS && status != ERROR_TIMEOUT) {
     std::wcerr << L"Could not verify TSF DLL users after graceful shutdown: "
                << status << L"\n";
     return static_cast<int>(status);
