@@ -182,6 +182,18 @@ HRESULT UnregisterServer() {
     return E_FAIL;
   }
 
+  // TSF registration APIs remove each profile and category, but Windows can
+  // retain the now-empty CTF TIP owner key. Remove that Suborno-owned registry
+  // tree explicitly after every TSF API unregistration succeeded; otherwise
+  // installers see a stale TIP registration and cannot complete an upgrade.
+  const std::wstring tipKeyPath =
+      std::wstring(L"SOFTWARE\\Microsoft\\CTF\\TIP\\") + clsidStr;
+  const LONG tipStatus =
+      RegKey::RecurseDeleteKey(HKEY_LOCAL_MACHINE, tipKeyPath.c_str());
+  if (tipStatus != ERROR_SUCCESS) {
+    return HRESULT_FROM_WIN32(tipStatus);
+  }
+
   const std::wstring keyPath = std::wstring(L"CLSID\\") + clsidStr;
   const LONG status = RegKey::RecurseDeleteKey(HKEY_CLASSES_ROOT, keyPath.c_str());
   return status == ERROR_SUCCESS ? S_OK : HRESULT_FROM_WIN32(status);
