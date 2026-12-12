@@ -388,7 +388,7 @@ jobs:
           }
 
           # Seed disposable user data; full uninstall must remove every marker.
-          $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "installer-preservation-test.txt"
+          $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "uninstall-removal-sentinel.txt"
           New-Item -Path "HKCU:\Software\Suborno" -Force | Out-Null
           New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerRemovalSentinel" -Value "delete-me" -PropertyType String -Force | Out-Null
           New-Item -ItemType Directory -Path (Split-Path $sentinelFile) -Force | Out-Null
