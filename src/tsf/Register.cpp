@@ -50,11 +50,18 @@ bool IsLayoutEnabled(const suborno::engine::SettingsState& settings,
   return std::ranges::find(settings.enabledLayouts, layout) != settings.enabledLayouts.end();
 }
 
-void UnregisterProfileSet(ITfInputProcessorProfileMgr* profileManager, LANGID languageId) {
-  if (!profileManager) return;
+HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr* profileManager, LANGID languageId) {
+  if (!profileManager) return E_POINTER;
+
+  HRESULT firstFailure = S_OK;
   for (const ProfileItem& item : kProfileItems) {
-    profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *item.guid, 0);
+    const HRESULT hr =
+        profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *item.guid, 0);
+    if (FAILED(hr) && SUCCEEDED(firstFailure)) {
+      firstFailure = hr;
+    }
   }
+  return firstFailure;
 }
 }  // namespace
 
@@ -92,21 +99,24 @@ BOOL RegisterServer() {
   return TRUE;
 }
 
-void UnregisterServer() {
+HRESULT UnregisterServer() {
   wchar_t clsidStr[CLSID_STRLEN + 1] = {};
   if (!CLSIDToString(SubornoTSFCLSID, clsidStr, ARRAYSIZE(clsidStr))) {
-    return;
+    return E_FAIL;
   }
+
   const std::wstring keyPath = std::wstring(L"CLSID\\") + clsidStr;
-  RegKey::RecurseDeleteKey(HKEY_CLASSES_ROOT, keyPath.c_str());
+  const LONG status = RegKey::RecurseDeleteKey(HKEY_CLASSES_ROOT, keyPath.c_str());
+  return status == ERROR_SUCCESS ? S_OK : HRESULT_FROM_WIN32(status);
 }
 
-BOOL RegisterProfiles() {
+HRESULT RegisterProfiles() {
   ITfInputProcessorProfileMgr* profileManager = nullptr;
   HRESULT hr = CoCreateInstance(
       CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
       IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
-  if (FAILED(hr) || !profileManager) return FALSE;
+  if (FAILED(hr)) return hr;
+  if (!profileManager) return E_UNEXPECTED;
 
   ITfInputProcessorProfiles* profiles = nullptr;
   hr = CoCreateInstance(
@@ -114,7 +124,7 @@ BOOL RegisterProfiles() {
       IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&profiles));
   if (FAILED(hr) || !profiles) {
     profileManager->Release();
-    return FALSE;
+    return FAILED(hr) ? hr : E_UNEXPECTED;
   }
 
   // Use the built-in US keyboard table for physical-key translation.
@@ -122,9 +132,10 @@ BOOL RegisterProfiles() {
   // not install a Bengali language pack or add a separate Windows language.
   const HKL usKeyboard = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
   if (!usKeyboard) {
+    const HRESULT result = HRESULT_FROM_WIN32(GetLastError());
     profiles->Release();
     profileManager->Release();
-    return FALSE;
+    return FAILED(result) ? result : E_FAIL;
   }
 
   wchar_t iconFile[MAX_PATH]{};
@@ -132,7 +143,7 @@ BOOL RegisterProfiles() {
   if (iconLength == 0 || iconLength >= ARRAYSIZE(iconFile)) {
     profiles->Release();
     profileManager->Release();
-    return FALSE;
+    return E_FAIL;
   }
 
   const auto settings = SettingsStore::Load();
@@ -153,23 +164,29 @@ BOOL RegisterProfiles() {
 
   if (FAILED(hr)) {
     // Registration is transactional: do not leave a partial set of layouts.
-    UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+    const HRESULT rollbackResult =
+        UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+    if (FAILED(rollbackResult)) {
+      hr = rollbackResult;
+    }
   }
 
   profiles->Release();
   profileManager->Release();
-  return SUCCEEDED(hr) ? TRUE : FALSE;
+  return hr;
 }
 
-void UnregisterProfiles() {
+HRESULT UnregisterProfiles() {
   ITfInputProcessorProfileMgr* profileManager = nullptr;
-  const HRESULT hr = CoCreateInstance(
+  HRESULT hr = CoCreateInstance(
       CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
       IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
-  if (FAILED(hr) || !profileManager) return;
+  if (FAILED(hr)) return hr;
+  if (!profileManager) return E_UNEXPECTED;
 
-  UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+  hr = UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
   profileManager->Release();
+  return hr;
 }
 
 BOOL UpdateProfileRegistration(REFGUID guidProfile, BOOL enable) {
@@ -186,42 +203,52 @@ BOOL UpdateProfileRegistration(REFGUID guidProfile, BOOL enable) {
   return SUCCEEDED(hrEnable) ? TRUE : FALSE;
 }
 
-BOOL RegisterCategories() {
+HRESULT RegisterCategories() {
   ITfCategoryMgr* pCatMgr = nullptr;
   HRESULT hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_ITfCategoryMgr, reinterpret_cast<void**>(&pCatMgr));
-  if (FAILED(hr) || !pCatMgr) {
-    return FALSE;
-  }
+  if (FAILED(hr)) return hr;
+  if (!pCatMgr) return E_UNEXPECTED;
 
   size_t registeredCount = 0;
   for (const GUID& guid : kSupportCategories) {
     hr = pCatMgr->RegisterCategory(SubornoTSFCLSID, guid, SubornoTSFCLSID);
     if (FAILED(hr)) {
+      HRESULT rollbackResult = S_OK;
       for (size_t i = 0; i < registeredCount; ++i) {
-        pCatMgr->UnregisterCategory(SubornoTSFCLSID, kSupportCategories[i], SubornoTSFCLSID);
+        const HRESULT removeResult =
+            pCatMgr->UnregisterCategory(SubornoTSFCLSID, kSupportCategories[i], SubornoTSFCLSID);
+        if (FAILED(removeResult) && SUCCEEDED(rollbackResult)) {
+          rollbackResult = removeResult;
+        }
       }
       pCatMgr->Release();
-      return FALSE;
+      return FAILED(rollbackResult) ? rollbackResult : hr;
     }
     ++registeredCount;
   }
 
   pCatMgr->Release();
-  return TRUE;
+  return S_OK;
 }
 
-void UnregisterCategories() {
+HRESULT UnregisterCategories() {
   ITfCategoryMgr* pCatMgr = nullptr;
-  const HRESULT hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
-                                      IID_ITfCategoryMgr, reinterpret_cast<void**>(&pCatMgr));
-  if (FAILED(hr) || !pCatMgr) {
-    return;
-  }
+  HRESULT hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_ITfCategoryMgr, reinterpret_cast<void**>(&pCatMgr));
+  if (FAILED(hr)) return hr;
+  if (!pCatMgr) return E_UNEXPECTED;
+
+  HRESULT firstFailure = S_OK;
   for (const GUID& guid : kSupportCategories) {
-    pCatMgr->UnregisterCategory(SubornoTSFCLSID, guid, SubornoTSFCLSID);
+    const HRESULT removeResult =
+        pCatMgr->UnregisterCategory(SubornoTSFCLSID, guid, SubornoTSFCLSID);
+    if (FAILED(removeResult) && SUCCEEDED(firstFailure)) {
+      firstFailure = removeResult;
+    }
   }
   pCatMgr->Release();
+  return firstFailure;
 }
 
 }  // namespace suborno::tsf
