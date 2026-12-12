@@ -92,9 +92,10 @@ Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; 
 
 [UninstallDelete]
 ; All registered TSF DLLs are unloaded before uninstall is allowed to continue.
-Type: files; Name: "{app}\\SubornoTSF*.dll"
+Type: files; Name: "{app}\SubornoTSF*.dll"
 ; Remove per-user dictionaries and configuration as part of a full uninstall.
-Type: filesandordirs; Name: "{userappdata}\\Suborno"
+Type: filesandordirs; Name: "{userappdata}\Suborno"
+Type: dirifempty; Name: "{app}"
 
 [Code]
 function CompareVersions(const V1, V2: String): Integer;
@@ -314,12 +315,12 @@ var
   DllPath: String;
 begin
   Result := True;
-  if not FindFirst(ExpandConstant('{app}\\SubornoTSF*.dll'), FindRec) then
+  if not FindFirst(ExpandConstant('{app}\SubornoTSF*.dll'), FindRec) then
     Exit;
 
   try
     repeat
-      DllPath := ExpandConstant('{app}\\') + FindRec.Name;
+      DllPath := ExpandConstant('{app}\') + FindRec.Name;
       if not DeleteFile(DllPath) or FileExists(DllPath) then
       begin
         Log('ERROR: Could not immediately remove Suborno TSF DLL: ' + DllPath);
@@ -341,7 +342,7 @@ var
 begin
   Result := False;
   ExtractTemporaryFile('SubornoTsfCleanup.exe');
-  CleanupExecutable := ExpandConstant('{tmp}\\SubornoTsfCleanup.exe');
+  CleanupExecutable := ExpandConstant('{tmp}\SubornoTsfCleanup.exe');
   CleanupArguments := '"' + ExpandConstant('{app}') + '"';
   if WizardSilent() or UninstallSilent then
     CleanupArguments := CleanupArguments + ' --silent';
@@ -367,7 +368,7 @@ var
 begin
   Result := False;
   PreviousDllPath := '';
-  if RegQueryStringValue(HKCR64, 'CLSID\\{#MyTsfClsid}\\InProcServer32',
+  if RegQueryStringValue(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32',
                          '', PreviousDllPath) then
   begin
     DllPath := PreviousDllPath;
@@ -378,11 +379,11 @@ begin
     end;
   end
   else
-    DllPath := ExpandConstant('{app}\\{#MyTsfDllName}');
+    DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
 
   if FileExists(DllPath) then
   begin
-    if not Exec(ExpandConstant('{sys}\\regsvr32.exe'),
+    if not Exec(ExpandConstant('{sys}\regsvr32.exe'),
                 '/u /s "' + DllPath + '"', '', SW_HIDE,
                 ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
     begin
@@ -392,8 +393,8 @@ begin
     end;
   end;
 
-  if RegKeyExists(HKCR64, 'CLSID\\{#MyTsfClsid}') or
-     RegKeyExists(HKLM64, 'SOFTWARE\\Microsoft\\CTF\\TIP\\{#MyTsfClsid}') then
+  if RegKeyExists(HKCR64, 'CLSID\{#MyTsfClsid}') or
+     RegKeyExists(HKLM64, 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}') then
   begin
     ErrorMessage := 'Suborno TSF/COM registrations remain in Windows. Uninstall has stopped without deleting program files.';
     Log('Suborno TSF/COM registry entries remain after DllUnregisterServer.');
@@ -408,19 +409,19 @@ begin
   Result := False;
 
   if RegValueExists(HKCU64,
-     'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'SubornoIME') then
+     'Software\Microsoft\Windows\CurrentVersion\Run', 'SubornoIME') then
   begin
     if not RegDeleteValue(HKCU64,
-       'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'SubornoIME') then
+       'Software\Microsoft\Windows\CurrentVersion\Run', 'SubornoIME') then
     begin
       ErrorMessage := 'Could not remove Suborno from Windows startup. No program files were deleted.';
       Exit;
     end;
   end;
 
-  if RegKeyExists(HKCU64, 'Software\\Suborno') then
+  if RegKeyExists(HKCU64, 'Software\Suborno') then
   begin
-    if not RegDeleteKeyIncludingSubkeys(HKCU64, 'Software\\Suborno') then
+    if not RegDeleteKeyIncludingSubkeys(HKCU64, 'Software\Suborno') then
     begin
       ErrorMessage := 'Could not remove Suborno user settings. No program files were deleted.';
       Exit;
@@ -434,13 +435,15 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ErrorMessage: String;
   AppExePath: String;
+  ResultCode: Integer;
 begin
   Result := '';
-  AppExePath := ExpandConstant('{app}\\{#MyAppExeName}');
+  AppExePath := ExpandConstant('{app}\{#MyAppExeName}');
 
   if FileExists(AppExePath) then
   begin
-    if not Exec(AppExePath, '--quit', '', SW_HIDE, ewWaitUntilTerminated, NeedsRestart) then
+    if not Exec(AppExePath, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or
+       (ResultCode <> 0) then
     begin
       Result := 'Suborno could not close. Close Suborno manually and retry installation.';
       Exit;
@@ -470,9 +473,10 @@ function InitializeUninstall(): Boolean;
 var
   ErrorMessage: String;
   AppExePath: String;
+  ResultCode: Integer;
 begin
   Result := False;
-  AppExePath := ExpandConstant('{app}\\{#MyAppExeName}');
+  AppExePath := ExpandConstant('{app}\{#MyAppExeName}');
 
   if FileExists(AppExePath) then
   begin
