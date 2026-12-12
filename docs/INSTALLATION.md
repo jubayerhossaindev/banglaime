@@ -1,5 +1,11 @@
 # Installing Suborno IME (Windows 10/11 x64)
 
+## Required Windows Input Language
+
+Suborno registers its five TSF profiles under **English (United States)** only (`en-US`, LANGID `0x0409`). Before setup starts, the installer verifies that the current Windows user language list contains `en-US` and that the standard US keyboard input method (`0409:00000409`) is configured for it.
+
+If either prerequisite is missing, interactive setup displays instructions and stops. Silent setup also stops with a non-zero result; it does not silently modify the user's language settings. Add **English (United States)** and the **US keyboard** under **Settings → Time & language → Language & region**, then run setup again. Changing the Windows display language is not required, and Suborno does not add Bengali (Bangladesh) or install a Bengali language pack.
+
 ## Standard Interactive Installation
 
 1. Verify the SHA-256 hash of `Suborno-Setup-x64.exe` against the release checksum:
