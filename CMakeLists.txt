@@ -59,6 +59,17 @@ if(WIN32)
     target_compile_options(suborno_tsf_input_smoke PRIVATE /W4 /WX /utf-8 /permissive-)
   endif()
 
+  add_executable(suborno_tsf_profile_activate
+    tests/windows_tsf_profile_activate.cpp
+    src/tsf/Globals.cpp
+  )
+  target_include_directories(suborno_tsf_profile_activate PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(suborno_tsf_profile_activate PRIVATE ole32 oleaut32 shell32 advapi32)
+  target_compile_definitions(suborno_tsf_profile_activate PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
+  if(MSVC)
+    target_compile_options(suborno_tsf_profile_activate PRIVATE /W4 /WX /utf-8 /permissive-)
+  endif()
+
   add_library(SubornoTSF SHARED
     src/tsf/DllMain.cpp
     src/tsf/Server.cpp
