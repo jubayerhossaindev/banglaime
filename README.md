@@ -6,7 +6,7 @@ Native 64-bit Windows Bangla Input Method Editor (IME) written in **C++23**, **W
 
 ## Features
 
-- **Native Windows TSF Architecture**: No Electron, browser runtime, global keyboard hook, or background web service. Follows BornoTSF's native TSF registration model with five selectable profiles under **Bengali (Bangladesh)** (`0x0845`): Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat. Each Windows input profile activates its matching C++23 layout. The US keyboard layout is used internally for physical key mapping; Suborno does not register an English (United States) input profile.
+- **Native Windows TSF Architecture**: No Electron, browser runtime, global keyboard hook, or background web service. Registers five selectable Suborno input profiles under the existing **English (United States)** language (`0x0409`): Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat. Each input profile activates its matching C++23 layout. Suborno does not add a separate Bengali Windows language entry or install a Bengali language pack.
   - `SubornoTSF.dll` — In-process x64 COM/TSF Text Input Processor (`ITfTextInputProcessorEx`, `ITfKeyEventSink`, `ITfCompositionSink`, `ITfDisplayAttributeProvider`, Language Bar integration, Per-Monitor DPI-aware Candidate Window).
   - `Suborno.exe` — Native Win32 tray host and settings/keymap/about control panel (`--tray`, `--settings`, `--quit`).
 - **Five Bangla Keyboard Layouts**:
@@ -18,6 +18,12 @@ Native 64-bit Windows Bangla Input Method Editor (IME) written in **C++23**, **W
 - **Safe Editing & Composition**: Switching layouts or toggling Bangla/English (`Ctrl+Alt+B`), losing focus, or deactivating TSF safely commits active composition text without text corruption.
 - **Bundled Bengali Font**: Noto Sans Bengali is installed as a Windows font from its SIL Open Font License bundle; it is not a Windows language pack.
 - **Zero `System32` Pollution**: Application binaries and application assets remain inside `{app}` (`C:\Program Files\Suborno`); the shared font is installed in Windows Fonts and the TSF DLL is registered cleanly via 64-bit COM.
+
+## Windows Language Prerequisite
+
+Before installing, the current Windows user must have **English (United States)** (`en-US`, LANGID `0x0409`) in the Windows language list with the standard US keyboard input method (`0409:00000409`). The installer checks both conditions and blocks installation, including silent installation, when either is missing.
+
+To configure it, open **Settings → Time & language → Language & region**, add **English (United States)**, and make sure the **US keyboard** is present. You do not need to change the Windows display language or add a Bengali language or language pack. Suborno registers its five TSF profiles under the existing English (US) language only.
 
 ## Project Structure
 

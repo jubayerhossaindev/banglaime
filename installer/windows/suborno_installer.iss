@@ -11,8 +11,8 @@
 #endif
 
 #define MyAppName "Suborno"
-#define MyAppVersion "1.0.5"
-#define MyAppVersionFull "1.0.5.0"
+#define MyAppVersion "1.0.6"
+#define MyAppVersionFull "1.0.6.0"
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
 #define MyTsfDllName "SubornoTSF.dll"
@@ -127,11 +127,96 @@ begin
     InstalledVer);
 end;
 
+function MultiStringContains(const Values, ExpectedValue: String): Boolean;
+var
+  Remaining, CurrentValue: String;
+  SeparatorPosition: Integer;
+begin
+  Result := False;
+  Remaining := Values;
+  while Remaining <> '' do
+  begin
+    SeparatorPosition := Pos(#0, Remaining);
+    if SeparatorPosition > 0 then
+    begin
+      CurrentValue := Copy(Remaining, 1, SeparatorPosition - 1);
+      Delete(Remaining, 1, SeparatorPosition);
+    end
+    else
+    begin
+      CurrentValue := Remaining;
+      Remaining := '';
+    end;
+
+    if CompareText(CurrentValue, ExpectedValue) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+function HasUsEnglishInputMethod(): Boolean;
+var
+  UserLanguages: String;
+begin
+  Result := False;
+
+  { Read the 64-bit user registry view explicitly because Setup may initially
+    execute in a 32-bit bootstrap context before selecting x64 install mode. }
+  if not RegQueryMultiStringValue(
+    HKCU64,
+    'Control Panel\International\User Profile',
+    'Languages',
+    UserLanguages) then
+  begin
+    Log('English (United States) prerequisite check failed: HKCU64 user language list is unavailable.');
+    Exit;
+  end;
+
+  if not MultiStringContains(UserLanguages, 'en-US') then
+  begin
+    Log('English (United States) prerequisite is missing from the current user language list.');
+    Exit;
+  end;
+
+  if not RegValueExists(
+    HKCU64,
+    'Control Panel\International\User Profile\en-US',
+    '0409:00000409') then
+  begin
+    Log('English (United States) standard keyboard TIP 0409:00000409 is not configured for the current user.');
+    Exit;
+  end;
+
+  Result := True;
+end;
+
 function InitializeSetup(): Boolean;
 var
   ExistingVer: String;
 begin
   Result := True;
+
+  { TSF profiles are intentionally registered under the existing English (US) language only. }
+  if not HasUsEnglishInputMethod() then
+  begin
+    Log('Blocked setup: configure English (United States) with the standard US keyboard before installing Suborno.');
+    if WizardSilent() then
+    begin
+      Result := False;
+      Exit;
+    end;
+
+    MsgBox(
+      'Suborno 1.0.6 requires English (United States) with the standard US keyboard (0409:00000409) in the current Windows user language list.' + #13#10 + #13#10 +
+      'Open Settings > Time & language > Language & region, add English (United States), and ensure the US keyboard is present. Then run this installer again.' + #13#10 + #13#10 +
+      'Suborno will not add a Bengali Windows language or change your Windows display language.',
+      mbError,
+      MB_OK);
+    Result := False;
+    Exit;
+  end;
 
   { Prevent silent downgrades over a newer existing version }
   if GetInstalledVersion(ExistingVer) then
@@ -159,15 +244,15 @@ function IsTsfProfileRegistered(const ProfileGuid: String): Boolean;
 var
   ProfileKey: String;
 begin
-  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid;
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
   Result := RegKeyExists(HKLM64, ProfileKey);
 end;
 
-function IsLegacyEnglishProfileRegistered(const ProfileGuid: String): Boolean;
+function IsLegacyBanglaProfileRegistered(const ProfileGuid: String): Boolean;
 var
   ProfileKey: String;
 begin
-  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid;
   Result := RegKeyExists(HKLM64, ProfileKey);
 end;
 
@@ -189,37 +274,37 @@ begin
 
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then
   begin
-    Log('ERROR: Borno Phonetic profile is missing under Bengali (Bangladesh).');
+    Log('ERROR: Borno Phonetic profile is missing under English (United States).');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then
   begin
-    Log('ERROR: Avro Phonetic profile is missing under Bengali (Bangladesh).');
+    Log('ERROR: Avro Phonetic profile is missing under English (United States).');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then
   begin
-    Log('ERROR: Khipro profile is missing under Bengali (Bangladesh).');
+    Log('ERROR: Khipro profile is missing under English (United States).');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then
   begin
-    Log('ERROR: National (Jatiyo) profile is missing under Bengali (Bangladesh).');
+    Log('ERROR: National (Jatiyo) profile is missing under English (United States).');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
   begin
-    Log('ERROR: Probhat profile is missing under Bengali (Bangladesh).');
+    Log('ERROR: Probhat profile is missing under English (United States).');
     Exit;
   end;
 
-  if IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') or
-     IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
-     IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
-     IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
-     IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
+  if IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
   begin
-    Log('ERROR: A legacy Suborno profile is still registered under English (United States).');
+    Log('ERROR: Legacy Suborno TSF profiles remain under Bengali (Bangladesh) 0x0845.');
     Exit;
   end;
 

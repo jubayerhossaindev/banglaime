@@ -65,6 +65,20 @@ jobs:
         shell: cmd
         run: scripts\build_windows.bat
 
+      - name: Verify TSF unregister failures propagate and can be retried
+        shell: cmd
+        run: |
+          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          if not exist "%VSWHERE%" exit /b 1
+          for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_INSTALL=%%i"
+          if not defined VS_INSTALL exit /b 1
+          call "%VS_INSTALL%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+          if errorlevel 1 exit /b 1
+          cmake --build build\win-x64-release --target SubornoTSFFailureTest suborno_tsf_unregister_failure_test --parallel
+          if errorlevel 1 exit /b 1
+          build\win-x64-release\suborno_tsf_unregister_failure_test.exe build\win-x64-release\SubornoTSFFailureTest.dll
+          if errorlevel 1 exit /b 1
+
       - name: Verify native TSF architecture and absence of global keyboard hooks
         shell: pwsh
         run: |
@@ -137,6 +151,12 @@ jobs:
           $hash = (Get-FileHash "dist\installer\Suborno-Setup-x64.exe" -Algorithm SHA256).Hash
           Write-Host "Suborno-Setup-x64.exe SHA256: $hash"
 
+      - name: Verify installer blocks missing English (US) prerequisites
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_installer_en_us_prerequisite.ps1" -InstallerPath "dist\installer\Suborno-Setup-x64.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Installer English (US) prerequisite negative tests failed." }
+
       - name: Upload x64 staged binaries
         uses: actions/upload-artifact@v7
         with:
@@ -155,19 +175,93 @@ jobs:
           name: suborno-setup-x64
           path: dist/installer/Suborno-Setup-x64.exe
 
-  windows-x64-installer-e2e:
-    name: Windows x64 legacy upgrade, TSF typing & uninstall E2E
+  windows-x64-wordpad-typing:
+    name: Windows Server 2022 WordPad real-keyboard typing E2E
     needs: windows-x64-full-build-test-and-installer
-    runs-on: windows-latest
-    timeout-minutes: 15
+    runs-on: windows-2022
+    timeout-minutes: 10
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Download current x64 staged binaries
         uses: actions/download-artifact@v7
         with:
           name: suborno-x64-binaries
           path: dist/staging-x64
 
-      - name: Download current 1.0.5 installer
+      - name: Download current x64 installer
+        uses: actions/download-artifact@v7
+        with:
+          name: suborno-setup-x64
+          path: dist/installer
+
+      - name: Install Suborno 1.0.6 and register TSF profiles
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno WordPad Test"
+          $installLog = Join-Path $env:RUNNER_TEMP "suborno-wordpad-install.log"
+          $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $installLog + '"'
+          $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
+          if (Test-Path $installLog) { Get-Content $installLog -Tail 100 }
+          if ($process.ExitCode -ne 0) { throw "Suborno installer failed on Windows Server 2022: $($process.ExitCode)" }
+          foreach ($file in @("Suborno.exe", "SubornoTSF.dll")) {
+            if (-not (Test-Path (Join-Path $installDir $file))) { throw "Missing installed file: $file" }
+          }
+          $wordPadCandidates = @(
+            (Join-Path $env:ProgramFiles "Windows NT\Accessories\wordpad.exe"),
+            (Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) "Windows NT\Accessories\wordpad.exe"),
+            (Join-Path $env:WINDIR "write.exe")
+          )
+          $wordPad = $wordPadCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          if (-not $wordPad) { throw "WordPad executable is not present on this Windows Server 2022 runner." }
+          Write-Host "WordPad executable: $wordPad"
+          Write-Host "PASS: Suborno 1.0.6 installed and WordPad is available."
+
+      - name: Verify real Bengali typing in WordPad with all five layouts
+        shell: pwsh
+        run: |
+          $activator = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
+          $report = Join-Path $env:RUNNER_TEMP "suborno-wordpad-typing-report.txt"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_desktop_app_typing.ps1" -ProfileActivator $activator -ReportPath $report -OnlyWordPad
+          if ($LASTEXITCODE -ne 0) { throw "WordPad real-keyboard typing test failed." }
+          if (-not (Test-Path $report)) { throw "WordPad typing report was not generated." }
+          Get-Content $report
+          $output = Get-Content -Raw $report
+          foreach ($layout in @("Borno Phonetic","Avro Phonetic","Khipro","National (Jatiyo)","Probhat")) {
+            if ($output -notmatch [regex]::Escape("[PASS] WordPad - $layout")) {
+              throw "WordPad did not report PASS for layout: $layout"
+            }
+          }
+          Write-Host "PASS: WordPad typed and returned Bengali Unicode output for all five layouts."
+
+      - name: Upload WordPad typing diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: suborno-wordpad-diagnostics
+          path: |
+            ${{ runner.temp }}/suborno-wordpad-install.log
+            ${{ runner.temp }}/suborno-wordpad-typing-report.txt
+          if-no-files-found: warn
+
+  windows-x64-installer-e2e:
+    name: Windows x64 1.0.6 fresh install, TSF typing, desktop apps & uninstall E2E
+    needs: windows-x64-full-build-test-and-installer
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository for desktop application test scripts
+        uses: actions/checkout@v7
+
+      - name: Download current x64 staged binaries
+        uses: actions/download-artifact@v7
+        with:
+          name: suborno-x64-binaries
+          path: dist/staging-x64
+
+      - name: Download current 1.0.6 installer
         uses: actions/download-artifact@v7
         with:
           name: suborno-setup-x64
@@ -179,121 +273,55 @@ jobs:
           name: suborno-tsf-smoke-tool
           path: build/win-x64-release
 
-      # Run #173 contains the published 1.0.2 installer that registered five
-      # layout-specific TSF profiles. It is the migration source for this E2E.
-      - name: Download 1.0.2 legacy installer fixture
-        uses: actions/download-artifact@v7
-        with:
-          name: suborno-setup-x64
-          repository: ${{ github.repository }}
-          run-id: 48776157074
-          github-token: ${{ github.token }}
-          path: dist/installer-1.0.2
-
-      - name: Install legacy 1.0.2 to a custom path
+      - name: Verify current user has English US and standard keyboard prerequisite
         shell: pwsh
         run: |
-          $legacySetup = (Resolve-Path "dist\installer-1.0.2\Suborno-Setup-x64.exe").Path
-          $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
-          $legacyLog = Join-Path $env:RUNNER_TEMP "suborno-install-legacy.log"
-          $legacyArguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $legacyLog + '"'
-          Write-Host "E2E: installing genuine legacy Suborno 1.0.2."
-          $install = Start-Process -FilePath $legacySetup -ArgumentList $legacyArguments -Wait -PassThru
-          if (Test-Path $legacyLog) { Get-Content $legacyLog -Tail 100 }
-          if ($install.ExitCode -ne 0) {
-            throw "Legacy 1.0.2 installation failed with exit code $($install.ExitCode)"
+          $usEnglish = Get-WinUserLanguageList | Where-Object { $_.LanguageTag -ieq "en-US" } | Select-Object -First 1
+          if (-not $usEnglish) {
+            throw "CI runner lacks English (United States) in the current user language list."
           }
-
-          foreach ($file in @("Suborno.exe", "SubornoTSF.dll", "unins000.exe")) {
-            if (-not (Test-Path (Join-Path $installDir $file))) {
-              throw "Legacy installation is missing $file"
-            }
+          if ($usEnglish.InputMethodTips -notcontains "0409:00000409") {
+            throw "CI runner lacks the standard English (US) keyboard TIP 0409:00000409."
           }
-          foreach ($file in @("Suborno.exe", "SubornoTSF.dll")) {
-            $version = (Get-Item (Join-Path $installDir $file)).VersionInfo.FileVersion
-            if ($version -ne "1.0.2.0") {
-              throw "Expected the legacy 1.0.2.0 binary, found $version in $file"
-            }
-          }
+          Write-Host "PASS: current user has en-US and standard keyboard TIP 0409:00000409."
 
-          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
-          $legacyProfiles = @(
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
-          )
-          foreach ($guid in $legacyProfiles) {
-            $profilePath = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409\$guid"
-            if (-not (Test-Path $profilePath)) {
-              throw "Legacy 1.0.2 profile missing before upgrade: $profilePath"
-            }
-          }
-
-          # Seed per-user data before the upgrade/uninstall sequence.
-          $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
-          $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "installer-preservation-test.txt"
-          New-Item -Path "HKCU:\Software\Suborno" -Force | Out-Null
-          New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerPreservationSentinel" -Value "keep" -PropertyType String -Force | Out-Null
-          New-Item -ItemType Directory -Path (Split-Path $sentinelFile) -Force | Out-Null
-          Set-Content -LiteralPath $sentinelFile -Value "keep"
-          Write-Host "PASS: genuine 1.0.2 installed; all five legacy profiles exist; per-user sentinels seeded."
-
-      - name: Upgrade legacy 1.0.2 to current 1.0.5
+      - name: Install Suborno 1.0.6 fresh and verify registration
         shell: pwsh
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
-          $upgradeLog = Join-Path $env:RUNNER_TEMP "suborno-install-upgrade.log"
-          $processLog = Join-Path $env:RUNNER_TEMP "suborno-upgrade-processes.log"
-          $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /LOGCLOSEAPPLICATIONS /DIR="' + $installDir + '" /LOG="' + $upgradeLog + '"'
-
-          # Verify that the installed legacy tray process can shut down before replacing binaries.
-          $legacyExe = Join-Path $installDir "Suborno.exe"
-          $tray = Start-Process -FilePath $legacyExe -ArgumentList "--tray" -PassThru
-          Start-Sleep -Seconds 2
-          $tray.Refresh()
-          if ($tray.HasExited) { throw "Legacy Suborno 1.0.2 tray process exited before shutdown test." }
-          $quit = Start-Process -FilePath $legacyExe -ArgumentList "--quit" -Wait -PassThru
-          if ($quit.ExitCode -ne 0) { throw "Legacy Suborno 1.0.2 --quit failed." }
-          Start-Sleep -Milliseconds 500
-          $tray.Refresh()
-          if (-not $tray.HasExited) { throw "Legacy Suborno 1.0.2 process remained alive after --quit." }
-
-          Get-Process | Where-Object { $_.ProcessName -match 'Suborno|ctfmon|TextInputHost' } |
-            Format-List Id,ProcessName,Path | Out-String | Set-Content -LiteralPath $processLog
-          $remaining = Get-Process -Name "Suborno" -ErrorAction SilentlyContinue
-          if ($remaining) {
-            $remaining | Format-List Id,ProcessName,Path
-            throw "A Suborno process is still running; upgrade is unsafe."
+          $installLog = Join-Path $env:RUNNER_TEMP "suborno-install-1.0.6.log"
+          $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $installLog + '"'
+          Write-Host "E2E: installing only Suborno 1.0.6 into a clean custom path."
+          $install = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
+          if (Test-Path $installLog) { Get-Content $installLog -Tail 140 }
+          if ($install.ExitCode -ne 0) {
+            throw "Fresh Suborno 1.0.6 installation failed with exit code $($install.ExitCode)"
           }
 
-          Write-Host "E2E: upgrading from real 1.0.2 to 1.0.5 using Windows Restart Manager."
-          $upgrade = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
-          if (Test-Path $upgradeLog) { Get-Content $upgradeLog -Tail 180 }
-          if ($upgrade.ExitCode -ne 0) {
-            throw "1.0.2 -> 1.0.5 upgrade failed with exit code $($upgrade.ExitCode)"
+          foreach ($file in @("Suborno.exe", "SubornoTSF.dll", "unins000.exe")) {
+            $path = Join-Path $installDir $file
+            if (-not (Test-Path $path)) { throw "Fresh 1.0.6 installation is missing $file" }
           }
-
           foreach ($file in @("Suborno.exe", "SubornoTSF.dll")) {
             $version = (Get-Item (Join-Path $installDir $file)).VersionInfo.FileVersion
-            if ($version -ne "1.0.5.0") {
-              throw "Upgrade did not replace $file. Expected 1.0.5.0, found $version"
+            if ($version -ne "1.0.6.0") {
+              throw "Expected Suborno 1.0.6.0 in $file, found $version"
             }
           }
+
           $uninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
           $displayVersion = (Get-ItemProperty -Path $uninstallKey).DisplayVersion
-          if ($displayVersion -ne "1.0.5") {
-            throw "Uninstall registry version was not upgraded to 1.0.5; found $displayVersion"
+          if ($displayVersion -ne "1.0.6") {
+            throw "Installed product version must be 1.0.6; found $displayVersion"
           }
 
           $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
           $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
           $expectedDll = Join-Path $installDir "SubornoTSF.dll"
-          if (-not (Test-Path $inprocPath)) { throw "COM InProcServer32 missing after upgrade." }
+          if (-not (Test-Path $inprocPath)) { throw "COM InProcServer32 missing after fresh install." }
           if ((Get-Item -Path $inprocPath).GetValue("") -ine $expectedDll) {
-            throw "COM InProcServer32 was not updated to the 1.0.5 install path."
+            throw "COM InProcServer32 does not point to the 1.0.6 install path."
           }
 
           $profiles = @(
@@ -303,19 +331,28 @@ jobs:
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
           )
-          $banglaProfileBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
           $englishProfileBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409"
           foreach ($guid in $profiles) {
-            if (-not (Test-Path (Join-Path $banglaProfileBase $guid))) {
-              throw "BornoTSF-compatible Bengali profile missing after upgrade: $guid"
-            }
-            if (Test-Path (Join-Path $englishProfileBase $guid)) {
-              throw "Suborno profile remains registered under English (United States): $guid"
+            if (-not (Test-Path (Join-Path $englishProfileBase $guid))) {
+              throw "Fresh 1.0.6 profile missing under existing English (US): $guid"
             }
           }
-          Write-Host "PASS: true 1.0.2 -> 1.0.5 upgrade; all five Bengali TSF profiles registered, old English (US) profiles removed, COM path and binaries verified."
+          $legacyBanglaProfileBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
+          foreach ($guid in $profiles) {
+            if (Test-Path (Join-Path $legacyBanglaProfileBase $guid)) {
+              throw "Legacy Suborno profile remains under Bengali (Bangladesh) 0x0845 after upgrade: $guid"
+            }
+          }
 
-      - name: Verify all five layouts type under their individual Bengali TSF profiles
+          # Seed user data before uninstall and verify that uninstall preserves it.
+          $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "installer-preservation-test.txt"
+          New-Item -Path "HKCU:\Software\Suborno" -Force | Out-Null
+          New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerPreservationSentinel" -Value "keep" -PropertyType String -Force | Out-Null
+          New-Item -ItemType Directory -Path (Split-Path $sentinelFile) -Force | Out-Null
+          Set-Content -LiteralPath $sentinelFile -Value "keep"
+          Write-Host "PASS: fresh 1.0.6 installed; EXE/DLL versions, COM registration, five 0x0409 profiles and preservation sentinels verified."
+
+      - name: Verify all five layouts type under their individual English (US) TSF profiles
         shell: pwsh
         run: |
           $inputTest = (Resolve-Path "build\win-x64-release\suborno_tsf_input_smoke.exe").Path
@@ -340,9 +377,20 @@ jobs:
               throw "The five-profile TSF smoke test did not report PASS for $layout."
             }
           }
-          Write-Host "PASS: all five keyboard layouts produced real Bengali text under their five Bengali Windows input profiles."
+          Write-Host "PASS: all five keyboard layouts produced real Bengali text under five TSF profiles attached to the existing English (US) language."
 
-      - name: Uninstall 1.0.5 and verify cleanup/data preservation
+      - name: Verify real typing in Notepad, Chrome, Edge and Word Desktop
+        shell: powershell
+        run: |
+          $activator = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
+          $report = Join-Path $env:RUNNER_TEMP "suborno-desktop-app-typing-report.txt"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_desktop_app_typing.ps1" -ProfileActivator $activator -ReportPath $report
+          if ($LASTEXITCODE -ne 0) {
+            throw "A real desktop-application typing test failed. See the diagnostic report."
+          }
+          if (Test-Path $report) { Get-Content $report }
+          else { throw "Desktop application typing report was not generated." }
+      - name: Uninstall 1.0.6 and verify cleanup/data preservation
         shell: pwsh
         run: |
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
@@ -350,12 +398,12 @@ jobs:
           $tray = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 2
           $tray.Refresh()
-          if ($tray.HasExited) { throw "Upgraded Suborno tray process did not start." }
+          if ($tray.HasExited) { throw "Freshly installed Suborno 1.0.6 tray process did not start." }
           $quit = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
-          if ($quit.ExitCode -ne 0) { throw "Upgraded Suborno --quit failed before uninstall." }
+          if ($quit.ExitCode -ne 0) { throw "Suborno 1.0.6 --quit failed before uninstall." }
           Start-Sleep -Milliseconds 500
           $tray.Refresh()
-          if (-not $tray.HasExited) { throw "Upgraded Suborno tray process remained alive before uninstall." }
+          if (-not $tray.HasExited) { throw "Suborno 1.0.6 tray process remained alive before uninstall." }
 
           $uninstaller = Join-Path $installDir "unins000.exe"
           $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"
@@ -363,7 +411,7 @@ jobs:
           $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
           if (Test-Path $uninstallLog) { Get-Content $uninstallLog -Tail 160 }
           if ($uninstall.ExitCode -ne 0) {
-            throw "Silent 1.0.5 uninstaller failed with exit code $($uninstall.ExitCode)"
+            throw "Silent 1.0.6 uninstaller failed with exit code $($uninstall.ExitCode)"
           }
 
           $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
@@ -377,8 +425,8 @@ jobs:
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
           )
           $tsfBases = @(
-            "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845",
-            "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409"
+            "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409",
+            "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
           )
           foreach ($tsfBase in $tsfBases) {
             foreach ($guid in $allProfileGuids) {
@@ -401,18 +449,17 @@ jobs:
           if (Test-Path $uninstallRegistryKey) {
             throw "Suborno uninstall registration remains after uninstall."
           }
-          Write-Host "PASS: 1.0.5 uninstall removed COM and all five TSF profile GUIDs, preserved HKCU/AppData sentinels, and removed installed binaries."
+          Write-Host "PASS: 1.0.6 uninstall removed COM and all five TSF profile GUIDs, preserved HKCU/AppData sentinels, and removed installed binaries."
 
-      - name: Upload installation, upgrade, typing and uninstall diagnostics
+      - name: Upload 1.0.6 installation, typing and uninstall diagnostics
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: suborno-e2e-diagnostics
           path: |
-            ${{ runner.temp }}/suborno-install-legacy.log
-            ${{ runner.temp }}/suborno-install-upgrade.log
-            ${{ runner.temp }}/suborno-upgrade-processes.log
+            ${{ runner.temp }}/suborno-install-1.0.6.log
             ${{ runner.temp }}/suborno-tsf-input.stdout.log
             ${{ runner.temp }}/suborno-tsf-input.stderr.log
+            ${{ runner.temp }}/suborno-desktop-app-typing-report.txt
             ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn

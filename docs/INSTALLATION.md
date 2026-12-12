@@ -1,5 +1,11 @@
 # Installing Suborno IME (Windows 10/11 x64)
 
+## Required Windows Input Language
+
+Suborno registers its five TSF profiles under **English (United States)** only (`en-US`, LANGID `0x0409`). Before setup starts, the installer verifies that the current Windows user language list contains `en-US` and that the standard US keyboard input method (`0409:00000409`) is configured for it.
+
+If either prerequisite is missing, interactive setup displays instructions and stops. Silent setup also stops with a non-zero result; it does not silently modify the user's language settings. Add **English (United States)** and the **US keyboard** under **Settings → Time & language → Language & region**, then run setup again. Changing the Windows display language is not required, and Suborno does not add Bengali (Bangladesh) or install a Bengali language pack.
+
 ## Standard Interactive Installation
 
 1. Verify the SHA-256 hash of `Suborno-Setup-x64.exe` against the release checksum:
@@ -9,7 +15,7 @@
 2. Run `Suborno-Setup-x64.exe` (UAC will prompt for Administrator privileges so `SubornoTSF.dll` can be registered per-machine in COM/TSF).
 3. Accept the **GNU GPL v3.0 or later** license.
 4. Optionally select **Create Desktop shortcut**.
-5. Complete installation. Suborno registers its native TSF component and verifies exactly one Suborno input profile. No files are copied to `System32` or `SysWOW64`.
+5. Complete installation. Suborno registers its native TSF component and verifies all five Suborno input profiles under the existing English (United States) language. No files are copied to `System32` or `SysWOW64`.
 
 Autostart is a per-user preference. After launching Suborno, open **Settings → General → Start with Windows**. The native application creates its own current-user Run entry; the elevated machine-wide installer does not modify another user's profile.
 
@@ -30,10 +36,10 @@ Configure autostart in **Suborno Settings → General → Start with Windows**. 
 
 ## Activating in Windows Language Bar
 
-Suborno registers five independent TSF profiles under **Bengali (Bangladesh)** (`0x0845`), following BornoTSF. Each profile corresponds to one layout: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat. The US keyboard layout is loaded internally only to translate physical key positions; Suborno does not register an English (United States) input profile.
+Suborno registers five independent TSF profiles under the existing **English (United States)** language (`0x0409`): Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat. These are Suborno input methods attached to the existing English language, not additional Windows languages. Suborno does not add Bengali (Bangladesh) to Windows Language Settings or install a Bengali language pack. The built-in US keyboard layout is used for physical-key translation.
 
 After installation:
-- Press **`Win + Space`** and select the Suborno layout you want under **Bengali (Bangladesh)**.
+- Press **`Win + Space`** and select the Suborno layout you want under the existing **English (United States)** language.
 - Choose the same five layouts from the Suborno tray menu or Language Bar menu.
 - Press **`Ctrl + Alt + B`** in any text field to toggle Bangla typing vs. English passthrough.
 - Press **`Ctrl + Alt + B`** in any text field to toggle Bangla typing vs. English passthrough.

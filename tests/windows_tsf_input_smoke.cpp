@@ -67,6 +67,48 @@ void PumpMessages(DWORD durationMs) {
   } while (GetTickCount64() < deadline);
 }
 
+bool ActivateTestEditorFocus(HWND hostWindow, HWND editControl,
+                             BOOL* foregroundRequest = nullptr) {
+  const DWORD currentThreadId = GetCurrentThreadId();
+  BOOL lastForegroundRequest = FALSE;
+
+  for (int attempt = 0; attempt < 5; ++attempt) {
+    const HWND previousForeground = GetForegroundWindow();
+    const DWORD previousForegroundThread =
+        previousForeground ? GetWindowThreadProcessId(previousForeground, nullptr) : 0;
+    const bool attachedToForeground =
+        previousForegroundThread != 0 &&
+        previousForegroundThread != currentThreadId &&
+        AttachThreadInput(currentThreadId, previousForegroundThread, TRUE) != FALSE;
+
+    ShowWindow(hostWindow, SW_SHOW);
+    SetWindowPos(hostWindow, HWND_TOP, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    BringWindowToTop(hostWindow);
+    lastForegroundRequest = SetForegroundWindow(hostWindow);
+    SetActiveWindow(hostWindow);
+    SetFocus(editControl);
+    PumpMessages(100);
+
+    const bool hasEditorFocus =
+        GetForegroundWindow() == hostWindow &&
+        GetActiveWindow() == hostWindow &&
+        GetFocus() == editControl;
+
+    if (attachedToForeground) {
+      AttachThreadInput(currentThreadId, previousForegroundThread, FALSE);
+    }
+    if (hasEditorFocus) {
+      if (foregroundRequest) *foregroundRequest = lastForegroundRequest;
+      return true;
+    }
+    Sleep(100);
+  }
+
+  if (foregroundRequest) *foregroundRequest = lastForegroundRequest;
+  return false;
+}
+
 
 bool IsInteractiveInputDesktopAvailable() {
   HDESK desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
@@ -190,16 +232,14 @@ bool RunLayoutTest(HWND hostWindow,
                    const LayoutTestCase& testCase) {
   SetWindowTextW(editControl, L"");
   SendMessageW(editControl, EM_SETSEL, 0, 0);
-  const BOOL foregroundRequest = SetForegroundWindow(hostWindow);
-  SetFocus(editControl);
-  PumpMessages(100);
-  if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
-    std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus for ";
-    std::cerr << testCase.name;
-    std::cerr << ". SetForegroundWindow="
-              << (foregroundRequest ? 1 : 0)
+  BOOL foregroundRequest = FALSE;
+  if (!ActivateTestEditorFocus(hostWindow, editControl, &foregroundRequest)) {
+    std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus for "
+              << testCase.name
+              << ". SetForegroundWindow=" << (foregroundRequest ? 1 : 0)
               << ", foreground=" << GetForegroundWindow()
               << ", host=" << hostWindow
+              << ", active=" << GetActiveWindow()
               << ", focus=" << GetFocus()
               << ", edit=" << editControl << '\n';
     return false;
@@ -221,11 +261,13 @@ bool RunLayoutTest(HWND hostWindow,
   }
 
   PumpMessages(250);
-  if (GetForegroundWindow() != hostWindow) SetForegroundWindow(hostWindow);
-  if (GetFocus() != editControl) SetFocus(editControl);
-  PumpMessages(100);
-  if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
-    std::cerr << "[FAIL] Editor lost focus after activating " << testCase.name << ".\n";
+  if (!ActivateTestEditorFocus(hostWindow, editControl)) {
+    std::cerr << "[FAIL] Editor lost focus after activating " << testCase.name
+              << ". foreground=" << GetForegroundWindow()
+              << ", host=" << hostWindow
+              << ", active=" << GetActiveWindow()
+              << ", focus=" << GetFocus()
+              << ", edit=" << editControl << '\n';
     DumpServiceDiagnostics();
     return false;
   }
@@ -319,7 +361,7 @@ int wmain() {
   }
 
   HWND hostWindow = CreateWindowExW(
-      WS_EX_TOOLWINDOW, kHostWindowClass, L"Suborno TSF Input Smoke Test",
+      0, kHostWindowClass, L"Suborno TSF Input Smoke Test",
       WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 760, 260,
       nullptr, nullptr, instance, nullptr);
   if (!hostWindow) {
@@ -371,18 +413,17 @@ int wmain() {
   }
 
   // TSF requires the target editor to be the active foreground text store.
-  const BOOL activationFocusRequest = SetForegroundWindow(hostWindow);
-  SetFocus(editControl);
-  PumpMessages(100);
-  if (GetForegroundWindow() != hostWindow || GetFocus() != editControl) {
+  BOOL activationFocusRequest = FALSE;
+  if (!ActivateTestEditorFocus(hostWindow, editControl, &activationFocusRequest)) {
     std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus before "
               << "BornoTSF-style profile activation. SetForegroundWindow="
               << (activationFocusRequest ? 1 : 0)
               << ", foreground=" << GetForegroundWindow()
               << ", host=" << hostWindow
+              << ", active=" << GetActiveWindow()
               << ", focus=" << GetFocus()
               << ", edit=" << editControl << '\n';
-    profileManager->Release();
+    profileManager->Release();    profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
     CoUninitialize();

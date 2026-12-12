@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(SubornoIME VERSION 1.0.5 LANGUAGES CXX)
+project(SubornoIME VERSION 1.0.6 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -59,7 +59,18 @@ if(WIN32)
     target_compile_options(suborno_tsf_input_smoke PRIVATE /W4 /WX /utf-8 /permissive-)
   endif()
 
-  add_library(SubornoTSF SHARED
+  add_executable(suborno_tsf_profile_activate
+    tests/windows_tsf_profile_activate.cpp
+    src/tsf/Globals.cpp
+  )
+  target_include_directories(suborno_tsf_profile_activate PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(suborno_tsf_profile_activate PRIVATE ole32 oleaut32 shell32 advapi32)
+  target_compile_definitions(suborno_tsf_profile_activate PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
+  if(MSVC)
+    target_compile_options(suborno_tsf_profile_activate PRIVATE /W4 /WX /utf-8 /permissive-)
+  endif()
+
+  set(SUBORNO_TSF_SOURCES
     src/tsf/DllMain.cpp
     src/tsf/Server.cpp
     src/tsf/Register.cpp
@@ -74,10 +85,47 @@ if(WIN32)
     src/tsf/SubornoTSF.def
     src/tsf/SubornoTSF.rc
   )
-  target_link_libraries(SubornoTSF PRIVATE suborno_engine user32 gdi32 ole32 oleaut32 shell32 advapi32 comctl32)
-  target_compile_definitions(SubornoTSF PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
+
+  function(configure_suborno_tsf_target target_name)
+    target_link_libraries(${target_name} PRIVATE
+      suborno_engine user32 gdi32 ole32 oleaut32 shell32 advapi32 comctl32
+    )
+    target_compile_definitions(${target_name} PRIVATE
+      UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00
+    )
+    if(MSVC)
+      target_compile_options(${target_name} PRIVATE /W4 /WX /utf-8 /permissive-)
+    endif()
+  endfunction()
+
+  add_library(SubornoTSF SHARED ${SUBORNO_TSF_SOURCES})
+  configure_suborno_tsf_target(SubornoTSF)
+
+  # CI-only failure-injection DLL; excluded from normal builds and never shipped.
+  add_library(SubornoTSFFailureTest SHARED EXCLUDE_FROM_ALL ${SUBORNO_TSF_SOURCES})
+  set_target_properties(SubornoTSFFailureTest PROPERTIES OUTPUT_NAME "SubornoTSFFailureTest")
+  configure_suborno_tsf_target(SubornoTSFFailureTest)
+  target_compile_definitions(SubornoTSFFailureTest PRIVATE
+    SUBORNO_TSF_ENABLE_FAILURE_INJECTION=1
+  )
+
+  add_executable(suborno_tsf_unregister_failure_test EXCLUDE_FROM_ALL
+    tests/windows_tsf_unregister_failure.cpp
+    src/tsf/Globals.cpp
+  )
+  target_include_directories(suborno_tsf_unregister_failure_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(suborno_tsf_unregister_failure_test PRIVATE
+    ole32 oleaut32 shell32 advapi32
+  )
+  target_compile_definitions(suborno_tsf_unregister_failure_test PRIVATE
+    UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00
+  )
   if(MSVC)
-    target_compile_options(SubornoTSF PRIVATE /W4 /WX /utf-8 /permissive-)
+    target_compile_options(suborno_tsf_unregister_failure_test PRIVATE
+      /W4 /WX /utf-8 /permissive-
+    )
   endif()
 
   add_executable(Suborno WIN32
