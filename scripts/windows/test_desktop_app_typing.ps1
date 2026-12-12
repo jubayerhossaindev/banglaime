@@ -4,10 +4,24 @@ param(
   [Parameter(Mandatory=$true)][string]$ReportPath,
   [Parameter(Mandatory=$false)][switch]$OnlyWordPad,
   [Parameter(Mandatory=$false)][switch]$UseTopbar,
-  [Parameter(Mandatory=$false)][string]$SubornoExePath
+  [Parameter(Mandatory=$false)][string]$SubornoExePath,
+  [Parameter(Mandatory=$false)][string]$ProgressLogPath
 )
 $ErrorActionPreference = "Stop"
+if ([string]::IsNullOrWhiteSpace($ProgressLogPath)) { $ProgressLogPath = "$ReportPath.progress.log" }
+$script:TopbarProgressLogPath = $ProgressLogPath
+function Write-TopbarProgress([string]$Message) {
+  if (-not $UseTopbar) { return }
+  $entry = "{0:o} {1}{2}" -f [DateTime]::UtcNow, $Message, [Environment]::NewLine
+  [IO.File]::AppendAllText($script:TopbarProgressLogPath, $entry, [Text.UTF8Encoding]::new($false))
+  Write-Host "[TOPBAR] $Message"
+}
+if ($UseTopbar) {
+  [IO.File]::WriteAllText($script:TopbarProgressLogPath, "", [Text.UTF8Encoding]::new($false))
+  Write-TopbarProgress "Script entered; initializing native mouse and keyboard interop."
+}
 Add-Type -AssemblyName System.Windows.Forms
+Write-TopbarProgress "Windows Forms assembly loaded."
 
 $code = @'
 using System;
@@ -193,6 +207,28 @@ $script:LastActivatedProfileGuid = $null
 $script:ActivationHostProcess = $null
 $script:SubornoTopbarProcess = $null
 
+
+function Invoke-TopbarProcessBounded(
+  [string]$FilePath,
+  [string]$Arguments,
+  [int]$TimeoutSeconds,
+  [string]$Purpose
+) {
+  Write-TopbarProgress "Starting process: $Purpose"
+  $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru -NoNewWindow
+  if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+    Write-TopbarProgress "TIMEOUT: $Purpose exceeded $TimeoutSeconds seconds; terminating PID $($process.Id)."
+    & taskkill.exe /PID $process.Id /T /F 2>&1 | ForEach-Object { Write-TopbarProgress ([string]$_) }
+    throw "$Purpose exceeded its $TimeoutSeconds-second timeout."
+  }
+  $process.Refresh()
+  Write-TopbarProgress "Process completed: $Purpose; exit code $($process.ExitCode)."
+  if ($process.ExitCode -ne 0) {
+    throw "$Purpose returned exit code $($process.ExitCode)."
+  }
+  return $process.ExitCode
+}
+
 function Get-TopbarWindow {
   $windows = [SubornoPhysicalKeyboard]::GetVisibleWindowsForClass("SubornoFloatingTopbar")
   if($windows.Count -gt 0){return [IntPtr]$windows[0]}
@@ -207,10 +243,9 @@ function Get-TopbarMenuWindow {
 
 function Start-SubornoTopbarHost {
   if(-not $UseTopbar){return}
-  $quit = Start-Process -FilePath $SubornoExePath -ArgumentList "--quit" -Wait -PassThru
-  if($quit.ExitCode -ne 0) {
-    throw "Could not stop a pre-existing Suborno host before the physical Top Bar E2E."
-  }
+  Write-TopbarProgress "Stopping any pre-existing Suborno host (bounded to 10 seconds)."
+  Invoke-TopbarProcessBounded -FilePath $SubornoExePath -Arguments "--quit" -TimeoutSeconds 10 -Purpose "pre-test Suborno shutdown"
+  Write-TopbarProgress "Launching the freshly installed Suborno.exe Top Bar host."
   $script:SubornoTopbarProcess = Start-Process -FilePath $SubornoExePath -PassThru
   $until = [DateTime]::UtcNow.AddSeconds(20)
   $topbar = [IntPtr]::Zero
@@ -226,6 +261,7 @@ function Start-SubornoTopbarHost {
     throw "SubornoFloatingTopbar did not become visible within 20 seconds."
   }
   $report.Add("[PASS] Suborno.exe created the visible SubornoFloatingTopbar window.")
+  Write-TopbarProgress "Visible SubornoFloatingTopbar detected."
 }
 
 function Stop-SubornoTopbarHost {
@@ -233,10 +269,7 @@ function Stop-SubornoTopbarHost {
   try {
     $script:SubornoTopbarProcess.Refresh()
     if(-not $script:SubornoTopbarProcess.HasExited) {
-      $quit = Start-Process -FilePath $SubornoExePath -ArgumentList "--quit" -Wait -PassThru
-      if($quit.ExitCode -ne 0) {
-        Write-Warning "Suborno.exe --quit returned $($quit.ExitCode) during Top Bar E2E cleanup."
-      }
+      Invoke-TopbarProcessBounded -FilePath $SubornoExePath -Arguments "--quit" -TimeoutSeconds 10 -Purpose "Top Bar host cleanup" | Out-Null
       $null = $script:SubornoTopbarProcess.WaitForExit(7000)
     }
   } catch {
@@ -247,6 +280,7 @@ function Stop-SubornoTopbarHost {
 
 function Select-Layout-FromTopbar($p) {
   if(-not $UseTopbar){throw "Select-Layout-FromTopbar called outside -UseTopbar mode."}
+  Write-TopbarProgress "Selecting $($p.Name): locating visible Top Bar window."
   $topbar = Get-TopbarWindow
   if($topbar -eq [IntPtr]::Zero){throw "Visible SubornoFloatingTopbar window was not found."}
   if((Get-TopbarMenuWindow) -ne [IntPtr]::Zero) {
@@ -261,6 +295,7 @@ function Select-Layout-FromTopbar($p) {
   # 92 DIP wide. Click its center using SendInput mouse-down/mouse-up events.
   $layoutX = $topbarBounds[0] + (& $scale 44) + (& $scale 46)
   $layoutY = $topbarBounds[1] + (& $scale 19)
+  Write-TopbarProgress "Clicking Top Bar layout zone for $($p.Name) at screen ($layoutX,$layoutY), DPI $dpi."
   [SubornoPhysicalKeyboard]::ClickScreen($layoutX,$layoutY)
 
   $until = [DateTime]::UtcNow.AddSeconds(10)
@@ -272,6 +307,7 @@ function Select-Layout-FromTopbar($p) {
   if($menu -eq [IntPtr]::Zero) {
     throw "Clicking the Top Bar layout zone did not open SubornoThemedMenuPopup."
   }
+  Write-TopbarProgress "Layout popup opened for $($p.Name)."
 
   # The actual menu source orders Borno first and Avro second. Read the
   # popup's real screen rectangle rather than assuming a fixed screen origin.
@@ -283,6 +319,7 @@ function Select-Layout-FromTopbar($p) {
   $rowOffset = 19 + (30 * $rowIndex)
   $menuX = [int](($menuBounds[0] + $menuBounds[2]) / 2)
   $menuY = $menuBounds[1] + [int][Math]::Floor((($rowOffset * $menuDpi) + 48) / 96)
+  Write-TopbarProgress "Clicking $($p.Name) menu row at screen ($menuX,$menuY), menu DPI $menuDpi."
   [SubornoPhysicalKeyboard]::ClickScreen($menuX,$menuY)
 
   $until = [DateTime]::UtcNow.AddSeconds(10)
@@ -294,8 +331,9 @@ function Select-Layout-FromTopbar($p) {
     throw "The Top Bar layout menu remained open after selecting $($p.Name)."
   }
   Start-Sleep -Milliseconds 500
-  $verification = Start-Process -FilePath $profileVerifier -ArgumentList ('--verify-active "' + $p.Guid + '"') -Wait -PassThru -NoNewWindow
-  if($verification.ExitCode -ne 0) {
+  Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
+  Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
+  if($false) {
     throw "Top Bar clicked $($p.Name), but the independent TSF query did not confirm that profile as active."
   }
   $report.Add("[PASS] TSF read-only query confirmed active profile: $($p.Name).")
