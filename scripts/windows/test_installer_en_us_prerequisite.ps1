@@ -116,29 +116,127 @@ function Invoke-BlockedInstallCase([string]$caseName, [string]$expectedLogText) 
   Write-Host "[PASS] ${caseName}: installer blocked setup (exit=$($process.ExitCode)); no installation side effects."
 }
 
-$languagesState = Get-RegistryValueState $profilePath "Languages"
-$tipState = Get-RegistryValueState $tipPath $tipName
-$originalLanguages = @()
-if ($languagesState.Exists) {
-  $originalLanguages = @($languagesState.Value | ForEach-Object { [string]$_ })
+function Wait-ForLanguageRegistryUpdate {
+  $deadline = [DateTime]::UtcNow.AddSeconds(10)
+  do {
+    Start-Sleep -Milliseconds 500
+    $state = Get-RegistryValueState $profilePath "Languages"
+    if ($state.Exists -and $state.Kind -eq [Microsoft.Win32.RegistryValueKind]::MultiString) {
+      return
+    }
+  } while ([DateTime]::UtcNow -lt $deadline)
+
+  throw "Windows did not persist the current user's language list to the expected REG_MULTI_SZ registry value."
 }
 
+function Assert-EnglishLanguageAbsent {
+  $effectiveLanguages = @(Get-WinUserLanguageList | ForEach-Object { [string]$_.LanguageTag })
+  $registryState = Get-RegistryValueState $profilePath "Languages"
+  if (-not $registryState.Exists -or
+      $registryState.Kind -ne [Microsoft.Win32.RegistryValueKind]::MultiString) {
+    throw "The user language-list REG_MULTI_SZ value is missing after the test fixture update."
+  }
+
+  $registryLanguages = @($registryState.Value | ForEach-Object { [string]$_ })
+  if ($effectiveLanguages -icontains "en-US" -or $registryLanguages -icontains "en-US") {
+    throw "The missing-en-us fixture did not remove en-US. Effective=[$($effectiveLanguages -join ',')]; Registry=[$($registryLanguages -join ',')]."
+  }
+
+  Write-Host "[INFO] en-US is absent from both Windows language list and HKCU registry."
+}
+
+function Assert-StandardUsKeyboardAbsent {
+  $effectiveEnglish = Get-WinUserLanguageList |
+    Where-Object { $_.LanguageTag -ieq "en-US" } |
+    Select-Object -First 1
+
+  if ($null -eq $effectiveEnglish) {
+    throw "The missing-us-keyboard fixture unexpectedly removed the en-US language itself."
+  }
+
+  if (@($effectiveEnglish.InputMethodTips) -contains $tipName) {
+    throw "The missing-us-keyboard fixture still exposes standard US keyboard TIP $tipName."
+  }
+
+  $tipState = Get-RegistryValueState $tipPath $tipName
+  if ($tipState.Exists) {
+    throw "The missing-us-keyboard fixture still has HKCU TIP registry value $tipName."
+  }
+
+  Write-Host "[INFO] en-US remains configured without standard US keyboard TIP $tipName."
+}
+
+$originalLanguageList = Get-WinUserLanguageList
+$originalLanguageTags = @($originalLanguageList | ForEach-Object { [string]$_.LanguageTag })
+$originalEnglish = $originalLanguageList |
+  Where-Object { $_.LanguageTag -ieq "en-US" } |
+  Select-Object -First 1
+
+if ($null -eq $originalEnglish) {
+  throw "CI runner must start with English (United States) configured before prerequisite negative tests."
+}
+if (@($originalEnglish.InputMethodTips) -notcontains $tipName) {
+  throw "CI runner must start with standard US keyboard TIP $tipName before prerequisite negative tests."
+}
+
+Write-Host "[INFO] Original Windows user languages: $($originalLanguageTags -join ', ')"
+Write-Host "[INFO] Original en-US input methods: $(@($originalEnglish.InputMethodTips) -join ', ')"
+
 try {
-  # Case 1: Keep every current language except en-US.
-  $withoutEnglish = @($originalLanguages | Where-Object { $_ -ine "en-US" })
-  if ($withoutEnglish.Count -eq 0) { $withoutEnglish = @("en-GB") }
-  Set-RegistryValue $profilePath "Languages" ([string[]]$withoutEnglish) ([Microsoft.Win32.RegistryValueKind]::MultiString)
+  # Case 1: Remove en-US through the supported Windows language-list API.
+  $withoutEnglish = Get-WinUserLanguageList
+  if (-not $withoutEnglish.Remove("en-US")) {
+    throw "Could not remove en-US from the Windows language-list test fixture."
+  }
+  if ($withoutEnglish.Count -eq 0) {
+    $withoutEnglish = New-WinUserLanguageList -Language "en-GB"
+  }
+
+  Set-WinUserLanguageList -LanguageList $withoutEnglish -Force
+  Wait-ForLanguageRegistryUpdate
+  Assert-EnglishLanguageAbsent
+
   Invoke-BlockedInstallCase "missing-en-us" "Blocked setup: configure English (United States) with the standard US keyboard"
 
-  # Case 2: en-US exists, but the standard US keyboard TIP does not.
-  $withEnglish = @($originalLanguages | Where-Object { $_ -ine "en-US" })
-  $withEnglish += "en-US"
-  Set-RegistryValue $profilePath "Languages" ([string[]]$withEnglish) ([Microsoft.Win32.RegistryValueKind]::MultiString)
-  Remove-RegistryValue $tipPath $tipName
+  # Case 2: Keep en-US but replace the standard US keyboard with US-Dvorak.
+  # A valid alternate input method remains, while 0409:00000409 is absent.
+  $withoutStandardUs = Get-WinUserLanguageList
+  $englishLanguage = $withoutStandardUs |
+    Where-Object { $_.LanguageTag -ieq "en-US" } |
+    Select-Object -First 1
+
+  if ($null -eq $englishLanguage) {
+    throw "Could not find en-US for the standard-keyboard negative test."
+  }
+
+  $englishLanguage.InputMethodTips.Clear()
+  [void]$englishLanguage.InputMethodTips.Add("0409:00010409")
+  Set-WinUserLanguageList -LanguageList $withoutStandardUs -Force
+  Wait-ForLanguageRegistryUpdate
+  Assert-StandardUsKeyboardAbsent
+
   Invoke-BlockedInstallCase "missing-us-keyboard" "English (United States) standard keyboard TIP 0409:00000409 is not configured"
 
   Write-Host "[PASS] Both missing-English prerequisite negative cases were rejected without installation side effects."
 }
 finally {
-  Restore-RegistryState
+  # Restore the original Windows language list and all input-method TIPs.
+  Set-WinUserLanguageList -LanguageList $originalLanguageList -Force
+  Wait-ForLanguageRegistryUpdate
+
+  $restoredLanguageList = Get-WinUserLanguageList
+  $restoredLanguageTags = @($restoredLanguageList | ForEach-Object { [string]$_.LanguageTag })
+  if (($restoredLanguageTags -join "|") -ne ($originalLanguageTags -join "|")) {
+    throw "Failed to restore the original Windows user language list."
+  }
+
+  $restoredEnglish = $restoredLanguageList |
+    Where-Object { $_.LanguageTag -ieq "en-US" } |
+    Select-Object -First 1
+  if ($null -eq $restoredEnglish -or
+      @($restoredEnglish.InputMethodTips) -notcontains $tipName) {
+    throw "Failed to restore the original English (US) keyboard TIP $tipName."
+  }
+
+  Write-Host "[PASS] Original Windows user language list and keyboard TIPs were restored."
 }
