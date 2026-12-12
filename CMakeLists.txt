@@ -1,4 +1,10 @@
 cmake_minimum_required(VERSION 3.24)
+
+# Use CMake's first-class MSVC runtime selection before project() enables C++.
+# Release uses /MT; Debug uses /MTd. This setting is inherited by every target.
+cmake_policy(SET CMP0091 NEW)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 project(SubornoIME VERSION 1.0.7 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)

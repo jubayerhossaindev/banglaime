@@ -3,6 +3,7 @@
 // CI diagnostic using the same profile activation API as the Top Bar.
 #include "../src/tsf/Globals.h"
 #include "../src/tsf/ProfileActivation.h"
+#include <msctf.h>
 #include <array>
 #include <cwchar>
 #include <iostream>
@@ -62,9 +63,12 @@ void PumpStaMessagesFor(DWORD durationMilliseconds) noexcept {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+  const bool verifyActiveProfile =
+      argc == 3 && std::wcscmp(argv[1], L"--verify-active") == 0;
   DWORD holdMilliseconds = 0;
-  if (!ParseHoldDuration(argc, argv, &holdMilliseconds)) {
-    std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\n";
+  if (!verifyActiveProfile && !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
+    std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\n"
+               << L"       SubornoTsfProfileActivate.exe --verify-active {PROFILE-GUID}\n";
     return 2;
   }
 
@@ -76,7 +80,8 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   GUID guid{};
-  HRESULT hr = CLSIDFromString(argv[1], &guid);
+  const wchar_t* guidArgument = verifyActiveProfile ? argv[2] : argv[1];
+  HRESULT hr = CLSIDFromString(guidArgument, &guid);
   if (FAILED(hr)) {
     std::wcerr << L"FAIL: invalid profile GUID.\n";
     CoUninitialize();
@@ -94,6 +99,45 @@ int wmain(int argc, wchar_t** argv) {
     std::wcerr << L"FAIL: unknown Suborno profile.\n";
     CoUninitialize();
     return 2;
+  }
+
+  if (verifyActiveProfile) {
+    ITfInputProcessorProfiles* profileManager = nullptr;
+    hr = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfiles,
+        reinterpret_cast<void**>(&profileManager));
+    if (FAILED(hr) || !profileManager) {
+      std::wcerr << L"FAIL: could not create ITfInputProcessorProfiles for read-only verification; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      if (profileManager) profileManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+
+    LANGID activeLanguageId = 0;
+    GUID activeProfileGuid = GUID_NULL;
+    const HRESULT queryResult = profileManager->GetActiveLanguageProfile(
+        suborno::tsf::SubornoTSFCLSID, &activeLanguageId, &activeProfileGuid);
+    profileManager->Release();
+
+    const bool expectedProfileIsActive =
+        queryResult == S_OK &&
+        activeLanguageId == TEXTSERVICE_LANGID &&
+        IsEqualGUID(activeProfileGuid, *selected->guid);
+    if (!expectedProfileIsActive) {
+      std::wcerr << L"FAIL: requested profile is not the active Suborno language profile. Expected "
+                 << selected->name << L"; query HRESULT=0x" << std::hex
+                 << static_cast<unsigned long>(queryResult) << L"; LANGID=0x"
+                 << activeLanguageId << L"\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    std::wcout << L"[PASS] Active profile verified: " << selected->name
+               << L"; LANGID=0x0409\n";
+    CoUninitialize();
+    return 0;
   }
 
   hr = suborno::tsf::ActivateLayoutProfile(selected->layout);

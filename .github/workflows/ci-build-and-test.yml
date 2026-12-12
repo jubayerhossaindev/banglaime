@@ -423,6 +423,99 @@ jobs:
           }
           if (Test-Path $report) { Get-Content $report }
           else { throw "Desktop application typing report was not generated." }
+      - name: Verify physical Top Bar click to real typing in desktop applications
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
+          $subornoExe = Join-Path $installDir "Suborno.exe"
+          if (-not (Test-Path $subornoExe)) { throw "Fresh installed Suborno.exe not found: $subornoExe" }
+          $profileVerifier = (Resolve-Path -LiteralPath "dist\\staging-x64\\SubornoTsfProfileActivate.exe").Path
+          $testScript = (Resolve-Path -LiteralPath "scripts\\windows\\test_desktop_app_typing.ps1").Path
+          $report = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing-report.txt"
+          $progress = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing-progress.log"
+          $stdout = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing.stdout.log"
+          $stderr = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing.stderr.log"
+          Remove-Item -LiteralPath @($report,$progress,$stdout,$stderr) -Force -ErrorAction SilentlyContinue
+
+          Write-Host "TOPBAR E2E: starting focused Borno/Avro physical-click test (14-minute process limit)."
+          $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $testScript + '" -UseTopbar -SubornoExePath "' + $subornoExe + '" -ProfileActivator "' + $profileVerifier + '" -ReportPath "' + $report + '" -ProgressLogPath "' + $progress + '"'
+          $child = Start-Process -FilePath "powershell.exe" -ArgumentList $argumentLine -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          $deadline = [DateTime]::UtcNow.AddMinutes(14)
+          $lastProgressLineCount = 0
+          $lastStdoutLength = 0
+          $lastStderrLength = 0
+          while (-not $child.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Seconds 5
+            if (Test-Path $progress) {
+              $progressLines = @(Get-Content -LiteralPath $progress)
+              if ($progressLines.Count -gt $lastProgressLineCount) {
+                for ($index = $lastProgressLineCount; $index -lt $progressLines.Count; $index++) {
+                  Write-Host $progressLines[$index]
+                }
+                $lastProgressLineCount = $progressLines.Count
+              }
+            }
+            if (Test-Path $stdout) {
+              $current = (Get-Item -LiteralPath $stdout).Length
+              if ($current -gt $lastStdoutLength) {
+                Get-Content -LiteralPath $stdout -Tail 12
+                $lastStdoutLength = $current
+              }
+            }
+            if (Test-Path $stderr) {
+              $current = (Get-Item -LiteralPath $stderr).Length
+              if ($current -gt $lastStderrLength) {
+                Get-Content -LiteralPath $stderr -Tail 12
+                $lastStderrLength = $current
+              }
+            }
+            $child.Refresh()
+          }
+
+          if (-not $child.HasExited) {
+            Write-Host "ERROR: Top Bar E2E exceeded its 14-minute process deadline; terminating child process tree."
+            & taskkill.exe /PID $child.Id /T /F | Out-Host
+            if (Test-Path $progress) { Get-Content -LiteralPath $progress -Tail 160 }
+            if (Test-Path $stdout) { Get-Content -LiteralPath $stdout -Tail 100 }
+            if (Test-Path $stderr) { Get-Content -LiteralPath $stderr -Tail 100 }
+            throw "Physical Top Bar click-to-typing E2E timed out after 14 minutes."
+          }
+
+          if (Test-Path $progress) { Get-Content -LiteralPath $progress -Tail 160 }
+          if (Test-Path $stdout) { Get-Content -LiteralPath $stdout -Tail 200 }
+          if (Test-Path $stderr) { Get-Content -LiteralPath $stderr -Tail 200 }
+          if ($child.ExitCode -ne 0) { throw "Physical Top Bar click-to-typing E2E failed with exit code $($child.ExitCode)." }
+          if (-not (Test-Path $report)) { throw "Top Bar click-to-typing report was not generated." }
+
+          $output = Get-Content -Raw -LiteralPath $report
+          $requiredResults = @(
+            "[PASS] TSF read-only query confirmed active profile: Borno Phonetic.",
+            "[PASS] TSF read-only query confirmed active profile: Avro Phonetic.",
+            "[PASS] Top Bar click selected Borno Phonetic.",
+            "[PASS] Top Bar click selected Avro Phonetic.",
+            "[PASS] Notepad .txt - Borno Phonetic",
+            "[PASS] Notepad .txt - Avro Phonetic",
+            "[PASS] chrome input - Borno Phonetic",
+            "[PASS] chrome input - Avro Phonetic",
+            "[PASS] chrome textarea - Borno Phonetic",
+            "[PASS] chrome textarea - Avro Phonetic",
+            "[PASS] MicrosoftEdge input - Borno Phonetic",
+            "[PASS] MicrosoftEdge input - Avro Phonetic",
+            "[PASS] MicrosoftEdge textarea - Borno Phonetic",
+            "[PASS] MicrosoftEdge textarea - Avro Phonetic",
+            "[PASS] VS Code .txt - Borno Phonetic",
+            "[PASS] VS Code .txt - Avro Phonetic",
+            "[PASS] Windows Terminal PowerShell input - Borno Phonetic",
+            "[PASS] Windows Terminal PowerShell input - Avro Phonetic",
+            "[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal."
+          )
+          foreach ($result in $requiredResults) {
+            if ($output -notmatch [regex]::Escape($result)) { throw "Required physical Top Bar E2E result is missing: $result" }
+          }
+          Write-Host "PASS: physical Top Bar mouse click -> Borno/Avro TSF activation -> verified Bengali Unicode typing in all five desktop applications."
+
       - name: Uninstall 1.0.7 and verify cleanup/data preservation
         shell: pwsh
         run: |
@@ -515,5 +608,9 @@ jobs:
             ${{ runner.temp }}/suborno-tsf-input.stdout.log
             ${{ runner.temp }}/suborno-tsf-input.stderr.log
             ${{ runner.temp }}/suborno-desktop-app-typing-report.txt
+            ${{ runner.temp }}/suborno-topbar-click-typing-report.txt
+            ${{ runner.temp }}/suborno-topbar-click-typing-progress.log
+            ${{ runner.temp }}/suborno-topbar-click-typing.stdout.log
+            ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
             ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn
