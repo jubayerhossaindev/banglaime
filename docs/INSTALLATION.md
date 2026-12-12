@@ -46,11 +46,11 @@ After installation:
 
 ## Upgrade and uninstall behavior
 
-- Uses the fixed \`AppId\` (\`{{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}\`) for in-place upgrades.
-- Installs the TSF server under a version-specific filename (for example, \`SubornoTSF-1.0.8.dll\`) and registers that exact path in COM/TSF.
-- Before upgrading, closes the Suborno tray host and uses Windows Restart Manager to release applications holding any previous \`SubornoTSF*.dll\`. If a DLL cannot be released and deleted immediately, setup stops; it never queues a DLL for deletion at restart.
+- Uses the fixed `AppId` (`{{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}`) for in-place upgrades.
+- Installs the TSF server under a version-specific filename (for example, `SubornoTSF-1.0.8.dll`) and registers that exact path in COM/TSF.
+- Before upgrading, closes the Suborno tray host and uses Windows Restart Manager to release applications holding any previous `SubornoTSF*.dll`. If a DLL cannot be released and deleted immediately, setup stops; it never queues a DLL for deletion at restart.
 - Unregisters the previous TSF profiles/categories and COM server before removing the previous versioned DLL. The new version is registered and verified during the same setup run.
 - The installer does not automatically restart the tray host after an upgrade; launch Suborno again after setup completes.
 - Blocks silent downgrades if a newer installed version is detected.
-- Preserves \`%APPDATA%\Suborno\` and \`HKCU\\Software\Suborno\` during an in-place upgrade.
+- Preserves `%APPDATA%\Suborno` and `HKCU\Software\Suborno` during an in-place upgrade.
 - A full uninstall removes these user settings and dictionaries, the current-user startup value, TSF/COM registration, shortcuts created by setup, and all Suborno program files immediately. It does not preserve a user-data backup and does not require a Windows restart.
