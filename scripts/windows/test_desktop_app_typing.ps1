@@ -89,10 +89,10 @@ function Type-Text($text) {
   Start-Sleep -Milliseconds 350
 }
 
-function Test-Notepad {
+function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurrentProfile) {
   $exe=Join-Path $env:WINDIR "System32\notepad.exe"
   if(!(Test-Path $exe)){throw "Notepad.exe is unavailable."}
-  foreach($p in $profiles) {
+  foreach($p in $SelectedProfiles) {
     $file=Join-Path $env:RUNNER_TEMP ("suborno-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
     $leaf=[IO.Path]::GetFileName($file)
@@ -106,7 +106,7 @@ function Test-Notepad {
     } while(!$window -and [DateTime]::UtcNow -lt $until)
     if(!$window){throw "Notepad window not found for $leaf."}
     try {
-      Activate-Profile $p
+      if(!$KeepCurrentProfile){Activate-Profile $p}
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 200
       Type-Text $p.Input
@@ -263,6 +263,146 @@ function Test-WordPad([string]$wordPadExe) {
   return "PASS"
 }
 
+
+function Find-VSCodeExe {
+  $programFilesX86=[Environment]::GetFolderPath("ProgramFilesX86")
+  $paths=@(
+    (Join-Path $env:ProgramFiles "Microsoft VS Code\Code.exe"),
+    (Join-Path $programFilesX86 "Microsoft VS Code\Code.exe"),
+    (Join-Path $env:LOCALAPPDATA "Programs\Microsoft VS Code\Code.exe")
+  )
+  foreach($path in $paths){if($path -and (Test-Path $path)){return $path}}
+  $command=Get-Command code.exe -ErrorAction SilentlyContinue
+  if($command){return $command.Source}
+  return $null
+}
+
+function Test-VSCode(
+  [string]$CodeExe,
+  [object[]]$SelectedProfiles = $profiles,
+  [switch]$KeepCurrentProfile
+) {
+  if(!$CodeExe){
+    $report.Add("[BLOCKED] VS Code - Code.exe is not installed on this runner.")
+    Write-Warning "BLOCKED: Visual Studio Code is not installed."
+    return "BLOCKED"
+  }
+
+  foreach($p in $SelectedProfiles) {
+    $file=Join-Path $env:RUNNER_TEMP ("Suborno-VSCode-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
+    [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
+    $leaf=[IO.Path]::GetFileName($file)
+    $userData=Join-Path $env:RUNNER_TEMP ("suborno-vscode-"+[guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $userData -Force|Out-Null
+    $startedAt=Get-Date
+    $arguments='--disable-extensions --disable-updates --skip-welcome --user-data-dir="'+$userData+'" --new-window "'+$file+'"'
+    $null=Start-Process -FilePath $CodeExe -ArgumentList $arguments
+    $until=[DateTime]::UtcNow.AddSeconds(30);$window=$null
+    do {
+      $window=Get-Process -Name Code -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2) -and $_.MainWindowTitle -like "*$leaf*"} |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 300}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "VS Code editor window was not found for $leaf."}
+
+    try {
+      if(!$KeepCurrentProfile){Activate-Profile $p}
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      Start-Sleep -Milliseconds 250
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      $until=[DateTime]::UtcNow.AddSeconds(10);$actual=""
+      do {
+        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
+        if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
+      } while($actual.TrimEnd() -cne $p.Expected.TrimEnd() -and [DateTime]::UtcNow -lt $until)
+      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){
+        throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."
+      }
+      $report.Add("[PASS] VS Code .txt - $($p.Name) - $actual")
+      Write-Host "[PASS] VS Code .txt - $($p.Name)"
+    } finally {
+      Get-Process -Name Code -ErrorAction SilentlyContinue |
+        Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-2)} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+  }
+  return "PASS"
+}
+
+function Find-WindowsTerminalExe {
+  $command=Get-Command wt.exe -ErrorAction SilentlyContinue
+  if($command){return $command.Source}
+  $alias=Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\wt.exe"
+  if(Test-Path $alias){return $alias}
+  $package=Get-AppxPackage -Name Microsoft.WindowsTerminal -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if($package -and $package.InstallLocation){
+    $exe=Join-Path $package.InstallLocation "WindowsTerminal.exe"
+    if(Test-Path $exe){return $exe}
+  }
+  return $null
+}
+
+function Test-WindowsTerminal(
+  [string]$TerminalExe,
+  [object[]]$SelectedProfiles = $profiles,
+  [switch]$KeepCurrentProfile
+) {
+  if(!$TerminalExe){
+    $report.Add("[BLOCKED] Windows Terminal - wt.exe is not installed or registered for this user.")
+    Write-Warning "BLOCKED: Windows Terminal is not installed for this user."
+    return "BLOCKED"
+  }
+
+  foreach($p in $SelectedProfiles) {
+    $file=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
+    if(Test-Path $file){Remove-Item -LiteralPath $file -Force}
+    $consoleScript=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+[guid]::NewGuid().ToString("N")+".ps1")
+    $scriptContent=@'
+$typedLine = [Console]::In.ReadLine()
+[IO.File]::WriteAllText($args[0], $typedLine, [Text.UTF8Encoding]::new($false))
+'@
+    [IO.File]::WriteAllText($consoleScript,$scriptContent,[Text.UTF8Encoding]::new($true))
+    $arguments='-w new powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "'+$consoleScript+'" "'+$file+'"'
+    $startedAt=Get-Date
+    if(!$KeepCurrentProfile){Activate-Profile $p}
+    $null=Start-Process -FilePath $TerminalExe -ArgumentList $arguments
+    $until=[DateTime]::UtcNow.AddSeconds(30);$window=$null
+    do {
+      $window=Get-Process -Name WindowsTerminal -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2)} |
+        Sort-Object StartTime -Descending |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 300}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "Windows Terminal window was not found for $($p.Name)."}
+
+    try {
+      [SubornoPhysicalKeyboard]::Foreground($window.MainWindowHandle)
+      Start-Sleep -Seconds 3
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Press(0x0D)
+      $until=[DateTime]::UtcNow.AddSeconds(15);$actual=$null
+      do {
+        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
+        if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
+      } while(($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()) -and [DateTime]::UtcNow -lt $until)
+      if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){
+        throw "Windows Terminal $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."
+      }
+      $report.Add("[PASS] Windows Terminal PowerShell input - $($p.Name) - $actual")
+      Write-Host "[PASS] Windows Terminal - $($p.Name)"
+    } finally {
+      Get-Process -Name WindowsTerminal -ErrorAction SilentlyContinue |
+        Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-2)} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+  }
+  return "PASS"
+}
+
 function Find-WordExe {
   $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
   $paths=@(
@@ -324,13 +464,32 @@ try {
   Test-Notepad
   Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9515
   Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9516
+
+  $codeExe=Find-VSCodeExe
+  $terminalExe=Find-WindowsTerminalExe
+  $codeStatus=Test-VSCode -CodeExe $codeExe
+  $terminalStatus=Test-WindowsTerminal -TerminalExe $terminalExe
+  if($codeStatus -ne "PASS" -or $terminalStatus -ne "PASS"){
+    throw "VS Code and Windows Terminal are required E2E targets; at least one was BLOCKED."
+  }
+
+  # Activate Avro once, then move across apps without re-activating the profile.
+  $sessionProfile=$profiles | Where-Object {$_.Name -eq "Avro Phonetic"} | Select-Object -First 1
+  if(!$sessionProfile){throw "Avro profile is missing from the E2E profile table."}
+  Activate-Profile $sessionProfile
+  Test-Notepad -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+  Test-VSCode -CodeExe $codeExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+  Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+  $report.Add("[PASS] Session-wide Avro profile retained across Notepad -> VS Code -> Windows Terminal without re-activation.")
+
   $wordPadStatus=Test-WordPad (Find-WordPadExe)
   $wordStatus=Test-Word (Find-WordExe)
-  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus")
-  $report.Add("Overall: "+$(if($wordPadStatus -eq "PASS"){"PASS: Notepad, Chrome, Edge and WordPad"}else{"PARTIAL - WordPad unavailable on this runner"}))
+  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("VS Code: $codeStatus");$report.Add("Windows Terminal: $terminalStatus");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus")
+  $report.Add("Session-wide layout after one activation: PASS")
+  $report.Add("Overall: PASS - Notepad, Chrome, Edge, VS Code and Windows Terminal; Word Desktop: $wordStatus")
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
-  if($wordPadStatus -eq "PASS"){Write-Host "PASS: Notepad, Chrome, Edge and WordPad typed successfully."}
-  else{Write-Warning "PARTIAL: Notepad, Chrome and Edge passed; WordPad is BLOCKED."}
+  Write-Host "PASS: Notepad, Chrome, Edge, VS Code and Windows Terminal typed successfully."
+  if($wordStatus -ne "PASS"){Write-Warning "BLOCKED: Microsoft Word Desktop is unavailable; a runner with Office is required for that test."}
 } catch {
   $report.Add("[FAIL] $($_.Exception.Message)")
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
