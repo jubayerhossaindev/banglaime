@@ -167,7 +167,9 @@ public static class SubornoPhysicalKeyboard {
   }
 }
 '@
+Write-TopbarProgress "Compiling native input/window interop."
 Add-Type -TypeDefinition $code -Language CSharp
+Write-TopbarProgress "Native input/window interop compiled."
 
 $profiles = @(
   @{Name="Borno Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";Input="ami ";Expected=([string][char]0x0986 + [char]0x09AE + [char]0x09BF + " ")},
@@ -178,7 +180,9 @@ $profiles = @(
 )
 $report = New-Object System.Collections.Generic.List[string]
 $report.Add("Suborno real desktop typing tests; LANGID=0x0409")
+Write-TopbarProgress "Preparing E2E profile list and loading English (US) keyboard."
 $hkl = [SubornoPhysicalKeyboard]::ActivateUS()
+Write-TopbarProgress "English (US) keyboard layout activated for physical keystroke injection."
 $activator = $null
 if($UseTopbar) {
   if([string]::IsNullOrWhiteSpace($SubornoExePath)) {
@@ -195,6 +199,7 @@ if($UseTopbar) {
   }
   $report.Add("Activation path: physical Top Bar mouse clicks; read-only TSF profile verification.")
   $report.Add("Layouts: Borno Phonetic, Avro Phonetic")
+  Write-TopbarProgress "Top Bar mode configured with exactly two profiles: Borno and Avro."
 } else {
   if([string]::IsNullOrWhiteSpace($ProfileActivator)) {
     throw "-ProfileActivator is required unless -UseTopbar is specified."
@@ -333,9 +338,6 @@ function Select-Layout-FromTopbar($p) {
   Start-Sleep -Milliseconds 500
   Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
   Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
-  if($false) {
-    throw "Top Bar clicked $($p.Name), but the independent TSF query did not confirm that profile as active."
-  }
   $report.Add("[PASS] TSF read-only query confirmed active profile: $($p.Name).")
   $report.Add("[PASS] Top Bar click selected $($p.Name).")
   Write-Host "[PASS] TSF read-only query confirmed active profile: $($p.Name)."
@@ -402,6 +404,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
   $exe=Join-Path $env:WINDIR "System32\notepad.exe"
   if(!(Test-Path $exe)){throw "Notepad.exe is unavailable."}
   foreach($p in $SelectedProfiles) {
+    Write-TopbarProgress "Notepad: starting profile $($p.Name)."
     $file=Join-Path $env:RUNNER_TEMP ("suborno-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
     $leaf=[IO.Path]::GetFileName($file)
@@ -416,6 +419,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     if(!$window){throw "Notepad window not found for $leaf."}
     try {
       if(!$KeepCurrentProfile){Activate-Profile $p}
+      Write-TopbarProgress "Notepad: $($p.Name) profile selected; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 200
       Type-Text $p.Input
@@ -424,6 +428,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       $actual=[IO.File]::ReadAllText($file)
       if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Notepad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
       $report.Add("[PASS] Notepad .txt - $($p.Name) - $actual")
+      Write-TopbarProgress "Notepad: PASS for $($p.Name); verified '$actual'."
       Write-Host "[PASS] Notepad .txt - $($p.Name)"
     } finally {
       Get-Process notepad -ErrorAction SilentlyContinue |
@@ -448,6 +453,7 @@ function Test-Browser(
   [switch]$KeepCurrentProfile
 ) {
   if(!(Test-Path $driverPath)){throw "$browser driver not found: $driverPath"}
+  Write-TopbarProgress "$browser: starting WebDriver/browser session."
   $title="Suborno TSF Browser Typing Validation"
   $htmlPath=Join-Path $env:RUNNER_TEMP "suborno-browser-typing.html"
   $html=@"
@@ -484,8 +490,10 @@ function Test-Browser(
     Start-Sleep -Milliseconds 250
 
     foreach($p in $SelectedProfiles) {
+      Write-TopbarProgress "$browser: starting profile $($p.Name)."
       if(!$KeepCurrentProfile){Activate-Profile $p}
       foreach($field in @(@{Css="#tsf-input";Name="input"},@{Css="#tsf-area";Name="textarea"})) {
+        Write-TopbarProgress "$browser: preparing $($field.Name) for $($p.Name)."
         $found=WD $base "POST" "/session/$session/element" @{using="css selector";value=$field.Css}
         $element=$found.value.'element-6066-11e4-a52e-4f735466cecf'
         if(!$element){throw "$browser $($field.Name) element was not found."}
@@ -496,6 +504,7 @@ function Test-Browser(
         $actual=[string]$result.value
         if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "$browser $($field.Name) $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
         $report.Add("[PASS] $browser $($field.Name) - $($p.Name) - $actual")
+        Write-TopbarProgress "$browser $($field.Name): PASS for $($p.Name)."
         Write-Host "[PASS] $browser $($field.Name) - $($p.Name)"
       }
     }
@@ -606,6 +615,7 @@ function Test-VSCode(
   }
 
   foreach($p in $SelectedProfiles) {
+    Write-TopbarProgress "VS Code: starting profile $($p.Name)."
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-VSCode-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
     $leaf=[IO.Path]::GetFileName($file)
@@ -625,6 +635,7 @@ function Test-VSCode(
 
     try {
       if(!$KeepCurrentProfile){Activate-Profile $p}
+      Write-TopbarProgress "VS Code: $($p.Name) profile selected; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 250
       Type-Text $p.Input
@@ -638,6 +649,7 @@ function Test-VSCode(
         throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."
       }
       $report.Add("[PASS] VS Code .txt - $($p.Name) - $actual")
+      Write-TopbarProgress "VS Code: PASS for $($p.Name)."
       Write-Host "[PASS] VS Code .txt - $($p.Name)"
     } finally {
       Get-Process -Name Code -ErrorAction SilentlyContinue |
@@ -679,6 +691,7 @@ function Test-WindowsTerminal(
   }
 
   foreach($p in $SelectedProfiles) {
+    Write-TopbarProgress "Windows Terminal: starting profile $($p.Name)."
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     if(Test-Path $file){Remove-Item -LiteralPath $file -Force}
     $consoleScript=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+[guid]::NewGuid().ToString("N")+".ps1")
@@ -755,6 +768,7 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 
     try {
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
+      Write-TopbarProgress "Windows Terminal: $($p.Name) window focused; sending real keys."
       Start-Sleep -Seconds 3
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Press(0x0D)
@@ -770,6 +784,7 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
         throw "Windows Terminal $($p.Name): expected '$($p.Expected.TrimEnd())' [$expectedUnits], got '$actualText' [$actualUnits]."
       }
       $report.Add("[PASS] Windows Terminal PowerShell input - $($p.Name) - $actual")
+      Write-TopbarProgress "Windows Terminal: PASS for $($p.Name)."
       Write-Host "[PASS] Windows Terminal - $($p.Name)"
     } finally {
       [SubornoPhysicalKeyboard]::CloseWindow($windowHandle)
@@ -829,8 +844,10 @@ function Test-Word([string]$wordExe) {
 
 try {
   if($UseTopbar) {
+    Write-TopbarProgress "Starting the fresh installed Top Bar application host."
     Start-SubornoTopbarHost
     Assert-ActivationHostAlive
+    Write-TopbarProgress "Top Bar host is alive; beginning five-app physical click sequence."
   }
   if($UseTopbar) {
     $topbarProfiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic", "Avro Phonetic") })
@@ -838,24 +855,29 @@ try {
       throw "Top Bar E2E requires exactly the Borno Phonetic and Avro Phonetic profiles."
     }
 
+    Write-TopbarProgress "App sequence 1/5: Notepad."
     Write-Host "[TOPBAR E2E] 1/5: real Top Bar click -> Notepad typing."
     Test-Notepad -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
+    Write-TopbarProgress "App sequence 2/5: Chrome."
     Write-Host "[TOPBAR E2E] 2/5: real Top Bar click -> Chrome input/textarea typing."
     Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9525 -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
+    Write-TopbarProgress "App sequence 3/5: Edge."
     Write-Host "[TOPBAR E2E] 3/5: real Top Bar click -> Edge input/textarea typing."
     Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9526 -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
+    Write-TopbarProgress "App sequence 4/5: VS Code."
     Write-Host "[TOPBAR E2E] 4/5: real Top Bar click -> VS Code TXT typing."
     $codeExe = Find-VSCodeExe
     if(-not $codeExe) { throw "VS Code Code.exe is unavailable for Top Bar E2E." }
     Test-VSCode -CodeExe $codeExe -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
+    Write-TopbarProgress "App sequence 5/5: Windows Terminal."
     Write-Host "[TOPBAR E2E] 5/5: real Top Bar click -> Windows Terminal PowerShell input."
     $terminalExe = Find-WindowsTerminalExe
     if(-not $terminalExe) { throw "Windows Terminal wt.exe is unavailable for Top Bar E2E." }
@@ -863,7 +885,9 @@ try {
     if($terminalStatus -ne "PASS") { throw "Windows Terminal Top Bar typing returned $terminalStatus." }
     $report.Add("[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Write-TopbarProgress "All five applications and both layouts passed. Stopping Top Bar host."
     Stop-SubornoTopbarHost
+    Write-TopbarProgress "Top Bar host cleanup completed."
     Write-Host "PASS: physical Top Bar click -> Borno/Avro -> verified Bengali Unicode typing in all five desktop applications."
     exit 0
   }
@@ -951,6 +975,7 @@ try {
   Stop-ActivationHost
   Stop-SubornoTopbarHost
   $report.Add("[FAIL] $($_.Exception.Message)")
+  if($UseTopbar){Write-TopbarProgress "FAIL: $($_.Exception.Message)"}
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
   Write-Error $_
   exit 1
