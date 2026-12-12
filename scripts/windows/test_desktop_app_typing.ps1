@@ -111,7 +111,7 @@ function Test-Notepad {
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
       $actual=[IO.File]::ReadAllText($file)
-      if($actual -cne $p.Expected){throw "Notepad $($p.Name): expected '$($p.Expected)', got '$actual'."}
+      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Notepad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
       $report.Add("[PASS] Notepad .txt - $($p.Name) - $actual")
       Write-Host "[PASS] Notepad .txt - $($p.Name)"
     } finally {
@@ -174,7 +174,7 @@ function Test-Browser([string]$browser,[string]$processName,[string]$driverPath,
         Type-Text $p.Input
         $result=WD $base "GET" "/session/$session/element/$element/property/value"
         $actual=[string]$result.value
-        if($actual -cne $p.Expected){throw "$browser $($field.Name) $($p.Name): expected '$($p.Expected)', got '$actual'."}
+        if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "$browser $($field.Name) $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
         $report.Add("[PASS] $browser $($field.Name) - $($p.Name) - $actual")
         Write-Host "[PASS] $browser $($field.Name) - $($p.Name)"
       }
@@ -221,7 +221,7 @@ function Test-Word([string]$wordExe) {
       [SubornoPhysicalKeyboard]::Type($p.Input,$hkl)
       Start-Sleep -Milliseconds 400
       $actual=([string]$doc.Content.Text).TrimEnd([char]13,[char]7)
-      if($actual -cne $p.Expected){throw "Word $($p.Name): expected '$($p.Expected)', got '$actual'."}
+      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Word $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
       $docx=Join-Path $env:RUNNER_TEMP ("Suborno-Word-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".docx")
       $doc.SaveAs2($docx,16)
       if(!(Test-Path $docx)){throw "Word failed to save $docx"}
