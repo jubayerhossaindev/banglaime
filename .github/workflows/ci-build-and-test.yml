@@ -429,8 +429,9 @@ jobs:
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
           $subornoExe = Join-Path $installDir "Suborno.exe"
           if (-not (Test-Path $subornoExe)) { throw "Fresh installed Suborno.exe not found: $subornoExe" }
+          $profileVerifier = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
           $report = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing-report.txt"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_desktop_app_typing.ps1" -UseTopbar -SubornoExePath $subornoExe -ReportPath $report
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_desktop_app_typing.ps1" -UseTopbar -SubornoExePath $subornoExe -ProfileActivator $profileVerifier -ReportPath $report
           if ($LASTEXITCODE -ne 0) {
             throw "Physical Top Bar click-to-typing E2E failed. See the Top Bar diagnostic report."
           }
@@ -438,6 +439,8 @@ jobs:
           Get-Content $report
           $output = Get-Content -Raw $report
           $requiredResults = @(
+            "[PASS] TSF read-only query confirmed active profile: Borno Phonetic.",
+            "[PASS] TSF read-only query confirmed active profile: Avro Phonetic.",
             "[PASS] Top Bar click selected Borno Phonetic.",
             "[PASS] Top Bar click selected Avro Phonetic.",
             "[PASS] Notepad .txt - Borno Phonetic",
