@@ -39,7 +39,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
   if (argv == nullptr) {
     return static_cast<int>(GetLastError());
   }
-  if (argc != 2 || argv[1] == nullptr || argv[1][0] == L'\\0') {
+  if (argc != 2 || argv[1] == nullptr || argv[1][0] == L'\0') {
     LocalFree(argv);
     return ERROR_INVALID_PARAMETER;
   }
@@ -78,7 +78,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
   // the lock-holder must stay closed after the installer releases the DLL.
   ShowWindow(window, showCommand == SW_HIDE ? SW_SHOWNOACTIVATE : showCommand);
   UpdateWindow(window);
-  OutputDebugStringW(L"Suborno TSF GUI lock holder ready.\\n");
+  OutputDebugStringW(L"Suborno TSF GUI lock holder ready.\n");
 
   MSG message{};
   int messageResult = 0;
