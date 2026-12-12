@@ -1,0 +1,250 @@
+#requires -Version 5.1
+param(
+  [Parameter(Mandatory=$true)][string]$ProfileActivator,
+  [Parameter(Mandatory=$true)][string]$ReportPath
+)
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+
+$code = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+public static class SubornoPhysicalKeyboard {
+  [DllImport("user32.dll", SetLastError=true)] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern short VkKeyScanExW(char ch, IntPtr hkl);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr LoadKeyboardLayoutW(string id, uint flags);
+  [DllImport("user32.dll")] static extern IntPtr ActivateKeyboardLayout(IntPtr hkl, uint flags);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
+  public static IntPtr ActivateUS() {
+    IntPtr h=LoadKeyboardLayoutW("00000409",0x81);
+    if(h==IntPtr.Zero) throw new Exception("English US keyboard table unavailable");
+    ActivateKeyboardLayout(h,0); return h;
+  }
+  public static void Foreground(IntPtr h) { if(h!=IntPtr.Zero){ShowWindow(h,9);SetForegroundWindow(h);} }
+  static void Key(byte vk,bool up){keybd_event(vk,0,up?2u:0u,UIntPtr.Zero);}
+  public static void Press(byte vk){Key(vk,false);Key(vk,true);}
+  public static void Chord(byte modifier,byte key){Key(modifier,false);Press(key);Key(modifier,true);}
+  public static void Type(string text,IntPtr hkl) {
+    foreach(char c in text) {
+      if(c==' '){Press(0x20);Thread.Sleep(50);continue;}
+      short v=VkKeyScanExW(c,hkl); if(v==-1)throw new Exception("Cannot map key "+c);
+      ushort m=unchecked((ushort)v); byte mods=(byte)(m>>8); byte vk=(byte)(m&255);
+      if((mods&1)!=0)Key(0xA0,false);
+      if((mods&2)!=0)Key(0xA2,false);
+      if((mods&4)!=0)Key(0xA4,false);
+      Press(vk);
+      if((mods&4)!=0)Key(0xA4,true);
+      if((mods&2)!=0)Key(0xA2,true);
+      if((mods&1)!=0)Key(0xA0,true);
+      Thread.Sleep(50);
+    }
+  }
+}
+'@
+Add-Type -TypeDefinition $code -Language CSharp
+
+$profiles = @(
+  @{Name="Borno Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";Input="ami ";Expected="আমি "},
+  @{Name="Avro Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}";Input="bangla ";Expected="বাংলা "},
+  @{Name="Khipro";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}";Input="baxla ";Expected="বাংলা "},
+  @{Name="National (Jatiyo)";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}";Input="hfQVf ";Expected="বাংলা "},
+  @{Name="Probhat";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}";Input="baLla ";Expected="বাংলা "}
+)
+$report = New-Object System.Collections.Generic.List[string]
+$report.Add("Suborno real desktop typing tests; LANGID=0x0409")
+$hkl = [SubornoPhysicalKeyboard]::ActivateUS()
+$activator = (Resolve-Path -LiteralPath $ProfileActivator).Path
+function Activate-Profile($p) {
+  $output = & $activator $p.Guid 2>&1
+  if($LASTEXITCODE -ne 0){throw "TSF profile activation failed: $($p.Name) $($output -join ' ')"}
+  Start-Sleep -Milliseconds 300
+}
+function Type-Text($text) {
+  [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
+  [SubornoPhysicalKeyboard]::Press(0x08)
+  [SubornoPhysicalKeyboard]::Type($text,$hkl)
+  Start-Sleep -Milliseconds 350
+}
+
+function Test-Notepad {
+  $exe=Join-Path $env:WINDIR "System32\notepad.exe"
+  if(!(Test-Path $exe)){throw "Notepad.exe is unavailable."}
+  foreach($p in $profiles) {
+    $file=Join-Path $env:RUNNER_TEMP ("suborno-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
+    [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
+    $leaf=[IO.Path]::GetFileName($file)
+    $null=Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
+    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+    do {
+      $window=Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*"} |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 250}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "Notepad window not found for $leaf."}
+    $root=[System.Windows.Automation.AutomationElement]::FromHandle($window.MainWindowHandle)
+    $cond=[System.Windows.Automation.PropertyCondition]::new(
+      [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+      [System.Windows.Automation.ControlType]::Edit)
+    $edit=$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$cond)
+    if(!$edit){
+      $cond=[System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Document)
+      $edit=$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$cond)
+    }
+    if(!$edit){throw "Notepad edit control not exposed through UI Automation."}
+    try {
+      Activate-Profile $p
+      $edit.SetFocus()
+      [SubornoPhysicalKeyboard]::Foreground($window.MainWindowHandle)
+      Start-Sleep -Milliseconds 200
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      Start-Sleep -Milliseconds 500
+      $actual=[IO.File]::ReadAllText($file)
+      if($actual -cne $p.Expected){throw "Notepad $($p.Name): expected '$($p.Expected)', got '$actual'."}
+      $report.Add("[PASS] Notepad .txt — $($p.Name) — $actual")
+      Write-Host "[PASS] Notepad .txt — $($p.Name)"
+    } finally {
+      Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+
+function WD([string]$base,[string]$method,[string]$path,$body=$null) {
+  $params=@{Uri="$base$path";Method=$method;TimeoutSec=20;UseBasicParsing=$true}
+  if($null -ne $body){$params.ContentType="application/json";$params.Body=($body|ConvertTo-Json -Depth 10 -Compress)}
+  Invoke-RestMethod @params
+}
+function Test-Browser([string]$browser,[string]$processName,[string]$driverPath,[string]$optionName,[int]$port) {
+  if(!(Test-Path $driverPath)){throw "$browser driver not found: $driverPath"}
+  $title="Suborno TSF Browser Typing Validation"
+  $htmlPath=Join-Path $env:RUNNER_TEMP "suborno-browser-typing.html"
+  $html=@"
+<!doctype html><html><head><meta charset="utf-8"><title>$title</title></head><body>
+<label for="tsf-input">Suborno TSF input</label><input id="tsf-input" aria-label="Suborno TSF input">
+<label for="tsf-area">Suborno TSF textarea</label><textarea id="tsf-area" aria-label="Suborno TSF textarea"></textarea>
+</body></html>
+"@
+  [IO.File]::WriteAllText($htmlPath,$html,[Text.UTF8Encoding]::new($false))
+  $userData=Join-Path $env:RUNNER_TEMP ("suborno-"+$browser.ToLowerInvariant()+"-profile")
+  New-Item -ItemType Directory -Path $userData -Force|Out-Null
+  $driver=Start-Process -FilePath $driverPath -ArgumentList "--port=$port" -WindowStyle Hidden -PassThru
+  $base="http://127.0.0.1:$port";$session=$null
+  try {
+    $until=[DateTime]::UtcNow.AddSeconds(25);$ready=$false
+    do {try{$null=WD $base "GET" "/status";$ready=$true}catch{Start-Sleep -Milliseconds 250}}while(!$ready -and [DateTime]::UtcNow -lt $until)
+    if(!$ready){throw "$browser WebDriver did not start."}
+    $options=@{browserName=$browser}
+    $options[$optionName]=@{args=@("--no-first-run","--no-default-browser-check","--disable-popup-blocking","--user-data-dir=$userData")}
+    $created=WD $base "POST" "/session" @{capabilities=@{alwaysMatch=$options}}
+    $session=$created.value.sessionId
+    if(!$session){throw "$browser WebDriver did not create a session."}
+    $null=WD $base "POST" "/session/$session/url" @{url=([Uri]::new($htmlPath)).AbsoluteUri}
+    Start-Sleep -Seconds 2
+    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+    do {
+      $window=Get-Process -Name $processName -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$title*"} |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 250}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "Visible $browser application window not found."}
+
+    foreach($p in $profiles) {
+      Activate-Profile $p
+      foreach($field in @(@{Css="#tsf-input";Name="input"},@{Css="#tsf-area";Name="textarea"})) {
+        $found=WD $base "POST" "/session/$session/element" @{using="css selector";value=$field.Css}
+        $element=$found.value.'element-6066-11e4-a52e-4f735466cecf'
+        if(!$element){throw "$browser $($field.Name) element was not found."}
+        $null=WD $base "POST" "/session/$session/element/$element/click" @{}
+        [SubornoPhysicalKeyboard]::Foreground($window.MainWindowHandle)
+        Start-Sleep -Milliseconds 150
+        Type-Text $p.Input
+        $result=WD $base "GET" "/session/$session/element/$element/attribute/value"
+        $actual=[string]$result.value
+        if($actual -cne $p.Expected){throw "$browser $($field.Name) $($p.Name): expected '$($p.Expected)', got '$actual'."}
+        $report.Add("[PASS] $browser $($field.Name) — $($p.Name) — $actual")
+        Write-Host "[PASS] $browser $($field.Name) — $($p.Name)"
+      }
+    }
+  } finally {
+    if($session){try{$null=WD $base "DELETE" "/session/$session"}catch{}}
+    if($driver -and !$driver.HasExited){Stop-Process -Id $driver.Id -Force -ErrorAction SilentlyContinue}
+    Get-Process -Name $processName -ErrorAction SilentlyContinue |
+      Where-Object {$_.StartTime -gt (Get-Date).AddMinutes(-10)} |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Find-WordExe {
+  $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
+  $paths=@(
+    (Join-Path $env:ProgramFiles "Microsoft Office\root\Office16\WINWORD.EXE"),
+    (Join-Path $pf86 "Microsoft Office\root\Office16\WINWORD.EXE"),
+    (Join-Path $env:ProgramFiles "Microsoft Office\Office16\WINWORD.EXE"),
+    (Join-Path $pf86 "Microsoft Office\Office16\WINWORD.EXE")
+  )
+  foreach($p in $paths){if($p -and (Test-Path $p)){return $p}}
+  $cmd=Get-Command winword.exe -ErrorAction SilentlyContinue
+  if($cmd){return $cmd.Source}
+  return $null
+}
+function Test-Word([string]$wordExe) {
+  if(!$wordExe){
+    $report.Add("[BLOCKED] Microsoft Word Desktop — WINWORD.EXE not installed on GitHub-hosted runner.")
+    Write-Warning "BLOCKED: Microsoft Word Desktop is not installed on this runner."
+    return "BLOCKED"
+  }
+  $word=$null
+  try {
+    $word=New-Object -ComObject Word.Application
+    $word.Visible=$true;$word.DisplayAlerts=0
+    foreach($p in $profiles) {
+      $doc=$word.Documents.Add()
+      Activate-Profile $p
+      $selection=$word.Selection
+      $selection.SetRange(0,0)
+      [SubornoPhysicalKeyboard]::Foreground([IntPtr]$word.ActiveWindow.Hwnd)
+      Start-Sleep -Milliseconds 200
+      [SubornoPhysicalKeyboard]::Type($p.Input,$hkl)
+      Start-Sleep -Milliseconds 400
+      $actual=([string]$doc.Content.Text).TrimEnd([char]13,[char]7)
+      if($actual -cne $p.Expected){throw "Word $($p.Name): expected '$($p.Expected)', got '$actual'."}
+      $docx=Join-Path $env:RUNNER_TEMP ("Suborno-Word-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".docx")
+      $doc.SaveAs2($docx,16)
+      if(!(Test-Path $docx)){throw "Word failed to save $docx"}
+      $report.Add("[PASS] Microsoft Word Desktop — $($p.Name) — saved .docx")
+      Write-Host "[PASS] Microsoft Word Desktop — $($p.Name)"
+      $doc.Close($false)
+      [void][Runtime.InteropServices.Marshal]::ReleaseComObject($doc)
+    }
+    return "PASS"
+  } finally {
+    if($word){try{$word.Quit($false)}catch{};[void][Runtime.InteropServices.Marshal]::ReleaseComObject($word)}
+    [GC]::Collect();[GC]::WaitForPendingFinalizers()
+  }
+}
+
+try {
+  Test-Notepad
+  Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9515
+  Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9516
+  $wordStatus=Test-Word (Find-WordExe)
+  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("Word: $wordStatus")
+  $report.Add("Overall: "+$(if($wordStatus -eq "PASS"){"PASS"}else{"PARTIAL — Word unavailable on hosted image"}))
+  $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+  if($wordStatus -eq "PASS"){Write-Host "PASS: all four target applications typed successfully."}
+  else{Write-Warning "PARTIAL: Notepad, Chrome and Edge passed; Word Desktop is BLOCKED."}
+} catch {
+  $report.Add("[FAIL] $($_.Exception.Message)")
+  $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+  Write-Error $_
+  exit 1
+}
