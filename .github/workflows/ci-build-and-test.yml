@@ -253,6 +253,18 @@ jobs:
           name: suborno-tsf-smoke-tool
           path: build/win-x64-release
 
+      - name: Verify current user has English US and standard keyboard prerequisite
+        shell: pwsh
+        run: |
+          $usEnglish = Get-WinUserLanguageList | Where-Object { $_.LanguageTag -ieq "en-US" } | Select-Object -First 1
+          if (-not $usEnglish) {
+            throw "CI runner lacks English (United States) in the current user language list."
+          }
+          if ($usEnglish.InputMethodTips -notcontains "0409:00000409") {
+            throw "CI runner lacks the standard English (US) keyboard TIP 0409:00000409."
+          }
+          Write-Host "PASS: current user has en-US and standard keyboard TIP 0409:00000409."
+
       - name: Install Suborno 1.0.6 fresh and verify registration
         shell: pwsh
         run: |
@@ -419,8 +431,7 @@ jobs:
           name: suborno-e2e-diagnostics
           path: |
             ${{ runner.temp }}/suborno-install-1.0.6.log
-            ${{ runner.temp }}/suborno-install-1.0.6.log
-                        ${{ runner.temp }}/suborno-tsf-input.stdout.log
+            ${{ runner.temp }}/suborno-tsf-input.stdout.log
             ${{ runner.temp }}/suborno-tsf-input.stderr.log
             ${{ runner.temp }}/suborno-desktop-app-typing-report.txt
             ${{ runner.temp }}/suborno-uninstall.log
