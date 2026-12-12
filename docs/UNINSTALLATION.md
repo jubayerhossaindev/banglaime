@@ -6,6 +6,7 @@
 2. Confirm removal. The uninstaller will:
    - Gracefully close running `Suborno.exe --quit`.
    - Unregister the currently installed version-specific TSF DLL's COM CLSID, TSF Language Profiles, and TSF Categories (`regsvr32 /u /s`).
+   - Remove `C:\\Program Files\\Suborno` and all versioned TSF DLLs. If a text application still has the TSF DLL mapped, Windows queues that DLL for deletion at the next restart instead of leaving an untracked orphan.
    - Remove `HKCU\...\Run\SubornoIME` autostart value (if set) and Start Menu / Desktop shortcuts.
    - Remove `C:\Program Files\Suborno`.
    - Ask whether to remove saved user preferences (`HKCU\Software\Suborno`) and `%APPDATA%\Suborno` custom files (**No** is selected by default to preserve settings).
