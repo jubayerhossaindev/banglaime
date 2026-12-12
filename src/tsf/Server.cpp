@@ -10,11 +10,11 @@
 
 namespace suborno::tsf {
 BOOL RegisterServer();
-void UnregisterServer();
-BOOL RegisterProfiles();
-void UnregisterProfiles();
-BOOL RegisterCategories();
-void UnregisterCategories();
+HRESULT UnregisterServer();
+HRESULT RegisterProfiles();
+HRESULT UnregisterProfiles();
+HRESULT RegisterCategories();
+HRESULT UnregisterCategories();
 }  // namespace suborno::tsf
 
 void DllAddRef() {
@@ -111,17 +111,33 @@ STDAPI DllCanUnloadNow() {
 }
 
 STDAPI DllUnregisterServer() {
-  suborno::tsf::UnregisterProfiles();
-  suborno::tsf::UnregisterCategories();
-  suborno::tsf::UnregisterServer();
-  return S_OK;
+  // Keep the COM registration intact when any TSF profile/category remains.
+  // This allows a later uninstall retry instead of orphaning registered TSF data.
+  HRESULT hr = suborno::tsf::UnregisterProfiles();
+  if (FAILED(hr)) return hr;
+
+  hr = suborno::tsf::UnregisterCategories();
+  if (FAILED(hr)) return hr;
+
+  return suborno::tsf::UnregisterServer();
 }
 
 STDAPI DllRegisterServer() {
-  if (!suborno::tsf::RegisterServer() || !suborno::tsf::RegisterProfiles() ||
-      !suborno::tsf::RegisterCategories()) {
-    DllUnregisterServer();
+  if (!suborno::tsf::RegisterServer()) {
     return E_FAIL;
   }
+
+  HRESULT hr = suborno::tsf::RegisterProfiles();
+  if (FAILED(hr)) {
+    const HRESULT rollbackResult = DllUnregisterServer();
+    return FAILED(rollbackResult) ? rollbackResult : hr;
+  }
+
+  hr = suborno::tsf::RegisterCategories();
+  if (FAILED(hr)) {
+    const HRESULT rollbackResult = DllUnregisterServer();
+    return FAILED(rollbackResult) ? rollbackResult : hr;
+  }
+
   return S_OK;
 }
