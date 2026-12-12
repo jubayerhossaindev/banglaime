@@ -318,11 +318,13 @@ procedure CleanupLegacyTsfDlls();
 var
   PreviousDllPath, CurrentDllPath: String;
   FindRec: TFindRec;
+  CleanupFailed: Boolean;
 begin
   { Every release has a distinct TSF DLL destination name. Existing Notepad,
     browser, or editor processes may keep older DLL images mapped, but that
     must never block registering the current version. Remove every stale DLL
     now, or queue its deletion for restart if Windows still has it loaded. }
+  CleanupFailed := False;
   CurrentDllPath := ExpandConstant('{app}\\{#MyTsfDllName}');
   if not FindFirst(ExpandConstant('{app}\\SubornoTSF*.dll'), FindRec) then Exit;
   try
@@ -340,6 +342,7 @@ begin
         end
         else
         begin
+          CleanupFailed := True;
           Log('ERROR: Previous TSF DLL could not be deleted or queued for deletion: ' + PreviousDllPath);
         end;
       end;
@@ -347,6 +350,8 @@ begin
   finally
     FindClose(FindRec);
   end;
+  if CleanupFailed and not WizardSilent() then
+    MsgBox('Suborno installed and registered the new version, but Windows could not remove one or more previous TSF DLL files. Close all text applications and run the installer again, or restart Windows to release the old file locks.', mbError, MB_OK);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
