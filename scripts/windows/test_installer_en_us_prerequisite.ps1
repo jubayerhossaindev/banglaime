@@ -113,7 +113,7 @@ function Invoke-BlockedInstallCase([string]$caseName, [string]$expectedLogText) 
     throw "$caseName installer log did not report the expected prerequisite failure."
   }
   Assert-NoInstallationSideEffects $caseName $installDir
-  Write-Host "[PASS] $caseName: installer blocked setup (exit=$($process.ExitCode)); no installation side effects."
+  Write-Host "[PASS] ${caseName}: installer blocked setup (exit=$($process.ExitCode)); no installation side effects."
 }
 
 $languagesState = Get-RegistryValueState $profilePath "Languages"
