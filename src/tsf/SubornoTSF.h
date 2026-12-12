@@ -146,6 +146,7 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
 
   void InitEngineResources();
   void SyncGlobalSettings();
+  HRESULT SyncKeyboardOpenCloseCompartment();
 
   HRESULT EnsureComposition(TfEditCookie ec, ITfContext* pContext);
   HRESULT SetCompositionText(TfEditCookie ec, ITfContext* pContext, const std::wstring& text);
@@ -185,6 +186,8 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
   TfGuidAtom displayAttrInputAtom_ = TF_INVALID_GUIDATOM;
   bool preservedKeyRegistered_ = false;
   bool showingNextWordPredictions_ = false;
+  bool keyboardOpenCloseCompartmentKnown_ = false;
+  bool keyboardOpenCloseCompartmentOpen_ = false;
 
   suborno::engine::ImeEngine engine_;
   LONG refCount_ = 1;
