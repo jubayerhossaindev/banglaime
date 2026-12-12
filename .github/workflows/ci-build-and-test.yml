@@ -293,6 +293,15 @@ jobs:
           New-Item -ItemType Directory -Path $installDir -Force | Out-Null
           $legacyDll = Join-Path $installDir "SubornoTSF.dll"
           Copy-Item -LiteralPath "dist\staging-x64\SubornoTSF.dll" -Destination $legacyDll -Force
+          $legacyRegistration = Start-Process -FilePath (Join-Path $env:WINDIR "System32\regsvr32.exe") -ArgumentList @("/s", ('"' + $legacyDll + '"')) -Wait -PassThru
+          if ($legacyRegistration.ExitCode -ne 0) {
+            throw "Could not create the previous-version TSF registration precondition: $($legacyRegistration.ExitCode)"
+          }
+          $legacyClsidPath = "Registry::HKEY_CLASSES_ROOT\CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\InProcServer32"
+          if ((Get-Item -LiteralPath $legacyClsidPath).GetValue("") -ine $legacyDll) {
+            throw "Legacy registration did not point to the previous stable DLL path."
+          }
+          Write-Host "PASS: reproduced previous Suborno TSF COM/profile registration before upgrade."
           Add-Type -TypeDefinition @"
           using System;
           using System.Runtime.InteropServices;
@@ -341,6 +350,12 @@ jobs:
           $installText = if (Test-Path $installLog) { Get-Content -Raw -LiteralPath $installLog } else { "" }
           if ($installText -notmatch "queued deletion for next restart") {
             throw "Installer did not report the locked legacy TSF DLL as scheduled for safe cleanup."
+          }
+          if ($installText -notmatch "Unregistering previous TSF server before upgrade") {
+            throw "Installer did not unregister the prior COM/TSF server before installing the versioned DLL."
+          }
+          if (-not (Test-Path $legacyDll)) {
+            throw "The old TSF DLL disappeared before its simulated module lock was released."
           }
           if (-not [SubornoNativeModule]::FreeLibrary($legacyModule)) {
             throw "Could not release the simulated legacy TSF DLL process lock."
