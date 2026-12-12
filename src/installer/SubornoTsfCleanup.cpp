@@ -83,6 +83,28 @@ DWORD GetAffectedProcesses(DWORD sessionHandle,
   return ERROR_MORE_DATA;
 }
 
+// RmShutdown initiates normal application shutdown. Re-query the resource
+// list while the GUI message loop processes WM_ENDSESSION/WM_CLOSE; do not
+// report success until every mapped DLL is actually released.
+DWORD WaitForAffectedProcessesToExit(
+    DWORD sessionHandle, std::vector<RM_PROCESS_INFO>& processes,
+    DWORD timeoutMilliseconds) {
+  const ULONGLONG deadline = GetTickCount64() + timeoutMilliseconds;
+  for (;;) {
+    const DWORD status = GetAffectedProcesses(sessionHandle, processes);
+    if (status != ERROR_SUCCESS) {
+      return status;
+    }
+    if (processes.empty()) {
+      return ERROR_SUCCESS;
+    }
+    if (GetTickCount64() >= deadline) {
+      return ERROR_BUSY;
+    }
+    Sleep(100);
+  }
+}
+
 DWORD FindSubornoTsfDlls(const std::filesystem::path& directory,
                           std::vector<std::wstring>& filePaths) {
   filePaths.clear();
@@ -189,6 +211,10 @@ std::wstring FormatAffectedProcesses(const std::vector<RM_PROCESS_INFO>& process
                   : L"Unknown application";
     output += L" (PID ";
     output += std::to_wstring(process.Process.dwProcessId);
+    output += L", Restart Manager app type ";
+    output += std::to_wstring(static_cast<unsigned int>(process.ApplicationType));
+    output += L", app status ";
+    output += std::to_wstring(static_cast<unsigned int>(process.AppStatus));
     output += L")";
   }
   return output;
@@ -245,15 +271,19 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
     std::wcerr << L"Graceful RmShutdown failed: " << status << L"\n";
   }
 
-  status = GetAffectedProcesses(session.handle(), affectedProcesses);
-  if (status != ERROR_SUCCESS) {
+  status = WaitForAffectedProcessesToExit(
+      session.handle(), affectedProcesses, 5000);
+  if (status != ERROR_SUCCESS && status != ERROR_BUSY) {
     std::wcerr << L"Could not verify TSF DLL users after graceful shutdown: "
                << status << L"\n";
     return static_cast<int>(status);
   }
-  if (affectedProcesses.empty()) {
+  if (status == ERROR_SUCCESS && affectedProcesses.empty()) {
     return ERROR_SUCCESS;
   }
+  std::wcerr << L"Graceful shutdown did not release all Suborno TSF DLLs "
+                L"within 5 seconds. Remaining processes:\n"
+             << FormatAffectedProcesses(affectedProcesses) << L"\n";
 
   if (silent) {
     std::wcerr << L"Some applications are still using Suborno TSF DLLs. "
