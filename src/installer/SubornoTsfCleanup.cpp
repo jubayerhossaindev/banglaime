@@ -318,7 +318,8 @@ std::wstring FormatAffectedProcesses(const std::vector<RM_PROCESS_INFO>& process
   return output;
 }
 
-int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
+int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent,
+                    bool gracefulOnly) {
   std::vector<std::wstring> dllPaths;
   const DWORD enumerationStatus = FindSubornoTsfDlls(directory, dllPaths);
   if (enumerationStatus != ERROR_SUCCESS) {
@@ -363,6 +364,17 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
   std::wcout << L"Closing applications that are using Suborno TSF DLLs:\n"
              << FormatAffectedProcesses(affectedProcesses) << L"\n";
 
+  // Silent setup/uninstall must never request shutdown of another process.
+  // A caller can be a CI runner, console host, or application containing the
+  // TSF DLL. Fail closed and let the caller retry after closing text apps.
+  if (silent) {
+    std::wcerr << L"Silent cleanup will not shut down any application. "
+                  L"Close the listed applications and retry. No files or "
+                  L"registrations have been changed:\n"
+               << FormatAffectedProcesses(affectedProcesses) << L"\n";
+    return ERROR_BUSY;
+  }
+
   // Do not ask Restart Manager to close the installer host or its parents.
   // A silent uninstall can otherwise shut down the calling PowerShell/console
   // process before it records the uninstaller's result.
@@ -399,8 +411,13 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
     // verified every listed application no longer holds the registered DLL.
     return ERROR_SUCCESS;
   }
-  std::wcerr << L"Graceful shutdown did not release all Suborno TSF DLL resources "
-                L"within 5 seconds. Remaining active processes:\n"
+  if (gracefulOnly) {
+    std::wcerr << L"Graceful-only cleanup could not release every TSF DLL resource. "
+                  L"No application was force-closed:\n"
+               << FormatAffectedProcesses(affectedProcesses) << L"\n";
+    return ERROR_BUSY;
+  }
+  std::wcerr << L"Graceful shutdown did not release all Suborno TSF DLL resources "                L"within 5 seconds. Remaining active processes:\n"
              << FormatAffectedProcesses(affectedProcesses) << L"\n";
 
   if (silent) {
@@ -457,21 +474,23 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
 
 int wmain(int argc, wchar_t* argv[]) {
   if (argc < 2 || argv[1] == nullptr || argv[1][0] == L'\0') {
-    std::wcerr << L"Usage: SubornoTsfCleanup.exe <install-directory> [--silent|--delete-dlls]\n";
+    std::wcerr << L"Usage: SubornoTsfCleanup.exe <install-directory> [--silent|--graceful-only|--delete-dlls]\n";
     return ERROR_INVALID_PARAMETER;
   }
 
   const std::filesystem::path installDirectory(argv[1]);
   const bool deleteDlls = argc >= 3 && _wcsicmp(argv[2], L"--delete-dlls") == 0;
   const bool silent = argc >= 3 && _wcsicmp(argv[2], L"--silent") == 0;
-  if (argc > 3 || (argc >= 3 && !deleteDlls && !silent)) {
+  const bool gracefulOnly = argc >= 3 && _wcsicmp(argv[2], L"--graceful-only") == 0;
+  if (argc > 3 || (argc >= 3 && !deleteDlls && !silent && !gracefulOnly) ||
+      (silent && gracefulOnly)) {
     return ERROR_INVALID_PARAMETER;
   }
   try {
     if (deleteDlls) {
       return static_cast<int>(DeleteSubornoTsfDlls(installDirectory));
     }
-    return CloseTsfDllUsers(installDirectory, silent);
+    return CloseTsfDllUsers(installDirectory, silent, gracefulOnly);
   } catch (const std::filesystem::filesystem_error& exception) {
     std::wcerr << L"Filesystem error while locating Suborno TSF DLLs: "
                << exception.what() << L"\n";
