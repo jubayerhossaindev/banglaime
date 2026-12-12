@@ -423,6 +423,46 @@ jobs:
           }
           if (Test-Path $report) { Get-Content $report }
           else { throw "Desktop application typing report was not generated." }
+      - name: Verify physical Top Bar click to real typing in desktop applications
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
+          $subornoExe = Join-Path $installDir "Suborno.exe"
+          if (-not (Test-Path $subornoExe)) { throw "Fresh installed Suborno.exe not found: $subornoExe" }
+          $report = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing-report.txt"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_desktop_app_typing.ps1" -UseTopbar -SubornoExePath $subornoExe -ReportPath $report
+          if ($LASTEXITCODE -ne 0) {
+            throw "Physical Top Bar click-to-typing E2E failed. See the Top Bar diagnostic report."
+          }
+          if (-not (Test-Path $report)) { throw "Top Bar click-to-typing report was not generated." }
+          Get-Content $report
+          $output = Get-Content -Raw $report
+          $requiredResults = @(
+            "[PASS] Top Bar click selected Borno Phonetic.",
+            "[PASS] Top Bar click selected Avro Phonetic.",
+            "[PASS] Notepad .txt - Borno Phonetic",
+            "[PASS] Notepad .txt - Avro Phonetic",
+            "[PASS] chrome input - Borno Phonetic",
+            "[PASS] chrome input - Avro Phonetic",
+            "[PASS] chrome textarea - Borno Phonetic",
+            "[PASS] chrome textarea - Avro Phonetic",
+            "[PASS] MicrosoftEdge input - Borno Phonetic",
+            "[PASS] MicrosoftEdge input - Avro Phonetic",
+            "[PASS] MicrosoftEdge textarea - Borno Phonetic",
+            "[PASS] MicrosoftEdge textarea - Avro Phonetic",
+            "[PASS] VS Code .txt - Borno Phonetic",
+            "[PASS] VS Code .txt - Avro Phonetic",
+            "[PASS] Windows Terminal PowerShell input - Borno Phonetic",
+            "[PASS] Windows Terminal PowerShell input - Avro Phonetic",
+            "[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal."
+          )
+          foreach ($result in $requiredResults) {
+            if ($output -notmatch [regex]::Escape($result)) {
+              throw "Required physical Top Bar E2E result is missing: $result"
+            }
+          }
+          Write-Host "PASS: physical Top Bar mouse click -> Borno/Avro TSF activation -> verified Bengali Unicode typing in Notepad, Chrome, Edge, VS Code and Windows Terminal."
+
       - name: Uninstall 1.0.7 and verify cleanup/data preservation
         shell: pwsh
         run: |
@@ -515,5 +555,6 @@ jobs:
             ${{ runner.temp }}/suborno-tsf-input.stdout.log
             ${{ runner.temp }}/suborno-tsf-input.stderr.log
             ${{ runner.temp }}/suborno-desktop-app-typing-report.txt
+            ${{ runner.temp }}/suborno-topbar-click-typing-report.txt
             ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn
