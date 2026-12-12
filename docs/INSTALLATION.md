@@ -12,7 +12,7 @@ If either prerequisite is missing, interactive setup displays instructions and s
    ```bat
    certutil -hashfile Suborno-Setup-x64.exe SHA256
    ```
-2. Run `Suborno-Setup-x64.exe` (UAC will prompt for Administrator privileges so `SubornoTSF.dll` can be registered per-machine in COM/TSF).
+2. Run `Suborno-Setup-x64.exe` (UAC will prompt for Administrator privileges so `version-specific SubornoTSF DLL` can be registered per-machine in COM/TSF).
 3. Accept the **GNU GPL v3.0 or later** license.
 4. Optionally select **Create Desktop shortcut**.
 5. Complete installation. Suborno registers its native TSF component and verifies all five Suborno input profiles under the existing English (United States) language. No files are copied to `System32` or `SysWOW64`.
