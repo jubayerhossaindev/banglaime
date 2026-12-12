@@ -19,6 +19,12 @@ Native 64-bit Windows Bangla Input Method Editor (IME) written in **C++23**, **W
 - **Bundled Bengali Font**: Noto Sans Bengali is installed as a Windows font from its SIL Open Font License bundle; it is not a Windows language pack.
 - **Zero `System32` Pollution**: Application binaries and application assets remain inside `{app}` (`C:\Program Files\Suborno`); the shared font is installed in Windows Fonts and the TSF DLL is registered cleanly via 64-bit COM.
 
+## Windows Language Prerequisite
+
+Before installing, the current Windows user must have **English (United States)** (`en-US`, LANGID `0x0409`) in the Windows language list with the standard US keyboard input method (`0409:00000409`). The installer checks both conditions and blocks installation, including silent installation, when either is missing.
+
+To configure it, open **Settings → Time & language → Language & region**, add **English (United States)**, and make sure the **US keyboard** is present. You do not need to change the Windows display language or add a Bengali language or language pack. Suborno registers its five TSF profiles under the existing English (US) language only.
+
 ## Project Structure
 
 - `src/engine/` — Portable C++23 Bangla typing engine (`Unicode`, `Dictionary`, `BornoPhonetic`, `AvroPhonetic`, `KhiproEngine`, `FixedLayouts`, `ImeEngine`).
