@@ -13,6 +13,13 @@ $tipName = "0409:00000409"
 $uninstallPath = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
 $clsidPath = "CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 $profileRegistrationPath = "SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+$subornoProfileGuids = @(
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
+)
 
 function Get-RegistryValueState([string]$path, [string]$name) {
   $baseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
@@ -95,10 +102,17 @@ function Assert-NoInstallationSideEffects([string]$caseName, [string]$installDir
     $comKey.Dispose()
     throw "$caseName unexpectedly registered the Suborno COM CLSID."
   }
-  $profileKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($profileRegistrationPath, $false)
-  if ($profileKey) {
-    $profileKey.Dispose()
-    throw "$caseName unexpectedly registered Suborno TSF profiles."
+  # The TSF API may leave an empty parent CLSID/LanguageProfile key after
+  # unregistering profiles. Only the five actual registered profile GUID keys
+  # represent an installation side effect.
+  $profileBasePath = "$profileRegistrationPath\LanguageProfile\0x00000409"
+  foreach ($profileGuid in $subornoProfileGuids) {
+    $profileKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
+      "$profileBasePath\$profileGuid", $false)
+    if ($profileKey) {
+      $profileKey.Dispose()
+      throw "$caseName unexpectedly registered Suborno TSF profile $profileGuid."
+    }
   }
 }
 
