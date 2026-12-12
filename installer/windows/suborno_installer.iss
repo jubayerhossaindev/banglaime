@@ -163,14 +163,6 @@ begin
   Result := RegKeyExists(HKLM64, ProfileKey);
 end;
 
-function IsLegacyBengaliProfileRegistered(const ProfileGuid: String): Boolean;
-var
-  ProfileKey: String;
-begin
-  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid;
-  Result := RegKeyExists(HKLM64, ProfileKey);
-end;
-
 function VerifyTsfRegistration(): Boolean;
 var
   InprocVal: String;
@@ -210,16 +202,6 @@ begin
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
   begin
     Log('ERROR: Probhat profile is missing under English (United States).');
-    Exit;
-  end;
-
-  if IsLegacyBengaliProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') or
-     IsLegacyBengaliProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
-     IsLegacyBengaliProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
-     IsLegacyBengaliProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
-     IsLegacyBengaliProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
-  begin
-    Log('ERROR: A stale Suborno profile remains registered under Bengali (Bangladesh).');
     Exit;
   end;
 
