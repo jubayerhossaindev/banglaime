@@ -391,7 +391,7 @@ jobs:
             throw "Fresh Suborno 1.0.8 installation failed with exit code $($install.ExitCode)"
           }
 
-          foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "unins000.exe")) {
+          foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "SubornoTsfCleanup.exe", "unins000.exe")) {
             $path = Join-Path $installDir $file
             if (-not (Test-Path $path)) { throw "Fresh 1.0.8 installation is missing $file" }
           }
