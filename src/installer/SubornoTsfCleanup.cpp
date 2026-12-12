@@ -12,7 +12,10 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
+#include <tlhelp32.h>
 
 #pragma comment(lib, "Rstrtmgr.lib")
 
@@ -137,6 +140,67 @@ DWORD WaitForTsfResourcesToBeReleased(
     }
     Sleep(100);
   }
+}
+
+// Restart Manager must never be asked to shut down the installer,
+// uninstaller, or any process that launched it. RmShutdown can otherwise
+// terminate the PowerShell/console host that is synchronously waiting for
+// Setup, which looks like an external runner shutdown and loses diagnostics.
+DWORD GetCurrentProcessTreePids(std::unordered_set<DWORD>& processIds) {
+  processIds.clear();
+  DWORD currentProcessId = GetCurrentProcessId();
+  processIds.insert(currentProcessId);
+
+  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) {
+    return GetLastError();
+  }
+
+  std::unordered_map<DWORD, DWORD> parentProcessIds;
+  PROCESSENTRY32W entry{};
+  entry.dwSize = sizeof(entry);
+  if (!Process32FirstW(snapshot, &entry)) {
+    const DWORD error = GetLastError();
+    CloseHandle(snapshot);
+    return error;
+  }
+
+  do {
+    parentProcessIds.emplace(entry.th32ProcessID, entry.th32ParentProcessID);
+  } while (Process32NextW(snapshot, &entry));
+  CloseHandle(snapshot);
+
+  // A finite depth protects against malformed parent tables/PID reuse loops.
+  for (unsigned int depth = 0; depth < 64; ++depth) {
+    const auto parent = parentProcessIds.find(currentProcessId);
+    if (parent == parentProcessIds.end() || parent->second == 0 ||
+        parent->second == currentProcessId) {
+      break;
+    }
+    currentProcessId = parent->second;
+    if (!processIds.insert(currentProcessId).second) {
+      break;
+    }
+  }
+  return ERROR_SUCCESS;
+}
+
+DWORD FindInstallerProcessTreeUsers(
+    const std::vector<RM_PROCESS_INFO>& affectedProcesses,
+    std::vector<RM_PROCESS_INFO>& protectedProcesses) {
+  protectedProcesses.clear();
+  std::unordered_set<DWORD> processTreeIds;
+  const DWORD status = GetCurrentProcessTreePids(processTreeIds);
+  if (status != ERROR_SUCCESS) {
+    return status;
+  }
+
+  for (const RM_PROCESS_INFO& process : affectedProcesses) {
+    if (processTreeIds.contains(process.Process.dwProcessId)) {
+      protectedProcesses.push_back(process);
+    }
+  }
+  return ERROR_SUCCESS;
 }
 
 DWORD FindSubornoTsfDlls(const std::filesystem::path& directory,
@@ -299,6 +363,23 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
   std::wcout << L"Closing applications that are using Suborno TSF DLLs:\n"
              << FormatAffectedProcesses(affectedProcesses) << L"\n";
 
+  // Do not ask Restart Manager to close the installer host or its parents.
+  // A silent uninstall can otherwise shut down the calling PowerShell/console
+  // process before it records the uninstaller's result.
+  std::vector<RM_PROCESS_INFO> protectedProcesses;
+  status = FindInstallerProcessTreeUsers(affectedProcesses, protectedProcesses);
+  if (status != ERROR_SUCCESS) {
+    std::wcerr << L"Could not safely inspect the installer process tree: "
+               << status << L"\n";
+    return static_cast<int>(status);
+  }
+  if (!protectedProcesses.empty()) {
+    std::wcerr << L"Refusing to shut down a process in the Setup/Uninstall "
+                  L"launch chain. Close that application and retry:\n"
+               << FormatAffectedProcesses(protectedProcesses) << L"\n";
+    return ERROR_BUSY;
+  }
+
   // First ask applications to close normally so users can save their work.
   status = RmShutdown(session.handle(), 0, nullptr);
   std::wcerr << L"RmShutdown returned status: " << status << L"\n";
@@ -344,6 +425,15 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
       MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND | MB_TASKMODAL);
   if (choice != IDYES) {
     return ERROR_CANCELLED;
+  }
+
+  // Re-check the process tree immediately before any approved force close.
+  status = FindInstallerProcessTreeUsers(affectedProcesses, protectedProcesses);
+  if (status != ERROR_SUCCESS || !protectedProcesses.empty()) {
+    std::wcerr << L"Refusing to force-close the Setup/Uninstall launch chain. "
+               << L"Close the listed application and retry:\n"
+               << FormatAffectedProcesses(protectedProcesses) << L"\n";
+    return status == ERROR_SUCCESS ? ERROR_BUSY : static_cast<int>(status);
   }
 
   status = RmShutdown(session.handle(), RmForceShutdown, nullptr);
