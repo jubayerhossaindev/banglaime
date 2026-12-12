@@ -68,6 +68,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#MyTsfDllName}"; Flags: ignoreversion 64bit
 Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestName: "SubornoTsfCleanupBootstrap.exe"; Flags: dontcopy
 Source: "{#StagingDir}\LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
@@ -305,19 +306,46 @@ begin
   end;
 end;
 
-function DeleteInstalledTsfDlls(): Boolean;
+function ResolveCleanupExecutable(AllowBootstrap: Boolean;
+  var CleanupExecutable: String): Boolean;
+begin
+  Result := False;
+  CleanupExecutable := ExpandConstant('{app}\\SubornoTsfCleanup.exe');
+  if FileExists(CleanupExecutable) then
+  begin
+    Result := True;
+    Exit;
+  end;
+
+  if not AllowBootstrap then
+  begin
+    Log('ERROR: Installed native TSF cleanup helper is missing during uninstall: ' + CleanupExecutable);
+    Exit;
+  end;
+
+  { Old installations do not contain the newly installed helper yet. Setup
+    uses this embedded bootstrap only for the upgrade/fresh-install preflight.
+    The current helper is copied into {app} before setup completes; the
+    uninstaller always runs that installed copy and never extracts a temp file. }
+  ExtractTemporaryFile('SubornoTsfCleanupBootstrap.exe');
+  CleanupExecutable := ExpandConstant('{tmp}\\SubornoTsfCleanupBootstrap.exe');
+  if not FileExists(CleanupExecutable) then
+  begin
+    Log('ERROR: Embedded native TSF cleanup bootstrap could not be extracted.');
+    Exit;
+  end;
+  Result := True;
+end;
+
+function DeleteInstalledTsfDlls(AllowBootstrap: Boolean): Boolean;
 var
   ResultCode: Integer;
   CleanupExecutable: String;
   CleanupArguments: String;
 begin
   Result := False;
-  CleanupExecutable := ExpandConstant('{app}\SubornoTsfCleanup.exe');
-  if not FileExists(CleanupExecutable) then
-  begin
-    Log('ERROR: Installed native TSF cleanup helper is missing: ' + CleanupExecutable);
+  if not ResolveCleanupExecutable(AllowBootstrap, CleanupExecutable) then
     Exit;
-  end;
   CleanupArguments := '"' + ExpandConstant('{app}') + '" --delete-dlls';
 
   if not Exec(CleanupExecutable, CleanupArguments, '', SW_HIDE,
@@ -331,17 +359,17 @@ begin
   Result := True;
 end;
 
-function CloseSubornoTsfUsers(var ErrorMessage: String; Silent: Boolean): Boolean;
+function CloseSubornoTsfUsers(var ErrorMessage: String; Silent: Boolean;
+  AllowBootstrap: Boolean): Boolean;
 var
   ResultCode: Integer;
   CleanupExecutable: String;
   CleanupArguments: String;
 begin
   Result := False;
-  CleanupExecutable := ExpandConstant('{app}\SubornoTsfCleanup.exe');
-  if not FileExists(CleanupExecutable) then
+  if not ResolveCleanupExecutable(AllowBootstrap, CleanupExecutable) then
   begin
-    Log('ERROR: Installed native TSF cleanup helper is missing: ' + CleanupExecutable);
+    ErrorMessage := 'Suborno native cleanup helper is missing. Repair or reinstall Suborno, then retry.';
     Exit;
   end;
   CleanupArguments := '"' + ExpandConstant('{app}') + '"';
@@ -456,13 +484,13 @@ begin
 end;
 
 function PrepareExistingSubornoInstallation(var ErrorMessage: String;
-  Silent: Boolean): Boolean;
+  Silent: Boolean; AllowBootstrap: Boolean): Boolean;
 var
   AppExePath: String;
   ResultCode: Integer;
 begin
   Result := False;
-  AppExePath := ExpandConstant('{app}\{#MyAppExeName}');
+  AppExePath := ExpandConstant('{app}\\{#MyAppExeName}');
 
   if FileExists(AppExePath) then
   begin
@@ -475,7 +503,7 @@ begin
     end;
   end;
 
-  if not CloseSubornoTsfUsers(ErrorMessage, Silent) then
+  if not CloseSubornoTsfUsers(ErrorMessage, Silent, AllowBootstrap) then
   begin
     Log(ErrorMessage);
     Exit;
@@ -487,7 +515,7 @@ begin
     Exit;
   end;
 
-  if not DeleteInstalledTsfDlls() then
+  if not DeleteInstalledTsfDlls(AllowBootstrap) then
   begin
     ErrorMessage := 'Windows could not immediately delete every Suborno TSF DLL. Close text applications and retry. No DLL was scheduled for deletion at restart.';
     Log(ErrorMessage);
@@ -504,7 +532,9 @@ begin
   Result := '';
   NeedsRestart := False;
 
-  if not PrepareExistingSubornoInstallation(ErrorMessage, WizardSilent()) then
+  { Setup may need the embedded bootstrap when upgrading an older version that
+    predates the installed helper. }
+  if not PrepareExistingSubornoInstallation(ErrorMessage, WizardSilent(), True) then
   begin
     Result := ErrorMessage;
   end;
@@ -516,7 +546,9 @@ var
 begin
   Result := False;
 
-  if not PrepareExistingSubornoInstallation(ErrorMessage, UninstallSilent) then
+  { The installed helper must already exist; ExtractTemporaryFile is not
+    available in the uninstall phase. }
+  if not PrepareExistingSubornoInstallation(ErrorMessage, UninstallSilent, False) then
   begin
     if not UninstallSilent then
       MsgBox(ErrorMessage + ' Nothing was removed.', mbError, MB_OK);
