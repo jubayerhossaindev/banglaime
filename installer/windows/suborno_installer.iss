@@ -93,8 +93,6 @@ Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; 
 [UninstallDelete]
 ; All registered TSF DLLs are unloaded and unregistered before removal.
 Type: files; Name: "{app}\SubornoTSF*.dll"
-; Remove per-user dictionaries and configuration as part of a full uninstall.
-Type: filesandordirs; Name: "{userappdata}\Suborno"
 Type: dirifempty; Name: "{app}"
 
 [Code]
@@ -311,27 +309,23 @@ end;
 
 function DeleteInstalledTsfDlls(): Boolean;
 var
-  FindRec: TFindRec;
-  DllPath: String;
+  ResultCode: Integer;
+  CleanupExecutable: String;
+  CleanupArguments: String;
 begin
-  Result := True;
-  if not FindFirst(ExpandConstant('{app}\SubornoTSF*.dll'), FindRec) then
-    Exit;
+  Result := False;
+  ExtractTemporaryFile('SubornoTsfCleanup.exe');
+  CleanupExecutable := ExpandConstant('{tmp}\SubornoTsfCleanup.exe');
+  CleanupArguments := '"' + ExpandConstant('{app}') + '" --delete-dlls';
 
-  try
-    repeat
-      DllPath := ExpandConstant('{app}\') + FindRec.Name;
-      if not DeleteFile(DllPath) or FileExists(DllPath) then
-      begin
-        Log('ERROR: Could not immediately remove Suborno TSF DLL: ' + DllPath);
-        Result := False;
-        Exit;
-      end;
-      Log('Removed Suborno TSF DLL immediately: ' + DllPath);
-    until not FindNext(FindRec);
-  finally
-    FindClose(FindRec);
+  if not Exec(CleanupExecutable, CleanupArguments, '', SW_HIDE,
+              ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+  begin
+    Log('ERROR: Native helper could not immediately remove every Suborno TSF DLL. Exit code: ' + IntToStr(ResultCode));
+    Exit;
   end;
+
+  Result := True;
 end;
 
 function CloseSubornoTsfUsers(var ErrorMessage: String; Silent: Boolean): Boolean;
@@ -406,6 +400,9 @@ begin
 end;
 
 function RemoveCurrentUserSubornoData(var ErrorMessage: String): Boolean;
+var
+  RoamingAppData: String;
+  SubornoDataDirectory: String;
 begin
   Result := False;
 
@@ -415,7 +412,7 @@ begin
     if not RegDeleteValue(HKCU64,
        'Software\Microsoft\Windows\CurrentVersion\Run', 'SubornoIME') then
     begin
-      ErrorMessage := 'Could not remove Suborno from Windows startup. No program files were deleted.';
+      ErrorMessage := 'Could not remove Suborno from Windows startup.';
       Exit;
     end;
   end;
@@ -424,9 +421,28 @@ begin
   begin
     if not RegDeleteKeyIncludingSubkeys(HKCU64, 'Software\Suborno') then
     begin
-      ErrorMessage := 'Could not remove Suborno user settings. No program files were deleted.';
+      ErrorMessage := 'Could not remove Suborno user settings.';
       Exit;
     end;
+  end;
+
+  RoamingAppData := GetEnvironmentVariable('APPDATA');
+  if RoamingAppData = '' then
+  begin
+    ErrorMessage := 'Could not resolve the current Windows user AppData directory.';
+    Exit;
+  end;
+
+  SubornoDataDirectory := AddBackslash(RoamingAppData) + 'Suborno';
+  if DirExists(SubornoDataDirectory) then
+  begin
+    if not DelTree(SubornoDataDirectory, True, True, False) or
+       DirExists(SubornoDataDirectory) then
+    begin
+      ErrorMessage := 'Could not completely remove Suborno user data: ' + SubornoDataDirectory;
+      Exit;
+    end;
+    Log('Removed Suborno user data immediately: ' + SubornoDataDirectory);
   end;
 
   Result := True;
