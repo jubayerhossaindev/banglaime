@@ -16,7 +16,6 @@
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
 #define MyTsfDllSourceName "SubornoTSF.dll"
-Source: "{#StagingDir}\SubornoTsfCleanup.exe"; Flags: dontcopy
 #define MyTsfDllName "SubornoTSF-1.0.8.dll"
 #define MyTsfClsid "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 
@@ -50,8 +49,7 @@ MinVersion=10.0.17763
 PrivilegesRequired=admin
 ; Restart Manager handles the host and current versioned DLL, never old TSF DLLs held by text apps.
 ; Do not auto-restart the tray host during an in-place upgrade.
-CloseApplications=yes
-CloseApplicationsFilter=Suborno.exe,{#MyTsfDllName}
+CloseApplications=no
 RestartApplications=no
 AlwaysRestart=no
 RestartIfNeededByRun=no
@@ -68,13 +66,15 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
 Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#MyTsfDllName}"; Flags: ignoreversion 64bit
+Source: "{#StagingDir}\SubornoTsfCleanup.exe"; Flags: dontcopy
 Source: "{#StagingDir}\LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\assets\dictionaries\ac.json"; DestDir: "{app}\assets\dictionaries"; Flags: ignoreversion
 Source: "{#StagingDir}\assets\layouts\bn-khipro.mim"; DestDir: "{app}\assets\layouts"; Flags: ignoreversion
 Source: "{#StagingDir}\assets\fonts\NotoSansBengali.ttf"; DestDir: "{app}\assets\fonts"; Flags: ignoreversion
-Source: "{#StagingDir}\assets\fonts\NotoSansBengali.ttf"; DestDir: "{autofonts}"; FontInstall: "Noto Sans Bengali"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#StagingDir}\assets\fonts\NotoSansBengali.ttf"; DestDir: "{autofonts}"; FontInstall: "Noto Sans Bengali"; Flags: onlyifdoesntexist
 Source: "{#StagingDir}\assets\fonts\OFL.txt"; DestDir: "{app}\licenses"; DestName: "NotoSansBengali-OFL.txt"; Flags: ignoreversion
 Source: "{#StagingDir}\assets\icons\*"; DestDir: "{app}\assets\icons"; Flags: ignoreversion recursesubdirs
 
@@ -90,20 +90,13 @@ Name: "{autodesktop}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; Tasks: des
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
 
-[UninstallRun]
-; Full uninstall removes the current user's startup registration and preferences.
-Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Microsoft\Windows\CurrentVersion\Run"" /v ""SubornoIME"" /f"; RunOnceId: "SubornoRemoveStartup"; Flags: runhidden waituntilterminated
-Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Suborno"" /f"; RunOnceId: "SubornoRemovePreferences"; Flags: runhidden waituntilterminated
-
 [UninstallDelete]
-; InitializeUninstall closes TSF DLL users and unregisters COM before these are removed.
-Type: filesandordirs; Name: "{app}"
-Type: filesandordirs; Name: "{userappdata}\Suborno"
+; All registered TSF DLLs are unloaded before uninstall is allowed to continue.
+Type: files; Name: "{app}\\SubornoTSF*.dll"
+; Remove per-user dictionaries and configuration as part of a full uninstall.
+Type: filesandordirs; Name: "{userappdata}\\Suborno"
 
 [Code]
-const
-
-
 function CompareVersions(const V1, V2: String): Integer;
 var
   P1, P2, I: Integer;
@@ -219,7 +212,7 @@ begin
     end;
 
     MsgBox(
-      'Suborno 1.0.7 requires English (United States) with the standard US keyboard (0409:00000409) in the current Windows user language list.' + #13#10 + #13#10 +
+      'Suborno 1.0.8 requires English (United States) with the standard US keyboard (0409:00000409) in the current Windows user language list.' + #13#10 + #13#10 +
       'Open Settings > Time & language > Language & region, add English (United States), and ensure the US keyboard is present. Then run this installer again.' + #13#10 + #13#10 +
       'Suborno will not add a Bengali Windows language or change your Windows display language.',
       mbError,
@@ -315,160 +308,208 @@ begin
   end;
 end;
 
+function DeleteInstalledTsfDlls(): Boolean;
 var
-  PreviousDllPath, CurrentDllPath: String;
   FindRec: TFindRec;
-  CleanupFailed: Boolean;
+  DllPath: String;
 begin
-  { Every release has a distinct TSF DLL destination name. Existing Notepad,
-    browser, or editor processes may keep older DLL images mapped, but that
-    must never block registering the current version. Remove every stale DLL
-    now, or queue its deletion for restart if Windows still has it loaded. }
-  CleanupFailed := False;
-  CurrentDllPath := ExpandConstant('{app}\{#MyTsfDllName}');
-  if not FindFirst(ExpandConstant('{app}\SubornoTSF*.dll'), FindRec) then Exit;
+  Result := True;
+  if not FindFirst(ExpandConstant('{app}\\SubornoTSF*.dll'), FindRec) then
+    Exit;
+
   try
     repeat
-      PreviousDllPath := ExpandConstant('{app}\') + FindRec.Name;
-      if CompareText(PreviousDllPath, CurrentDllPath) <> 0 then
+      DllPath := ExpandConstant('{app}\\') + FindRec.Name;
+      if not DeleteFile(DllPath) or FileExists(DllPath) then
       begin
-        if DeleteFile(PreviousDllPath) then
-        begin
-          Log('Removed previous TSF DLL: ' + PreviousDllPath);
-        end
-        begin
-          Log('Previous TSF DLL is still loaded; queued deletion for next restart: ' + PreviousDllPath);
-        end
-        else
-        begin
-          CleanupFailed := True;
-          Log('ERROR: Previous TSF DLL could not be deleted or queued for deletion: ' + PreviousDllPath);
-        end;
+        Log('ERROR: Could not immediately remove Suborno TSF DLL: ' + DllPath);
+        Result := False;
+        Exit;
       end;
+      Log('Removed Suborno TSF DLL immediately: ' + DllPath);
     until not FindNext(FindRec);
   finally
     FindClose(FindRec);
   end;
-  if CleanupFailed and not WizardSilent() then
-    MsgBox('Suborno installed and registered the new version, but Windows could not remove one or more previous TSF DLL files. Close all text applications and run the installer again, or restart Windows to release the old file locks.', mbError, MB_OK);
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function CloseSubornoTsfUsers(var ErrorMessage: String): Boolean;
 var
   ResultCode: Integer;
-  AppExePath: String;
   CleanupExecutable: String;
   CleanupArguments: String;
-  PreviousDllPath: String;
-  UnregisterSucceeded: Boolean;
 begin
-  Result := '';
-  AppExePath := ExpandConstant('{app}\{#MyAppExeName}');
-  if FileExists(AppExePath) then
-  begin
-    if not Exec(AppExePath, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or
-       (ResultCode <> 0) then
-    begin
-      Result := 'Suborno could not close its tray application. Close Suborno manually and retry setup.';
-      Exit;
-    end;
-  end;
-
+  Result := False;
   ExtractTemporaryFile('SubornoTsfCleanup.exe');
-  CleanupExecutable := ExpandConstant('{tmp}\SubornoTsfCleanup.exe');
+  CleanupExecutable := ExpandConstant('{tmp}\\SubornoTsfCleanup.exe');
   CleanupArguments := '"' + ExpandConstant('{app}') + '"';
-  if WizardSilent() then
+  if WizardSilent() or UninstallSilent then
     CleanupArguments := CleanupArguments + ' --silent';
 
   if not Exec(CleanupExecutable, CleanupArguments, '', SW_HIDE,
               ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
   begin
-    Result := 'Suborno cannot continue because one or more applications are still using its TSF DLL. Save your work, close those applications, and run setup again. No installed files have been replaced.';
+    Log('Restart Manager could not release every Suborno TSF DLL. Exit code: ' + IntToStr(ResultCode));
+    ErrorMessage :=
+      'Suborno is still being used by one or more applications. Save your work and close those applications, then retry. ' +
+      'No Suborno files or registrations have been removed.';
     Exit;
   end;
 
-  { Unregister the old COM/TSF server only after all processes released its DLL. }
+  Result := True;
+end;
+
+function UnregisterInstalledTsfServer(var ErrorMessage: String): Boolean;
+var
+  ResultCode: Integer;
+  DllPath: String;
+  PreviousDllPath: String;
+begin
+  Result := False;
   PreviousDllPath := '';
-  if RegQueryStringValue(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32',
+  if RegQueryStringValue(HKCR64, 'CLSID\\{#MyTsfClsid}\\InProcServer32',
                          '', PreviousDllPath) then
   begin
-    if FileExists(PreviousDllPath) then
+    DllPath := PreviousDllPath;
+    if not FileExists(DllPath) then
     begin
-      UnregisterSucceeded := Exec(
-        ExpandConstant('{sys}\regsvr32.exe'),
-        '/u /s "' + PreviousDllPath + '"', '', SW_HIDE,
-        ewWaitUntilTerminated, ResultCode);
-      if (not UnregisterSucceeded) or (ResultCode <> 0) then
-      begin
-        Result := 'Windows could not unregister the previous Suborno TSF version. Setup has stopped without replacing the existing files.';
-        Exit;
-      end;
-    end
-    else
-    begin
-      Result := 'The previous Suborno TSF registration points to a missing DLL. Repair or remove the previous registration before installing this version.';
+      ErrorMessage := 'The Suborno TSF registration points to a missing DLL: ' + DllPath;
       Exit;
     end;
+  end
+  else
+    DllPath := ExpandConstant('{app}\\{#MyTsfDllName}');
+
+  if FileExists(DllPath) then
+  begin
+    if not Exec(ExpandConstant('{sys}\\regsvr32.exe'),
+                '/u /s "' + DllPath + '"', '', SW_HIDE,
+                ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+    begin
+      ErrorMessage := 'Windows could not unregister the Suborno TSF component. No Suborno files were removed.';
+      Log('TSF unregistration failed. Exit code: ' + IntToStr(ResultCode));
+      Exit;
+    end;
+  end;
+
+  if RegKeyExists(HKCR64, 'CLSID\\{#MyTsfClsid}') or
+     RegKeyExists(HKLM64, 'SOFTWARE\\Microsoft\\CTF\\TIP\\{#MyTsfClsid}') then
+  begin
+    ErrorMessage := 'Suborno TSF/COM registrations remain in Windows. Uninstall has stopped without deleting program files.';
+    Log('Suborno TSF/COM registry entries remain after DllUnregisterServer.');
+    Exit;
+  end;
+
+  Result := True;
+end;
+
+function RemoveCurrentUserSubornoData(var ErrorMessage: String): Boolean;
+begin
+  Result := False;
+
+  if RegValueExists(HKCU64,
+     'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'SubornoIME') then
+  begin
+    if not RegDeleteValue(HKCU64,
+       'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'SubornoIME') then
+    begin
+      ErrorMessage := 'Could not remove Suborno from Windows startup. No program files were deleted.';
+      Exit;
+    end;
+  end;
+
+  if RegKeyExists(HKCU64, 'Software\\Suborno') then
+  begin
+    if not RegDeleteKeyIncludingSubkeys(HKCU64, 'Software\\Suborno') then
+    begin
+      ErrorMessage := 'Could not remove Suborno user settings. No program files were deleted.';
+      Exit;
+    end;
+  end;
+
+  Result := True;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ErrorMessage: String;
+  AppExePath: String;
+begin
+  Result := '';
+  AppExePath := ExpandConstant('{app}\\{#MyAppExeName}');
+
+  if FileExists(AppExePath) then
+  begin
+    if not Exec(AppExePath, '--quit', '', SW_HIDE, ewWaitUntilTerminated, NeedsRestart) then
+    begin
+      Result := 'Suborno could not close. Close Suborno manually and retry installation.';
+      Exit;
+    end;
+  end;
+
+  if not CloseSubornoTsfUsers(ErrorMessage) then
+  begin
+    Result := ErrorMessage;
+    Exit;
+  end;
+
+  if not UnregisterInstalledTsfServer(ErrorMessage) then
+  begin
+    Result := ErrorMessage;
+    Exit;
+  end;
+
+  if not DeleteInstalledTsfDlls() then
+  begin
+    Result := 'Windows did not release every previous Suborno TSF DLL. Close text applications and retry installation. No old DLL was scheduled for deletion at restart.';
+    Exit;
   end;
 end;
 
 function InitializeUninstall(): Boolean;
 var
-  ResultCode: Integer;
+  ErrorMessage: String;
   AppExePath: String;
-  DllPath: String;
-  CleanupExecutable: String;
-  CleanupArguments: String;
 begin
   Result := False;
-  AppExePath := ExpandConstant('{app}\{#MyAppExeName}');
+  AppExePath := ExpandConstant('{app}\\{#MyAppExeName}');
+
   if FileExists(AppExePath) then
   begin
-    if not Exec(AppExePath, '--quit', '', SW_HIDE,
-                ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+    if not Exec(AppExePath, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     begin
-      Log('Could not stop Suborno.exe before uninstall. Exit code: ' + IntToStr(ResultCode));
+      Log('Could not close Suborno.exe before uninstall.');
       if not UninstallSilent then
-        MsgBox('Suborno could not close its tray application. Close Suborno manually and retry uninstall.', mbError, MB_OK);
+        MsgBox('Suborno could not close. Close Suborno manually and retry uninstall. Nothing has been removed.', mbError, MB_OK);
       Exit;
     end;
   end;
 
-  ExtractTemporaryFile('SubornoTsfCleanup.exe');
-  CleanupExecutable := ExpandConstant('{tmp}\SubornoTsfCleanup.exe');
-  CleanupArguments := '"' + ExpandConstant('{app}') + '"';
-  if UninstallSilent then
-    CleanupArguments := CleanupArguments + ' --silent';
-
-  if not Exec(CleanupExecutable, CleanupArguments, '', SW_HIDE,
-              ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+  if not CloseSubornoTsfUsers(ErrorMessage) then
   begin
-    Log('TSF DLL users could not all be closed. Cleanup helper exit code: ' + IntToStr(ResultCode));
     if not UninstallSilent then
-      MsgBox('Uninstall was cancelled because one or more applications still use Suborno''s TSF DLL. Save your work and close those applications, or approve force-close in the next prompt, then retry. No Suborno files have been removed.', mbError, MB_OK);
+      MsgBox(ErrorMessage, mbError, MB_OK);
     Exit;
   end;
 
-  { COM/TSF unregistration is checked before the uninstaller is allowed to remove files. }
-  DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
-  if FileExists(DllPath) then
+  if not UnregisterInstalledTsfServer(ErrorMessage) then
   begin
-    if not Exec(ExpandConstant('{sys}\regsvr32.exe'),
-                '/u /s "' + DllPath + '"', '', SW_HIDE,
-                ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
-    begin
-      Log('TSF COM unregistration failed with exit code: ' + IntToStr(ResultCode));
-      if not UninstallSilent then
-        MsgBox('Windows could not unregister Suborno''s TSF profiles. Uninstall has been cancelled; no program files were deleted.', mbError, MB_OK);
-      Exit;
-    end;
+    if not UninstallSilent then
+      MsgBox(ErrorMessage, mbError, MB_OK);
+    Exit;
   end;
 
-  if RegKeyExists(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32') then
+  if not RemoveCurrentUserSubornoData(ErrorMessage) then
   begin
-    Log('COM InProcServer32 key remains after TSF unregistration.');
     if not UninstallSilent then
-      MsgBox('Suborno COM registration could not be removed. Uninstall has been cancelled; no program files were deleted.', mbError, MB_OK);
+      MsgBox(ErrorMessage, mbError, MB_OK);
+    Exit;
+  end;
+
+  if not DeleteInstalledTsfDlls() then
+  begin
+    if not UninstallSilent then
+      MsgBox('Windows could not immediately remove every Suborno TSF DLL. Uninstall has stopped; no files were scheduled for deletion at restart.', mbError, MB_OK);
     Exit;
   end;
 
@@ -501,5 +542,4 @@ begin
   end;
 end;
 
-{ Per-user settings and dictionaries are intentionally preserved on uninstall.
-  User-level cleanup is handled by the application while running as that user. }
+{ A full uninstall removes Suborno application files, TSF registration, and user data. }
