@@ -150,10 +150,10 @@ if(WIN32)
 
   # CI-only visible-window process used to prove that uninstall closes a TSF DLL
   # holder gracefully instead of relying on a pending-delete-at-restart queue.
-  add_executable(suborno_tsf_dll_lock_holder
+  add_executable(suborno_tsf_dll_lock_holder WIN32
     tests/windows_tsf_dll_lock_holder.cpp
   )
-  target_link_libraries(suborno_tsf_dll_lock_holder PRIVATE user32)
+  target_link_libraries(suborno_tsf_dll_lock_holder PRIVATE user32 shell32)
   target_compile_definitions(suborno_tsf_dll_lock_holder PRIVATE
     UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00
   )
