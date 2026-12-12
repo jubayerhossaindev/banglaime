@@ -338,6 +338,18 @@ jobs:
           }
           Write-Host "PASS: all five keyboard layouts produced real Bengali text under five TSF profiles attached to the existing English (US) language."
 
+      - name: Verify real typing in Notepad, Chrome, Edge and Word Desktop
+        shell: powershell
+        run: |
+          $activator = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
+          $report = Join-Path $env:RUNNER_TEMP "suborno-desktop-app-typing-report.txt"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_desktop_app_typing.ps1" -ProfileActivator $activator -ReportPath $report
+          if ($LASTEXITCODE -ne 0) {
+            throw "A real desktop-application typing test failed. See the diagnostic report."
+          }
+          if (Test-Path $report) { Get-Content $report }
+          else { throw "Desktop application typing report was not generated." }
+
       - name: Uninstall 1.0.6 and verify cleanup/data preservation
         shell: pwsh
         run: |
@@ -409,5 +421,6 @@ jobs:
             ${{ runner.temp }}/suborno-upgrade-processes.log
             ${{ runner.temp }}/suborno-tsf-input.stdout.log
             ${{ runner.temp }}/suborno-tsf-input.stderr.log
+            ${{ runner.temp }}/suborno-desktop-app-typing-report.txt
             ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn
