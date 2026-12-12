@@ -91,7 +91,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait 
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
 
 [UninstallDelete]
-; All registered TSF DLLs are unloaded before uninstall is allowed to continue.
+; All registered TSF DLLs are unloaded and unregistered before removal.
 Type: files; Name: "{app}\SubornoTSF*.dll"
 ; Remove per-user dictionaries and configuration as part of a full uninstall.
 Type: filesandordirs; Name: "{userappdata}\Suborno"
@@ -480,19 +480,23 @@ begin
   Result := False;
   AppExePath := ExpandConstant('{app}\{#MyAppExeName}');
 
+  { Stop the tray host first. }
   if FileExists(AppExePath) then
   begin
-    if not Exec(AppExePath, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    if not Exec(AppExePath, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or
+       (ResultCode <> 0) then
     begin
-      Log('Could not close Suborno.exe before uninstall.');
+      Log('Could not close Suborno.exe before uninstall. Exit code: ' + IntToStr(ResultCode));
       if not UninstallSilent then
         MsgBox('Suborno could not close. Close Suborno manually and retry uninstall. Nothing has been removed.', mbError, MB_OK);
       Exit;
     end;
   end;
 
+  { Release every loaded TSF DLL before unregistering or deleting anything. }
   if not CloseSubornoTsfUsers(ErrorMessage, UninstallSilent) then
   begin
+    Log(ErrorMessage);
     if not UninstallSilent then
       MsgBox(ErrorMessage, mbError, MB_OK);
     Exit;
@@ -500,27 +504,25 @@ begin
 
   if not UnregisterInstalledTsfServer(ErrorMessage) then
   begin
+    Log(ErrorMessage);
     if not UninstallSilent then
       MsgBox(ErrorMessage, mbError, MB_OK);
     Exit;
   end;
 
-  if not RemoveCurrentUserSubornoData(ErrorMessage) then
-  begin
-    if not UninstallSilent then
-      MsgBox(ErrorMessage, mbError, MB_OK);
-    Exit;
-  end;
-
+  { No registry or user data is removed until all program DLLs are deleted. }
   if not DeleteInstalledTsfDlls() then
   begin
+    ErrorMessage := 'Windows could not immediately delete every Suborno TSF DLL. Uninstall has been cancelled. Restart is not required; close text applications and retry.';
+    Log(ErrorMessage);
     if not UninstallSilent then
-      MsgBox('Windows could not immediately remove every Suborno TSF DLL. Uninstall has stopped; no files were scheduled for deletion at restart.', mbError, MB_OK);
+      MsgBox(ErrorMessage, mbError, MB_OK);
     Exit;
   end;
 
   if not RemoveCurrentUserSubornoData(ErrorMessage) then
   begin
+    Log(ErrorMessage);
     if not UninstallSilent then
       MsgBox(ErrorMessage, mbError, MB_OK);
     Exit;
