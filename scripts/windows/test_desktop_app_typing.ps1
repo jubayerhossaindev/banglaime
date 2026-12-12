@@ -236,18 +236,42 @@ function Invoke-TopbarProcessBounded(
   [string]$Purpose
 ) {
   Write-TopbarProgress "Starting process: $Purpose"
-  $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru -NoNewWindow
-  if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-    Write-TopbarProgress "TIMEOUT: $Purpose exceeded $TimeoutSeconds seconds; terminating PID $($process.Id)."
-    & taskkill.exe /PID $process.Id /T /F 2>&1 | ForEach-Object { Write-TopbarProgress ([string]$_) }
-    throw "$Purpose exceeded its $TimeoutSeconds-second timeout."
+  $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+  $startInfo.FileName = $FilePath
+  $startInfo.Arguments = $Arguments
+  $startInfo.UseShellExecute = $false
+  $startInfo.WorkingDirectory = [IO.Path]::GetDirectoryName($FilePath)
+
+  $process = [System.Diagnostics.Process]::Start($startInfo)
+  if ($null -eq $process) {
+    throw "$Purpose could not be started."
   }
-  $process.Refresh()
-  Write-TopbarProgress "Process completed: $Purpose; exit code $($process.ExitCode)."
-  if ($process.ExitCode -ne 0) {
-    throw "$Purpose returned exit code $($process.ExitCode)."
+
+  try {
+    $processId = $process.Id
+    if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+      $process.Refresh()
+      if (-not $process.HasExited) {
+        Write-TopbarProgress "TIMEOUT: $Purpose exceeded $TimeoutSeconds seconds; terminating PID $processId."
+        & taskkill.exe /PID $processId /T /F 2>&1 | ForEach-Object { Write-TopbarProgress ([string]$_) }
+        throw "$Purpose exceeded its $TimeoutSeconds-second timeout."
+      }
+    }
+
+    # WaitForExit() without a timeout completes process-handle bookkeeping before
+    # ExitCode is read. Starting through ProcessStartInfo also avoids the
+    # Start-Process wrapper returning an empty ExitCode in this CI host.
+    $process.WaitForExit()
+    $process.Refresh()
+    $exitCode = [int]$process.ExitCode
+    Write-TopbarProgress "Process completed: $Purpose; exit code $exitCode."
+    if ($exitCode -ne 0) {
+      throw "$Purpose returned exit code $exitCode."
+    }
+    return $exitCode
+  } finally {
+    $process.Dispose()
   }
-  return $process.ExitCode
 }
 
 function Get-TopbarWindow {
