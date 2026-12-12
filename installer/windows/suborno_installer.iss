@@ -11,8 +11,8 @@
 #endif
 
 #define MyAppName "Suborno"
-#define MyAppVersion "1.0.5"
-#define MyAppVersionFull "1.0.5.0"
+#define MyAppVersion "1.0.6"
+#define MyAppVersionFull "1.0.6.0"
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
 #define MyTsfDllName "SubornoTSF.dll"
@@ -159,15 +159,15 @@ function IsTsfProfileRegistered(const ProfileGuid: String): Boolean;
 var
   ProfileKey: String;
 begin
-  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid;
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
   Result := RegKeyExists(HKLM64, ProfileKey);
 end;
 
-function IsLegacyEnglishProfileRegistered(const ProfileGuid: String): Boolean;
+function IsLegacyBengaliProfileRegistered(const ProfileGuid: String): Boolean;
 var
   ProfileKey: String;
 begin
-  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid;
   Result := RegKeyExists(HKLM64, ProfileKey);
 end;
 
@@ -189,37 +189,37 @@ begin
 
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then
   begin
-    Log('ERROR: Borno Phonetic profile is missing under Bengali (Bangladesh).');
+    Log('ERROR: Borno Phonetic profile is missing under English (United States).');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then
   begin
-    Log('ERROR: Avro Phonetic profile is missing under Bengali (Bangladesh).');
+    Log('ERROR: Avro Phonetic profile is missing under English (United States).');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then
   begin
-    Log('ERROR: Khipro profile is missing under Bengali (Bangladesh).');
+    Log('ERROR: Khipro profile is missing under English (United States).');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then
   begin
-    Log('ERROR: National (Jatiyo) profile is missing under Bengali (Bangladesh).');
+    Log('ERROR: National (Jatiyo) profile is missing under English (United States).');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
   begin
-    Log('ERROR: Probhat profile is missing under Bengali (Bangladesh).');
+    Log('ERROR: Probhat profile is missing under English (United States).');
     Exit;
   end;
 
-  if IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') or
-     IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
-     IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
-     IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
-     IsLegacyEnglishProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
+  if IsLegacyBengaliProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') or
+     IsLegacyBengaliProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
+     IsLegacyBengaliProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
+     IsLegacyBengaliProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
+     IsLegacyBengaliProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
   begin
-    Log('ERROR: A legacy Suborno profile is still registered under English (United States).');
+    Log('ERROR: A stale Suborno profile remains registered under Bengali (Bangladesh).');
     Exit;
   end;
 
