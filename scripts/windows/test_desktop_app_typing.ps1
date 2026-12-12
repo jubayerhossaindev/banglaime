@@ -1,8 +1,10 @@
 #requires -Version 5.1
 param(
-  [Parameter(Mandatory=$true)][string]$ProfileActivator,
+  [Parameter(Mandatory=$false)][string]$ProfileActivator,
   [Parameter(Mandatory=$true)][string]$ReportPath,
-  [Parameter(Mandatory=$false)][switch]$OnlyWordPad
+  [Parameter(Mandatory=$false)][switch]$OnlyWordPad,
+  [Parameter(Mandatory=$false)][switch]$UseTopbar,
+  [Parameter(Mandatory=$false)][string]$SubornoExePath
 )
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms
@@ -12,8 +14,31 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 public static class SubornoPhysicalKeyboard {
+  [StructLayout(LayoutKind.Sequential)]
+  private struct MOUSEINPUT {
+    public int dx;
+    public int dy;
+    public uint mouseData;
+    public uint dwFlags;
+    public uint time;
+    public UIntPtr dwExtraInfo;
+  }
+  [StructLayout(LayoutKind.Explicit)]
+  private struct INPUTUNION {
+    [FieldOffset(0)] public MOUSEINPUT mi;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  private struct INPUT {
+    public uint type;
+    public INPUTUNION U;
+  }
+  [DllImport("user32.dll", SetLastError=true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder className, int maxCount);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+  [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
   [DllImport("user32.dll", SetLastError=true)] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern short VkKeyScanExW(char ch, IntPtr hkl);
   [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr LoadKeyboardLayoutW(string id, uint flags);
@@ -24,6 +49,41 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+  public static IntPtr[] GetVisibleWindowsForClass(string expectedClassName) {
+    List<IntPtr> windows=new List<IntPtr>();
+    EnumWindows(delegate(IntPtr hwnd, IntPtr extra) {
+      if(!IsWindowVisible(hwnd)) return true;
+      StringBuilder className=new StringBuilder(256);
+      if(GetClassName(hwnd,className,className.Capacity)>0 &&
+         string.Equals(className.ToString(),expectedClassName,StringComparison.Ordinal))
+        windows.Add(hwnd);
+      return true;
+    },IntPtr.Zero);
+    return windows.ToArray();
+  }
+  public static int[] GetWindowBounds(IntPtr hwnd) {
+    RECT rect;
+    if(hwnd==IntPtr.Zero || !GetWindowRect(hwnd,out rect))
+      throw new InvalidOperationException("GetWindowRect failed for HWND "+hwnd);
+    return new int[]{rect.Left,rect.Top,rect.Right,rect.Bottom};
+  }
+  public static int GetDpi(IntPtr hwnd) {
+    uint dpi=GetDpiForWindow(hwnd);
+    return dpi==0?96:(int)dpi;
+  }
+  public static void ClickScreen(int x,int y) {
+    if(!SetCursorPos(x,y))
+      throw new InvalidOperationException("SetCursorPos failed: "+Marshal.GetLastWin32Error());
+    INPUT[] inputs=new INPUT[2];
+    inputs[0].type=0;
+    inputs[0].U.mi.dwFlags=0x0002;
+    inputs[1].type=0;
+    inputs[1].U.mi.dwFlags=0x0004;
+    uint sent=SendInput((uint)inputs.Length,inputs,Marshal.SizeOf(typeof(INPUT)));
+    if(sent!=(uint)inputs.Length)
+      throw new InvalidOperationException("SendInput delivered "+sent+" of "+inputs.Length+" mouse events; Win32 error "+Marshal.GetLastWin32Error());
+    Thread.Sleep(100);
+  }
   public static IntPtr[] GetVisibleWindowsForProcess(string processName) {
     List<IntPtr> windows=new List<IntPtr>();
     EnumWindows(delegate(IntPtr hwnd, IntPtr extra) {
@@ -105,13 +165,137 @@ $profiles = @(
 $report = New-Object System.Collections.Generic.List[string]
 $report.Add("Suborno real desktop typing tests; LANGID=0x0409")
 $hkl = [SubornoPhysicalKeyboard]::ActivateUS()
-$activator = (Resolve-Path -LiteralPath $ProfileActivator).Path
+$activator = $null
+if($UseTopbar) {
+  if([string]::IsNullOrWhiteSpace($SubornoExePath)) {
+    throw "-SubornoExePath is required when -UseTopbar is specified."
+  }
+  $SubornoExePath = (Resolve-Path -LiteralPath $SubornoExePath).Path
+  $profiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic","Avro Phonetic") })
+  if($profiles.Count -ne 2) {
+    throw "Top Bar E2E must include exactly the Borno and Avro profiles."
+  }
+  $report.Add("Activation path: physical Top Bar mouse clicks (no test-only profile activator).")
+  $report.Add("Layouts: Borno Phonetic, Avro Phonetic")
+} else {
+  if([string]::IsNullOrWhiteSpace($ProfileActivator)) {
+    throw "-ProfileActivator is required unless -UseTopbar is specified."
+  }
+  $activator = (Resolve-Path -LiteralPath $ProfileActivator).Path
+  $report.Add("Activation path: isolated TSF profile activator.")
+}
 $script:ProfileActivationCount = 0
 $script:LastActivatedProfileGuid = $null
 $script:ActivationHostProcess = $null
+$script:SubornoTopbarProcess = $null
+
+function Get-TopbarWindow {
+  $windows = [SubornoPhysicalKeyboard]::GetVisibleWindowsForClass("SubornoFloatingTopbar")
+  if($windows.Count -gt 0){return [IntPtr]$windows[0]}
+  return [IntPtr]::Zero
+}
+
+function Get-TopbarMenuWindow {
+  $windows = [SubornoPhysicalKeyboard]::GetVisibleWindowsForClass("SubornoThemedMenuPopup")
+  if($windows.Count -gt 0){return [IntPtr]$windows[0]}
+  return [IntPtr]::Zero
+}
+
+function Start-SubornoTopbarHost {
+  if(-not $UseTopbar){return}
+  $quit = Start-Process -FilePath $SubornoExePath -ArgumentList "--quit" -Wait -PassThru
+  if($quit.ExitCode -ne 0) {
+    throw "Could not stop a pre-existing Suborno host before the physical Top Bar E2E."
+  }
+  $script:SubornoTopbarProcess = Start-Process -FilePath $SubornoExePath -PassThru
+  $until = [DateTime]::UtcNow.AddSeconds(20)
+  $topbar = [IntPtr]::Zero
+  do {
+    $script:SubornoTopbarProcess.Refresh()
+    if($script:SubornoTopbarProcess.HasExited) {
+      throw "Suborno.exe exited before creating its Top Bar (exit $($script:SubornoTopbarProcess.ExitCode))."
+    }
+    $topbar = Get-TopbarWindow
+    if($topbar -eq [IntPtr]::Zero){Start-Sleep -Milliseconds 250}
+  } while($topbar -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+  if($topbar -eq [IntPtr]::Zero) {
+    throw "SubornoFloatingTopbar did not become visible within 20 seconds."
+  }
+  $report.Add("[PASS] Suborno.exe created the visible SubornoFloatingTopbar window.")
+}
+
+function Stop-SubornoTopbarHost {
+  if(-not $UseTopbar -or $null -eq $script:SubornoTopbarProcess){return}
+  try {
+    $script:SubornoTopbarProcess.Refresh()
+    if(-not $script:SubornoTopbarProcess.HasExited) {
+      $quit = Start-Process -FilePath $SubornoExePath -ArgumentList "--quit" -Wait -PassThru
+      if($quit.ExitCode -ne 0) {
+        Write-Warning "Suborno.exe --quit returned $($quit.ExitCode) during Top Bar E2E cleanup."
+      }
+      $null = $script:SubornoTopbarProcess.WaitForExit(7000)
+    }
+  } catch {
+    Write-Warning "Could not cleanly stop the Suborno Top Bar host: $($_.Exception.Message)"
+  }
+  $script:SubornoTopbarProcess = $null
+}
+
+function Select-Layout-FromTopbar($p) {
+  if(-not $UseTopbar){throw "Select-Layout-FromTopbar called outside -UseTopbar mode."}
+  $topbar = Get-TopbarWindow
+  if($topbar -eq [IntPtr]::Zero){throw "Visible SubornoFloatingTopbar window was not found."}
+  if((Get-TopbarMenuWindow) -ne [IntPtr]::Zero) {
+    throw "A stale Suborno layout menu was already open before the click test."
+  }
+
+  $topbarBounds = [SubornoPhysicalKeyboard]::GetWindowBounds($topbar)
+  $dpi = [SubornoPhysicalKeyboard]::GetDpi($topbar)
+  $scale = { param([int]$value) [int][Math]::Floor((($value * $dpi) + 48) / 96) }
+
+  # TopbarWindow::zoneRects_[1] begins after the 44-DIP shield zone and is
+  # 92 DIP wide. Click its center using SendInput mouse-down/mouse-up events.
+  $layoutX = $topbarBounds[0] + (& $scale 44) + (& $scale 46)
+  $layoutY = $topbarBounds[1] + (& $scale 19)
+  [SubornoPhysicalKeyboard]::ClickScreen($layoutX,$layoutY)
+
+  $until = [DateTime]::UtcNow.AddSeconds(10)
+  $menu = [IntPtr]::Zero
+  do {
+    $menu = Get-TopbarMenuWindow
+    if($menu -eq [IntPtr]::Zero){Start-Sleep -Milliseconds 100}
+  } while($menu -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+  if($menu -eq [IntPtr]::Zero) {
+    throw "Clicking the Top Bar layout zone did not open SubornoThemedMenuPopup."
+  }
+
+  # The actual menu source orders Borno first and Avro second. Read the
+  # popup's real screen rectangle rather than assuming a fixed screen origin.
+  $menuBounds = [SubornoPhysicalKeyboard]::GetWindowBounds($menu)
+  $menuDpi = [SubornoPhysicalKeyboard]::GetDpi($menu)
+  $rowIndex = if($p.Name -eq "Borno Phonetic"){0} elseif($p.Name -eq "Avro Phonetic"){1} else {
+    throw "The Top Bar click test only maps Borno and Avro menu entries."
+  }
+  $rowOffset = 19 + (30 * $rowIndex)
+  $menuX = [int](($menuBounds[0] + $menuBounds[2]) / 2)
+  $menuY = $menuBounds[1] + [int][Math]::Floor((($rowOffset * $menuDpi) + 48) / 96)
+  [SubornoPhysicalKeyboard]::ClickScreen($menuX,$menuY)
+
+  $until = [DateTime]::UtcNow.AddSeconds(10)
+  do {
+    $menu = Get-TopbarMenuWindow
+    if($menu -ne [IntPtr]::Zero){Start-Sleep -Milliseconds 100}
+  } while($menu -ne [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+  if($menu -ne [IntPtr]::Zero) {
+    throw "The Top Bar layout menu remained open after selecting $($p.Name)."
+  }
+  Start-Sleep -Milliseconds 500
+  $report.Add("[PASS] Top Bar click selected $($p.Name).")
+  Write-Host "[PASS] Top Bar click selected $($p.Name)."
+}
 
 function Stop-ActivationHost {
-  if($null -eq $script:ActivationHostProcess){return}
+  if($UseTopbar -or $null -eq $script:ActivationHostProcess){return}
   try {
     $script:ActivationHostProcess.Refresh()
     if(-not $script:ActivationHostProcess.HasExited) {
@@ -125,6 +309,19 @@ function Stop-ActivationHost {
 }
 
 function Assert-ActivationHostAlive {
+  if($UseTopbar) {
+    if($null -eq $script:SubornoTopbarProcess) {
+      throw "The Suborno topbar host process is not running."
+    }
+    $script:SubornoTopbarProcess.Refresh()
+    if($script:SubornoTopbarProcess.HasExited) {
+      throw "Suborno.exe topbar host exited unexpectedly with code $($script:SubornoTopbarProcess.ExitCode)."
+    }
+    if((Get-TopbarWindow) -eq [IntPtr]::Zero) {
+      throw "SubornoFloatingTopbar is no longer visible."
+    }
+    return
+  }
   if($null -eq $script:ActivationHostProcess) {
     throw "The STA TSF activation host is not running."
   }
@@ -135,11 +332,15 @@ function Assert-ActivationHostAlive {
 }
 
 function Activate-Profile($p) {
-  Stop-ActivationHost
-  $arguments = '"' + $p.Guid + '" --hold-ms 240000'
-  $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
-  Start-Sleep -Milliseconds 500
-  Assert-ActivationHostAlive
+  if($UseTopbar) {
+    Select-Layout-FromTopbar $p
+  } else {
+    Stop-ActivationHost
+    $arguments = '"' + $p.Guid + '" --hold-ms 240000'
+    $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
+    Start-Sleep -Milliseconds 500
+    Assert-ActivationHostAlive
+  }
   $script:ProfileActivationCount++
   $script:LastActivatedProfileGuid = $p.Guid
 }
@@ -580,13 +781,18 @@ function Test-Word([string]$wordExe) {
 }
 
 try {
+  if($UseTopbar) {
+    Start-SubornoTopbarHost
+    Assert-ActivationHostAlive
+  }
   if($OnlyWordPad) {
     $wordPadStatus=Test-WordPad (Find-WordPadExe)
     if($wordPadStatus -ne "PASS"){throw "WordPad is not available or its real-keyboard typing test did not pass."}
     $report.Add("WordPad: PASS")
     $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
     Stop-ActivationHost
-    Write-Host "PASS: WordPad accepted real keyboard input for all five Suborno layouts."
+    Stop-SubornoTopbarHost
+    Write-Host "PASS: WordPad accepted real keyboard input for all selected Suborno layouts."
     exit 0
   }
   Test-Notepad
@@ -654,8 +860,12 @@ try {
     throw "Windows Terminal typing or session-wide cross-app layout retention failed."
   }
   if($wordStatus -ne "PASS"){Write-Warning "BLOCKED: Microsoft Word Desktop is unavailable; a runner with Office is required for that test."}
+  if($UseTopbar) {
+    $report.Add("[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal.")
+  }
 } catch {
   Stop-ActivationHost
+  Stop-SubornoTopbarHost
   $report.Add("[FAIL] $($_.Exception.Message)")
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
   Write-Error $_
@@ -663,3 +873,4 @@ try {
 }
 
 Stop-ActivationHost
+Stop-SubornoTopbarHost
