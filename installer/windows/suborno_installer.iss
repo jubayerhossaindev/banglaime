@@ -446,91 +446,71 @@ begin
   Result := True;
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function PrepareExistingSubornoInstallation(var ErrorMessage: String;
+  Silent: Boolean): Boolean;
 var
-  ErrorMessage: String;
-  AppExePath: String;
-  ResultCode: Integer;
-begin
-  Result := '';
-  NeedsRestart := False;
-  AppExePath := ExpandConstant('{app}\{#MyAppExeName}');
-
-  if FileExists(AppExePath) then
-  begin
-    if not Exec(AppExePath, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or
-       (ResultCode <> 0) then
-    begin
-      Result := 'Suborno could not close. Close Suborno manually and retry installation.';
-      Exit;
-    end;
-  end;
-
-  if not CloseSubornoTsfUsers(ErrorMessage, WizardSilent()) then
-  begin
-    Result := ErrorMessage;
-    Exit;
-  end;
-
-  if not UnregisterInstalledTsfServer(ErrorMessage) then
-  begin
-    Result := ErrorMessage;
-    Exit;
-  end;
-
-  if not DeleteInstalledTsfDlls() then
-  begin
-    Result := 'Windows did not release every previous Suborno TSF DLL. Close text applications and retry installation. No old DLL was scheduled for deletion at restart.';
-    Exit;
-  end;
-end;
-
-function InitializeUninstall(): Boolean;
-var
-  ErrorMessage: String;
   AppExePath: String;
   ResultCode: Integer;
 begin
   Result := False;
   AppExePath := ExpandConstant('{app}\{#MyAppExeName}');
 
-  { Stop the tray host first. }
   if FileExists(AppExePath) then
   begin
     if not Exec(AppExePath, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or
        (ResultCode <> 0) then
     begin
-      Log('Could not close Suborno.exe before uninstall. Exit code: ' + IntToStr(ResultCode));
-      if not UninstallSilent then
-        MsgBox('Suborno could not close. Close Suborno manually and retry uninstall. Nothing has been removed.', mbError, MB_OK);
+      ErrorMessage := 'Suborno could not close. Close Suborno manually and retry.';
+      Log(ErrorMessage + ' Exit code: ' + IntToStr(ResultCode));
       Exit;
     end;
   end;
 
-  { Release every loaded TSF DLL before unregistering or deleting anything. }
-  if not CloseSubornoTsfUsers(ErrorMessage, UninstallSilent) then
+  if not CloseSubornoTsfUsers(ErrorMessage, Silent) then
   begin
     Log(ErrorMessage);
-    if not UninstallSilent then
-      MsgBox(ErrorMessage, mbError, MB_OK);
     Exit;
   end;
 
   if not UnregisterInstalledTsfServer(ErrorMessage) then
   begin
     Log(ErrorMessage);
-    if not UninstallSilent then
-      MsgBox(ErrorMessage, mbError, MB_OK);
     Exit;
   end;
 
-  { No registry or user data is removed until all program DLLs are deleted. }
   if not DeleteInstalledTsfDlls() then
   begin
-    ErrorMessage := 'Windows could not immediately delete every Suborno TSF DLL. Uninstall has been cancelled. Restart is not required; close text applications and retry.';
+    ErrorMessage := 'Windows could not immediately delete every Suborno TSF DLL. Close text applications and retry. No DLL was scheduled for deletion at restart.';
     Log(ErrorMessage);
+    Exit;
+  end;
+
+  Result := True;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ErrorMessage: String;
+begin
+  Result := '';
+  NeedsRestart := False;
+
+  if not PrepareExistingSubornoInstallation(ErrorMessage, WizardSilent()) then
+  begin
+    Result := ErrorMessage;
+  end;
+end;
+
+function InitializeUninstall(): Boolean;
+var
+  ErrorMessage: String;
+begin
+  Result := False;
+
+  if not PrepareExistingSubornoInstallation(ErrorMessage, UninstallSilent) then
+  begin
     if not UninstallSilent then
-      MsgBox(ErrorMessage, mbError, MB_OK);
+      MsgBox(ErrorMessage + ' Nothing was removed.', mbError, MB_OK);
     Exit;
   end;
 
