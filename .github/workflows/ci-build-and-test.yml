@@ -302,22 +302,14 @@ jobs:
             throw "Legacy registration did not point to the previous stable DLL path."
           }
           Write-Host "PASS: reproduced previous Suborno TSF COM/profile registration before upgrade."
-          Add-Type -TypeDefinition @"
-          using System;
-          using System.Runtime.InteropServices;
-          public static class SubornoNativeModule {
-            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-            public static extern IntPtr LoadLibraryW(string fileName);
-            [DllImport("kernel32.dll", SetLastError = true)]
-            [return: MarshalAs(UnmanagedType.Bool)]
-            public static extern bool FreeLibrary(IntPtr module);
+          $lockHolderExe = (Resolve-Path "dist\\staging-x64\\suborno_tsf_dll_lock_holder.exe").Path
+          $legacyHolder = Start-Process -FilePath $lockHolderExe -ArgumentList ('"' + $legacyDll + '"') -PassThru
+          Start-Sleep -Seconds 2
+          $legacyHolder.Refresh()
+          if ($legacyHolder.HasExited) {
+            throw "The legacy TSF DLL lock-holder did not start successfully."
           }
-          "@
-          $legacyModule = [SubornoNativeModule]::LoadLibraryW($legacyDll)
-          if ($legacyModule -eq [IntPtr]::Zero) {
-            throw "Could not hold the legacy SubornoTSF.dll open to reproduce the in-use upgrade case."
-          }
-          Write-Host "PASS: reproduced a previous SubornoTSF.dll still loaded by an external process."
+          Write-Host "PASS: a separate process is holding the previous registered SubornoTSF.dll open."
           $installLog = Join-Path $env:RUNNER_TEMP "suborno-install-1.0.8.log"
           $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $installLog + '"'
           Write-Host "E2E: installing Suborno 1.0.8 while the previous SubornoTSF.dll is locked."
@@ -348,22 +340,25 @@ jobs:
           $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
           $expectedDll = Join-Path $installDir "SubornoTSF-1.0.8.dll"
           $installText = if (Test-Path $installLog) { Get-Content -Raw -LiteralPath $installLog } else { "" }
-          if ($installText -notmatch "queued deletion for next restart") {
-            throw "Installer did not report the locked legacy TSF DLL as scheduled for safe cleanup."
+          $legacyHolder.Refresh()
+          if (-not $legacyHolder.HasExited) {
+            throw "Installer did not close the process holding the legacy TSF DLL."
           }
-          if ($installText -notmatch "Unregistering previous TSF server before upgrade") {
-            throw "Installer did not unregister the prior COM/TSF server before installing the versioned DLL."
+          if (Test-Path $legacyDll) {
+            throw "The legacy SubornoTSF.dll remains after the upgrade."
           }
-          if (-not (Test-Path $legacyDll)) {
-            throw "The old TSF DLL disappeared before its simulated module lock was released."
+          if ($installText -notmatch "Unregistering installed Suborno TSF server") {
+            throw "Installer did not unregister the previous TSF COM server."
           }
-          if (-not [SubornoNativeModule]::FreeLibrary($legacyModule)) {
-            throw "Could not release the simulated legacy TSF DLL process lock."
+          if ($installText -notmatch "Removed Suborno TSF DLL immediately") {
+            throw "Installer did not verify immediate removal of the previous TSF DLL."
           }
-          $legacyModule = [IntPtr]::Zero
-          Remove-Item -LiteralPath $legacyDll -Force -ErrorAction Stop
-          if (Test-Path $legacyDll) { throw "Legacy SubornoTSF.dll remains after releasing the simulated process lock." }
-          Write-Host "PASS: locked legacy DLL did not block 1.0.8 registration; previous file cleanup was scheduled and completed after release."
+          $pendingRenameKey = "Registry::HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager"
+          $pendingRenames = @((Get-ItemProperty -LiteralPath $pendingRenameKey -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue).PendingFileRenameOperations)
+          if (($pendingRenames -join [Environment]::NewLine) -like "*$legacyDll*") {
+            throw "Upgrade queued the old TSF DLL for deletion after restart; reboot deletion is forbidden."
+          }
+          Write-Host "PASS: prior COM/TSF registration and locked DLL were removed immediately; upgrade required no restart."
           if (-not (Test-Path $inprocPath)) { throw "COM InProcServer32 missing after fresh install." }
           if ((Get-Item -Path $inprocPath).GetValue("") -ine $expectedDll) {
             throw "COM InProcServer32 does not point to the 1.0.8 install path."
@@ -392,13 +387,13 @@ jobs:
             }
           }
 
-          # Seed user data before uninstall and verify that uninstall preserves it.
+          # Seed disposable user data; full uninstall must remove every marker.
           $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "installer-preservation-test.txt"
           New-Item -Path "HKCU:\Software\Suborno" -Force | Out-Null
-          New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerPreservationSentinel" -Value "keep" -PropertyType String -Force | Out-Null
+          New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerRemovalSentinel" -Value "delete-me" -PropertyType String -Force | Out-Null
           New-Item -ItemType Directory -Path (Split-Path $sentinelFile) -Force | Out-Null
-          Set-Content -LiteralPath $sentinelFile -Value "keep"
-          Write-Host "PASS: fresh 1.0.8 installed; EXE/DLL versions, COM registration, five 0x0409 profiles and preservation sentinels verified."
+          Set-Content -LiteralPath $sentinelFile -Value "delete-me"
+          Write-Host "PASS: fresh 1.0.8 installed; EXE/DLL versions, COM registration, five 0x0409 profiles and uninstall-removal markers seeded."
 
       - name: Verify all five layouts type under their individual English (US) TSF profiles
         shell: pwsh
@@ -598,23 +593,15 @@ jobs:
           Write-Host "PASS: startup Run command relaunched the tray host after a clean process exit."
 
           $uninstaller = Join-Path $installDir "unins000.exe"
-          Add-Type -TypeDefinition @"
-          using System;
-          using System.Runtime.InteropServices;
-          public static class SubornoNativeModule {
-            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-            public static extern IntPtr LoadLibraryW(string fileName);
-            [DllImport("kernel32.dll", SetLastError = true)]
-            [return: MarshalAs(UnmanagedType.Bool)]
-            public static extern bool FreeLibrary(IntPtr module);
-          }
-          "@
           $installedDll = Join-Path $installDir "SubornoTSF-1.0.8.dll"
-          $uninstallModule = [SubornoNativeModule]::LoadLibraryW($installedDll)
-          if ($uninstallModule -eq [IntPtr]::Zero) {
-            throw "Could not hold the installed versioned TSF DLL open to test locked-file uninstall."
+          $lockHolderExe = (Resolve-Path "dist\\staging-x64\\suborno_tsf_dll_lock_holder.exe").Path
+          $uninstallHolder = Start-Process -FilePath $lockHolderExe -ArgumentList ('"' + $installedDll + '"') -PassThru
+          Start-Sleep -Seconds 2
+          $uninstallHolder.Refresh()
+          if ($uninstallHolder.HasExited) {
+            throw "The uninstall lock-holder failed to load the current Suborno TSF DLL."
           }
-          Write-Host "PASS: held the active versioned TSF DLL open to test uninstall while a text-service client still maps it."
+          Write-Host "PASS: a separate process is holding the current Suborno TSF DLL open during uninstall."
           $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"
           $uninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
           $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
@@ -645,35 +632,37 @@ jobs:
             }
           }
 
-          $savedValue = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerPreservationSentinel").InstallerPreservationSentinel
-          $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "installer-preservation-test.txt"
-          if ($savedValue -ne "keep" -or (Get-Content -LiteralPath $sentinelFile -Raw).Trim() -ne "keep") {
-            throw "The uninstaller altered per-user preferences or app data."
+          $uninstallHolder.Refresh()
+          if (-not $uninstallHolder.HasExited) {
+            throw "Uninstaller did not close the process holding SubornoTSF.dll."
           }
-          if (Test-Path (Join-Path $installDir "Suborno.exe")) {
-            throw "Installed Suborno.exe remains after uninstall."
+          if (Test-Path $installDir) {
+            throw "Suborno install directory remains after uninstall: $installDir"
           }
-          if (-not (Test-Path $installedDll)) {
-            throw "The versioned TSF DLL was deleted while a process still held it; locked-file regression precondition was not maintained."
+          $appDataPath = Join-Path $env:APPDATA "Suborno"
+          if (Test-Path $appDataPath) {
+            throw "Suborno AppData remains after full uninstall: $appDataPath"
           }
-          $pendingRenameKey = "Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager"
-          $pendingRenames = @((Get-ItemProperty -LiteralPath $pendingRenameKey -Name "PendingFileRenameOperations" -ErrorAction Stop).PendingFileRenameOperations)
+          if (Test-Path "HKCU:\\Software\\Suborno") {
+            throw "Suborno user settings registry key remains after full uninstall."
+          }
+          $runValue = Get-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" -Name "SubornoIME" -ErrorAction SilentlyContinue
+          if ($runValue) {
+            throw "Suborno startup entry remains after full uninstall."
+          }
+          $pendingRenameKey = "Registry::HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager"
+          $pendingRenames = @((Get-ItemProperty -LiteralPath $pendingRenameKey -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue).PendingFileRenameOperations)
           $pendingRenameText = $pendingRenames -join [Environment]::NewLine
-          if ($pendingRenameText -notlike "*$installedDll*") {
-            throw "Locked TSF DLL was not queued in PendingFileRenameOperations."
+          if ($pendingRenameText -like "*$installedDll*" -or $pendingRenameText -like "*$installDir*") {
+            throw "Uninstall scheduled Suborno files for deletion after restart; reboot deletion is forbidden."
           }
-          if (-not [SubornoNativeModule]::FreeLibrary($uninstallModule)) {
-            throw "Could not release the TSF DLL lock after uninstall."
-          }
-          $uninstallModule = [IntPtr]::Zero
-          Remove-Item -LiteralPath $installedDll -Force -ErrorAction Stop
-          if (Test-Path $installedDll) { throw "Versioned TSF DLL remains after the simulated client released its module." }
+          Write-Host "PASS: process lock released; Program Files, TSF DLL, settings, startup entry, and AppData were deleted immediately without restart."
 
           $uninstallRegistryKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
           if (Test-Path $uninstallRegistryKey) {
             throw "Suborno uninstall registration remains after uninstall."
           }
-          Write-Host "PASS: uninstall removed COM/TSF profiles and binaries, preserved user data, and scheduled the locked versioned TSF DLL for deletion."
+          Write-Host "PASS: uninstall removed COM/TSF registrations, all program files, all user settings, and AppData without restart."
 
       - name: Upload 1.0.8 installation, typing and uninstall diagnostics
         if: always()
