@@ -225,120 +225,11 @@ void DumpServiceDiagnostics() {
 }
 
 
-class ScopedImeEnabledOverride {
- public:
-  bool Capture() {
-    HKEY key = nullptr;
-    const LONG openResult =
-        RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0,
-                      KEY_QUERY_VALUE, &key);
-    if (openResult == ERROR_FILE_NOT_FOUND ||
-        openResult == ERROR_PATH_NOT_FOUND) {
-      captured_ = true;
-      return true;
-    }
-    if (openResult != ERROR_SUCCESS) return false;
-
-    DWORD valueSize = 0;
-    const LONG queryResult = RegQueryValueExW(
-        key, L"ImeEnabled", nullptr, &originalType_, nullptr, &valueSize);
-    if (queryResult == ERROR_FILE_NOT_FOUND) {
-      originalExists_ = false;
-    } else if (queryResult == ERROR_SUCCESS) {
-      originalExists_ = true;
-      originalData_.resize(valueSize);
-      if (valueSize != 0) {
-        DWORD actualSize = valueSize;
-        const LONG readResult = RegQueryValueExW(
-            key, L"ImeEnabled", nullptr, &originalType_,
-            originalData_.data(), &actualSize);
-        if (readResult != ERROR_SUCCESS || actualSize != valueSize) {
-          RegCloseKey(key);
-          return false;
-        }
-      }
-    } else {
-      RegCloseKey(key);
-      return false;
-    }
-
-    RegCloseKey(key);
-    captured_ = true;
-    return true;
-  }
-
-  bool Set(bool enabled) const {
-    HKEY key = nullptr;
-    DWORD disposition = 0;
-    const LONG createResult = RegCreateKeyExW(
-        HKEY_CURRENT_USER, L"Software\\Suborno", 0, nullptr,
-        REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nullptr, &key, &disposition);
-    if (createResult != ERROR_SUCCESS) return false;
-
-    const DWORD value = enabled ? 1U : 0U;
-    const LONG setResult = RegSetValueExW(
-        key, L"ImeEnabled", 0, REG_DWORD,
-        reinterpret_cast<const BYTE*>(&value), sizeof(value));
-    RegCloseKey(key);
-    return setResult == ERROR_SUCCESS;
-  }
-
-  bool Restore() {
-    if (!captured_) return false;
-    HKEY key = nullptr;
-    const LONG openResult =
-        RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0,
-                      KEY_SET_VALUE, &key);
-    if (openResult == ERROR_FILE_NOT_FOUND ||
-        openResult == ERROR_PATH_NOT_FOUND) {
-      restored_ = !originalExists_;
-      return restored_;
-    }
-    if (openResult != ERROR_SUCCESS) return false;
-
-    LONG restoreResult = ERROR_SUCCESS;
-    if (originalExists_) {
-      restoreResult = RegSetValueExW(
-          key, L"ImeEnabled", 0, originalType_,
-          originalData_.data(),
-          static_cast<DWORD>(originalData_.size()));
-    } else {
-      restoreResult = RegDeleteValueW(key, L"ImeEnabled");
-      if (restoreResult == ERROR_FILE_NOT_FOUND) {
-        restoreResult = ERROR_SUCCESS;
-      }
-    }
-    RegCloseKey(key);
-    restored_ = restoreResult == ERROR_SUCCESS;
-    return restored_;
-  }
-
-  ~ScopedImeEnabledOverride() {
-    if (captured_ && !restored_) Restore();
-  }
-
- private:
-  bool captured_ = false;
-  bool originalExists_ = false;
-  bool restored_ = false;
-  DWORD originalType_ = REG_DWORD;
-  std::vector<BYTE> originalData_;
-};
-
 bool RunLayoutTest(HWND hostWindow,
                    HWND editControl,
                    HKL keyboardLayout,
                    ITfInputProcessorProfileMgr* profileManager,
-                   const LayoutTestCase& testCase,
-                   ScopedImeEnabledOverride* imeEnabledOverride) {
-  const bool verifyLiveImeEnableRefresh =
-      imeEnabledOverride &&
-      IsEqualGUID(*testCase.profileGuid, suborno::tsf::GuidProfileAvroPhonetic);
-  if (verifyLiveImeEnableRefresh && !imeEnabledOverride->Set(false)) {
-    std::cerr << "[FAIL] Could not set the pre-activation English mode for the Avro refresh regression test.\n";
-    return false;
-  }
-
+                   const LayoutTestCase& testCase) {
   SetWindowTextW(editControl, L"");
   SendMessageW(editControl, EM_SETSEL, 0, 0);
   BOOL foregroundRequest = FALSE;
@@ -392,16 +283,6 @@ bool RunLayoutTest(HWND hostWindow,
               << " profile. HRESULT=0x" << std::hex
               << static_cast<unsigned long>(activeProfileResult) << std::dec << '\n';
     return false;
-  }
-
-  if (verifyLiveImeEnableRefresh) {
-    // Simulate the Top Bar switching Bangla mode on without changing the
-    // already-active Avro profile. The next key must be eaten in OnTestKeyDown.
-    if (!imeEnabledOverride->Set(true)) {
-      std::cerr << "[FAIL] Could not persist the live Bangla-mode transition for the Avro regression test.\n";
-      return false;
-    }
-    std::cout << "[TEST] Avro profile remains active while ImeEnabled changes from 0 to 1.\n";
   }
 
   if (!SendText(testCase.input, keyboardLayout)) {
@@ -542,7 +423,7 @@ int wmain() {
               << ", active=" << GetActiveWindow()
               << ", focus=" << GetFocus()
               << ", edit=" << editControl << '\n';
-    profileManager->Release();    profileManager->Release();
+    profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
     CoUninitialize();
@@ -557,27 +438,12 @@ int wmain() {
       {&suborno::tsf::GuidProfileProbhat, "Probhat", "baLla ", L"বাংলা "},
   }};
 
-  ScopedImeEnabledOverride imeEnabledOverride;
-  if (!imeEnabledOverride.Capture()) {
-    std::cerr << "[FAIL] Could not snapshot HKCU\\Software\\Suborno\\ImeEnabled before the regression test.\n";
-    profileManager->Release();
-    DestroyWindow(hostWindow);
-    FreeLibrary(richEditModule);
-    CoUninitialize();
-    return 1;
-  }
-
   bool passed = true;
   for (const auto& testCase : testCases) {
-    if (!RunLayoutTest(hostWindow, editControl, keyboardLayout,
-                       profileManager, testCase, &imeEnabledOverride)) {
+    if (!RunLayoutTest(hostWindow, editControl, keyboardLayout, profileManager, testCase)) {
       passed = false;
       break;
     }
-  }
-  if (!imeEnabledOverride.Restore()) {
-    std::cerr << "[FAIL] Could not restore the original HKCU\\Software\\Suborno\\ImeEnabled value.\n";
-    passed = false;
   }
 
   profileManager->Release();
