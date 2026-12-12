@@ -326,6 +326,27 @@ HRESULT UnregisterCategories() {
 #ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
   if (ShouldInjectUnregisterFailure(L"categories")) return E_ACCESSDENIED;
 #endif
+
+  wchar_t clsidText[CLSID_STRLEN + 1]{};
+  if (!CLSIDToString(SubornoTSFCLSID, clsidText, ARRAYSIZE(clsidText))) {
+    return E_FAIL;
+  }
+  const std::wstring tipKeyPath =
+      std::wstring(L"SOFTWARE\\Microsoft\\CTF\\TIP\\") + clsidText;
+  RegKey tipKey;
+  const LONG tipKeyStatus = tipKey.Open(
+      HKEY_LOCAL_MACHINE, tipKeyPath.c_str(), KEY_READ | KEY_WOW64_64KEY);
+  if (tipKeyStatus == ERROR_FILE_NOT_FOUND ||
+      tipKeyStatus == ERROR_PATH_NOT_FOUND) {
+    // An earlier successful unregister already removed this TSF owner's
+    // categories and TIP registry tree. Repeated unregister is a no-op.
+    return S_OK;
+  }
+  if (tipKeyStatus != ERROR_SUCCESS) {
+    return HRESULT_FROM_WIN32(tipKeyStatus);
+  }
+  tipKey.Close();
+
   ITfCategoryMgr* pCatMgr = nullptr;
   HRESULT hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_ITfCategoryMgr, reinterpret_cast<void**>(&pCatMgr));
