@@ -331,16 +331,19 @@ jobs:
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
           )
-          $englishProfileBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409"
+          $languageProfileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile"
+          $registeredLanguageIds = @()
+          if (Test-Path $languageProfileRoot) {
+            $registeredLanguageIds = @(Get-ChildItem -LiteralPath $languageProfileRoot -ErrorAction Stop | Select-Object -ExpandProperty PSChildName)
+          }
+          if ($registeredLanguageIds.Count -ne 1 -or $registeredLanguageIds[0] -ine "0x00000409") {
+            $foundLanguageIds = if ($registeredLanguageIds.Count -gt 0) { $registeredLanguageIds -join ", " } else { "<none>" }
+            throw "Suborno TSF profiles must be registered only under English (US) 0x0409; found: $foundLanguageIds"
+          }
+          $englishProfileBase = Join-Path $languageProfileRoot "0x00000409"
           foreach ($guid in $profiles) {
             if (-not (Test-Path (Join-Path $englishProfileBase $guid))) {
               throw "Fresh 1.0.7 profile missing under existing English (US): $guid"
-            }
-          }
-          $legacyBanglaProfileBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
-          foreach ($guid in $profiles) {
-            if (Test-Path (Join-Path $legacyBanglaProfileBase $guid)) {
-              throw "Legacy Suborno profile remains under Bengali (Bangladesh) 0x0845 after upgrade: $guid"
             }
           }
 
@@ -475,14 +478,14 @@ jobs:
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
           )
-          $tsfBases = @(
-            "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409",
-            "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
-          )
-          foreach ($tsfBase in $tsfBases) {
-            foreach ($guid in $allProfileGuids) {
-              if (Test-Path (Join-Path $tsfBase $guid)) {
-                throw "TSF LanguageProfile remains after uninstall: $($tsfBase)\$guid"
+          $tsfLanguageProfileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile"
+          if (Test-Path $tsfLanguageProfileRoot) {
+            foreach ($languageProfileKey in Get-ChildItem -LiteralPath $tsfLanguageProfileRoot -ErrorAction Stop) {
+              foreach ($guid in $allProfileGuids) {
+                $profileKey = Join-Path (Join-Path $tsfLanguageProfileRoot $languageProfileKey.PSChildName) $guid
+                if (Test-Path $profileKey) {
+                  throw "TSF LanguageProfile remains after uninstall: $($languageProfileKey.PSChildName)\$guid"
+                }
               }
             }
           }

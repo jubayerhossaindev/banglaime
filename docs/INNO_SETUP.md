@@ -39,15 +39,15 @@ No `.pdb` debug symbols, build folders, source files, or `System32`/`SysWOW64` D
    - Automatic restart is explicitly disabled (`AlwaysRestart=no`, `RestartIfNeededByRun=no`).
    - Because the decision is based on the files in use, it works with the selected `{app}` directory, including custom paths. No nested installer-launched copy of `Suborno.exe` is required.
 3. **`DllRegisterServer` during install/upgrade**:
-   - Registers five BornoTSF-style TSF profiles under Bengali (Bangladesh), LANGID 0x0845, using stable profile GUIDs ...E501 through ...E505.
-   - Uses the built-in US keyboard HKL as the profile's substitute keyboard, matching BornoTSF physical-key mapping.
-   - Migrates the previous Suborno profile registrations out of English (United States), 0x0409, so no English-US Suborno input profile remains.
+   - Registers the five Suborno TSF profiles only under the existing English (United States) language ID, `0x0409`, using stable profile GUIDs ...E501 through ...E505.
+   - Uses the built-in US keyboard HKL for physical-key translation.
+   - Does not add a Windows language, install a Bengali language pack, or perform cross-language profile migration.
 4. **CurStepChanged(ssPostInstall)**:
-   - Verifies the COM InProcServer32 path and all five Bengali (0x0845) TSF profile registry keys.
-   - Fails installation verification if any of the five old English-US (0x0409) profile keys remains.
+   - Verifies the COM InProcServer32 path and all five English (United States) TSF profile registry keys.
+   - Fails installation verification if any required `0x0409` profile is missing.
 5. **[UninstallRun]**:
    - Sends Suborno.exe --quit and waits for the tray process to exit before Inno unregisters and removes the TSF DLL.
-   - Unregisters all five Bengali profiles and cleans up any migrated English-US profile registrations.
+   - Unregisters the five profiles attached to English (United States), `0x0409`.
    - Preserves per-user settings and custom dictionaries. The shared Noto Sans Bengali font intentionally remains installed.
 
 Per-user autostart is configured by the native Settings UI. The machine-wide installer does not write to `HKCU`, avoiding cross-user profile corruption and the Inno Setup per-user-area compiler warning.
