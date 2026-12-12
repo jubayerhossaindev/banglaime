@@ -431,20 +431,32 @@ jobs:
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
           $subornoExe = Join-Path $installDir "Suborno.exe"
           if (-not (Test-Path $subornoExe)) { throw "Fresh installed Suborno.exe not found: $subornoExe" }
-          $profileVerifier = (Resolve-Path "dist\\staging-x64\\SubornoTsfProfileActivate.exe").Path
+          $profileVerifier = (Resolve-Path -LiteralPath "dist\\staging-x64\\SubornoTsfProfileActivate.exe").Path
+          $testScript = (Resolve-Path -LiteralPath "scripts\\windows\\test_desktop_app_typing.ps1").Path
           $report = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing-report.txt"
+          $progress = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing-progress.log"
           $stdout = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing.stdout.log"
           $stderr = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing.stderr.log"
-          Remove-Item -LiteralPath @($report,$stdout,$stderr) -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath @($report,$progress,$stdout,$stderr) -Force -ErrorAction SilentlyContinue
 
-          Write-Host "TOPBAR E2E: starting focused Borno/Avro physical-click test (15-minute hard limit)."
-          $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "scripts\\windows\\test_desktop_app_typing.ps1" -UseTopbar -SubornoExePath "' + $subornoExe + '" -ProfileActivator "' + $profileVerifier + '" -ReportPath "' + $report + '"'
+          Write-Host "TOPBAR E2E: starting focused Borno/Avro physical-click test (14-minute process limit)."
+          $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $testScript + '" -UseTopbar -SubornoExePath "' + $subornoExe + '" -ProfileActivator "' + $profileVerifier + '" -ReportPath "' + $report + '" -ProgressLogPath "' + $progress + '"'
           $child = Start-Process -FilePath "powershell.exe" -ArgumentList $argumentLine -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           $deadline = [DateTime]::UtcNow.AddMinutes(14)
+          $lastProgressLineCount = 0
           $lastStdoutLength = 0
           $lastStderrLength = 0
           while (-not $child.HasExited -and [DateTime]::UtcNow -lt $deadline) {
-            Start-Sleep -Seconds 10
+            Start-Sleep -Seconds 5
+            if (Test-Path $progress) {
+              $progressLines = @(Get-Content -LiteralPath $progress)
+              if ($progressLines.Count -gt $lastProgressLineCount) {
+                for ($index = $lastProgressLineCount; $index -lt $progressLines.Count; $index++) {
+                  Write-Host $progressLines[$index]
+                }
+                $lastProgressLineCount = $progressLines.Count
+              }
+            }
             if (Test-Path $stdout) {
               $current = (Get-Item -LiteralPath $stdout).Length
               if ($current -gt $lastStdoutLength) {
@@ -463,13 +475,15 @@ jobs:
           }
 
           if (-not $child.HasExited) {
-            Write-Error "Top Bar E2E exceeded its 14-minute process deadline; terminating child process tree."
+            Write-Host "ERROR: Top Bar E2E exceeded its 14-minute process deadline; terminating child process tree."
             & taskkill.exe /PID $child.Id /T /F | Out-Host
+            if (Test-Path $progress) { Get-Content -LiteralPath $progress -Tail 160 }
             if (Test-Path $stdout) { Get-Content -LiteralPath $stdout -Tail 100 }
             if (Test-Path $stderr) { Get-Content -LiteralPath $stderr -Tail 100 }
             throw "Physical Top Bar click-to-typing E2E timed out after 14 minutes."
           }
 
+          if (Test-Path $progress) { Get-Content -LiteralPath $progress -Tail 160 }
           if (Test-Path $stdout) { Get-Content -LiteralPath $stdout -Tail 200 }
           if (Test-Path $stderr) { Get-Content -LiteralPath $stderr -Tail 200 }
           if ($child.ExitCode -ne 0) { throw "Physical Top Bar click-to-typing E2E failed with exit code $($child.ExitCode)." }
@@ -595,5 +609,8 @@ jobs:
             ${{ runner.temp }}/suborno-tsf-input.stderr.log
             ${{ runner.temp }}/suborno-desktop-app-typing-report.txt
             ${{ runner.temp }}/suborno-topbar-click-typing-report.txt
+            ${{ runner.temp }}/suborno-topbar-click-typing-progress.log
+            ${{ runner.temp }}/suborno-topbar-click-typing.stdout.log
+            ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
             ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn
