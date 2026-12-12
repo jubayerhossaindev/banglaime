@@ -10,14 +10,14 @@ A successful full uninstall removes Suborno immediately. **A Windows restart is 
    - **Yes**: force-close the listed applications and continue. Save your work first; unsaved work may be lost.
    - **No**: cancel uninstall so you can close the applications yourself and retry.
 4. After DLL users have exited, the uninstaller unregisters the Suborno COM server, all five TSF profiles and TSF categories, then immediately deletes every installed \`SubornoTSF*.dll\`.
-5. It removes the Suborno startup value, \`HKCU\\Software\\Suborno\`, \`%APPDATA%\\Suborno\`, Start menu/Desktop shortcuts created by setup, and the installed application directory.
+5. It removes the Suborno startup value, \`HKCU\\Software\Suborno\`, \`%APPDATA%\Suborno\`, Start menu/Desktop shortcuts created by setup, and the installed application directory.
 
 If a process cannot release the DLL or a cleanup step fails, uninstall stops before continuing with file/data removal. Close the listed applications and run uninstall again. **No pending-delete-at-restart operation is created.**
 
 ## Silent uninstall
 
 \`\`\`bat
-"%ProgramFiles%\\Suborno\\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+"%ProgramFiles%\Suborno\\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 \`\`\`
 
 Silent uninstall first requests normal application shutdown. It does not force-close applications because there is no interactive confirmation. If any process still holds a Suborno TSF DLL, uninstall exits with an error and leaves the remaining installation/data in place. Close the text applications and rerun the command.
@@ -28,10 +28,10 @@ Silent uninstall first requests normal application shutdown. It does not force-c
 
 The following Suborno-owned locations should no longer exist:
 
-- \`C:\\Program Files\\Suborno\` (or the custom installation directory)
-- \`%APPDATA%\\Suborno\`
-- \`HKCU\\Software\\Suborno\`
-- \`HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\SubornoIME\`
+- \`C:\Program Files\Suborno\` (or the custom installation directory)
+- \`%APPDATA%\Suborno\`
+- \`HKCU\\Software\Suborno\`
+- \`HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\SubornoIME\`
 - Suborno COM/TSF registration and language profiles
 - Start menu and optional Desktop shortcuts created by setup
 
