@@ -161,6 +161,8 @@ function Test-Browser([string]$browser,[string]$processName,[string]$driverPath,
       if(!$window){Start-Sleep -Milliseconds 250}
     } while(!$window -and [DateTime]::UtcNow -lt $until)
     if(!$window){throw "Visible $browser application window not found."}
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Start-Sleep -Milliseconds 250
 
     foreach($p in $profiles) {
       Activate-Profile $p
@@ -169,7 +171,6 @@ function Test-Browser([string]$browser,[string]$processName,[string]$driverPath,
         $element=$found.value.'element-6066-11e4-a52e-4f735466cecf'
         if(!$element){throw "$browser $($field.Name) element was not found."}
         $null=WD $base "POST" "/session/$session/element/$element/click" @{}
-        [SubornoPhysicalKeyboard]::Foreground($window.MainWindowHandle)
         Start-Sleep -Milliseconds 150
         Type-Text $p.Input
         $result=WD $base "GET" "/session/$session/element/$element/property/value"
