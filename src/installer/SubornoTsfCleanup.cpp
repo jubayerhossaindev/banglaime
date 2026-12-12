@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Native Restart Manager helper used by the Suborno uninstaller.
+// It closes applications that map Suborno TSF DLLs so the uninstaller can
+// remove every installed file immediately, without scheduling reboot deletion.
+
+#include <windows.h>
+#include <restartmanager.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#pragma comment(lib, "Rstrtmgr.lib")
+
+namespace {
+
+class RestartManagerSession final {
+ public:
+  RestartManagerSession() noexcept {
+    WCHAR sessionKey[CCH_RM_SESSION_KEY + 1]{};
+    status_ = RmStartSession(&handle_, 0, sessionKey);
+    started_ = status_ == ERROR_SUCCESS;
+  }
+
+  ~RestartManagerSession() {
+    if (started_) {
+      RmEndSession(handle_);
+    }
+  }
+
+  RestartManagerSession(const RestartManagerSession&) = delete;
+  RestartManagerSession& operator=(const RestartManagerSession&) = delete;
+
+  [[nodiscard]] DWORD status() const noexcept { return status_; }
+  [[nodiscard]] DWORD handle() const noexcept { return handle_; }
+
+ private:
+  DWORD handle_{};
+  DWORD status_{ERROR_INVALID_STATE};
+  bool started_{};
+};
+
+DWORD GetAffectedProcesses(DWORD sessionHandle,
+                           std::vector<RM_PROCESS_INFO>& processes) {
+  processes.clear();
+
+  for (unsigned int attempt = 0; attempt < 3; ++attempt) {
+    UINT requiredCount = 0;
+    UINT availableCount = 0;
+    DWORD rebootReasons = 0;
+
+    DWORD status = RmGetList(
+        sessionHandle, &requiredCount, &availableCount, nullptr, &rebootReasons);
+
+    if (status == ERROR_SUCCESS && requiredCount == 0) {
+      return ERROR_SUCCESS;
+    }
+    if (status != ERROR_MORE_DATA && status != ERROR_SUCCESS) {
+      return status;
+    }
+    if (requiredCount == 0) {
+      return ERROR_SUCCESS;
+    }
+
+    processes.resize(requiredCount);
+    availableCount = requiredCount;
+    status = RmGetList(sessionHandle, &requiredCount, &availableCount,
+                       processes.data(), &rebootReasons);
+    if (status == ERROR_SUCCESS) {
+      processes.resize(availableCount);
+      return ERROR_SUCCESS;
+    }
+    if (status != ERROR_MORE_DATA) {
+      processes.clear();
+      return status;
+    }
+  }
+
+  return ERROR_MORE_DATA;
+}
+
+std::vector<std::wstring> FindSubornoTsfDlls(const std::filesystem::path& directory) {
+  std::vector<std::wstring> filePaths;
+  std::error_code error;
+  if (!std::filesystem::is_directory(directory, error) || error) {
+    return filePaths;
+  }
+
+  for (std::filesystem::directory_iterator iterator(directory, error), end;
+       !error && iterator != end; iterator.increment(error)) {
+    const auto& entry = *iterator;
+    if (!entry.is_regular_file(error) || error) {
+      continue;
+    }
+
+    const std::wstring filename = entry.path().filename().wstring();
+    if (filename.size() >= 13 &&
+        _wcsnicmp(filename.c_str(), L"SubornoTSF", 10) == 0 &&
+        _wcsicmp(entry.path().extension().c_str(), L".dll") == 0) {
+      filePaths.push_back(entry.path().native());
+    }
+  }
+
+  std::sort(filePaths.begin(), filePaths.end());
+  return filePaths;
+}
+
+std::wstring FormatAffectedProcesses(const std::vector<RM_PROCESS_INFO>& processes) {
+  std::wstring output;
+  for (const RM_PROCESS_INFO& process : processes) {
+    if (!output.empty()) {
+      output += L"\r\n";
+    }
+    output += L"• ";
+    output += process.strAppName[0] != L'\0'
+                  ? process.strAppName
+                  : L"Unknown application";
+    output += L" (PID ";
+    output += std::to_wstring(process.Process.dwProcessId);
+    output += L")";
+  }
+  return output;
+}
+
+int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent) {
+  const std::vector<std::wstring> dllPaths = FindSubornoTsfDlls(directory);
+  if (dllPaths.empty()) {
+    return ERROR_SUCCESS;
+  }
+
+  RestartManagerSession session;
+  if (session.status() != ERROR_SUCCESS) {
+    std::wcerr << L"RmStartSession failed: " << session.status() << L"\n";
+    return static_cast<int>(session.status());
+  }
+
+  std::vector<LPCWSTR> resourcePaths;
+  resourcePaths.reserve(dllPaths.size());
+  for (const std::wstring& path : dllPaths) {
+    resourcePaths.push_back(path.c_str());
+  }
+
+  DWORD status = RmRegisterResources(
+      session.handle(), static_cast<UINT>(resourcePaths.size()),
+      resourcePaths.data(), 0, nullptr, 0, nullptr);
+  if (status != ERROR_SUCCESS) {
+    std::wcerr << L"RmRegisterResources failed: " << status << L"\n";
+    return static_cast<int>(status);
+  }
+
+  std::vector<RM_PROCESS_INFO> affectedProcesses;
+  status = GetAffectedProcesses(session.handle(), affectedProcesses);
+  if (status != ERROR_SUCCESS) {
+    std::wcerr << L"RmGetList failed: " << status << L"\n";
+    return static_cast<int>(status);
+  }
+  if (affectedProcesses.empty()) {
+    return ERROR_SUCCESS;
+  }
+
+  std::wcout << L"Closing applications that are using Suborno TSF DLLs:\n"
+             << FormatAffectedProcesses(affectedProcesses) << L"\n";
+
+  // First ask applications to close normally so users can save their work.
+  status = RmShutdown(session.handle(), 0, nullptr);
+  if (status != ERROR_SUCCESS && status != ERROR_FAIL_SHUTDOWN) {
+    std::wcerr << L"Graceful RmShutdown failed: " << status << L"\n";
+  }
+
+  status = GetAffectedProcesses(session.handle(), affectedProcesses);
+  if (status != ERROR_SUCCESS) {
+    std::wcerr << L"Could not verify TSF DLL users after graceful shutdown: "
+               << status << L"\n";
+    return static_cast<int>(status);
+  }
+  if (affectedProcesses.empty()) {
+    return ERROR_SUCCESS;
+  }
+
+  if (silent) {
+    std::wcerr << L"Some applications are still using Suborno TSF DLLs. "
+                  L"Close them and run uninstall again.\n"
+               << FormatAffectedProcesses(affectedProcesses) << L"\n";
+    return ERROR_BUSY;
+  }
+
+  std::wstring prompt =
+      L"Some applications are still using Suborno's keyboard service:\r\n\r\n";
+  prompt += FormatAffectedProcesses(affectedProcesses);
+  prompt +=
+      L"\r\n\r\nSave any open documents first.\r\n"
+      L"\r\n"
+      L"Yes: Force-close the remaining applications and continue uninstall.\r\n"
+      L"No: Cancel uninstall so you can close them manually.\r\n\r\n"
+      L"Force-closing may discard unsaved work.";
+
+  const int choice = MessageBoxW(
+      nullptr, prompt.c_str(), L"Suborno - Close applications",
+      MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND | MB_TASKMODAL);
+  if (choice != IDYES) {
+    return ERROR_CANCELLED;
+  }
+
+  status = RmShutdown(session.handle(), RmForceShutdown, nullptr);
+  if (status != ERROR_SUCCESS && status != ERROR_FAIL_SHUTDOWN) {
+    std::wcerr << L"Forced RmShutdown failed: " << status << L"\n";
+  }
+
+  status = GetAffectedProcesses(session.handle(), affectedProcesses);
+  if (status != ERROR_SUCCESS) {
+    std::wcerr << L"Could not verify TSF DLL users after forced shutdown: "
+               << status << L"\n";
+    return static_cast<int>(status);
+  }
+
+  if (!affectedProcesses.empty()) {
+    std::wcerr << L"Windows still reports applications using the TSF DLLs:\n"
+               << FormatAffectedProcesses(affectedProcesses) << L"\n";
+    return ERROR_BUSY;
+  }
+
+  return ERROR_SUCCESS;
+}
+
+}  // namespace
+
+int wmain(int argc, wchar_t* argv[]) {
+  if (argc < 2 || argv[1] == nullptr || argv[1][0] == L'\0') {
+    std::wcerr << L"Usage: SubornoTsfCleanup.exe <install-directory> [--silent]\n";
+    return ERROR_INVALID_PARAMETER;
+  }
+
+  const bool silent = argc >= 3 && _wcsicmp(argv[2], L"--silent") == 0;
+  try {
+    return CloseTsfDllUsers(std::filesystem::path(argv[1]), silent);
+  } catch (const std::filesystem::filesystem_error& exception) {
+    std::wcerr << L"Filesystem error while locating Suborno TSF DLLs: "
+               << exception.what() << L"\n";
+    return ERROR_PATH_NOT_FOUND;
+  } catch (...) {
+    std::wcerr << L"Unexpected failure while closing Suborno TSF DLL users.\n";
+    return ERROR_UNHANDLED_EXCEPTION;
+  }
+}
