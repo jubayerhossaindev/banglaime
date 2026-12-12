@@ -1,7 +1,8 @@
 #requires -Version 5.1
 param(
   [Parameter(Mandatory=$true)][string]$ProfileActivator,
-  [Parameter(Mandatory=$true)][string]$ReportPath
+  [Parameter(Mandatory=$true)][string]$ReportPath,
+  [Parameter(Mandatory=$false)][switch]$OnlyWordPad
 )
 $ErrorActionPreference = "Stop"
 
@@ -297,6 +298,14 @@ function Test-Word([string]$wordExe) {
 }
 
 try {
+  if($OnlyWordPad) {
+    $wordPadStatus=Test-WordPad (Find-WordPadExe)
+    if($wordPadStatus -ne "PASS"){throw "WordPad is not available or its real-keyboard typing test did not pass."}
+    $report.Add("WordPad: PASS")
+    $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Write-Host "PASS: WordPad accepted real keyboard input for all five Suborno layouts."
+    exit 0
+  }
   Test-Notepad
   Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9515
   Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9516
