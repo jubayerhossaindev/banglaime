@@ -47,8 +47,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 PrivilegesRequired=admin
-; Restart Manager handles the host and current versioned DLL, never old TSF DLLs held by text apps.
-; Do not auto-restart the tray host during an in-place upgrade.
+; The native helper releases every Suborno TSF DLL user before unregistering or deleting it.
+; Automatic close/restart handling is disabled; no Suborno file is queued for reboot deletion.
 CloseApplications=no
 RestartApplications=no
 AlwaysRestart=no
