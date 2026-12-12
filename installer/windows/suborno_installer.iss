@@ -325,7 +325,7 @@ begin
 
   { Old installations do not contain the newly installed helper yet. Setup
     uses this embedded bootstrap only for the upgrade/fresh-install preflight.
-    The current helper is copied into {app} before setup completes; the
+    The current helper is copied into the application folder before setup completes; the
     uninstaller always runs that installed copy and never extracts a temp file. }
   ExtractTemporaryFile('SubornoTsfCleanupBootstrap.exe');
   CleanupExecutable := ExpandConstant('{tmp}\SubornoTsfCleanupBootstrap.exe');
