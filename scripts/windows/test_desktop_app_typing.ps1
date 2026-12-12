@@ -189,7 +189,7 @@ Write-TopbarProgress "Native input/window interop compiled."
 
 $profiles = @(
   @{Name="Borno Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";Input="ami ";Expected=([string][char]0x0986 + [char]0x09AE + [char]0x09BF + " ")},
-  @{Name="Avro Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}";Input="bangla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
+  @{Name="Avro Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}";Input="amar ";Expected=([string][char]0x0986 + [char]0x09AE + [char]0x09BE + [char]0x09B0 + " ")},
   @{Name="Khipro";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}";Input="baxla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
   @{Name="National (Jatiyo)";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}";Input="hfQVf ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
   @{Name="Probhat";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}";Input="baLla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")}
@@ -297,6 +297,22 @@ function Start-SubornoTopbarHost {
   if($existingHostWindows.Count -gt 0) {
     throw "Unexpected pre-existing Suborno tray host detected in the fresh installer E2E job."
   }
+
+  # Reproduce the exact field report: start with the IME disabled, then
+  # select Avro from the Top Bar. Avro must persist/activate Bangla mode before
+  # the first key is preflighted by the native TSF service.
+  $settingsKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Software\Suborno")
+  if ($null -eq $settingsKey) {
+    throw "Could not open HKCU\Software\Suborno to seed the disabled-state Avro regression."
+  }
+  try {
+    $settingsKey.SetValue("ImeEnabled", 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+    $settingsKey.SetValue("CurrentLayout", 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+  } finally {
+    $settingsKey.Dispose()
+  }
+  $report.Add("[PASS] Regression precondition seeded: ImeEnabled=0 and initial layout=Borno.")
+  Write-TopbarProgress "Seeded the exact English/IME-disabled startup state for the Avro regression."
 
   Write-TopbarProgress "Launching the freshly installed Suborno.exe directly; no pre-test --quit process is required."
   $script:SubornoTopbarProcess = Start-Process -FilePath $SubornoExePath -PassThru
@@ -662,6 +678,43 @@ function Find-VSCodeExe {
   return $null
 }
 
+function Read-TextFileWithTransientLockRetry(
+  [string]$Path,
+  [int]$TimeoutMilliseconds = 1000
+) {
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMilliseconds)
+  $lastIOException = $null
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $stream = $null
+    $reader = $null
+    try {
+      $stream = [IO.File]::Open(
+        $Path,
+        [IO.FileMode]::Open,
+        [IO.FileAccess]::Read,
+        ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+      )
+      $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true)
+      return $reader.ReadToEnd()
+    } catch [System.IO.IOException] {
+      # VS Code can briefly hold the document while its save/replace completes.
+      # Retry the read; do not treat a sharing violation as a typing success.
+      $lastIOException = $_.Exception.Message
+    } finally {
+      if ($null -ne $reader) {
+        $reader.Dispose()
+      } elseif ($null -ne $stream) {
+        $stream.Dispose()
+      }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  if ($lastIOException) {
+    throw "Could not read '$Path' after ${TimeoutMilliseconds}ms because another process kept it locked: $lastIOException"
+  }
+  throw "Could not read '$Path' within ${TimeoutMilliseconds}ms."
+}
+
 function Test-VSCode(
   [string]$CodeExe,
   [object[]]$SelectedProfiles = $profiles,
@@ -700,12 +753,23 @@ function Test-VSCode(
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       $until=[DateTime]::UtcNow.AddSeconds(10);$actual=""
+      $lastVscodeReadError = $null
       do {
-        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
+        if(Test-Path -LiteralPath $file){
+          try {
+            $actual = Read-TextFileWithTransientLockRetry -Path $file -TimeoutMilliseconds 1000
+            $lastVscodeReadError = $null
+          } catch [System.IO.IOException] {
+            # The outer bounded loop continues; persistent locking will produce
+            # a clear diagnostic at the end of the existing 10-second deadline.
+            $lastVscodeReadError = $_.Exception.Message
+          }
+        }
         if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
       } while($actual.TrimEnd() -cne $p.Expected.TrimEnd() -and [DateTime]::UtcNow -lt $until)
       if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){
-        throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."
+        $readDiagnostic = if ($lastVscodeReadError) { " Last file-read error: $lastVscodeReadError" } else { "" }
+        throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'.$readDiagnostic"
       }
       $report.Add("[PASS] VS Code .txt - $($p.Name) - $actual")
       Write-TopbarProgress "VS Code: PASS for $($p.Name)."
@@ -909,7 +973,13 @@ try {
     Write-TopbarProgress "Top Bar host is alive; beginning five-app physical click sequence."
   }
   if($UseTopbar) {
-    $topbarProfiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic", "Avro Phonetic") })
+    # Avro must be first: this proves English/IME-disabled -> Top Bar Avro
+    # activation works without a preceding Borno selection turning the IME on.
+    $topbarProfiles = @(
+      $profiles | Where-Object { $_.Name -eq "Avro Phonetic" }
+    ) + @(
+      $profiles | Where-Object { $_.Name -eq "Borno Phonetic" }
+    )
     if($topbarProfiles.Count -ne 2 -or @($topbarProfiles | Where-Object { $_.Guid }).Count -ne 2) {
       throw "Top Bar E2E requires exactly the Borno Phonetic and Avro Phonetic profiles."
     }
@@ -917,6 +987,7 @@ try {
     Write-TopbarProgress "App sequence 1/5: Notepad."
     Write-Host "[TOPBAR E2E] 1/5: real Top Bar click -> Notepad typing."
     Test-Notepad -SelectedProfiles $topbarProfiles
+    $report.Add("[PASS] Disabled-state Avro regression: selecting Avro from the Top Bar typed 'amar ' as 'আমার ' in a Notepad .txt file.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
     Write-TopbarProgress "App sequence 2/5: Chrome."

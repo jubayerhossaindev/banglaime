@@ -185,19 +185,53 @@ class AppHost final : public suborno::app::IAppController {
   }
 
   void SetLayoutAndStyle(LayoutId layout, TypingStyle style) override {
+    // TSF reads persisted settings from OnActivated. Persist the requested
+    // layout and enabled mode before profile activation so the first key after
+    // selecting Avro from English mode cannot be rejected using stale state.
+    const SettingsState previousSettings = settings_;
+    settings_.currentLayout = layout;
+    settings_.typingStyle = style;
+    settings_.imeEnabled = true;
+
+    if (!SettingsStore::Save(settings_)) {
+      settings_ = previousSettings;
+      const bool rollbackSucceeded = SettingsStore::Save(settings_);
+      if (!rollbackSucceeded) {
+        OutputDebugStringW(L"Suborno: failed to restore settings after layout save failure.\n");
+      }
+      const std::wstring message =
+          L"Suborno could not save the selected keyboard layout. No layout change was applied.";
+      MessageBoxW(hwndHost_, message.c_str(), L"Suborno - Settings Save Failed",
+                  MB_OK | MB_ICONERROR);
+      return;
+    }
+
+    SettingsStore::NotifySettingsChanged();
+    BroadcastRefreshToWindows();
+
     const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout);
     if (activationResult != S_OK) {
+      settings_ = previousSettings;
+      const bool rollbackSucceeded = SettingsStore::Save(settings_);
+      if (!rollbackSucceeded) {
+        OutputDebugStringW(L"Suborno: failed to restore settings after TSF activation failure.\n");
+      }
+      SettingsStore::NotifySettingsChanged();
+      BroadcastRefreshToWindows();
+
+      const HRESULT restoreActivationResult =
+          suborno::tsf::ActivateLayoutProfile(previousSettings.currentLayout);
+      if (restoreActivationResult != S_OK) {
+        OutputDebugStringW(L"Suborno: failed to restore the previous active TSF profile.\n");
+      }
+
       const std::wstring message =
           std::wstring(L"Windows could not activate the selected Suborno keyboard layout.\n\n") +
           L"Make sure Suborno is installed correctly and English (United States) is available.\n\nHRESULT (decimal): " +
           std::to_wstring(static_cast<long>(activationResult));
-      MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Activation Failed", MB_OK | MB_ICONERROR);
-      return;
+      MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Activation Failed",
+                  MB_OK | MB_ICONERROR);
     }
-    settings_.currentLayout = layout;
-    settings_.typingStyle = style;
-    settings_.imeEnabled = true;
-    PersistAndSync();
   }
 
   void SetTheme(ThemeId theme) override {

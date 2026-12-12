@@ -182,6 +182,18 @@ HRESULT UnregisterServer() {
     return E_FAIL;
   }
 
+  // TSF registration APIs remove each profile and category, but Windows can
+  // retain the now-empty CTF TIP owner key. Remove that Suborno-owned registry
+  // tree explicitly after every TSF API unregistration succeeded; otherwise
+  // installers see a stale TIP registration and cannot complete an upgrade.
+  const std::wstring tipKeyPath =
+      std::wstring(L"SOFTWARE\\Microsoft\\CTF\\TIP\\") + clsidStr;
+  const LONG tipStatus =
+      RegKey::RecurseDeleteKey(HKEY_LOCAL_MACHINE, tipKeyPath.c_str());
+  if (tipStatus != ERROR_SUCCESS) {
+    return HRESULT_FROM_WIN32(tipStatus);
+  }
+
   const std::wstring keyPath = std::wstring(L"CLSID\\") + clsidStr;
   const LONG status = RegKey::RecurseDeleteKey(HKEY_CLASSES_ROOT, keyPath.c_str());
   return status == ERROR_SUCCESS ? S_OK : HRESULT_FROM_WIN32(status);
@@ -314,6 +326,27 @@ HRESULT UnregisterCategories() {
 #ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
   if (ShouldInjectUnregisterFailure(L"categories")) return E_ACCESSDENIED;
 #endif
+
+  wchar_t clsidText[CLSID_STRLEN + 1]{};
+  if (!CLSIDToString(SubornoTSFCLSID, clsidText, ARRAYSIZE(clsidText))) {
+    return E_FAIL;
+  }
+  const std::wstring tipKeyPath =
+      std::wstring(L"SOFTWARE\\Microsoft\\CTF\\TIP\\") + clsidText;
+  RegKey tipKey;
+  const LONG tipKeyStatus = tipKey.Open(
+      HKEY_LOCAL_MACHINE, tipKeyPath.c_str(), KEY_READ | KEY_WOW64_64KEY);
+  if (tipKeyStatus == ERROR_FILE_NOT_FOUND ||
+      tipKeyStatus == ERROR_PATH_NOT_FOUND) {
+    // An earlier successful unregister already removed this TSF owner's
+    // categories and TIP registry tree. Repeated unregister is a no-op.
+    return S_OK;
+  }
+  if (tipKeyStatus != ERROR_SUCCESS) {
+    return HRESULT_FROM_WIN32(tipKeyStatus);
+  }
+  tipKey.Close();
+
   ITfCategoryMgr* pCatMgr = nullptr;
   HRESULT hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_ITfCategoryMgr, reinterpret_cast<void**>(&pCatMgr));

@@ -59,6 +59,10 @@ copy /y "build\win-x64-release\Suborno.exe" "%STAGING%\Suborno.exe" >nul
 if errorlevel 1 exit /b 1
 copy /y "build\win-x64-release\SubornoTSF.dll" "%STAGING%\SubornoTSF.dll" >nul
 if errorlevel 1 exit /b 1
+copy /y "build\win-x64-release\SubornoTsfCleanup.exe" "%STAGING%\SubornoTsfCleanup.exe" >nul
+if errorlevel 1 exit /b 1
+copy /y "build\win-x64-release\suborno_tsf_dll_lock_holder.exe" "%STAGING%\suborno_tsf_dll_lock_holder.exe" >nul
+if errorlevel 1 exit /b 1
 copy /y "build\win-x64-release\suborno_tsf_profile_activate.exe" "%STAGING%\SubornoTsfProfileActivate.exe" >nul
 if errorlevel 1 exit /b 1
 copy /y "LICENSE.md" "%STAGING%\LICENSE.md" >nul
