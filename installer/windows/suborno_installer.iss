@@ -67,7 +67,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
 Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#MyTsfDllName}"; Flags: ignoreversion regserver 64bit uninsrestartdelete
+Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#MyTsfDllName}"; Flags: ignoreversion 64bit uninsrestartdelete
 Source: "{#StagingDir}\LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
@@ -93,6 +93,8 @@ Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; 
 [UninstallRun]
 ; Gracefully shut down running Suborno.exe before TSF DLL unregistration
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
+; RegisterServer is managed explicitly so older DLL versions never unregister the new version's shared CLSID.
+Filename: "{sys}\regsvr32.exe"; Parameters: '/u /s "{app}\{#MyTsfDllName}"'; RunOnceId: "SubornoUnregisterTsf"; Flags: runhidden waituntilterminated
 
 [Code]
 const
@@ -356,7 +358,7 @@ begin
   begin
     if not VerifyTsfRegistration() then
     begin
-      Log('Retrying explicit 64-bit regsvr32 registration for SubornoTSF.dll...');
+      Log('Running explicit 64-bit regsvr32 registration for {#MyTsfDllName}...');
       DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
       Exec(ExpandConstant('{sys}\regsvr32.exe'), '/s "' + DllPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
       if (ResultCode <> 0) or (not VerifyTsfRegistration()) then
