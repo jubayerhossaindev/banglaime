@@ -337,6 +337,12 @@ jobs:
               throw "Fresh 1.0.6 profile missing under existing English (US): $guid"
             }
           }
+          $legacyBanglaProfileBase = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
+          foreach ($guid in $profiles) {
+            if (Test-Path (Join-Path $legacyBanglaProfileBase $guid)) {
+              throw "Legacy Suborno profile remains under Bengali (Bangladesh) 0x0845 after upgrade: $guid"
+            }
+          }
 
           # Seed user data before uninstall and verify that uninstall preserves it.
           $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "installer-preservation-test.txt"
@@ -419,7 +425,8 @@ jobs:
             "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
           )
           $tsfBases = @(
-            "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409"
+            "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409",
+            "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
           )
           foreach ($tsfBase in $tsfBases) {
             foreach ($guid in $allProfileGuids) {
