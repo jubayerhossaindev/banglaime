@@ -338,37 +338,49 @@ jobs:
           }
           Write-Host "PASS: a separate process is holding the previous registered SubornoTSF.dll open."
 
-          # Capture native Restart Manager diagnostics before invoking Inno Setup.
-          # This makes RM's application classification/status visible when
-          # graceful shutdown fails, instead of hiding the helper's stderr.
-          $preflightStdout = Join-Path $env:RUNNER_TEMP "suborno-rm-preflight.stdout.log"
-          $preflightStderr = Join-Path $env:RUNNER_TEMP "suborno-rm-preflight.stderr.log"
-          $preflight = Start-Process -FilePath $cleanupHelperExe -ArgumentList ('"' + $installDir + '" --silent') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $preflightStdout -RedirectStandardError $preflightStderr
+          # Silent helper mode is deliberately non-disruptive: it must not send
+          # shutdown requests to any process, even when the app is cooperative.
+          $preflightStdout = Join-Path $env:RUNNER_TEMP "suborno-rm-silent.stdout.log"
+          $preflightStderr = Join-Path $env:RUNNER_TEMP "suborno-rm-silent.stderr.log"
+          $silentPreflight = Start-Process -FilePath $cleanupHelperExe -ArgumentList ('"' + $installDir + '" --silent') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $preflightStdout -RedirectStandardError $preflightStderr
           if (Test-Path $preflightStdout) { Get-Content $preflightStdout }
           if (Test-Path $preflightStderr) { Get-Content $preflightStderr }
           $legacyHolder.Refresh()
-          if ($preflight.ExitCode -ne 0) {
-            throw "Direct Restart Manager graceful-close preflight failed with exit code $($preflight.ExitCode)."
+          if ($silentPreflight.ExitCode -ne 170) {
+            throw "Silent cleanup must return ERROR_BUSY (170) while the TSF DLL is mapped; received $($silentPreflight.ExitCode)."
           }
+          if ($legacyHolder.HasExited -or -not (Test-Path -LiteralPath $legacyDll)) {
+            throw "Silent cleanup changed or closed a process while the legacy TSF DLL was locked."
+          }
+          if ((Get-Item -LiteralPath $legacyClsidPath).GetValue("") -ine $legacyDll) {
+            throw "Silent cleanup changed the previous COM registration despite a locked DLL."
+          }
+          Write-Host "PASS: silent cleanup refused the locked DLL without shutting down the holder or changing registration."
 
-          # Restart Manager may retain a stopped process record. The native
-          # delete helper is the authoritative proof that the mapped DLL can
-          # now be unlinked immediately; no reboot-delete fallback is allowed.
-          $preflightDelete = Start-Process -FilePath $cleanupHelperExe -ArgumentList ('"' + $installDir + '" --delete-dlls') -Wait -PassThru -NoNewWindow
-          if ($preflightDelete.ExitCode -ne 0) {
-            throw "Restart Manager reported stopped, but immediate DLL deletion failed with exit code $($preflightDelete.ExitCode)."
-          }
-          if (Test-Path -LiteralPath $legacyDll) {
-            throw "The legacy DLL still exists after Restart Manager reported stopped."
-          }
+          # The explicit test-only graceful path exercises Restart Manager without
+          # placing the silent installer/uninstaller or its runner at risk.
+          $gracefulStdout = Join-Path $env:RUNNER_TEMP "suborno-rm-graceful.stdout.log"
+          $gracefulStderr = Join-Path $env:RUNNER_TEMP "suborno-rm-graceful.stderr.log"
+          $gracefulPreflight = Start-Process -FilePath $cleanupHelperExe -ArgumentList ('"' + $installDir + '" --graceful-only') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $gracefulStdout -RedirectStandardError $gracefulStderr
+          if (Test-Path $gracefulStdout) { Get-Content $gracefulStdout }
+          if (Test-Path $gracefulStderr) { Get-Content $gracefulStderr }
           $legacyHolder.Refresh()
-          if (-not $legacyHolder.HasExited) {
-            throw "Restart Manager reported stopped and the DLL path was deleted, but the CI lock-holder process did not exit."
+          if ($gracefulPreflight.ExitCode -ne 0) {
+            throw "Graceful-only Restart Manager cleanup failed with exit code $($gracefulPreflight.ExitCode)."
           }
-          Write-Host "PASS: Restart Manager stopped the lock-holder and native verification deleted the legacy DLL immediately."
+          if (-not $legacyHolder.HasExited) {
+            throw "Graceful-only cleanup returned success but the test lock-holder remained alive."
+          }
 
-          # Recreate the registered legacy DLL and lock it again so the installer
-          # itself must execute the same graceful-shutdown and immediate-delete path.
+          # Verify the operating system really allows immediate unlinking.
+          $preflightDelete = Start-Process -FilePath $cleanupHelperExe -ArgumentList ('"' + $installDir + '" --delete-dlls') -Wait -PassThru -NoNewWindow
+          if ($preflightDelete.ExitCode -ne 0 -or (Test-Path -LiteralPath $legacyDll)) {
+            throw "Graceful-only cleanup did not permit immediate DLL deletion; helper exit code $($preflightDelete.ExitCode)."
+          }
+          Write-Host "PASS: graceful-only Restart Manager shutdown released the legacy DLL; immediate deletion succeeded without reboot."
+
+          # Recreate the old installation and lock it to prove that silent Setup
+          # refuses non-interactive upgrades without closing the host application.
           Copy-Item -LiteralPath "dist\staging-x64\SubornoTSF.dll" -Destination $legacyDll -Force
           $restoreRegistration = Start-Process -FilePath (Join-Path $env:WINDIR "System32\regsvr32.exe") -ArgumentList @("/s", ('"' + $legacyDll + '"')) -Wait -PassThru
           if ($restoreRegistration.ExitCode -ne 0) {
@@ -380,15 +392,36 @@ jobs:
           if ($legacyHolder.HasExited) {
             throw "The recreated legacy TSF DLL lock-holder did not start successfully."
           }
-          Write-Host "PASS: recreated legacy DLL lock for the actual installer upgrade test."
+          Write-Host "PASS: recreated legacy DLL lock for the silent Setup refusal test."
 
+          $blockedInstallLog = Join-Path $env:RUNNER_TEMP "suborno-install-locked-refusal.log"
+          $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $blockedInstallLog + '"'
+          Write-Host "E2E: verify silent Setup refuses an upgrade while a text application has the legacy TSF DLL mapped."
+          $blockedInstall = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
+          if (Test-Path $blockedInstallLog) { Get-Content $blockedInstallLog -Tail 100 }
+          $legacyHolder.Refresh()
+          if ($blockedInstall.ExitCode -eq 0) {
+            throw "Silent Setup unexpectedly succeeded while the legacy TSF DLL was locked."
+          }
+          if ($legacyHolder.HasExited -or -not (Test-Path -LiteralPath $legacyDll)) {
+            throw "Silent Setup closed the holder or removed the legacy DLL instead of refusing the upgrade."
+          }
+          if ((Get-Item -LiteralPath $legacyClsidPath).GetValue("") -ine $legacyDll) {
+            throw "Silent Setup changed the old COM registration despite a locked DLL."
+          }
+          Write-Host "PASS: silent Setup refused the locked-DLL upgrade without shutdown, unregister, deletion, or reboot scheduling."
+
+          # Release only the disposable CI holder, then retry the same silent setup.
+          Stop-Process -Id $legacyHolder.Id -Force
+          if (-not $legacyHolder.WaitForExit(10000)) {
+            throw "Could not release the CI-only legacy DLL lock-holder after the refusal test."
+          }
           $installLog = Join-Path $env:RUNNER_TEMP "suborno-install-1.0.8.log"
-          $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $installLog + '"'
-          Write-Host "E2E: installing Suborno 1.0.8 while the previous SubornoTSF.dll is locked."
+          Write-Host "E2E: retrying silent Setup after the DLL lock has been released."
           $install = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
           if (Test-Path $installLog) { Get-Content $installLog -Tail 140 }
           if ($install.ExitCode -ne 0) {
-            throw "Fresh Suborno 1.0.8 installation failed with exit code $($install.ExitCode)"
+            throw "Fresh Suborno 1.0.8 installation failed after releasing the legacy DLL lock; exit code $($install.ExitCode)"
           }
 
           foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "SubornoTsfCleanup.exe", "unins000.exe")) {
@@ -676,10 +709,41 @@ jobs:
           Write-Host "PASS: a separate process is holding the current Suborno TSF DLL open during uninstall."
           $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"
           $uninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
-          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
-          if (Test-Path $uninstallLog) { Get-Content $uninstallLog -Tail 160 }
+
+          # Silent uninstall must never terminate a process that maps the TSF DLL.
+          $blockedUninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
+          if (Test-Path $uninstallLog) { Get-Content $uninstallLog -Tail 120 }
+          $uninstallHolder.Refresh()
+          if ($blockedUninstall.ExitCode -eq 0) {
+            throw "Silent uninstall unexpectedly succeeded while the current TSF DLL was locked."
+          }
+          if ($uninstallHolder.HasExited -or -not (Test-Path -LiteralPath $installedDll)) {
+            throw "Silent uninstall closed the holder or deleted the locked TSF DLL instead of refusing."
+          }
+          if (-not (Test-Path -LiteralPath $uninstaller) -or
+              -not (Test-Path -LiteralPath (Join-Path $installDir "Suborno.exe"))) {
+            throw "Silent uninstall partially removed program files after refusing a locked DLL."
+          }
+          if (-not (Test-Path -LiteralPath $inprocPath) -or
+              (Get-Item -LiteralPath $inprocPath).GetValue("") -ine $installedDll) {
+            throw "Silent uninstall changed COM registration despite the locked DLL."
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $env:APPDATA "Suborno\\uninstall-removal-sentinel.txt")) -or
+              -not (Test-Path -LiteralPath "HKCU:\\Software\\Suborno")) {
+            throw "Silent uninstall changed user data/settings despite refusing the locked DLL."
+          }
+          Write-Host "PASS: silent uninstall refused the locked DLL and left application, COM, and user data untouched."
+
+          # The CI harness now releases only its disposable holder and retries.
+          Stop-Process -Id $uninstallHolder.Id -Force
+          if (-not $uninstallHolder.WaitForExit(10000)) {
+            throw "Could not release the CI-only uninstall DLL lock-holder."
+          }
+          $uninstallLogRetry = Join-Path $env:RUNNER_TEMP "suborno-uninstall-after-unlock.log"
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLogRetry + '"') -Wait -PassThru
+          if (Test-Path $uninstallLogRetry) { Get-Content $uninstallLogRetry -Tail 160 }
           if ($uninstall.ExitCode -ne 0) {
-            throw "Silent 1.0.8 uninstaller failed with exit code $($uninstall.ExitCode)"
+            throw "Silent 1.0.8 uninstaller failed after releasing the DLL lock; exit code $($uninstall.ExitCode)"
           }
 
           $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
