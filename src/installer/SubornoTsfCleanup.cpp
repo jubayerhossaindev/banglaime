@@ -361,7 +361,7 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent,
     return ERROR_SUCCESS;
   }
 
-  std::wcout << L"Closing applications that are using Suborno TSF DLLs:\n"
+  std::wcout << L"Applications currently using Suborno TSF DLLs:\n"
              << FormatAffectedProcesses(affectedProcesses) << L"\n";
 
   // Silent setup/uninstall must never request shutdown of another process.
@@ -375,9 +375,8 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent,
     return ERROR_BUSY;
   }
 
-  // Do not ask Restart Manager to close the installer host or its parents.
-  // A silent uninstall can otherwise shut down the calling PowerShell/console
-  // process before it records the uninstaller's result.
+  // Interactive cleanup must never ask Restart Manager to close the installer
+  // host or its parent process chain.
   std::vector<RM_PROCESS_INFO> protectedProcesses;
   status = FindInstallerProcessTreeUsers(affectedProcesses, protectedProcesses);
   if (status != ERROR_SUCCESS) {
@@ -419,13 +418,6 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent,
   }
   std::wcerr << L"Graceful shutdown did not release all Suborno TSF DLL resources "                L"within 5 seconds. Remaining active processes:\n"
              << FormatAffectedProcesses(affectedProcesses) << L"\n";
-
-  if (silent) {
-    std::wcerr << L"Some applications are still using Suborno TSF DLLs. "
-                  L"Close them and run uninstall again.\n"
-               << FormatAffectedProcesses(affectedProcesses) << L"\n";
-    return ERROR_BUSY;
-  }
 
   std::wstring prompt =
       L"Some applications are still using Suborno's keyboard service:\r\n\r\n";
