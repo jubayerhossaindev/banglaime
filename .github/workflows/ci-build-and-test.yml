@@ -744,6 +744,17 @@ jobs:
           if (-not $uninstallHolder.WaitForExit(10000)) {
             throw "Could not release the CI-only uninstall DLL lock-holder."
           }
+
+          # Close any remaining desktop-test applications through a separate,
+          # graceful-only operation. This mode cannot force-close anything and
+          # explicitly protects the PowerShell/runner parent process chain.
+          $installedCleanupHelper = Join-Path $installDir "SubornoTsfCleanup.exe"
+          $remainingAppCleanup = Start-Process -FilePath $installedCleanupHelper -ArgumentList ('"' + $installDir + '" --graceful-only') -Wait -PassThru -NoNewWindow
+          if ($remainingAppCleanup.ExitCode -ne 0) {
+            throw "Graceful-only cleanup could not release all remaining test-app TSF DLL users; exit code $($remainingAppCleanup.ExitCode)."
+          }
+          Write-Host "PASS: any remaining desktop-test TSF DLL users were gracefully closed without force-close or runner shutdown."
+
           $uninstallLogRetry = Join-Path $env:RUNNER_TEMP "suborno-uninstall-after-unlock.log"
           $uninstall = Start-Process -FilePath $uninstaller -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLogRetry + '"') -Wait -PassThru
           if (Test-Path $uninstallLogRetry) { Get-Content $uninstallLogRetry -Tail 160 }
