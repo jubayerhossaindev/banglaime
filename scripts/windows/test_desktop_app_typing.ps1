@@ -75,6 +75,22 @@ public static class SubornoPhysicalKeyboard {
     },IntPtr.Zero);
     return windows.ToArray();
   }
+  public static IntPtr[] GetWindowsForClassIncludingHidden(string expectedClassName) {
+    List<IntPtr> windows=new List<IntPtr>();
+    EnumWindows(delegate(IntPtr hwnd, IntPtr extra) {
+      StringBuilder className=new StringBuilder(256);
+      if(GetClassName(hwnd,className,className.Capacity)>0 &&
+         string.Equals(className.ToString(),expectedClassName,StringComparison.Ordinal))
+        windows.Add(hwnd);
+      return true;
+    },IntPtr.Zero);
+    return windows.ToArray();
+  }
+  public static void RequestWindowClose(IntPtr hwnd) {
+    if(hwnd==IntPtr.Zero || !PostMessage(hwnd,0x0010,IntPtr.Zero,IntPtr.Zero))
+      throw new InvalidOperationException("PostMessage(WM_CLOSE) failed for HWND "+hwnd+
+        "; Win32 error "+Marshal.GetLastWin32Error());
+  }
   public static int[] GetWindowBounds(IntPtr hwnd) {
     RECT rect;
     if(hwnd==IntPtr.Zero || !GetWindowRect(hwnd,out rect))
@@ -248,9 +264,17 @@ function Get-TopbarMenuWindow {
 
 function Start-SubornoTopbarHost {
   if(-not $UseTopbar){return}
-  Write-TopbarProgress "Stopping any pre-existing Suborno host (bounded to 10 seconds)."
-  Invoke-TopbarProcessBounded -FilePath $SubornoExePath -Arguments "--quit" -TimeoutSeconds 10 -Purpose "pre-test Suborno shutdown"
-  Write-TopbarProgress "Launching the freshly installed Suborno.exe Top Bar host."
+
+  # This is a clean, freshly installed CI job. The installer is invoked with
+  # /VERYSILENT and its postinstall launch is explicitly skipped, so there is
+  # no Suborno instance to stop here. Avoid spawning a separate --quit process:
+  # RequestApplicationShutdown can wait on an existing UI thread indefinitely.
+  $existingHostWindows = [SubornoPhysicalKeyboard]::GetWindowsForClassIncludingHidden("SubornoIME_TrayHostWindow")
+  if($existingHostWindows.Count -gt 0) {
+    throw "Unexpected pre-existing Suborno tray host detected in the fresh installer E2E job."
+  }
+
+  Write-TopbarProgress "Launching the freshly installed Suborno.exe directly; no pre-test --quit process is required."
   $script:SubornoTopbarProcess = Start-Process -FilePath $SubornoExePath -PassThru
   $until = [DateTime]::UtcNow.AddSeconds(20)
   $topbar = [IntPtr]::Zero
@@ -274,11 +298,22 @@ function Stop-SubornoTopbarHost {
   try {
     $script:SubornoTopbarProcess.Refresh()
     if(-not $script:SubornoTopbarProcess.HasExited) {
-      Invoke-TopbarProcessBounded -FilePath $SubornoExePath -Arguments "--quit" -TimeoutSeconds 10 -Purpose "Top Bar host cleanup" | Out-Null
-      $null = $script:SubornoTopbarProcess.WaitForExit(7000)
+      $hostWindows = [SubornoPhysicalKeyboard]::GetWindowsForClassIncludingHidden("SubornoIME_TrayHostWindow")
+      foreach($hostWindow in $hostWindows) {
+        [SubornoPhysicalKeyboard]::RequestWindowClose($hostWindow)
+      }
+      Write-TopbarProgress "Posted WM_CLOSE to $($hostWindows.Count) owned tray host window(s)."
+      if(-not $script:SubornoTopbarProcess.WaitForExit(5000)) {
+        Write-TopbarProgress "Graceful close did not finish in 5 seconds; terminating only the Suborno.exe process started by this test (PID $($script:SubornoTopbarProcess.Id))."
+        Stop-Process -Id $script:SubornoTopbarProcess.Id -Force -ErrorAction Stop
+        if(-not $script:SubornoTopbarProcess.WaitForExit(5000)) {
+          throw "The test-owned Suborno.exe process did not exit after forced cleanup."
+        }
+      }
     }
+    Write-TopbarProgress "The test-owned Suborno.exe host process has exited."
   } catch {
-    Write-Warning "Could not cleanly stop the Suborno Top Bar host: $($_.Exception.Message)"
+    Write-Warning "Could not cleanly stop the test-owned Suborno Top Bar host: $($_.Exception.Message)"
   }
   $script:SubornoTopbarProcess = $null
 }
