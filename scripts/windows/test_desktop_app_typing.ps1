@@ -47,11 +47,11 @@ public static class SubornoPhysicalKeyboard {
 Add-Type -TypeDefinition $code -Language CSharp
 
 $profiles = @(
-  @{Name="Borno Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";Input="ami ";Expected="আমি "},
-  @{Name="Avro Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}";Input="bangla ";Expected="বাংলা "},
-  @{Name="Khipro";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}";Input="baxla ";Expected="বাংলা "},
-  @{Name="National (Jatiyo)";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}";Input="hfQVf ";Expected="বাংলা "},
-  @{Name="Probhat";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}";Input="baLla ";Expected="বাংলা "}
+  @{Name="Borno Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";Input="ami ";Expected=([string][char]0x0986 + [char]0x09AE + [char]0x09BF + " ")},
+  @{Name="Avro Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}";Input="bangla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
+  @{Name="Khipro";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}";Input="baxla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
+  @{Name="National (Jatiyo)";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}";Input="hfQVf ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
+  @{Name="Probhat";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}";Input="baLla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")}
 )
 $report = New-Object System.Collections.Generic.List[string]
 $report.Add("Suborno real desktop typing tests; LANGID=0x0409")
@@ -107,8 +107,8 @@ function Test-Notepad {
       Start-Sleep -Milliseconds 500
       $actual=[IO.File]::ReadAllText($file)
       if($actual -cne $p.Expected){throw "Notepad $($p.Name): expected '$($p.Expected)', got '$actual'."}
-      $report.Add("[PASS] Notepad .txt — $($p.Name) — $actual")
-      Write-Host "[PASS] Notepad .txt — $($p.Name)"
+      $report.Add("[PASS] Notepad .txt - $($p.Name) - $actual")
+      Write-Host "[PASS] Notepad .txt - $($p.Name)"
     } finally {
       Get-Process notepad -ErrorAction SilentlyContinue |
         Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
@@ -170,8 +170,8 @@ function Test-Browser([string]$browser,[string]$processName,[string]$driverPath,
         $result=WD $base "GET" "/session/$session/element/$element/property/value"
         $actual=[string]$result.value
         if($actual -cne $p.Expected){throw "$browser $($field.Name) $($p.Name): expected '$($p.Expected)', got '$actual'."}
-        $report.Add("[PASS] $browser $($field.Name) — $($p.Name) — $actual")
-        Write-Host "[PASS] $browser $($field.Name) — $($p.Name)"
+        $report.Add("[PASS] $browser $($field.Name) - $($p.Name) - $actual")
+        Write-Host "[PASS] $browser $($field.Name) - $($p.Name)"
       }
     }
   } finally {
@@ -198,7 +198,7 @@ function Find-WordExe {
 }
 function Test-Word([string]$wordExe) {
   if(!$wordExe){
-    $report.Add("[BLOCKED] Microsoft Word Desktop — WINWORD.EXE not installed on GitHub-hosted runner.")
+    $report.Add("[BLOCKED] Microsoft Word Desktop - WINWORD.EXE not installed on GitHub-hosted runner.")
     Write-Warning "BLOCKED: Microsoft Word Desktop is not installed on this runner."
     return "BLOCKED"
   }
@@ -220,8 +220,8 @@ function Test-Word([string]$wordExe) {
       $docx=Join-Path $env:RUNNER_TEMP ("Suborno-Word-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".docx")
       $doc.SaveAs2($docx,16)
       if(!(Test-Path $docx)){throw "Word failed to save $docx"}
-      $report.Add("[PASS] Microsoft Word Desktop — $($p.Name) — saved .docx")
-      Write-Host "[PASS] Microsoft Word Desktop — $($p.Name)"
+      $report.Add("[PASS] Microsoft Word Desktop - $($p.Name) - saved .docx")
+      Write-Host "[PASS] Microsoft Word Desktop - $($p.Name)"
       $doc.Close($false)
       [void][Runtime.InteropServices.Marshal]::ReleaseComObject($doc)
     }
@@ -238,7 +238,7 @@ try {
   Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9516
   $wordStatus=Test-Word (Find-WordExe)
   $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("Word: $wordStatus")
-  $report.Add("Overall: "+$(if($wordStatus -eq "PASS"){"PASS"}else{"PARTIAL — Word unavailable on hosted image"}))
+  $report.Add("Overall: "+$(if($wordStatus -eq "PASS"){"PASS"}else{"PARTIAL - Word unavailable on hosted image"}))
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
   if($wordStatus -eq "PASS"){Write-Host "PASS: all four target applications typed successfully."}
   else{Write-Warning "PARTIAL: Notepad, Chrome and Edge passed; Word Desktop is BLOCKED."}
