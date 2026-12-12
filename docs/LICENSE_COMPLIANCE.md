@@ -33,3 +33,10 @@ When distributing binary releases (`Suborno-Setup-x64.exe`, `Suborno.exe`, `Subo
 2. Preserve all copyright notices, modification notices, and `About` dialog attribution to Suborno IME, Jayed Ahsan Saad (BornoTSF), Muhammad Mominul Huque / Avro Team, and Khipro Team.
 3. Provide the Complete Corresponding Source Code (including `CMakeLists.txt`, `src/`, `assets/`, `scripts/`, and `installer/windows/suborno_installer.iss`) alongside any binary distribution or via a written/hosted offer compliant with GPLv3 Section 6.
 4. Never strip license headers or represent Suborno IME as proprietary software.
+
+
+## 4. Bornomala Font Distribution Status
+
+Suborno's own Candidate Window and On-Screen Keyboard can select the **Bornomala** family when it is already installed on Windows. The font binary is **not included** in the Suborno source tree or installer at this time. Codepotro's current font page provides an official download entry, but the available licensing metadata and the older Codepotro Fonts EULA are inconsistent about redistribution. Do not bundle, mirror, or install a copied Bornomala binary through Suborno until the copyright holder confirms the applicable redistribution terms in writing. Users may obtain and install Bornomala directly from the official Codepotro font page.
+
+This restriction does not affect Suborno's GPL-3.0-or-later source license or the separately licensed Noto Sans Bengali asset.

@@ -102,7 +102,8 @@ void OskWindow::RebuildFonts() {
   const UINT effDpi = static_cast<UINT>(MulDiv(static_cast<int>(dpi_), scalePercent_, 100));
   fontTitle_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
   fontKey_ = draw::CreateUiFont(effDpi, 10, FW_NORMAL, L"Segoe UI");
-  fontBangla_ = draw::CreateUiFont(effDpi, 11, FW_NORMAL, L"Nirmala UI");
+  const wchar_t* banglaFont = settings_.useOsDefaultBanglaFont ? L"Nirmala UI" : L"Bornomala";
+  fontBangla_ = draw::CreateUiFont(effDpi, 11, FW_NORMAL, banglaFont);
   fontHint_ = draw::CreateUiFont(effDpi, 7, FW_NORMAL, L"Segoe UI");
 }
 

@@ -16,7 +16,7 @@ Native 64-bit Windows Bangla Input Method Editor (IME) written in **C++23**, **W
   4. **National (Jatiyo)** (both **Normal** Unicode order and **Traditional** pre-base kar order, including multi-consonant conjuncts).
   5. **Probhat** (both **Normal** and **Traditional** kar order).
 - **Safe Editing & Composition**: Switching layouts or toggling Bangla/English (`Ctrl+Alt+B`), losing focus, or deactivating TSF safely commits active composition text without text corruption.
-- **Bundled Bengali Font**: Noto Sans Bengali is installed as a Windows font from its SIL Open Font License bundle; it is not a Windows language pack.
+- **Bangla UI Font**: Candidate and On-Screen Keyboard surfaces prefer Bornomala when it is installed; the OS-default font option keeps Nirmala UI. Noto Sans Bengali remains bundled as a separate system font. External apps continue to use their own font settings.
 - **Zero `System32` Pollution**: Application binaries and application assets remain inside `{app}` (`C:\Program Files\Suborno`); the shared font is installed in Windows Fonts and the TSF DLL is registered cleanly via 64-bit COM.
 
 ## Windows Language Prerequisite

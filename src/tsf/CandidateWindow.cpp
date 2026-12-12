@@ -88,7 +88,7 @@ void CandidateWindow::EnsureFontForDpi(UINT dpi) {
     font_ = nullptr;
   }
   const int lfHeight = -MulDiv(11, static_cast<int>(dpi), 72);
-  const wchar_t* face = useOsDefaultFont_ ? L"Nirmala UI" : L"Segoe UI";
+  const wchar_t* face = useOsDefaultFont_ ? L"Nirmala UI" : L"Bornomala";
   font_ = CreateFontW(lfHeight, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                       CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face);
