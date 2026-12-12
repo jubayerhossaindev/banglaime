@@ -5,6 +5,7 @@ param(
   [Parameter(Mandatory=$false)][switch]$OnlyWordPad
 )
 $ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Windows.Forms
 
 $code = @'
 using System;
@@ -202,6 +203,16 @@ function Find-WordPadExe {
   if($command){return $command.Source}
   return $null
 }
+function Read-WordPadDocumentText([string]$path) {
+  $reader = New-Object -TypeName System.Windows.Forms.RichTextBox
+  try {
+    $reader.LoadFile($path, [System.Windows.Forms.RichTextBoxStreamType]::RichText)
+    return [string]$reader.Text
+  } finally {
+    $reader.Dispose()
+  }
+}
+
 function Test-WordPad([string]$wordPadExe) {
   if(!$wordPadExe){
     $report.Add("[BLOCKED] WordPad - wordpad.exe is not installed on this Windows runner.")
@@ -234,17 +245,14 @@ function Test-WordPad([string]$wordPadExe) {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 200
       Type-Text $p.Input
-      Set-Clipboard -Value "Suborno-Clipboard-Seed"
-      [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
-      [SubornoPhysicalKeyboard]::Chord(0x11,0x43)
-      Start-Sleep -Milliseconds 250
-      $actual=[string](Get-Clipboard -Raw)
-      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){
-        throw "WordPad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."
-      }
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
-      Start-Sleep -Milliseconds 250
-      $report.Add("[PASS] WordPad - $($p.Name) - $($actual.TrimEnd())")
+      Start-Sleep -Milliseconds 500
+      $actual = Read-WordPadDocumentText $file
+      $actualText = $actual.TrimEnd([char]13,[char]10,[char]7)
+      if($actualText.TrimEnd() -cne $p.Expected.TrimEnd()){
+        throw "WordPad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actualText.TrimEnd())'."
+      }
+      $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
       Write-Host "[PASS] WordPad - $($p.Name)"
     } finally {
       Get-Process wordpad -ErrorAction SilentlyContinue |
