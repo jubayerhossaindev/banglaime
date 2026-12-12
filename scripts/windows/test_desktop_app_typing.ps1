@@ -795,10 +795,7 @@ try {
     Assert-ActivationHostAlive
   }
   if($UseTopbar) {
-    $topbarProfiles = @(
-      $profiles | Where-Object { $_.Name -eq "Borno Phonetic" },
-      $profiles | Where-Object { $_.Name -eq "Avro Phonetic" }
-    )
+    $topbarProfiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic", "Avro Phonetic") })
     if($topbarProfiles.Count -ne 2 -or @($topbarProfiles | Where-Object { $_.Guid }).Count -ne 2) {
       throw "Top Bar E2E requires exactly the Borno Phonetic and Avro Phonetic profiles."
     }
