@@ -155,10 +155,81 @@ jobs:
           name: suborno-setup-x64
           path: dist/installer/Suborno-Setup-x64.exe
 
-  windows-x64-installer-e2e:
-    name: Windows Server 2022 legacy upgrade, TSF typing, desktop apps & uninstall E2E
+  windows-x64-wordpad-typing:
+    name: Windows Server 2022 WordPad real-keyboard typing E2E
     needs: windows-x64-full-build-test-and-installer
     runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download current x64 staged binaries
+        uses: actions/download-artifact@v7
+        with:
+          name: suborno-x64-binaries
+          path: dist/staging-x64
+
+      - name: Download current x64 installer
+        uses: actions/download-artifact@v7
+        with:
+          name: suborno-setup-x64
+          path: dist/installer
+
+      - name: Install Suborno 1.0.6 and register TSF profiles
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno WordPad Test"
+          $installLog = Join-Path $env:RUNNER_TEMP "suborno-wordpad-install.log"
+          $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $installLog + '"'
+          $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
+          if (Test-Path $installLog) { Get-Content $installLog -Tail 100 }
+          if ($process.ExitCode -ne 0) { throw "Suborno installer failed on Windows Server 2022: $($process.ExitCode)" }
+          foreach ($file in @("Suborno.exe", "SubornoTSF.dll")) {
+            if (-not (Test-Path (Join-Path $installDir $file))) { throw "Missing installed file: $file" }
+          }
+          $wordPadCandidates = @(
+            (Join-Path $env:ProgramFiles "Windows NT\Accessories\wordpad.exe"),
+            (Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) "Windows NT\Accessories\wordpad.exe"),
+            (Join-Path $env:WINDIR "write.exe")
+          )
+          $wordPad = $wordPadCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          if (-not $wordPad) { throw "WordPad executable is not present on this Windows Server 2022 runner." }
+          Write-Host "WordPad executable: $wordPad"
+          Write-Host "PASS: Suborno 1.0.6 installed and WordPad is available."
+
+      - name: Verify real Bengali typing in WordPad with all five layouts
+        shell: pwsh
+        run: |
+          $activator = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
+          $report = Join-Path $env:RUNNER_TEMP "suborno-wordpad-typing-report.txt"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_desktop_app_typing.ps1" -ProfileActivator $activator -ReportPath $report -OnlyWordPad
+          if ($LASTEXITCODE -ne 0) { throw "WordPad real-keyboard typing test failed." }
+          if (-not (Test-Path $report)) { throw "WordPad typing report was not generated." }
+          Get-Content $report
+          $output = Get-Content -Raw $report
+          foreach ($layout in @("Borno Phonetic","Avro Phonetic","Khipro","National (Jatiyo)","Probhat")) {
+            if ($output -notmatch [regex]::Escape("[PASS] WordPad - $layout")) {
+              throw "WordPad did not report PASS for layout: $layout"
+            }
+          }
+          Write-Host "PASS: WordPad typed and returned Bengali Unicode output for all five layouts."
+
+      - name: Upload WordPad typing diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: suborno-wordpad-diagnostics
+          path: |
+            ${{ runner.temp }}/suborno-wordpad-install.log
+            ${{ runner.temp }}/suborno-wordpad-typing-report.txt
+          if-no-files-found: warn
+
+  windows-x64-installer-e2e:
+    name: Windows x64 legacy upgrade, TSF typing, desktop apps & uninstall E2E
+    needs: windows-x64-full-build-test-and-installer
+    runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - name: Checkout repository for desktop application test scripts
@@ -352,11 +423,6 @@ jobs:
           }
           if (Test-Path $report) { Get-Content $report }
           else { throw "Desktop application typing report was not generated." }
-          $desktopReport = Get-Content -Raw $report
-          if ($desktopReport -notmatch '\[PASS\] WordPad -') {
-            throw "WordPad real-keyboard typing verification did not PASS on Windows Server 2022."
-          }
-
       - name: Uninstall 1.0.6 and verify cleanup/data preservation
         shell: pwsh
         run: |
