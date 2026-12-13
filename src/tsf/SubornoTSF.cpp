@@ -33,9 +33,11 @@ void TraceTsfActivation(const char* phase, HRESULT result = S_OK, WPARAM key = 0
   }();
   if (diagnosticPath.empty()) return;
 
-  char line[256]{};
+  char line[320]{};
   const int lineLength = std::snprintf(
-      line, sizeof(line), "%s hr=0x%08lX key=0x%08llX\n", phase,
+      line, sizeof(line), "pid=%lu tid=%lu %s hr=0x%08lX key=0x%08llX\n",
+      static_cast<unsigned long>(GetCurrentProcessId()),
+      static_cast<unsigned long>(GetCurrentThreadId()), phase,
       static_cast<unsigned long>(result), static_cast<unsigned long long>(key));
   if (lineLength <= 0 || static_cast<size_t>(lineLength) >= sizeof(line)) return;
 
