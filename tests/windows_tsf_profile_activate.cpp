@@ -141,6 +141,20 @@ int wmain(int argc, wchar_t** argv) {
 
   if (verifyFailedActivationRecovery) {
     HRESULT hr = S_OK;
+    // Ensure no inherited test-injection flag can break the initial activation.
+    wchar_t inheritedFailureMode[8]{};
+    const DWORD inheritedLength = GetEnvironmentVariableW(
+        L"SUBORNO_TSF_TEST_FAIL_ACTIVATION",
+        inheritedFailureMode, ARRAYSIZE(inheritedFailureMode));
+    if (!SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", nullptr)) {
+      std::wcerr << L"FAIL: could not clear inherited TSF failure-injection environment.\n";
+      CoUninitialize();
+      return 1;
+    }
+    if (inheritedLength > 0) {
+      std::wcout << L"[INFO] Cleared inherited activation failure injection value: "
+                 << inheritedFailureMode << L"\n";
+    }
     const auto sameProfile = [](const suborno::tsf::ActiveInputProfile& left,
                                 const suborno::tsf::ActiveInputProfile& right) {
       return left.valid && right.valid &&
@@ -170,7 +184,20 @@ int wmain(int argc, wchar_t** argv) {
     hr = suborno::tsf::ActivateLayoutProfile(
         suborno::engine::LayoutId::BornoPhonetic);
     if (hr != S_OK) {
-      std::wcerr << L"FAIL: could not activate Borno before injecting reactivation failure.\n";
+      suborno::tsf::ActiveInputProfile activeAfterFailure{};
+      const HRESULT queryAfterFailure =
+          suborno::tsf::CaptureActiveInputProfile(activeAfterFailure);
+      std::wcerr << L"FAIL: could not activate Borno before injecting reactivation failure.\n"
+                 << L"Activation HRESULT=0x" << std::hex
+                 << static_cast<unsigned long>(hr)
+                 << L"; active-profile query HRESULT=0x"
+                 << static_cast<unsigned long>(queryAfterFailure)
+                 << L"; active profile type=" << std::dec
+                 << activeAfterFailure.profile.dwProfileType
+                 << L"; LANGID=0x" << std::hex
+                 << activeAfterFailure.profile.langid
+                 << L"; HKL=0x" << reinterpret_cast<ULONG_PTR>(
+                        activeAfterFailure.profile.hkl) << L"\n";
       CoUninitialize();
       return 1;
     }
