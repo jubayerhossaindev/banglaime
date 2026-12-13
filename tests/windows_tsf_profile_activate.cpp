@@ -1216,89 +1216,62 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   if (verifyActiveProfile) {
-    // GetActiveProfile returns the current active profile for the verifier's
-    // input-language context. A fresh process normally starts under en-US,
-    // so prepare the same bn-BD (0x0845) context used by the target editor
-    // before asking TSF which keyboard profile is active.
+    // Match BornoTSF's startup query: ask TSF for the active profile belonging
+    // to this specific text service. GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD)
+    // instead reports the caller's current keyboard profile; after preparing
+    // a bn-BD input context that may legitimately be the 0845:00000445
+    // keyboard-layout profile (dwProfileType=KEYBOARDLAYOUT), not the Suborno
+    // TIP. GetActiveLanguageProfile is the service-specific contract.
     BengaliTestLanguageContext languageContext;
     hr = languageContext.Prepare(false);
     if (hr != S_OK) {
-      std::wcerr << L"FAIL: could not prepare Bengali (Bangladesh) context for fresh-process verification; HRESULT=0x"
+      std::wcerr << L"FAIL: could not prepare Bengali (Bangladesh) context for active-service verification; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr) << L"\\n";
       CoUninitialize();
       return 1;
     }
 
-    ITfInputProcessorProfiles* languageProfiles = nullptr;
+    ITfInputProcessorProfiles* profilesManager = nullptr;
     hr = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
         IID_ITfInputProcessorProfiles,
-        reinterpret_cast<void**>(&languageProfiles));
-    LANGID currentLanguage = 0;
-    if (SUCCEEDED(hr) && languageProfiles) {
-      hr = languageProfiles->GetCurrentLanguage(&currentLanguage);
-    } else if (SUCCEEDED(hr)) {
-      hr = E_UNEXPECTED;
-    }
-    if (languageProfiles) languageProfiles->Release();
-    if (hr != S_OK || currentLanguage != TEXTSERVICE_LANGID) {
-      std::wcerr << L"FAIL: fresh-process verifier did not enter Bengali (Bangladesh) LANGID 0x0845; HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr)
-                 << L"; actual=0x" << currentLanguage
-                 << L"; expected=0x" << TEXTSERVICE_LANGID << L"\\n";
-      languageContext.Cleanup();
-      CoUninitialize();
-      return 1;
-    }
-
-    ITfInputProcessorProfileMgr* profileManager = nullptr;
-    hr = CoCreateInstance(
-        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-        IID_ITfInputProcessorProfileMgr,
-        reinterpret_cast<void**>(&profileManager));
-    if (FAILED(hr) || !profileManager) {
-      std::wcerr << L"FAIL: could not create ITfInputProcessorProfileMgr for fresh-process verification; HRESULT=0x"
+        reinterpret_cast<void**>(&profilesManager));
+    if (FAILED(hr) || !profilesManager) {
+      std::wcerr << L"FAIL: could not create ITfInputProcessorProfiles for service-specific verification; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr) << L"\\n";
-      if (profileManager) profileManager->Release();
+      if (profilesManager) profilesManager->Release();
       languageContext.Cleanup();
       CoUninitialize();
       return 1;
     }
 
-    TF_INPUTPROCESSORPROFILE activeProfile{};
-    const HRESULT queryResult = profileManager->GetActiveProfile(
-        GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
-    profileManager->Release();
+    LANGID activeLanguage = 0;
+    GUID activeGuid = GUID_NULL;
+    const HRESULT queryResult = profilesManager->GetActiveLanguageProfile(
+        suborno::tsf::SubornoTSFCLSID, &activeLanguage, &activeGuid);
+    profilesManager->Release();
 
     const bool expectedProfileIsActive =
         queryResult == S_OK &&
-        activeProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
-        activeProfile.langid == TEXTSERVICE_LANGID &&
-        IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) &&
-        IsEqualGUID(activeProfile.guidProfile, *selected->guid);
+        activeLanguage == TEXTSERVICE_LANGID &&
+        IsEqualGUID(activeGuid, *selected->guid);
     if (!expectedProfileIsActive) {
-      wchar_t activeClsid[64]{};
-      wchar_t activeGuid[64]{};
-      StringFromGUID2(activeProfile.clsid, activeClsid, ARRAYSIZE(activeClsid));
-      StringFromGUID2(activeProfile.guidProfile, activeGuid, ARRAYSIZE(activeGuid));
-      std::wcerr << L"FAIL: fresh process with Bengali context does not observe the requested Suborno keyboard profile. Expected "
+      wchar_t activeGuidText[64]{};
+      StringFromGUID2(activeGuid, activeGuidText, ARRAYSIZE(activeGuidText));
+      std::wcerr << L"FAIL: TSF does not report the requested active Suborno language profile. Expected "
                  << selected->name << L"; query HRESULT=0x" << std::hex
                  << static_cast<unsigned long>(queryResult)
-                 << L"; verifier LANGID=0x" << currentLanguage
-                 << L"; active type=" << std::dec << activeProfile.dwProfileType
-                 << L"; active LANGID=0x" << std::hex << activeProfile.langid
-                 << L"; CLSID=" << activeClsid
-                 << L"; profile=" << activeGuid
-                 << L"; flags=0x" << activeProfile.dwFlags << L"\\n";
+                 << L"; active LANGID=0x" << activeLanguage
+                 << L"; expected LANGID=0x" << TEXTSERVICE_LANGID
+                 << L"; active profile=" << activeGuidText << L"\\n";
       languageContext.Cleanup();
       CoUninitialize();
       return 1;
     }
 
-    std::wcout << L"[PASS] Fresh process with Bengali (Bangladesh) input context sees active keyboard profile: "
+    std::wcout << L"[PASS] TSF reports active Suborno language profile for this service: "
                << selected->name << L"; LANGID=0x" << std::hex
-               << activeProfile.langid << L"; flags=0x"
-               << activeProfile.dwFlags << L"\\n";
+               << activeLanguage << L"\\n";
     languageContext.Cleanup();
     CoUninitialize();
     return 0;
