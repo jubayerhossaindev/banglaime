@@ -11,6 +11,7 @@
 
 namespace suborno::tsf {
 
+class LanguageBarItem;
 
 class SubornoTSF final : public ITfTextInputProcessorEx,
                          public ITfThreadMgrEventSink,
@@ -165,6 +166,9 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
   bool InitFunctionProvider();
   void UninitFunctionProvider();
   bool InitDisplayAttributeGuidAtom();
+  bool InitLanguageBarItem();
+  void UninitLanguageBarItem() noexcept;
+  void UpdateLanguageBarOnSetFocus(ITfDocumentMgr* documentManager) noexcept;
 
   ITfThreadMgr* pThreadMgr_ = nullptr;
   TfClientId tfClientId_ = TF_CLIENTID_NULL;
@@ -181,6 +185,7 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
   TfGuidAtom displayAttrInputAtom_ = TF_INVALID_GUIDATOM;
   bool preservedKeyRegistered_ = false;
   bool showingNextWordPredictions_ = false;
+  LanguageBarItem* languageBarItem_ = nullptr;
 
   suborno::engine::ImeEngine engine_;
   LONG refCount_ = 1;
