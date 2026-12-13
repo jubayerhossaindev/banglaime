@@ -125,7 +125,7 @@ int wmain(int argc, wchar_t** argv) {
     wchar_t* end = nullptr;
     const unsigned long parsed = std::wcstoul(argv[2], &end, 0);
     validRequestedLanguage =
-        end != argv[2] && *end == L'\\0' && parsed <= 0xFFFFUL;
+        end != argv[2] && *end == L'\0' && parsed <= 0xFFFFUL;
     if (validRequestedLanguage) {
       requestedLanguage = static_cast<LANGID>(parsed);
     }
