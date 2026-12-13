@@ -132,9 +132,36 @@ int wmain(int argc, wchar_t** argv) {
 
     hr = suborno::tsf::ActivateLayoutProfile(probeLayout);
     if (hr != S_OK) {
-      (void)suborno::tsf::RestoreActiveInputProfile(before);
       std::wcerr << L"FAIL: could not activate a probe profile before restore; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      PrintInputProfile(L"Active profile before probe activation:", before);
+
+      ITfInputProcessorProfiles* profileState = nullptr;
+      const HRESULT profileStateResult = CoCreateInstance(
+          CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+          IID_ITfInputProcessorProfiles,
+          reinterpret_cast<void**>(&profileState));
+      if (SUCCEEDED(profileStateResult) && profileState) {
+        BOOL enabled = FALSE;
+        const HRESULT enabledResult = profileState->IsEnabledLanguageProfile(
+            suborno::tsf::SubornoTSFCLSID, TEXTSERVICE_LANGID,
+            probeGuid, &enabled);
+        std::wcerr << L"Probe profile enabled-state: HRESULT=0x" << std::hex
+                   << static_cast<unsigned long>(enabledResult)
+                   << L"; enabled=" << std::dec << (enabled ? 1 : 0) << L"\n";
+        profileState->Release();
+      } else {
+        std::wcerr << L"Probe profile enabled-state query failed: HRESULT=0x"
+                   << std::hex << static_cast<unsigned long>(profileStateResult) << L"\n";
+      }
+
+      suborno::tsf::ActiveInputProfile afterProbeFailure{};
+      const HRESULT afterProbeResult =
+          suborno::tsf::CaptureActiveInputProfile(afterProbeFailure);
+      std::wcerr << L"Active-profile query after failed probe: HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(afterProbeResult) << L"\n";
+      PrintInputProfile(L"Active profile after failed probe:", afterProbeFailure);
+      (void)suborno::tsf::RestoreActiveInputProfile(before);
       CoUninitialize();
       return 1;
     }
