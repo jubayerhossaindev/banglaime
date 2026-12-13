@@ -206,8 +206,8 @@ public static class SubornoPhysicalKeyboard {
       actual.ToInt64().ToString("X")+", requested HKL=0x"+bengali.ToInt64().ToString("X")+".");
   }
   public static void Foreground(IntPtr h) { if(h!=IntPtr.Zero){ShowWindow(h,9);SetForegroundWindow(h);} }
-  public static void ClickClientCenter(IntPtr h) {
-    if(h==IntPtr.Zero) throw new Exception("Notepad window handle is zero");
+  public static void ClickClientCenter(IntPtr h, bool requestBengaliLanguage=true) {
+    if(h==IntPtr.Zero) throw new Exception("Target application window handle is zero");
     ShowWindow(h,3);
     SetForegroundWindow(h);
     Thread.Sleep(150);
@@ -219,7 +219,7 @@ public static class SubornoPhysicalKeyboard {
     mouse_event(0x0002,0,0,0,UIntPtr.Zero);
     mouse_event(0x0004,0,0,0,UIntPtr.Zero);
     Thread.Sleep(150);
-    RequestBengaliInputLanguage(h);
+    if(requestBengaliLanguage) RequestBengaliInputLanguage(h);
   }
   static void Key(byte vk,bool up){keybd_event(vk,0,up?2u:0u,UIntPtr.Zero);}
   public static void Press(byte vk){Key(vk,false);Key(vk,true);}
@@ -561,9 +561,10 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     } while(!$window -and [DateTime]::UtcNow -lt $until)
     if(!$window){throw "Notepad window not found for $leaf."}
     try {
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       if(!$KeepCurrentProfile){Activate-Profile $p}
       Write-TopbarProgress "Notepad: $($p.Name) profile selected; sending real keys."
-      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       Start-Sleep -Milliseconds 200
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
@@ -638,7 +639,7 @@ function Test-Browser(
 
       # TSF activation can move the foreground to the helper process. Restore
       # the real browser window before preparing its editor for physical input.
-      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       Start-Sleep -Milliseconds 250
 
       foreach($field in @(@{Css="#tsf-input";Name="input";Id="tsf-input"},@{Css="#tsf-area";Name="textarea";Id="tsf-area"})) {
@@ -742,8 +743,9 @@ function Test-WordPad([string]$wordPadExe) {
       throw "WordPad main window was not found for $leaf. Processes: $processDiagnostics"
     }
     try {
-      Activate-Profile $p
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      Activate-Profile $p
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       Start-Sleep -Milliseconds 200
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
@@ -871,9 +873,10 @@ function Test-VSCode(
     if(!$window){throw "VS Code editor window was not found for $leaf."}
 
     try {
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       if(!$KeepCurrentProfile){Activate-Profile $p}
       Write-TopbarProgress "VS Code: $($p.Name) profile selected; sending real keys."
-      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       Start-Sleep -Milliseconds 250
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
@@ -997,7 +1000,6 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 
     $arguments='-w new powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "'+$consoleScript+'" "'+$file+'"'
     $windowHandle=[IntPtr]::Zero
-    if(!$KeepCurrentProfile){Activate-Profile $p}
     $null=Start-Process -FilePath $TerminalExe -ArgumentList $arguments
     $until=[DateTime]::UtcNow.AddSeconds(30)
     do {
@@ -1017,7 +1019,9 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
     try {
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
       [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($windowHandle) | Out-Null
-      Write-TopbarProgress "Windows Terminal: $($p.Name) window focused under Bengali (Bangladesh); sending real keys."
+      if(!$KeepCurrentProfile){Activate-Profile $p}
+      [SubornoPhysicalKeyboard]::Foreground($windowHandle)
+      Write-TopbarProgress "Windows Terminal: $($p.Name) profile active with the registered US substitute; sending real keys."
       Start-Sleep -Seconds 3
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Press(0x0D)
@@ -1067,11 +1071,14 @@ function Test-Word([string]$wordExe) {
     $word.Visible=$true;$word.DisplayAlerts=0
     foreach($p in $profiles) {
       $doc=$word.Documents.Add()
-      Activate-Profile $p
       $selection=$word.Selection
       $selection.SetRange(0,0)
       [SubornoPhysicalKeyboard]::Foreground([IntPtr]$word.ActiveWindow.Hwnd)
       [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage([IntPtr]$word.ActiveWindow.Hwnd) | Out-Null
+      Activate-Profile $p
+      [SubornoPhysicalKeyboard]::Foreground([IntPtr]$word.ActiveWindow.Hwnd)
+      $selection=$word.Selection
+      $selection.SetRange(0,0)
       Start-Sleep -Milliseconds 200
       [SubornoPhysicalKeyboard]::Type($p.Input,$hkl)
       Start-Sleep -Milliseconds 400
