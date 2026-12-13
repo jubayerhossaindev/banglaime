@@ -221,19 +221,21 @@ int wmain(int argc, wchar_t** argv) {
       const HRESULT enabledResult = enabledProfiles->IsEnabledLanguageProfile(
           suborno::tsf::SubornoTSFCLSID,
           ENGLISH_COMPAT_TEXTSERVICE_LANGID, *entry.guid, &enabled);
+      // TF_INPUTPROCESSORPROFILE::dwFlags contains runtime active/enabled
+      // state, not RegisterProfile's TF_RP_* flags. The hidden setting-UI flag
+      // is passed by Register.cpp; verify the alias identity and enabled state
+      // through the supported TSF profile APIs here.
       if (hr != S_OK || alias.langid != ENGLISH_COMPAT_TEXTSERVICE_LANGID ||
           alias.hklSubstitute != expectedSubstitute ||
-          (alias.dwFlags & TF_RP_HIDDENINSETTINGUI) == 0 ||
           enabledResult != S_OK || !enabled) {
         std::wcerr << L"[FAIL] " << entry.name
-                   << L": hidden en-US alias verification failed; GetProfile HRESULT=0x"
+                   << L": en-US alias verification failed; GetProfile HRESULT=0x"
                    << std::hex << static_cast<unsigned long>(hr)
                    << L"; enabled-state HRESULT=0x"
                    << static_cast<unsigned long>(enabledResult)
                    << L"; LANGID=0x" << alias.langid
                    << L"; substitute HKL=0x"
                    << reinterpret_cast<ULONG_PTR>(alias.hklSubstitute)
-                   << L"; flags=0x" << alias.dwFlags
                    << L"; enabled=" << std::dec << enabled << L"\n";
         passed = false;
       } else {
