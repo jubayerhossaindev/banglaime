@@ -358,7 +358,7 @@ function Stop-SubornoTopbarHost {
   $script:SubornoTopbarProcess = $null
 }
 
-function Select-Layout-FromTopbar($p) {
+function Select-Layout-From-Topbar($p) {
   if(-not $UseTopbar){throw "Select-Layout-FromTopbar called outside -UseTopbar mode."}
   Write-TopbarProgress "Selecting $($p.Name): locating visible Top Bar window."
   $topbar = Get-TopbarWindow
