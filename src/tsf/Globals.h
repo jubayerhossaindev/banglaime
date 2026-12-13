@@ -15,10 +15,6 @@ static_assert(
     TEXTSERVICE_LANGID == 0x0845 &&
         TEXTSERVICE_LANGID == MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH),
     "All Suborno TSF profiles must use Bengali (Bangladesh) LANGID 0x0845.");
-static_assert(
-    ENGLISH_COMPAT_TEXTSERVICE_LANGID == 0x0409 &&
-        ENGLISH_COMPAT_TEXTSERVICE_LANGID == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US),
-    "Hidden compatibility profiles must use the existing English (US) LANGID 0x0409.");
 
 void DllAddRef();
 void DllRelease();
