@@ -220,7 +220,28 @@ int wmain(int argc, wchar_t** argv) {
     suborno::tsf::ActiveInputProfile beforeAvroRequest{};
     hr = suborno::tsf::CaptureActiveInputProfile(beforeAvroRequest);
     if (hr != S_OK || !sameProfile(originalWindowsProfile, beforeAvroRequest)) {
-      std::wcerr << L"FAIL: original Windows input profile was not active immediately before Avro request.\n";
+      const auto& expected = originalWindowsProfile.profile;
+      const auto& actual = beforeAvroRequest.profile;
+      wchar_t expectedClsid[64]{};
+      wchar_t expectedGuid[64]{};
+      wchar_t actualClsid[64]{};
+      wchar_t actualGuid[64]{};
+      StringFromGUID2(expected.clsid, expectedClsid, ARRAYSIZE(expectedClsid));
+      StringFromGUID2(expected.guidProfile, expectedGuid, ARRAYSIZE(expectedGuid));
+      StringFromGUID2(actual.clsid, actualClsid, ARRAYSIZE(actualClsid));
+      StringFromGUID2(actual.guidProfile, actualGuid, ARRAYSIZE(actualGuid));
+      std::wcerr << L"FAIL: original Windows input profile was not active immediately before Avro request.\n"
+                 << L"Restore HRESULT=0x" << std::hex << static_cast<unsigned long>(hr) << L"\n"
+                 << L"Expected: valid=" << originalWindowsProfile.valid
+                 << L" type=" << std::dec << expected.dwProfileType
+                 << L" lang=0x" << std::hex << expected.langid
+                 << L" hkl=0x" << reinterpret_cast<ULONG_PTR>(expected.hkl)
+                 << L" clsid=" << expectedClsid << L" guid=" << expectedGuid << L"\n"
+                 << L"Actual:   valid=" << beforeAvroRequest.valid
+                 << L" type=" << std::dec << actual.dwProfileType
+                 << L" lang=0x" << std::hex << actual.langid
+                 << L" hkl=0x" << reinterpret_cast<ULONG_PTR>(actual.hkl)
+                 << L" clsid=" << actualClsid << L" guid=" << actualGuid << L"\n";
       CoUninitialize();
       return 1;
     }

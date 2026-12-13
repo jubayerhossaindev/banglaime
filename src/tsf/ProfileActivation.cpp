@@ -44,25 +44,87 @@ DWORD GetActivationFailureInjectionMode() noexcept {
   return 0;
 }
 
+bool IsSameInputProfile(
+    const TF_INPUTPROCESSORPROFILE& left,
+    const TF_INPUTPROCESSORPROFILE& right) noexcept {
+  if (left.dwProfileType != right.dwProfileType ||
+      left.langid != right.langid) {
+    return false;
+  }
+  if (left.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR) {
+    return IsEqualCLSID(left.clsid, right.clsid) &&
+        IsEqualGUID(left.guidProfile, right.guidProfile);
+  }
+  if (left.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT) {
+    return left.hkl == right.hkl;
+  }
+  return false;
+}
+
+HRESULT QueryActiveInputProfile(
+    ITfInputProcessorProfileMgr* manager,
+    TF_INPUTPROCESSORPROFILE& profile) noexcept {
+  if (!manager) return E_POINTER;
+  profile = {};
+  return manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &profile);
+}
+
+bool WaitForActiveInputProfile(
+    ITfInputProcessorProfileMgr* manager,
+    const TF_INPUTPROCESSORPROFILE& expected,
+    DWORD timeoutMilliseconds = 500) noexcept {
+  const ULONGLONG deadline = GetTickCount64() + timeoutMilliseconds;
+  do {
+    TF_INPUTPROCESSORPROFILE actual{};
+    const HRESULT queryResult = QueryActiveInputProfile(manager, actual);
+    if (queryResult == S_OK && IsSameInputProfile(actual, expected)) {
+      return true;
+    }
+
+    // TSF profile-change notifications can be delivered through the STA queue.
+    // Pump only this thread's queued messages while waiting for the manager's
+    // active-profile view to converge; the timeout remains strictly bounded.
+    const ULONGLONG now = GetTickCount64();
+    if (now >= deadline) break;
+    const DWORD remaining = static_cast<DWORD>(
+        (deadline - now) > 20ULL ? 20ULL : (deadline - now));
+    MsgWaitForMultipleObjectsEx(0, nullptr, remaining, QS_ALLINPUT,
+                                MWMO_INPUTAVAILABLE);
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+      if (message.message == WM_QUIT) {
+        PostQuitMessage(static_cast<int>(message.wParam));
+        return false;
+      }
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+  } while (GetTickCount64() <= deadline);
+  return false;
+}
+
 HRESULT RestoreWithManager(
     ITfInputProcessorProfileMgr* manager,
     const TF_INPUTPROCESSORPROFILE& profile) noexcept {
   if (!manager) return E_POINTER;
-  const DWORD flags = TF_IPPMF_FORSESSION |
-      (profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR
-           ? TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE : 0);
+  DWORD flags = TF_IPPMF_FORSESSION;
   if (profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR) {
+    flags |= TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
     return manager->ActivateProfile(
         TF_PROFILETYPE_INPUTPROCESSOR, profile.langid, profile.clsid,
         profile.guidProfile, nullptr, flags);
   }
   if (profile.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT) {
+    // The captured keyboard layout was already enabled, but explicitly keep
+    // it enabled for this user when restoring it from a text-service profile.
+    flags |= TF_IPPMF_ENABLEPROFILE;
     return manager->ActivateProfile(
         TF_PROFILETYPE_KEYBOARDLAYOUT, profile.langid, CLSID_NULL,
         GUID_NULL, profile.hkl, flags);
   }
   return E_INVALIDARG;
 }
+
 
 }  // namespace
 
@@ -96,54 +158,62 @@ HRESULT RestoreActiveInputProfile(const ActiveInputProfile& snapshot) noexcept {
   ITfInputProcessorProfileMgr* manager = nullptr;
   HRESULT result = CreateProfileManager(&manager);
   if (SUCCEEDED(result)) {
-    TF_INPUTPROCESSORPROFILE currentProfile{};
-    const HRESULT currentResult =
-        manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &currentProfile);
-    const bool hasCurrentProfile = currentResult == S_OK;
-
-    if (FAILED(currentResult) && currentResult != S_FALSE) {
-      result = currentResult;
+    TF_INPUTPROCESSORPROFILE initialProfile{};
+    const HRESULT initialQuery = QueryActiveInputProfile(manager, initialProfile);
+    const bool hadInitialProfile = initialQuery == S_OK;
+    if (FAILED(initialQuery) && initialQuery != S_FALSE) {
+      result = initialQuery;
+    } else if (hadInitialProfile &&
+               IsSameInputProfile(initialProfile, snapshot.profile)) {
+      result = S_OK;
     } else {
-      const bool targetAlreadyActive =
-          hasCurrentProfile &&
-          currentProfile.dwProfileType == snapshot.profile.dwProfileType &&
-          currentProfile.langid == snapshot.profile.langid &&
-          IsEqualCLSID(currentProfile.clsid, snapshot.profile.clsid) &&
-          IsEqualGUID(currentProfile.guidProfile, snapshot.profile.guidProfile) &&
-          currentProfile.hkl == snapshot.profile.hkl;
-
-      bool deactivatedCurrentProcessor = false;
-      // Switching from a TIP to a plain keyboard layout is not consistently
-      // honored while the TIP is still the active profile. Deactivate that
-      // session profile explicitly before restoring the captured HKL.
-      if (!targetAlreadyActive &&
-          snapshot.profile.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT &&
-          hasCurrentProfile &&
-          currentProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR) {
-        result = manager->DeactivateProfile(
-            TF_PROFILETYPE_INPUTPROCESSOR,
-            currentProfile.langid,
-            currentProfile.clsid,
-            currentProfile.guidProfile,
-            nullptr,
-            TF_IPPMF_FORSESSION);
-        deactivatedCurrentProcessor = SUCCEEDED(result);
-      }
-
-      if (!targetAlreadyActive && SUCCEEDED(result)) {
-        result = RestoreWithManager(manager, snapshot.profile);
-      } else if (targetAlreadyActive) {
+      // First ask TSF to activate the captured profile directly. The profile
+      // manager owns desktop-wide input-profile switching; avoid deactivating
+      // the active TIP unless a verified direct activation does not take.
+      result = RestoreWithManager(manager, snapshot.profile);
+      if (result == S_OK &&
+          WaitForActiveInputProfile(manager, snapshot.profile)) {
         result = S_OK;
-      }
+      } else {
+        if (result == S_OK) result = HRESULT_FROM_WIN32(ERROR_RETRY);
 
-      // Do not leave the desktop without its previous input profile if the
-      // keyboard layout could not be restored after deactivating a TIP.
-      if (result != S_OK && deactivatedCurrentProcessor) {
-        const HRESULT rollbackResult =
-            RestoreWithManager(manager, currentProfile);
-        if (rollbackResult != S_OK) {
-          OutputDebugStringW(
-              L"Suborno: failed to reactivate the current TSF profile after input-profile restore failed.\n");
+        TF_INPUTPROCESSORPROFILE currentProfile{};
+        const HRESULT currentQuery = QueryActiveInputProfile(manager, currentProfile);
+        const bool canRetryAfterDeactivation =
+            snapshot.profile.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT &&
+            currentQuery == S_OK &&
+            currentProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR;
+
+        bool deactivatedCurrentProcessor = false;
+        if (canRetryAfterDeactivation) {
+          const HRESULT deactivateResult = manager->DeactivateProfile(
+              TF_PROFILETYPE_INPUTPROCESSOR,
+              currentProfile.langid,
+              currentProfile.clsid,
+              currentProfile.guidProfile,
+              nullptr,
+              TF_IPPMF_FORSESSION);
+          deactivatedCurrentProcessor = SUCCEEDED(deactivateResult);
+          if (FAILED(deactivateResult)) result = deactivateResult;
+        }
+
+        if (deactivatedCurrentProcessor) {
+          const HRESULT retryResult = RestoreWithManager(manager, snapshot.profile);
+          if (retryResult == S_OK &&
+              WaitForActiveInputProfile(manager, snapshot.profile)) {
+            result = S_OK;
+          } else {
+            result = FAILED(retryResult) ? retryResult : HRESULT_FROM_WIN32(ERROR_RETRY);
+            if (hadInitialProfile) {
+              const HRESULT rollbackResult =
+                  RestoreWithManager(manager, initialProfile);
+              if (rollbackResult != S_OK ||
+                  !WaitForActiveInputProfile(manager, initialProfile)) {
+                OutputDebugStringW(
+                    L"Suborno: failed to reactivate the original input profile after keyboard-layout restore failed.\n");
+              }
+            }
+          }
         }
       }
     }
