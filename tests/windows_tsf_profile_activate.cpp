@@ -1107,8 +1107,19 @@ int wmain(int argc, wchar_t** argv) {
     const HRESULT layoutFailure =
         suborno::tsf::ActivateLayoutProfile(suborno::engine::LayoutId::AvroPhonetic);
     SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", nullptr);
-    if (layoutFailure == S_OK) {
-      std::wcerr << L"FAIL: post-activation failure was not injected.\n";
+    if (layoutFailure != E_FAIL) {
+      std::wcerr << L"FAIL: post-activation failure injection returned an unexpected HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(layoutFailure) << L"\\n";
+      return 1;
+    }
+
+    TF_INPUTPROCESSORPROFILE expectedAvroProfile{};
+    expectedAvroProfile.dwProfileType = TF_PROFILETYPE_INPUTPROCESSOR;
+    expectedAvroProfile.langid = TEXTSERVICE_LANGID;
+    expectedAvroProfile.clsid = suborno::tsf::SubornoTSFCLSID;
+    expectedAvroProfile.guidProfile = suborno::tsf::GuidProfileAvroPhonetic;
+    if (!WaitForExpectedProfileFresh(expectedAvroProfile)) {
+      std::wcerr << L"FAIL: Avro did not become stably active after the injected post-activation failure.\\n";
       return 1;
     }
 
