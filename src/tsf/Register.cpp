@@ -18,14 +18,13 @@ namespace suborno::tsf {
 namespace {
 
 // Windows SDK category GUIDs are exported extern const objects, not constexpr values.
-const std::array<GUID, 7> kSupportCategories = {
+const std::array<GUID, 6> kSupportCategories = {
     GUID_TFCAT_TIP_KEYBOARD,
     GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
     GUID_TFCAT_TIPCAP_SECUREMODE,
     GUID_TFCAT_TIPCAP_COMLESS,
     GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
     GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
-    GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
 };
 
 struct ProfileItem {
@@ -61,84 +60,46 @@ bool ShouldInjectUnregisterFailure(const wchar_t* stage) noexcept {
 }
 #endif
 
-HRESULT IsProfileRegistered(LANGID languageId,
-                            REFGUID profileGuid,
-                            bool* isRegistered) {
-  if (!isRegistered) return E_POINTER;
-  *isRegistered = false;
-  if (languageId != TEXTSERVICE_LANGID) {
-    return E_INVALIDARG;
-  }
+HRESULT UnregisterProfileSet(
+    ITfInputProcessorProfileMgr* profileManager,
+    ITfInputProcessorProfiles* profiles,
+    LANGID languageId) {
+  if (!profileManager || !profiles) return E_POINTER;
+  if (languageId != TEXTSERVICE_LANGID &&
+      languageId != ENGLISH_COMPAT_TEXTSERVICE_LANGID) return E_INVALIDARG;
 
-  wchar_t clsidText[CLSID_STRLEN + 1]{};
-  wchar_t profileText[CLSID_STRLEN + 1]{};
-  if (!CLSIDToString(SubornoTSFCLSID, clsidText, ARRAYSIZE(clsidText)) ||
-      !CLSIDToString(profileGuid, profileText, ARRAYSIZE(profileText))) {
-    return E_FAIL;
-  }
-
-  wchar_t languageIdText[11]{};
-  const int languageIdLength = std::swprintf(
-      languageIdText, std::size(languageIdText), L"0x%08X",
-      static_cast<unsigned int>(languageId));
-  if (languageIdLength < 0 ||
-      static_cast<size_t>(languageIdLength) >= std::size(languageIdText)) {
-    return E_FAIL;
-  }
-
-  const std::wstring profileKeyPath =
-      std::wstring(L"SOFTWARE\\Microsoft\\CTF\\TIP\\") + clsidText +
-      L"\\LanguageProfile\\" + languageIdText + L"\\" + profileText;
-  RegKey profileKey;
-  const LONG status = profileKey.Open(
-      HKEY_LOCAL_MACHINE,
-      profileKeyPath.c_str(),
-      KEY_READ | KEY_WOW64_64KEY);
-
-  if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND) {
-    return S_OK;
-  }
-  if (status != ERROR_SUCCESS) {
-    return HRESULT_FROM_WIN32(status);
-  }
-
-  *isRegistered = true;
-  return S_OK;
-}
-
-HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr* profileManager, LANGID languageId) {
-  if (!profileManager) return E_POINTER;
-
-  HRESULT firstFailure = S_OK;
 #ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
-  bool injectedProfileFailure = false;
+  if (ShouldInjectUnregisterFailure(L"profiles")) {
+    return E_ACCESSDENIED;
+  }
 #endif
 
+  // User-enabled state is stored separately from the machine CTF/TIP owner
+  // tree. If that tree was removed manually, UnregisterProfile alone can
+  // return S_OK while Windows still reports the per-user profiles enabled.
+  // Explicitly disable every Suborno layout first, using TSF's user-profile
+  // API rather than editing undocumented/current-user registry values.
   for (const ProfileItem& item : kProfileItems) {
-    bool isRegistered = false;
-    HRESULT hr = IsProfileRegistered(languageId, *item.guid, &isRegistered);
+    BOOL isEnabled = FALSE;
+    HRESULT hr = profiles->IsEnabledLanguageProfile(
+        SubornoTSFCLSID, languageId, *item.guid, &isEnabled);
     if (FAILED(hr)) {
-      if (SUCCEEDED(firstFailure)) firstFailure = hr;
-      continue;
+      return hr;
     }
-    if (!isRegistered) continue;
+    if (!isEnabled) continue;
 
-#ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
-    if (!injectedProfileFailure && ShouldInjectUnregisterFailure(L"profiles")) {
-      hr = E_ACCESSDENIED;
-      injectedProfileFailure = true;
-    } else {
-      hr = profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *item.guid, 0);
-    }
-#else
-    hr = profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *item.guid, 0);
-#endif
-
-    if (FAILED(hr) && SUCCEEDED(firstFailure)) {
-      firstFailure = hr;
+    hr = profiles->EnableLanguageProfile(
+        SubornoTSFCLSID, languageId, *item.guid, FALSE);
+    if (FAILED(hr)) {
+      return hr;
     }
   }
-  return firstFailure;
+
+  // Do not use the HKLM\\SOFTWARE\\Microsoft\\CTF\\TIP tree as the
+  // source of truth. Ask the TSF profile manager to remove the complete
+  // machine registration set even when its registry owner tree is absent.
+  return profileManager->UnregisterProfile(
+      SubornoTSFCLSID, languageId, GUID_NULL, TF_URP_ALLPROFILES);
 }
 }  // namespace
 
@@ -182,6 +143,18 @@ HRESULT UnregisterServer() {
     return E_FAIL;
   }
 
+  // TSF registration APIs remove each profile and category, but Windows can
+  // retain the now-empty CTF TIP owner key. Remove that Suborno-owned registry
+  // tree explicitly after every TSF API unregistration succeeded; otherwise
+  // installers see a stale TIP registration and cannot complete an upgrade.
+  const std::wstring tipKeyPath =
+      std::wstring(L"SOFTWARE\\Microsoft\\CTF\\TIP\\") + clsidStr;
+  const LONG tipStatus =
+      RegKey::RecurseDeleteKey(HKEY_LOCAL_MACHINE, tipKeyPath.c_str());
+  if (tipStatus != ERROR_SUCCESS) {
+    return HRESULT_FROM_WIN32(tipStatus);
+  }
+
   const std::wstring keyPath = std::wstring(L"CLSID\\") + clsidStr;
   const LONG status = RegKey::RecurseDeleteKey(HKEY_CLASSES_ROOT, keyPath.c_str());
   return status == ERROR_SUCCESS ? S_OK : HRESULT_FROM_WIN32(status);
@@ -204,17 +177,17 @@ HRESULT RegisterProfiles() {
     return FAILED(hr) ? hr : E_UNEXPECTED;
   }
 
-  // Use the built-in US keyboard table for physical-key translation.
-  // The TSF profiles attach to the existing English (US) language; this does
-  // not install a Bengali language pack or add a separate Windows language.
-  const HKL usKeyboard = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
-  if (!usKeyboard) {
-    const HRESULT result = HRESULT_FROM_WIN32(GetLastError());
+  // Match BornoTSF's profile mapping: Bengali (Bangladesh) is the
+  // text-service language, and the built-in US keyboard is its substitute.
+  // Loading the existing layout does not install a Windows language pack.
+  HKL substituteLayout =
+      LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
+  if (!substituteLayout) {
+    const DWORD error = GetLastError();
     profiles->Release();
     profileManager->Release();
-    return FAILED(result) ? result : E_FAIL;
+    return HRESULT_FROM_WIN32(error != ERROR_SUCCESS ? error : ERROR_NOT_SUPPORTED);
   }
-
   wchar_t iconFile[MAX_PATH]{};
   const DWORD iconLength = GetModuleFileNameW(g_dllInstance, iconFile, ARRAYSIZE(iconFile));
   if (iconLength == 0 || iconLength >= ARRAYSIZE(iconFile)) {
@@ -226,23 +199,45 @@ HRESULT RegisterProfiles() {
   const auto settings = SettingsStore::Load();
   for (const ProfileItem& item : kProfileItems) {
     const size_t descriptionLength = std::wcslen(item.description);
+    const BOOL enabled = IsLayoutEnabled(settings, item.layout) ? TRUE : FALSE;
+
+    // BornoTSF-compatible primary profile: Bengali (Bangladesh) identity
+    // with the built-in English (US) keyboard as its substitute.
     hr = profileManager->RegisterProfile(
         SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid,
         item.description, static_cast<ULONG>(descriptionLength),
         iconFile, iconLength, static_cast<ULONG>(-1),
-        usKeyboard, 0, TRUE, 0);
+        substituteLayout, 0, TRUE, 0);
     if (FAILED(hr)) break;
 
     hr = profiles->EnableLanguageProfile(
-        SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid,
-        IsLayoutEnabled(settings, item.layout) ? TRUE : FALSE);
+        SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, enabled);
+    if (FAILED(hr)) break;
+
+    // Windows keeps en-US as the current input language on machines that do
+    // not add Bengali to the user language list. Register a hidden alias with
+    // the same profile GUID so Top Bar activation is immediate in that
+    // session. This does not add a Windows language or a custom language bar.
+    hr = profileManager->RegisterProfile(
+        SubornoTSFCLSID, ENGLISH_COMPAT_TEXTSERVICE_LANGID, *item.guid,
+        item.description, static_cast<ULONG>(descriptionLength),
+        iconFile, iconLength, static_cast<ULONG>(-1),
+        substituteLayout, 0, TRUE, TF_RP_HIDDENINSETTINGUI);
+    if (FAILED(hr)) break;
+
+    hr = profiles->EnableLanguageProfile(
+        SubornoTSFCLSID, ENGLISH_COMPAT_TEXTSERVICE_LANGID, *item.guid, enabled);
     if (FAILED(hr)) break;
   }
 
   if (FAILED(hr)) {
     // Registration is transactional: do not leave a partial set of layouts.
-    const HRESULT rollbackResult =
-        UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+    HRESULT rollbackResult =
+        UnregisterProfileSet(profileManager, profiles, TEXTSERVICE_LANGID);
+    if (SUCCEEDED(rollbackResult)) {
+      rollbackResult = UnregisterProfileSet(
+          profileManager, profiles, ENGLISH_COMPAT_TEXTSERVICE_LANGID);
+    }
     if (FAILED(rollbackResult)) {
       hr = rollbackResult;
     }
@@ -261,8 +256,25 @@ HRESULT UnregisterProfiles() {
   if (FAILED(hr)) return hr;
   if (!profileManager) return E_UNEXPECTED;
 
-  const HRESULT profileCleanupResult =
-      UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+  ITfInputProcessorProfiles* profiles = nullptr;
+  hr = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&profiles));
+  if (FAILED(hr) || !profiles) {
+    profileManager->Release();
+    return FAILED(hr) ? hr : E_UNEXPECTED;
+  }
+
+  HRESULT profileCleanupResult =
+      UnregisterProfileSet(profileManager, profiles, TEXTSERVICE_LANGID);
+  if (SUCCEEDED(profileCleanupResult) &&
+      ENGLISH_COMPAT_TEXTSERVICE_LANGID != TEXTSERVICE_LANGID) {
+    // Remove the hidden en-US aliases together with the primary Bengali
+    // profiles. Uninstall remains idempotent across both TSF identities.
+    profileCleanupResult = UnregisterProfileSet(
+        profileManager, profiles, ENGLISH_COMPAT_TEXTSERVICE_LANGID);
+  }
+  profiles->Release();
   profileManager->Release();
   return profileCleanupResult;
 }
@@ -275,10 +287,12 @@ BOOL UpdateProfileRegistration(REFGUID guidProfile, BOOL enable) {
   if (FAILED(hr) || !pProfiles) {
     return FALSE;
   }
-  const HRESULT hrEnable =
-      pProfiles->EnableLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, guidProfile, enable);
+  const HRESULT primaryResult = pProfiles->EnableLanguageProfile(
+      SubornoTSFCLSID, TEXTSERVICE_LANGID, guidProfile, enable);
+  const HRESULT compatibilityResult = pProfiles->EnableLanguageProfile(
+      SubornoTSFCLSID, ENGLISH_COMPAT_TEXTSERVICE_LANGID, guidProfile, enable);
   pProfiles->Release();
-  return SUCCEEDED(hrEnable) ? TRUE : FALSE;
+  return SUCCEEDED(primaryResult) && SUCCEEDED(compatibilityResult) ? TRUE : FALSE;
 }
 
 HRESULT RegisterCategories() {
@@ -314,6 +328,30 @@ HRESULT UnregisterCategories() {
 #ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
   if (ShouldInjectUnregisterFailure(L"categories")) return E_ACCESSDENIED;
 #endif
+
+  wchar_t clsidText[CLSID_STRLEN + 1]{};
+  if (!CLSIDToString(SubornoTSFCLSID, clsidText, ARRAYSIZE(clsidText))) {
+    return E_FAIL;
+  }
+  const std::wstring tipKeyPath =
+      std::wstring(L"SOFTWARE\\Microsoft\\CTF\\TIP\\") + clsidText;
+  RegKey tipKey;
+  const LONG tipKeyStatus = tipKey.Open(
+      HKEY_LOCAL_MACHINE, tipKeyPath.c_str(), KEY_READ | KEY_WOW64_64KEY);
+  if (tipKeyStatus == ERROR_FILE_NOT_FOUND ||
+      tipKeyStatus == ERROR_PATH_NOT_FOUND) {
+    // Category registrations are machine-owned entries beneath this TIP
+    // owner tree. If the entire tree was already removed (for example by a
+    // previous interrupted/manual repair), there are no category entries
+    // left for the category manager to remove. Profile removal above is
+    // deliberately unconditional and is what clears TSF/user profile state.
+    return S_OK;
+  }
+  if (tipKeyStatus != ERROR_SUCCESS) {
+    return HRESULT_FROM_WIN32(tipKeyStatus);
+  }
+  tipKey.Close();
+
   ITfCategoryMgr* pCatMgr = nullptr;
   HRESULT hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_ITfCategoryMgr, reinterpret_cast<void**>(&pCatMgr));

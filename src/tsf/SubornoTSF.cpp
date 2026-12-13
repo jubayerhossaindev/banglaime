@@ -8,7 +8,6 @@
 #include "Compartment.h"
 #include "Define.h"
 #include "Globals.h"
-#include "LanguageBar.h"
 #include "SettingsStore.h"
 #include "../engine/Unicode.h"
 
@@ -208,9 +207,6 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   engine_.SetSettings(st);
   CandidateWindow::GetInstance().ApplySettings(st);
   SyncGlobalSettings();
-  if (pLangBarButton_) {
-    pLangBarButton_->UpdateUI();
-  }
 }
 
 void SubornoTSF::SyncGlobalSettings() {
@@ -288,12 +284,6 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClien
   }
   TraceTsfActivation("InitFunctionProvider succeeded");
 
-  if (!InitLanguageBar()) {
-    TraceTsfActivation("InitLanguageBar failed", E_FAIL);
-  } else {
-    TraceTsfActivation("InitLanguageBar succeeded");
-  }
-
   ITfDocumentMgr* pDocMgrFocus = nullptr;
   if (SUCCEEDED(pThreadMgr_->GetFocus(&pDocMgrFocus)) && pDocMgrFocus) {
     InitTextEditSink(pDocMgrFocus);
@@ -339,7 +329,6 @@ STDMETHODIMP SubornoTSF::Deactivate() {
   CandidateWindow::GetInstance().ClearCandidates();
   CandidateWindow::GetInstance().Destroy();
 
-  UninitLanguageBar();
   UninitFunctionProvider();
   InitTextEditSink(nullptr);
   UninitThreadFocusSink();
@@ -607,26 +596,36 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext* pContext,
                      });
       break;
     case KeyAction::CommitAndForward: {
-      const bool showNextWordPredictions = (wParam == VK_SPACE);
+      const bool insertSeparator = (wParam == VK_SPACE);
+      const bool showNextWordPredictions = insertSeparator;
       const int selIdx = CandidateWindow::GetInstance().IsVisible()
                              ? CandidateWindow::GetInstance().GetSelectedIndex()
                              : 0;
-      // Commit synchronously in the TSF key callback. Windows then delivers the
-      // original key to the application; the IME does not inject a synthetic key.
+
+      // Commit synchronously in the TSF edit session. A separator is inserted
+      // by TSF itself immediately after the committed composition, rather than
+      // relying on the host app to process a forwarded Space key while the
+      // composition is being torn down. Navigation/Enter keys are still
+      // forwarded unchanged.
       const HRESULT commitResult = RunEditSession(
           pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
-          [this, pContext, selIdx, showNextWordPredictions](TfEditCookie ec) {
+          [this, pContext, selIdx, showNextWordPredictions,
+           insertSeparator](TfEditCookie ec) {
+            HRESULT result = S_OK;
             if (CandidateWindow::GetInstance().IsVisible() && !showingNextWordPredictions_) {
-              return DoEditSessionCandidateSelect(ec, pContext, static_cast<size_t>(selIdx),
-                                                  showNextWordPredictions);
+              result = DoEditSessionCandidateSelect(
+                  ec, pContext, static_cast<size_t>(selIdx), showNextWordPredictions);
+            } else {
+              result = DoEditSessionCommit(ec, pContext, showNextWordPredictions);
             }
-            return DoEditSessionCommit(ec, pContext, showNextWordPredictions);
+            if (FAILED(result) || !insertSeparator) return result;
+            return DoEditSessionDirectUtf8(ec, pContext, " ");
           });
       if (FAILED(commitResult)) {
         TraceTsfActivation("OnKeyDown commit-before-forward failed", commitResult, wParam);
         *pIsEaten = TRUE;
       } else {
-        *pIsEaten = FALSE;
+        *pIsEaten = insertSeparator ? TRUE : FALSE;
       }
       break;
     }
@@ -754,20 +753,21 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid,
 
     // Each registered BornoTSF-style TSF profile selects its matching internal
     // C++23 layout. Preserve all other user preferences when Windows switches.
-    auto settings = SettingsStore::Load();
+    const auto baseline = SettingsStore::Load();
+    auto settings = baseline;
     settings.currentLayout = layout;
+    suborno::engine::SettingsState savedSettings;
+    if (SettingsStore::SaveMerged(baseline, settings, savedSettings)) {
+      settings = savedSettings;
+    } else {
+      settings = SettingsStore::Load();
+      OutputDebugStringW(L"Suborno TSF: failed to persist the activated layout snapshot.\\n");
+    }
     engine_.SetSettings(settings);
     CandidateWindow::GetInstance().ApplySettings(settings);
     SyncGlobalSettings();
-    SettingsStore::Save(settings);
     SettingsStore::NotifySettingsChanged();
 
-    if (pLangBarButton_) {
-      pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, FALSE);
-      pLangBarButton_->UpdateUI();
-    }
-  } else if (pLangBarButton_) {
-    pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, TRUE);
   }
   return S_OK;
 }
@@ -827,16 +827,21 @@ void SubornoTSF::ToggleImeFromUi() {
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
+  const auto baseline = SettingsStore::Load();
+  engine_.SetSettings(baseline);
   engine_.ToggleImeEnabled();
+  suborno::engine::SettingsState savedSettings;
+  if (SettingsStore::SaveMerged(baseline, engine_.GetSettings(), savedSettings)) {
+    engine_.SetSettings(savedSettings);
+  } else {
+    engine_.SetSettings(SettingsStore::Load());
+    OutputDebugStringW(L"Suborno TSF: failed to persist the IME enabled state.\\n");
+  }
   SyncGlobalSettings();
-  SettingsStore::Save(engine_.GetSettings());
   SettingsStore::NotifySettingsChanged();
   if (pThreadMgr_) {
     Compartment compOpen(pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
     compOpen.SetBool(engine_.GetSettings().imeEnabled ? TRUE : FALSE);
-  }
-  if (pLangBarButton_) {
-    pLangBarButton_->UpdateUI();
   }
 }
 
@@ -844,13 +849,18 @@ void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
+  const auto baseline = SettingsStore::Load();
+  engine_.SetSettings(baseline);
   engine_.SwitchToLayout(layout);
-  SyncGlobalSettings();
-  SettingsStore::Save(engine_.GetSettings());
-  SettingsStore::NotifySettingsChanged();
-  if (pLangBarButton_) {
-    pLangBarButton_->UpdateUI();
+  suborno::engine::SettingsState savedSettings;
+  if (SettingsStore::SaveMerged(baseline, engine_.GetSettings(), savedSettings)) {
+    engine_.SetSettings(savedSettings);
+  } else {
+    engine_.SetSettings(SettingsStore::Load());
+    OutputDebugStringW(L"Suborno TSF: failed to persist the selected layout.\\n");
   }
+  SyncGlobalSettings();
+  SettingsStore::NotifySettingsChanged();
 }
 
 HRESULT SubornoTSF::EnsureComposition(TfEditCookie ec, ITfContext* pContext) {
@@ -1369,39 +1379,6 @@ void SubornoTSF::UninitFunctionProvider() {
     pSourceSingle->UnadviseSingleSink(tfClientId_, IID_ITfFunctionProvider);
     pSourceSingle->Release();
   }
-}
-
-bool SubornoTSF::InitLanguageBar() {
-  ITfLangBarItemMgr* pMgr = nullptr;
-  if (FAILED(pThreadMgr_->QueryInterface(IID_ITfLangBarItemMgr, reinterpret_cast<void**>(&pMgr))) ||
-      !pMgr) {
-    return false;
-  }
-  pLangBarButton_ = new (std::nothrow) LangBarItemButton(this, GuidLangBarIMEMode, L"Suborno IME");
-  if (!pLangBarButton_) {
-    pMgr->Release();
-    return false;
-  }
-  const HRESULT hr = pMgr->AddItem(static_cast<ITfLangBarItem*>(pLangBarButton_));
-  pMgr->Release();
-  if (FAILED(hr)) {
-    pLangBarButton_->Release();
-    pLangBarButton_ = nullptr;
-    return false;
-  }
-  return true;
-}
-
-void SubornoTSF::UninitLanguageBar() {
-  if (!pLangBarButton_ || !pThreadMgr_) return;
-  ITfLangBarItemMgr* pMgr = nullptr;
-  if (SUCCEEDED(pThreadMgr_->QueryInterface(IID_ITfLangBarItemMgr, reinterpret_cast<void**>(&pMgr))) &&
-      pMgr) {
-    pMgr->RemoveItem(static_cast<ITfLangBarItem*>(pLangBarButton_));
-    pMgr->Release();
-  }
-  pLangBarButton_->Release();
-  pLangBarButton_ = nullptr;
 }
 
 bool SubornoTSF::InitDisplayAttributeGuidAtom() {

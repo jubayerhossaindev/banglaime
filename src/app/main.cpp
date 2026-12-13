@@ -150,8 +150,9 @@ class AppHost final : public suborno::app::IAppController {
         topbar_->Show(true);
       }
     } else {
+      const SettingsState previousSettings = settings_;
       settings_.topbarVisible = true;
-      SettingsStore::Save(settings_);
+      PersistAndSync(previousSettings);
       if (topbar_) topbar_->Show(true);
     }
   }
@@ -160,9 +161,14 @@ class AppHost final : public suborno::app::IAppController {
   void ApplySettings(const SettingsState& newState,
                      bool updateAutoStart,
                      bool autoStartEnabled) override {
-    settings_ = newState;
-    suborno::engine::ClampSettings(settings_);
-    SettingsStore::Save(settings_);
+    SettingsState savedSettings;
+    if (!SettingsStore::SaveMerged(settings_, newState, savedSettings)) {
+      MessageBoxW(hwndHost_,
+                  L"Windows could not save Suborno settings. The previous settings were preserved.",
+                  L"Suborno - Settings Save Failed", MB_OK | MB_ICONERROR);
+      return;
+    }
+    settings_ = std::move(savedSettings);
     if (updateAutoStart && !SetAutoStartEnabled(autoStartEnabled)) {
       MessageBoxW(hwndHost_,
                   L"Windows could not update Suborno startup settings. Check your user account permissions and try again.",
@@ -180,39 +186,90 @@ class AppHost final : public suborno::app::IAppController {
   }
 
   void ToggleImeEnabled() override {
+    const SettingsState previousSettings = settings_;
     settings_.imeEnabled = !settings_.imeEnabled;
-    PersistAndSync();
+    PersistAndSync(previousSettings);
   }
 
   void SetLayoutAndStyle(LayoutId layout, TypingStyle style) override {
+    // Capture the actual Windows input profile, not the last Suborno layout
+    // remembered in settings. Rollback must restore what the user had active.
+    suborno::tsf::ActiveInputProfile previousInputProfile{};
+    const HRESULT captureResult =
+        suborno::tsf::CaptureActiveInputProfile(previousInputProfile);
+    if (FAILED(captureResult)) {
+      const std::wstring message =
+          L"Suborno could not inspect the active Windows input profile. No layout change was applied.\n\nHRESULT: " +
+          std::to_wstring(static_cast<long>(captureResult));
+      MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Profile Error",
+                  MB_OK | MB_ICONERROR);
+      return;
+    }
+
+    SettingsState previousSettings;
+    SettingsState updatedSettings;
+    if (!SettingsStore::UpdateLayoutAndStyle(
+            layout, style, previousSettings, updatedSettings)) {
+      MessageBoxW(hwndHost_,
+                  L"Suborno could not atomically save the selected keyboard layout. No layout change was applied.",
+                  L"Suborno - Settings Save Failed", MB_OK | MB_ICONERROR);
+      return;
+    }
+
+    settings_ = std::move(updatedSettings);
+    SettingsStore::NotifySettingsChanged();
+    BroadcastRefreshToWindows();
+
     const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout);
     if (activationResult != S_OK) {
+      const bool settingsRollbackSucceeded =
+          SettingsStore::RollbackLayoutAndStyle(
+              previousSettings, layout, style, true);
+      if (!settingsRollbackSucceeded) {
+        OutputDebugStringW(
+            L"Suborno: failed to roll back layout settings after TSF activation failure.\n");
+      }
+
+      if (previousInputProfile.valid) {
+        const HRESULT profileRestoreResult =
+            suborno::tsf::RestoreActiveInputProfile(previousInputProfile);
+        if (profileRestoreResult != S_OK) {
+          OutputDebugStringW(
+              L"Suborno: failed to restore the exact Windows input profile after TSF activation failure.\n");
+        }
+      }
+
+      // Reload so unrelated settings committed by the TSF during activation
+      // are retained in the host's in-memory state as well.
+      settings_ = SettingsStore::Load();
+      SettingsStore::NotifySettingsChanged();
+      BroadcastRefreshToWindows();
+
       const std::wstring message =
           std::wstring(L"Windows could not activate the selected Suborno keyboard layout.\n\n") +
           L"Make sure Suborno is installed correctly and English (United States) is available.\n\nHRESULT (decimal): " +
           std::to_wstring(static_cast<long>(activationResult));
-      MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Activation Failed", MB_OK | MB_ICONERROR);
-      return;
+      MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Activation Failed",
+                  MB_OK | MB_ICONERROR);
     }
-    settings_.currentLayout = layout;
-    settings_.typingStyle = style;
-    settings_.imeEnabled = true;
-    PersistAndSync();
   }
 
   void SetTheme(ThemeId theme) override {
+    const SettingsState previousSettings = settings_;
     settings_.theme = theme;
-    PersistAndSync();
+    PersistAndSync(previousSettings);
   }
 
   void ToggleShowCandidateWindow() override {
+    const SettingsState previousSettings = settings_;
     settings_.showCandidateWindow = !settings_.showCandidateWindow;
-    PersistAndSync();
+    PersistAndSync(previousSettings);
   }
 
   void ToggleNextWordPrediction() override {
+    const SettingsState previousSettings = settings_;
     settings_.nextWordPrediction = !settings_.nextWordPrediction;
-    PersistAndSync();
+    PersistAndSync(previousSettings);
   }
 
   void ClearLearntWords() override {
@@ -264,8 +321,9 @@ class AppHost final : public suborno::app::IAppController {
   }
 
   void SwitchToTray() override {
+    const SettingsState previousSettings = settings_;
     settings_.topbarVisible = false;
-    PersistAndSync();
+    PersistAndSync(previousSettings);
   }
 
   void ExitApp() override {
@@ -323,8 +381,15 @@ class AppHost final : public suborno::app::IAppController {
     }
   }
 
-  void PersistAndSync() {
-    SettingsStore::Save(settings_);
+  void PersistAndSync(const SettingsState& previousSettings) {
+    SettingsState savedSettings;
+    if (!SettingsStore::SaveMerged(previousSettings, settings_, savedSettings)) {
+      settings_ = SettingsStore::Load();
+      OutputDebugStringW(L"Suborno: failed to persist settings; retained the last committed snapshot.\n");
+      BroadcastRefreshToWindows();
+      return;
+    }
+    settings_ = std::move(savedSettings);
     SettingsStore::NotifySettingsChanged();
     BroadcastRefreshToWindows();
   }
@@ -417,10 +482,12 @@ class AppHost final : public suborno::app::IAppController {
     const UINT cmd = suborno::app::ThemedMenu::Track(hInst_, hwndHost_, pt, items, pal, true, 210);
 
     switch (cmd) {
-      case T_SHOW_TOPBAR:
+      case T_SHOW_TOPBAR: {
+        const SettingsState previousSettings = settings_;
         settings_.topbarVisible = !settings_.topbarVisible;
-        PersistAndSync();
+        PersistAndSync(previousSettings);
         break;
+      }
       case T_SYNCTYPE:      ShowSyncType(); break;
       case T_BORNO:         SetLayoutAndStyle(LayoutId::BornoPhonetic, TypingStyle::Normal); break;
       case T_AVRO:          SetLayoutAndStyle(LayoutId::AvroPhonetic, TypingStyle::Normal); break;
@@ -460,16 +527,18 @@ class AppHost final : public suborno::app::IAppController {
     switch (msg) {
       case WM_TRAY_ICON:
         if (lParam == WM_LBUTTONUP) {
+          const SettingsState previousSettings = self->settings_;
           self->settings_.topbarVisible = true;
-          self->PersistAndSync();
+          self->PersistAndSync(previousSettings);
         } else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
           self->ShowTrayMenu();
         }
         return 0;
       case WM_COMMAND:
         if (LOWORD(wParam) == IDM_TRAY_OPEN) {
+          const SettingsState previousSettings = self->settings_;
           self->settings_.topbarVisible = true;
-          self->PersistAndSync();
+          self->PersistAndSync(previousSettings);
           self->ShowSettings();
           return 0;
         }

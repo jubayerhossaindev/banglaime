@@ -9,6 +9,7 @@ using suborno::engine::AvroPhonetic;
 SUBORNO_TEST(AvroPhonetic, StandardTransliteration) {
   AvroPhonetic avro;
   EXPECT_EQ(avro.Convert("ami"), "আমি");
+  EXPECT_EQ(avro.Convert("amar"), "আমার");
   EXPECT_EQ(avro.Convert("bangla"), "বাংলা");
   EXPECT_EQ(avro.Convert("amar sOnar bangla"), "আমার সোনার বাংলা");
   EXPECT_EQ(avro.Convert("O"), "ও");

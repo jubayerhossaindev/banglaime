@@ -3,6 +3,7 @@ param(
   [Parameter(Mandatory=$false)][string]$ProfileActivator,
   [Parameter(Mandatory=$true)][string]$ReportPath,
   [Parameter(Mandatory=$false)][switch]$OnlyWordPad,
+  [Parameter(Mandatory=$false)][switch]$VerifyProfileRestoreAndFailureRecovery,
   [Parameter(Mandatory=$false)][switch]$UseTopbar,
   [Parameter(Mandatory=$false)][string]$SubornoExePath,
   [Parameter(Mandatory=$false)][string]$ProgressLogPath
@@ -187,15 +188,18 @@ Write-TopbarProgress "Compiling native input/window interop."
 Add-Type -TypeDefinition $code -Language CSharp
 Write-TopbarProgress "Native input/window interop compiled."
 
+$amarSonarBangla = ([string][char]0x0986 + [char]0x09AE + [char]0x09BE + [char]0x09B0 +
+  " " + [char]0x09B8 + [char]0x09CB + [char]0x09A8 + [char]0x09BE + [char]0x09B0 +
+  " " + [char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")
 $profiles = @(
-  @{Name="Borno Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";Input="ami ";Expected=([string][char]0x0986 + [char]0x09AE + [char]0x09BF + " ")},
-  @{Name="Avro Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}";Input="bangla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
+  @{Name="Borno Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";Input="amar sonar bangla ";Expected=$amarSonarBangla},
+  @{Name="Avro Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}";Input="amar sonar bangla ";Expected=$amarSonarBangla},
   @{Name="Khipro";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}";Input="baxla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
   @{Name="National (Jatiyo)";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}";Input="hfQVf ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
   @{Name="Probhat";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}";Input="baLla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")}
 )
 $report = New-Object System.Collections.Generic.List[string]
-$report.Add("Suborno real desktop typing tests; LANGID=0x0409")
+$report.Add("Suborno real desktop typing tests; LANGID=0x0845")
 Write-TopbarProgress "Preparing E2E profile list and loading English (US) keyboard."
 $hkl = [SubornoPhysicalKeyboard]::ActivateUS()
 Write-TopbarProgress "English (US) keyboard layout activated for physical keystroke injection."
@@ -227,6 +231,7 @@ $script:ProfileActivationCount = 0
 $script:LastActivatedProfileGuid = $null
 $script:ActivationHostProcess = $null
 $script:SubornoTopbarProcess = $null
+$script:ProfileRecoveryChecksCompleted = $false
 
 
 function Invoke-TopbarProcessBounded(
@@ -298,6 +303,22 @@ function Start-SubornoTopbarHost {
     throw "Unexpected pre-existing Suborno tray host detected in the fresh installer E2E job."
   }
 
+  # Reproduce the exact field report: start with the IME disabled, then
+  # select Avro from the Top Bar. Avro must persist/activate Bangla mode before
+  # the first key is preflighted by the native TSF service.
+  $settingsKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Software\Suborno")
+  if ($null -eq $settingsKey) {
+    throw "Could not open HKCU\Software\Suborno to seed the disabled-state Avro regression."
+  }
+  try {
+    $settingsKey.SetValue("ImeEnabled", 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+    $settingsKey.SetValue("CurrentLayout", 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+  } finally {
+    $settingsKey.Dispose()
+  }
+  $report.Add("[PASS] Regression precondition seeded: ImeEnabled=0 and initial layout=Borno.")
+  Write-TopbarProgress "Seeded the exact English/IME-disabled startup state for the Avro regression."
+
   Write-TopbarProgress "Launching the freshly installed Suborno.exe directly; no pre-test --quit process is required."
   $script:SubornoTopbarProcess = Start-Process -FilePath $SubornoExePath -PassThru
   $until = [DateTime]::UtcNow.AddSeconds(20)
@@ -342,7 +363,7 @@ function Stop-SubornoTopbarHost {
   $script:SubornoTopbarProcess = $null
 }
 
-function Select-Layout-FromTopbar($p) {
+function Select-Layout-From-Topbar($p) {
   if(-not $UseTopbar){throw "Select-Layout-FromTopbar called outside -UseTopbar mode."}
   Write-TopbarProgress "Selecting $($p.Name): locating visible Top Bar window."
   $topbar = Get-TopbarWindow
@@ -441,13 +462,17 @@ function Assert-ActivationHostAlive {
 
 function Activate-Profile($p) {
   if($UseTopbar) {
-    Select-Layout-FromTopbar $p
+    Select-Layout-From-Topbar $p
   } else {
     Stop-ActivationHost
     $arguments = '"' + $p.Guid + '" --hold-ms 240000'
     $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
     Start-Sleep -Milliseconds 500
     Assert-ActivationHostAlive
+
+    # Verify through a separate TSF manager instance; do not infer activation
+    # merely from process start or a fixed delay.
+    Invoke-TopbarProcessBounded -FilePath $activator -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
   }
   $script:ProfileActivationCount++
   $script:LastActivatedProfileGuid = $p.Guid
@@ -551,13 +576,45 @@ function Test-Browser(
     foreach($p in $SelectedProfiles) {
       Write-TopbarProgress "${browser}: starting profile $($p.Name)."
       if(!$KeepCurrentProfile){Activate-Profile $p}
-      foreach($field in @(@{Css="#tsf-input";Name="input"},@{Css="#tsf-area";Name="textarea"})) {
+
+      # TSF activation can move the foreground to the helper process. Restore
+      # the real browser window before preparing its editor for physical input.
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      Start-Sleep -Milliseconds 250
+
+      foreach($field in @(@{Css="#tsf-input";Name="input";Id="tsf-input"},@{Css="#tsf-area";Name="textarea";Id="tsf-area"})) {
         Write-TopbarProgress "${browser}: preparing $($field.Name) for $($p.Name)."
         $found=WD $base "POST" "/session/$session/element" @{using="css selector";value=$field.Css}
         $element=$found.value.'element-6066-11e4-a52e-4f735466cecf'
         if(!$element){throw "$browser $($field.Name) element was not found."}
         $null=WD $base "POST" "/session/$session/element/$element/click" @{}
-        Start-Sleep -Milliseconds 150
+
+        # Ensure the intended editor has focus before physical keys are sent.
+        # This avoids sending early English keys while Edge creates its TSF
+        # edit context after an input/textarea focus transition.
+        $focusDeadline=[DateTime]::UtcNow.AddSeconds(3)
+        $activeElementId=""
+        do {
+          $focusResult=WD $base "POST" "/session/$session/execute/sync" @{
+            script="return document.activeElement ? document.activeElement.id : '';"
+            args=@()
+          }
+          $activeElementId=[string]$focusResult.value
+          if($activeElementId -ne $field.Id){Start-Sleep -Milliseconds 50}
+        } while($activeElementId -ne $field.Id -and [DateTime]::UtcNow -lt $focusDeadline)
+        if($activeElementId -ne $field.Id) {
+          throw "$browser $($field.Name) focus was not established; expected '$($field.Id)', got '$activeElementId'."
+        }
+        Start-Sleep -Milliseconds 400
+        $focusResult=WD $base "POST" "/session/$session/execute/sync" @{
+          script="return document.activeElement ? document.activeElement.id : '';"
+          args=@()
+        }
+        $activeElementId=[string]$focusResult.value
+        if($activeElementId -ne $field.Id) {
+          throw "$browser $($field.Name) lost focus before physical typing; active element '$activeElementId'."
+        }
+
         Type-Text $p.Input
         $result=WD $base "GET" "/session/$session/element/$element/property/value"
         $actual=[string]$result.value
@@ -626,6 +683,25 @@ function Test-WordPad([string]$wordPadExe) {
       throw "WordPad main window was not found for $leaf. Processes: $processDiagnostics"
     }
     try {
+      if ($VerifyProfileRestoreAndFailureRecovery -and -not $script:ProfileRecoveryChecksCompleted) {
+        # Exercise session-wide TSF activation while a real WordPad edit control
+        # is foregrounded. Running this probe before any text client is opened
+        # can make Windows return E_FAIL even though the profile is registered
+        # and enabled; the actual typing path always has a focused editor.
+        [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+        Start-Sleep -Milliseconds 200
+        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-current-language-activation' -TimeoutSeconds 30 -Purpose "Borno Bengali profile activation with unchanged Windows input language" | Out-Null
+        $report.Add("[PASS] Borno Bengali profile activated under the current Windows input language and exact rollback passed with focused WordPad editor.")
+        Write-Host "[PASS] Borno Bengali profile activation and exact rollback passed without changing the Windows input language."
+        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-restore-active' -TimeoutSeconds 20 -Purpose "exact active Windows input profile capture/restore" | Out-Null
+        $report.Add("[PASS] Exact active Windows input profile capture/restore with focused WordPad editor.")
+        Write-Host "[PASS] Exact active Windows input profile capture/restore with focused WordPad editor."
+        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-failed-activation-recovery' -TimeoutSeconds 30 -Purpose "injected TSF activation-failure recovery" | Out-Null
+        $report.Add("[PASS] Injected TSF activation-failure recovery with focused WordPad editor.")
+        Write-Host "[PASS] Injected TSF activation-failure recovery with focused WordPad editor."
+        $script:ProfileRecoveryChecksCompleted = $true
+      }
+
       Activate-Profile $p
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 200
@@ -660,6 +736,43 @@ function Find-VSCodeExe {
   $command=Get-Command code.exe -ErrorAction SilentlyContinue
   if($command){return $command.Source}
   return $null
+}
+
+function Read-TextFileWithTransientLockRetry(
+  [string]$Path,
+  [int]$TimeoutMilliseconds = 1000
+) {
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMilliseconds)
+  $lastIOException = $null
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $stream = $null
+    $reader = $null
+    try {
+      $stream = [IO.File]::Open(
+        $Path,
+        [IO.FileMode]::Open,
+        [IO.FileAccess]::Read,
+        ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+      )
+      $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true)
+      return $reader.ReadToEnd()
+    } catch [System.IO.IOException] {
+      # VS Code can briefly hold the document while its save/replace completes.
+      # Retry the read; do not treat a sharing violation as a typing success.
+      $lastIOException = $_.Exception.Message
+    } finally {
+      if ($null -ne $reader) {
+        $reader.Dispose()
+      } elseif ($null -ne $stream) {
+        $stream.Dispose()
+      }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  if ($lastIOException) {
+    throw "Could not read '$Path' after ${TimeoutMilliseconds}ms because another process kept it locked: $lastIOException"
+  }
+  throw "Could not read '$Path' within ${TimeoutMilliseconds}ms."
 }
 
 function Test-VSCode(
@@ -700,12 +813,23 @@ function Test-VSCode(
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       $until=[DateTime]::UtcNow.AddSeconds(10);$actual=""
+      $lastVscodeReadError = $null
       do {
-        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
+        if(Test-Path -LiteralPath $file){
+          try {
+            $actual = Read-TextFileWithTransientLockRetry -Path $file -TimeoutMilliseconds 1000
+            $lastVscodeReadError = $null
+          } catch [System.IO.IOException] {
+            # The outer bounded loop continues; persistent locking will produce
+            # a clear diagnostic at the end of the existing 10-second deadline.
+            $lastVscodeReadError = $_.Exception.Message
+          }
+        }
         if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
       } while($actual.TrimEnd() -cne $p.Expected.TrimEnd() -and [DateTime]::UtcNow -lt $until)
       if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){
-        throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."
+        $readDiagnostic = if ($lastVscodeReadError) { " Last file-read error: $lastVscodeReadError" } else { "" }
+        throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'.$readDiagnostic"
       }
       $report.Add("[PASS] VS Code .txt - $($p.Name) - $actual")
       Write-TopbarProgress "VS Code: PASS for $($p.Name)."
@@ -909,7 +1033,13 @@ try {
     Write-TopbarProgress "Top Bar host is alive; beginning five-app physical click sequence."
   }
   if($UseTopbar) {
-    $topbarProfiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic", "Avro Phonetic") })
+    # Avro must be first: this proves English/IME-disabled -> Top Bar Avro
+    # activation works without a preceding Borno selection turning the IME on.
+    $topbarProfiles = @(
+      $profiles | Where-Object { $_.Name -eq "Avro Phonetic" }
+    ) + @(
+      $profiles | Where-Object { $_.Name -eq "Borno Phonetic" }
+    )
     if($topbarProfiles.Count -ne 2 -or @($topbarProfiles | Where-Object { $_.Guid }).Count -ne 2) {
       throw "Top Bar E2E requires exactly the Borno Phonetic and Avro Phonetic profiles."
     }
@@ -917,6 +1047,7 @@ try {
     Write-TopbarProgress "App sequence 1/5: Notepad."
     Write-Host "[TOPBAR E2E] 1/5: real Top Bar click -> Notepad typing."
     Test-Notepad -SelectedProfiles $topbarProfiles
+    $report.Add("[PASS] Top Bar Avro phrase regression: physical typing 'amar sonar bangla' produced the verified Bengali phrase in Notepad.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
     Write-TopbarProgress "App sequence 2/5: Chrome."

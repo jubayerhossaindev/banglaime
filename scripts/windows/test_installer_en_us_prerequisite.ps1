@@ -105,13 +105,15 @@ function Assert-NoInstallationSideEffects([string]$caseName, [string]$installDir
   # The TSF API may leave an empty parent CLSID/LanguageProfile key after
   # unregistering profiles. Only the five actual registered profile GUID keys
   # represent an installation side effect.
-  $profileBasePath = "$profileRegistrationPath\LanguageProfile\0x00000409"
-  foreach ($profileGuid in $subornoProfileGuids) {
-    $profileKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
-      "$profileBasePath\$profileGuid", $false)
-    if ($profileKey) {
-      $profileKey.Dispose()
-      throw "$caseName unexpectedly registered Suborno TSF profile $profileGuid."
+  foreach ($languageId in @("0x00000845", "0x00000409")) {
+    $profileBasePath = "$profileRegistrationPath\LanguageProfile\$languageId"
+    foreach ($profileGuid in $subornoProfileGuids) {
+      $profileKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
+        "$profileBasePath\$profileGuid", $false)
+      if ($profileKey) {
+        $profileKey.Dispose()
+        throw "$caseName unexpectedly registered Suborno TSF profile $profileGuid under $languageId."
+      }
     }
   }
 }
