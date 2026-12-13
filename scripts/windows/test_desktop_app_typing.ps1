@@ -925,7 +925,8 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
   $exe=Join-Path $env:WINDIR "System32\notepad.exe"
   if(!(Test-Path $exe)){throw "Notepad.exe is unavailable."}
   foreach($p in $SelectedProfiles) {
-    Write-TopbarProgress "Notepad: preparing profile $($p.Name) before launching the TSF client."
+    Write-TopbarProgress "Notepad: selecting the session TSF profile before launching Notepad."
+    if (-not $KeepCurrentProfile -and -not $UseTopbar) { Activate-Profile $p }
     $file=Join-Path $env:RUNNER_TEMP ("suborno-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
     $leaf=[IO.Path]::GetFileName($file)
@@ -939,12 +940,14 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     } while(!$window -and [DateTime]::UtcNow -lt $until)
     if(!$window){throw "Notepad window not found for $leaf."}
     try {
-      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       if (-not $KeepCurrentProfile) {
-        Ensure-SubornoProfileSelected $p $window.MainWindowHandle "Notepad"
-        if ($UseTopbar) { Activate-Profile $p }
-        [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+        if ($UseTopbar) { Ensure-SubornoProfileSelected $p $window.MainWindowHandle "Notepad" }
+        else { Assert-TargetApplicationSession $window.MainWindowHandle "Notepad" | Out-Null }
+      } else {
+        Assert-TargetApplicationSession $window.MainWindowHandle "Notepad" | Out-Null
       }
+      Wait-ForTargetSubstituteLayout $window.MainWindowHandle "Notepad"
       if ($UseTopbar) {
         Write-TsfActivationDiagnostics ([uint32]$window.Id) "Notepad"
       } else {
@@ -984,6 +987,13 @@ function Test-Browser(
   [switch]$KeepCurrentProfile
 ) {
   if(!(Test-Path $driverPath)){throw "$browser driver not found: $driverPath"}
+  $profilePreactivatedBeforeLaunch = $false
+  $profilePreactivatedGuid = $null
+  if (-not $KeepCurrentProfile -and -not $UseTopbar -and $SelectedProfiles.Count -gt 0) {
+    Activate-Profile $SelectedProfiles[0]
+    $profilePreactivatedBeforeLaunch = $true
+    $profilePreactivatedGuid = $SelectedProfiles[0].Guid.ToUpperInvariant()
+  }
   Write-TopbarProgress "${browser}: starting WebDriver/browser session."
   $title="Suborno TSF Browser Typing Validation"
   $htmlPath=Join-Path $env:RUNNER_TEMP "suborno-browser-typing.html"
@@ -1017,14 +1027,15 @@ function Test-Browser(
       if(!$window){Start-Sleep -Milliseconds 250}
     } while(!$window -and [DateTime]::UtcNow -lt $until)
     if(!$window){throw "Visible $browser application window not found."}
-    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
     Start-Sleep -Milliseconds 250
 
     foreach($p in $SelectedProfiles) {
       Write-TopbarProgress "${browser}: starting profile $($p.Name)."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       Start-Sleep -Milliseconds 250
-      $profileSelectedForThisLayout = $false
+      $profileSelectedForThisLayout = $profilePreactivatedBeforeLaunch -and
+        $p.Guid.ToUpperInvariant() -ceq $profilePreactivatedGuid
 
       foreach($field in @(@{Css="#tsf-input";Name="input";Id="tsf-input"},@{Css="#tsf-area";Name="textarea";Id="tsf-area"})) {
         Write-TopbarProgress "${browser}: preparing $($field.Name) for $($p.Name)."
@@ -1060,8 +1071,8 @@ function Test-Browser(
         }
 
         if (-not $profileSelectedForThisLayout -and -not $KeepCurrentProfile) {
-          Ensure-SubornoProfileSelected $p $window.MainWindowHandle $browser
-          if ($UseTopbar) { Activate-Profile $p }
+          if ($UseTopbar) { Ensure-SubornoProfileSelected $p $window.MainWindowHandle $browser }
+          else { Activate-Profile $p }
           [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
           $null = WD $base "POST" "/session/$session/element/$element/click" @{}
           $focusDeadline = [DateTime]::UtcNow.AddSeconds(3)
@@ -1080,6 +1091,7 @@ function Test-Browser(
         }
 
         $browserPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($window.MainWindowHandle)
+        Assert-TargetApplicationSession $window.MainWindowHandle $browser | Out-Null
         if ($UseTopbar) {
           Write-TsfActivationDiagnostics $browserPid $browser
         } else {
