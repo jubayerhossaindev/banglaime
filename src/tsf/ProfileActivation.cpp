@@ -32,6 +32,17 @@ HRESULT CreateProfileManager(ITfInputProcessorProfileMgr** manager) noexcept {
   return result;
 }
 
+bool ShouldInjectActivationFailure() noexcept {
+#if defined(SUBORNO_TSF_TESTING)
+  wchar_t value[2]{};
+  const DWORD length = GetEnvironmentVariableW(
+      L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", value, ARRAYSIZE(value));
+  return length > 0 && value[0] != L'0';
+#else
+  return false;
+#endif
+}
+
 HRESULT RestoreWithManager(
     ITfInputProcessorProfileMgr* manager,
     const TF_INPUTPROCESSORPROFILE& profile) noexcept {
@@ -123,11 +134,15 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
       }
 
       if (SUCCEEDED(result)) {
-        constexpr DWORD flags = TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION |
-            TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
-        result = manager->ActivateProfile(
-            TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
-            SubornoTSFCLSID, *guid, nullptr, flags);
+        if (ShouldInjectActivationFailure()) {
+          result = E_FAIL;
+        } else {
+          constexpr DWORD flags = TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION |
+              TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+          result = manager->ActivateProfile(
+              TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
+              SubornoTSFCLSID, *guid, nullptr, flags);
+        }
       }
 
       if (result != S_OK && deactivatedPrevious && hadPreviousProfile) {

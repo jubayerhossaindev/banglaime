@@ -72,7 +72,9 @@ if(WIN32)
   )
   target_include_directories(suborno_tsf_profile_activate PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   target_link_libraries(suborno_tsf_profile_activate PRIVATE ole32 oleaut32 shell32 advapi32)
-  target_compile_definitions(suborno_tsf_profile_activate PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
+  target_compile_definitions(suborno_tsf_profile_activate PRIVATE
+    UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00 SUBORNO_TSF_TESTING=1
+  )
   if(MSVC)
     target_compile_options(suborno_tsf_profile_activate PRIVATE /W4 /WX /utf-8 /permissive-)
   endif()

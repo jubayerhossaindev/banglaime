@@ -230,6 +230,11 @@ jobs:
             throw "Exact active Windows input profile capture/restore regression failed."
           }
 
+          & $activator --verify-failed-activation-recovery
+          if ($LASTEXITCODE -ne 0) {
+            throw "Injected TSF activation-failure recovery regression failed."
+          }
+
 
       - name: Verify real Bengali typing in WordPad with all five layouts
         shell: pwsh

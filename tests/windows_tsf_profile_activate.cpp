@@ -67,12 +67,16 @@ int wmain(int argc, wchar_t** argv) {
       argc == 3 && std::wcscmp(argv[1], L"--verify-active") == 0;
   const bool verifyRestoreActiveProfile =
       argc == 2 && std::wcscmp(argv[1], L"--verify-restore-active") == 0;
+  const bool verifyFailedActivationRecovery =
+      argc == 2 && std::wcscmp(argv[1], L"--verify-failed-activation-recovery") == 0;
   DWORD holdMilliseconds = 0;
   if (!verifyActiveProfile && !verifyRestoreActiveProfile &&
+      !verifyFailedActivationRecovery &&
       !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
     std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\n"
                << L"       SubornoTsfProfileActivate.exe --verify-active {PROFILE-GUID}\n"
-               << L"       SubornoTsfProfileActivate.exe --verify-restore-active\n";
+               << L"       SubornoTsfProfileActivate.exe --verify-restore-active\n"
+               << L"       SubornoTsfProfileActivate.exe --verify-failed-activation-recovery\n";
     return 2;
   }
 
@@ -131,6 +135,100 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     std::wcout << L"[PASS] exact active Windows input profile capture/restore verified.\n";
+    CoUninitialize();
+    return 0;
+  }
+
+  if (verifyFailedActivationRecovery) {
+    HRESULT hr = S_OK;
+    const auto sameProfile = [](const suborno::tsf::ActiveInputProfile& left,
+                                const suborno::tsf::ActiveInputProfile& right) {
+      return left.valid && right.valid &&
+          left.profile.dwProfileType == right.profile.dwProfileType &&
+          left.profile.langid == right.profile.langid &&
+          IsEqualCLSID(left.profile.clsid, right.profile.clsid) &&
+          IsEqualGUID(left.profile.guidProfile, right.profile.guidProfile) &&
+          left.profile.hkl == right.profile.hkl;
+    };
+
+    suborno::tsf::ActiveInputProfile originalWindowsProfile{};
+    hr = suborno::tsf::CaptureActiveInputProfile(originalWindowsProfile);
+    if (hr != S_OK || !originalWindowsProfile.valid) {
+      std::wcerr << L"FAIL: no active Windows input profile was available for recovery test.\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    hr = suborno::tsf::ActivateLayoutProfile(
+        suborno::engine::LayoutId::BornoPhonetic);
+    if (hr != S_OK) {
+      std::wcerr << L"FAIL: could not activate Borno before injecting reactivation failure.\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    suborno::tsf::ActiveInputProfile activeBorno{};
+    hr = suborno::tsf::CaptureActiveInputProfile(activeBorno);
+    if (hr != S_OK || !activeBorno.valid ||
+        activeBorno.profile.dwProfileType != TF_PROFILETYPE_INPUTPROCESSOR ||
+        !IsEqualCLSID(activeBorno.profile.clsid, suborno::tsf::SubornoTSFCLSID) ||
+        !IsEqualGUID(activeBorno.profile.guidProfile, suborno::tsf::GuidProfileSuborno)) {
+      std::wcerr << L"FAIL: Borno was not the active profile before the failure test.\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    if (!SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", L"1")) {
+      std::wcerr << L"FAIL: could not enable the isolated activation-failure injection.\n";
+      CoUninitialize();
+      return 1;
+    }
+    const HRESULT sameProfileFailure =
+        suborno::tsf::ActivateLayoutProfile(suborno::engine::LayoutId::BornoPhonetic);
+    SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", nullptr);
+    if (sameProfileFailure == S_OK) {
+      std::wcerr << L"FAIL: same-profile activation failure was not injected.\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    suborno::tsf::ActiveInputProfile restoredBorno{};
+    hr = suborno::tsf::CaptureActiveInputProfile(restoredBorno);
+    if (hr != S_OK || !sameProfile(activeBorno, restoredBorno)) {
+      std::wcerr << L"FAIL: previously active Suborno profile was not restored after deactivation failure.\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    if (!SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", L"1")) {
+      std::wcerr << L"FAIL: could not enable the isolated layout activation failure.\n";
+      CoUninitialize();
+      return 1;
+    }
+    const HRESULT layoutFailure =
+        suborno::tsf::ActivateLayoutProfile(suborno::engine::LayoutId::AvroPhonetic);
+    SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", nullptr);
+    if (layoutFailure == S_OK) {
+      std::wcerr << L"FAIL: requested layout activation failure was not injected.\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    hr = suborno::tsf::RestoreActiveInputProfile(originalWindowsProfile);
+    if (hr != S_OK) {
+      std::wcerr << L"FAIL: caller could not restore the Windows input profile after layout failure.\n";
+      CoUninitialize();
+      return 1;
+    }
+    suborno::tsf::ActiveInputProfile restoredWindowsProfile{};
+    hr = suborno::tsf::CaptureActiveInputProfile(restoredWindowsProfile);
+    if (hr != S_OK || !sameProfile(originalWindowsProfile, restoredWindowsProfile)) {
+      std::wcerr << L"FAIL: original Windows input profile was not restored after layout failure.\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    std::wcout << L"[PASS] injected same-profile reactivation failure and caller rollback both restored the exact prior input profile.\n";
     CoUninitialize();
     return 0;
   }
