@@ -23,7 +23,9 @@ Native 64-bit Windows Bangla Input Method Editor (IME) written in **C++23**, **W
 
 Suborno follows BornoTSF's profile identity: its five TSF profiles use **Bangla (Bangladesh)** LANGID `0x0845`. Their substitute keyboard is the existing built-in English (US) keyboard layout `00000409`; this is a keyboard-layout mapping, not an English TSF profile alias.
 
-The Windows input selector must select the registered **Bangla (Bangladesh) → Suborno** profile before Suborno can receive keystrokes. With an unrelated input language such as English (US) currently selected, Windows TSF will not immediately activate a Bengali `0x0845` profile. Suborno does not create hidden `0x0409` aliases to bypass that Windows behavior. The Top Bar chooses the internal Suborno layout after the Bengali TSF profile is active.
+The Windows user input-language list must contain **Bangla (Bangladesh)** (`bn-BD`) and the Windows input selector must select **Bangla (Bangladesh) → Suborno** before Suborno can receive keystrokes. Windows' built-in Bangla input-locale mapping is `0845:00000445`; Suborno's own TSF profile uses the built-in US keyboard `00000409` as its substitute. These are separate identifiers. With an unrelated input language such as English (US) currently selected, Windows TSF will not immediately activate a Bengali `0x0845` profile. Suborno does not create hidden `0x0409` aliases to bypass that Windows behavior. The Top Bar chooses the internal Suborno layout after the Bengali TSF profile is active.
+ 
+Adding `bn-BD` to the Windows user input-language list is a Windows user setting, not a Suborno installer action. Suborno Setup does not edit that list, change the display language, or invoke a language-pack installation.
 
 The installer does **not** install a Bengali language pack, change the Windows display language, or modify the user's preferred-language list.
 
