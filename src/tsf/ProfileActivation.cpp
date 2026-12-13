@@ -96,43 +96,35 @@ HRESULT QueryActiveInputProfileFresh(
   return result;
 }
 
-HRESULT QueryActiveSubornoLanguageProfile(
-    LANGID* languageId, GUID* profileGuid) noexcept {
-  if (!languageId || !profileGuid) return E_POINTER;
-  *languageId = 0;
-  *profileGuid = GUID_NULL;
-
-  ITfInputProcessorProfiles* profiles = nullptr;
-  const HRESULT createResult = CoCreateInstance(
-      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-      IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&profiles));
-  if (FAILED(createResult) || !profiles) {
-    if (profiles) profiles->Release();
-    return FAILED(createResult) ? createResult : E_UNEXPECTED;
-  }
-
-  const HRESULT result = profiles->GetActiveLanguageProfile(
-      SubornoTSFCLSID, languageId, profileGuid);
-  profiles->Release();
-  return result;
+bool IsExpectedActiveSubornoProfile(
+    const TF_INPUTPROCESSORPROFILE& profile,
+    REFGUID expectedProfile) noexcept {
+  return profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+      profile.langid == TEXTSERVICE_LANGID &&
+      IsEqualCLSID(profile.clsid, SubornoTSFCLSID) &&
+      IsEqualGUID(profile.guidProfile, expectedProfile) &&
+      (profile.dwFlags & TF_IPP_FLAG_ACTIVE) != 0 &&
+      (profile.dwFlags & TF_IPP_FLAG_ENABLED) != 0;
 }
 
-bool WaitForActiveSubornoLanguageProfile(
-    REFGUID expectedProfile, DWORD timeoutMilliseconds = 3000) noexcept {
+bool WaitForActiveSubornoProfile(
+    REFGUID expectedProfile, DWORD timeoutMilliseconds = 10000) noexcept {
+  // Do not verify activation with GetActiveLanguageProfile from the caller's
+  // own text-service context. Observe the actual active keyboard profile
+  // through a fresh profile-manager instance, matching the independent
+  // observer check used by Windows TSF clients.
   const ULONGLONG deadline = GetTickCount64() + timeoutMilliseconds;
   ULONGLONG firstMatchAt = 0;
   unsigned consecutiveMatches = 0;
   do {
-    LANGID activeLanguage = 0;
-    GUID activeProfile = GUID_NULL;
-    const HRESULT queryResult =
-        QueryActiveSubornoLanguageProfile(&activeLanguage, &activeProfile);
+    TF_INPUTPROCESSORPROFILE active{};
+    const HRESULT queryResult = QueryActiveInputProfileFresh(active);
     const ULONGLONG now = GetTickCount64();
-    if (queryResult == S_OK && activeLanguage == TEXTSERVICE_LANGID &&
-        IsEqualGUID(activeProfile, expectedProfile)) {
+    if (queryResult == S_OK &&
+        IsExpectedActiveSubornoProfile(active, expectedProfile)) {
       if (consecutiveMatches == 0) firstMatchAt = now;
       ++consecutiveMatches;
-      if (consecutiveMatches >= 5 && now - firstMatchAt >= 300ULL) {
+      if (consecutiveMatches >= 3 && now - firstMatchAt >= 1000ULL) {
         return true;
       }
     } else {
@@ -142,7 +134,7 @@ bool WaitForActiveSubornoLanguageProfile(
 
     if (now >= deadline) break;
     const DWORD remaining = static_cast<DWORD>(
-        (deadline - now) > 75ULL ? 75ULL : (deadline - now));
+        (deadline - now) > 100ULL ? 100ULL : (deadline - now));
     MsgWaitForMultipleObjectsEx(0, nullptr, remaining, QS_ALLINPUT,
                                 MWMO_INPUTAVAILABLE);
     MSG message{};
@@ -438,15 +430,12 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
     if (FAILED(captureResult) && captureResult != S_FALSE) {
       result = captureResult;
     } else {
-      LANGID activeSubornoLanguage = 0;
-      GUID activeSubornoGuid = GUID_NULL;
+      TF_INPUTPROCESSORPROFILE activeSubornoProfile{};
       const HRESULT activeSubornoResult =
-          QueryActiveSubornoLanguageProfile(
-              &activeSubornoLanguage, &activeSubornoGuid);
+          QueryActiveInputProfileFresh(activeSubornoProfile);
       const bool isAlreadyActive =
           activeSubornoResult == S_OK &&
-          activeSubornoLanguage == activationLanguageId &&
-          IsEqualGUID(activeSubornoGuid, *guid);
+          IsExpectedActiveSubornoProfile(activeSubornoProfile, *guid);
 
       if (FAILED(activeSubornoResult) && activeSubornoResult != S_FALSE) {
         result = activeSubornoResult;
@@ -477,7 +466,7 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
       }
 
       if (result == S_OK && injectionMode != 2 &&
-          !WaitForActiveSubornoLanguageProfile(*guid)) {
+          !WaitForActiveSubornoProfile(*guid)) {
         result = HRESULT_FROM_WIN32(ERROR_RETRY);
       }
 
