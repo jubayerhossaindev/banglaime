@@ -285,6 +285,21 @@ bool RunLayoutTest(HWND hostWindow,
     return false;
   }
 
+  // Check that TSF actually applied the profile's registered substitute HKL
+  // to this editor thread rather than leaving the native Bangla keyboard active.
+  const HKL activeThreadLayout = GetKeyboardLayout(0);
+  std::cerr << "[DIAG] " << testCase.name
+            << ": profile LANGID=0x" << std::hex << activeProfile.langid
+            << ", substitute HKL=0x" << reinterpret_cast<ULONG_PTR>(activeProfile.hklSubstitute)
+            << ", editor thread HKL=0x" << reinterpret_cast<ULONG_PTR>(activeThreadLayout)
+            << std::dec << '\n';
+  if (!activeProfile.hklSubstitute || activeThreadLayout != activeProfile.hklSubstitute) {
+    std::cerr << "[FAIL] " << testCase.name
+              << " did not apply its registered substitute keyboard to the focused Rich Edit thread.\n";
+    DumpServiceDiagnostics();
+    return false;
+  }
+
   if (!SendText(testCase.input, keyboardLayout)) {
     std::cerr << "[FAIL] SendInput for ";
     std::cerr << testCase.name;
