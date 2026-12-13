@@ -189,11 +189,11 @@ int wmain(int argc, wchar_t** argv) {
       break;
     }
     if (!ComRegistrationMatches(true) ||
-        !ProfilesMatch(std::array<bool, 5>{true, false, false, false, false})) {
-      std::wcerr << L"[FAIL] Profile failure did not preserve the failed profile and COM registration.\n";
+        !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true})) {
+      std::wcerr << L"[FAIL] Atomic all-profile unregister failure changed profile or COM registration state.\n";
       break;
     }
-    std::wcout << L"[PASS] Profile failure propagated; partial cleanup stayed registered and retryable.\n";
+    std::wcout << L"[PASS] Profile failure propagated; all profiles and COM registration stayed intact and retryable.\n";
 
     if (!SetFailureMode(L"categories")) break;
     hr = unregisterServer();
