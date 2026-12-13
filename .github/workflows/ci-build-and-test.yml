@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, master]
   pull_request:
-    branches: [main, master]
+    branches: [main, master, fix/avro-topbar-ime-activation]
   workflow_dispatch:
 
 permissions:
@@ -427,6 +427,7 @@ jobs:
           }
           Write-Host "PASS: simulated partial repair: legacy COM remains, five TSF profiles were registered, but the machine CTF/TIP tree is absent."
 
+          $languagesBeforeSetup = @(Get-WinUserLanguageList | ForEach-Object { [string]$_.LanguageTag })
           $installLog = Join-Path $env:RUNNER_TEMP "suborno-install-1.0.8.log"
           $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $installLog + '"'
           Write-Host "E2E: retrying silent Setup after the DLL lock has been released."
@@ -435,6 +436,11 @@ jobs:
           if ($install.ExitCode -ne 0) {
             throw "Fresh Suborno 1.0.8 installation failed after releasing the legacy DLL lock; exit code $($install.ExitCode)"
           }
+          $languagesAfterSetup = @(Get-WinUserLanguageList | ForEach-Object { [string]$_.LanguageTag })
+          if (($languagesAfterSetup -join "|") -ne ($languagesBeforeSetup -join "|")) {
+            throw "Suborno Setup modified the Windows user language list. Before=[$($languagesBeforeSetup -join ', ')]; After=[$($languagesAfterSetup -join ', ')]"
+          }
+          Write-Host "PASS: installer did not add or modify any Windows user language or language pack."
 
           foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "SubornoTsfCleanup.exe", "unins000.exe")) {
             $path = Join-Path $installDir $file
