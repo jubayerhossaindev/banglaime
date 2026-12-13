@@ -511,14 +511,14 @@ jobs:
           if (Test-Path $languageProfileRoot) {
             $registeredLanguageIds = @(Get-ChildItem -LiteralPath $languageProfileRoot -ErrorAction Stop | Select-Object -ExpandProperty PSChildName)
           }
-          if ($registeredLanguageIds.Count -ne 1 -or $registeredLanguageIds[0] -ine "0x00000409") {
+          if ($registeredLanguageIds.Count -ne 1 -or $registeredLanguageIds[0] -ine "0x00000445") {
             $foundLanguageIds = if ($registeredLanguageIds.Count -gt 0) { $registeredLanguageIds -join ", " } else { "<none>" }
-            throw "Suborno TSF profiles must be registered only under English (US) 0x0409; found: $foundLanguageIds"
+            throw "Suborno TSF profiles must be registered only under Bengali (Bangladesh) 0x0445; found: $foundLanguageIds"
           }
-          $englishProfileBase = Join-Path $languageProfileRoot "0x00000409"
+          $bengaliProfileBase = Join-Path $languageProfileRoot "0x00000445"
           foreach ($guid in $profiles) {
-            if (-not (Test-Path (Join-Path $englishProfileBase $guid))) {
-              throw "Fresh 1.0.8 profile missing under existing English (US): $guid"
+            if (-not (Test-Path (Join-Path $bengaliProfileBase $guid))) {
+              throw "Fresh 1.0.8 profile missing under Bengali (Bangladesh) TSF identity: $guid"
             }
           }
 
@@ -528,9 +528,18 @@ jobs:
           New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerRemovalSentinel" -Value "delete-me" -PropertyType String -Force | Out-Null
           New-Item -ItemType Directory -Path (Split-Path $sentinelFile) -Force | Out-Null
           Set-Content -LiteralPath $sentinelFile -Value "delete-me"
-          Write-Host "PASS: fresh 1.0.8 installed; EXE/DLL versions, COM registration, five 0x0409 profiles and uninstall-removal markers seeded."
+          Write-Host "PASS: fresh 1.0.8 installed; EXE/DLL versions, COM registration, five 0x0445 profiles and uninstall-removal markers seeded."
 
-      - name: Verify all five layouts type under their individual English (US) TSF profiles
+      - name: Verify BornoTSF profile mapping and absence of a Suborno tray indicator
+        shell: pwsh
+        run: |
+          $verifier = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
+          & $verifier --verify-registration
+          if ($LASTEXITCODE -ne 0) {
+            throw "BornoTSF profile mapping / no-tray-indicator verification failed."
+          }
+
+      - name: Verify all five layouts type under Bengali TSF profiles with the English (US) substitute
         shell: pwsh
         run: |
           $inputTest = (Resolve-Path "build\win-x64-release\suborno_tsf_input_smoke.exe").Path
@@ -555,7 +564,7 @@ jobs:
               throw "The five-profile TSF smoke test did not report PASS for $layout."
             }
           }
-          Write-Host "PASS: all five keyboard layouts produced real Bengali text under five TSF profiles attached to the existing English (US) language."
+          Write-Host "PASS: all five keyboard layouts produced real Bengali text under five Bengali (0x0445) TSF profiles using the built-in English (US) substitute keyboard."
 
       - name: Provision VS Code and Windows Terminal for real keyboard E2E
         shell: pwsh

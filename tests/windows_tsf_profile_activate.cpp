@@ -87,14 +87,17 @@ int wmain(int argc, wchar_t** argv) {
       argc == 2 && std::wcscmp(argv[1], L"--verify-restore-active") == 0;
   const bool verifyFailedActivationRecovery =
       argc == 2 && std::wcscmp(argv[1], L"--verify-failed-activation-recovery") == 0;
+  const bool verifyRegistration =
+      argc == 2 && std::wcscmp(argv[1], L"--verify-registration") == 0;
   DWORD holdMilliseconds = 0;
   if (!verifyActiveProfile && !verifyRestoreActiveProfile &&
-      !verifyFailedActivationRecovery &&
+      !verifyFailedActivationRecovery && !verifyRegistration &&
       !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
     std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\n"
                << L"       SubornoTsfProfileActivate.exe --verify-active {PROFILE-GUID}\n"
                << L"       SubornoTsfProfileActivate.exe --verify-restore-active\n"
-               << L"       SubornoTsfProfileActivate.exe --verify-failed-activation-recovery\n";
+               << L"       SubornoTsfProfileActivate.exe --verify-failed-activation-recovery\n"
+               << L"       SubornoTsfProfileActivate.exe --verify-registration\n";
     return 2;
   }
 
@@ -103,6 +106,122 @@ int wmain(int argc, wchar_t** argv) {
     std::wcerr << L"FAIL: STA COM initialization HRESULT=0x" << std::hex
                << static_cast<unsigned long>(apartmentResult) << L"\n";
     return 1;
+  }
+
+  if (verifyRegistration) {
+    HKL expectedSubstitute =
+        LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
+    if (!expectedSubstitute) {
+      const DWORD error = GetLastError();
+      std::wcerr << L"FAIL: built-in English (US) substitute keyboard could not be loaded; error="
+                 << std::dec << error << L"\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    ITfInputProcessorProfileMgr* profileManager = nullptr;
+    HRESULT hr = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfileMgr,
+        reinterpret_cast<void**>(&profileManager));
+    if (FAILED(hr) || !profileManager) {
+      std::wcerr << L"FAIL: could not create the TSF profile manager; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      if (profileManager) profileManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+
+    bool passed = true;
+    for (const Entry& entry : profiles) {
+      TF_INPUTPROCESSORPROFILE registered{};
+      hr = profileManager->GetProfile(
+          TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
+          suborno::tsf::SubornoTSFCLSID, *entry.guid, nullptr, &registered);
+      if (hr != S_OK) {
+        std::wcerr << L"[FAIL] " << entry.name
+                   << L": TSF profile lookup HRESULT=0x" << std::hex
+                   << static_cast<unsigned long>(hr) << L"\n";
+        passed = false;
+        continue;
+      }
+
+      const bool correctMapping =
+          registered.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+          registered.langid == TEXTSERVICE_LANGID &&
+          registered.hklSubstitute == expectedSubstitute;
+      if (!correctMapping) {
+        std::wcerr << L"[FAIL] " << entry.name
+                   << L": LANGID=0x" << std::hex << registered.langid
+                   << L"; substitute HKL=0x"
+                   << reinterpret_cast<ULONG_PTR>(registered.hklSubstitute)
+                   << L"; expected US HKL=0x"
+                   << reinterpret_cast<ULONG_PTR>(expectedSubstitute) << L"\n";
+        passed = false;
+      } else {
+        std::wcout << L"[PASS] " << entry.name
+                   << L": LANGID=0x" << std::hex << registered.langid
+                   << L"; built-in US substitute HKL=0x"
+                   << reinterpret_cast<ULONG_PTR>(registered.hklSubstitute) << L"\n";
+      }
+    }
+    profileManager->Release();
+
+    ITfCategoryMgr* categoryManager = nullptr;
+    hr = CoCreateInstance(
+        CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfCategoryMgr, reinterpret_cast<void**>(&categoryManager));
+    if (FAILED(hr) || !categoryManager) {
+      std::wcerr << L"FAIL: could not create the TSF category manager; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      if (categoryManager) categoryManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+
+    IEnumGUID* categories = nullptr;
+    hr = categoryManager->EnumCategoriesInItem(
+        suborno::tsf::SubornoTSFCLSID, &categories);
+    if (FAILED(hr) || !categories) {
+      std::wcerr << L"FAIL: could not enumerate Suborno TSF categories; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      if (categories) categories->Release();
+      categoryManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+
+    bool hasSystemTrayCapability = false;
+    while (true) {
+      GUID category{};
+      ULONG fetched = 0;
+      hr = categories->Next(1, &category, &fetched);
+      if (hr == S_FALSE) break;
+      if (FAILED(hr) || fetched != 1) {
+        std::wcerr << L"FAIL: TSF category enumeration failed; HRESULT=0x"
+                   << std::hex << static_cast<unsigned long>(hr) << L"\n";
+        passed = false;
+        break;
+      }
+      if (IsEqualGUID(category, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT)) {
+        hasSystemTrayCapability = true;
+      }
+    }
+    categories->Release();
+    categoryManager->Release();
+
+    if (hasSystemTrayCapability) {
+      std::wcerr << L"[FAIL] Suborno unexpectedly registers TSF System Tray capability.\n";
+      passed = false;
+    } else {
+      std::wcout << L"[PASS] Suborno does not register TSF System Tray capability.\n";
+    }
+
+    if (passed) {
+      std::wcout << L"PASS: five Borno-style Bengali profiles use the built-in English (US) substitute without a Suborno TSF tray indicator.\n";
+    }
+    CoUninitialize();
+    return passed ? 0 : 1;
   }
 
   if (verifyRestoreActiveProfile) {

@@ -11,7 +11,6 @@
 
 namespace suborno::tsf {
 
-class LangBarItemButton;
 
 class SubornoTSF final : public ITfTextInputProcessorEx,
                          public ITfThreadMgrEventSink,
@@ -165,8 +164,6 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
   void UninitThreadFocusSink();
   bool InitFunctionProvider();
   void UninitFunctionProvider();
-  bool InitLanguageBar();
-  void UninitLanguageBar();
   bool InitDisplayAttributeGuidAtom();
 
   ITfThreadMgr* pThreadMgr_ = nullptr;
@@ -176,7 +173,6 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
   ITfComposition* pComposition_ = nullptr;
   ITfContext* pContext_ = nullptr;
   ITfContext* pTextEditSinkContext_ = nullptr;
-  LangBarItemButton* pLangBarButton_ = nullptr;
 
   DWORD threadMgrEventSinkCookie_ = TF_INVALID_COOKIE;
   DWORD textEditSinkCookie_ = TF_INVALID_COOKIE;

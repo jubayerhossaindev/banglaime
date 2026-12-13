@@ -199,7 +199,7 @@ var
 begin
   Result := True;
 
-  { TSF profiles are intentionally registered under the existing English (US) language only. }
+  { TSF profiles use Bengali (Bangladesh) identity with the built-in English (US) keyboard as substitute; no Bengali language pack is installed. }
   if not HasUsEnglishInputMethod() then
   begin
     Log('Blocked setup: configure English (United States) with the standard US keyboard before installing Suborno.');
@@ -212,7 +212,7 @@ begin
     MsgBox(
       'Suborno 1.0.8 requires English (United States) with the standard US keyboard (0409:00000409) in the current Windows user language list.' + #13#10 + #13#10 +
       'Open Settings > Time & language > Language & region, add English (United States), and ensure the US keyboard is present. Then run this installer again.' + #13#10 + #13#10 +
-      'Suborno will not add a Bengali Windows language or change your Windows display language.',
+      'Suborno will not install a Bengali Windows language pack or change your Windows display language. Its TSF profiles use the built-in US keyboard as their substitute layout.',
       mbError,
       MB_OK);
     Result := False;
@@ -245,7 +245,7 @@ function IsTsfProfileRegistered(const ProfileGuid: String): Boolean;
 var
   ProfileKey: String;
 begin
-  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000445\' + ProfileGuid;
   Result := RegKeyExists(HKLM64, ProfileKey);
 end;
 

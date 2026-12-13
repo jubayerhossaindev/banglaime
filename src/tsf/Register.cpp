@@ -25,7 +25,6 @@ const std::array<GUID, 7> kSupportCategories = {
     GUID_TFCAT_TIPCAP_COMLESS,
     GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
     GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
-    GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
 };
 
 struct ProfileItem {
@@ -66,7 +65,8 @@ HRESULT UnregisterProfileSet(
     ITfInputProcessorProfiles* profiles,
     LANGID languageId) {
   if (!profileManager || !profiles) return E_POINTER;
-  if (languageId != TEXTSERVICE_LANGID) return E_INVALIDARG;
+  if (languageId != TEXTSERVICE_LANGID &&
+      languageId != LEGACY_TEXTSERVICE_LANGID) return E_INVALIDARG;
 
 #ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
   if (ShouldInjectUnregisterFailure(L"profiles")) {
@@ -177,12 +177,17 @@ HRESULT RegisterProfiles() {
     return FAILED(hr) ? hr : E_UNEXPECTED;
   }
 
-  // Do not assign an HKL substitute to these profiles. RegisterProfile's
-  // hklSubstitute associates the TIP with a Windows keyboard layout; using the
-  // built-in 00000409 layout here makes TSF resolve an explicit request to
-  // restore that keyboard profile back to Suborno instead. Suborno's own
-  // TranslateVirtualKey implementation independently loads 00000409 for
-  // physical-key translation, so this substitution is unnecessary.
+  // Match BornoTSF's profile mapping: Bengali (Bangladesh) is the
+  // text-service language, and the built-in US keyboard is its substitute.
+  // Loading the existing layout does not install a Windows language pack.
+  HKL substituteLayout =
+      LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
+  if (!substituteLayout) {
+    const DWORD error = GetLastError();
+    profiles->Release();
+    profileManager->Release();
+    return HRESULT_FROM_WIN32(error != ERROR_SUCCESS ? error : ERROR_NOT_SUPPORTED);
+  }
   wchar_t iconFile[MAX_PATH]{};
   const DWORD iconLength = GetModuleFileNameW(g_dllInstance, iconFile, ARRAYSIZE(iconFile));
   if (iconLength == 0 || iconLength >= ARRAYSIZE(iconFile)) {
@@ -198,7 +203,7 @@ HRESULT RegisterProfiles() {
         SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid,
         item.description, static_cast<ULONG>(descriptionLength),
         iconFile, iconLength, static_cast<ULONG>(-1),
-        nullptr, 0, TRUE, 0);
+        substituteLayout, 0, TRUE, 0);
     if (FAILED(hr)) break;
 
     hr = profiles->EnableLanguageProfile(
@@ -238,8 +243,15 @@ HRESULT UnregisterProfiles() {
     return FAILED(hr) ? hr : E_UNEXPECTED;
   }
 
-  const HRESULT profileCleanupResult =
+  HRESULT profileCleanupResult =
       UnregisterProfileSet(profileManager, profiles, TEXTSERVICE_LANGID);
+  if (SUCCEEDED(profileCleanupResult) &&
+      LEGACY_TEXTSERVICE_LANGID != TEXTSERVICE_LANGID) {
+    // Remove profiles left by earlier Suborno builds that used en-US as the
+    // profile LANGID. This makes upgrade and repeated uninstall idempotent.
+    profileCleanupResult =
+        UnregisterProfileSet(profileManager, profiles, LEGACY_TEXTSERVICE_LANGID);
+  }
   profiles->Release();
   profileManager->Release();
   return profileCleanupResult;
