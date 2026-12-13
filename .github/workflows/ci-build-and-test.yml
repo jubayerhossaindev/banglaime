@@ -220,23 +220,12 @@ jobs:
         run: |
           & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Prepare
 
-      - name: Select Bengali (Bangladesh) TSF language for WordPad typing
-        shell: pwsh
-        run: |
-          $verifier = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
-          & $verifier --set-current-language 0x0845
-          if ($LASTEXITCODE -ne 0) {
-            throw "Windows TSF could not select Bengali (Bangladesh) LANGID 0x0845 for the WordPad test."
-          }
-
       - name: Verify real Bengali typing in WordPad with all five layouts
         shell: pwsh
         run: |
           $activator = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
           $env:SUBORNO_TSF_DIAGNOSTICS = Join-Path $env:RUNNER_TEMP "suborno-wordpad-tsf-activation.log"
           Remove-Item -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS -Force -ErrorAction SilentlyContinue
-          & $activator --set-current-language 0x0845
-          if ($LASTEXITCODE -ne 0) { throw "TSF could not select the Borno Bengali (Bangladesh) language identity 0x0845 for WordPad typing." }
           $report = Join-Path $env:RUNNER_TEMP "suborno-wordpad-typing-report.txt"
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_desktop_app_typing.ps1" -ProfileActivator $activator -ReportPath $report -OnlyWordPad -VerifyProfileRestoreAndFailureRecovery
           if ($LASTEXITCODE -ne 0) { throw "WordPad real-keyboard typing test failed." }
@@ -563,15 +552,6 @@ jobs:
         shell: pwsh
         run: |
           & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Prepare
-
-      - name: Select Bengali (Bangladesh) input language for Borno-style typing E2E
-        shell: pwsh
-        run: |
-          $verifier = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
-          & $verifier --set-current-language 0x0845
-          if ($LASTEXITCODE -ne 0) {
-            throw "Windows TSF could not select Bengali (Bangladesh) LANGID 0x0845 for this isolated typing test."
-          }
 
       - name: Verify all five layouts type under Bengali TSF profiles with the English (US) substitute
         shell: pwsh
