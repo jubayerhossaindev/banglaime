@@ -757,7 +757,7 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid,
     const auto baseline = SettingsStore::Load();
     auto settings = baseline;
     settings.currentLayout = layout;
-    SettingsState savedSettings;
+    suborno::engine::SettingsState savedSettings;
     if (SettingsStore::SaveMerged(baseline, settings, savedSettings)) {
       settings = savedSettings;
     } else {
@@ -837,7 +837,7 @@ void SubornoTSF::ToggleImeFromUi() {
   const auto baseline = SettingsStore::Load();
   engine_.SetSettings(baseline);
   engine_.ToggleImeEnabled();
-  SettingsState savedSettings;
+  suborno::engine::SettingsState savedSettings;
   if (SettingsStore::SaveMerged(baseline, engine_.GetSettings(), savedSettings)) {
     engine_.SetSettings(savedSettings);
   } else {
@@ -862,7 +862,7 @@ void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
   const auto baseline = SettingsStore::Load();
   engine_.SetSettings(baseline);
   engine_.SwitchToLayout(layout);
-  SettingsState savedSettings;
+  suborno::engine::SettingsState savedSettings;
   if (SettingsStore::SaveMerged(baseline, engine_.GetSettings(), savedSettings)) {
     engine_.SetSettings(savedSettings);
   } else {
