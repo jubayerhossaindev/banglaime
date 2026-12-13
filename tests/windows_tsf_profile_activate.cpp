@@ -184,73 +184,35 @@ int wmain(int argc, wchar_t** argv) {
                    << reinterpret_cast<ULONG_PTR>(registeredSubstitute) << L"\n";
       }
     }
-    ITfInputProcessorProfileMgr* profileManager = nullptr;
-    hr = CoCreateInstance(
-        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-        IID_ITfInputProcessorProfileMgr,
-        reinterpret_cast<void**>(&profileManager));
     ITfInputProcessorProfiles* enabledProfiles = nullptr;
-    if (FAILED(hr) || !profileManager) {
-      std::wcerr << L"FAIL: could not query hidden English (US) compatibility profiles; HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
-      if (profileManager) profileManager->Release();
-      substituteLayoutManager->Release();
-      CoUninitialize();
-      return 1;
-    }
     hr = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
         IID_ITfInputProcessorProfiles,
         reinterpret_cast<void**>(&enabledProfiles));
     if (FAILED(hr) || !enabledProfiles) {
-      std::wcerr << L"FAIL: could not query compatibility-profile enabled state; HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      std::wcerr << L"FAIL: could not query obsolete en-US compatibility aliases; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\\n";
       if (enabledProfiles) enabledProfiles->Release();
-      profileManager->Release();
       substituteLayoutManager->Release();
       CoUninitialize();
       return 1;
     }
 
     for (const Entry& entry : profiles) {
-      HKL compatibilitySubstitute = nullptr;
-      const HRESULT substituteResult =
-          substituteLayoutManager->GetSubstituteKeyboardLayout(
-              suborno::tsf::SubornoTSFCLSID,
-              ENGLISH_COMPAT_TEXTSERVICE_LANGID, *entry.guid,
-              &compatibilitySubstitute);
-      BOOL enabled = FALSE;
+      BOOL enabled = TRUE;
       const HRESULT enabledResult = enabledProfiles->IsEnabledLanguageProfile(
           suborno::tsf::SubornoTSFCLSID,
           ENGLISH_COMPAT_TEXTSERVICE_LANGID, *entry.guid, &enabled);
-
-      // Hidden profiles are intentionally omitted from the Windows Settings
-      // picker. GetProfile may return E_FAIL for that hidden alias even though
-      // TSF can activate it in the matching en-US session. Verify its exact
-      // substitute mapping through the dedicated substitute-layout API and
-      // verify the user's enabled state through ITfInputProcessorProfiles.
-      if (substituteResult != S_OK ||
-          compatibilitySubstitute != expectedSubstitute ||
-          enabledResult != S_OK || !enabled) {
+      if (enabledResult == S_OK && enabled) {
         std::wcerr << L"[FAIL] " << entry.name
-                   << L": hidden en-US alias verification failed; substitute-query HRESULT=0x"
-                   << std::hex << static_cast<unsigned long>(substituteResult)
-                   << L"; enabled-state HRESULT=0x"
-                   << static_cast<unsigned long>(enabledResult)
-                   << L"; substitute HKL=0x"
-                   << reinterpret_cast<ULONG_PTR>(compatibilitySubstitute)
-                   << L"; enabled=" << std::dec << enabled << L"\n";
+                   << L": obsolete en-US compatibility alias is still enabled.\\n";
         passed = false;
       } else {
         std::wcout << L"[PASS] " << entry.name
-                   << L": hidden en-US compatibility alias enabled; built-in US substitute HKL=0x"
-                   << std::hex << reinterpret_cast<ULONG_PTR>(compatibilitySubstitute)
-                   << L" verified.\n";
+                   << L": no en-US compatibility alias is enabled.\\n";
       }
     }
     enabledProfiles->Release();
-    profileManager->Release();
-
     substituteLayoutManager->Release();
 
     ITfCategoryMgr* categoryManager = nullptr;
@@ -259,7 +221,7 @@ int wmain(int argc, wchar_t** argv) {
         IID_ITfCategoryMgr, reinterpret_cast<void**>(&categoryManager));
     if (FAILED(hr) || !categoryManager) {
       std::wcerr << L"FAIL: could not create the TSF category manager; HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+                 << std::hex << static_cast<unsigned long>(hr) << L"\\n";
       if (categoryManager) categoryManager->Release();
       CoUninitialize();
       return 1;
@@ -270,7 +232,7 @@ int wmain(int argc, wchar_t** argv) {
         suborno::tsf::SubornoTSFCLSID, &categories);
     if (FAILED(hr) || !categories) {
       std::wcerr << L"FAIL: could not enumerate Suborno TSF categories; HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+                 << std::hex << static_cast<unsigned long>(hr) << L"\\n";
       if (categories) categories->Release();
       categoryManager->Release();
       CoUninitialize();
@@ -285,7 +247,7 @@ int wmain(int argc, wchar_t** argv) {
       if (hr == S_FALSE) break;
       if (FAILED(hr) || fetched != 1) {
         std::wcerr << L"FAIL: TSF category enumeration failed; HRESULT=0x"
-                   << std::hex << static_cast<unsigned long>(hr) << L"\n";
+                   << std::hex << static_cast<unsigned long>(hr) << L"\\n";
         passed = false;
         break;
       }
@@ -296,15 +258,15 @@ int wmain(int argc, wchar_t** argv) {
     categories->Release();
     categoryManager->Release();
 
-    if (hasSystemTrayCapability) {
-      std::wcerr << L"[FAIL] Suborno unexpectedly registers TSF System Tray capability.\n";
+    if (!hasSystemTrayCapability) {
+      std::wcerr << L"[FAIL] BornoTSF System Tray capability is not registered.\\n";
       passed = false;
     } else {
-      std::wcout << L"[PASS] Suborno does not register TSF System Tray capability.\n";
+      std::wcout << L"[PASS] BornoTSF System Tray capability is registered.\\n";
     }
 
     if (passed) {
-      std::wcout << L"PASS: five visible Borno-style Bengali profiles plus five hidden en-US session aliases use the built-in US substitute; no Suborno TSF tray indicator.\n";
+      std::wcout << L"PASS: five Bengali profiles use the built-in US substitute; no en-US aliases; BornoTSF System Tray capability registered.\\n";
     }
     CoUninitialize();
     return passed ? 0 : 1;
@@ -355,7 +317,7 @@ int wmain(int argc, wchar_t** argv) {
     const bool activated =
         hr == S_OK && activatedQuery == S_OK && activatedProfile.valid &&
         activatedProfile.profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
-        activatedProfile.profile.langid == originalLanguage &&
+        activatedProfile.profile.langid == TEXTSERVICE_LANGID &&
         IsEqualCLSID(activatedProfile.profile.clsid, suborno::tsf::SubornoTSFCLSID) &&
         IsEqualGUID(activatedProfile.profile.guidProfile, *probe.guid);
     if (!activated) {
@@ -561,8 +523,7 @@ int wmain(int argc, wchar_t** argv) {
                                      const GUID& expectedGuid) {
       return profile.valid &&
           profile.profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
-          (profile.profile.langid == TEXTSERVICE_LANGID ||
-           profile.profile.langid == ENGLISH_COMPAT_TEXTSERVICE_LANGID) &&
+          profile.profile.langid == TEXTSERVICE_LANGID &&
           IsEqualCLSID(profile.profile.clsid, suborno::tsf::SubornoTSFCLSID) &&
           IsEqualGUID(profile.profile.guidProfile, expectedGuid);
     };
