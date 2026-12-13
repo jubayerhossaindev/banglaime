@@ -370,6 +370,12 @@ public static class SubornoPhysicalKeyboard {
   }
   public static void Press(byte vk){Key(vk,false);Key(vk,true);}
   public static void Chord(byte modifier,byte key){Key(modifier,false);Press(key);Key(modifier,true);}
+  public static void PressWindowsSpace(){
+    Key(0x5B,false); // VK_LWIN
+    try { Thread.Sleep(50); Press(0x20); Thread.Sleep(250); }
+    finally { Key(0x5B,true); }
+    Thread.Sleep(350);
+  }
   public static void Type(string text,IntPtr hkl) {
     foreach(char c in text) {
       if(c==' '){Press(0x20);Thread.Sleep(50);continue;}
@@ -428,6 +434,8 @@ if($UseTopbar) {
 }
 $script:ProfileActivationCount = 0
 $script:LastActivatedProfileGuid = $null
+$script:SelectedSubornoProfileGuid = $null
+$script:SubornoProfileSelectedBySwitcher = $false
 $script:ActivationHostProcess = $null
 $script:SubornoTopbarProcess = $null
 $script:ProfileRecoveryChecksCompleted = $false
@@ -759,24 +767,1726 @@ function Write-TsfActivationDiagnostics(
     Write-Host "[DIAG] No target-process trace lines; this is diagnostic only. The required acceptance check is real keyboard input followed by exact Unicode readback."
   }
 }
-function Activate-Profile($p) {
-  if ($UseTopbar) {
-    # The Top Bar changes Suborno's persisted engine layout. It does not
-    # switch the Windows TSF profile, so a separate profile-manager query
-    # would be testing the wrong operation.
-    Select-Layout-From-Topbar $p
-  } else {
-    # Select the session profile in a short-lived helper. Keeping the helper
-    # alive creates another TSF client/key-event sink and can steal focus from
-    # the actual editor. The helper itself verifies the exact active GUID
-    # before returning; target-app behavior is then proven by physical typing
-    # and Unicode readback, not by assuming that the window PID owns the TSF
-    # text store (browsers and Electron apps use multiple processes).
-    Stop-ActivationHost
-    $arguments = '"' + $p.Guid + '"'
-    $null = Invoke-TopbarProcessBounded -FilePath $activator -Arguments $arguments -TimeoutSeconds 20 -Purpose "session TSF profile activation for $($p.Name)"
-    Write-Host "[PASS] Session TSF profile activation helper verified $($p.Name) and exited cleanly."
+function Get-ActiveSubornoProfileGuid {
+  $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+  $startInfo.FileName = $activator
+  $startInfo.Arguments = "--query-active-suborno-profile"
+  $startInfo.WorkingDirectory = [IO.Path]::GetDirectoryName($activator)
+  $startInfo.UseShellExecute = $false
+  $startInfo.CreateNoWindow = $true
+  $startInfo.RedirectStandardOutput = $true
+  $startInfo.RedirectStandardError = $true
+  $queryProcess = [System.Diagnostics.Process]::Start($startInfo)
+  if ($null -eq $queryProcess) {
+    throw "Could not start the read-only Suborno active-profile query."
   }
+  try {
+    if (-not $queryProcess.WaitForExit(5000)) {
+      try { $queryProcess.Kill() } catch {}
+      throw "Read-only active-profile query exceeded its five-second deadline."
+    }
+    $stdout = $queryProcess.StandardOutput.ReadToEnd()
+    $stderr = $queryProcess.StandardError.ReadToEnd()
+    if ($queryProcess.ExitCode -ne 0) {
+      throw "Read-only active-profile query failed (exit $($queryProcess.ExitCode)): $stderr $stdout"
+    }
+    if ($stdout -match '(?im)^ACTIVE_PROFILE=NONE\s*
+function Type-Text($text) {
+  [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
+  [SubornoPhysicalKeyboard]::Press(0x08)
+  [SubornoPhysicalKeyboard]::Type($text,$hkl)
+  Start-Sleep -Milliseconds 350
+}
+
+function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurrentProfile) {
+  $exe=Join-Path $env:WINDIR "System32\notepad.exe"
+  if(!(Test-Path $exe)){throw "Notepad.exe is unavailable."}
+  foreach($p in $SelectedProfiles) {
+    Write-TopbarProgress "Notepad: preparing profile $($p.Name) before launching the TSF client."
+    if (-not $KeepCurrentProfile -and -not $UseTopbar) { Activate-Profile $p }
+    $file=Join-Path $env:RUNNER_TEMP ("suborno-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
+    [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
+    $leaf=[IO.Path]::GetFileName($file)
+    $null=Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
+    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+    do {
+      $window=Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*"} |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 250}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "Notepad window not found for $leaf."}
+    try {
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      if($UseTopbar -and -not $KeepCurrentProfile){Activate-Profile $p}
+      if ($UseTopbar) {
+        Write-TsfActivationDiagnostics ([uint32]$window.Id) "Notepad"
+      } else {
+        Write-TsfActivationDiagnostics ([uint32]$window.Id) "Notepad" $p.Guid
+      }
+      Write-TopbarProgress "Notepad: $($p.Name) profile selected before app startup; sending real keys."
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+      Start-Sleep -Milliseconds 200
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      Start-Sleep -Milliseconds 500
+      $actual=[IO.File]::ReadAllText($file)
+      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Notepad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
+      $report.Add("[PASS] Notepad .txt - $($p.Name) - $actual")
+      Write-TopbarProgress "Notepad: PASS for $($p.Name); verified '$actual'."
+      Write-Host "[PASS] Notepad .txt - $($p.Name)"
+    } finally {
+      Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+
+function WD([string]$base,[string]$method,[string]$path,$body=$null) {
+  $params=@{Uri="$base$path";Method=$method;TimeoutSec=20;UseBasicParsing=$true}
+  if($null -ne $body){$params.ContentType="application/json";$params.Body=($body|ConvertTo-Json -Depth 10 -Compress)}
+  Invoke-RestMethod @params
+}
+function Test-Browser(
+  [string]$browser,
+  [string]$processName,
+  [string]$driverPath,
+  [string]$optionName,
+  [int]$port,
+  [object[]]$SelectedProfiles = $profiles,
+  [switch]$KeepCurrentProfile
+) {
+  if(!(Test-Path $driverPath)){throw "$browser driver not found: $driverPath"}
+  $profilePreactivatedBeforeBrowserLaunch = $false
+  if (-not $KeepCurrentProfile -and -not $UseTopbar -and $SelectedProfiles.Count -gt 0) {
+    Activate-Profile $SelectedProfiles[0]
+    $profilePreactivatedBeforeBrowserLaunch = $true
+  }
+  Write-TopbarProgress "${browser}: starting WebDriver/browser session."
+  $title="Suborno TSF Browser Typing Validation"
+  $htmlPath=Join-Path $env:RUNNER_TEMP "suborno-browser-typing.html"
+  $html=@"
+<!doctype html><html><head><meta charset="utf-8"><title>$title</title></head><body>
+<label for="tsf-input">Suborno TSF input</label><input id="tsf-input" aria-label="Suborno TSF input">
+<label for="tsf-area">Suborno TSF textarea</label><textarea id="tsf-area" aria-label="Suborno TSF textarea"></textarea>
+</body></html>
+"@
+  [IO.File]::WriteAllText($htmlPath,$html,[Text.UTF8Encoding]::new($false))
+  $userData=Join-Path $env:RUNNER_TEMP ("suborno-"+$browser.ToLowerInvariant()+"-profile")
+  New-Item -ItemType Directory -Path $userData -Force|Out-Null
+  $driver=Start-Process -FilePath $driverPath -ArgumentList "--port=$port" -WindowStyle Hidden -PassThru
+  $base="http://127.0.0.1:$port";$session=$null
+  try {
+    $until=[DateTime]::UtcNow.AddSeconds(25);$ready=$false
+    do {try{$null=WD $base "GET" "/status";$ready=$true}catch{Start-Sleep -Milliseconds 250}}while(!$ready -and [DateTime]::UtcNow -lt $until)
+    if(!$ready){throw "$browser WebDriver did not start."}
+    $options=@{browserName=$browser}
+    $options[$optionName]=@{args=@("--no-first-run","--no-default-browser-check","--disable-popup-blocking","--user-data-dir=$userData")}
+    $created=WD $base "POST" "/session" @{capabilities=@{alwaysMatch=$options}}
+    $session=$created.value.sessionId
+    if(!$session){throw "$browser WebDriver did not create a session."}
+    $null=WD $base "POST" "/session/$session/url" @{url=([Uri]::new($htmlPath)).AbsoluteUri}
+    Start-Sleep -Seconds 2
+    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+    do {
+      $window=Get-Process -Name $processName -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$title*"} |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 250}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "Visible $browser application window not found."}
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Start-Sleep -Milliseconds 250
+
+    foreach($p in $SelectedProfiles) {
+      Write-TopbarProgress "${browser}: starting profile $($p.Name)."
+      $isInitialProfileAlreadyActive = $profilePreactivatedBeforeBrowserLaunch -and
+        $SelectedProfiles.Count -gt 0 -and $p.Guid -ceq $SelectedProfiles[0].Guid
+      if (-not $KeepCurrentProfile -and -not $isInitialProfileAlreadyActive) { Activate-Profile $p }
+
+      # TSF activation can move the foreground to the helper process. Restore
+      # the real browser window before preparing its editor for physical input.
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+      Start-Sleep -Milliseconds 250
+
+      foreach($field in @(@{Css="#tsf-input";Name="input";Id="tsf-input"},@{Css="#tsf-area";Name="textarea";Id="tsf-area"})) {
+        Write-TopbarProgress "${browser}: preparing $($field.Name) for $($p.Name)."
+        $found=WD $base "POST" "/session/$session/element" @{using="css selector";value=$field.Css}
+        $element=$found.value.'element-6066-11e4-a52e-4f735466cecf'
+        if(!$element){throw "$browser $($field.Name) element was not found."}
+        $null=WD $base "POST" "/session/$session/element/$element/click" @{}
+
+        # Ensure the intended editor has focus before physical keys are sent.
+        # This avoids sending early English keys while Edge creates its TSF
+        # edit context after an input/textarea focus transition.
+        $focusDeadline=[DateTime]::UtcNow.AddSeconds(3)
+        $activeElementId=""
+        do {
+          $focusResult=WD $base "POST" "/session/$session/execute/sync" @{
+            script="return document.activeElement ? document.activeElement.id : '';"
+            args=@()
+          }
+          $activeElementId=[string]$focusResult.value
+          if($activeElementId -ne $field.Id){Start-Sleep -Milliseconds 50}
+        } while($activeElementId -ne $field.Id -and [DateTime]::UtcNow -lt $focusDeadline)
+        if($activeElementId -ne $field.Id) {
+          throw "$browser $($field.Name) focus was not established; expected '$($field.Id)', got '$activeElementId'."
+        }
+        Start-Sleep -Milliseconds 400
+        $focusResult=WD $base "POST" "/session/$session/execute/sync" @{
+          script="return document.activeElement ? document.activeElement.id : '';"
+          args=@()
+        }
+        $activeElementId=[string]$focusResult.value
+        if($activeElementId -ne $field.Id) {
+          throw "$browser $($field.Name) lost focus before physical typing; active element '$activeElementId'."
+        }
+
+        $browserPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($window.MainWindowHandle)
+        if ($UseTopbar) {
+          Write-TsfActivationDiagnostics $browserPid $browser
+        } else {
+          Write-TsfActivationDiagnostics $browserPid $browser $p.Guid
+        }
+
+        Type-Text $p.Input
+        $result=WD $base "GET" "/session/$session/element/$element/property/value"
+        $actual=[string]$result.value
+        if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "$browser $($field.Name) $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
+        $report.Add("[PASS] $browser $($field.Name) - $($p.Name) - $actual")
+        Write-TopbarProgress "$browser $($field.Name): PASS for $($p.Name)."
+        Write-Host "[PASS] $browser $($field.Name) - $($p.Name)"
+      }
+    }
+  } finally {
+    if($session){try{$null=WD $base "DELETE" "/session/$session"}catch{}}
+    if($driver -and !$driver.HasExited){Stop-Process -Id $driver.Id -Force -ErrorAction SilentlyContinue}
+    Get-Process -Name $processName -ErrorAction SilentlyContinue |
+      Where-Object {$_.StartTime -gt (Get-Date).AddMinutes(-10)} |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Find-WordPadExe {
+  $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
+  $paths=@(
+    (Join-Path $env:ProgramFiles "Windows NT\Accessories\wordpad.exe"),
+    (Join-Path $pf86 "Windows NT\Accessories\wordpad.exe"),
+    (Join-Path $env:WINDIR "write.exe")
+  )
+  foreach($path in $paths){if($path -and (Test-Path $path)){return $path}}
+  $command=Get-Command wordpad.exe -ErrorAction SilentlyContinue
+  if($command){return $command.Source}
+  return $null
+}
+function Read-WordPadDocumentText([string]$path) {
+  $reader = New-Object -TypeName System.Windows.Forms.RichTextBox
+  try {
+    $reader.LoadFile($path, [System.Windows.Forms.RichTextBoxStreamType]::RichText)
+    return [string]$reader.Text
+  } finally {
+    $reader.Dispose()
+  }
+}
+
+function Test-WordPad([string]$wordPadExe) {
+  if(!$wordPadExe){
+    $report.Add("[BLOCKED] WordPad - wordpad.exe is not installed on this Windows runner.")
+    Write-Warning "BLOCKED: WordPad is not installed on this Windows runner."
+    return "BLOCKED"
+  }
+  foreach($p in $profiles) {
+    # Start WordPad first so its real editor thread has a TSF text store and
+    # can select the required Bengali input language. Activate the Suborno
+    # profile only after that target-thread language identity is established.
+    $file=Join-Path $env:RUNNER_TEMP ("Suborno-WordPad-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".rtf")
+    $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }"
+    [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
+    $leaf=[IO.Path]::GetFileName($file)
+    $startedAt=Get-Date
+    $startedProcess=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34) -PassThru
+    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+    do {
+      $window=Get-Process wordpad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2)} |
+        Sort-Object StartTime -Descending |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 250}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){
+      $processDiagnostics=Get-Process -Name wordpad -ErrorAction SilentlyContinue |
+        Select-Object Id,StartTime,MainWindowHandle,MainWindowTitle |
+        Format-Table -AutoSize | Out-String
+      throw "WordPad main window was not found for $leaf. Processes: $processDiagnostics"
+    }
+    try {
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      $editorHandle=[SubornoPhysicalKeyboard]::FocusTextEditor($window.MainWindowHandle)
+      [SubornoPhysicalKeyboard]::ClickTextEditor($editorHandle)
+      $editorClass = [SubornoPhysicalKeyboard]::GetWindowClassName($editorHandle)
+      if ($editorClass -match 'RICHEDIT') {
+        $editorStyle = [SubornoPhysicalKeyboard]::GetRichEditEditStyle($editorHandle)
+        $tsfStyleEnabled = (($editorStyle -band 0x00010000) -ne 0)
+        Write-Host ("[DIAG] WordPad editor class={0}; EM_GETEDITSTYLE=0x{1:X8}; SES_USECTF={2}." -f $editorClass,$editorStyle,[int]$tsfStyleEnabled)
+      } else {
+        Write-Host "[DIAG] WordPad editor class=$editorClass; Rich Edit TSF style query is not applicable."
+      }
+
+      # Request the input-language change on the focused Rich Edit child,
+      # not the top-level frame. The receiving window belongs to WordPad's
+      # GUI thread and is the actual TSF text-store target for this test.
+      $requestedHkl = [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($editorHandle)
+      Start-Sleep -Milliseconds 250
+      $targetPid=[SubornoPhysicalKeyboard]::GetWindowProcessId($editorHandle)
+      $inputLanguageHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
+      Write-Host ("[DIAG] WordPad {0}: requested bn-BD HKL=0x{1:X}; target-thread HKL before selecting Suborno=0x{2:X}." -f $p.Name,$requestedHkl.ToInt64(),$inputLanguageHkl.ToInt64())
+      if ($inputLanguageHkl -ne $requestedHkl) {
+        throw ("WordPad {0}: target editor thread did not accept the requested bn-BD input language; actual HKL=0x{1:X}, requested HKL=0x{2:X}." -f $p.Name,$inputLanguageHkl.ToInt64(),$requestedHkl.ToInt64())
+      }
+
+      # Now that the focused editor thread has LANGID 0x0845, ask TSF to
+      # activate the registered Suborno profile for the desktop session.
+      # Windows should apply that profile's registered US substitute HKL
+      # (00000409) to the target thread and load the TIP in WordPad itself.
+      Activate-Profile $p
+      Write-TsfActivationDiagnostics ([uint32]$targetPid) "WordPad" $p.Guid
+      # The selector process has exited; restore focus to WordPad's actual
+      # text-store window before checking the substitute HKL or sending keys.
+      $editorHandle = [SubornoPhysicalKeyboard]::FocusTextEditor($window.MainWindowHandle)
+      [SubornoPhysicalKeyboard]::ClickTextEditor($editorHandle)
+
+      # The TSF activation callback and Windows' substitute-HKL notification
+      # are asynchronous. Verify the target GUI thread after the callback,
+      # with a bounded wait rather than sampling the old HKL immediately.
+      $substituteDeadline = [DateTime]::UtcNow.AddSeconds(5)
+      $activeHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
+      while ($activeHkl -ne $hkl -and [DateTime]::UtcNow -lt $substituteDeadline) {
+        Start-Sleep -Milliseconds 100
+        $activeHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
+      }
+
+      Write-Host "[DIAG] WordPad target editor PID=$targetPid; focused Rich Edit HWND=0x$($editorHandle.ToInt64().ToString('X'))."
+      Write-Host ("[DIAG] WordPad {0}: target-thread HKL after Suborno profile activation=0x{1:X}; expected US substitute HKL=0x{2:X}" -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
+      if($activeHkl -ne $hkl) {
+        throw ("WordPad {0}: target thread did not adopt the registered US substitute after TSF activation; actual HKL=0x{1:X}, expected HKL=0x{2:X}." -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
+      }
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      Start-Sleep -Milliseconds 500
+      $actual = Read-WordPadDocumentText $file
+      $actualText = $actual.TrimEnd([char]13,[char]10,[char]7)
+      if($actualText.TrimEnd() -cne $p.Expected.TrimEnd()){
+        throw "WordPad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actualText.TrimEnd())'."
+      }
+      $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
+      Write-Host "[PASS] WordPad - $($p.Name)"
+
+      if ($VerifyProfileRestoreAndFailureRecovery -and
+          -not $script:ProfileRecoveryChecksCompleted -and
+          $p.Name -eq $profiles[-1].Name) {
+        # Run profile capture/restore and injected-failure recovery only after
+        # all five real typing checks have completed. Those helper processes
+        # initialize their own TSF language context, which can alter the
+        # session-wide input language when they exit. Keep WordPad focused for
+        # the recovery probes, but never let them contaminate typing assertions.
+        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-restore-active' -TimeoutSeconds 20 -Purpose "exact active Windows input profile capture/restore" | Out-Null
+        $report.Add("[PASS] Exact active Windows input profile capture/restore with focused WordPad editor.")
+        Write-Host "[PASS] Exact active Windows input profile capture/restore with focused WordPad editor."
+        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-failed-activation-recovery' -TimeoutSeconds 30 -Purpose "injected TSF activation-failure recovery" | Out-Null
+        $report.Add("[PASS] Injected TSF activation-failure recovery with focused WordPad editor.")
+        Write-Host "[PASS] Injected TSF activation-failure recovery with focused WordPad editor."
+        $script:ProfileRecoveryChecksCompleted = $true
+      }
+    } finally {
+      Get-Process wordpad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+  }
+  if($VerifyProfileRestoreAndFailureRecovery) {
+    # This contract probe intentionally runs against a non-Bengali language.
+    # Keep it after every real WordPad typing assertion so it cannot poison
+    # the 0x0845 context required by the actual text-service E2E.
+    Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-current-language-activation' -TimeoutSeconds 30 -Purpose "Borno Bengali profile activation with unchanged Windows input language" | Out-Null
+    $report.Add("[PASS] Borno Bengali profile activation under the current Windows input language and exact rollback passed after WordPad typing.")
+    Write-Host "[PASS] Borno mismatch-language contract and exact rollback verified after WordPad typing."
+  }
+  return "PASS"
+}
+
+
+function Find-VSCodeExe {
+  $programFilesX86=[Environment]::GetFolderPath("ProgramFilesX86")
+  $paths=@(
+    (Join-Path $env:ProgramFiles "Microsoft VS Code\Code.exe"),
+    (Join-Path $programFilesX86 "Microsoft VS Code\Code.exe"),
+    (Join-Path $env:LOCALAPPDATA "Programs\Microsoft VS Code\Code.exe")
+  )
+  foreach($path in $paths){if($path -and (Test-Path $path)){return $path}}
+  $command=Get-Command code.exe -ErrorAction SilentlyContinue
+  if($command){return $command.Source}
+  return $null
+}
+
+function Read-TextFileWithTransientLockRetry(
+  [string]$Path,
+  [int]$TimeoutMilliseconds = 1000
+) {
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMilliseconds)
+  $lastIOException = $null
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $stream = $null
+    $reader = $null
+    try {
+      $stream = [IO.File]::Open(
+        $Path,
+        [IO.FileMode]::Open,
+        [IO.FileAccess]::Read,
+        ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+      )
+      $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true)
+      return $reader.ReadToEnd()
+    } catch [System.IO.IOException] {
+      # VS Code can briefly hold the document while its save/replace completes.
+      # Retry the read; do not treat a sharing violation as a typing success.
+      $lastIOException = $_.Exception.Message
+    } finally {
+      if ($null -ne $reader) {
+        $reader.Dispose()
+      } elseif ($null -ne $stream) {
+        $stream.Dispose()
+      }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  if ($lastIOException) {
+    throw "Could not read '$Path' after ${TimeoutMilliseconds}ms because another process kept it locked: $lastIOException"
+  }
+  throw "Could not read '$Path' within ${TimeoutMilliseconds}ms."
+}
+
+function Test-VSCode(
+  [string]$CodeExe,
+  [object[]]$SelectedProfiles = $profiles,
+  [switch]$KeepCurrentProfile
+) {
+  if(!$CodeExe){
+    $report.Add("[BLOCKED] VS Code - Code.exe is not installed on this runner.")
+    Write-Warning "BLOCKED: Visual Studio Code is not installed."
+    return "BLOCKED"
+  }
+
+  foreach($p in $SelectedProfiles) {
+    Write-TopbarProgress "VS Code: preparing profile $($p.Name) before launching Code.exe."
+    if (-not $KeepCurrentProfile -and -not $UseTopbar) { Activate-Profile $p }
+    $file=Join-Path $env:RUNNER_TEMP ("Suborno-VSCode-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
+    [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
+    $leaf=[IO.Path]::GetFileName($file)
+    $userData=Join-Path $env:RUNNER_TEMP ("suborno-vscode-"+[guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $userData -Force|Out-Null
+    $startedAt=Get-Date
+    $arguments='--disable-extensions --disable-updates --skip-welcome --user-data-dir="'+$userData+'" --new-window "'+$file+'"'
+    $null=Start-Process -FilePath $CodeExe -ArgumentList $arguments
+    $until=[DateTime]::UtcNow.AddSeconds(30);$window=$null
+    do {
+      $window=Get-Process -Name Code -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2) -and $_.MainWindowTitle -like "*$leaf*"} |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 300}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "VS Code editor window was not found for $leaf."}
+
+    try {
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      if ($UseTopbar -and -not $KeepCurrentProfile) { Activate-Profile $p }
+      Write-TopbarProgress "VS Code: $($p.Name) profile selected before editor input; sending real keys."
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+      Start-Sleep -Milliseconds 250
+      if ($UseTopbar) {
+        Write-TsfActivationDiagnostics ([uint32]$window.Id) "VS Code"
+      } else {
+        Write-TsfActivationDiagnostics ([uint32]$window.Id) "VS Code" $p.Guid
+      }
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      $until=[DateTime]::UtcNow.AddSeconds(10);$actual=""
+      $lastVscodeReadError = $null
+      do {
+        if(Test-Path -LiteralPath $file){
+          try {
+            $actual = Read-TextFileWithTransientLockRetry -Path $file -TimeoutMilliseconds 1000
+            $lastVscodeReadError = $null
+          } catch [System.IO.IOException] {
+            # The outer bounded loop continues; persistent locking will produce
+            # a clear diagnostic at the end of the existing 10-second deadline.
+            $lastVscodeReadError = $_.Exception.Message
+          }
+        }
+        if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
+      } while($actual.TrimEnd() -cne $p.Expected.TrimEnd() -and [DateTime]::UtcNow -lt $until)
+      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){
+        $readDiagnostic = if ($lastVscodeReadError) { " Last file-read error: $lastVscodeReadError" } else { "" }
+        throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'.$readDiagnostic"
+      }
+      $report.Add("[PASS] VS Code .txt - $($p.Name) - $actual")
+      Write-TopbarProgress "VS Code: PASS for $($p.Name)."
+      Write-Host "[PASS] VS Code .txt - $($p.Name)"
+    } finally {
+      Get-Process -Name Code -ErrorAction SilentlyContinue |
+        Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-2)} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+  }
+  return "PASS"
+}
+
+function Find-WindowsTerminalExe {
+  $command=Get-Command wt.exe -ErrorAction SilentlyContinue
+  if($command){return $command.Source}
+  $alias=Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\wt.exe"
+  if(Test-Path $alias){return $alias}
+  $package=Get-AppxPackage -Name Microsoft.WindowsTerminal -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if($package -and $package.InstallLocation){
+    $exe=Join-Path $package.InstallLocation "WindowsTerminal.exe"
+    if(Test-Path $exe){return $exe}
+  }
+  return $null
+}
+
+function Format-TerminalUnicodeUnits([string]$value) {
+  if($null -eq $value){return "<null>"}
+  return (($value.ToCharArray() | ForEach-Object { "U+{0:X4}" -f [int]$_ }) -join " ")
+}
+
+function Test-WindowsTerminal(
+  [string]$TerminalExe,
+  [object[]]$SelectedProfiles = $profiles,
+  [switch]$KeepCurrentProfile
+) {
+  if(!$TerminalExe){
+    $report.Add("[BLOCKED] Windows Terminal - wt.exe is not installed or registered for this user.")
+    Write-Warning "BLOCKED: Windows Terminal is not installed for this user."
+    return "BLOCKED"
+  }
+
+  foreach($p in $SelectedProfiles) {
+    Write-TopbarProgress "Windows Terminal: preparing profile $($p.Name) before launching a terminal window."
+    if (-not $KeepCurrentProfile -and -not $UseTopbar) { Activate-Profile $p }
+    $file=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
+    if(Test-Path $file){Remove-Item -LiteralPath $file -Force}
+    $consoleScript=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+[guid]::NewGuid().ToString("N")+".ps1")
+    $scriptContent=@'
+Add-Type -TypeDefinition @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+
+public static class SubornoTerminalUnicodeInput
+{
+    private const int StandardInputHandle = -10;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetStdHandle(int standardHandle);
+
+    [DllImport("kernel32.dll", EntryPoint = "ReadConsoleW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool ReadConsole(
+        IntPtr consoleInput,
+        StringBuilder buffer,
+        uint charactersToRead,
+        out uint charactersRead,
+        IntPtr control);
+
+    public static string ReadLine()
+    {
+        IntPtr input = GetStdHandle(StandardInputHandle);
+        if (input == IntPtr.Zero || input == new IntPtr(-1))
+            throw new InvalidOperationException("The Windows Terminal standard-input handle is invalid.");
+
+        StringBuilder buffer = new StringBuilder(4096);
+        uint charactersRead;
+        if (!ReadConsole(input, buffer, (uint)buffer.Capacity, out charactersRead, IntPtr.Zero))
+        {
+            int error = Marshal.GetLastWin32Error();
+            throw new InvalidOperationException("ReadConsoleW failed with Win32 error " + error + ".");
+        }
+
+        return buffer.ToString(0, (int)charactersRead).TrimEnd('\r', '\n');
+    }
+}
+"@
+$typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
+[IO.File]::WriteAllText($args[0], $typedLine, [Text.UTF8Encoding]::new($false))
+'@
+    [IO.File]::WriteAllText($consoleScript,$scriptContent,[Text.UTF8Encoding]::new($true))
+
+    # Windows Terminal is single-instance: wt.exe commonly forwards a request
+    # to an older WindowsTerminal.exe process. Snapshot existing HWNDs instead
+    # of relying on process StartTime or a tab title being exposed in the titlebar.
+    $existingWindowHandles=@{}
+    foreach($existingHandle in [SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal")){
+      $existingWindowHandles[[string]$existingHandle.ToInt64()]=$true
+    }
+
+    $arguments='-w new powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "'+$consoleScript+'" "'+$file+'"'
+    $windowHandle=[IntPtr]::Zero
+    $null=Start-Process -FilePath $TerminalExe -ArgumentList $arguments
+    $until=[DateTime]::UtcNow.AddSeconds(30)
+    do {
+      foreach($candidateHandle in [SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal")){
+        if(-not $existingWindowHandles.ContainsKey([string]$candidateHandle.ToInt64())){
+          $windowHandle=$candidateHandle
+          break
+        }
+      }
+      if($windowHandle -eq [IntPtr]::Zero){Start-Sleep -Milliseconds 300}
+    } while($windowHandle -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+    if($windowHandle -eq [IntPtr]::Zero){
+      $visibleCount=([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal")).Count
+      throw "Windows Terminal did not create a new top-level window for $($p.Name) within 30 seconds (visible Terminal windows: $visibleCount)."
+    }
+
+    try {
+      [SubornoPhysicalKeyboard]::Foreground($windowHandle)
+      [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($windowHandle) | Out-Null
+      if ($UseTopbar -and -not $KeepCurrentProfile) { Activate-Profile $p }
+      [SubornoPhysicalKeyboard]::Foreground($windowHandle)
+      $terminalPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
+      if ($UseTopbar) {
+        Write-TsfActivationDiagnostics $terminalPid "Windows Terminal"
+      } else {
+        Write-TsfActivationDiagnostics $terminalPid "Windows Terminal" $p.Guid
+      }
+      Write-TopbarProgress "Windows Terminal: $($p.Name) profile active with the registered US substitute; sending real keys."
+      Start-Sleep -Seconds 3
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Press(0x0D)
+      $until=[DateTime]::UtcNow.AddSeconds(15);$actual=$null
+      do {
+        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
+        if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
+      } while(($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()) -and [DateTime]::UtcNow -lt $until)
+      if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){
+        $actualText = if($null -eq $actual){"<null>"}else{$actual.TrimEnd()}
+        $actualUnits = Format-TerminalUnicodeUnits $actualText
+        $expectedUnits = Format-TerminalUnicodeUnits $p.Expected.TrimEnd()
+        throw "Windows Terminal $($p.Name): expected '$($p.Expected.TrimEnd())' [$expectedUnits], got '$actualText' [$actualUnits]."
+      }
+      $report.Add("[PASS] Windows Terminal PowerShell input - $($p.Name) - $actual")
+      Write-TopbarProgress "Windows Terminal: PASS for $($p.Name)."
+      Write-Host "[PASS] Windows Terminal - $($p.Name)"
+    } finally {
+      [SubornoPhysicalKeyboard]::CloseWindow($windowHandle)
+    }
+  }
+  return "PASS"
+}
+
+function Find-WordExe {
+  $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
+  $paths=@(
+    (Join-Path $env:ProgramFiles "Microsoft Office\root\Office16\WINWORD.EXE"),
+    (Join-Path $pf86 "Microsoft Office\root\Office16\WINWORD.EXE"),
+    (Join-Path $env:ProgramFiles "Microsoft Office\Office16\WINWORD.EXE"),
+    (Join-Path $pf86 "Microsoft Office\Office16\WINWORD.EXE")
+  )
+  foreach($p in $paths){if($p -and (Test-Path $p)){return $p}}
+  $cmd=Get-Command winword.exe -ErrorAction SilentlyContinue
+  if($cmd){return $cmd.Source}
+  return $null
+}
+function Test-Word([string]$wordExe) {
+  if(!$wordExe){
+    $report.Add("[BLOCKED] Microsoft Word Desktop - WINWORD.EXE not installed on GitHub-hosted runner.")
+    Write-Warning "BLOCKED: Microsoft Word Desktop is not installed on this runner."
+    return "BLOCKED"
+  }
+  $word=$null
+  try {
+    $word=New-Object -ComObject Word.Application
+    $word.Visible=$true;$word.DisplayAlerts=0
+    foreach($p in $profiles) {
+      $doc=$word.Documents.Add()
+      $selection=$word.Selection
+      $selection.SetRange(0,0)
+      [SubornoPhysicalKeyboard]::Foreground([IntPtr]$word.ActiveWindow.Hwnd)
+      [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage([IntPtr]$word.ActiveWindow.Hwnd) | Out-Null
+      Activate-Profile $p
+      [SubornoPhysicalKeyboard]::Foreground([IntPtr]$word.ActiveWindow.Hwnd)
+      $selection=$word.Selection
+      $selection.SetRange(0,0)
+      Start-Sleep -Milliseconds 200
+      [SubornoPhysicalKeyboard]::Type($p.Input,$hkl)
+      Start-Sleep -Milliseconds 400
+      $actual=([string]$doc.Content.Text).TrimEnd([char]13,[char]7)
+      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Word $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
+      $docx=Join-Path $env:RUNNER_TEMP ("Suborno-Word-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".docx")
+      $doc.SaveAs2($docx,16)
+      if(!(Test-Path $docx)){throw "Word failed to save $docx"}
+      $report.Add("[PASS] Microsoft Word Desktop - $($p.Name) - saved .docx")
+      Write-Host "[PASS] Microsoft Word Desktop - $($p.Name)"
+      $doc.Close($false)
+      [void][Runtime.InteropServices.Marshal]::ReleaseComObject($doc)
+    }
+    return "PASS"
+  } finally {
+    if($word){try{$word.Quit($false)}catch{};[void][Runtime.InteropServices.Marshal]::ReleaseComObject($word)}
+    [GC]::Collect();[GC]::WaitForPendingFinalizers()
+  }
+}
+
+try {
+  Ensure-TsfSessionRuntime
+  if($UseTopbar) {
+    Write-TopbarProgress "Starting the fresh installed Top Bar application host."
+    Start-SubornoTopbarHost
+    Assert-ActivationHostAlive
+    Write-TopbarProgress "Top Bar host is alive; beginning five-app physical click sequence."
+  }
+  if($UseTopbar) {
+    # Avro must be first: this proves English/IME-disabled -> Top Bar Avro
+    # activation works without a preceding Borno selection turning the IME on.
+    $topbarProfiles = @(
+      $profiles | Where-Object { $_.Name -eq "Avro Phonetic" }
+    ) + @(
+      $profiles | Where-Object { $_.Name -eq "Borno Phonetic" }
+    )
+    if($topbarProfiles.Count -ne 2 -or @($topbarProfiles | Where-Object { $_.Guid }).Count -ne 2) {
+      throw "Top Bar E2E requires exactly the Borno Phonetic and Avro Phonetic profiles."
+    }
+
+    Write-TopbarProgress "App sequence 1/5: Notepad."
+    Write-Host "[TOPBAR E2E] 1/5: real Top Bar click -> Notepad typing."
+    Test-Notepad -SelectedProfiles $topbarProfiles
+    $report.Add("[PASS] Top Bar Avro phrase regression: physical typing 'amar sonar bangla' produced the verified Bengali phrase in Notepad.")
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-TopbarProgress "App sequence 2/5: Chrome."
+    Write-Host "[TOPBAR E2E] 2/5: real Top Bar click -> Chrome input/textarea typing."
+    Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9525 -SelectedProfiles $topbarProfiles
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-TopbarProgress "App sequence 3/5: Edge."
+    Write-Host "[TOPBAR E2E] 3/5: real Top Bar click -> Edge input/textarea typing."
+    Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9526 -SelectedProfiles $topbarProfiles
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-TopbarProgress "App sequence 4/5: VS Code."
+    Write-Host "[TOPBAR E2E] 4/5: real Top Bar click -> VS Code TXT typing."
+    $codeExe = Find-VSCodeExe
+    if(-not $codeExe) { throw "VS Code Code.exe is unavailable for Top Bar E2E." }
+    Test-VSCode -CodeExe $codeExe -SelectedProfiles $topbarProfiles
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-TopbarProgress "App sequence 5/5: Windows Terminal."
+    Write-Host "[TOPBAR E2E] 5/5: real Top Bar click -> Windows Terminal PowerShell input."
+    $terminalExe = Find-WindowsTerminalExe
+    if(-not $terminalExe) { throw "Windows Terminal wt.exe is unavailable for Top Bar E2E." }
+    $terminalStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles $topbarProfiles
+    if($terminalStatus -ne "PASS") { throw "Windows Terminal Top Bar typing returned $terminalStatus." }
+    $report.Add("[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal.")
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Write-TopbarProgress "All five applications and both layouts passed. Stopping Top Bar host."
+    Stop-SubornoTopbarHost
+    Write-TopbarProgress "Top Bar host cleanup completed."
+    Write-Host "PASS: physical Top Bar click -> Borno/Avro -> verified Bengali Unicode typing in all five desktop applications."
+    exit 0
+  }
+
+  if($OnlyWordPad) {
+    $wordPadStatus=Test-WordPad (Find-WordPadExe)
+    if($wordPadStatus -ne "PASS"){throw "WordPad is not available or its real-keyboard typing test did not pass."}
+    $report.Add("WordPad: PASS")
+    $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Stop-ActivationHost
+    Stop-SubornoTopbarHost
+    Write-Host "PASS: WordPad accepted real keyboard input for all selected Suborno layouts."
+    exit 0
+  }
+  Test-Notepad
+  Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9515
+  Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9516
+
+  $codeExe=Find-VSCodeExe
+  $terminalExe=Find-WindowsTerminalExe
+  $codeStatus=Test-VSCode -CodeExe $codeExe
+
+  # Prove session-wide behavior with one Avro activation. The browser helpers
+  # deliberately skip Activate-Profile in this sequence, just like Notepad/Code.
+  $sessionStatus="FAIL"
+  $sessionProfile=$profiles | Where-Object {$_.Name -eq "Avro Phonetic"} | Select-Object -First 1
+  if(!$sessionProfile){throw "Avro profile is missing from the E2E profile table."}
+  try {
+    Activate-Profile $sessionProfile
+    $sessionActivationCount = $script:ProfileActivationCount
+    $sessionProfileGuid = $script:LastActivatedProfileGuid
+    Test-Notepad -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    Test-VSCode -CodeExe $codeExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9517 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9518 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    $terminalSessionStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    if($terminalSessionStatus -ne "PASS"){throw "Windows Terminal session-wide typing returned $terminalSessionStatus."}
+    if($script:ProfileActivationCount -ne $sessionActivationCount){
+      throw "The session test re-activated a TSF profile while switching applications (activation count changed from $sessionActivationCount to $script:ProfileActivationCount)."
+    }
+    if($script:LastActivatedProfileGuid -cne $sessionProfileGuid){
+      throw "The session test changed the selected TSF profile GUID during application switching."
+    }
+    $sessionStatus="PASS"
+    $report.Add("[PASS] One Avro activation retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; profile activation count stayed $sessionActivationCount.")
+  } catch {
+    $report.Add("[FAIL] Session-wide cross-app layout retention: $($_.Exception.Message)")
+    Write-Warning "Session-wide cross-app layout retention failed: $($_.Exception.Message)"
+  }
+
+  $terminalStatus="FAIL"
+  try {
+    $terminalStatus=Test-WindowsTerminal -TerminalExe $terminalExe
+  } catch {
+    $terminalStatus="FAIL"
+    $report.Add("[FAIL] Windows Terminal five-layout typing: $($_.Exception.Message)")
+    Write-Warning "Windows Terminal five-layout typing failed: $($_.Exception.Message)"
+  }
+
+  $wordPadStatus=Test-WordPad (Find-WordPadExe)
+  $wordStatus=Test-Word (Find-WordExe)
+  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("VS Code: $codeStatus");$report.Add("Windows Terminal: $terminalStatus");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus")
+  $report.Add("Session-wide layout after one activation: $sessionStatus")
+  if($terminalStatus -eq "PASS" -and $sessionStatus -eq "PASS"){
+    $report.Add("Overall: PASS - Notepad, Chrome, Edge, VS Code and Windows Terminal; session-wide layout retention PASS; Word Desktop: $wordStatus")
+    Write-Host "PASS: Notepad, Chrome, Edge, VS Code and Windows Terminal typed successfully."
+  } else {
+    $report.Add("Overall: FAIL - Windows Terminal or cross-app session retention did not pass.")
+  }
+  if($terminalStatus -ne "PASS" -or $sessionStatus -ne "PASS"){
+    $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    throw "Windows Terminal typing or session-wide cross-app layout retention failed."
+  }
+  if($wordStatus -ne "PASS"){Write-Warning "BLOCKED: Microsoft Word Desktop is unavailable; a runner with Office is required for that test."}
+  if($UseTopbar) {
+    $report.Add("[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal.")
+  }
+  $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+} catch {
+  Stop-ActivationHost
+  Stop-SubornoTopbarHost
+  $report.Add("[FAIL] $($_.Exception.Message)")
+  if($UseTopbar){Write-TopbarProgress "FAIL: $($_.Exception.Message)"}
+  $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+  if ($env:SUBORNO_TSF_DIAGNOSTICS -and (Test-Path -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS)) {
+    Write-Host "[DIAG] Suborno TSF activation/input event trace:"
+    Get-Content -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS
+  } else {
+    Write-Host "[DIAG] No Suborno TSF activation trace was created at '$env:SUBORNO_TSF_DIAGNOSTICS'."
+  }
+  Write-Error $_
+  exit 1
+}
+
+Stop-ActivationHost
+Stop-SubornoTopbarHost
+) { return $null }
+    $guidMatch = [regex]::Match($stdout, '(?im)^ACTIVE_PROFILE_GUID=(\{[0-9A-F-]{36}\})\s*
+function Type-Text($text) {
+  [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
+  [SubornoPhysicalKeyboard]::Press(0x08)
+  [SubornoPhysicalKeyboard]::Type($text,$hkl)
+  Start-Sleep -Milliseconds 350
+}
+
+function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurrentProfile) {
+  $exe=Join-Path $env:WINDIR "System32\notepad.exe"
+  if(!(Test-Path $exe)){throw "Notepad.exe is unavailable."}
+  foreach($p in $SelectedProfiles) {
+    Write-TopbarProgress "Notepad: preparing profile $($p.Name) before launching the TSF client."
+    if (-not $KeepCurrentProfile -and -not $UseTopbar) { Activate-Profile $p }
+    $file=Join-Path $env:RUNNER_TEMP ("suborno-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
+    [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
+    $leaf=[IO.Path]::GetFileName($file)
+    $null=Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
+    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+    do {
+      $window=Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*"} |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 250}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "Notepad window not found for $leaf."}
+    try {
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      if($UseTopbar -and -not $KeepCurrentProfile){Activate-Profile $p}
+      if ($UseTopbar) {
+        Write-TsfActivationDiagnostics ([uint32]$window.Id) "Notepad"
+      } else {
+        Write-TsfActivationDiagnostics ([uint32]$window.Id) "Notepad" $p.Guid
+      }
+      Write-TopbarProgress "Notepad: $($p.Name) profile selected before app startup; sending real keys."
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+      Start-Sleep -Milliseconds 200
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      Start-Sleep -Milliseconds 500
+      $actual=[IO.File]::ReadAllText($file)
+      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Notepad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
+      $report.Add("[PASS] Notepad .txt - $($p.Name) - $actual")
+      Write-TopbarProgress "Notepad: PASS for $($p.Name); verified '$actual'."
+      Write-Host "[PASS] Notepad .txt - $($p.Name)"
+    } finally {
+      Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+
+function WD([string]$base,[string]$method,[string]$path,$body=$null) {
+  $params=@{Uri="$base$path";Method=$method;TimeoutSec=20;UseBasicParsing=$true}
+  if($null -ne $body){$params.ContentType="application/json";$params.Body=($body|ConvertTo-Json -Depth 10 -Compress)}
+  Invoke-RestMethod @params
+}
+function Test-Browser(
+  [string]$browser,
+  [string]$processName,
+  [string]$driverPath,
+  [string]$optionName,
+  [int]$port,
+  [object[]]$SelectedProfiles = $profiles,
+  [switch]$KeepCurrentProfile
+) {
+  if(!(Test-Path $driverPath)){throw "$browser driver not found: $driverPath"}
+  $profilePreactivatedBeforeBrowserLaunch = $false
+  if (-not $KeepCurrentProfile -and -not $UseTopbar -and $SelectedProfiles.Count -gt 0) {
+    Activate-Profile $SelectedProfiles[0]
+    $profilePreactivatedBeforeBrowserLaunch = $true
+  }
+  Write-TopbarProgress "${browser}: starting WebDriver/browser session."
+  $title="Suborno TSF Browser Typing Validation"
+  $htmlPath=Join-Path $env:RUNNER_TEMP "suborno-browser-typing.html"
+  $html=@"
+<!doctype html><html><head><meta charset="utf-8"><title>$title</title></head><body>
+<label for="tsf-input">Suborno TSF input</label><input id="tsf-input" aria-label="Suborno TSF input">
+<label for="tsf-area">Suborno TSF textarea</label><textarea id="tsf-area" aria-label="Suborno TSF textarea"></textarea>
+</body></html>
+"@
+  [IO.File]::WriteAllText($htmlPath,$html,[Text.UTF8Encoding]::new($false))
+  $userData=Join-Path $env:RUNNER_TEMP ("suborno-"+$browser.ToLowerInvariant()+"-profile")
+  New-Item -ItemType Directory -Path $userData -Force|Out-Null
+  $driver=Start-Process -FilePath $driverPath -ArgumentList "--port=$port" -WindowStyle Hidden -PassThru
+  $base="http://127.0.0.1:$port";$session=$null
+  try {
+    $until=[DateTime]::UtcNow.AddSeconds(25);$ready=$false
+    do {try{$null=WD $base "GET" "/status";$ready=$true}catch{Start-Sleep -Milliseconds 250}}while(!$ready -and [DateTime]::UtcNow -lt $until)
+    if(!$ready){throw "$browser WebDriver did not start."}
+    $options=@{browserName=$browser}
+    $options[$optionName]=@{args=@("--no-first-run","--no-default-browser-check","--disable-popup-blocking","--user-data-dir=$userData")}
+    $created=WD $base "POST" "/session" @{capabilities=@{alwaysMatch=$options}}
+    $session=$created.value.sessionId
+    if(!$session){throw "$browser WebDriver did not create a session."}
+    $null=WD $base "POST" "/session/$session/url" @{url=([Uri]::new($htmlPath)).AbsoluteUri}
+    Start-Sleep -Seconds 2
+    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+    do {
+      $window=Get-Process -Name $processName -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$title*"} |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 250}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "Visible $browser application window not found."}
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Start-Sleep -Milliseconds 250
+
+    foreach($p in $SelectedProfiles) {
+      Write-TopbarProgress "${browser}: starting profile $($p.Name)."
+      $isInitialProfileAlreadyActive = $profilePreactivatedBeforeBrowserLaunch -and
+        $SelectedProfiles.Count -gt 0 -and $p.Guid -ceq $SelectedProfiles[0].Guid
+      if (-not $KeepCurrentProfile -and -not $isInitialProfileAlreadyActive) { Activate-Profile $p }
+
+      # TSF activation can move the foreground to the helper process. Restore
+      # the real browser window before preparing its editor for physical input.
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+      Start-Sleep -Milliseconds 250
+
+      foreach($field in @(@{Css="#tsf-input";Name="input";Id="tsf-input"},@{Css="#tsf-area";Name="textarea";Id="tsf-area"})) {
+        Write-TopbarProgress "${browser}: preparing $($field.Name) for $($p.Name)."
+        $found=WD $base "POST" "/session/$session/element" @{using="css selector";value=$field.Css}
+        $element=$found.value.'element-6066-11e4-a52e-4f735466cecf'
+        if(!$element){throw "$browser $($field.Name) element was not found."}
+        $null=WD $base "POST" "/session/$session/element/$element/click" @{}
+
+        # Ensure the intended editor has focus before physical keys are sent.
+        # This avoids sending early English keys while Edge creates its TSF
+        # edit context after an input/textarea focus transition.
+        $focusDeadline=[DateTime]::UtcNow.AddSeconds(3)
+        $activeElementId=""
+        do {
+          $focusResult=WD $base "POST" "/session/$session/execute/sync" @{
+            script="return document.activeElement ? document.activeElement.id : '';"
+            args=@()
+          }
+          $activeElementId=[string]$focusResult.value
+          if($activeElementId -ne $field.Id){Start-Sleep -Milliseconds 50}
+        } while($activeElementId -ne $field.Id -and [DateTime]::UtcNow -lt $focusDeadline)
+        if($activeElementId -ne $field.Id) {
+          throw "$browser $($field.Name) focus was not established; expected '$($field.Id)', got '$activeElementId'."
+        }
+        Start-Sleep -Milliseconds 400
+        $focusResult=WD $base "POST" "/session/$session/execute/sync" @{
+          script="return document.activeElement ? document.activeElement.id : '';"
+          args=@()
+        }
+        $activeElementId=[string]$focusResult.value
+        if($activeElementId -ne $field.Id) {
+          throw "$browser $($field.Name) lost focus before physical typing; active element '$activeElementId'."
+        }
+
+        $browserPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($window.MainWindowHandle)
+        if ($UseTopbar) {
+          Write-TsfActivationDiagnostics $browserPid $browser
+        } else {
+          Write-TsfActivationDiagnostics $browserPid $browser $p.Guid
+        }
+
+        Type-Text $p.Input
+        $result=WD $base "GET" "/session/$session/element/$element/property/value"
+        $actual=[string]$result.value
+        if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "$browser $($field.Name) $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
+        $report.Add("[PASS] $browser $($field.Name) - $($p.Name) - $actual")
+        Write-TopbarProgress "$browser $($field.Name): PASS for $($p.Name)."
+        Write-Host "[PASS] $browser $($field.Name) - $($p.Name)"
+      }
+    }
+  } finally {
+    if($session){try{$null=WD $base "DELETE" "/session/$session"}catch{}}
+    if($driver -and !$driver.HasExited){Stop-Process -Id $driver.Id -Force -ErrorAction SilentlyContinue}
+    Get-Process -Name $processName -ErrorAction SilentlyContinue |
+      Where-Object {$_.StartTime -gt (Get-Date).AddMinutes(-10)} |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Find-WordPadExe {
+  $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
+  $paths=@(
+    (Join-Path $env:ProgramFiles "Windows NT\Accessories\wordpad.exe"),
+    (Join-Path $pf86 "Windows NT\Accessories\wordpad.exe"),
+    (Join-Path $env:WINDIR "write.exe")
+  )
+  foreach($path in $paths){if($path -and (Test-Path $path)){return $path}}
+  $command=Get-Command wordpad.exe -ErrorAction SilentlyContinue
+  if($command){return $command.Source}
+  return $null
+}
+function Read-WordPadDocumentText([string]$path) {
+  $reader = New-Object -TypeName System.Windows.Forms.RichTextBox
+  try {
+    $reader.LoadFile($path, [System.Windows.Forms.RichTextBoxStreamType]::RichText)
+    return [string]$reader.Text
+  } finally {
+    $reader.Dispose()
+  }
+}
+
+function Test-WordPad([string]$wordPadExe) {
+  if(!$wordPadExe){
+    $report.Add("[BLOCKED] WordPad - wordpad.exe is not installed on this Windows runner.")
+    Write-Warning "BLOCKED: WordPad is not installed on this Windows runner."
+    return "BLOCKED"
+  }
+  foreach($p in $profiles) {
+    # Start WordPad first so its real editor thread has a TSF text store and
+    # can select the required Bengali input language. Activate the Suborno
+    # profile only after that target-thread language identity is established.
+    $file=Join-Path $env:RUNNER_TEMP ("Suborno-WordPad-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".rtf")
+    $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }"
+    [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
+    $leaf=[IO.Path]::GetFileName($file)
+    $startedAt=Get-Date
+    $startedProcess=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34) -PassThru
+    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+    do {
+      $window=Get-Process wordpad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2)} |
+        Sort-Object StartTime -Descending |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 250}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){
+      $processDiagnostics=Get-Process -Name wordpad -ErrorAction SilentlyContinue |
+        Select-Object Id,StartTime,MainWindowHandle,MainWindowTitle |
+        Format-Table -AutoSize | Out-String
+      throw "WordPad main window was not found for $leaf. Processes: $processDiagnostics"
+    }
+    try {
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      $editorHandle=[SubornoPhysicalKeyboard]::FocusTextEditor($window.MainWindowHandle)
+      [SubornoPhysicalKeyboard]::ClickTextEditor($editorHandle)
+      $editorClass = [SubornoPhysicalKeyboard]::GetWindowClassName($editorHandle)
+      if ($editorClass -match 'RICHEDIT') {
+        $editorStyle = [SubornoPhysicalKeyboard]::GetRichEditEditStyle($editorHandle)
+        $tsfStyleEnabled = (($editorStyle -band 0x00010000) -ne 0)
+        Write-Host ("[DIAG] WordPad editor class={0}; EM_GETEDITSTYLE=0x{1:X8}; SES_USECTF={2}." -f $editorClass,$editorStyle,[int]$tsfStyleEnabled)
+      } else {
+        Write-Host "[DIAG] WordPad editor class=$editorClass; Rich Edit TSF style query is not applicable."
+      }
+
+      # Request the input-language change on the focused Rich Edit child,
+      # not the top-level frame. The receiving window belongs to WordPad's
+      # GUI thread and is the actual TSF text-store target for this test.
+      $requestedHkl = [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($editorHandle)
+      Start-Sleep -Milliseconds 250
+      $targetPid=[SubornoPhysicalKeyboard]::GetWindowProcessId($editorHandle)
+      $inputLanguageHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
+      Write-Host ("[DIAG] WordPad {0}: requested bn-BD HKL=0x{1:X}; target-thread HKL before selecting Suborno=0x{2:X}." -f $p.Name,$requestedHkl.ToInt64(),$inputLanguageHkl.ToInt64())
+      if ($inputLanguageHkl -ne $requestedHkl) {
+        throw ("WordPad {0}: target editor thread did not accept the requested bn-BD input language; actual HKL=0x{1:X}, requested HKL=0x{2:X}." -f $p.Name,$inputLanguageHkl.ToInt64(),$requestedHkl.ToInt64())
+      }
+
+      # Now that the focused editor thread has LANGID 0x0845, ask TSF to
+      # activate the registered Suborno profile for the desktop session.
+      # Windows should apply that profile's registered US substitute HKL
+      # (00000409) to the target thread and load the TIP in WordPad itself.
+      Activate-Profile $p
+      Write-TsfActivationDiagnostics ([uint32]$targetPid) "WordPad" $p.Guid
+      # The selector process has exited; restore focus to WordPad's actual
+      # text-store window before checking the substitute HKL or sending keys.
+      $editorHandle = [SubornoPhysicalKeyboard]::FocusTextEditor($window.MainWindowHandle)
+      [SubornoPhysicalKeyboard]::ClickTextEditor($editorHandle)
+
+      # The TSF activation callback and Windows' substitute-HKL notification
+      # are asynchronous. Verify the target GUI thread after the callback,
+      # with a bounded wait rather than sampling the old HKL immediately.
+      $substituteDeadline = [DateTime]::UtcNow.AddSeconds(5)
+      $activeHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
+      while ($activeHkl -ne $hkl -and [DateTime]::UtcNow -lt $substituteDeadline) {
+        Start-Sleep -Milliseconds 100
+        $activeHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
+      }
+
+      Write-Host "[DIAG] WordPad target editor PID=$targetPid; focused Rich Edit HWND=0x$($editorHandle.ToInt64().ToString('X'))."
+      Write-Host ("[DIAG] WordPad {0}: target-thread HKL after Suborno profile activation=0x{1:X}; expected US substitute HKL=0x{2:X}" -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
+      if($activeHkl -ne $hkl) {
+        throw ("WordPad {0}: target thread did not adopt the registered US substitute after TSF activation; actual HKL=0x{1:X}, expected HKL=0x{2:X}." -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
+      }
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      Start-Sleep -Milliseconds 500
+      $actual = Read-WordPadDocumentText $file
+      $actualText = $actual.TrimEnd([char]13,[char]10,[char]7)
+      if($actualText.TrimEnd() -cne $p.Expected.TrimEnd()){
+        throw "WordPad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actualText.TrimEnd())'."
+      }
+      $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
+      Write-Host "[PASS] WordPad - $($p.Name)"
+
+      if ($VerifyProfileRestoreAndFailureRecovery -and
+          -not $script:ProfileRecoveryChecksCompleted -and
+          $p.Name -eq $profiles[-1].Name) {
+        # Run profile capture/restore and injected-failure recovery only after
+        # all five real typing checks have completed. Those helper processes
+        # initialize their own TSF language context, which can alter the
+        # session-wide input language when they exit. Keep WordPad focused for
+        # the recovery probes, but never let them contaminate typing assertions.
+        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-restore-active' -TimeoutSeconds 20 -Purpose "exact active Windows input profile capture/restore" | Out-Null
+        $report.Add("[PASS] Exact active Windows input profile capture/restore with focused WordPad editor.")
+        Write-Host "[PASS] Exact active Windows input profile capture/restore with focused WordPad editor."
+        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-failed-activation-recovery' -TimeoutSeconds 30 -Purpose "injected TSF activation-failure recovery" | Out-Null
+        $report.Add("[PASS] Injected TSF activation-failure recovery with focused WordPad editor.")
+        Write-Host "[PASS] Injected TSF activation-failure recovery with focused WordPad editor."
+        $script:ProfileRecoveryChecksCompleted = $true
+      }
+    } finally {
+      Get-Process wordpad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+  }
+  if($VerifyProfileRestoreAndFailureRecovery) {
+    # This contract probe intentionally runs against a non-Bengali language.
+    # Keep it after every real WordPad typing assertion so it cannot poison
+    # the 0x0845 context required by the actual text-service E2E.
+    Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-current-language-activation' -TimeoutSeconds 30 -Purpose "Borno Bengali profile activation with unchanged Windows input language" | Out-Null
+    $report.Add("[PASS] Borno Bengali profile activation under the current Windows input language and exact rollback passed after WordPad typing.")
+    Write-Host "[PASS] Borno mismatch-language contract and exact rollback verified after WordPad typing."
+  }
+  return "PASS"
+}
+
+
+function Find-VSCodeExe {
+  $programFilesX86=[Environment]::GetFolderPath("ProgramFilesX86")
+  $paths=@(
+    (Join-Path $env:ProgramFiles "Microsoft VS Code\Code.exe"),
+    (Join-Path $programFilesX86 "Microsoft VS Code\Code.exe"),
+    (Join-Path $env:LOCALAPPDATA "Programs\Microsoft VS Code\Code.exe")
+  )
+  foreach($path in $paths){if($path -and (Test-Path $path)){return $path}}
+  $command=Get-Command code.exe -ErrorAction SilentlyContinue
+  if($command){return $command.Source}
+  return $null
+}
+
+function Read-TextFileWithTransientLockRetry(
+  [string]$Path,
+  [int]$TimeoutMilliseconds = 1000
+) {
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMilliseconds)
+  $lastIOException = $null
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $stream = $null
+    $reader = $null
+    try {
+      $stream = [IO.File]::Open(
+        $Path,
+        [IO.FileMode]::Open,
+        [IO.FileAccess]::Read,
+        ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+      )
+      $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true)
+      return $reader.ReadToEnd()
+    } catch [System.IO.IOException] {
+      # VS Code can briefly hold the document while its save/replace completes.
+      # Retry the read; do not treat a sharing violation as a typing success.
+      $lastIOException = $_.Exception.Message
+    } finally {
+      if ($null -ne $reader) {
+        $reader.Dispose()
+      } elseif ($null -ne $stream) {
+        $stream.Dispose()
+      }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  if ($lastIOException) {
+    throw "Could not read '$Path' after ${TimeoutMilliseconds}ms because another process kept it locked: $lastIOException"
+  }
+  throw "Could not read '$Path' within ${TimeoutMilliseconds}ms."
+}
+
+function Test-VSCode(
+  [string]$CodeExe,
+  [object[]]$SelectedProfiles = $profiles,
+  [switch]$KeepCurrentProfile
+) {
+  if(!$CodeExe){
+    $report.Add("[BLOCKED] VS Code - Code.exe is not installed on this runner.")
+    Write-Warning "BLOCKED: Visual Studio Code is not installed."
+    return "BLOCKED"
+  }
+
+  foreach($p in $SelectedProfiles) {
+    Write-TopbarProgress "VS Code: preparing profile $($p.Name) before launching Code.exe."
+    if (-not $KeepCurrentProfile -and -not $UseTopbar) { Activate-Profile $p }
+    $file=Join-Path $env:RUNNER_TEMP ("Suborno-VSCode-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
+    [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
+    $leaf=[IO.Path]::GetFileName($file)
+    $userData=Join-Path $env:RUNNER_TEMP ("suborno-vscode-"+[guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $userData -Force|Out-Null
+    $startedAt=Get-Date
+    $arguments='--disable-extensions --disable-updates --skip-welcome --user-data-dir="'+$userData+'" --new-window "'+$file+'"'
+    $null=Start-Process -FilePath $CodeExe -ArgumentList $arguments
+    $until=[DateTime]::UtcNow.AddSeconds(30);$window=$null
+    do {
+      $window=Get-Process -Name Code -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2) -and $_.MainWindowTitle -like "*$leaf*"} |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 300}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "VS Code editor window was not found for $leaf."}
+
+    try {
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      if ($UseTopbar -and -not $KeepCurrentProfile) { Activate-Profile $p }
+      Write-TopbarProgress "VS Code: $($p.Name) profile selected before editor input; sending real keys."
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+      Start-Sleep -Milliseconds 250
+      if ($UseTopbar) {
+        Write-TsfActivationDiagnostics ([uint32]$window.Id) "VS Code"
+      } else {
+        Write-TsfActivationDiagnostics ([uint32]$window.Id) "VS Code" $p.Guid
+      }
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      $until=[DateTime]::UtcNow.AddSeconds(10);$actual=""
+      $lastVscodeReadError = $null
+      do {
+        if(Test-Path -LiteralPath $file){
+          try {
+            $actual = Read-TextFileWithTransientLockRetry -Path $file -TimeoutMilliseconds 1000
+            $lastVscodeReadError = $null
+          } catch [System.IO.IOException] {
+            # The outer bounded loop continues; persistent locking will produce
+            # a clear diagnostic at the end of the existing 10-second deadline.
+            $lastVscodeReadError = $_.Exception.Message
+          }
+        }
+        if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
+      } while($actual.TrimEnd() -cne $p.Expected.TrimEnd() -and [DateTime]::UtcNow -lt $until)
+      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){
+        $readDiagnostic = if ($lastVscodeReadError) { " Last file-read error: $lastVscodeReadError" } else { "" }
+        throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'.$readDiagnostic"
+      }
+      $report.Add("[PASS] VS Code .txt - $($p.Name) - $actual")
+      Write-TopbarProgress "VS Code: PASS for $($p.Name)."
+      Write-Host "[PASS] VS Code .txt - $($p.Name)"
+    } finally {
+      Get-Process -Name Code -ErrorAction SilentlyContinue |
+        Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-2)} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+  }
+  return "PASS"
+}
+
+function Find-WindowsTerminalExe {
+  $command=Get-Command wt.exe -ErrorAction SilentlyContinue
+  if($command){return $command.Source}
+  $alias=Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\wt.exe"
+  if(Test-Path $alias){return $alias}
+  $package=Get-AppxPackage -Name Microsoft.WindowsTerminal -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if($package -and $package.InstallLocation){
+    $exe=Join-Path $package.InstallLocation "WindowsTerminal.exe"
+    if(Test-Path $exe){return $exe}
+  }
+  return $null
+}
+
+function Format-TerminalUnicodeUnits([string]$value) {
+  if($null -eq $value){return "<null>"}
+  return (($value.ToCharArray() | ForEach-Object { "U+{0:X4}" -f [int]$_ }) -join " ")
+}
+
+function Test-WindowsTerminal(
+  [string]$TerminalExe,
+  [object[]]$SelectedProfiles = $profiles,
+  [switch]$KeepCurrentProfile
+) {
+  if(!$TerminalExe){
+    $report.Add("[BLOCKED] Windows Terminal - wt.exe is not installed or registered for this user.")
+    Write-Warning "BLOCKED: Windows Terminal is not installed for this user."
+    return "BLOCKED"
+  }
+
+  foreach($p in $SelectedProfiles) {
+    Write-TopbarProgress "Windows Terminal: preparing profile $($p.Name) before launching a terminal window."
+    if (-not $KeepCurrentProfile -and -not $UseTopbar) { Activate-Profile $p }
+    $file=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
+    if(Test-Path $file){Remove-Item -LiteralPath $file -Force}
+    $consoleScript=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+[guid]::NewGuid().ToString("N")+".ps1")
+    $scriptContent=@'
+Add-Type -TypeDefinition @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+
+public static class SubornoTerminalUnicodeInput
+{
+    private const int StandardInputHandle = -10;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetStdHandle(int standardHandle);
+
+    [DllImport("kernel32.dll", EntryPoint = "ReadConsoleW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool ReadConsole(
+        IntPtr consoleInput,
+        StringBuilder buffer,
+        uint charactersToRead,
+        out uint charactersRead,
+        IntPtr control);
+
+    public static string ReadLine()
+    {
+        IntPtr input = GetStdHandle(StandardInputHandle);
+        if (input == IntPtr.Zero || input == new IntPtr(-1))
+            throw new InvalidOperationException("The Windows Terminal standard-input handle is invalid.");
+
+        StringBuilder buffer = new StringBuilder(4096);
+        uint charactersRead;
+        if (!ReadConsole(input, buffer, (uint)buffer.Capacity, out charactersRead, IntPtr.Zero))
+        {
+            int error = Marshal.GetLastWin32Error();
+            throw new InvalidOperationException("ReadConsoleW failed with Win32 error " + error + ".");
+        }
+
+        return buffer.ToString(0, (int)charactersRead).TrimEnd('\r', '\n');
+    }
+}
+"@
+$typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
+[IO.File]::WriteAllText($args[0], $typedLine, [Text.UTF8Encoding]::new($false))
+'@
+    [IO.File]::WriteAllText($consoleScript,$scriptContent,[Text.UTF8Encoding]::new($true))
+
+    # Windows Terminal is single-instance: wt.exe commonly forwards a request
+    # to an older WindowsTerminal.exe process. Snapshot existing HWNDs instead
+    # of relying on process StartTime or a tab title being exposed in the titlebar.
+    $existingWindowHandles=@{}
+    foreach($existingHandle in [SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal")){
+      $existingWindowHandles[[string]$existingHandle.ToInt64()]=$true
+    }
+
+    $arguments='-w new powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "'+$consoleScript+'" "'+$file+'"'
+    $windowHandle=[IntPtr]::Zero
+    $null=Start-Process -FilePath $TerminalExe -ArgumentList $arguments
+    $until=[DateTime]::UtcNow.AddSeconds(30)
+    do {
+      foreach($candidateHandle in [SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal")){
+        if(-not $existingWindowHandles.ContainsKey([string]$candidateHandle.ToInt64())){
+          $windowHandle=$candidateHandle
+          break
+        }
+      }
+      if($windowHandle -eq [IntPtr]::Zero){Start-Sleep -Milliseconds 300}
+    } while($windowHandle -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+    if($windowHandle -eq [IntPtr]::Zero){
+      $visibleCount=([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal")).Count
+      throw "Windows Terminal did not create a new top-level window for $($p.Name) within 30 seconds (visible Terminal windows: $visibleCount)."
+    }
+
+    try {
+      [SubornoPhysicalKeyboard]::Foreground($windowHandle)
+      [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($windowHandle) | Out-Null
+      if ($UseTopbar -and -not $KeepCurrentProfile) { Activate-Profile $p }
+      [SubornoPhysicalKeyboard]::Foreground($windowHandle)
+      $terminalPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
+      if ($UseTopbar) {
+        Write-TsfActivationDiagnostics $terminalPid "Windows Terminal"
+      } else {
+        Write-TsfActivationDiagnostics $terminalPid "Windows Terminal" $p.Guid
+      }
+      Write-TopbarProgress "Windows Terminal: $($p.Name) profile active with the registered US substitute; sending real keys."
+      Start-Sleep -Seconds 3
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Press(0x0D)
+      $until=[DateTime]::UtcNow.AddSeconds(15);$actual=$null
+      do {
+        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
+        if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
+      } while(($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()) -and [DateTime]::UtcNow -lt $until)
+      if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){
+        $actualText = if($null -eq $actual){"<null>"}else{$actual.TrimEnd()}
+        $actualUnits = Format-TerminalUnicodeUnits $actualText
+        $expectedUnits = Format-TerminalUnicodeUnits $p.Expected.TrimEnd()
+        throw "Windows Terminal $($p.Name): expected '$($p.Expected.TrimEnd())' [$expectedUnits], got '$actualText' [$actualUnits]."
+      }
+      $report.Add("[PASS] Windows Terminal PowerShell input - $($p.Name) - $actual")
+      Write-TopbarProgress "Windows Terminal: PASS for $($p.Name)."
+      Write-Host "[PASS] Windows Terminal - $($p.Name)"
+    } finally {
+      [SubornoPhysicalKeyboard]::CloseWindow($windowHandle)
+    }
+  }
+  return "PASS"
+}
+
+function Find-WordExe {
+  $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
+  $paths=@(
+    (Join-Path $env:ProgramFiles "Microsoft Office\root\Office16\WINWORD.EXE"),
+    (Join-Path $pf86 "Microsoft Office\root\Office16\WINWORD.EXE"),
+    (Join-Path $env:ProgramFiles "Microsoft Office\Office16\WINWORD.EXE"),
+    (Join-Path $pf86 "Microsoft Office\Office16\WINWORD.EXE")
+  )
+  foreach($p in $paths){if($p -and (Test-Path $p)){return $p}}
+  $cmd=Get-Command winword.exe -ErrorAction SilentlyContinue
+  if($cmd){return $cmd.Source}
+  return $null
+}
+function Test-Word([string]$wordExe) {
+  if(!$wordExe){
+    $report.Add("[BLOCKED] Microsoft Word Desktop - WINWORD.EXE not installed on GitHub-hosted runner.")
+    Write-Warning "BLOCKED: Microsoft Word Desktop is not installed on this runner."
+    return "BLOCKED"
+  }
+  $word=$null
+  try {
+    $word=New-Object -ComObject Word.Application
+    $word.Visible=$true;$word.DisplayAlerts=0
+    foreach($p in $profiles) {
+      $doc=$word.Documents.Add()
+      $selection=$word.Selection
+      $selection.SetRange(0,0)
+      [SubornoPhysicalKeyboard]::Foreground([IntPtr]$word.ActiveWindow.Hwnd)
+      [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage([IntPtr]$word.ActiveWindow.Hwnd) | Out-Null
+      Activate-Profile $p
+      [SubornoPhysicalKeyboard]::Foreground([IntPtr]$word.ActiveWindow.Hwnd)
+      $selection=$word.Selection
+      $selection.SetRange(0,0)
+      Start-Sleep -Milliseconds 200
+      [SubornoPhysicalKeyboard]::Type($p.Input,$hkl)
+      Start-Sleep -Milliseconds 400
+      $actual=([string]$doc.Content.Text).TrimEnd([char]13,[char]7)
+      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Word $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
+      $docx=Join-Path $env:RUNNER_TEMP ("Suborno-Word-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".docx")
+      $doc.SaveAs2($docx,16)
+      if(!(Test-Path $docx)){throw "Word failed to save $docx"}
+      $report.Add("[PASS] Microsoft Word Desktop - $($p.Name) - saved .docx")
+      Write-Host "[PASS] Microsoft Word Desktop - $($p.Name)"
+      $doc.Close($false)
+      [void][Runtime.InteropServices.Marshal]::ReleaseComObject($doc)
+    }
+    return "PASS"
+  } finally {
+    if($word){try{$word.Quit($false)}catch{};[void][Runtime.InteropServices.Marshal]::ReleaseComObject($word)}
+    [GC]::Collect();[GC]::WaitForPendingFinalizers()
+  }
+}
+
+try {
+  Ensure-TsfSessionRuntime
+  if($UseTopbar) {
+    Write-TopbarProgress "Starting the fresh installed Top Bar application host."
+    Start-SubornoTopbarHost
+    Assert-ActivationHostAlive
+    Write-TopbarProgress "Top Bar host is alive; beginning five-app physical click sequence."
+  }
+  if($UseTopbar) {
+    # Avro must be first: this proves English/IME-disabled -> Top Bar Avro
+    # activation works without a preceding Borno selection turning the IME on.
+    $topbarProfiles = @(
+      $profiles | Where-Object { $_.Name -eq "Avro Phonetic" }
+    ) + @(
+      $profiles | Where-Object { $_.Name -eq "Borno Phonetic" }
+    )
+    if($topbarProfiles.Count -ne 2 -or @($topbarProfiles | Where-Object { $_.Guid }).Count -ne 2) {
+      throw "Top Bar E2E requires exactly the Borno Phonetic and Avro Phonetic profiles."
+    }
+
+    Write-TopbarProgress "App sequence 1/5: Notepad."
+    Write-Host "[TOPBAR E2E] 1/5: real Top Bar click -> Notepad typing."
+    Test-Notepad -SelectedProfiles $topbarProfiles
+    $report.Add("[PASS] Top Bar Avro phrase regression: physical typing 'amar sonar bangla' produced the verified Bengali phrase in Notepad.")
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-TopbarProgress "App sequence 2/5: Chrome."
+    Write-Host "[TOPBAR E2E] 2/5: real Top Bar click -> Chrome input/textarea typing."
+    Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9525 -SelectedProfiles $topbarProfiles
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-TopbarProgress "App sequence 3/5: Edge."
+    Write-Host "[TOPBAR E2E] 3/5: real Top Bar click -> Edge input/textarea typing."
+    Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9526 -SelectedProfiles $topbarProfiles
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-TopbarProgress "App sequence 4/5: VS Code."
+    Write-Host "[TOPBAR E2E] 4/5: real Top Bar click -> VS Code TXT typing."
+    $codeExe = Find-VSCodeExe
+    if(-not $codeExe) { throw "VS Code Code.exe is unavailable for Top Bar E2E." }
+    Test-VSCode -CodeExe $codeExe -SelectedProfiles $topbarProfiles
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-TopbarProgress "App sequence 5/5: Windows Terminal."
+    Write-Host "[TOPBAR E2E] 5/5: real Top Bar click -> Windows Terminal PowerShell input."
+    $terminalExe = Find-WindowsTerminalExe
+    if(-not $terminalExe) { throw "Windows Terminal wt.exe is unavailable for Top Bar E2E." }
+    $terminalStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles $topbarProfiles
+    if($terminalStatus -ne "PASS") { throw "Windows Terminal Top Bar typing returned $terminalStatus." }
+    $report.Add("[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal.")
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Write-TopbarProgress "All five applications and both layouts passed. Stopping Top Bar host."
+    Stop-SubornoTopbarHost
+    Write-TopbarProgress "Top Bar host cleanup completed."
+    Write-Host "PASS: physical Top Bar click -> Borno/Avro -> verified Bengali Unicode typing in all five desktop applications."
+    exit 0
+  }
+
+  if($OnlyWordPad) {
+    $wordPadStatus=Test-WordPad (Find-WordPadExe)
+    if($wordPadStatus -ne "PASS"){throw "WordPad is not available or its real-keyboard typing test did not pass."}
+    $report.Add("WordPad: PASS")
+    $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Stop-ActivationHost
+    Stop-SubornoTopbarHost
+    Write-Host "PASS: WordPad accepted real keyboard input for all selected Suborno layouts."
+    exit 0
+  }
+  Test-Notepad
+  Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9515
+  Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9516
+
+  $codeExe=Find-VSCodeExe
+  $terminalExe=Find-WindowsTerminalExe
+  $codeStatus=Test-VSCode -CodeExe $codeExe
+
+  # Prove session-wide behavior with one Avro activation. The browser helpers
+  # deliberately skip Activate-Profile in this sequence, just like Notepad/Code.
+  $sessionStatus="FAIL"
+  $sessionProfile=$profiles | Where-Object {$_.Name -eq "Avro Phonetic"} | Select-Object -First 1
+  if(!$sessionProfile){throw "Avro profile is missing from the E2E profile table."}
+  try {
+    Activate-Profile $sessionProfile
+    $sessionActivationCount = $script:ProfileActivationCount
+    $sessionProfileGuid = $script:LastActivatedProfileGuid
+    Test-Notepad -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    Test-VSCode -CodeExe $codeExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9517 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9518 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    $terminalSessionStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    if($terminalSessionStatus -ne "PASS"){throw "Windows Terminal session-wide typing returned $terminalSessionStatus."}
+    if($script:ProfileActivationCount -ne $sessionActivationCount){
+      throw "The session test re-activated a TSF profile while switching applications (activation count changed from $sessionActivationCount to $script:ProfileActivationCount)."
+    }
+    if($script:LastActivatedProfileGuid -cne $sessionProfileGuid){
+      throw "The session test changed the selected TSF profile GUID during application switching."
+    }
+    $sessionStatus="PASS"
+    $report.Add("[PASS] One Avro activation retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; profile activation count stayed $sessionActivationCount.")
+  } catch {
+    $report.Add("[FAIL] Session-wide cross-app layout retention: $($_.Exception.Message)")
+    Write-Warning "Session-wide cross-app layout retention failed: $($_.Exception.Message)"
+  }
+
+  $terminalStatus="FAIL"
+  try {
+    $terminalStatus=Test-WindowsTerminal -TerminalExe $terminalExe
+  } catch {
+    $terminalStatus="FAIL"
+    $report.Add("[FAIL] Windows Terminal five-layout typing: $($_.Exception.Message)")
+    Write-Warning "Windows Terminal five-layout typing failed: $($_.Exception.Message)"
+  }
+
+  $wordPadStatus=Test-WordPad (Find-WordPadExe)
+  $wordStatus=Test-Word (Find-WordExe)
+  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("VS Code: $codeStatus");$report.Add("Windows Terminal: $terminalStatus");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus")
+  $report.Add("Session-wide layout after one activation: $sessionStatus")
+  if($terminalStatus -eq "PASS" -and $sessionStatus -eq "PASS"){
+    $report.Add("Overall: PASS - Notepad, Chrome, Edge, VS Code and Windows Terminal; session-wide layout retention PASS; Word Desktop: $wordStatus")
+    Write-Host "PASS: Notepad, Chrome, Edge, VS Code and Windows Terminal typed successfully."
+  } else {
+    $report.Add("Overall: FAIL - Windows Terminal or cross-app session retention did not pass.")
+  }
+  if($terminalStatus -ne "PASS" -or $sessionStatus -ne "PASS"){
+    $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    throw "Windows Terminal typing or session-wide cross-app layout retention failed."
+  }
+  if($wordStatus -ne "PASS"){Write-Warning "BLOCKED: Microsoft Word Desktop is unavailable; a runner with Office is required for that test."}
+  if($UseTopbar) {
+    $report.Add("[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal.")
+  }
+  $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+} catch {
+  Stop-ActivationHost
+  Stop-SubornoTopbarHost
+  $report.Add("[FAIL] $($_.Exception.Message)")
+  if($UseTopbar){Write-TopbarProgress "FAIL: $($_.Exception.Message)"}
+  $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+  if ($env:SUBORNO_TSF_DIAGNOSTICS -and (Test-Path -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS)) {
+    Write-Host "[DIAG] Suborno TSF activation/input event trace:"
+    Get-Content -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS
+  } else {
+    Write-Host "[DIAG] No Suborno TSF activation trace was created at '$env:SUBORNO_TSF_DIAGNOSTICS'."
+  }
+  Write-Error $_
+  exit 1
+}
+
+Stop-ActivationHost
+Stop-SubornoTopbarHost
+)
+    if (-not $guidMatch.Success) {
+      throw "Read-only active-profile query returned no parseable GUID: $stdout $stderr"
+    }
+    return $guidMatch.Groups[1].Value.ToUpperInvariant()
+  } finally {
+    $queryProcess.Dispose()
+  }
+}
+
+function Select-SubornoProfileThroughWindowsInputSwitcher(
+  $p,
+  [IntPtr]$TargetWindow,
+  [string]$ApplicationName
+) {
+  if ($TargetWindow -eq [IntPtr]::Zero) {
+    throw "$ApplicationName cannot select a Suborno profile for a null target HWND."
+  }
+
+  $expectedGuid = $p.Guid.ToUpperInvariant()
+  $targetHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
+  $targetLangId = [int]($targetHkl.ToInt64() -band 0xFFFF)
+  if ($targetLangId -ne 0x0845) {
+    throw "$ApplicationName target thread must be bn-BD (LANGID 0x0845) before profile selection; actual HKL=0x$($targetHkl.ToInt64().ToString('X'))."
+  }
+
+  $beforeGuid = Get-ActiveSubornoProfileGuid
+  $leftExpectedProfile = ($beforeGuid -ne $expectedGuid)
+  Write-Host "[DIAG] $ApplicationName Windows input-switcher initial Suborno GUID=$beforeGuid; expected=$expectedGuid; target HKL=0x$($targetHkl.ToInt64().ToString('X'))."
+
+  # If this profile is already selected, force a real transition away first.
+  # Returning to the exact GUID proves the Windows picker processed a new
+  # selection while the target editor was foreground.
+  $deadline = [DateTime]::UtcNow.AddSeconds(25)
+  for ($attempt = 1; $attempt -le 32 -and [DateTime]::UtcNow -lt $deadline; $attempt++) {
+    [SubornoPhysicalKeyboard]::PressWindowsSpace()
+    Start-Sleep -Milliseconds 250
+    $activeGuid = Get-ActiveSubornoProfileGuid
+    $threadHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
+    Write-Host "[DIAG] $ApplicationName input-switcher step=$attempt active Suborno GUID=$activeGuid; target HKL=0x$($threadHkl.ToInt64().ToString('X'))."
+
+    if ($activeGuid -ne $expectedGuid) {
+      $leftExpectedProfile = $true
+      continue
+    }
+    if (-not $leftExpectedProfile) { continue }
+
+    $stable = $true
+    for ($sample = 0; $sample -lt 3; $sample++) {
+      Start-Sleep -Milliseconds 120
+      if ((Get-ActiveSubornoProfileGuid) -ne $expectedGuid) {
+        $stable = $false
+        break
+      }
+    }
+    if (-not $stable) { continue }
+
+    $substituteDeadline = [DateTime]::UtcNow.AddSeconds(5)
+    $threadHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
+    while ($threadHkl -ne $hkl -and [DateTime]::UtcNow -lt $substituteDeadline) {
+      Start-Sleep -Milliseconds 100
+      $threadHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
+    }
+    if ($threadHkl -ne $hkl) {
+      throw "$ApplicationName Windows selected $expectedGuid, but target thread did not adopt the registered US substitute HKL; actual=0x$($threadHkl.ToInt64().ToString('X')), expected=0x$($hkl.ToInt64().ToString('X'))."
+    }
+
+    $script:ProfileActivationCount++
+    $script:LastActivatedProfileGuid = $expectedGuid
+    $script:SelectedSubornoProfileGuid = $expectedGuid
+    Write-Host "[PASS] Windows input switcher selected $($p.Name) ($expectedGuid) while $ApplicationName was the foreground client; target HKL=0x$($threadHkl.ToInt64().ToString('X'))."
+    return
+  }
+
+  $finalGuid = Get-ActiveSubornoProfileGuid
+  throw "$ApplicationName could not select $($p.Name) through the Windows input switcher within 25 seconds (initial=$beforeGuid, final=$finalGuid, expected=$expectedGuid)."
+}
+
+function Ensure-SubornoProfileSelected($p, [IntPtr]$TargetWindow, [string]$ApplicationName) {
+  if (-not $UseTopbar) {
+    Select-SubornoProfileThroughWindowsInputSwitcher $p $TargetWindow $ApplicationName
+    return
+  }
+  if (-not $script:SubornoProfileSelectedBySwitcher) {
+    Select-SubornoProfileThroughWindowsInputSwitcher $p $TargetWindow $ApplicationName
+    $script:SubornoProfileSelectedBySwitcher = $true
+  }
+}
+
+function Activate-Profile($p) {
+  if (-not $UseTopbar) {
+    throw "Activate-Profile is reserved for Top Bar internal-layout selection. Use the Windows input switcher for registered TSF profile selection."
+  }
+  Select-Layout-From-Topbar $p
   $script:ProfileActivationCount++
   $script:LastActivatedProfileGuid = $p.Guid
 }
