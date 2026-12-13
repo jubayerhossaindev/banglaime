@@ -1,10 +1,10 @@
 # Installing Suborno IME (Windows 10/11 x64)
 
-## Required Windows Input Language
+## Windows TSF Input Profile
 
-Suborno registers its five TSF profiles under **English (United States)** only (`en-US`, LANGID `0x0409`). Before setup starts, the installer verifies that the current Windows user language list contains `en-US` and that the standard US keyboard input method (`0409:00000409`) is configured for it.
+Suborno follows BornoTSF's Bengali profile identity: all five layouts register under **Bangla (Bangladesh)** LANGID `0x0845`. Each profile uses the existing built-in English (US) keyboard layout `00000409` as its substitute keyboard. This does not create an English (`0x0409`) TSF profile.
 
-If either prerequisite is missing, interactive setup displays instructions and stops. Silent setup also stops with a non-zero result; it does not silently modify the user's language settings. Add **English (United States)** and the **US keyboard** under **Settings → Time & language → Language & region**, then run setup again. Changing the Windows display language is not required, and Suborno does not add Bengali (Bangladesh) or install a Bengali language pack.
+The installer does not require English (US) to be present in the user's preferred-language list, does not add or remove language-list entries, and does not install a Bengali language pack. Windows must have the registered Bangla (Bangladesh) input profile selected for the TSF text service to receive keystrokes.
 
 ## Standard Interactive Installation
 
@@ -34,15 +34,16 @@ Common Inno Setup switches:
 
 Configure autostart in **Suborno Settings → General → Start with Windows**. The installer does not add or remove per-user startup entries.
 
-## Activating in Windows Language Bar
+## Activating in the Windows Input Selector and Language Bar
 
-Suborno registers five independent TSF profiles under the existing **English (United States)** language (`0x0409`): Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat. These are Suborno input methods attached to the existing English language, not additional Windows languages. Suborno does not add Bengali (Bangladesh) to Windows Language Settings or install a Bengali language pack. The built-in US keyboard layout is used for physical-key translation.
+Suborno registers five independent TSF profiles under **Bangla (Bangladesh)** (`0x0845`). The built-in English (US) keyboard (`00000409`) is the substitute layout used to interpret physical keystrokes.
 
 After installation:
-- Press **`Win + Space`** and select the Suborno layout you want under the existing **English (United States)** language.
-- Choose the same five layouts from the Suborno tray menu or Language Bar menu.
-- Press **`Ctrl + Alt + B`** in any text field to toggle Bangla typing vs. English passthrough.
-- Right-click the **Suborno** Language Bar icon or the System Tray icon to switch between **Borno Phonetic**, **Avro Phonetic**, **Khipro**, **National (Jatiyo)**, and **Probhat**.
+- Press **`Win + Space`** and select the registered **Bangla (Bangladesh) → Suborno** input profile.
+- Once the Bengali TSF profile is active, use the Suborno Top Bar or its TSF Language Bar item to choose **Borno Phonetic**, **Avro Phonetic**, **Khipro**, **National (Jatiyo)**, or **Probhat**.
+- Press **`Ctrl + Alt + B`** in a text field to toggle Bangla typing vs. English passthrough.
+- Suborno does not force-switch an English (`0x0409`) input session into Bengali, and it does not register hidden English aliases. This preserves the BornoTSF profile identity and Windows TSF activation rules.
+- Suborno's installer does not install a Bengali language pack, add a Windows preferred-language entry, or change the Windows display language.
 
 ## Upgrade and uninstall behavior
 
