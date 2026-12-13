@@ -69,25 +69,41 @@ HRESULT QueryActiveInputProfile(
   return manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &profile);
 }
 
+HRESULT QueryActiveInputProfileFresh(
+    TF_INPUTPROCESSORPROFILE& profile) noexcept {
+  ITfInputProcessorProfileMgr* freshManager = nullptr;
+  HRESULT result = CreateProfileManager(&freshManager);
+  if (SUCCEEDED(result) && freshManager) {
+    result = QueryActiveInputProfile(freshManager, profile);
+  }
+  if (freshManager) freshManager->Release();
+  return result;
+}
+
 bool WaitForActiveInputProfile(
-    ITfInputProcessorProfileMgr* manager,
     const TF_INPUTPROCESSORPROFILE& expected,
-    DWORD timeoutMilliseconds = 500) noexcept {
+    DWORD timeoutMilliseconds = 1500) noexcept {
   const ULONGLONG deadline = GetTickCount64() + timeoutMilliseconds;
+  unsigned consecutiveMatches = 0;
   do {
     TF_INPUTPROCESSORPROFILE actual{};
-    const HRESULT queryResult = QueryActiveInputProfile(manager, actual);
+    const HRESULT queryResult = QueryActiveInputProfileFresh(actual);
     if (queryResult == S_OK && IsSameInputProfile(actual, expected)) {
-      return true;
+      // Require three independent COM observations. A single successful
+      // ActivateProfile call or a transient profile-manager view is not proof
+      // that the desktop's active input profile has actually changed.
+      if (++consecutiveMatches >= 3) return true;
+    } else {
+      consecutiveMatches = 0;
     }
 
     // TSF profile-change notifications can be delivered through the STA queue.
-    // Pump only this thread's queued messages while waiting for the manager's
-    // active-profile view to converge; the timeout remains strictly bounded.
+    // Pump only this thread's queued messages while waiting for the independent
+    // profile-manager observations to converge; the timeout remains bounded.
     const ULONGLONG now = GetTickCount64();
     if (now >= deadline) break;
     const DWORD remaining = static_cast<DWORD>(
-        (deadline - now) > 20ULL ? 20ULL : (deadline - now));
+        (deadline - now) > 75ULL ? 75ULL : (deadline - now));
     MsgWaitForMultipleObjectsEx(0, nullptr, remaining, QS_ALLINPUT,
                                 MWMO_INPUTAVAILABLE);
     MSG message{};
@@ -159,26 +175,27 @@ HRESULT RestoreActiveInputProfile(const ActiveInputProfile& snapshot) noexcept {
   HRESULT result = CreateProfileManager(&manager);
   if (SUCCEEDED(result)) {
     TF_INPUTPROCESSORPROFILE initialProfile{};
-    const HRESULT initialQuery = QueryActiveInputProfile(manager, initialProfile);
+    const HRESULT initialQuery = QueryActiveInputProfileFresh(initialProfile);
     const bool hadInitialProfile = initialQuery == S_OK;
     if (FAILED(initialQuery) && initialQuery != S_FALSE) {
       result = initialQuery;
     } else if (hadInitialProfile &&
-               IsSameInputProfile(initialProfile, snapshot.profile)) {
+               IsSameInputProfile(initialProfile, snapshot.profile) &&
+               WaitForActiveInputProfile(snapshot.profile)) {
       result = S_OK;
     } else {
-      // First ask TSF to activate the captured profile directly. The profile
-      // manager owns desktop-wide input-profile switching; avoid deactivating
-      // the active TIP unless a verified direct activation does not take.
+      // First ask TSF to activate the captured profile directly. Verify through
+      // fresh profile-manager instances rather than trusting a possibly stale
+      // view held by the manager that performed ActivateProfile.
       result = RestoreWithManager(manager, snapshot.profile);
       if (result == S_OK &&
-          WaitForActiveInputProfile(manager, snapshot.profile)) {
+          WaitForActiveInputProfile(snapshot.profile)) {
         result = S_OK;
       } else {
         if (result == S_OK) result = HRESULT_FROM_WIN32(ERROR_RETRY);
 
         TF_INPUTPROCESSORPROFILE currentProfile{};
-        const HRESULT currentQuery = QueryActiveInputProfile(manager, currentProfile);
+        const HRESULT currentQuery = QueryActiveInputProfileFresh(currentProfile);
         const bool canRetryAfterDeactivation =
             snapshot.profile.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT &&
             currentQuery == S_OK &&
@@ -193,22 +210,26 @@ HRESULT RestoreActiveInputProfile(const ActiveInputProfile& snapshot) noexcept {
               currentProfile.guidProfile,
               nullptr,
               TF_IPPMF_FORSESSION);
-          deactivatedCurrentProcessor = SUCCEEDED(deactivateResult);
-          if (FAILED(deactivateResult)) result = deactivateResult;
+          deactivatedCurrentProcessor = deactivateResult == S_OK;
+          if (FAILED(deactivateResult) || deactivateResult == S_FALSE) {
+            result = deactivateResult;
+          }
         }
 
         if (deactivatedCurrentProcessor) {
           const HRESULT retryResult = RestoreWithManager(manager, snapshot.profile);
           if (retryResult == S_OK &&
-              WaitForActiveInputProfile(manager, snapshot.profile)) {
+              WaitForActiveInputProfile(snapshot.profile)) {
             result = S_OK;
           } else {
-            result = FAILED(retryResult) ? retryResult : HRESULT_FROM_WIN32(ERROR_RETRY);
+            result = retryResult == S_OK
+                ? HRESULT_FROM_WIN32(ERROR_RETRY)
+                : retryResult;
             if (hadInitialProfile) {
               const HRESULT rollbackResult =
                   RestoreWithManager(manager, initialProfile);
               if (rollbackResult != S_OK ||
-                  !WaitForActiveInputProfile(manager, initialProfile)) {
+                  !WaitForActiveInputProfile(initialProfile)) {
                 OutputDebugStringW(
                     L"Suborno: failed to reactivate the original input profile after keyboard-layout restore failed.\n");
               }
@@ -216,6 +237,11 @@ HRESULT RestoreActiveInputProfile(const ActiveInputProfile& snapshot) noexcept {
           }
         }
       }
+    }
+
+    // Final independent confirmation before reporting success to the caller.
+    if (result == S_OK && !WaitForActiveInputProfile(snapshot.profile)) {
+      result = HRESULT_FROM_WIN32(ERROR_RETRY);
     }
   }
 
