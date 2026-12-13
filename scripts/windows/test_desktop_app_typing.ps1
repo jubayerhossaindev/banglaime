@@ -1058,11 +1058,9 @@ function Test-WordPad([string]$wordPadExe) {
         throw ("WordPad {0}: target editor thread did not accept the requested bn-BD input language; actual HKL=0x{1:X}, requested HKL=0x{2:X}." -f $p.Name,$inputLanguageHkl.ToInt64(),$requestedHkl.ToInt64())
       }
 
-      # Now that the focused editor thread has LANGID 0x0845, ask TSF to
-      # activate the registered Suborno profile for the desktop session.
-      # Windows should apply that profile's registered US substitute HKL
-      # (00000409) to the target thread and load the TIP in WordPad itself.
-      Activate-Profile $p
+      # Select the real registered TSF profile from the Windows input switcher
+      # while WordPad's TSF-enabled Rich Edit control owns foreground focus.
+      Ensure-SubornoProfileSelected $p $editorHandle "WordPad"
       Write-TsfActivationDiagnostics ([uint32]$targetPid) "WordPad" $p.Guid
       # The selector process has exited; restore focus to WordPad's actual
       # text-store window before checking the substitute HKL or sending keys.
@@ -1192,7 +1190,6 @@ function Test-VSCode(
 
   foreach($p in $SelectedProfiles) {
     Write-TopbarProgress "VS Code: preparing profile $($p.Name) before launching Code.exe."
-    if (-not $KeepCurrentProfile -and -not $UseTopbar) { Activate-Profile $p }
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-VSCode-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
     $leaf=[IO.Path]::GetFileName($file)
@@ -1212,8 +1209,11 @@ function Test-VSCode(
 
     try {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      if ($UseTopbar -and -not $KeepCurrentProfile) { Activate-Profile $p }
-      Write-TopbarProgress "VS Code: $($p.Name) profile selected before editor input; sending real keys."
+      if (-not $KeepCurrentProfile) {
+        Ensure-SubornoProfileSelected $p $window.MainWindowHandle "VS Code"
+        if ($UseTopbar) { Activate-Profile $p }
+      }
+      Write-TopbarProgress "VS Code: $($p.Name) profile selected while the editor was foreground; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       Start-Sleep -Milliseconds 250
       if ($UseTopbar) {
@@ -1286,7 +1286,6 @@ function Test-WindowsTerminal(
 
   foreach($p in $SelectedProfiles) {
     Write-TopbarProgress "Windows Terminal: preparing profile $($p.Name) before launching a terminal window."
-    if (-not $KeepCurrentProfile -and -not $UseTopbar) { Activate-Profile $p }
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     if(Test-Path $file){Remove-Item -LiteralPath $file -Force}
     $consoleScript=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+[guid]::NewGuid().ToString("N")+".ps1")
@@ -1363,7 +1362,10 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
     try {
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
       [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($windowHandle) | Out-Null
-      if ($UseTopbar -and -not $KeepCurrentProfile) { Activate-Profile $p }
+      if (-not $KeepCurrentProfile) {
+        Ensure-SubornoProfileSelected $p $windowHandle "Windows Terminal"
+        if ($UseTopbar) { Activate-Profile $p }
+      }
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
       $terminalPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
       if ($UseTopbar) {
@@ -1525,34 +1527,32 @@ try {
   $terminalExe=Find-WindowsTerminalExe
   $codeStatus=Test-VSCode -CodeExe $codeExe
 
-  # Prove session-wide behavior with one Avro activation. The browser helpers
-  # deliberately skip Activate-Profile in this sequence, just like Notepad/Code.
+  # Prove session-wide behavior with one Avro activation selected from a
+  # real focused editor through Windows' input switcher.
   $sessionStatus="FAIL"
   $sessionProfile=$profiles | Where-Object {$_.Name -eq "Avro Phonetic"} | Select-Object -First 1
   if(!$sessionProfile){throw "Avro profile is missing from the E2E profile table."}
   try {
-    Activate-Profile $sessionProfile
+    Test-Notepad -SelectedProfiles @($sessionProfile)
     $sessionActivationCount = $script:ProfileActivationCount
     $sessionProfileGuid = $script:LastActivatedProfileGuid
-    Test-Notepad -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
-    Assert-ActivationHostAlive
     Test-VSCode -CodeExe $codeExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
-    Assert-ActivationHostAlive
     Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9517 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
-    Assert-ActivationHostAlive
     Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9518 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
-    Assert-ActivationHostAlive
     $terminalSessionStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
-    Assert-ActivationHostAlive
     if($terminalSessionStatus -ne "PASS"){throw "Windows Terminal session-wide typing returned $terminalSessionStatus."}
     if($script:ProfileActivationCount -ne $sessionActivationCount){
-      throw "The session test re-activated a TSF profile while switching applications (activation count changed from $sessionActivationCount to $script:ProfileActivationCount)."
+      throw "The session test re-selected a TSF profile while switching applications (selection count changed from $sessionActivationCount to $script:ProfileActivationCount)."
     }
     if($script:LastActivatedProfileGuid -cne $sessionProfileGuid){
       throw "The session test changed the selected TSF profile GUID during application switching."
     }
+    $activeSessionGuid = Get-ActiveSubornoProfileGuid
+    if($activeSessionGuid -cne $sessionProfileGuid) {
+      throw "The OS input switcher no longer reports the original active session profile; expected=$sessionProfileGuid actual=$activeSessionGuid."
+    }
     $sessionStatus="PASS"
-    $report.Add("[PASS] One Avro activation retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; profile activation count stayed $sessionActivationCount.")
+    $report.Add("[PASS] One Windows-selected Avro profile retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; no helper re-activation occurred.")
   } catch {
     $report.Add("[FAIL] Session-wide cross-app layout retention: $($_.Exception.Message)")
     Write-Warning "Session-wide cross-app layout retention failed: $($_.Exception.Message)"
