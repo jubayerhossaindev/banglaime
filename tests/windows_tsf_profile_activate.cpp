@@ -221,6 +221,35 @@ int wmain(int argc, wchar_t** argv) {
       return 1;
     }
 
+    // Activate the already-installed bn-BD locale before creating the TSF
+    // thread manager. A TSF thread manager initialized under en-US can retain
+    // that language context even after the process HKL is changed.
+    const HKL previousKeyboard =
+        ActivateKeyboardLayout(banglaKeyboard, KLF_SETFORPROCESS);
+    if (!previousKeyboard) {
+      const DWORD error = GetLastError();
+      std::wcerr << L"FAIL: ActivateKeyboardLayout could not select the bn-BD HKL; Win32="
+                 << std::dec << error << L"\\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+
+    const HKL currentKeyboard = GetKeyboardLayout(0);
+    if (LOWORD(reinterpret_cast<ULONG_PTR>(currentKeyboard)) != requestedLanguage) {
+      std::wcerr << L"FAIL: Win32 did not switch the process input locale to LANGID 0x"
+                 << std::hex << requestedLanguage
+                 << L"; current HKL=0x"
+                 << reinterpret_cast<ULONG_PTR>(currentKeyboard) << L"\\n";
+      CoUninitialize();
+      return 1;
+    }
+
     ITfThreadMgr* threadManager = nullptr;
     HRESULT hr = CoCreateInstance(
         CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
@@ -258,43 +287,6 @@ int wmain(int argc, wchar_t** argv) {
       return 1;
     }
 
-    // A keyboard-layout profile activation through ITfInputProcessorProfileMgr
-    // can report S_OK without changing the process input locale on hosted
-    // Windows images. Select the already-installed bn-BD HKL through the
-    // documented Win32 input-locale API first, then synchronize TSF's
-    // current language before activating Suborno's 0x0845 TIP profile.
-    const HKL previousKeyboard =
-        ActivateKeyboardLayout(banglaKeyboard, KLF_SETFORPROCESS);
-    if (!previousKeyboard) {
-      const DWORD error = GetLastError();
-      std::wcerr << L"FAIL: ActivateKeyboardLayout could not select the bn-BD HKL; Win32="
-                 << std::dec << error << L"\\n";
-      profileManager->Release();
-      (void)threadManager->Deactivate();
-      threadManager->Release();
-      CoUninitialize();
-      return 1;
-    }
-
-    MSG message{};
-    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
-      TranslateMessage(&message);
-      DispatchMessageW(&message);
-    }
-
-    const HKL currentKeyboard = GetKeyboardLayout(0);
-    if (LOWORD(reinterpret_cast<ULONG_PTR>(currentKeyboard)) != requestedLanguage) {
-      std::wcerr << L"FAIL: Win32 did not switch the process input locale to LANGID 0x"
-                 << std::hex << requestedLanguage
-                 << L"; current HKL=0x"
-                 << reinterpret_cast<ULONG_PTR>(currentKeyboard) << L"\\n";
-      profileManager->Release();
-      (void)threadManager->Deactivate();
-      threadManager->Release();
-      CoUninitialize();
-      return 1;
-    }
-
     ITfInputProcessorProfiles* languageProfiles = nullptr;
     HRESULT languageQuery = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
@@ -302,19 +294,28 @@ int wmain(int argc, wchar_t** argv) {
         reinterpret_cast<void**>(&languageProfiles));
     LANGID actualLanguage = 0;
     if (SUCCEEDED(languageQuery) && languageProfiles) {
-      languageQuery = languageProfiles->ChangeCurrentLanguage(requestedLanguage);
-      if (languageQuery == S_OK) {
-        const ULONGLONG deadline = GetTickCount64() + 3000ULL;
-        do {
-          languageQuery = languageProfiles->GetCurrentLanguage(&actualLanguage);
-          if (languageQuery == S_OK && actualLanguage == requestedLanguage) break;
-          MsgWaitForMultipleObjectsEx(0, nullptr, 50, QS_ALLINPUT,
-                                      MWMO_INPUTAVAILABLE);
-          while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
-          }
-        } while (GetTickCount64() < deadline);
+      languageQuery = languageProfiles->GetCurrentLanguage(&actualLanguage);
+      if (languageQuery == S_OK && actualLanguage != requestedLanguage) {
+        // ChangeCurrentLanguage is only a fallback. The Win32 input locale was
+        // selected before TSF initialization, so a newly-created thread manager
+        // should already report LANGID 0x0845.
+        const HRESULT changeResult =
+            languageProfiles->ChangeCurrentLanguage(requestedLanguage);
+        if (FAILED(changeResult)) {
+          languageQuery = changeResult;
+        } else {
+          const ULONGLONG deadline = GetTickCount64() + 3000ULL;
+          do {
+            languageQuery = languageProfiles->GetCurrentLanguage(&actualLanguage);
+            if (languageQuery == S_OK && actualLanguage == requestedLanguage) break;
+            MsgWaitForMultipleObjectsEx(0, nullptr, 50, QS_ALLINPUT,
+                                        MWMO_INPUTAVAILABLE);
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+              TranslateMessage(&message);
+              DispatchMessageW(&message);
+            }
+          } while (GetTickCount64() < deadline);
+        }
       }
     } else if (SUCCEEDED(languageQuery)) {
       languageQuery = E_UNEXPECTED;
