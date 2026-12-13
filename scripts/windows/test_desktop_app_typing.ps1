@@ -803,7 +803,6 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
   if(!(Test-Path $exe)){throw "Notepad.exe is unavailable."}
   foreach($p in $SelectedProfiles) {
     Write-TopbarProgress "Notepad: preparing profile $($p.Name) before launching the TSF client."
-    if (-not $KeepCurrentProfile -and -not $UseTopbar) { Activate-Profile $p }
     $file=Join-Path $env:RUNNER_TEMP ("suborno-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
     $leaf=[IO.Path]::GetFileName($file)
@@ -818,7 +817,11 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     if(!$window){throw "Notepad window not found for $leaf."}
     try {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      if($UseTopbar -and -not $KeepCurrentProfile){Activate-Profile $p}
+      if (-not $KeepCurrentProfile) {
+        Ensure-SubornoProfileSelected $p $window.MainWindowHandle "Notepad"
+        if ($UseTopbar) { Activate-Profile $p }
+        [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+      }
       if ($UseTopbar) {
         Write-TsfActivationDiagnostics ([uint32]$window.Id) "Notepad"
       } else {
@@ -858,11 +861,6 @@ function Test-Browser(
   [switch]$KeepCurrentProfile
 ) {
   if(!(Test-Path $driverPath)){throw "$browser driver not found: $driverPath"}
-  $profilePreactivatedBeforeBrowserLaunch = $false
-  if (-not $KeepCurrentProfile -and -not $UseTopbar -and $SelectedProfiles.Count -gt 0) {
-    Activate-Profile $SelectedProfiles[0]
-    $profilePreactivatedBeforeBrowserLaunch = $true
-  }
   Write-TopbarProgress "${browser}: starting WebDriver/browser session."
   $title="Suborno TSF Browser Typing Validation"
   $htmlPath=Join-Path $env:RUNNER_TEMP "suborno-browser-typing.html"
@@ -901,14 +899,9 @@ function Test-Browser(
 
     foreach($p in $SelectedProfiles) {
       Write-TopbarProgress "${browser}: starting profile $($p.Name)."
-      $isInitialProfileAlreadyActive = $profilePreactivatedBeforeBrowserLaunch -and
-        $SelectedProfiles.Count -gt 0 -and $p.Guid -ceq $SelectedProfiles[0].Guid
-      if (-not $KeepCurrentProfile -and -not $isInitialProfileAlreadyActive) { Activate-Profile $p }
-
-      # TSF activation can move the foreground to the helper process. Restore
-      # the real browser window before preparing its editor for physical input.
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       Start-Sleep -Milliseconds 250
+      $profileSelectedForThisLayout = $false
 
       foreach($field in @(@{Css="#tsf-input";Name="input";Id="tsf-input"},@{Css="#tsf-area";Name="textarea";Id="tsf-area"})) {
         Write-TopbarProgress "${browser}: preparing $($field.Name) for $($p.Name)."
@@ -941,6 +934,26 @@ function Test-Browser(
         $activeElementId=[string]$focusResult.value
         if($activeElementId -ne $field.Id) {
           throw "$browser $($field.Name) lost focus before physical typing; active element '$activeElementId'."
+        }
+
+        if (-not $profileSelectedForThisLayout -and -not $KeepCurrentProfile) {
+          Ensure-SubornoProfileSelected $p $window.MainWindowHandle $browser
+          if ($UseTopbar) { Activate-Profile $p }
+          [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+          $null = WD $base "POST" "/session/$session/element/$element/click" @{}
+          $focusDeadline = [DateTime]::UtcNow.AddSeconds(3)
+          do {
+            $focusResult = WD $base "POST" "/session/$session/execute/sync" @{
+              script="return document.activeElement ? document.activeElement.id : '';"
+              args=@()
+            }
+            $activeElementId = [string]$focusResult.value
+            if ($activeElementId -ne $field.Id) { Start-Sleep -Milliseconds 50 }
+          } while ($activeElementId -ne $field.Id -and [DateTime]::UtcNow -lt $focusDeadline)
+          if ($activeElementId -ne $field.Id) {
+            throw "$browser $($field.Name) did not regain focus after Windows input selection."
+          }
+          $profileSelectedForThisLayout = $true
         }
 
         $browserPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($window.MainWindowHandle)
