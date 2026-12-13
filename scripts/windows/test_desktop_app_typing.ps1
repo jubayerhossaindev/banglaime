@@ -1315,16 +1315,15 @@ function Test-VSCode(
 
     try {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
-      if (-not $KeepCurrentProfile) {
-        if ($UseTopbar) { Ensure-SubornoProfileSelected $p $window.MainWindowHandle "VS Code" }
-        else {
-          Assert-TargetApplicationSession $window.MainWindowHandle "VS Code" | Out-Null
-          Wait-ForTargetSubstituteLayout $window.MainWindowHandle "VS Code"
-        }
-      } else {
-        Assert-TargetApplicationSession $window.MainWindowHandle "VS Code" | Out-Null
-        Wait-ForTargetSubstituteLayout $window.MainWindowHandle "VS Code"
+      if (-not $KeepCurrentProfile -and $UseTopbar) {
+        Ensure-SubornoProfileSelected $p $window.MainWindowHandle "VS Code"
       }
+      # Electron's visible HWND may belong to its browser/UI process, not the
+      # renderer thread that owns the focused text store. Session identity is
+      # checked here; real keyboard Unicode readback below is authoritative.
+      Assert-TargetApplicationSession $window.MainWindowHandle "VS Code" | Out-Null
+      $vscodeWindowHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($window.MainWindowHandle)
+      Write-Host ("[DIAG] VS Code top-level GUI-thread HKL=0x{0:X}; renderer input is certified by exact editor-file Unicode readback." -f $vscodeWindowHkl.ToInt64())
       Write-TopbarProgress "VS Code: $($p.Name) profile selected while the editor was foreground; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       Start-Sleep -Milliseconds 250
@@ -1474,16 +1473,12 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 
     try {
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
-      if (-not $KeepCurrentProfile) {
-        if ($UseTopbar) { Ensure-SubornoProfileSelected $p $windowHandle "Windows Terminal" }
-        else {
-          Assert-TargetApplicationSession $windowHandle "Windows Terminal" | Out-Null
-          Wait-ForTargetSubstituteLayout $windowHandle "Windows Terminal"
-        }
-      } else {
-        Assert-TargetApplicationSession $windowHandle "Windows Terminal" | Out-Null
-        Wait-ForTargetSubstituteLayout $windowHandle "Windows Terminal"
+      if (-not $KeepCurrentProfile -and $UseTopbar) {
+        Ensure-SubornoProfileSelected $p $windowHandle "Windows Terminal"
       }
+      Assert-TargetApplicationSession $windowHandle "Windows Terminal" | Out-Null
+      $terminalWindowHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($windowHandle)
+      Write-Host ("[DIAG] Windows Terminal top-level GUI-thread HKL=0x{0:X}; console Unicode readback below is authoritative." -f $terminalWindowHkl.ToInt64())
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
       $terminalPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
       if ($UseTopbar) {
