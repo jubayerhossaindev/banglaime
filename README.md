@@ -8,7 +8,7 @@ Native 64-bit Windows Bangla Input Method Editor (IME) written in **C++23**, **W
 
 - **Native Windows TSF Architecture**: No Electron, browser runtime, global keyboard hook, or background web service. Registers five selectable Suborno input profiles under **Bangla (Bangladesh)** (`0x0845`): Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat. Each profile uses the built-in English (US) keyboard layout (`00000409`) as its substitute. Suborno does not install a Bengali Windows language pack or add hidden English (`0x0409`) profile aliases.
   - `SubornoTSF.dll` — In-process x64 COM/TSF Text Input Processor (`ITfTextInputProcessorEx`, `ITfKeyEventSink`, `ITfCompositionSink`, `ITfDisplayAttributeProvider`, Language Bar integration, Per-Monitor DPI-aware Candidate Window).
-  - `Suborno.exe` — Native Win32 tray host and settings/keymap/about control panel (`--tray`, `--settings`, `--quit`).
+  - `Suborno.exe` — Native Win32 tray host and settings/keymap/about control panel (`--tray`, `--settings`, `--about`, `--quit`).
 - **Five Bangla Keyboard Layouts**:
   1. **Borno Phonetic** (`Ctrl+Alt+B` toggle, autocorrect via `assets/dictionaries/ac.json`, escape via `\`).
   2. **Avro Phonetic** (full syllable & conjunct transliteration, autocorrect via `ac.json`, zero external dependencies).
