@@ -74,6 +74,7 @@ class LanguageBarItem final : public ITfLangBarItemButton, public ITfSource {
   ITfLangBarItemSink* sink_ = nullptr;
   ITfThreadMgr* threadManager_ = nullptr;
   CompartmentEventSink* compartmentSink_ = nullptr;
+  CompartmentEventSink* conversionCompartmentSink_ = nullptr;
 
   TF_LANGBARITEMINFO info_{};
   DWORD status_ = TF_LBI_STATUS_HIDDEN;
