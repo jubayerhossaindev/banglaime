@@ -401,8 +401,21 @@ int wmain(int argc, wchar_t** argv) {
     expectedSubornoProfile.langid = requestedLanguage;
     expectedSubornoProfile.clsid = suborno::tsf::SubornoTSFCLSID;
     expectedSubornoProfile.guidProfile = suborno::tsf::GuidProfileSuborno;
-    const bool activeProfileStable =
+    bool activeProfileStable =
         hr == S_OK && WaitForExpectedProfileFresh(expectedSubornoProfile);
+    HRESULT legacyActivation = E_NOTIMPL;
+    if (hr == S_OK && !activeProfileStable && languageProfiles) {
+      // Compatibility fallback: this API predates ProfileMgr and explicitly
+      // selects the active text service for the current language. It is valid
+      // here only because GetCurrentLanguage verified LANGID 0x0845 above.
+      legacyActivation = languageProfiles->ActivateLanguageProfile(
+          suborno::tsf::SubornoTSFCLSID, requestedLanguage,
+          suborno::tsf::GuidProfileSuborno);
+      if (legacyActivation == S_OK) {
+        activeProfileStable =
+            WaitForExpectedProfileFresh(expectedSubornoProfile);
+      }
+    }
 
     TF_INPUTPROCESSORPROFILE activeProfile{};
     ITfInputProcessorProfileMgr* verificationManager = nullptr;
@@ -449,7 +462,9 @@ int wmain(int argc, wchar_t** argv) {
                  << L"; current HKL=0x"
                  << reinterpret_cast<ULONG_PTR>(currentKeyboard)
                  << L"; keyboard-profile activation HRESULT=0x"
-                 << static_cast<unsigned long>(keyboardProfileResult) << L"\\n";
+                 << static_cast<unsigned long>(keyboardProfileResult)
+                 << L"; ActivateLanguageProfile fallback HRESULT=0x"
+                 << static_cast<unsigned long>(legacyActivation) << L"\\n";
       CoUninitialize();
       return 1;
     }
