@@ -1014,10 +1014,10 @@ function Test-WordPad([string]$wordPadExe) {
       $editorHandle=[SubornoPhysicalKeyboard]::FocusTextEditor($window.MainWindowHandle)
       [SubornoPhysicalKeyboard]::ClickTextEditor($editorHandle)
 
-      # WM_INPUTLANGCHANGEREQUEST must be delivered to the actual target
-      # application's window thread. ClickTextEditor only establishes focus;
-      # unlike ClickClientCenter it does not request the Bengali input locale.
-      $requestedHkl = [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($window.MainWindowHandle)
+      # Request the input-language change on the focused Rich Edit child,
+      # not the top-level frame. The receiving window belongs to WordPad's
+      # GUI thread and is the actual TSF text-store target for this test.
+      $requestedHkl = [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($editorHandle)
       Start-Sleep -Milliseconds 250
       $targetPid=[SubornoPhysicalKeyboard]::GetWindowProcessId($editorHandle)
       $activeHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
