@@ -123,6 +123,92 @@ bool WaitForActiveInputProfile(
   return false;
 }
 
+bool WaitForActiveInputProfileChange(
+    const TF_INPUTPROCESSORPROFILE& previous,
+    DWORD timeoutMilliseconds = 2000) noexcept {
+  const ULONGLONG deadline = GetTickCount64() + timeoutMilliseconds;
+  ULONGLONG firstChangeAt = 0;
+  unsigned consecutiveChanges = 0;
+  do {
+    TF_INPUTPROCESSORPROFILE actual{};
+    const HRESULT queryResult = QueryActiveInputProfileFresh(actual);
+    const ULONGLONG now = GetTickCount64();
+    if (queryResult == S_FALSE) return true;
+    if (queryResult == S_OK && !IsSameInputProfile(actual, previous)) {
+      if (consecutiveChanges == 0) firstChangeAt = now;
+      ++consecutiveChanges;
+      if (consecutiveChanges >= 3 && now - firstChangeAt >= 100ULL) {
+        return true;
+      }
+    } else {
+      consecutiveChanges = 0;
+      firstChangeAt = 0;
+    }
+
+    if (now >= deadline) break;
+    const DWORD remaining = static_cast<DWORD>(
+        (deadline - now) > 75ULL ? 75ULL : (deadline - now));
+    MsgWaitForMultipleObjectsEx(0, nullptr, remaining, QS_ALLINPUT,
+                                MWMO_INPUTAVAILABLE);
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+      if (message.message == WM_QUIT) {
+        PostQuitMessage(static_cast<int>(message.wParam));
+        return false;
+      }
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+  } while (GetTickCount64() <= deadline);
+  return false;
+}
+
+HRESULT DeactivateActiveSubornoProfilesForSession(
+    ITfInputProcessorProfileMgr* manager) noexcept {
+  if (!manager) return E_POINTER;
+
+  // Suborno exposes five selectable GUID profiles under one CLSID. Windows
+  // may choose a sibling Suborno profile immediately after the active one is
+  // deactivated. Walk those session-wide transitions until no Suborno TIP is
+  // active, then the captured built-in keyboard profile can become active.
+  // Do not pass TF_IPPMF_DISABLEPROFILE: each profile must remain enabled.
+  constexpr unsigned kMaximumSubornoProfiles = 5;
+  for (unsigned attempt = 0; attempt < kMaximumSubornoProfiles; ++attempt) {
+    TF_INPUTPROCESSORPROFILE active{};
+    const HRESULT queryResult = QueryActiveInputProfileFresh(active);
+    if (queryResult == S_FALSE) return S_OK;
+    if (queryResult != S_OK) return queryResult;
+
+    if (active.dwProfileType != TF_PROFILETYPE_INPUTPROCESSOR ||
+        !IsEqualCLSID(active.clsid, SubornoTSFCLSID)) {
+      return S_OK;
+    }
+
+    const HRESULT deactivateResult = manager->DeactivateProfile(
+        TF_PROFILETYPE_INPUTPROCESSOR, active.langid, active.clsid,
+        active.guidProfile, nullptr, TF_IPPMF_FORSESSION);
+    if (deactivateResult != S_OK) {
+      return FAILED(deactivateResult)
+          ? deactivateResult
+          : HRESULT_FROM_WIN32(ERROR_RETRY);
+    }
+
+    if (!WaitForActiveInputProfileChange(active)) {
+      return HRESULT_FROM_WIN32(ERROR_RETRY);
+    }
+  }
+
+  TF_INPUTPROCESSORPROFILE remaining{};
+  const HRESULT finalQuery = QueryActiveInputProfileFresh(remaining);
+  if (finalQuery == S_FALSE) return S_OK;
+  if (finalQuery != S_OK) return finalQuery;
+  if (remaining.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+      IsEqualCLSID(remaining.clsid, SubornoTSFCLSID)) {
+    return HRESULT_FROM_WIN32(ERROR_RETRY);
+  }
+  return S_OK;
+}
+
 HRESULT RestoreWithManager(
     ITfInputProcessorProfileMgr* manager,
     const TF_INPUTPROCESSORPROFILE& profile) noexcept {
@@ -190,13 +276,22 @@ HRESULT RestoreActiveInputProfile(const ActiveInputProfile& snapshot) noexcept {
                WaitForActiveInputProfile(snapshot.profile)) {
       result = S_OK;
     } else {
-      // Restore by activating the exact captured profile through TSF. Do not
-      // call ReleaseInputProcessor here: it deactivates/releases a text-service
-      // instance but is not a keyboard-layout activation primitive, and can
-      // cause TSF to choose a fallback TIP before the keyboard profile changes.
-      // ActivateProfile is the documented operation for both TIPs and layouts.
+      // When leaving Suborno for a captured Windows keyboard layout, TSF can
+      // activate another enabled Suborno GUID as soon as the current one is
+      // deactivated. Deactivate the active Suborno profile transitions one at
+      // a time for the whole desktop, without disabling or unregistering any
+      // profile, before activating the exact captured keyboard layout.
       bool restored = false;
-      HRESULT transitionResult = RestoreWithManager(manager, snapshot.profile);
+      HRESULT transitionResult = S_OK;
+      if (snapshot.profile.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT &&
+          hadInitialProfile &&
+          initialProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+          IsEqualCLSID(initialProfile.clsid, SubornoTSFCLSID)) {
+        transitionResult = DeactivateActiveSubornoProfilesForSession(manager);
+      }
+      if (transitionResult == S_OK) {
+        transitionResult = RestoreWithManager(manager, snapshot.profile);
+      }
       if (transitionResult == S_OK) {
         restored = WaitForActiveInputProfile(snapshot.profile);
         if (!restored) {
