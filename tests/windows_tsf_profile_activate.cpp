@@ -989,6 +989,8 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     std::wcout << L"[PASS] exact active Windows input profile capture/restore verified.\n";
+    languageContext.Cleanup();
+    CoUninitialize();
     return 0;
   }
 
@@ -1089,41 +1091,11 @@ int wmain(int argc, wchar_t** argv) {
       return 1;
     }
 
-    // Return to the Windows profile that was active before any Suborno
-    // selection. This becomes the caller's rollback target for the next case.
-    hr = suborno::tsf::RestoreActiveInputProfile(originalWindowsProfile);
-    if (hr != S_OK) {
-      std::wcerr << L"FAIL: could not restore the pre-test Windows input profile after Borno recovery.\n";
-      return 1;
-    }
-
-    suborno::tsf::ActiveInputProfile beforeAvroRequest{};
-    hr = suborno::tsf::CaptureActiveInputProfile(beforeAvroRequest);
-    if (hr != S_OK || !sameProfile(originalWindowsProfile, beforeAvroRequest)) {
-      const auto& expected = originalWindowsProfile.profile;
-      const auto& actual = beforeAvroRequest.profile;
-      wchar_t expectedClsid[64]{};
-      wchar_t expectedGuid[64]{};
-      wchar_t actualClsid[64]{};
-      wchar_t actualGuid[64]{};
-      StringFromGUID2(expected.clsid, expectedClsid, ARRAYSIZE(expectedClsid));
-      StringFromGUID2(expected.guidProfile, expectedGuid, ARRAYSIZE(expectedGuid));
-      StringFromGUID2(actual.clsid, actualClsid, ARRAYSIZE(actualClsid));
-      StringFromGUID2(actual.guidProfile, actualGuid, ARRAYSIZE(actualGuid));
-      std::wcerr << L"FAIL: original Windows input profile was not active immediately before Avro request.\n"
-                 << L"Restore HRESULT=0x" << std::hex << static_cast<unsigned long>(hr) << L"\n"
-                 << L"Expected: valid=" << originalWindowsProfile.valid
-                 << L" type=" << std::dec << expected.dwProfileType
-                 << L" lang=0x" << std::hex << expected.langid
-                 << L" hkl=0x" << reinterpret_cast<ULONG_PTR>(expected.hkl)
-                 << L" clsid=" << expectedClsid << L" guid=" << expectedGuid << L"\n"
-                 << L"Actual:   valid=" << beforeAvroRequest.valid
-                 << L" type=" << std::dec << actual.dwProfileType
-                 << L" lang=0x" << std::hex << actual.langid
-                 << L" hkl=0x" << reinterpret_cast<ULONG_PTR>(actual.hkl)
-                 << L" clsid=" << actualClsid << L" guid=" << actualGuid << L"\n";
-      return 1;
-    }
+    // Keep the original Windows profile as the rollback snapshot, but do
+    // not activate it yet: the injected Avro request must run while bn-BD
+    // (0x0845) remains the current input language.
+    const suborno::tsf::ActiveInputProfile beforeAvroRequest =
+        originalWindowsProfile;
 
     // Caller rollback regression: let Windows activate Avro, then simulate a
     // failure reported to SetLayoutAndStyle. The caller must switch back to
@@ -1183,6 +1155,8 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     std::wcout << L"[PASS] same-profile startup recovery and post-activation caller rollback restored the exact prior Windows profile.\n";
+    languageContext.Cleanup();
+    CoUninitialize();
     return 0;
   }
 
@@ -1260,6 +1234,7 @@ int wmain(int argc, wchar_t** argv) {
   if (hr != S_OK) {
     std::wcerr << L"FAIL: activation HRESULT=0x" << std::hex
                << static_cast<unsigned long>(hr) << L"\n";
+    languageContext.Cleanup();
     CoUninitialize();
     return 1;
   }
@@ -1270,5 +1245,7 @@ int wmain(int argc, wchar_t** argv) {
     PumpStaMessagesFor(holdMilliseconds);
   }
 
+  languageContext.Cleanup();
+  CoUninitialize();
   return 0;
 }
