@@ -457,13 +457,17 @@ function Assert-ActivationHostAlive {
 
 function Activate-Profile($p) {
   if($UseTopbar) {
-    Select-Layout-FromTopbar $p
+    Select-Layout-From-Topbar $p
   } else {
     Stop-ActivationHost
     $arguments = '"' + $p.Guid + '" --hold-ms 240000'
     $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
     Start-Sleep -Milliseconds 500
     Assert-ActivationHostAlive
+
+    # Verify through a separate TSF manager instance; do not infer activation
+    # merely from process start or a fixed delay.
+    Invoke-TopbarProcessBounded -FilePath $activator -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
   }
   $script:ProfileActivationCount++
   $script:LastActivatedProfileGuid = $p.Guid
@@ -567,13 +571,45 @@ function Test-Browser(
     foreach($p in $SelectedProfiles) {
       Write-TopbarProgress "${browser}: starting profile $($p.Name)."
       if(!$KeepCurrentProfile){Activate-Profile $p}
-      foreach($field in @(@{Css="#tsf-input";Name="input"},@{Css="#tsf-area";Name="textarea"})) {
+
+      # TSF activation can move the foreground to the helper process. Restore
+      # the real browser window before preparing its editor for physical input.
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      Start-Sleep -Milliseconds 250
+
+      foreach($field in @(@{Css="#tsf-input";Name="input";Id="tsf-input"},@{Css="#tsf-area";Name="textarea";Id="tsf-area"})) {
         Write-TopbarProgress "${browser}: preparing $($field.Name) for $($p.Name)."
         $found=WD $base "POST" "/session/$session/element" @{using="css selector";value=$field.Css}
         $element=$found.value.'element-6066-11e4-a52e-4f735466cecf'
         if(!$element){throw "$browser $($field.Name) element was not found."}
         $null=WD $base "POST" "/session/$session/element/$element/click" @{}
-        Start-Sleep -Milliseconds 150
+
+        # Ensure the intended editor has focus before physical keys are sent.
+        # This avoids sending early English keys while Edge creates its TSF
+        # edit context after an input/textarea focus transition.
+        $focusDeadline=[DateTime]::UtcNow.AddSeconds(3)
+        $activeElementId=""
+        do {
+          $focusResult=WD $base "POST" "/session/$session/execute/sync" @{
+            script="return document.activeElement ? document.activeElement.id : '';"
+            args=@()
+          }
+          $activeElementId=[string]$focusResult.value
+          if($activeElementId -ne $field.Id){Start-Sleep -Milliseconds 50}
+        } while($activeElementId -ne $field.Id -and [DateTime]::UtcNow -lt $focusDeadline)
+        if($activeElementId -ne $field.Id) {
+          throw "$browser $($field.Name) focus was not established; expected '$($field.Id)', got '$activeElementId'."
+        }
+        Start-Sleep -Milliseconds 400
+        $focusResult=WD $base "POST" "/session/$session/execute/sync" @{
+          script="return document.activeElement ? document.activeElement.id : '';"
+          args=@()
+        }
+        $activeElementId=[string]$focusResult.value
+        if($activeElementId -ne $field.Id) {
+          throw "$browser $($field.Name) lost focus before physical typing; active element '$activeElementId'."
+        }
+
         Type-Text $p.Input
         $result=WD $base "GET" "/session/$session/element/$element/property/value"
         $actual=[string]$result.value
