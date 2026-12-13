@@ -745,27 +745,6 @@ function Test-WordPad([string]$wordPadExe) {
       throw "WordPad main window was not found for $leaf. Processes: $processDiagnostics"
     }
     try {
-      if ($VerifyProfileRestoreAndFailureRecovery -and -not $script:ProfileRecoveryChecksCompleted) {
-        # Exercise session-wide TSF activation while a real WordPad edit control
-        # is foregrounded. Running this probe before any text client is opened
-        # can make Windows return E_FAIL even though the profile is registered
-        # and enabled; the actual typing path always has a focused editor.
-        [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-        Start-Sleep -Milliseconds 200
-        # Keep the successful bn-BD (0x0845) session active while testing
-        # capture/restore and injected recovery. The language-mismatch contract
-        # test deliberately switches its fixture back to en-US (0x0409), so it
-        # must run last; otherwise the following probes incorrectly try to
-        # activate Bengali profiles while English is still current.
-        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-restore-active' -TimeoutSeconds 20 -Purpose "exact active Windows input profile capture/restore" | Out-Null
-        $report.Add("[PASS] Exact active Windows input profile capture/restore with focused WordPad editor.")
-        Write-Host "[PASS] Exact active Windows input profile capture/restore with focused WordPad editor."
-        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-failed-activation-recovery' -TimeoutSeconds 30 -Purpose "injected TSF activation-failure recovery" | Out-Null
-        $report.Add("[PASS] Injected TSF activation-failure recovery with focused WordPad editor.")
-        Write-Host "[PASS] Injected TSF activation-failure recovery with focused WordPad editor."
-        $script:ProfileRecoveryChecksCompleted = $true
-      }
-
       Activate-Profile $p
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 200
@@ -779,6 +758,23 @@ function Test-WordPad([string]$wordPadExe) {
       }
       $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
       Write-Host "[PASS] WordPad - $($p.Name)"
+
+      if ($VerifyProfileRestoreAndFailureRecovery -and
+          -not $script:ProfileRecoveryChecksCompleted -and
+          $p.Name -eq $profiles[-1].Name) {
+        # Run profile capture/restore and injected-failure recovery only after
+        # all five real typing checks have completed. Those helper processes
+        # initialize their own TSF language context, which can alter the
+        # session-wide input language when they exit. Keep WordPad focused for
+        # the recovery probes, but never let them contaminate typing assertions.
+        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-restore-active' -TimeoutSeconds 20 -Purpose "exact active Windows input profile capture/restore" | Out-Null
+        $report.Add("[PASS] Exact active Windows input profile capture/restore with focused WordPad editor.")
+        Write-Host "[PASS] Exact active Windows input profile capture/restore with focused WordPad editor."
+        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-failed-activation-recovery' -TimeoutSeconds 30 -Purpose "injected TSF activation-failure recovery" | Out-Null
+        $report.Add("[PASS] Injected TSF activation-failure recovery with focused WordPad editor.")
+        Write-Host "[PASS] Injected TSF activation-failure recovery with focused WordPad editor."
+        $script:ProfileRecoveryChecksCompleted = $true
+      }
     } finally {
       Get-Process wordpad -ErrorAction SilentlyContinue |
         Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
