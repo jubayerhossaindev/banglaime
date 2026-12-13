@@ -428,9 +428,9 @@ jobs:
           if (-not (Test-Path -LiteralPath $orphanedTipKey)) {
             throw "Could not reproduce the partial-repair precondition: legacy CTF/TIP tree is missing before the test."
           }
-          $legacyLanguageProfileRoot = Join-Path $orphanedTipKey "LanguageProfile\0x00000445"
+          $legacyLanguageProfileRoot = Join-Path $orphanedTipKey "LanguageProfile\0x00000845"
           if (-not (Test-Path -LiteralPath $legacyLanguageProfileRoot)) {
-            throw "Legacy CTF/TIP tree has no Bengali (0x0445) LanguageProfile entries to preserve before orphaning."
+            throw "Legacy CTF/TIP tree has no Bengali (0x0845) LanguageProfile entries to preserve before orphaning."
           }
           $legacyProfileCount = @(Get-ChildItem -LiteralPath $legacyLanguageProfileRoot -ErrorAction Stop).Count
           if ($legacyProfileCount -ne 5) {
@@ -511,11 +511,11 @@ jobs:
           if (Test-Path $languageProfileRoot) {
             $registeredLanguageIds = @(Get-ChildItem -LiteralPath $languageProfileRoot -ErrorAction Stop | Select-Object -ExpandProperty PSChildName)
           }
-          if ($registeredLanguageIds.Count -ne 1 -or $registeredLanguageIds[0] -ine "0x00000445") {
+          if ($registeredLanguageIds.Count -ne 1 -or $registeredLanguageIds[0] -ine "0x00000845") {
             $foundLanguageIds = if ($registeredLanguageIds.Count -gt 0) { $registeredLanguageIds -join ", " } else { "<none>" }
-            throw "Suborno TSF profiles must be registered only under Bengali (Bangladesh) 0x0445; found: $foundLanguageIds"
+            throw "Suborno TSF profiles must be registered only under Bengali (Bangladesh) 0x0845; found: $foundLanguageIds"
           }
-          $bengaliProfileBase = Join-Path $languageProfileRoot "0x00000445"
+          $bengaliProfileBase = Join-Path $languageProfileRoot "0x00000845"
           foreach ($guid in $profiles) {
             if (-not (Test-Path (Join-Path $bengaliProfileBase $guid))) {
               throw "Fresh 1.0.8 profile missing under Bengali (Bangladesh) TSF identity: $guid"
@@ -528,7 +528,7 @@ jobs:
           New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerRemovalSentinel" -Value "delete-me" -PropertyType String -Force | Out-Null
           New-Item -ItemType Directory -Path (Split-Path $sentinelFile) -Force | Out-Null
           Set-Content -LiteralPath $sentinelFile -Value "delete-me"
-          Write-Host "PASS: fresh 1.0.8 installed; EXE/DLL versions, COM registration, five 0x0445 profiles and uninstall-removal markers seeded."
+          Write-Host "PASS: fresh 1.0.8 installed; EXE/DLL versions, COM registration, five 0x0845 profiles and uninstall-removal markers seeded."
 
       - name: Verify BornoTSF profile mapping and absence of a Suborno tray indicator
         shell: pwsh
@@ -564,7 +564,7 @@ jobs:
               throw "The five-profile TSF smoke test did not report PASS for $layout."
             }
           }
-          Write-Host "PASS: all five keyboard layouts produced real Bengali text under five Bengali (0x0445) TSF profiles using the built-in English (US) substitute keyboard."
+          Write-Host "PASS: all five keyboard layouts produced real Bengali text under five Bengali (0x0845) TSF profiles using the built-in English (US) substitute keyboard."
 
       - name: Provision VS Code and Windows Terminal for real keyboard E2E
         shell: pwsh

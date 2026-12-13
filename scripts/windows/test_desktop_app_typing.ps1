@@ -196,7 +196,7 @@ $profiles = @(
   @{Name="Probhat";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}";Input="baLla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")}
 )
 $report = New-Object System.Collections.Generic.List[string]
-$report.Add("Suborno real desktop typing tests; LANGID=0x0445")
+$report.Add("Suborno real desktop typing tests; LANGID=0x0845")
 Write-TopbarProgress "Preparing E2E profile list and loading English (US) keyboard."
 $hkl = [SubornoPhysicalKeyboard]::ActivateUS()
 Write-TopbarProgress "English (US) keyboard layout activated for physical keystroke injection."

@@ -62,7 +62,7 @@ bool ReadRegisteredProfiles(std::array<bool, 5>* registeredProfiles) {
   registeredProfiles->fill(false);
 
   const std::wstring profileRegistryBase =
-      L"SOFTWARE\\Microsoft\\CTF\\TIP\\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\\LanguageProfile\\0x00000445";
+      L"SOFTWARE\\Microsoft\\CTF\\TIP\\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\\LanguageProfile\\0x00000845";
 
   for (size_t index = 0; index < kProfileGuids.size(); ++index) {
     wchar_t profileText[39]{};
@@ -99,7 +99,7 @@ bool ProfilesMatch(const std::array<bool, 5>& expected) {
   if (!ReadRegisteredProfiles(&actual)) return false;
   if (actual == expected) return true;
 
-  std::wcerr << L"[FAIL] Unexpected registered TSF profile state for LANGID 0x0445. Actual:";
+  std::wcerr << L"[FAIL] Unexpected registered TSF profile state for LANGID 0x0845. Actual:";
   for (const bool value : actual) std::wcerr << L" " << (value ? L"1" : L"0");
   std::wcerr << L" expected:";
   for (const bool value : expected) std::wcerr << L" " << (value ? L"1" : L"0");
@@ -325,10 +325,10 @@ int wmain(int argc, wchar_t** argv) {
     if (!ComRegistrationMatches(true) ||
         !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true}) ||
         !EnabledProfilesMatch(std::array<bool, 5>{true, true, true, true, true})) {
-      std::wcerr << L"[FAIL] New registration did not enable and register all five 0x0445 profiles.\n";
+      std::wcerr << L"[FAIL] New registration did not enable and register all five 0x0845 profiles.\n";
       break;
     }
-    std::wcout << L"[PASS] All five layouts registered under 0x0445.\n";
+    std::wcout << L"[PASS] All five layouts registered under 0x0845.\n";
 
     if (!SetFailureMode(L"profiles")) break;
     hr = unregisterServer();

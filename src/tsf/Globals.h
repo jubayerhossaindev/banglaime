@@ -12,8 +12,9 @@
 #include <string>
 
 static_assert(
-    TEXTSERVICE_LANGID == MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH),
-    "All Suborno TSF profiles must use the Bengali (Bangladesh) identity.");
+    TEXTSERVICE_LANGID == 0x0845 &&
+        TEXTSERVICE_LANGID == MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH),
+    "All Suborno TSF profiles must use Bengali (Bangladesh) LANGID 0x0845.");
 static_assert(
     LEGACY_TEXTSERVICE_LANGID == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US),
     "Legacy Suborno TSF cleanup must target the former English (US) identity.");
