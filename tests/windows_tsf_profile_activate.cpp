@@ -143,6 +143,60 @@ bool WaitForExpectedProfileFresh(
   return false;
 }
 
+HRESULT QueryActiveSubornoProfileFresh(LANGID* languageId, GUID* profileGuid) noexcept {
+  if (!languageId || !profileGuid) return E_POINTER;
+  *languageId = 0;
+  *profileGuid = GUID_NULL;
+  ITfInputProcessorProfiles* profiles = nullptr;
+  const HRESULT createResult = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&profiles));
+  if (FAILED(createResult) || !profiles) {
+    if (profiles) profiles->Release();
+    return FAILED(createResult) ? createResult : E_UNEXPECTED;
+  }
+  const HRESULT result = profiles->GetActiveLanguageProfile(
+      suborno::tsf::SubornoTSFCLSID, languageId, profileGuid);
+  profiles->Release();
+  return result;
+}
+
+bool WaitForExpectedSubornoProfileFresh(
+    LANGID expectedLanguage, REFGUID expectedProfile,
+    DWORD timeoutMilliseconds = 5000) noexcept {
+  const ULONGLONG deadline = GetTickCount64() + timeoutMilliseconds;
+  ULONGLONG firstMatchAt = 0;
+  unsigned consecutiveMatches = 0;
+  do {
+    LANGID activeLanguage = 0;
+    GUID activeProfile = GUID_NULL;
+    const HRESULT queryResult =
+        QueryActiveSubornoProfileFresh(&activeLanguage, &activeProfile);
+    const ULONGLONG now = GetTickCount64();
+    if (queryResult == S_OK && activeLanguage == expectedLanguage &&
+        IsEqualGUID(activeProfile, expectedProfile)) {
+      if (consecutiveMatches == 0) firstMatchAt = now;
+      ++consecutiveMatches;
+      if (consecutiveMatches >= 5 && now - firstMatchAt >= 300ULL) return true;
+    } else {
+      consecutiveMatches = 0;
+      firstMatchAt = 0;
+    }
+    if (now >= deadline) break;
+    MsgWaitForMultipleObjectsEx(0, nullptr, 50, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+      if (message.message == WM_QUIT) {
+        PostQuitMessage(static_cast<int>(message.wParam));
+        return false;
+      }
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+  } while (GetTickCount64() <= deadline);
+  return false;
+}
+
 void PrintInputProfile(const wchar_t* label,
                        const suborno::tsf::ActiveInputProfile& snapshot) noexcept {
   const auto& profile = snapshot.profile;
@@ -552,13 +606,9 @@ int wmain(int argc, wchar_t** argv) {
       hr = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     }
 
-    TF_INPUTPROCESSORPROFILE expectedSubornoProfile{};
-    expectedSubornoProfile.dwProfileType = TF_PROFILETYPE_INPUTPROCESSOR;
-    expectedSubornoProfile.langid = requestedLanguage;
-    expectedSubornoProfile.clsid = suborno::tsf::SubornoTSFCLSID;
-    expectedSubornoProfile.guidProfile = suborno::tsf::GuidProfileSuborno;
     bool activeProfileStable =
-        hr == S_OK && WaitForExpectedProfileFresh(expectedSubornoProfile);
+        hr == S_OK && WaitForExpectedSubornoProfileFresh(
+                          requestedLanguage, suborno::tsf::GuidProfileSuborno);
     HRESULT legacyActivation = E_NOTIMPL;
     if (hr == S_OK && !activeProfileStable && languageProfiles) {
       // Compatibility fallback: this API predates ProfileMgr and explicitly
@@ -569,23 +619,15 @@ int wmain(int argc, wchar_t** argv) {
           suborno::tsf::GuidProfileSuborno);
       if (legacyActivation == S_OK) {
         activeProfileStable =
-            WaitForExpectedProfileFresh(expectedSubornoProfile);
+            WaitForExpectedSubornoProfileFresh(
+                requestedLanguage, suborno::tsf::GuidProfileSuborno);
       }
     }
 
-    TF_INPUTPROCESSORPROFILE activeProfile{};
-    ITfInputProcessorProfileMgr* verificationManager = nullptr;
-    HRESULT activeQuery = CoCreateInstance(
-        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-        IID_ITfInputProcessorProfileMgr,
-        reinterpret_cast<void**>(&verificationManager));
-    if (SUCCEEDED(activeQuery) && verificationManager) {
-      activeQuery = verificationManager->GetActiveProfile(
-          GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
-    } else if (SUCCEEDED(activeQuery)) {
-      activeQuery = E_UNEXPECTED;
-    }
-    if (verificationManager) verificationManager->Release();
+    LANGID activeProfileLanguage = 0;
+    GUID activeProfileGuid = GUID_NULL;
+    const HRESULT activeQuery = QueryActiveSubornoProfileFresh(
+        &activeProfileLanguage, &activeProfileGuid);
     if (languageProfiles) languageProfiles->Release();
 
     profileManager->Release();
@@ -594,10 +636,8 @@ int wmain(int argc, wchar_t** argv) {
 
     const bool activeSubornoProfile =
         activeQuery == S_OK &&
-        activeProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
-        activeProfile.langid == TEXTSERVICE_LANGID &&
-        IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) &&
-        IsEqualGUID(activeProfile.guidProfile, suborno::tsf::GuidProfileSuborno);
+        activeProfileLanguage == TEXTSERVICE_LANGID &&
+        IsEqualGUID(activeProfileGuid, suborno::tsf::GuidProfileSuborno);
     if (hr != S_OK || !activeProfileStable || !activeSubornoProfile ||
         languageQuery != S_OK || actualLanguage != requestedLanguage) {
       std::wcerr << L"FAIL: TSF could not activate Suborno under Bangla (Bangladesh); "
@@ -609,10 +649,8 @@ int wmain(int argc, wchar_t** argv) {
                  << static_cast<unsigned long>(languageQuery)
                  << L"; actual LANGID=0x" << actualLanguage
                  << L"; expected LANGID=0x" << requestedLanguage
-                 << L"; active profile type=" << std::dec << activeProfile.dwProfileType
-                 << L"; active profile LANGID=0x" << std::hex << activeProfile.langid
-                 << L"; active HKL=0x"
-                 << reinterpret_cast<ULONG_PTR>(activeProfile.hkl)
+                 << L"; active Suborno profile LANGID=0x" << activeProfileLanguage
+                 << L"; active Suborno profile GUID=" << activeProfileGuid
                  << L"; requested bn-BD HKL=0x"
                  << reinterpret_cast<ULONG_PTR>(banglaKeyboard)
                  << L"; current HKL=0x"
