@@ -511,14 +511,18 @@ jobs:
           if (Test-Path $languageProfileRoot) {
             $registeredLanguageIds = @(Get-ChildItem -LiteralPath $languageProfileRoot -ErrorAction Stop | Select-Object -ExpandProperty PSChildName)
           }
-          if ($registeredLanguageIds.Count -ne 1 -or $registeredLanguageIds[0] -ine "0x00000845") {
+          $requiredLanguageIds = @("0x00000845", "0x00000409")
+          if ($registeredLanguageIds.Count -ne $requiredLanguageIds.Count -or
+              @($requiredLanguageIds | Where-Object { $_ -notin $registeredLanguageIds }).Count -ne 0) {
             $foundLanguageIds = if ($registeredLanguageIds.Count -gt 0) { $registeredLanguageIds -join ", " } else { "<none>" }
-            throw "Suborno TSF profiles must be registered only under Bengali (Bangladesh) 0x0845; found: $foundLanguageIds"
+            throw "Suborno TSF must register five Borno-compatible Bengali profiles (0x0845) and five hidden en-US session aliases (0x0409); found language roots: $foundLanguageIds"
           }
-          $bengaliProfileBase = Join-Path $languageProfileRoot "0x00000845"
-          foreach ($guid in $profiles) {
-            if (-not (Test-Path (Join-Path $bengaliProfileBase $guid))) {
-              throw "Fresh 1.0.8 profile missing under Bengali (Bangladesh) TSF identity: $guid"
+          foreach ($languageId in $requiredLanguageIds) {
+            $profileBase = Join-Path $languageProfileRoot $languageId
+            foreach ($guid in $profiles) {
+              if (-not (Test-Path (Join-Path $profileBase $guid))) {
+                throw "Fresh 1.0.8 profile missing under TSF identity $languageId: $guid"
+              }
             }
           }
 
@@ -528,7 +532,7 @@ jobs:
           New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerRemovalSentinel" -Value "delete-me" -PropertyType String -Force | Out-Null
           New-Item -ItemType Directory -Path (Split-Path $sentinelFile) -Force | Out-Null
           Set-Content -LiteralPath $sentinelFile -Value "delete-me"
-          Write-Host "PASS: fresh 1.0.8 installed; EXE/DLL versions, COM registration, five 0x0845 profiles and uninstall-removal markers seeded."
+          Write-Host "PASS: fresh 1.0.8 installed; COM registration, five 0x0845 profiles, five hidden 0x0409 aliases and uninstall markers verified."
 
       - name: Verify BornoTSF profile mapping and absence of a Suborno tray indicator
         shell: pwsh
@@ -564,7 +568,7 @@ jobs:
               throw "The five-profile TSF smoke test did not report PASS for $layout."
             }
           }
-          Write-Host "PASS: all five keyboard layouts produced real Bengali text under five Bengali (0x0845) TSF profiles using the built-in English (US) substitute keyboard."
+          Write-Host "PASS: all five keyboard layouts produced real Bengali text through the Borno-compatible 0x0845 profiles and built-in English (US) substitute."
 
       - name: Provision VS Code and Windows Terminal for real keyboard E2E
         shell: pwsh
