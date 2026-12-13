@@ -375,8 +375,10 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent,
     return ERROR_BUSY;
   }
 
-  // Interactive cleanup must never ask Restart Manager to close the installer
-  // host or its parent process chain.
+  // Every mode that calls RmShutdown must protect the current launcher
+  // process tree. This includes --graceful-only: closing a console/window
+  // host that owns the waiting PowerShell/Actions process cancels the runner
+  // before uninstall/reinstall assertions can execute.
   std::vector<RM_PROCESS_INFO> protectedProcesses;
   status = FindInstallerProcessTreeUsers(affectedProcesses, protectedProcesses);
   if (status != ERROR_SUCCESS) {
@@ -385,8 +387,9 @@ int CloseTsfDllUsers(const std::filesystem::path& directory, bool silent,
     return static_cast<int>(status);
   }
   if (!protectedProcesses.empty()) {
-    std::wcerr << L"Refusing to shut down a process in the Setup/Uninstall "
-                  L"launch chain. Close that application and retry:\n"
+    std::wcerr << L"Refusing graceful shutdown because an affected TSF user "
+                  L"belongs to the Setup/Uninstall launch chain. No process "
+                  L"was closed; retry from a separate process/session:\n"
                << FormatAffectedProcesses(protectedProcesses) << L"\n";
     return ERROR_BUSY;
   }
