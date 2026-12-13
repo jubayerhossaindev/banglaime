@@ -121,6 +121,13 @@ int wmain(int argc, wchar_t** argv) {
       argc == 3 && std::wcscmp(argv[1], L"--set-current-language") == 0;
   LANGID requestedLanguage = 0;
   bool validRequestedLanguage = !setCurrentLanguage;
+  const HRESULT apartmentResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  if (FAILED(apartmentResult)) {
+    std::wcerr << L"FAIL: STA COM initialization HRESULT=0x" << std::hex
+               << static_cast<unsigned long>(apartmentResult) << L"\n";
+    return 1;
+  }
+
   if (setCurrentLanguage) {
     wchar_t* end = nullptr;
     const unsigned long parsed = std::wcstoul(argv[2], &end, 0);
@@ -148,8 +155,29 @@ int wmain(int argc, wchar_t** argv) {
       CoUninitialize();
       return 2;
     }
-    ITfInputProcessorProfiles* languageProfiles = nullptr;
+    ITfThreadMgr* threadManager = nullptr;
     HRESULT hr = CoCreateInstance(
+        CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfThreadMgr, reinterpret_cast<void**>(&threadManager));
+    if (FAILED(hr) || !threadManager) {
+      std::wcerr << L"FAIL: could not create ITfThreadMgr; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      if (threadManager) threadManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+    TfClientId clientId = TF_CLIENTID_NULL;
+    hr = threadManager->Activate(&clientId);
+    if (FAILED(hr)) {
+      std::wcerr << L"FAIL: ITfThreadMgr::Activate failed; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      threadManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+
+    ITfInputProcessorProfiles* languageProfiles = nullptr;
+    hr = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
         IID_ITfInputProcessorProfiles,
         reinterpret_cast<void**>(&languageProfiles));
@@ -157,6 +185,8 @@ int wmain(int argc, wchar_t** argv) {
       std::wcerr << L"FAIL: could not create ITfInputProcessorProfiles; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr) << L"\n";
       if (languageProfiles) languageProfiles->Release();
+      (void)threadManager->Deactivate();
+      threadManager->Release();
       CoUninitialize();
       return 1;
     }
@@ -164,6 +194,8 @@ int wmain(int argc, wchar_t** argv) {
     LANGID actualLanguage = 0;
     const HRESULT queryResult = languageProfiles->GetCurrentLanguage(&actualLanguage);
     languageProfiles->Release();
+    (void)threadManager->Deactivate();
+    threadManager->Release();
     if (hr != S_OK || queryResult != S_OK || actualLanguage != requestedLanguage) {
       std::wcerr << L"FAIL: TSF ChangeCurrentLanguage did not activate LANGID 0x"
                  << std::hex << requestedLanguage
@@ -178,13 +210,6 @@ int wmain(int argc, wchar_t** argv) {
                << L" using TSF API. No language-pack installation is performed by this test helper.\n";
     CoUninitialize();
     return 0;
-  }
-
-  const HRESULT apartmentResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  if (FAILED(apartmentResult)) {
-    std::wcerr << L"FAIL: STA COM initialization HRESULT=0x" << std::hex
-               << static_cast<unsigned long>(apartmentResult) << L"\n";
-    return 1;
   }
 
   if (verifyRegistration) {
