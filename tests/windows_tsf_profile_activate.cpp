@@ -287,6 +287,14 @@ int wmain(int argc, wchar_t** argv) {
       return 1;
     }
 
+    // Now ask TSF itself to adopt the Bengali keyboard-layout profile.
+    // The preceding Win32 call ensures the HKL passed here really carries
+    // LANGID 0x0845 (rather than the 0x0445 India layout identity).
+    const HRESULT keyboardProfileResult = profileManager->ActivateProfile(
+        TF_PROFILETYPE_KEYBOARDLAYOUT, requestedLanguage,
+        CLSID_NULL, GUID_NULL, banglaKeyboard,
+        TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE);
+
     ITfInputProcessorProfiles* languageProfiles = nullptr;
     HRESULT languageQuery = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
@@ -366,7 +374,9 @@ int wmain(int argc, wchar_t** argv) {
                  << L"; requested bn-BD HKL=0x"
                  << reinterpret_cast<ULONG_PTR>(banglaKeyboard)
                  << L"; current HKL=0x"
-                 << reinterpret_cast<ULONG_PTR>(currentKeyboard) << L"\\n";
+                 << reinterpret_cast<ULONG_PTR>(currentKeyboard)
+                 << L"; keyboard-profile activation HRESULT=0x"
+                 << static_cast<unsigned long>(keyboardProfileResult) << L"\\n";
       CoUninitialize();
       return 1;
     }
