@@ -52,18 +52,24 @@ References:
 The Windows E2E harness must gather all of the following for each applicable
 profile/application pair:
 
-- Correct input language identity (`0x0845`) in the target app's GUI thread.
-- Target-process TSF activation trace with the full profile GUID.
-- Actual physical-keyboard input, not just synthetic engine output.
-- Unicode readback from the editor/document/terminal after composition commits.
-- Correct active-layout behavior after physical Top Bar or Language Bar selection.
+- Correct input language identity (`0x0845`) on the target editor thread.
+- Exact active Suborno profile GUID verified by the session selector before it
+  exits, plus the target thread's resulting keyboard layout where applicable.
+- Actual physical-keyboard input, not synthetic engine output.
+- Exact Unicode readback from the editor/document/terminal after composition
+  commits.
+- Correct active-layout behavior after physical Top Bar or Language Bar
+  selection.
 - For upgrade/uninstall tests: locked-DLL refusal with no side effects, retry
   after releasing the holder, immediate file/COM cleanup, reinstall and a
   second successful uninstall.
 
-A diagnostic trace from the profile-selection helper is not a substitute for
-a trace from the target application. A workflow step must not report PASS when
-it only proves that the helper process activated the TIP.
+Process-local `ActivateEx` traces are diagnostic evidence, not a universal
+acceptance gate. The window PID may not own the actual editor/text-store process
+(for example, browser and Electron renderers use multiple processes), and TSF
+enablement in Rich Edit is controlled by the hosting application. A selector
+helper's success alone is never enough: the same E2E case must still pass real
+physical-keyboard input and exact Unicode readback.
 
 ## Current PR #10 evidence
 
@@ -73,25 +79,29 @@ workflow.
 
 Earlier PR-head failures exposed test-harness defects:
 
-- A separate helper process was being used to prove that the selected profile
-  was active. Its generic keyboard-profile query observed the helper's own
-  keyboard-layout context; a later service-profile query still could not prove
-  that a real editor had loaded the TIP. The helper-side verification gate has
-  therefore been removed. The authoritative E2E evidence is now collected
-  from the target editor process itself: `ActivateEx`, the exact
-  `OnActivated` profile GUID, target-thread HKL, and committed Unicode
-  readback. Separately, Suborno's production Language Bar startup discovery
-  uses the same service-specific `GetActiveLanguageProfile(SubornoTSFCLSID,
-  ...)` pattern as BornoTSF.
+- A fresh helper process's generic keyboard-profile query could observe its own
+  keyboard-layout context; helper-side state must not be mistaken for real app
+  input. The current helper uses service-specific active-profile verification,
+  exits promptly, and does not remain alive as a competing TSF client/key-event
+  sink.
+- Requiring `ActivateEx` and `OnActivated` trace lines under the window PID
+  stopped desktop E2E before it sent a single key. That is not a reliable
+  cross-app contract: a browser/Electron window can belong to a different
+  process from its renderer, and Rich Edit's `SES_USECTF` mode is off by
+  default unless its host enables it. The trace is retained as diagnostic
+  evidence only; the acceptance gate is actual input plus exact Unicode
+  readback. WordPad's Rich Edit class, `EM_GETEDITSTYLE`, and `SES_USECTF`
+  state are logged without changing the host application's style.
 - WordPad's input-language request was sent to its top-level frame after the
   Rich Edit child had focus. The test now posts the request to the focused
-  Rich Edit window and checks that thread's resulting HKL.
+  Rich Edit window, restores focus after the short-lived selector exits, and
+  checks that thread's resulting HKL.
 
 Additional PR changes add the full profile GUID to TSF diagnostic records,
-target-process activation assertions for desktop clients, a diagnostic artifact
-for the physical Top Bar test, and required-result checks aligned with the
-current report format. These changes are **source changes awaiting exact-head
-runtime proof**; they are not PASS claims.
+service-specific profile selection verification, a diagnostic artifact for
+the physical Top Bar test, and required-result checks aligned with the actual
+Top Bar output. These changes are **source changes awaiting exact-head runtime
+proof**; they are not PASS claims.
 
 ## Release gates
 
@@ -105,7 +115,7 @@ runtime proof**; they are not PASS claims.
 | Language Bar | Add/remove, visibility, click, submenu actions, icon/text and compartment updates | Source implemented; interactive proof pending |
 | Five-layout typing | Real keyboard input and Unicode readback for all five layouts | Pending exact PR head |
 | Desktop applications | WordPad, Notepad, Chrome, Edge, VS Code and Windows Terminal | Pending exact PR head |
-| Physical Top Bar | Mouse click → selected layout → target-process TSF activation → Unicode readback | Pending exact PR head |
+| Physical Top Bar | Mouse click → selected layout → physical keypress → Unicode readback | Pending exact PR head |
 | Upgrade/uninstall lifecycle | Locked-DLL refusal, retry, complete cleanup, immediate reinstall and second uninstall | Pending exact PR head |
 | Windows 10 and Windows 11 acceptance | Separate OS-version runtime tests | Pending |
 | Mixed DPI and accessibility | Multi-monitor placement, UI Automation, keyboard-only and touch-keyboard checks | Pending |
