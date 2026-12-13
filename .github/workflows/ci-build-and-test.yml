@@ -13,7 +13,9 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Do not cancel long-running Windows desktop E2E jobs when a newer commit is pushed.
+  # Each run must finish its uninstall/reinstall evidence instead of being interrupted mid-cleanup.
+  cancel-in-progress: false
 
 jobs:
   linux-cpp23-tests:
