@@ -346,13 +346,13 @@ class BengaliTestLanguageContext final {
     if (hr == S_OK && currentLanguage == TEXTSERVICE_LANGID) {
       std::wcout << L"[DIAG] Activated TSF language context: LANGID=0x"
                  << std::hex << currentLanguage << L"; thread HKL=0x"
-                 << reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) << L"\n";
+                 << reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) << std::endl;
     } else {
       std::wcerr << L"[FAIL] TSF current-language preparation did not reach 0x0845; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr)
                  << L"; LANGID=0x" << currentLanguage
                  << L"; thread HKL=0x"
-                 << reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) << L"\n";
+                 << reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) << std::endl;
     }
     return hr;
   }
@@ -1506,7 +1506,10 @@ int wmain(int argc, wchar_t** argv) {
                << L"; LANGID=0x" << currentLanguage
                << L"; GetActiveProfile HRESULT=0x"
                << static_cast<unsigned long>(activeQuery) << L"\n";
-    PrintInputProfile(L"Active profile after failed activation:", ActiveInputProfile{});
+    ActiveInputProfile failedActivationSnapshot{};
+    failedActivationSnapshot.profile = activeAfterActivation;
+    failedActivationSnapshot.valid = (activeQuery == S_OK);
+    PrintInputProfile(L"Active profile after failed activation:", failedActivationSnapshot);
     languageContext.Cleanup();
     CoUninitialize();
     return 1;
@@ -1522,7 +1525,8 @@ int wmain(int argc, wchar_t** argv) {
              << L"; HKL=0x" << reinterpret_cast<ULONG_PTR>(activeAfterActivation.hkl)
              << L"\n";
   std::wcout << L"[PASS] " << selected->name
-             << L" activated session-wide under Bengali (Bangladesh) LANGID 0x0845.\n";
+             << L" activated session-wide under Bengali (Bangladesh) LANGID 0x0845."
+             << std::endl;
 
   if (holdMilliseconds != 0) {
     PumpStaMessagesFor(holdMilliseconds);
