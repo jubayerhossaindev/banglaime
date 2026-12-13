@@ -128,96 +128,13 @@ begin
     InstalledVer);
 end;
 
-function MultiStringContains(const Values, ExpectedValue: String): Boolean;
-var
-  Remaining, CurrentValue: String;
-  SeparatorPosition: Integer;
-begin
-  Result := False;
-  Remaining := Values;
-  while Remaining <> '' do
-  begin
-    SeparatorPosition := Pos(#0, Remaining);
-    if SeparatorPosition > 0 then
-    begin
-      CurrentValue := Copy(Remaining, 1, SeparatorPosition - 1);
-      Delete(Remaining, 1, SeparatorPosition);
-    end
-    else
-    begin
-      CurrentValue := Remaining;
-      Remaining := '';
-    end;
-
-    if CompareText(CurrentValue, ExpectedValue) = 0 then
-    begin
-      Result := True;
-      Exit;
-    end;
-  end;
-end;
-
-function HasUsEnglishInputMethod(): Boolean;
-var
-  UserLanguages: String;
-begin
-  Result := False;
-
-  { Read the 64-bit user registry view explicitly because Setup may initially
-    execute in a 32-bit bootstrap context before selecting x64 install mode. }
-  if not RegQueryMultiStringValue(
-    HKCU64,
-    'Control Panel\International\User Profile',
-    'Languages',
-    UserLanguages) then
-  begin
-    Log('English (United States) prerequisite check failed: HKCU64 user language list is unavailable.');
-    Exit;
-  end;
-
-  if not MultiStringContains(UserLanguages, 'en-US') then
-  begin
-    Log('English (United States) prerequisite is missing from the current user language list.');
-    Exit;
-  end;
-
-  if not RegValueExists(
-    HKCU64,
-    'Control Panel\International\User Profile\en-US',
-    '0409:00000409') then
-  begin
-    Log('English (United States) standard keyboard TIP 0409:00000409 is not configured for the current user.');
-    Exit;
-  end;
-
-  Result := True;
-end;
-
 function InitializeSetup(): Boolean;
 var
   ExistingVer: String;
 begin
   Result := True;
 
-  { TSF profiles use Bengali (Bangladesh) identity with the built-in English (US) keyboard as substitute; no Bengali language pack is installed. }
-  if not HasUsEnglishInputMethod() then
-  begin
-    Log('Blocked setup: configure English (United States) with the standard US keyboard before installing Suborno.');
-    if WizardSilent() then
-    begin
-      Result := False;
-      Exit;
-    end;
-
-    MsgBox(
-      'Suborno 1.0.8 requires English (United States) with the standard US keyboard (0409:00000409) in the current Windows user language list.' + #13#10 + #13#10 +
-      'Open Settings > Time & language > Language & region, add English (United States), and ensure the US keyboard is present. Then run this installer again.' + #13#10 + #13#10 +
-      'Suborno will not install a Bengali Windows language pack or change your Windows display language. Its TSF profiles use the built-in US keyboard as their substitute layout.',
-      mbError,
-      MB_OK);
-    Result := False;
-    Exit;
-  end;
+  { Match BornoTSF: register Bengali (Bangladesh) LANGID 0x0845 with the built-in US substitute keyboard. No language pack is installed or required. }
 
   { Prevent silent downgrades over a newer existing version }
   if GetInstalledVersion(ExistingVer) then
@@ -244,12 +161,9 @@ end;
 function IsTsfProfileRegistered(const ProfileGuid: String): Boolean;
 var
   BengaliProfileKey: String;
-  EnglishCompatibilityProfileKey: String;
 begin
   BengaliProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid;
-  EnglishCompatibilityProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
-  Result := RegKeyExists(HKLM64, BengaliProfileKey) and
-    RegKeyExists(HKLM64, EnglishCompatibilityProfileKey);
+  Result := RegKeyExists(HKLM64, BengaliProfileKey);
 end;
 
 function VerifyTsfRegistration(IsFinalVerification: Boolean): Boolean;
