@@ -58,6 +58,12 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern short VkKeyScanExW(char ch, IntPtr hkl);
   [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr LoadKeyboardLayoutW(string id, uint flags);
   [DllImport("user32.dll")] static extern IntPtr ActivateKeyboardLayout(IntPtr hkl, uint flags);
+  [DllImport("user32.dll", EntryPoint="GetKeyboardLayoutList", SetLastError=true)]
+  static extern int GetKeyboardLayoutList(int count, [Out] IntPtr[] layouts);
+  [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint threadId);
+  [DllImport("user32.dll", SetLastError=true)]
+  static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam,
+    IntPtr lParam, uint flags, uint timeout, out IntPtr result);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
   private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extra);
@@ -145,9 +151,62 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
   public static IntPtr ActivateUS() {
-    IntPtr h=LoadKeyboardLayoutW("00000409",0x81);
-    if(h==IntPtr.Zero) throw new Exception("English US keyboard table unavailable");
-    ActivateKeyboardLayout(h,0); return h;
+    // Load the US substitute only for VkKeyScanExW. Do not activate en-US:
+    // the focused application must retain the Bengali (Bangladesh) LANGID.
+    IntPtr h=LoadKeyboardLayoutW("00000409",0x80);
+    if(h==IntPtr.Zero) throw new Exception("English US substitute keyboard table unavailable");
+    return h;
+  }
+  public static IntPtr RequestBengaliInputLanguage(IntPtr hwnd) {
+    if(hwnd==IntPtr.Zero) throw new Exception("Cannot select Bengali input language for a null window.");
+    const ushort bengaliBangladeshLangId=0x0845;
+    const uint WM_INPUTLANGCHANGEREQUEST=0x0050;
+    const uint SMTO_ABORTIFHUNG=0x0002;
+    int count=GetKeyboardLayoutList(0,null);
+    if(count<=0) throw new Exception("GetKeyboardLayoutList returned no layouts; error "+Marshal.GetLastWin32Error());
+    IntPtr[] layouts=new IntPtr[count];
+    int fetched=GetKeyboardLayoutList(count,layouts);
+    if(fetched<=0) throw new Exception("Could not enumerate keyboard layouts; error "+Marshal.GetLastWin32Error());
+    IntPtr bengali=IntPtr.Zero;
+    for(int i=0;i<fetched;i++) {
+      if(unchecked((ushort)layouts[i].ToInt64())==bengaliBangladeshLangId) { bengali=layouts[i]; break; }
+    }
+    if(bengali==IntPtr.Zero) {
+      // KLID 00000445 is only accepted when Windows resolves it to LANGID 0x0845;
+      // do not accidentally select Bangla (India), LANGID 0x0445.
+      IntPtr loaded=LoadKeyboardLayoutW("00000445",0x80);
+      if(loaded!=IntPtr.Zero && unchecked((ushort)loaded.ToInt64())==bengaliBangladeshLangId) bengali=loaded;
+      if(bengali==IntPtr.Zero) {
+        count=GetKeyboardLayoutList(0,null);
+        if(count>0) {
+          layouts=new IntPtr[count];
+          fetched=GetKeyboardLayoutList(count,layouts);
+          for(int i=0;i<fetched;i++) {
+            if(unchecked((ushort)layouts[i].ToInt64())==bengaliBangladeshLangId) { bengali=layouts[i]; break; }
+          }
+        }
+      }
+    }
+    if(bengali==IntPtr.Zero)
+      throw new Exception("No loaded Bengali (Bangladesh) HKL (LANGID 0x0845) is available to the target process.");
+
+    uint processId;
+    uint threadId=GetWindowThreadProcessId(hwnd,out processId);
+    if(threadId==0) throw new Exception("Could not identify the target window's GUI thread.");
+    IntPtr messageResult;
+    IntPtr sent=SendMessageTimeout(hwnd,WM_INPUTLANGCHANGEREQUEST,IntPtr.Zero,bengali,
+      SMTO_ABORTIFHUNG,3000,out messageResult);
+    if(sent==IntPtr.Zero)
+      throw new Exception("WM_INPUTLANGCHANGEREQUEST for LANGID 0x0845 failed or timed out; error "+Marshal.GetLastWin32Error());
+
+    for(int attempt=0;attempt<40;attempt++) {
+      IntPtr current=GetKeyboardLayout(threadId);
+      if(unchecked((ushort)current.ToInt64())==bengaliBangladeshLangId) return current;
+      Thread.Sleep(50);
+    }
+    IntPtr actual=GetKeyboardLayout(threadId);
+    throw new Exception("Target application did not adopt Bengali (Bangladesh) input language; thread HKL=0x"+
+      actual.ToInt64().ToString("X")+", requested HKL=0x"+bengali.ToInt64().ToString("X")+".");
   }
   public static void Foreground(IntPtr h) { if(h!=IntPtr.Zero){ShowWindow(h,9);SetForegroundWindow(h);} }
   public static void ClickClientCenter(IntPtr h) {
@@ -163,6 +222,7 @@ public static class SubornoPhysicalKeyboard {
     mouse_event(0x0002,0,0,0,UIntPtr.Zero);
     mouse_event(0x0004,0,0,0,UIntPtr.Zero);
     Thread.Sleep(150);
+    RequestBengaliInputLanguage(h);
   }
   static void Key(byte vk,bool up){keybd_event(vk,0,up?2u:0u,UIntPtr.Zero);}
   public static void Press(byte vk){Key(vk,false);Key(vk,true);}
@@ -703,9 +763,6 @@ function Test-WordPad([string]$wordPadExe) {
         Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-failed-activation-recovery' -TimeoutSeconds 30 -Purpose "injected TSF activation-failure recovery" | Out-Null
         $report.Add("[PASS] Injected TSF activation-failure recovery with focused WordPad editor.")
         Write-Host "[PASS] Injected TSF activation-failure recovery with focused WordPad editor."
-        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-current-language-activation' -TimeoutSeconds 30 -Purpose "Borno Bengali profile activation with unchanged Windows input language" | Out-Null
-        $report.Add("[PASS] Borno Bengali profile activation under the current Windows input language and exact rollback passed with focused WordPad editor.")
-        Write-Host "[PASS] Borno Bengali profile activation and exact rollback passed without changing the Windows input language."
         $script:ProfileRecoveryChecksCompleted = $true
       }
 
@@ -727,6 +784,14 @@ function Test-WordPad([string]$wordPadExe) {
         Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
         Stop-Process -Force -ErrorAction SilentlyContinue
     }
+  }
+  if($VerifyProfileRestoreAndFailureRecovery) {
+    # This contract probe intentionally runs against a non-Bengali language.
+    # Keep it after every real WordPad typing assertion so it cannot poison
+    # the 0x0845 context required by the actual text-service E2E.
+    Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-current-language-activation' -TimeoutSeconds 30 -Purpose "Borno Bengali profile activation with unchanged Windows input language" | Out-Null
+    $report.Add("[PASS] Borno Bengali profile activation under the current Windows input language and exact rollback passed after WordPad typing.")
+    Write-Host "[PASS] Borno mismatch-language contract and exact rollback verified after WordPad typing."
   }
   return "PASS"
 }
@@ -958,7 +1023,8 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 
     try {
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
-      Write-TopbarProgress "Windows Terminal: $($p.Name) window focused; sending real keys."
+      [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($windowHandle) | Out-Null
+      Write-TopbarProgress "Windows Terminal: $($p.Name) window focused under Bengali (Bangladesh); sending real keys."
       Start-Sleep -Seconds 3
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Press(0x0D)
@@ -1012,6 +1078,7 @@ function Test-Word([string]$wordExe) {
       $selection=$word.Selection
       $selection.SetRange(0,0)
       [SubornoPhysicalKeyboard]::Foreground([IntPtr]$word.ActiveWindow.Hwnd)
+      [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage([IntPtr]$word.ActiveWindow.Hwnd) | Out-Null
       Start-Sleep -Milliseconds 200
       [SubornoPhysicalKeyboard]::Type($p.Input,$hkl)
       Start-Sleep -Milliseconds 400
