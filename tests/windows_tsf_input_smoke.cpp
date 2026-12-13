@@ -263,7 +263,7 @@ bool RunLayoutTest(HWND hostWindow,
       suborno::tsf::SubornoTSFCLSID,
       *testCase.profileGuid,
       nullptr,
-      TF_IPPMF_FORPROCESS | TF_IPPMF_ENABLEPROFILE);
+      TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE);
   activationManager->Release();
   if (FAILED(activationResult) || activationResult == S_FALSE) {
     std::cerr << "[FAIL] Could not activate " << testCase.name
