@@ -117,6 +117,64 @@ bool ComRegistrationMatches(bool expected) {
   return false;
 }
 
+bool TsfCatalogMatches(size_t expectedSubornoCount) {
+  ITfInputProcessorProfileMgr* manager = nullptr;
+  HRESULT hr = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&manager));
+  if (FAILED(hr) || !manager) {
+    std::wcerr << L"[FAIL] Could not create ITfInputProcessorProfileMgr for all-language TSF catalog enumeration. HRESULT=0x"
+               << std::hex << static_cast<unsigned long>(hr) << L"\n";
+    if (manager) manager->Release();
+    return false;
+  }
+
+  IEnumTfInputProcessorProfiles* enumerator = nullptr;
+  hr = manager->EnumProfiles(0, &enumerator);
+  manager->Release();
+  if (FAILED(hr) || !enumerator) {
+    std::wcerr << L"[FAIL] ITfInputProcessorProfileMgr::EnumProfiles(0) failed. HRESULT=0x"
+               << std::hex << static_cast<unsigned long>(hr) << L"\n";
+    if (enumerator) enumerator->Release();
+    return false;
+  }
+
+  size_t actualSubornoCount = 0;
+  bool success = true;
+  while (true) {
+    TF_INPUTPROCESSORPROFILE profile{};
+    ULONG fetched = 0;
+    hr = enumerator->Next(1, &profile, &fetched);
+    if (hr == S_FALSE) break;
+    if (FAILED(hr) || fetched != 1) {
+      std::wcerr << L"[FAIL] TSF catalog enumeration failed. HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr)
+                 << L"; fetched=" << std::dec << fetched << L"\n";
+      success = false;
+      break;
+    }
+
+    if (profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+        IsEqualCLSID(profile.clsid, suborno::tsf::SubornoTSFCLSID)) {
+      ++actualSubornoCount;
+      wchar_t profileGuid[64]{};
+      StringFromGUID2(profile.guidProfile, profileGuid, ARRAYSIZE(profileGuid));
+      std::wcerr << L"[INFO] TSF catalog contains Suborno profile LANGID=0x"
+                 << std::hex << profile.langid
+                 << L" GUID=" << profileGuid << L"\n";
+    }
+  }
+
+  enumerator->Release();
+  if (!success) return false;
+  if (actualSubornoCount == expectedSubornoCount) return true;
+
+  std::wcerr << L"[FAIL] Windows TSF all-language profile catalog contains "
+             << std::dec << actualSubornoCount << L" Suborno profile(s); expected "
+             << expectedSubornoCount << L".\n";
+  return false;
+}
+
 bool ReadEnabledProfiles(std::array<bool, 5>* enabledProfiles) {
   if (!enabledProfiles) return false;
   enabledProfiles->fill(false);
@@ -208,7 +266,8 @@ int wmain(int argc, wchar_t** argv) {
 
   do {
     if (!ComRegistrationMatches(false) ||
-        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
+        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}) ||
+        !TsfCatalogMatches(0)) {
       std::wcerr << L"[FAIL] CI runner already has Suborno TSF registration; refusing to overwrite it.\n";
       break;
     }
@@ -222,8 +281,9 @@ int wmain(int argc, wchar_t** argv) {
     registrationMayRemain = true;
 
     if (!ComRegistrationMatches(true) ||
-        !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true})) {
-      std::wcerr << L"[FAIL] New registration did not retain all five 0x0409 profiles.\n";
+        !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true}) ||
+        !TsfCatalogMatches(5)) {
+      std::wcerr << L"[FAIL] New registration did not retain exactly five 0x0409 profiles in the Windows TSF catalog.\n";
       break;
     }
     std::wcout << L"[PASS] All five layouts registered under 0x0409.\n";
@@ -236,8 +296,9 @@ int wmain(int argc, wchar_t** argv) {
       break;
     }
     if (!ComRegistrationMatches(true) ||
-        !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true})) {
-      std::wcerr << L"[FAIL] Atomic all-profile unregister failure changed profile or COM registration state.\n";
+        !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true}) ||
+        !TsfCatalogMatches(5)) {
+      std::wcerr << L"[FAIL] Atomic all-profile unregister failure changed TSF catalog or COM registration state.\n";
       break;
     }
     std::wcout << L"[PASS] Profile failure propagated; all profiles and COM registration stayed intact and retryable.\n";
@@ -250,8 +311,9 @@ int wmain(int argc, wchar_t** argv) {
       break;
     }
     if (!ComRegistrationMatches(true) ||
-        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
-      std::wcerr << L"[FAIL] Category failure did not preserve COM registration after profile cleanup.\n";
+        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}) ||
+        !TsfCatalogMatches(0)) {
+      std::wcerr << L"[FAIL] Category failure did not preserve COM registration after all TSF profiles were removed.\n";
       break;
     }
     std::wcout << L"[PASS] Category failure propagated; COM registration remained for retry.\n";
@@ -266,8 +328,9 @@ int wmain(int argc, wchar_t** argv) {
     registrationMayRemain = false;
 
     if (!ComRegistrationMatches(false) ||
-        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
-      std::wcerr << L"[FAIL] Successful retry left COM or TSF profiles registered.\n";
+        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}) ||
+        !TsfCatalogMatches(0)) {
+      std::wcerr << L"[FAIL] Successful retry left COM or TSF catalog profiles registered.\n";
       break;
     }
 
@@ -277,8 +340,9 @@ int wmain(int argc, wchar_t** argv) {
     PrintResult(L"[INFO] Repeated unregister after successful cleanup", hr);
     if (FAILED(hr) ||
         !ComRegistrationMatches(false) ||
-        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
-      std::wcerr << L"[FAIL] Repeated unregister was not idempotent.\n";
+        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}) ||
+        !TsfCatalogMatches(0)) {
+      std::wcerr << L"[FAIL] Repeated unregister was not idempotent in COM, registry, and Windows TSF catalog.\n";
       break;
     }
 
@@ -323,8 +387,10 @@ int wmain(int argc, wchar_t** argv) {
     }
     registrationMayRemain = false;
     if (!ComRegistrationMatches(false) ||
-        !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
-      std::wcerr << L"[FAIL] Unregistration did not clear Suborno TSF profiles after the HKLM TIP owner tree was deleted.\n";
+        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}) ||
+        !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false}) ||
+        !TsfCatalogMatches(0)) {
+      std::wcerr << L"[FAIL] Unregistration did not completely remove Suborno TSF catalog, machine registry, and per-user enabled profiles after the HKLM TIP owner tree was deleted.\n";
       break;
     }
 
