@@ -1138,6 +1138,1146 @@ function Read-WordPadDocumentText([string]$path) {
   }
 }
 
+#requires -Version 5.1
+param(
+  [Parameter(Mandatory=$false)][string]$ProfileActivator,
+  [Parameter(Mandatory=$true)][string]$ReportPath,
+  [Parameter(Mandatory=$false)][switch]$OnlyWordPad,
+  [Parameter(Mandatory=$false)][switch]$VerifyProfileRestoreAndFailureRecovery,
+  [Parameter(Mandatory=$false)][switch]$UseTopbar,
+  [Parameter(Mandatory=$false)][string]$SubornoExePath,
+  [Parameter(Mandatory=$false)][string]$ProgressLogPath
+)
+$ErrorActionPreference = "Stop"
+if ([string]::IsNullOrWhiteSpace($ProgressLogPath)) { $ProgressLogPath = ($ReportPath + ".progress.log") }
+$script:TopbarProgressLogPath = $ProgressLogPath
+function Write-TopbarProgress([string]$Message) {
+  if (-not $UseTopbar) { return }
+  $entry = "{0:o} {1}{2}" -f [DateTime]::UtcNow, $Message, [Environment]::NewLine
+  [IO.File]::AppendAllText($script:TopbarProgressLogPath, $entry, [Text.UTF8Encoding]::new($false))
+  Write-Host "[TOPBAR] $Message"
+}
+if ($UseTopbar) {
+  [IO.File]::WriteAllText($script:TopbarProgressLogPath, "", [Text.UTF8Encoding]::new($false))
+  Write-TopbarProgress "Script entered; initializing native mouse and keyboard interop."
+}
+Add-Type -AssemblyName System.Windows.Forms
+Write-TopbarProgress "Windows Forms assembly loaded."
+
+$code = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+public static class SubornoPhysicalKeyboard {
+  [StructLayout(LayoutKind.Sequential)]
+  private struct MOUSEINPUT {
+    public int dx;
+    public int dy;
+    public uint mouseData;
+    public uint dwFlags;
+    public uint time;
+    public UIntPtr dwExtraInfo;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  private struct KEYBDINPUT {
+    public ushort wVk;
+    public ushort wScan;
+    public uint dwFlags;
+    public uint time;
+    public UIntPtr dwExtraInfo;
+  }
+  [StructLayout(LayoutKind.Explicit)]
+  private struct INPUTUNION {
+    [FieldOffset(0)] public MOUSEINPUT mi;
+    [FieldOffset(0)] public KEYBDINPUT ki;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  private struct INPUT {
+    public uint type;
+    public INPUTUNION U;
+  }
+  [DllImport("user32.dll", SetLastError=true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder className, int maxCount);
+  [DllImport("user32.dll", EntryPoint="SendMessageW")]
+  static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+  public static string GetWindowClassName(IntPtr hwnd) {
+    StringBuilder className=new StringBuilder(256);
+    if(hwnd==IntPtr.Zero || GetClassName(hwnd,className,className.Capacity)<=0)
+      throw new InvalidOperationException("GetClassName failed for HWND "+hwnd);
+    return className.ToString();
+  }
+  public static uint GetRichEditEditStyle(IntPtr hwnd) {
+    if(hwnd==IntPtr.Zero) throw new InvalidOperationException("Cannot query Rich Edit style for a null HWND.");
+    // EM_GETEDITSTYLE = WM_USER + 205; SES_USECTF = 0x00010000.
+    return unchecked((uint)SendMessage(hwnd,0x04CD,IntPtr.Zero,IntPtr.Zero).ToInt64());
+  }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+  [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern short VkKeyScanExW(char ch, IntPtr hkl);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr LoadKeyboardLayoutW(string id, uint flags);
+  [DllImport("user32.dll")] static extern IntPtr ActivateKeyboardLayout(IntPtr hkl, uint flags);
+  [DllImport("user32.dll", EntryPoint="GetKeyboardLayoutList", SetLastError=true)]
+  static extern int GetKeyboardLayoutList(int count, [Out] IntPtr[] layouts);
+  [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint threadId);
+  public static IntPtr GetThreadKeyboardLayout(IntPtr hwnd) {
+    if(hwnd==IntPtr.Zero) throw new Exception("Cannot query keyboard layout for a null window.");
+    uint processId;
+    uint threadId=GetWindowThreadProcessId(hwnd,out processId);
+    if(threadId==0) throw new Exception("GetWindowThreadProcessId failed for HWND "+hwnd);
+    return GetKeyboardLayout(threadId);
+  }
+  public static uint GetWindowProcessId(IntPtr hwnd) {
+    if(hwnd==IntPtr.Zero) throw new Exception("Cannot query process ID for a null window.");
+    uint processId;
+    if(GetWindowThreadProcessId(hwnd,out processId)==0)
+      throw new Exception("GetWindowThreadProcessId failed for HWND "+hwnd);
+    return processId;
+  }
+  public static string GetChildWindowDiagnostics(IntPtr root) {
+    List<string> descriptions=new List<string>();
+    EnumChildWindows(root,delegate(IntPtr child,IntPtr extra) {
+      StringBuilder name=new StringBuilder(256);
+      GetClassName(child,name,name.Capacity);
+      RECT rect; GetWindowRect(child,out rect);
+      uint pid; uint tid=GetWindowThreadProcessId(child,out pid);
+      descriptions.Add(name+" HWND=0x"+child.ToInt64().ToString("X")+
+        " TID="+tid+" bounds="+(rect.Right-rect.Left)+"x"+(rect.Bottom-rect.Top));
+      return true;
+    },IntPtr.Zero);
+    return descriptions.Count==0?"<no child windows>":string.Join("; ",descriptions.ToArray());
+  }
+  public static IntPtr FocusTextEditor(IntPtr root) {
+    if(root==IntPtr.Zero) throw new Exception("WordPad root window is null.");
+    IntPtr editor=IntPtr.Zero;
+    long largestVisibleEditorArea=0;
+    EnumChildWindows(root,delegate(IntPtr child,IntPtr extra) {
+      StringBuilder name=new StringBuilder(256);
+      if(GetClassName(child,name,name.Capacity)>0 && IsWindowVisible(child)) {
+        string cls=name.ToString();
+        if(string.Equals(cls,"RICHEDIT50W",StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(cls,"RICHEDIT20W",StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(cls,"RICHEDIT",StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(cls,"RichEditD2DPT",StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(cls,"RICHEDIT60W",StringComparison.OrdinalIgnoreCase)) {
+          RECT rect;
+          if(GetWindowRect(child,out rect)) {
+            long width=Math.Max(0,rect.Right-rect.Left);
+            long height=Math.Max(0,rect.Bottom-rect.Top);
+            long area=width*height;
+            if(area>largestVisibleEditorArea) {
+              largestVisibleEditorArea=area;
+              editor=child;
+            }
+          }
+        }
+      }
+      return true;
+    },IntPtr.Zero);
+    if(editor==IntPtr.Zero)
+      throw new Exception("Could not find a visible WordPad Rich Edit child. Child windows: "+GetChildWindowDiagnostics(root));
+    uint rootPid; uint targetThread=GetWindowThreadProcessId(root,out rootPid);
+    uint currentThread=GetCurrentThreadId();
+    IntPtr oldForeground=GetForegroundWindow();
+    uint oldPid; uint foregroundThread=oldForeground==IntPtr.Zero?0:GetWindowThreadProcessId(oldForeground,out oldPid);
+    bool attachedTarget=false,attachedForeground=false;
+    try {
+      if(targetThread!=0 && targetThread!=currentThread)
+        attachedTarget=AttachThreadInput(currentThread,targetThread,true);
+      if(foregroundThread!=0 && foregroundThread!=currentThread && foregroundThread!=targetThread)
+        attachedForeground=AttachThreadInput(currentThread,foregroundThread,true);
+      ShowWindow(root,9);
+      BringWindowToTop(root);
+      SetForegroundWindow(root);
+      SetFocus(editor);
+      for(int i=0;i<40;i++) {
+        GUITHREADINFO info=new GUITHREADINFO();
+        info.cbSize=Marshal.SizeOf(typeof(GUITHREADINFO));
+        if(GetGUIThreadInfo(targetThread,ref info) &&
+           GetForegroundWindow()==root && info.hwndFocus==editor) return editor;
+        Thread.Sleep(50);
+      }
+      GUITHREADINFO finalInfo=new GUITHREADINFO();
+      finalInfo.cbSize=Marshal.SizeOf(typeof(GUITHREADINFO));
+      GetGUIThreadInfo(targetThread,ref finalInfo);
+      throw new Exception("WordPad did not retain foreground editor focus. foreground=0x"+
+        GetForegroundWindow().ToInt64().ToString("X")+", root=0x"+root.ToInt64().ToString("X")+
+        ", active=0x"+finalInfo.hwndActive.ToInt64().ToString("X")+
+        ", focus=0x"+finalInfo.hwndFocus.ToInt64().ToString("X")+
+        ", expected editor=0x"+editor.ToInt64().ToString("X")+
+        ". Child windows: "+GetChildWindowDiagnostics(root));
+    } finally {
+      if(attachedForeground) AttachThreadInput(currentThread,foregroundThread,false);
+      if(attachedTarget) AttachThreadInput(currentThread,targetThread,false);
+    }
+  }
+
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint fromThread, uint toThread, bool attach);
+  [StructLayout(LayoutKind.Sequential)]
+  private struct GUITHREADINFO {
+    public int cbSize; public uint flags;
+    public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret;
+    public RECT rcCaret;
+  }
+  [DllImport("user32.dll", SetLastError=true)]
+  static extern bool GetGUIThreadInfo(uint threadId, ref GUITHREADINFO info);
+  private delegate bool EnumChildWindowsProc(IntPtr hwnd, IntPtr lParam);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumChildWindowsProc callback, IntPtr extra);
+  private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extra);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+  public static IntPtr[] GetVisibleWindowsForClass(string expectedClassName) {
+    List<IntPtr> windows=new List<IntPtr>();
+    EnumWindows(delegate(IntPtr hwnd, IntPtr extra) {
+      if(!IsWindowVisible(hwnd)) return true;
+      StringBuilder className=new StringBuilder(256);
+      if(GetClassName(hwnd,className,className.Capacity)>0 &&
+         string.Equals(className.ToString(),expectedClassName,StringComparison.Ordinal))
+        windows.Add(hwnd);
+      return true;
+    },IntPtr.Zero);
+    return windows.ToArray();
+  }
+  public static IntPtr[] GetWindowsForClassIncludingHidden(string expectedClassName) {
+    List<IntPtr> windows=new List<IntPtr>();
+    EnumWindows(delegate(IntPtr hwnd, IntPtr extra) {
+      StringBuilder className=new StringBuilder(256);
+      if(GetClassName(hwnd,className,className.Capacity)>0 &&
+         string.Equals(className.ToString(),expectedClassName,StringComparison.Ordinal))
+        windows.Add(hwnd);
+      return true;
+    },IntPtr.Zero);
+    return windows.ToArray();
+  }
+  public static void RequestWindowClose(IntPtr hwnd) {
+    if(hwnd==IntPtr.Zero || !PostMessage(hwnd,0x0010,IntPtr.Zero,IntPtr.Zero))
+      throw new InvalidOperationException("PostMessage(WM_CLOSE) failed for HWND "+hwnd+
+        "; Win32 error "+Marshal.GetLastWin32Error());
+  }
+  public static int[] GetWindowBounds(IntPtr hwnd) {
+    RECT rect;
+    if(hwnd==IntPtr.Zero || !GetWindowRect(hwnd,out rect))
+      throw new InvalidOperationException("GetWindowRect failed for HWND "+hwnd);
+    return new int[]{rect.Left,rect.Top,rect.Right,rect.Bottom};
+  }
+  public static int GetDpi(IntPtr hwnd) {
+    uint dpi=GetDpiForWindow(hwnd);
+    return dpi==0?96:(int)dpi;
+  }
+  public static void ClickScreen(int x,int y) {
+    if(!SetCursorPos(x,y))
+      throw new InvalidOperationException("SetCursorPos failed: "+Marshal.GetLastWin32Error());
+    INPUT[] inputs=new INPUT[2];
+    inputs[0].type=0;
+    inputs[0].U.mi.dwFlags=0x0002;
+    inputs[1].type=0;
+    inputs[1].U.mi.dwFlags=0x0004;
+    uint sent=SendInput((uint)inputs.Length,inputs,Marshal.SizeOf(typeof(INPUT)));
+    if(sent!=(uint)inputs.Length)
+      throw new InvalidOperationException("SendInput delivered "+sent+" of "+inputs.Length+" mouse events; Win32 error "+Marshal.GetLastWin32Error());
+    Thread.Sleep(100);
+  }
+  public static IntPtr[] GetVisibleWindowsForProcess(string processName) {
+    List<IntPtr> windows=new List<IntPtr>();
+    EnumWindows(delegate(IntPtr hwnd, IntPtr extra) {
+      if(!IsWindowVisible(hwnd)) return true;
+      uint processId;
+      GetWindowThreadProcessId(hwnd,out processId);
+      if(processId==0) return true;
+      try {
+        using(Process process=Process.GetProcessById((int)processId)) {
+          if(string.Equals(process.ProcessName,processName,StringComparison.OrdinalIgnoreCase))
+            windows.Add(hwnd);
+        }
+      } catch(ArgumentException) {
+        // The owning process can exit while the desktop window list is enumerated.
+      }
+      return true;
+    },IntPtr.Zero);
+    return windows.ToArray();
+  }
+  public static void CloseWindow(IntPtr hwnd) {
+    if(hwnd!=IntPtr.Zero) PostMessage(hwnd,0x0010,IntPtr.Zero,IntPtr.Zero);
+  }
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
+  [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref POINT point);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+  public static IntPtr ActivateUS() {
+    // Load the US substitute only for VkKeyScanExW. Do not activate en-US:
+    // the focused application must retain the Bengali (Bangladesh) LANGID.
+    IntPtr h=LoadKeyboardLayoutW("00000409",0x80);
+    if(h==IntPtr.Zero) throw new Exception("English US substitute keyboard table unavailable");
+    return h;
+  }
+  public static IntPtr RequestBengaliInputLanguage(IntPtr hwnd) {
+    if(hwnd==IntPtr.Zero) throw new Exception("Cannot select Bengali input language for a null window.");
+    const ushort bengaliBangladeshLangId=0x0845;
+    const uint WM_INPUTLANGCHANGEREQUEST=0x0050;
+    int count=GetKeyboardLayoutList(0,null);
+    if(count<=0) throw new Exception("GetKeyboardLayoutList returned no layouts; error "+Marshal.GetLastWin32Error());
+    IntPtr[] layouts=new IntPtr[count];
+    int fetched=GetKeyboardLayoutList(count,layouts);
+    if(fetched<=0) throw new Exception("Could not enumerate keyboard layouts; error "+Marshal.GetLastWin32Error());
+    IntPtr bengali=IntPtr.Zero;
+    for(int i=0;i<fetched;i++) {
+      if(unchecked((ushort)layouts[i].ToInt64())==bengaliBangladeshLangId) { bengali=layouts[i]; break; }
+    }
+    if(bengali==IntPtr.Zero) {
+      // KLID 00000445 is only accepted when Windows resolves it to LANGID 0x0845;
+      // do not accidentally select Bangla (India), LANGID 0x0445.
+      IntPtr loaded=LoadKeyboardLayoutW("00000445",0x80);
+      if(loaded!=IntPtr.Zero && unchecked((ushort)loaded.ToInt64())==bengaliBangladeshLangId) bengali=loaded;
+      if(bengali==IntPtr.Zero) {
+        count=GetKeyboardLayoutList(0,null);
+        if(count>0) {
+          layouts=new IntPtr[count];
+          fetched=GetKeyboardLayoutList(count,layouts);
+          for(int i=0;i<fetched;i++) {
+            if(unchecked((ushort)layouts[i].ToInt64())==bengaliBangladeshLangId) { bengali=layouts[i]; break; }
+          }
+        }
+      }
+    }
+    if(bengali==IntPtr.Zero)
+      throw new Exception("No loaded Bengali (Bangladesh) HKL (LANGID 0x0845) is available to the target process.");
+
+    uint processId;
+    uint threadId=GetWindowThreadProcessId(hwnd,out processId);
+    if(threadId==0) throw new Exception("Could not identify the target window's GUI thread.");
+    // Windows documents WM_INPUTLANGCHANGEREQUEST as a posted message.
+    // Posting avoids running DefWindowProc synchronously on a foreign UI thread.
+    if(!PostMessage(hwnd,WM_INPUTLANGCHANGEREQUEST,IntPtr.Zero,bengali))
+      throw new Exception("PostMessage(WM_INPUTLANGCHANGEREQUEST) for LANGID 0x0845 failed; error "+Marshal.GetLastWin32Error());
+
+    for(int attempt=0;attempt<40;attempt++) {
+      IntPtr current=GetKeyboardLayout(threadId);
+      if(unchecked((ushort)current.ToInt64())==bengaliBangladeshLangId) return current;
+      Thread.Sleep(50);
+    }
+    IntPtr actual=GetKeyboardLayout(threadId);
+    throw new Exception("Target application did not adopt Bengali (Bangladesh) input language; thread HKL=0x"+
+      actual.ToInt64().ToString("X")+", requested HKL=0x"+bengali.ToInt64().ToString("X")+".");
+  }
+  public static void Foreground(IntPtr h) { if(h!=IntPtr.Zero){ShowWindow(h,9);SetForegroundWindow(h);} }
+  public static void ClickClientCenter(IntPtr h, bool requestBengaliLanguage=true) {
+    if(h==IntPtr.Zero) throw new Exception("Target application window handle is zero");
+    ShowWindow(h,3);
+    SetForegroundWindow(h);
+    Thread.Sleep(150);
+    RECT r;
+    if(!GetClientRect(h,out r)) throw new Exception("GetClientRect failed");
+    POINT p=new POINT(); p.X=(r.Right-r.Left)/2; p.Y=(r.Bottom-r.Top)/2;
+    if(!ClientToScreen(h,ref p)) throw new Exception("ClientToScreen failed");
+    SetCursorPos(p.X,p.Y);
+    mouse_event(0x0002,0,0,0,UIntPtr.Zero);
+    mouse_event(0x0004,0,0,0,UIntPtr.Zero);
+    Thread.Sleep(150);
+    if(requestBengaliLanguage) RequestBengaliInputLanguage(h);
+  }
+  public static void ClickTextEditor(IntPtr editor) {
+    if(editor==IntPtr.Zero) throw new Exception("Text editor HWND is zero.");
+    RECT r;
+    if(!GetClientRect(editor,out r)) throw new Exception("GetClientRect failed for text editor HWND "+editor);
+    POINT p=new POINT(); p.X=(r.Right-r.Left)/2; p.Y=(r.Bottom-r.Top)/2;
+    if(!ClientToScreen(editor,ref p)) throw new Exception("ClientToScreen failed for text editor HWND "+editor);
+    if(!SetCursorPos(p.X,p.Y)) throw new Exception("SetCursorPos failed for text editor: "+Marshal.GetLastWin32Error());
+    mouse_event(0x0002,0,0,0,UIntPtr.Zero);
+    mouse_event(0x0004,0,0,0,UIntPtr.Zero);
+    Thread.Sleep(150);
+  }
+  static void Key(byte vk,bool up) {
+    INPUT input=new INPUT();
+    input.type=1; // INPUT_KEYBOARD
+    input.U.ki.wVk=vk;
+    input.U.ki.dwFlags=up?0x0002u:0u; // KEYEVENTF_KEYUP
+    uint sent=SendInput(1,new INPUT[]{input},Marshal.SizeOf(typeof(INPUT)));
+    if(sent!=1)
+      throw new Exception("SendInput delivered "+sent+" of 1 keyboard event for VK 0x"+
+        vk.ToString("X2")+"; Win32 error "+Marshal.GetLastWin32Error());
+  }
+  public static void Press(byte vk){Key(vk,false);Key(vk,true);}
+  public static void Chord(byte modifier,byte key){Key(modifier,false);Press(key);Key(modifier,true);}
+  public static void Type(string text,IntPtr hkl) {
+    foreach(char c in text) {
+      if(c==' '){Press(0x20);Thread.Sleep(50);continue;}
+      short v=VkKeyScanExW(c,hkl); if(v==-1)throw new Exception("Cannot map key "+c);
+      ushort m=unchecked((ushort)v); byte mods=(byte)(m>>8); byte vk=(byte)(m&255);
+      if((mods&1)!=0)Key(0xA0,false);
+      if((mods&2)!=0)Key(0xA2,false);
+      if((mods&4)!=0)Key(0xA4,false);
+      Press(vk);
+      if((mods&4)!=0)Key(0xA4,true);
+      if((mods&2)!=0)Key(0xA2,true);
+      if((mods&1)!=0)Key(0xA0,true);
+      Thread.Sleep(50);
+    }
+  }
+}
+'@
+Write-TopbarProgress "Compiling native input/window interop."
+Add-Type -TypeDefinition $code -Language CSharp
+Write-TopbarProgress "Native input/window interop compiled."
+
+$amarSonarBangla = ([string][char]0x0986 + [char]0x09AE + [char]0x09BE + [char]0x09B0 +
+  " " + [char]0x09B8 + [char]0x09CB + [char]0x09A8 + [char]0x09BE + [char]0x09B0 +
+  " " + [char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")
+$profiles = @(
+  @{Name="Borno Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";Input="amar sonar bangla ";Expected=$amarSonarBangla},
+  @{Name="Avro Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}";Input="amar sonar bangla ";Expected=$amarSonarBangla},
+  @{Name="Khipro";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}";Input="baxla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
+  @{Name="National (Jatiyo)";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}";Input="hfQVf ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
+  @{Name="Probhat";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}";Input="baLla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")}
+)
+$report = New-Object System.Collections.Generic.List[string]
+$report.Add("Suborno real desktop typing tests; LANGID=0x0845")
+Write-TopbarProgress "Preparing E2E profile list and loading English (US) keyboard."
+$hkl = [SubornoPhysicalKeyboard]::ActivateUS()
+Write-TopbarProgress "English (US) keyboard layout activated for physical keystroke injection."
+$activator = $null
+if($UseTopbar) {
+  if([string]::IsNullOrWhiteSpace($SubornoExePath)) {
+    throw "-SubornoExePath is required when -UseTopbar is specified."
+  }
+  $SubornoExePath = (Resolve-Path -LiteralPath $SubornoExePath).Path
+  $profiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic","Avro Phonetic") })
+  if($profiles.Count -ne 2) {
+    throw "Top Bar E2E must include exactly the Borno and Avro profiles."
+  }
+  $report.Add("Activation path: physical Top Bar mouse clicks; read-only TSF profile verification.")
+  $report.Add("Layouts: Borno Phonetic, Avro Phonetic")
+  Write-TopbarProgress "Top Bar mode configured with exactly two profiles: Borno and Avro."
+} else {
+  if([string]::IsNullOrWhiteSpace($ProfileActivator)) {
+    throw "-ProfileActivator is required unless -UseTopbar is specified."
+  }
+  $activator = (Resolve-Path -LiteralPath $ProfileActivator).Path
+  $report.Add("Activation path: isolated TSF profile activator.")
+}
+$script:InteractiveSessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
+$script:ProfileActivationCount = 0
+$script:LastActivatedProfileGuid = $null
+$script:SelectedSubornoProfileGuid = $null
+$script:SubornoProfileSelectedBySwitcher = $false
+$script:ActivationHostProcess = $null
+$script:SubornoTopbarProcess = $null
+$script:ProfileRecoveryChecksCompleted = $false
+
+
+function Invoke-TopbarProcessBounded(
+  [string]$FilePath,
+  [string]$Arguments,
+  [int]$TimeoutSeconds,
+  [string]$Purpose
+) {
+  Write-TopbarProgress "Starting process: $Purpose"
+  $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+  $startInfo.FileName = $FilePath
+  $startInfo.Arguments = $Arguments
+  $startInfo.UseShellExecute = $false
+  $startInfo.WorkingDirectory = [IO.Path]::GetDirectoryName($FilePath)
+
+  $process = [System.Diagnostics.Process]::Start($startInfo)
+  if ($null -eq $process) {
+    throw "$Purpose could not be started."
+  }
+
+  try {
+    $processId = $process.Id
+    if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+      $process.Refresh()
+      if (-not $process.HasExited) {
+        Write-TopbarProgress "TIMEOUT: $Purpose exceeded $TimeoutSeconds seconds; terminating PID $processId."
+        & taskkill.exe /PID $processId /T /F 2>&1 | ForEach-Object { Write-TopbarProgress ([string]$_) }
+        throw "$Purpose exceeded its $TimeoutSeconds-second timeout."
+      }
+    }
+
+    # WaitForExit() without a timeout completes process-handle bookkeeping before
+    # ExitCode is read. Starting through ProcessStartInfo also avoids the
+    # Start-Process wrapper returning an empty ExitCode in this CI host.
+    $process.WaitForExit()
+    $process.Refresh()
+    $exitCode = [int]$process.ExitCode
+    Write-TopbarProgress "Process completed: $Purpose; exit code $exitCode."
+    if ($exitCode -ne 0) {
+      throw "$Purpose returned exit code $exitCode."
+    }
+    return $exitCode
+  } finally {
+    $process.Dispose()
+  }
+}
+
+function Get-TopbarWindow {
+  $windows = [SubornoPhysicalKeyboard]::GetVisibleWindowsForClass("SubornoFloatingTopbar")
+  if($windows.Count -gt 0){return [IntPtr]$windows[0]}
+  return [IntPtr]::Zero
+}
+
+function Get-TopbarMenuWindow {
+  $windows = [SubornoPhysicalKeyboard]::GetVisibleWindowsForClass("SubornoThemedMenuPopup")
+  if($windows.Count -gt 0){return [IntPtr]$windows[0]}
+  return [IntPtr]::Zero
+}
+
+function Start-SubornoTopbarHost {
+  if(-not $UseTopbar){return}
+
+  # This is a clean, freshly installed CI job. The installer is invoked with
+  # /VERYSILENT and its postinstall launch is explicitly skipped, so there is
+  # no Suborno instance to stop here. Avoid spawning a separate --quit process:
+  # RequestApplicationShutdown can wait on an existing UI thread indefinitely.
+  $existingHostWindows = [SubornoPhysicalKeyboard]::GetWindowsForClassIncludingHidden("SubornoIME_TrayHostWindow")
+  if($existingHostWindows.Count -gt 0) {
+    throw "Unexpected pre-existing Suborno tray host detected in the fresh installer E2E job."
+  }
+
+  # Reproduce the exact field report: start with the IME disabled, then
+  # select Avro from the Top Bar. Avro must persist/activate Bangla mode before
+  # the first key is preflighted by the native TSF service.
+  $settingsKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Software\Suborno")
+  if ($null -eq $settingsKey) {
+    throw "Could not open HKCU\Software\Suborno to seed the disabled-state Avro regression."
+  }
+  try {
+    $settingsKey.SetValue("ImeEnabled", 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+    $settingsKey.SetValue("CurrentLayout", 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+  } finally {
+    $settingsKey.Dispose()
+  }
+  $report.Add("[PASS] Regression precondition seeded: ImeEnabled=0 and initial layout=Borno.")
+  Write-TopbarProgress "Seeded the exact English/IME-disabled startup state for the Avro regression."
+
+  Write-TopbarProgress "Launching the freshly installed Suborno.exe directly; no pre-test --quit process is required."
+  $script:SubornoTopbarProcess = Start-Process -FilePath $SubornoExePath -PassThru
+  $until = [DateTime]::UtcNow.AddSeconds(20)
+  $topbar = [IntPtr]::Zero
+  do {
+    $script:SubornoTopbarProcess.Refresh()
+    if($script:SubornoTopbarProcess.HasExited) {
+      throw "Suborno.exe exited before creating its Top Bar (exit $($script:SubornoTopbarProcess.ExitCode))."
+    }
+    $topbar = Get-TopbarWindow
+    if($topbar -eq [IntPtr]::Zero){Start-Sleep -Milliseconds 250}
+  } while($topbar -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+  if($topbar -eq [IntPtr]::Zero) {
+    throw "SubornoFloatingTopbar did not become visible within 20 seconds."
+  }
+  $report.Add("[PASS] Suborno.exe created the visible SubornoFloatingTopbar window.")
+  Write-TopbarProgress "Visible SubornoFloatingTopbar detected."
+}
+
+function Stop-SubornoTopbarHost {
+  if(-not $UseTopbar -or $null -eq $script:SubornoTopbarProcess){return}
+  try {
+    $script:SubornoTopbarProcess.Refresh()
+    if(-not $script:SubornoTopbarProcess.HasExited) {
+      $hostWindows = [SubornoPhysicalKeyboard]::GetWindowsForClassIncludingHidden("SubornoIME_TrayHostWindow")
+      foreach($hostWindow in $hostWindows) {
+        [SubornoPhysicalKeyboard]::RequestWindowClose($hostWindow)
+      }
+      Write-TopbarProgress "Posted WM_CLOSE to $($hostWindows.Count) owned tray host window(s)."
+      if(-not $script:SubornoTopbarProcess.WaitForExit(5000)) {
+        Write-TopbarProgress "Graceful close did not finish in 5 seconds; terminating only the Suborno.exe process started by this test (PID $($script:SubornoTopbarProcess.Id))."
+        Stop-Process -Id $script:SubornoTopbarProcess.Id -Force -ErrorAction Stop
+        if(-not $script:SubornoTopbarProcess.WaitForExit(5000)) {
+          throw "The test-owned Suborno.exe process did not exit after forced cleanup."
+        }
+      }
+    }
+    Write-TopbarProgress "The test-owned Suborno.exe host process has exited."
+  } catch {
+    Write-Warning "Could not cleanly stop the test-owned Suborno Top Bar host: $($_.Exception.Message)"
+  }
+  $script:SubornoTopbarProcess = $null
+}
+
+function Select-Layout-From-Topbar($p) {
+  if(-not $UseTopbar){throw "Select-Layout-FromTopbar called outside -UseTopbar mode."}
+  Write-TopbarProgress "Selecting $($p.Name): locating visible Top Bar window."
+  $topbar = Get-TopbarWindow
+  if($topbar -eq [IntPtr]::Zero){throw "Visible SubornoFloatingTopbar window was not found."}
+  if((Get-TopbarMenuWindow) -ne [IntPtr]::Zero) {
+    throw "A stale Suborno layout menu was already open before the click test."
+  }
+
+  $topbarBounds = [SubornoPhysicalKeyboard]::GetWindowBounds($topbar)
+  $dpi = [SubornoPhysicalKeyboard]::GetDpi($topbar)
+  $scale = { param([int]$value) [int][Math]::Floor((($value * $dpi) + 48) / 96) }
+
+  # TopbarWindow::zoneRects_[1] begins after the 44-DIP shield zone and is
+  # 92 DIP wide. Click its center using SendInput mouse-down/mouse-up events.
+  $layoutX = $topbarBounds[0] + (& $scale 44) + (& $scale 46)
+  $layoutY = $topbarBounds[1] + (& $scale 19)
+  Write-TopbarProgress "Clicking Top Bar layout zone for $($p.Name) at screen ($layoutX,$layoutY), DPI $dpi."
+  [SubornoPhysicalKeyboard]::ClickScreen($layoutX,$layoutY)
+
+  $until = [DateTime]::UtcNow.AddSeconds(10)
+  $menu = [IntPtr]::Zero
+  do {
+    $menu = Get-TopbarMenuWindow
+    if($menu -eq [IntPtr]::Zero){Start-Sleep -Milliseconds 100}
+  } while($menu -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+  if($menu -eq [IntPtr]::Zero) {
+    throw "Clicking the Top Bar layout zone did not open SubornoThemedMenuPopup."
+  }
+  Write-TopbarProgress "Layout popup opened for $($p.Name)."
+
+  # The actual menu source orders Borno first and Avro second. Read the
+  # popup's real screen rectangle rather than assuming a fixed screen origin.
+  $menuBounds = [SubornoPhysicalKeyboard]::GetWindowBounds($menu)
+  $menuDpi = [SubornoPhysicalKeyboard]::GetDpi($menu)
+  $rowIndex = if($p.Name -eq "Borno Phonetic"){0} elseif($p.Name -eq "Avro Phonetic"){1} else {
+    throw "The Top Bar click test only maps Borno and Avro menu entries."
+  }
+  $rowOffset = 19 + (30 * $rowIndex)
+  $menuX = [int](($menuBounds[0] + $menuBounds[2]) / 2)
+  $menuY = $menuBounds[1] + [int][Math]::Floor((($rowOffset * $menuDpi) + 48) / 96)
+  Write-TopbarProgress "Clicking $($p.Name) menu row at screen ($menuX,$menuY), menu DPI $menuDpi."
+  [SubornoPhysicalKeyboard]::ClickScreen($menuX,$menuY)
+
+  $until = [DateTime]::UtcNow.AddSeconds(10)
+  do {
+    $menu = Get-TopbarMenuWindow
+    if($menu -ne [IntPtr]::Zero){Start-Sleep -Milliseconds 100}
+  } while($menu -ne [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+  if($menu -ne [IntPtr]::Zero) {
+    throw "The Top Bar layout menu remained open after selecting $($p.Name)."
+  }
+  Start-Sleep -Milliseconds 500
+  # The menu closing confirms the selection action completed. A separate
+  # verifier process cannot authoritatively query the focused application's
+  # per-thread TSF profile; the following physical typing/readback in that
+  # focused app is the end-to-end assertion.
+  Write-TopbarProgress "Menu closed; the focused application's physical typing/readback will verify $($p.Name)."
+  $report.Add("[INFO] Top Bar selected $($p.Name); focused-app typing/readback verification follows.")
+  Write-Host "[INFO] Top Bar selected $($p.Name); focused-app typing/readback verification follows."
+}
+
+function Stop-ActivationHost {
+  if($null -eq $script:ActivationHostProcess){return}
+  try {
+    $script:ActivationHostProcess.Refresh()
+    if(-not $script:ActivationHostProcess.HasExited) {
+      Stop-Process -Id $script:ActivationHostProcess.Id -Force -ErrorAction Stop
+      $null = $script:ActivationHostProcess.WaitForExit(5000)
+    }
+  } catch {
+    Write-Warning "Could not cleanly stop the TSF activation host: $($_.Exception.Message)"
+  }
+  $script:ActivationHostProcess = $null
+}
+
+function Assert-ActivationHostAlive {
+  if($UseTopbar) {
+    if($null -eq $script:SubornoTopbarProcess) {
+      throw "The Suborno topbar host process is not running."
+    }
+    $script:SubornoTopbarProcess.Refresh()
+    if($script:SubornoTopbarProcess.HasExited) {
+      throw "Suborno.exe topbar host exited unexpectedly with code $($script:SubornoTopbarProcess.ExitCode)."
+    }
+    if((Get-TopbarWindow) -eq [IntPtr]::Zero) {
+      throw "SubornoFloatingTopbar is no longer visible."
+    }
+  }
+  if($null -eq $script:ActivationHostProcess) {
+    throw "The STA TSF FORSESSION activator is not running."
+  }
+  $script:ActivationHostProcess.Refresh()
+  if($script:ActivationHostProcess.HasExited) {
+    throw "The STA TSF FORSESSION activator exited unexpectedly with code $($script:ActivationHostProcess.ExitCode)."
+  }
+  if($script:ActivationHostProcess.SessionId -ne $script:InteractiveSessionId) {
+    throw "The TSF activator is no longer in the expected interactive desktop session."
+  }
+}
+
+function Ensure-TsfSessionRuntime {
+  $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
+  $ctfmon64 = Join-Path $env:WINDIR "System32\ctfmon.exe"
+  if (-not (Test-Path -LiteralPath $ctfmon64)) {
+    throw "Windows TSF runtime host is missing: $ctfmon64"
+  }
+
+  $findHosts = {
+    @(Get-CimInstance -ClassName Win32_Process -Filter "Name='ctfmon.exe'" -ErrorAction Stop |
+      Where-Object {
+        $_.SessionId -eq $sessionId -and
+        $_.ExecutablePath -and
+        [string]::Equals(
+          [IO.Path]::GetFullPath([string]$_.ExecutablePath),
+          [IO.Path]::GetFullPath($ctfmon64),
+          [StringComparison]::OrdinalIgnoreCase)
+      })
+  }
+  $tsfHostProcesses = & $findHosts
+  if ($tsfHostProcesses.Count -eq 0) {
+    Write-Host "[DIAG] No 64-bit ctfmon.exe found in interactive session $sessionId; starting the Windows TSF host."
+    Start-Process -FilePath $ctfmon64 | Out-Null
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+      Start-Sleep -Milliseconds 250
+      $tsfHostProcesses = & $findHosts
+    } while ($tsfHostProcesses.Count -eq 0 -and [DateTime]::UtcNow -lt $deadline)
+  }
+  if ($tsfHostProcesses.Count -eq 0) {
+    throw "64-bit ctfmon.exe is not running in target interactive session $sessionId; TSF cannot be certified."
+  }
+
+  foreach ($hostProcess in $tsfHostProcesses) {
+    Write-Host "[DIAG] Windows TSF host: PID=$($hostProcess.ProcessId), SessionId=$($hostProcess.SessionId), Image=$($hostProcess.ExecutablePath)"
+  }
+
+  $ctfmon32 = Join-Path $env:WINDIR "SysWOW64\ctfmon.exe"
+  if (Test-Path -LiteralPath $ctfmon32) {
+    $x86Hosts = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='ctfmon.exe'" -ErrorAction Stop |
+      Where-Object {
+        $_.SessionId -eq $sessionId -and
+        $_.ExecutablePath -and
+        [string]::Equals(
+          [IO.Path]::GetFullPath([string]$_.ExecutablePath),
+          [IO.Path]::GetFullPath($ctfmon32),
+          [StringComparison]::OrdinalIgnoreCase)
+      })
+    foreach ($hostProcess in $x86Hosts) {
+      Write-Host "[DIAG] Windows TSF x86 host: PID=$($hostProcess.ProcessId), SessionId=$($hostProcess.SessionId), Image=$($hostProcess.ExecutablePath)"
+    }
+  }
+}
+
+function Write-TsfActivationDiagnostics(
+  [uint32]$ProcessId,
+  [string]$ApplicationName,
+  [string]$ExpectedProfileGuid = $null
+) {
+  if ([string]::IsNullOrWhiteSpace($env:SUBORNO_TSF_DIAGNOSTICS)) {
+    Write-Host "[DIAG] TSF activation trace path is not configured for $ApplicationName PID=$ProcessId."
+    return
+  }
+
+  $processLines = @()
+  if (Test-Path -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS) {
+    $processLines = @(Get-Content -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS |
+      Where-Object { $_ -match ("^pid=" + $ProcessId + "\s") })
+  }
+
+  $profileMatch = if ([string]::IsNullOrWhiteSpace($ExpectedProfileGuid)) {
+    'profile=\{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E50[1-5]\}'
+  } else {
+    'profile=' + [regex]::Escape($ExpectedProfileGuid.ToUpperInvariant())
+  }
+  $activationLine = $processLines |
+    Where-Object { $_ -match '\bActivateEx begin\b' } |
+    Select-Object -First 1
+  $profileActivationLine = $processLines |
+    Where-Object {
+      $_ -match '\bOnActivated profile enabled\b' -and
+      $_ -match $profileMatch
+    } |
+    Select-Object -First 1
+
+  if ($activationLine -and $profileActivationLine) {
+    Write-Host "[DIAG] $ApplicationName PID=$ProcessId emitted its own expected TSF activation trace."
+    Write-Host "[DIAG] $profileActivationLine"
+    return
+  }
+
+  $expected = if ($ExpectedProfileGuid) { $ExpectedProfileGuid } else { "any registered Suborno profile" }
+  Write-Host "[DIAG] $ApplicationName window PID=$ProcessId did not emit a matching in-process ActivateEx/OnActivated trace for $expected."
+  if ($processLines.Count -gt 0) {
+    Write-Host ("[DIAG] Target-process TSF trace: " + ($processLines -join " | "))
+  } else {
+    Write-Host "[DIAG] No target-process trace lines; this is diagnostic only. The required acceptance check is real keyboard input followed by exact Unicode readback."
+  }
+}
+function Get-ActiveKeyboardProfileSnapshot {
+  $output = & $activator --query-active-keyboard-profile 2>&1 | Out-String
+  $exitCode = $LASTEXITCODE
+  if ($exitCode -ne 0) {
+    throw "Fresh GetActiveProfile observer failed (exit $exitCode): $output"
+  }
+  if ($output -match '(?im)^ACTIVE_KEYBOARD_PROFILE=NONE\s*$') { return $null }
+
+  $session = [regex]::Match($output, '(?im)^OBSERVER_SESSION_ID=(\d+)\s*$')
+  $type = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_TYPE=(\d+)\s*$')
+  $lang = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_LANGID=0x([0-9A-F]+)\s*$')
+  $clsid = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_CLSID=(\{[0-9A-F-]{36}\})\s*$')
+  $guid = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_GUID=(\{[0-9A-F-]{36}\})\s*$')
+  $flags = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_FLAGS=0x([0-9A-F]+)\s*$')
+  $active = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_IS_ACTIVE=(\d+)\s*$')
+  $enabled = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_IS_ENABLED=(\d+)\s*$')
+  $substitute = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_SUBSTITUTE=0x([0-9A-F]+)\s*$')
+  $hkl = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_HKL=0x([0-9A-F]+)\s*$')
+
+  if (-not $session.Success -or -not $type.Success -or -not $lang.Success -or
+      -not $clsid.Success -or -not $guid.Success -or -not $flags.Success -or
+      -not $active.Success -or -not $enabled.Success -or
+      -not $substitute.Success -or -not $hkl.Success) {
+    throw "Fresh GetActiveProfile observer returned incomplete fields: $output"
+  }
+
+  [pscustomobject]@{
+    SessionId = [int]$session.Groups[1].Value
+    ProfileType = [int]$type.Groups[1].Value
+    LangId = [Convert]::ToInt32($lang.Groups[1].Value,16)
+    Clsid = $clsid.Groups[1].Value.ToUpperInvariant()
+    Guid = $guid.Groups[1].Value.ToUpperInvariant()
+    Flags = [Convert]::ToUInt32($flags.Groups[1].Value,16)
+    IsActive = ([int]$active.Groups[1].Value -eq 1)
+    IsEnabled = ([int]$enabled.Groups[1].Value -eq 1)
+    SubstituteHkl = [Convert]::ToInt64($substitute.Groups[1].Value,16)
+    Hkl = [Convert]::ToInt64($hkl.Groups[1].Value,16)
+  }
+}
+
+function Get-ActiveSubornoProfileGuid {
+  $snapshot = Get-ActiveKeyboardProfileSnapshot
+  if ($null -eq $snapshot) { return $null }
+  $expectedClsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+  if ($snapshot.ProfileType -ne 1 -or $snapshot.LangId -ne 0x0845 -or
+      $snapshot.Clsid -cne $expectedClsid -or
+      -not $snapshot.IsActive -or -not $snapshot.IsEnabled) { return $null }
+  return $snapshot.Guid
+}
+
+function Wait-ForActiveSubornoProfile($p,[int]$TimeoutSeconds = 20) {
+  $expectedGuid = $p.Guid.ToUpperInvariant()
+  $expectedClsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+  $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+  $consecutive = 0
+  $last = $null
+  do {
+    $last = Get-ActiveKeyboardProfileSnapshot
+    $matches = $null -ne $last -and
+      $last.SessionId -eq $script:InteractiveSessionId -and
+      $last.ProfileType -eq 1 -and $last.LangId -eq 0x0845 -and
+      $last.Clsid -ceq $expectedClsid -and $last.Guid -ceq $expectedGuid -and
+      $last.IsActive -and $last.IsEnabled
+    if ($matches) {
+      $consecutive++
+      if ($consecutive -ge 2) {
+        Write-Host ("[PASS] Fresh GetActiveProfile observer: session={0}; LANGID=0x{1:X}; CLSID={2}; GUID={3}; flags=0x{4:X}; ACTIVE=1; ENABLED=1; substitute HKL=0x{5:X}." -f $last.SessionId,$last.LangId,$last.Clsid,$last.Guid,$last.Flags,$last.SubstituteHkl)
+        return $last
+      }
+    } else {
+      $consecutive = 0
+      if ($null -eq $last) {
+        Write-Host "[DIAG] Fresh GetActiveProfile observer returned no active keyboard profile."
+      } else {
+        Write-Host ("[DIAG] Active profile mismatch: session={0}; LANGID=0x{1:X}; CLSID={2}; GUID={3}; flags=0x{4:X}; ACTIVE={5}; ENABLED={6}; substitute=0x{7:X}; HKL=0x{8:X}." -f $last.SessionId,$last.LangId,$last.Clsid,$last.Guid,$last.Flags,[int]$last.IsActive,[int]$last.IsEnabled,$last.SubstituteHkl,$last.Hkl)
+      }
+    }
+    Start-Sleep -Milliseconds 400
+  } while ([DateTime]::UtcNow -lt $deadline)
+  throw "Windows did not expose the exact active/enabled Suborno profile for $($p.Name) after $TimeoutSeconds seconds. Last snapshot: $($last | ConvertTo-Json -Compress)"
+}
+
+function Assert-TargetApplicationSession([IntPtr]$TargetWindow,[string]$ApplicationName) {
+  $targetPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($TargetWindow)
+  $targetProcess = Get-Process -Id $targetPid -ErrorAction Stop
+  if ($targetProcess.SessionId -ne $script:InteractiveSessionId) {
+    throw "$ApplicationName PID=$targetPid is in session $($targetProcess.SessionId), but TSF activator/ctfmon session is $script:InteractiveSessionId."
+  }
+  if ($null -ne $script:ActivationHostProcess) {
+    $script:ActivationHostProcess.Refresh()
+    if ($script:ActivationHostProcess.HasExited) {
+      throw "The TSF FORSESSION activator exited before $ApplicationName typing completed."
+    }
+    if ($script:ActivationHostProcess.SessionId -ne $targetProcess.SessionId) {
+      throw "TSF activator session $($script:ActivationHostProcess.SessionId) differs from $ApplicationName session $($targetProcess.SessionId)."
+    }
+  }
+  Write-Host "[DIAG] $ApplicationName target PID=$targetPid; SessionId=$($targetProcess.SessionId); activator PID=$($script:ActivationHostProcess.Id)."
+  return [uint32]$targetPid
+}
+
+function Wait-ForTargetSubstituteLayout([IntPtr]$TargetWindow,[string]$ApplicationName,[int]$TimeoutSeconds = 10) {
+  $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+  $actual = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
+  while ($actual -ne $hkl -and [DateTime]::UtcNow -lt $deadline) {
+    Start-Sleep -Milliseconds 150
+    $actual = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
+  }
+  Write-Host ("[DIAG] {0} target GUI thread HKL=0x{1:X}; expected registered US substitute HKL=0x{2:X}." -f $ApplicationName,$actual.ToInt64(),$hkl.ToInt64())
+  if ($actual -ne $hkl) {
+    throw "$ApplicationName did not adopt the registered English (US) substitute HKL; actual=0x$($actual.ToInt64().ToString('X')), expected=0x$($hkl.ToInt64().ToString('X'))."
+  }
+}
+
+function Activate-Profile($p) {
+  Stop-ActivationHost
+  $arguments = '"' + $p.Guid + '" --hold-ms 300000'
+  $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
+  if ($null -eq $script:ActivationHostProcess) {
+    throw "Could not start the STA TSF FORSESSION activator for $($p.Name)."
+  }
+  $script:ActivationHostProcess.Refresh()
+  if ($script:ActivationHostProcess.HasExited) {
+    throw "TSF activator exited immediately for $($p.Name), exit code $($script:ActivationHostProcess.ExitCode)."
+  }
+  if ($script:ActivationHostProcess.SessionId -ne $script:InteractiveSessionId) {
+    throw "TSF activator started in session $($script:ActivationHostProcess.SessionId), expected interactive session $script:InteractiveSessionId."
+  }
+  $null = Wait-ForActiveSubornoProfile $p 20
+  $script:ProfileActivationCount++
+  $script:LastActivatedProfileGuid = $p.Guid.ToUpperInvariant()
+  $script:SelectedSubornoProfileGuid = $p.Guid.ToUpperInvariant()
+  Write-Host "[PASS] Session TSF activation requested for $($p.Name); STA activator PID=$($script:ActivationHostProcess.Id) remains alive with its message pump."
+}
+
+function Ensure-SubornoProfileSelected($p,[IntPtr]$TargetWindow,[string]$ApplicationName) {
+  if ($UseTopbar) {
+    if (-not $script:SubornoProfileSelectedBySwitcher) {
+      Activate-Profile $profiles[0]
+      $script:SubornoProfileSelectedBySwitcher = $true
+    }
+    Select-Layout-From-Topbar $p
+    return
+  }
+  if ((Get-ActiveSubornoProfileGuid) -cne $p.Guid.ToUpperInvariant()) {
+    Activate-Profile $p
+  }
+  Assert-TargetApplicationSession $TargetWindow $ApplicationName | Out-Null
+  Wait-ForTargetSubstituteLayout $TargetWindow $ApplicationName
+}
+function Type-Text($text) {
+  [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
+  [SubornoPhysicalKeyboard]::Press(0x08)
+  [SubornoPhysicalKeyboard]::Type($text,$hkl)
+  Start-Sleep -Milliseconds 350
+}
+
+function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurrentProfile) {
+  $exe=Join-Path $env:WINDIR "System32\notepad.exe"
+  if(!(Test-Path $exe)){throw "Notepad.exe is unavailable."}
+  foreach($p in $SelectedProfiles) {
+    Write-TopbarProgress "Notepad: selecting the session TSF profile before launching Notepad."
+    if (-not $KeepCurrentProfile -and -not $UseTopbar) { Activate-Profile $p }
+    $file=Join-Path $env:RUNNER_TEMP ("suborno-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
+    [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
+    $leaf=[IO.Path]::GetFileName($file)
+    $null=Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
+    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+    do {
+      $window=Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*"} |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 250}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "Notepad window not found for $leaf."}
+    try {
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+      if (-not $KeepCurrentProfile) {
+        if ($UseTopbar) { Ensure-SubornoProfileSelected $p $window.MainWindowHandle "Notepad" }
+        else { Assert-TargetApplicationSession $window.MainWindowHandle "Notepad" | Out-Null }
+      } else {
+        Assert-TargetApplicationSession $window.MainWindowHandle "Notepad" | Out-Null
+      }
+      Wait-ForTargetSubstituteLayout $window.MainWindowHandle "Notepad"
+      if ($UseTopbar) {
+        Write-TsfActivationDiagnostics ([uint32]$window.Id) "Notepad"
+      } else {
+        Write-TsfActivationDiagnostics ([uint32]$window.Id) "Notepad" $p.Guid
+      }
+      Write-TopbarProgress "Notepad: $($p.Name) profile selected before app startup; sending real keys."
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+      Start-Sleep -Milliseconds 200
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      Start-Sleep -Milliseconds 500
+      $actual=[IO.File]::ReadAllText($file)
+      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Notepad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
+      $report.Add("[PASS] Notepad .txt - $($p.Name) - $actual")
+      Write-TopbarProgress "Notepad: PASS for $($p.Name); verified '$actual'."
+      Write-Host "[PASS] Notepad .txt - $($p.Name)"
+    } finally {
+      Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+
+function WD([string]$base,[string]$method,[string]$path,$body=$null) {
+  $params=@{Uri="$base$path";Method=$method;TimeoutSec=20;UseBasicParsing=$true}
+  if($null -ne $body){$params.ContentType="application/json";$params.Body=($body|ConvertTo-Json -Depth 10 -Compress)}
+  Invoke-RestMethod @params
+}
+function Test-Browser(
+  [string]$browser,
+  [string]$processName,
+  [string]$driverPath,
+  [string]$optionName,
+  [int]$port,
+  [object[]]$SelectedProfiles = $profiles,
+  [switch]$KeepCurrentProfile
+) {
+  if(!(Test-Path $driverPath)){throw "$browser driver not found: $driverPath"}
+  $profilePreactivatedBeforeLaunch = $false
+  $profilePreactivatedGuid = $null
+  if (-not $KeepCurrentProfile -and -not $UseTopbar -and $SelectedProfiles.Count -gt 0) {
+    Activate-Profile $SelectedProfiles[0]
+    $profilePreactivatedBeforeLaunch = $true
+    $profilePreactivatedGuid = $SelectedProfiles[0].Guid.ToUpperInvariant()
+  }
+  Write-TopbarProgress "${browser}: starting WebDriver/browser session."
+  $title="Suborno TSF Browser Typing Validation"
+  $htmlPath=Join-Path $env:RUNNER_TEMP "suborno-browser-typing.html"
+  $html=@"
+<!doctype html><html><head><meta charset="utf-8"><title>$title</title></head><body>
+<label for="tsf-input">Suborno TSF input</label><input id="tsf-input" aria-label="Suborno TSF input">
+<label for="tsf-area">Suborno TSF textarea</label><textarea id="tsf-area" aria-label="Suborno TSF textarea"></textarea>
+</body></html>
+"@
+  [IO.File]::WriteAllText($htmlPath,$html,[Text.UTF8Encoding]::new($false))
+  $userData=Join-Path $env:RUNNER_TEMP ("suborno-"+$browser.ToLowerInvariant()+"-profile")
+  New-Item -ItemType Directory -Path $userData -Force|Out-Null
+  $driver=Start-Process -FilePath $driverPath -ArgumentList "--port=$port" -WindowStyle Hidden -PassThru
+  $base="http://127.0.0.1:$port";$session=$null
+  try {
+    $until=[DateTime]::UtcNow.AddSeconds(25);$ready=$false
+    do {try{$null=WD $base "GET" "/status";$ready=$true}catch{Start-Sleep -Milliseconds 250}}while(!$ready -and [DateTime]::UtcNow -lt $until)
+    if(!$ready){throw "$browser WebDriver did not start."}
+    $options=@{browserName=$browser}
+    $options[$optionName]=@{args=@("--no-first-run","--no-default-browser-check","--disable-popup-blocking","--user-data-dir=$userData")}
+    $created=WD $base "POST" "/session" @{capabilities=@{alwaysMatch=$options}}
+    $session=$created.value.sessionId
+    if(!$session){throw "$browser WebDriver did not create a session."}
+    $null=WD $base "POST" "/session/$session/url" @{url=([Uri]::new($htmlPath)).AbsoluteUri}
+    Start-Sleep -Seconds 2
+    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+    do {
+      $window=Get-Process -Name $processName -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$title*"} |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 250}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "Visible $browser application window not found."}
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+    Start-Sleep -Milliseconds 250
+
+    foreach($p in $SelectedProfiles) {
+      Write-TopbarProgress "${browser}: starting profile $($p.Name)."
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+      Start-Sleep -Milliseconds 250
+      $profileSelectedForThisLayout = $profilePreactivatedBeforeLaunch -and
+        $p.Guid.ToUpperInvariant() -ceq $profilePreactivatedGuid
+
+      foreach($field in @(@{Css="#tsf-input";Name="input";Id="tsf-input"},@{Css="#tsf-area";Name="textarea";Id="tsf-area"})) {
+        Write-TopbarProgress "${browser}: preparing $($field.Name) for $($p.Name)."
+        $found=WD $base "POST" "/session/$session/element" @{using="css selector";value=$field.Css}
+        $element=$found.value.'element-6066-11e4-a52e-4f735466cecf'
+        if(!$element){throw "$browser $($field.Name) element was not found."}
+        $null=WD $base "POST" "/session/$session/element/$element/click" @{}
+
+        # Ensure the intended editor has focus before physical keys are sent.
+        # This avoids sending early English keys while Edge creates its TSF
+        # edit context after an input/textarea focus transition.
+        $focusDeadline=[DateTime]::UtcNow.AddSeconds(3)
+        $activeElementId=""
+        do {
+          $focusResult=WD $base "POST" "/session/$session/execute/sync" @{
+            script="return document.activeElement ? document.activeElement.id : '';"
+            args=@()
+          }
+          $activeElementId=[string]$focusResult.value
+          if($activeElementId -ne $field.Id){Start-Sleep -Milliseconds 50}
+        } while($activeElementId -ne $field.Id -and [DateTime]::UtcNow -lt $focusDeadline)
+        if($activeElementId -ne $field.Id) {
+          throw "$browser $($field.Name) focus was not established; expected '$($field.Id)', got '$activeElementId'."
+        }
+        Start-Sleep -Milliseconds 400
+        $focusResult=WD $base "POST" "/session/$session/execute/sync" @{
+          script="return document.activeElement ? document.activeElement.id : '';"
+          args=@()
+        }
+        $activeElementId=[string]$focusResult.value
+        if($activeElementId -ne $field.Id) {
+          throw "$browser $($field.Name) lost focus before physical typing; active element '$activeElementId'."
+        }
+
+        if (-not $profileSelectedForThisLayout -and -not $KeepCurrentProfile) {
+          if ($UseTopbar) { Ensure-SubornoProfileSelected $p $window.MainWindowHandle $browser }
+          else { Activate-Profile $p }
+          [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+          $null = WD $base "POST" "/session/$session/element/$element/click" @{}
+          $focusDeadline = [DateTime]::UtcNow.AddSeconds(3)
+          do {
+            $focusResult = WD $base "POST" "/session/$session/execute/sync" @{
+              script="return document.activeElement ? document.activeElement.id : '';"
+              args=@()
+            }
+            $activeElementId = [string]$focusResult.value
+            if ($activeElementId -ne $field.Id) { Start-Sleep -Milliseconds 50 }
+          } while ($activeElementId -ne $field.Id -and [DateTime]::UtcNow -lt $focusDeadline)
+          if ($activeElementId -ne $field.Id) {
+            throw "$browser $($field.Name) did not regain focus after Windows input selection."
+          }
+          $profileSelectedForThisLayout = $true
+        }
+
+        $browserPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($window.MainWindowHandle)
+        Assert-TargetApplicationSession $window.MainWindowHandle $browser | Out-Null
+        if ($UseTopbar) {
+          Write-TsfActivationDiagnostics $browserPid $browser
+        } else {
+          Write-TsfActivationDiagnostics $browserPid $browser $p.Guid
+        }
+
+        Type-Text $p.Input
+        $result=WD $base "GET" "/session/$session/element/$element/property/value"
+        $actual=[string]$result.value
+        if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "$browser $($field.Name) $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
+        $report.Add("[PASS] $browser $($field.Name) - $($p.Name) - $actual")
+        Write-TopbarProgress "$browser $($field.Name): PASS for $($p.Name)."
+        Write-Host "[PASS] $browser $($field.Name) - $($p.Name)"
+      }
+    }
+  } finally {
+    if($session){try{$null=WD $base "DELETE" "/session/$session"}catch{}}
+    if($driver -and !$driver.HasExited){Stop-Process -Id $driver.Id -Force -ErrorAction SilentlyContinue}
+    Get-Process -Name $processName -ErrorAction SilentlyContinue |
+      Where-Object {$_.StartTime -gt (Get-Date).AddMinutes(-10)} |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Find-WordPadExe {
+  $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
+  $paths=@(
+    (Join-Path $env:ProgramFiles "Windows NT\Accessories\wordpad.exe"),
+    (Join-Path $pf86 "Windows NT\Accessories\wordpad.exe"),
+    (Join-Path $env:WINDIR "write.exe")
+  )
+  foreach($path in $paths){if($path -and (Test-Path $path)){return $path}}
+  $command=Get-Command wordpad.exe -ErrorAction SilentlyContinue
+  if($command){return $command.Source}
+  return $null
+}
+function Read-WordPadDocumentText([string]$path) {
+  $reader = New-Object -TypeName System.Windows.Forms.RichTextBox
+  try {
+    $reader.LoadFile($path, [System.Windows.Forms.RichTextBoxStreamType]::RichText)
+    return [string]$reader.Text
+  } finally {
+    $reader.Dispose()
+  }
+}
+
 function Test-WordPad([string]$wordPadExe) {
   if(!$wordPadExe){
     $report.Add("[BLOCKED] WordPad - wordpad.exe is not installed on this Windows runner.")
@@ -1145,9 +2285,9 @@ function Test-WordPad([string]$wordPadExe) {
     return "BLOCKED"
   }
   foreach($p in $profiles) {
-    # Start WordPad first so its real editor thread has a TSF text store and
-    # can select the required Bengali input language. Activate the Suborno
-    # profile only after that target-thread language identity is established.
+    # The Windows TSF profile is activated and verified for the session before
+    # WordPad starts. This avoids testing only a helper's own activated TIP.
+    Activate-Profile $p
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-WordPad-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".rtf")
     $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }"
     [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
@@ -1169,7 +2309,7 @@ function Test-WordPad([string]$wordPadExe) {
       throw "WordPad main window was not found for $leaf. Processes: $processDiagnostics"
     }
     try {
-      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       $editorHandle=[SubornoPhysicalKeyboard]::FocusTextEditor($window.MainWindowHandle)
       [SubornoPhysicalKeyboard]::ClickTextEditor($editorHandle)
       $editorClass = [SubornoPhysicalKeyboard]::GetWindowClassName($editorHandle)
@@ -1181,42 +2321,14 @@ function Test-WordPad([string]$wordPadExe) {
         Write-Host "[DIAG] WordPad editor class=$editorClass; Rich Edit TSF style query is not applicable."
       }
 
-      # Request the input-language change on the focused Rich Edit child,
-      # not the top-level frame. The receiving window belongs to WordPad's
-      # GUI thread and is the actual TSF text-store target for this test.
-      $requestedHkl = [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($editorHandle)
-      Start-Sleep -Milliseconds 250
       $targetPid=[SubornoPhysicalKeyboard]::GetWindowProcessId($editorHandle)
-      $inputLanguageHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
-      Write-Host ("[DIAG] WordPad {0}: requested bn-BD HKL=0x{1:X}; target-thread HKL before selecting Suborno=0x{2:X}." -f $p.Name,$requestedHkl.ToInt64(),$inputLanguageHkl.ToInt64())
-      if ($inputLanguageHkl -ne $requestedHkl) {
-        throw ("WordPad {0}: target editor thread did not accept the requested bn-BD input language; actual HKL=0x{1:X}, requested HKL=0x{2:X}." -f $p.Name,$inputLanguageHkl.ToInt64(),$requestedHkl.ToInt64())
+      if ($editorClass -match 'RICHEDIT' -and -not $tsfStyleEnabled) {
+        throw "WordPad Rich Edit host has SES_USECTF disabled (EM_GETEDITSTYLE=0x$($editorStyle.ToString('X8'))); it cannot receive TSF keyboard input."
       }
-
-      # Select the registered profile through the Windows input switcher
-      # while the TSF-enabled Rich Edit child owns foreground focus.
-      Ensure-SubornoProfileSelected $p $editorHandle "WordPad"
+      Assert-TargetApplicationSession $editorHandle "WordPad" | Out-Null
+      Wait-ForTargetSubstituteLayout $editorHandle "WordPad"
       Write-TsfActivationDiagnostics ([uint32]$targetPid) "WordPad" $p.Guid
-      # The selector process has exited; restore focus to WordPad's actual
-      # text-store window before checking the substitute HKL or sending keys.
-      $editorHandle = [SubornoPhysicalKeyboard]::FocusTextEditor($window.MainWindowHandle)
-      [SubornoPhysicalKeyboard]::ClickTextEditor($editorHandle)
-
-      # The TSF activation callback and Windows' substitute-HKL notification
-      # are asynchronous. Verify the target GUI thread after the callback,
-      # with a bounded wait rather than sampling the old HKL immediately.
-      $substituteDeadline = [DateTime]::UtcNow.AddSeconds(5)
-      $activeHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
-      while ($activeHkl -ne $hkl -and [DateTime]::UtcNow -lt $substituteDeadline) {
-        Start-Sleep -Milliseconds 100
-        $activeHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
-      }
-
       Write-Host "[DIAG] WordPad target editor PID=$targetPid; focused Rich Edit HWND=0x$($editorHandle.ToInt64().ToString('X'))."
-      Write-Host ("[DIAG] WordPad {0}: target-thread HKL after Suborno profile activation=0x{1:X}; expected US substitute HKL=0x{2:X}" -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
-      if($activeHkl -ne $hkl) {
-        throw ("WordPad {0}: target thread did not adopt the registered US substitute after TSF activation; actual HKL=0x{1:X}, expected HKL=0x{2:X}." -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
-      }
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
