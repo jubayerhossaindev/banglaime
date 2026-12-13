@@ -11,8 +11,12 @@
 #include <atomic>
 #include <string>
 
-static_assert(TEXTSERVICE_LANGID == 0x0409,
-              "All Suborno TSF profiles must use English (United States) only.");
+static_assert(
+    TEXTSERVICE_LANGID == MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH),
+    "All Suborno TSF profiles must use the Bengali (Bangladesh) identity.");
+static_assert(
+    LEGACY_TEXTSERVICE_LANGID == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US),
+    "Legacy Suborno TSF cleanup must target the former English (US) identity.");
 
 void DllAddRef();
 void DllRelease();
