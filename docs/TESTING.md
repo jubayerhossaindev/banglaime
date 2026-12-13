@@ -71,15 +71,18 @@ PR [#10 — BornoTSF 1:1 profile and Language Bar port](https://github.com/jubay
 is intentionally kept as a Draft until its exact head passes the full Windows
 workflow.
 
-Earlier PR-head failures exposed two test-harness defects:
+Earlier PR-head failures exposed test-harness defects:
 
-- The fresh verifier used `GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD)` after
-  changing its own input context. That queried the verifier's keyboard-layout
-  profile rather than the Suborno service profile, and the verifier's language
-  preparation could itself mutate the session profile. The verifier now makes
-  a side-effect-free, service-specific
-  `GetActiveLanguageProfile(SubornoTSFCLSID, ...)` query, following the
-  BornoTSF startup pattern.
+- A separate helper process was being used to prove that the selected profile
+  was active. Its generic keyboard-profile query observed the helper's own
+  keyboard-layout context; a later service-profile query still could not prove
+  that a real editor had loaded the TIP. The helper-side verification gate has
+  therefore been removed. The authoritative E2E evidence is now collected
+  from the target editor process itself: `ActivateEx`, the exact
+  `OnActivated` profile GUID, target-thread HKL, and committed Unicode
+  readback. Separately, Suborno's production Language Bar startup discovery
+  uses the same service-specific `GetActiveLanguageProfile(SubornoTSFCLSID,
+  ...)` pattern as BornoTSF.
 - WordPad's input-language request was sent to its top-level frame after the
   Rich Edit child had focus. The test now posts the request to the focused
   Rich Edit window and checks that thread's resulting HKL.
