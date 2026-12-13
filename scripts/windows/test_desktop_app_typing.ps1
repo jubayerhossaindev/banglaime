@@ -769,11 +769,13 @@ function Activate-Profile($p) {
     Start-Sleep -Milliseconds 500
     Assert-ActivationHostAlive
 
-    # Do not query GetActiveProfile from a fresh en-US observer process.
-    # TSF resolves the active profile against the caller's input-language
-    # context. The target editor must receive WM_INPUTLANGCHANGEREQUEST and
-    # load/activate the requested 0x0845 profile in its own process. The
-    # in-process OnActivated trace and real Unicode output are the evidence.
+    # The verifier explicitly prepares its own bn-BD (0x0845) input
+    # context before calling GetActiveProfile. A fresh en-US process would
+    # otherwise query the wrong language context and report its US keyboard.
+    & $activator --verify-active $p.Guid
+    if ($LASTEXITCODE -ne 0) {
+      throw "A fresh verifier in Bengali (Bangladesh) context did not observe the requested TSF profile '$($p.Name)'."
+    }
   }
   $script:ProfileActivationCount++
   $script:LastActivatedProfileGuid = $p.Guid
