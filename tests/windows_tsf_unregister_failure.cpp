@@ -10,6 +10,7 @@
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -104,6 +105,97 @@ bool ProfilesMatch(const std::array<bool, 5>& expected) {
   for (const bool value : expected) std::wcerr << L" " << (value ? L"1" : L"0");
   std::wcerr << L"\n";
   return false;
+}
+
+void PrintProfileRegistrationDiagnostics() {
+  ITfInputProcessorProfileMgr* manager = nullptr;
+  HRESULT hr = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&manager));
+  if (FAILED(hr) || !manager) {
+    std::wcerr << L"[DIAG] Could not create profile manager; HRESULT=0x"
+               << std::hex << static_cast<unsigned long>(hr) << L"\n";
+  } else {
+    for (const LANGID languageId :
+         std::array<LANGID, 2>{TEXTSERVICE_LANGID, LEGACY_TEXTSERVICE_LANGID}) {
+      for (const GUID* guid : kProfileGuids) {
+        TF_INPUTPROCESSORPROFILE profile{};
+        hr = manager->GetProfile(
+            TF_PROFILETYPE_INPUTPROCESSOR, languageId,
+            suborno::tsf::SubornoTSFCLSID, *guid, nullptr, &profile);
+        std::wcout << L"[DIAG] GetProfile LANGID=0x" << std::hex
+                   << languageId << L" HRESULT=0x"
+                   << static_cast<unsigned long>(hr);
+        if (hr == S_OK) {
+          std::wcout << L" returned LANGID=0x" << profile.langid
+                     << L" substitute HKL=0x"
+                     << reinterpret_cast<ULONG_PTR>(profile.hklSubstitute);
+        }
+        std::wcout << L"\n";
+      }
+    }
+    manager->Release();
+  }
+
+  const std::wstring machinePath =
+      L"SOFTWARE\\Microsoft\\CTF\\TIP\\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\\LanguageProfile";
+  const std::wstring userPath =
+      L"Software\\Microsoft\\CTF\\TIP\\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\\LanguageProfile";
+  const std::array<std::pair<HKEY, const wchar_t*>, 2> roots = {{
+      {HKEY_LOCAL_MACHINE, L"HKLM"},
+      {HKEY_CURRENT_USER, L"HKCU"},
+  }};
+  const std::array<const std::wstring*, 2> paths = {{
+      &machinePath, &userPath,
+  }};
+  for (size_t rootIndex = 0; rootIndex < roots.size(); ++rootIndex) {
+    HKEY languageRoot = nullptr;
+    const LONG openStatus = RegOpenKeyExW(
+        roots[rootIndex].first, paths[rootIndex]->c_str(), 0,
+        KEY_READ | KEY_WOW64_64KEY, &languageRoot);
+    std::wcout << L"[DIAG] " << roots[rootIndex].second
+               << L" LanguageProfile root status=" << openStatus << L"\n";
+    if (openStatus != ERROR_SUCCESS) continue;
+
+    DWORD languageIndex = 0;
+    while (true) {
+      wchar_t languageName[128]{};
+      DWORD languageNameLength = ARRAYSIZE(languageName);
+      FILETIME lastWrite{};
+      const LONG enumStatus = RegEnumKeyExW(
+          languageRoot, languageIndex++, languageName, &languageNameLength,
+          nullptr, nullptr, nullptr, &lastWrite);
+      if (enumStatus == ERROR_NO_MORE_ITEMS) break;
+      if (enumStatus != ERROR_SUCCESS) {
+        std::wcout << L"[DIAG] " << roots[rootIndex].second
+                   << L" language enumeration status=" << enumStatus << L"\n";
+        break;
+      }
+      HKEY languageKey = nullptr;
+      if (RegOpenKeyExW(languageRoot, languageName, 0, KEY_READ,
+                        &languageKey) != ERROR_SUCCESS) {
+        continue;
+      }
+      DWORD profileIndex = 0;
+      DWORD profileCount = 0;
+      while (true) {
+        wchar_t profileName[128]{};
+        DWORD profileNameLength = ARRAYSIZE(profileName);
+        const LONG profileStatus = RegEnumKeyExW(
+            languageKey, profileIndex++, profileName, &profileNameLength,
+            nullptr, nullptr, nullptr, nullptr);
+        if (profileStatus == ERROR_NO_MORE_ITEMS) break;
+        if (profileStatus != ERROR_SUCCESS) break;
+        ++profileCount;
+      }
+      RegCloseKey(languageKey);
+      std::wcout << L"[DIAG] " << roots[rootIndex].second
+                 << L" language key " << languageName
+                 << L" contains " << std::dec << profileCount
+                 << L" profile keys\n";
+    }
+    RegCloseKey(languageRoot);
+  }
 }
 
 bool ComRegistrationMatches(bool expected) {
@@ -228,6 +320,7 @@ int wmain(int argc, wchar_t** argv) {
       break;
     }
     registrationMayRemain = true;
+    PrintProfileRegistrationDiagnostics();
 
     if (!ComRegistrationMatches(true) ||
         !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true}) ||
