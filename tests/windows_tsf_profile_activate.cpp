@@ -7,6 +7,7 @@
 #include <array>
 #include <cwchar>
 #include <iostream>
+#include <vector>
 
 namespace {
 struct Entry {
@@ -160,24 +161,62 @@ int wmain(int argc, wchar_t** argv) {
       return 2;
     }
 
-    // Windows' default Bangla (Bangladesh) input locale is 0845:00000445.
-    // Activate its built-in keyboard layout for this test process first, then
-    // ask TSF to make the matching Bengali language identity current.
-    HKL banglaKeyboard = LoadKeyboardLayoutW(L"00000445", KLF_NOTELLSHELL);
-    if (!banglaKeyboard) {
-      const DWORD error = GetLastError();
-      std::wcerr << L"FAIL: Windows built-in Bangla keyboard layout 00000445 could not be loaded; Win32="
-                 << std::dec << error << L"\\n";
+    // The WinUserLanguageList maps bn-BD to input locale 0845:00000445.
+    // The keyboard KLID (00000445) is not itself the LANGID (0x0845).
+    // Enumerate the actual HKLs associated with this desktop and select the
+    // one whose low-word language identity is Bengali (Bangladesh).
+    const int initialLayoutCount = GetKeyboardLayoutList(0, nullptr);
+    if (initialLayoutCount <= 0) {
+      std::wcerr << L"FAIL: GetKeyboardLayoutList returned no keyboard layouts; Win32="
+                 << std::dec << GetLastError() << L"\\n";
       CoUninitialize();
       return 1;
     }
+    std::vector<HKL> keyboardLayouts(static_cast<size_t>(initialLayoutCount));
+    int layoutCount = GetKeyboardLayoutList(
+        initialLayoutCount, keyboardLayouts.data());
+    if (layoutCount <= 0) {
+      std::wcerr << L"FAIL: could not enumerate current desktop keyboard layouts; Win32="
+                 << std::dec << GetLastError() << L"\\n";
+      CoUninitialize();
+      return 1;
+    }
+    keyboardLayouts.resize(static_cast<size_t>(layoutCount));
 
-    const HKL previousKeyboard = ActivateKeyboardLayout(
-        banglaKeyboard, KLF_SETFORPROCESS);
-    if (!previousKeyboard) {
-      const DWORD error = GetLastError();
-      std::wcerr << L"FAIL: ActivateKeyboardLayout could not activate Bangla 00000445; Win32="
-                 << std::dec << error << L"\\n";
+    const auto findBanglaLayout = [&]() -> HKL {
+      for (const HKL layout : keyboardLayouts) {
+        if (LOWORD(reinterpret_cast<ULONG_PTR>(layout)) == requestedLanguage) {
+          return layout;
+        }
+      }
+      return nullptr;
+    };
+
+    HKL banglaKeyboard = findBanglaLayout();
+    if (!banglaKeyboard) {
+      // Ensure the built-in Bangla keyboard KLID is loaded, then enumerate
+      // again. LoadKeyboardLayout alone may return a 0x0445 (bn-IN) HKL;
+      // only a 0x0845 HKL is valid for the bn-BD language profile.
+      (void)LoadKeyboardLayoutW(L"00000445", KLF_NOTELLSHELL);
+      const int refreshedCount = GetKeyboardLayoutList(0, nullptr);
+      if (refreshedCount > 0) {
+        keyboardLayouts.resize(static_cast<size_t>(refreshedCount));
+        layoutCount = GetKeyboardLayoutList(
+            refreshedCount, keyboardLayouts.data());
+        if (layoutCount > 0) {
+          keyboardLayouts.resize(static_cast<size_t>(layoutCount));
+          banglaKeyboard = findBanglaLayout();
+        }
+      }
+    }
+
+    if (!banglaKeyboard) {
+      std::wcerr << L"FAIL: the current Windows desktop has no HKL whose LANGID is 0x0845. Available HKLs:";
+      for (const HKL layout : keyboardLayouts) {
+        std::wcerr << L" 0x" << std::hex
+                   << reinterpret_cast<ULONG_PTR>(layout);
+      }
+      std::wcerr << L"\\n";
       CoUninitialize();
       return 1;
     }
@@ -204,69 +243,86 @@ int wmain(int argc, wchar_t** argv) {
       return 1;
     }
 
-    ITfInputProcessorProfiles* languageProfiles = nullptr;
+    ITfInputProcessorProfileMgr* profileManager = nullptr;
     hr = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-        IID_ITfInputProcessorProfiles,
-        reinterpret_cast<void**>(&languageProfiles));
-    if (FAILED(hr) || !languageProfiles) {
-      std::wcerr << L"FAIL: could not create ITfInputProcessorProfiles; HRESULT=0x"
+        IID_ITfInputProcessorProfileMgr,
+        reinterpret_cast<void**>(&profileManager));
+    if (FAILED(hr) || !profileManager) {
+      std::wcerr << L"FAIL: could not create ITfInputProcessorProfileMgr; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr) << L"\\n";
-      if (languageProfiles) languageProfiles->Release();
+      if (profileManager) profileManager->Release();
       (void)threadManager->Deactivate();
       threadManager->Release();
       CoUninitialize();
       return 1;
     }
 
-    hr = languageProfiles->ChangeCurrentLanguage(requestedLanguage);
-    LANGID actualLanguage = 0;
-    HRESULT queryResult = E_FAIL;
-    const ULONGLONG deadline = GetTickCount64() + 3000ULL;
-    do {
-      queryResult = languageProfiles->GetCurrentLanguage(&actualLanguage);
-      if (queryResult == S_OK && actualLanguage == requestedLanguage) break;
-      MsgWaitForMultipleObjectsEx(0, nullptr, 50, QS_ALLINPUT,
-                                  MWMO_INPUTAVAILABLE);
-      MSG message{};
-      while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
-        if (message.message == WM_QUIT) {
-          PostQuitMessage(static_cast<int>(message.wParam));
-          break;
-        }
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
-      }
-    } while (GetTickCount64() < deadline);
+    hr = profileManager->ActivateProfile(
+        TF_PROFILETYPE_KEYBOARDLAYOUT, requestedLanguage,
+        CLSID_NULL, GUID_NULL, banglaKeyboard,
+        TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE);
+    if (hr == S_OK) {
+      // Now that LANGID 0x0845 is the current input language, activate the
+      // real Suborno TSF profile. This is the same profile identity users
+      // choose in Windows Input Selector; no hidden en-US alias is involved.
+      hr = profileManager->ActivateProfile(
+          TF_PROFILETYPE_INPUTPROCESSOR, requestedLanguage,
+          suborno::tsf::SubornoTSFCLSID,
+          suborno::tsf::GuidProfileSuborno, nullptr,
+          TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE);
+    }
 
-    const HKL currentKeyboard = GetKeyboardLayout(0);
-    languageProfiles->Release();
+    TF_INPUTPROCESSORPROFILE activeProfile{};
+    const HRESULT activeQuery =
+        profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
+    ITfInputProcessorProfiles* languageProfiles = nullptr;
+    HRESULT languageQuery = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfiles,
+        reinterpret_cast<void**>(&languageProfiles));
+    LANGID actualLanguage = 0;
+    if (SUCCEEDED(languageQuery) && languageProfiles) {
+      languageQuery = languageProfiles->GetCurrentLanguage(&actualLanguage);
+      languageProfiles->Release();
+    } else if (SUCCEEDED(languageQuery)) {
+      languageQuery = E_UNEXPECTED;
+    }
+
+    profileManager->Release();
     (void)threadManager->Deactivate();
     threadManager->Release();
 
-    if (hr != S_OK || queryResult != S_OK ||
-        actualLanguage != requestedLanguage ||
-        LOWORD(reinterpret_cast<ULONG_PTR>(currentKeyboard)) != 0x0445) {
-      std::wcerr << L"FAIL: Bangla input locale did not become current; "
-                 << L"ChangeCurrentLanguage HRESULT=0x" << std::hex
+    const bool activeSubornoProfile =
+        activeQuery == S_OK &&
+        activeProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+        activeProfile.langid == TEXTSERVICE_LANGID &&
+        IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) &&
+        IsEqualGUID(activeProfile.guidProfile, suborno::tsf::GuidProfileSuborno);
+    if (hr != S_OK || !activeSubornoProfile ||
+        languageQuery != S_OK || actualLanguage != requestedLanguage) {
+      std::wcerr << L"FAIL: TSF could not activate Suborno under Bangla (Bangladesh); "
+                 << L"activation HRESULT=0x" << std::hex
                  << static_cast<unsigned long>(hr)
-                 << L"; GetCurrentLanguage HRESULT=0x"
-                 << static_cast<unsigned long>(queryResult)
+                 << L"; active-profile HRESULT=0x"
+                 << static_cast<unsigned long>(activeQuery)
+                 << L"; language-query HRESULT=0x"
+                 << static_cast<unsigned long>(languageQuery)
                  << L"; actual LANGID=0x" << actualLanguage
-                 << L"; current HKL=0x"
-                 << reinterpret_cast<ULONG_PTR>(currentKeyboard)
-                 << L"; previous HKL=0x"
-                 << reinterpret_cast<ULONG_PTR>(previousKeyboard)
                  << L"; expected LANGID=0x" << requestedLanguage
-                 << L" and keyboard KLID 00000445.\\n";
+                 << L"; active profile type=" << std::dec << activeProfile.dwProfileType
+                 << L"; active profile LANGID=0x" << std::hex << activeProfile.langid
+                 << L"; active HKL=0x"
+                 << reinterpret_cast<ULONG_PTR>(activeProfile.hkl)
+                 << L"; requested bn-BD HKL=0x"
+                 << reinterpret_cast<ULONG_PTR>(banglaKeyboard) << L"\\n";
       CoUninitialize();
       return 1;
     }
 
-    std::wcout << L"[PASS] TSF current language is Bangla (Bangladesh) 0x0845 "
-               << L"with built-in Bangla keyboard locale 00000445. Suborno "
-               << L"uses built-in US 00000409 as the substitute keyboard; "
-               << L"no language-pack capability was installed.\\n";
+    std::wcout << L"[PASS] Suborno TSF profile is active under Bangla (Bangladesh) LANGID 0x0845. "
+               << L"Windows input locale 0845:00000445 is separate from Suborno's "
+               << L"built-in US substitute keyboard 00000409; no language-pack capability was installed.\\n";
     CoUninitialize();
     return 0;
   }
