@@ -324,7 +324,7 @@ int wmain(int argc, wchar_t** argv) {
         !ComRegistrationMatches(false) ||
         !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID) ||
         !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID) ||
-        !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID)) {
+        !LegacyEnglishAliasesAreAbsent()) {
       std::wcerr << L"[FAIL] Initial unregister did not clear stale Suborno profile state before test registration.\n";
       break;
     }
@@ -342,7 +342,7 @@ int wmain(int argc, wchar_t** argv) {
     if (!ComRegistrationMatches(true) ||
         !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true}, TEXTSERVICE_LANGID) ||
         !EnabledProfilesMatch(std::array<bool, 5>{true, true, true, true, true}, TEXTSERVICE_LANGID) ||
-        !EnabledProfilesMatch(std::array<bool, 5>{true, true, true, true, true}, TEXTSERVICE_LANGID)) {
+        !LegacyEnglishAliasesAreAbsent()) {
       std::wcerr << L"[FAIL] New registration did not enable all five Bengali profiles under LANGID 0x0845.\n";
       break;
     }
@@ -358,7 +358,7 @@ int wmain(int argc, wchar_t** argv) {
     if (!ComRegistrationMatches(true) ||
         !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true}, TEXTSERVICE_LANGID) ||
         !EnabledProfilesMatch(std::array<bool, 5>{true, true, true, true, true}, TEXTSERVICE_LANGID) ||
-        !EnabledProfilesMatch(std::array<bool, 5>{true, true, true, true, true}, TEXTSERVICE_LANGID)) {
+        !LegacyEnglishAliasesAreAbsent()) {
       std::wcerr << L"[FAIL] Atomic all-profile unregister failure changed TSF enabled state or COM registration.\n";
       break;
     }
@@ -374,7 +374,7 @@ int wmain(int argc, wchar_t** argv) {
     if (!ComRegistrationMatches(true) ||
         !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID) ||
         !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID) ||
-        !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID)) {
+        !LegacyEnglishAliasesAreAbsent()) {
       std::wcerr << L"[FAIL] Category failure did not preserve COM registration after all TSF profiles were disabled and unregistered.\n";
       break;
     }
@@ -392,7 +392,7 @@ int wmain(int argc, wchar_t** argv) {
     if (!ComRegistrationMatches(false) ||
         !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID) ||
         !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID) ||
-        !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID)) {
+        !LegacyEnglishAliasesAreAbsent()) {
       std::wcerr << L"[FAIL] Successful retry left COM registration or enabled Suborno profiles behind.\n";
       break;
     }
@@ -405,7 +405,7 @@ int wmain(int argc, wchar_t** argv) {
         !ComRegistrationMatches(false) ||
         !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID) ||
         !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID) ||
-        !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID)) {
+        !LegacyEnglishAliasesAreAbsent()) {
       std::wcerr << L"[FAIL] Repeated unregister was not idempotent in COM, registry, and enabled TSF state.\n";
       break;
     }
@@ -427,7 +427,7 @@ int wmain(int argc, wchar_t** argv) {
     if (!ComRegistrationMatches(true) ||
         !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true}, TEXTSERVICE_LANGID) ||
         !EnabledProfilesMatch(std::array<bool, 5>{true, true, true, true, true}, TEXTSERVICE_LANGID) ||
-        !EnabledProfilesMatch(std::array<bool, 5>{true, true, true, true, true}, TEXTSERVICE_LANGID)) {
+        !LegacyEnglishAliasesAreAbsent()) {
       std::wcerr << L"[FAIL] Could not verify that all five TSF profiles were enabled before simulating the orphaned CTF/TIP tree.\n";
       break;
     }
@@ -455,7 +455,7 @@ int wmain(int argc, wchar_t** argv) {
     if (!ComRegistrationMatches(false) ||
         !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID) ||
         !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID) ||
-        !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false}, TEXTSERVICE_LANGID)) {
+        !LegacyEnglishAliasesAreAbsent()) {
       std::wcerr << L"[FAIL] Unregistration did not completely remove Suborno TSF catalog, machine registry, and per-user enabled profiles after the HKLM TIP owner tree was deleted.\n";
       break;
     }
