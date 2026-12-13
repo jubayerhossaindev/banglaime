@@ -48,11 +48,9 @@ HRESULT RestoreWithManager(
     ITfInputProcessorProfileMgr* manager,
     const TF_INPUTPROCESSORPROFILE& profile) noexcept {
   if (!manager) return E_POINTER;
-  // Restore the captured profile even when the request changed the
-  // current language. This is required for layouts whose LANGID differs
-  // from the Suborno profile that was selected before rollback.
-  constexpr DWORD flags =
-      TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+  const DWORD flags = TF_IPPMF_FORSESSION |
+      (profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR
+           ? TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE : 0);
   if (profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR) {
     return manager->ActivateProfile(
         TF_PROFILETYPE_INPUTPROCESSOR, profile.langid, profile.clsid,

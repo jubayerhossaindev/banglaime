@@ -263,18 +263,26 @@ int wmain(int argc, wchar_t** argv) {
     if (hr != S_OK || !sameProfile(beforeAvroRequest, restoredWindowsProfile)) {
       const auto& expected = beforeAvroRequest.profile;
       const auto& actual = restoredWindowsProfile.profile;
-      std::wcerr << L"FAIL: caller rollback did not restore the exact Windows input profile.\n"
+      wchar_t expectedClsid[64]{};
+      wchar_t expectedGuid[64]{};
+      wchar_t actualClsid[64]{};
+      wchar_t actualGuid[64]{};
+      StringFromGUID2(expected.clsid, expectedClsid, ARRAYSIZE(expectedClsid));
+      StringFromGUID2(expected.guidProfile, expectedGuid, ARRAYSIZE(expectedGuid));
+      StringFromGUID2(actual.clsid, actualClsid, ARRAYSIZE(actualClsid));
+      StringFromGUID2(actual.guidProfile, actualGuid, ARRAYSIZE(actualGuid));
+      std::wcerr << L"FAIL: caller rollback did not restore the exact Windows input profile.\\n"
                  << L"Expected: type=" << expected.dwProfileType
                  << L" lang=0x" << std::hex << expected.langid
                  << L" hkl=0x" << reinterpret_cast<ULONG_PTR>(expected.hkl)
-                 << L" substitute=0x" << reinterpret_cast<ULONG_PTR>(expected.hklSubstitute)
-                 << L" flags=0x" << expected.dwFlags << L"\n"
+                 << L" clsid=" << expectedClsid << L" guid=" << expectedGuid
+                 << L" flags=0x" << expected.dwFlags << L"\\n"
                  << L"Actual:   valid=" << restoredWindowsProfile.valid
                  << L" type=" << std::dec << actual.dwProfileType
                  << L" lang=0x" << std::hex << actual.langid
                  << L" hkl=0x" << reinterpret_cast<ULONG_PTR>(actual.hkl)
-                 << L" substitute=0x" << reinterpret_cast<ULONG_PTR>(actual.hklSubstitute)
-                 << L" flags=0x" << actual.dwFlags << L"\n";
+                 << L" clsid=" << actualClsid << L" guid=" << actualGuid
+                 << L" flags=0x" << actual.dwFlags << L"\\n";
       CoUninitialize();
       return 1;
     }
