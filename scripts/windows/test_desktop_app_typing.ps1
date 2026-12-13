@@ -76,6 +76,13 @@ public static class SubornoPhysicalKeyboard {
     if(threadId==0) throw new Exception("GetWindowThreadProcessId failed for HWND "+hwnd);
     return GetKeyboardLayout(threadId);
   }
+  public static uint GetWindowProcessId(IntPtr hwnd) {
+    if(hwnd==IntPtr.Zero) throw new Exception("Cannot query process ID for a null window.");
+    uint processId;
+    if(GetWindowThreadProcessId(hwnd,out processId)==0)
+      throw new Exception("GetWindowThreadProcessId failed for HWND "+hwnd);
+    return processId;
+  }
   public static string GetChildWindowDiagnostics(IntPtr root) {
     List<string> descriptions=new List<string>();
     EnumChildWindows(root,delegate(IntPtr child,IntPtr extra) {
@@ -652,6 +659,7 @@ function Activate-Profile($p) {
     Stop-ActivationHost
     $arguments = '"' + $p.Guid + '" --hold-ms 240000'
     $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
+    Write-Host "[DIAG] Session profile-selection helper PID=$($script:ActivationHostProcess.Id); it must not own the target editor's foreground key sink."
     Start-Sleep -Milliseconds 500
     Assert-ActivationHostAlive
 
@@ -874,7 +882,9 @@ function Test-WordPad([string]$wordPadExe) {
       $editorHandle=[SubornoPhysicalKeyboard]::FocusTextEditor($window.MainWindowHandle)
       [SubornoPhysicalKeyboard]::ClickTextEditor($editorHandle)
       Start-Sleep -Milliseconds 250
+      $targetPid=[SubornoPhysicalKeyboard]::GetWindowProcessId($editorHandle)
       $activeHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
+      Write-Host "[DIAG] WordPad target editor PID=$targetPid; focused Rich Edit HWND=0x$($editorHandle.ToInt64().ToString('X'))."
       Write-Host ("[DIAG] WordPad {0}: focused Rich Edit HWND=0x{1:X}; target-thread HKL=0x{2:X}; expected US substitute HKL=0x{3:X}" -f $p.Name,$editorHandle.ToInt64(),$activeHkl.ToInt64(),$hkl.ToInt64())
       if($activeHkl -ne $hkl) {
         throw ("WordPad {0}: target thread did not adopt the registered US substitute; actual HKL=0x{1:X}, expected HKL=0x{2:X}." -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
