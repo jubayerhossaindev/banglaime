@@ -1506,7 +1506,7 @@ int wmain(int argc, wchar_t** argv) {
                << L"; LANGID=0x" << currentLanguage
                << L"; GetActiveProfile HRESULT=0x"
                << static_cast<unsigned long>(activeQuery) << L"\n";
-    ActiveInputProfile failedActivationSnapshot{};
+    suborno::tsf::ActiveInputProfile failedActivationSnapshot{};
     failedActivationSnapshot.profile = activeAfterActivation;
     failedActivationSnapshot.valid = (activeQuery == S_OK);
     PrintInputProfile(L"Active profile after failed activation:", failedActivationSnapshot);
