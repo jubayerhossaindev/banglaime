@@ -61,12 +61,19 @@ bool ShouldInjectUnregisterFailure(const wchar_t* stage) noexcept {
 }
 #endif
 
+// This LANGID existed only in older Suborno builds as a hidden
+// compatibility alias. It is cleanup-only: current registration never
+// creates profiles under this English identity.
+constexpr LANGID kLegacyEnglishCompatibilityLangId =
+    MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
+
 HRESULT UnregisterProfileSet(
     ITfInputProcessorProfileMgr* profileManager,
     ITfInputProcessorProfiles* profiles,
     LANGID languageId) {
   if (!profileManager || !profiles) return E_POINTER;
-  if (languageId != TEXTSERVICE_LANGID) return E_INVALIDARG;
+  if (languageId != TEXTSERVICE_LANGID &&
+      languageId != kLegacyEnglishCompatibilityLangId) return E_INVALIDARG;
 
 #ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
   if (ShouldInjectUnregisterFailure(L"profiles")) {
@@ -247,8 +254,16 @@ HRESULT UnregisterProfiles() {
     return FAILED(hr) ? hr : E_UNEXPECTED;
   }
 
-  const HRESULT profileCleanupResult =
+  HRESULT profileCleanupResult =
       UnregisterProfileSet(profileManager, profiles, TEXTSERVICE_LANGID);
+  if (SUCCEEDED(profileCleanupResult) &&
+      kLegacyEnglishCompatibilityLangId != TEXTSERVICE_LANGID) {
+    // Remove per-user enabled-state and stale registration left by releases
+    // that created hidden en-US aliases. This path is strictly uninstall /
+    // upgrade cleanup; RegisterProfiles never registers this LANGID.
+    profileCleanupResult = UnregisterProfileSet(
+        profileManager, profiles, kLegacyEnglishCompatibilityLangId);
+  }
   profiles->Release();
   profileManager->Release();
   return profileCleanupResult;
