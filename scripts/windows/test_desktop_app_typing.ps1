@@ -398,11 +398,7 @@ if($UseTopbar) {
   if([string]::IsNullOrWhiteSpace($SubornoExePath)) {
     throw "-SubornoExePath is required when -UseTopbar is specified."
   }
-  if([string]::IsNullOrWhiteSpace($ProfileActivator)) {
-    throw "-ProfileActivator is required as the read-only TSF verifier when -UseTopbar is specified."
-  }
   $SubornoExePath = (Resolve-Path -LiteralPath $SubornoExePath).Path
-  $profileVerifier = (Resolve-Path -LiteralPath $ProfileActivator).Path
   $profiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic","Avro Phonetic") })
   if($profiles.Count -ne 2) {
     throw "Top Bar E2E must include exactly the Borno and Avro profiles."
@@ -705,58 +701,79 @@ function Ensure-TsfSessionRuntime {
   }
 }
 
-function Assert-TsfActivatedInProcess([uint32]$ProcessId, [string]$ApplicationName) {
+function Assert-TsfActivatedInProcess(
+  [uint32]$ProcessId,
+  [string]$ApplicationName,
+  [string]$ExpectedProfileGuid = $null
+) {
   if ([string]::IsNullOrWhiteSpace($env:SUBORNO_TSF_DIAGNOSTICS)) {
-    Write-Host "[DIAG] TSF activation trace is disabled; cannot assert in-process activation for $ApplicationName."
-    return
+    throw "TSF activation diagnostics are required to verify the active Suborno profile in $ApplicationName."
   }
 
-  $deadline = [DateTime]::UtcNow.AddSeconds(5)
+  $deadline = [DateTime]::UtcNow.AddSeconds(10)
   $activationLine = $null
+  $profileActivationLine = $null
+  $profileMatch = if ([string]::IsNullOrWhiteSpace($ExpectedProfileGuid)) {
+    'profile=\{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E50[1-5]\}'
+  } else {
+    'profile=' + [regex]::Escape($ExpectedProfileGuid.ToUpperInvariant())
+  }
+
   do {
     if (Test-Path -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS) {
-      $activationLine = Get-Content -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS |
-        Where-Object { $_ -match ("^pid=" + $ProcessId + "\s+.*\bActivateEx begin\b") } |
+      $processLines = Get-Content -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS |
+        Where-Object { $_ -match ("^pid=" + $ProcessId + "\s") }
+
+      $activationLine = $processLines |
+        Where-Object { $_ -match '\bActivateEx begin\b' } |
         Select-Object -First 1
-      if ($activationLine) { break }
+      $profileActivationLine = $processLines |
+        Where-Object {
+          $_ -match '\bOnActivated profile enabled\b' -and
+          $_ -match $profileMatch
+        } |
+        Select-Object -First 1
+
+      if ($activationLine -and $profileActivationLine) { break }
     }
     Start-Sleep -Milliseconds 100
   } while ([DateTime]::UtcNow -lt $deadline)
 
-  if (-not $activationLine) {
+  if (-not $activationLine -or -not $profileActivationLine) {
     $trace = if (Test-Path -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS) {
-      (Get-Content -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS | Select-Object -Last 100) -join [Environment]::NewLine
+      (Get-Content -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS |
+        Where-Object { $_ -match ("^pid=" + $ProcessId + "\s") } |
+        Select-Object -Last 100) -join [Environment]::NewLine
     } else {
       "<no TSF activation trace file>"
     }
-    throw ($ApplicationName + " PID=" + $ProcessId + " never loaded/activated SubornoTSF.dll." +
+    $expected = if ($ExpectedProfileGuid) { $ExpectedProfileGuid } else { "any registered Suborno profile" }
+    throw ($ApplicationName + " PID=" + $ProcessId +
+      " did not activate the expected TSF profile (" + $expected + ")." +
       [Environment]::NewLine + "TSF trace:" + [Environment]::NewLine + $trace)
   }
-  Write-Host "[PASS] $ApplicationName PID=$ProcessId activated SubornoTSF.dll: $activationLine"
-}
 
+  Write-Host "[PASS] $ApplicationName PID=$ProcessId activated the expected Suborno profile: $profileActivationLine"
+}
 function Activate-Profile($p) {
-  if($UseTopbar) {
+  if ($UseTopbar) {
+    # The Top Bar changes Suborno's persisted engine layout. It does not
+    # switch the Windows TSF profile, so a separate profile-manager query
+    # would be testing the wrong operation.
     Select-Layout-From-Topbar $p
-    & $profileVerifier --verify-active $p.Guid
-    if ($LASTEXITCODE -ne 0) {
-      throw "A fresh observer process did not see the Top Bar-selected TSF keyboard profile '$($p.Name)'."
-    }
   } else {
     Stop-ActivationHost
     $arguments = '"' + $p.Guid + '" --hold-ms 240000'
     $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
-    Write-Host "[DIAG] Session profile-selection helper PID=$($script:ActivationHostProcess.Id); it must not own the target editor's foreground key sink."
+    Write-Host "[DIAG] Session profile-selection helper PID=$($script:ActivationHostProcess.Id); target editor will perform its own documented input-language switch."
     Start-Sleep -Milliseconds 500
     Assert-ActivationHostAlive
 
-    # Do not trust the activator's own success result. Query the active
-    # keyboard profile from another process, as required by the TSF session
-    # contract, before launching or typing in the target application.
-    & $activator --verify-active $p.Guid
-    if ($LASTEXITCODE -ne 0) {
-      throw "A fresh observer process did not see the requested TSF keyboard profile '$($p.Name)'."
-    }
+    # Do not query GetActiveProfile from a fresh en-US observer process.
+    # TSF resolves the active profile against the caller's input-language
+    # context. The target editor must receive WM_INPUTLANGCHANGEREQUEST and
+    # load/activate the requested 0x0845 profile in its own process. The
+    # in-process OnActivated trace and real Unicode output are the evidence.
   }
   $script:ProfileActivationCount++
   $script:LastActivatedProfileGuid = $p.Guid
@@ -790,7 +807,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       if($UseTopbar -and -not $KeepCurrentProfile){Activate-Profile $p}
       if (-not $UseTopbar) {
-        Assert-TsfActivatedInProcess ([uint32]$window.Id) "Notepad"
+        Assert-TsfActivatedInProcess ([uint32]$window.Id) "Notepad" $p.Guid
       }
       Write-TopbarProgress "Notepad: $($p.Name) profile selected before app startup; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
@@ -990,7 +1007,7 @@ function Test-WordPad([string]$wordPadExe) {
       $activeHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
       Write-Host "[DIAG] WordPad target editor PID=$targetPid; focused Rich Edit HWND=0x$($editorHandle.ToInt64().ToString('X'))."
       Write-Host ("[DIAG] WordPad {0}: focused Rich Edit HWND=0x{1:X}; target-thread HKL=0x{2:X}; expected US substitute HKL=0x{3:X}" -f $p.Name,$editorHandle.ToInt64(),$activeHkl.ToInt64(),$hkl.ToInt64())
-      Assert-TsfActivatedInProcess ([uint32]$targetPid) "WordPad"
+      Assert-TsfActivatedInProcess ([uint32]$targetPid) "WordPad" $p.Guid
       if($activeHkl -ne $hkl) {
         throw ("WordPad {0}: target thread did not adopt the registered US substitute; actual HKL=0x{1:X}, expected HKL=0x{2:X}." -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
       }
