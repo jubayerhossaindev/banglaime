@@ -188,9 +188,12 @@ Write-TopbarProgress "Compiling native input/window interop."
 Add-Type -TypeDefinition $code -Language CSharp
 Write-TopbarProgress "Native input/window interop compiled."
 
+$amarSonarBangla = ([string][char]0x0986 + [char]0x09AE + [char]0x09BE + [char]0x09B0 +
+  " " + [char]0x09B8 + [char]0x09CB + [char]0x09A8 + [char]0x09BE + [char]0x09B0 +
+  " " + [char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")
 $profiles = @(
-  @{Name="Borno Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";Input="ami ";Expected=([string][char]0x0986 + [char]0x09AE + [char]0x09BF + " ")},
-  @{Name="Avro Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}";Input="amar ";Expected=([string][char]0x0986 + [char]0x09AE + [char]0x09BE + [char]0x09B0 + " ")},
+  @{Name="Borno Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";Input="amar sonar bangla ";Expected=$amarSonarBangla},
+  @{Name="Avro Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}";Input="amar sonar bangla ";Expected=$amarSonarBangla},
   @{Name="Khipro";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}";Input="baxla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
   @{Name="National (Jatiyo)";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}";Input="hfQVf ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
   @{Name="Probhat";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}";Input="baLla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")}
@@ -687,9 +690,9 @@ function Test-WordPad([string]$wordPadExe) {
         # and enabled; the actual typing path always has a focused editor.
         [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
         Start-Sleep -Milliseconds 200
-        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-current-language-switch' -TimeoutSeconds 30 -Purpose "Borno-style Bengali input-language activation probe" | Out-Null
-        $report.Add("[PASS] Borno-style Bengali input-language activation and exact rollback with focused WordPad editor.")
-        Write-Host "[PASS] Borno-style Bengali input-language activation and exact rollback with focused WordPad editor."
+        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-current-language-activation' -TimeoutSeconds 30 -Purpose "Borno Bengali profile activation with unchanged Windows input language" | Out-Null
+        $report.Add("[PASS] Borno Bengali profile activated under the current Windows input language and exact rollback passed with focused WordPad editor.")
+        Write-Host "[PASS] Borno Bengali profile activation and exact rollback passed without changing the Windows input language."
         Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-restore-active' -TimeoutSeconds 20 -Purpose "exact active Windows input profile capture/restore" | Out-Null
         $report.Add("[PASS] Exact active Windows input profile capture/restore with focused WordPad editor.")
         Write-Host "[PASS] Exact active Windows input profile capture/restore with focused WordPad editor."
