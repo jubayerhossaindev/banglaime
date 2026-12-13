@@ -289,6 +289,10 @@ class BengaliTestLanguageContext final {
       threadManager_->Release();
       threadManager_ = nullptr;
     }
+    if (previousKeyboard_) {
+      (void)ActivateKeyboardLayout(previousKeyboard_, KLF_SETFORPROCESS);
+      previousKeyboard_ = nullptr;
+    }
     clientId_ = TF_CLIENTID_NULL;
   }
 
