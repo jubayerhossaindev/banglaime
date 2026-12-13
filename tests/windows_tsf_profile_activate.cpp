@@ -343,6 +343,17 @@ class BengaliTestLanguageContext final {
       }
     }
     languageProfiles->Release();
+    if (hr == S_OK && currentLanguage == TEXTSERVICE_LANGID) {
+      std::wcout << L"[DIAG] Activated TSF language context: LANGID=0x"
+                 << std::hex << currentLanguage << L"; thread HKL=0x"
+                 << reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) << L"\n";
+    } else {
+      std::wcerr << L"[FAIL] TSF current-language preparation did not reach 0x0845; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr)
+                 << L"; LANGID=0x" << currentLanguage
+                 << L"; thread HKL=0x"
+                 << reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) << L"\n";
+    }
     return hr;
   }
 
@@ -1442,29 +1453,77 @@ int wmain(int argc, wchar_t** argv) {
     return 2;
   }
 
-  // This executable is a profile-selection fixture, not a text application.
-  // Keep the Bengali input-language context in this process, but do not
-  // activate a TSF thread manager here. The foreground target editor (for
-  // example WordPad or Notepad) must own the TSF key-event sink.
+  // Establish the current TSF language on an activated STA thread before
+  // requesting the desktop-wide Suborno input-processor profile. This helper
+  // has no document window/focused text store; the real target app is launched
+  // after activation and owns its own focused document context.
   BengaliTestLanguageContext languageContext;
   hr = languageContext.Prepare();
   if (hr != S_OK) {
-    std::wcerr << L"FAIL: could not prepare Bengali (Bangladesh) input language for the TSF activation fixture; HRESULT=0x"
-               << std::hex << static_cast<unsigned long>(hr) << L"\\n";
+    std::wcerr << L"FAIL: could not prepare Bengali (Bangladesh) TSF context; HRESULT=0x"
+               << std::hex << static_cast<unsigned long>(hr) << L"\n";
     return 1;
   }
 
+  ITfInputProcessorProfiles* languageProfiles = nullptr;
+  LANGID currentLanguage = 0;
+  HRESULT languageResult = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfiles,
+      reinterpret_cast<void**>(&languageProfiles));
+  if (SUCCEEDED(languageResult) && languageProfiles) {
+    languageResult = languageProfiles->GetCurrentLanguage(&currentLanguage);
+    languageProfiles->Release();
+  } else if (SUCCEEDED(languageResult)) {
+    languageResult = E_UNEXPECTED;
+  }
+  std::wcout << L"[DIAG] Before TIP activation: GetCurrentLanguage HRESULT=0x"
+             << std::hex << static_cast<unsigned long>(languageResult)
+             << L"; LANGID=0x" << currentLanguage << L"; thread HKL=0x"
+             << reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) << L"\n";
+
   hr = suborno::tsf::ActivateLayoutProfile(selected->layout);
+
+  ITfInputProcessorProfileMgr* profileManager = nullptr;
+  HRESULT activeQuery = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr,
+      reinterpret_cast<void**>(&profileManager));
+  TF_INPUTPROCESSORPROFILE activeAfterActivation{};
+  if (SUCCEEDED(activeQuery) && profileManager) {
+    activeQuery = profileManager->GetActiveProfile(
+        GUID_TFCAT_TIP_KEYBOARD, &activeAfterActivation);
+  } else if (SUCCEEDED(activeQuery)) {
+    activeQuery = E_UNEXPECTED;
+  }
+  if (profileManager) profileManager->Release();
+
   if (hr != S_OK) {
     std::wcerr << L"FAIL: activation HRESULT=0x" << std::hex
-               << static_cast<unsigned long>(hr) << L"\n";
+               << static_cast<unsigned long>(hr)
+               << L"; GetCurrentLanguage HRESULT=0x"
+               << static_cast<unsigned long>(languageResult)
+               << L"; LANGID=0x" << currentLanguage
+               << L"; GetActiveProfile HRESULT=0x"
+               << static_cast<unsigned long>(activeQuery) << L"\n";
+    PrintInputProfile(L"Active profile after failed activation:", ActiveInputProfile{});
     languageContext.Cleanup();
     CoUninitialize();
     return 1;
   }
 
-  std::wcout << L"PASS: " << selected->name
-             << L" activated session-wide under the current Windows input language.\n";
+  std::wcout << L"[DIAG] Active profile after activation: query HRESULT=0x"
+             << std::hex << static_cast<unsigned long>(activeQuery)
+             << L"; type=" << std::dec << activeAfterActivation.dwProfileType
+             << L"; LANGID=0x" << std::hex << activeAfterActivation.langid
+             << L"; CLSID.Data1=0x" << activeAfterActivation.clsid.Data1
+             << L"; GUID.Data1=0x" << activeAfterActivation.guidProfile.Data1
+             << L"; flags=0x" << activeAfterActivation.dwFlags
+             << L"; HKL=0x" << reinterpret_cast<ULONG_PTR>(activeAfterActivation.hkl)
+             << L"\n";
+  std::wcout << L"[PASS] " << selected->name
+             << L" activated session-wide under Bengali (Bangladesh) LANGID 0x0845.\n";
+
   if (holdMilliseconds != 0) {
     PumpStaMessagesFor(holdMilliseconds);
   }
