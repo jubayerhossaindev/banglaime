@@ -253,6 +253,15 @@ class BengaliTestLanguageContext final {
     profileManager->Release();
     if (FAILED(keyboardProfileResult)) return keyboardProfileResult;
 
+    // The desktop profile-selector path deliberately has no ITfThreadMgr:
+    // creating one would load the TIP into this helper and register a
+    // competing foreground key sink. ChangeCurrentLanguage is documented to
+    // require a thread manager on the calling thread (otherwise E_UNEXPECTED).
+    // The workflow has already selected LANGID 0x0845 before launching this
+    // helper; ActivateLayoutProfile below independently verifies that current
+    // language before activating the requested Suborno profile.
+    if (!activateTextServiceClient) return S_OK;
+
     ITfInputProcessorProfiles* languageProfiles = nullptr;
     hr = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
