@@ -521,7 +521,7 @@ jobs:
             $profileBase = Join-Path $languageProfileRoot $languageId
             foreach ($guid in $profiles) {
               if (-not (Test-Path (Join-Path $profileBase $guid))) {
-                throw "Fresh 1.0.8 profile missing under TSF identity $languageId: $guid"
+                throw "Fresh 1.0.8 profile missing under TSF identity ${languageId}: $guid"
               }
             }
           }
