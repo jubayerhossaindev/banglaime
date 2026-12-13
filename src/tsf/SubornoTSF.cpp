@@ -33,11 +33,18 @@ void TraceTsfActivation(const char* phase, HRESULT result = S_OK, WPARAM key = 0
   }();
   if (diagnosticPath.empty()) return;
 
-  char line[320]{};
+  char executablePath[MAX_PATH]{};
+  (void)GetModuleFileNameA(nullptr, executablePath, ARRAYSIZE(executablePath));
+  DWORD sessionId = 0;
+  (void)ProcessIdToSessionId(GetCurrentProcessId(), &sessionId);
+
+  char line[512]{};
   const int lineLength = std::snprintf(
-      line, sizeof(line), "pid=%lu tid=%lu %s hr=0x%08lX key=0x%08llX\n",
+      line, sizeof(line),
+      "pid=%lu tid=%lu session=%lu exe=%s %s hr=0x%08lX key=0x%08llX\n",
       static_cast<unsigned long>(GetCurrentProcessId()),
-      static_cast<unsigned long>(GetCurrentThreadId()), phase,
+      static_cast<unsigned long>(GetCurrentThreadId()),
+      static_cast<unsigned long>(sessionId), executablePath, phase,
       static_cast<unsigned long>(result), static_cast<unsigned long long>(key));
   if (lineLength <= 0 || static_cast<size_t>(lineLength) >= sizeof(line)) return;
 
