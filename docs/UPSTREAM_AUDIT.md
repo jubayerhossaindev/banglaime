@@ -70,11 +70,63 @@
 
 ## 3. Current Suborno TSF alignment with BornoTSF
 
-- **Language ID**: `TEXTSERVICE_LANGID` resolves to Bangla (Bangladesh), `0x0845`, exactly matching BornoTSF's `MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH)`.
-- **Profile set**: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat each have an independent TSF profile GUID under `0x0845`.
-- **Substitute keyboard**: `RegisterProfile` assigns the existing built-in US keyboard HKL `00000409` as each Bengali profile's substitute. This is not an English profile identity.
-- **Language Bar**: Suborno implements `ITfLangBarItemButton` and `ITfSource`, adds `GUID_LBI_INPUTMODE` with `ITfLangBarItemMgr::AddItem`, and registers `TF_LBI_STYLE_SHOWNINTRAY` support plus keyboard-open/conversion compartment handling.
-- **Key input path**: `ITfKeyEventSink` classifies keystrokes and requests read/write TSF edit sessions with `TF_ES_ASYNCDONTCARE | TF_ES_READWRITE`, while using the portable C++23 Suborno engine.
-- **Activation behavior**: Windows must select the Bengali `0x0845` input profile for the Bengali text service to activate. Suborno does not add hidden `0x0409` aliases or force-activate a mismatched language session.
-- **Registration lifecycle**: registration, per-user enablement, and unregistration cover only five profiles under `0x0845`.
-- **Font packaging**: Noto Sans Bengali is bundled with its OFL 1.1 license and installed as a Windows font, independently of Windows TSF language-profile registration.
+The reference is pinned to upstream commit
+[2a4c96f46d4558c70fa241ab5ce6e4f3b78922a5](https://github.com/JayedAhsan/BornoTSF/commit/2a4c96f46d4558c70fa241ab5ce6e4f3b78922a5).
+The port targets **observable behavioral parity**, not preservation of upstream defects,
+unsafe deployment practices, or its C++17/Boost implementation.
+
+- **Language identity**: `TEXTSERVICE_LANGID` is
+  `MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH)` (`0x0845`), matching
+  upstream BornoTSF.
+- **Profile set**: five independent profiles map to Borno Phonetic, Avro Phonetic,
+  Khipro, National (Jatiyo), and Probhat. Each registration uses the existing
+  built-in US keyboard HKL `00000409` as its substitute; this is not an English
+  TSF profile alias.
+- **Support categories**: all seven upstream categories are registered, including
+  keyboard, display attributes, secure mode, COM-less, input-mode compartment,
+  immersive support, and system-tray support.
+- **COM/TSF surface**: Suborno exposes the corresponding text-service, thread
+  manager, edit, key, composition, display-attribute, active-language-profile,
+  thread-focus, function-provider, and preferred touch-keyboard interfaces.
+- **Language Bar**: the native item uses `GUID_LBI_INPUTMODE`, button/shown-in-tray
+  style, `ITfLangBarItemMgr::AddItem/RemoveItem`, sink notifications, and
+  keyboard-open/conversion compartment subscriptions. Startup profile discovery
+  now uses `ITfInputProcessorProfiles::GetActiveLanguageProfile(SubornoTSFCLSID, ...)`,
+  matching the upstream service-specific startup query.
+- **Language Bar actions**: the popup exposes the five enabled layout choices,
+  Settings, keyboard-layout guide, project link, About, and IME enable/disable.
+  Settings/About requests are routed to the existing single-instance native host.
+- **Activation**: only a valid Suborno profile GUID under LANGID `0x0845` selects
+  a Suborno layout. Layout switching commits/clears the outgoing composition
+  before applying the new setting. Failed required Language Bar initialization
+  fails TSF activation rather than silently leaving a partially initialized TIP.
+- **Registration lifecycle**: registration, profile enablement, category
+  registration, rollback, and unregistration cover the five Suborno profiles
+  under `0x0845`; no hidden `0x0409` aliases are created.
+- **Deployment differences**: Suborno keeps the x64 TSF DLL and native host in the
+  application directory and uses Inno Setup; it does not copy binaries into
+  System32/SysWOW64, install a Bengali language pack, or edit the user's language
+  list. The user must have/select the Windows Bangla (Bangladesh) input locale
+  for a `0x0845` TSF profile to activate.
+- **Engine differences**: the C++23 engine replaces upstream Boost-based fixed
+  layout processing and addresses defects documented in section 2.4. These are
+  deliberate correctness/portability improvements, not parity gaps.
+
+## 4. Parity status and verification boundary
+
+| Area | Source-level status | Runtime evidence required |
+|---|---|---|
+| Profile identity, five GUIDs, US substitute, seven support categories | Implemented to the pinned upstream contract | Windows registry/profile registration tests on the exact PR head |
+| COM interfaces and activation lifecycle | Implemented; startup query and required Language Bar failure handling aligned | Exact-head Windows build and activation/deactivation E2E |
+| Language Bar item and menu actions | Implemented in native Win32/TSF | Actual Windows Language Bar visibility, click, menu actions, focus and compartment behavior |
+| Five typing layouts | C++23 layout engines and regression corpus exist | Real keyboard Unicode readback for all five layouts in supported desktop apps |
+| Top Bar layout selection | Native host has the layout selector; E2E assertions were updated | Physical click → actual selected layout → Unicode readback |
+| Install/upgrade/uninstall | Native Inno Setup and cleanup flows exist | Exact-head fresh install, locked-DLL upgrade, uninstall/reinstall E2E |
+| Windows 10/11, mixed DPI, touch keyboard, accessibility | Not certified by the current source review | Separate OS-version, mixed-DPI, UI Automation and touch-keyboard acceptance |
+
+**Do not call the port 100% or production-ready based on source inspection or a
+successful compile.** The exact current PR head must pass all required Windows
+jobs, the Language Bar must be exercised in an interactive desktop, and the
+remaining OS-version/accessibility gates must be completed. Any failed or
+cancelled workflow is not a PASS.
+
