@@ -1498,10 +1498,11 @@ function Test-Word([string]$wordExe) {
       $doc=$word.Documents.Add()
       $selection=$word.Selection
       $selection.SetRange(0,0)
-      [SubornoPhysicalKeyboard]::Foreground([IntPtr]$word.ActiveWindow.Hwnd)
-      [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage([IntPtr]$word.ActiveWindow.Hwnd) | Out-Null
-      Activate-Profile $p
-      [SubornoPhysicalKeyboard]::Foreground([IntPtr]$word.ActiveWindow.Hwnd)
+      $wordWindow = [IntPtr]$word.ActiveWindow.Hwnd
+      [SubornoPhysicalKeyboard]::Foreground($wordWindow)
+      [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($wordWindow) | Out-Null
+      Ensure-SubornoProfileSelected $p $wordWindow "Microsoft Word Desktop"
+      [SubornoPhysicalKeyboard]::Foreground($wordWindow)
       $selection=$word.Selection
       $selection.SetRange(0,0)
       Start-Sleep -Milliseconds 200
