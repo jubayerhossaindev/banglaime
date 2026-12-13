@@ -736,11 +736,11 @@ function Write-TsfActivationDiagnostics(
     'profile=' + [regex]::Escape($ExpectedProfileGuid.ToUpperInvariant())
   }
   $activationLine = $processLines |
-    Where-Object { $_ -match '\\bActivateEx begin\\b' } |
+    Where-Object { $_ -match '\bActivateEx begin\b' } |
     Select-Object -First 1
   $profileActivationLine = $processLines |
     Where-Object {
-      $_ -match '\\bOnActivated profile enabled\\b' -and
+      $_ -match '\bOnActivated profile enabled\b' -and
       $_ -match $profileMatch
     } |
     Select-Object -First 1
