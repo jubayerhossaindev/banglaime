@@ -117,18 +117,67 @@ int wmain(int argc, wchar_t** argv) {
       argc == 2 && std::wcscmp(argv[1], L"--verify-registration") == 0;
   const bool verifyCurrentLanguageActivation =
       argc == 2 && std::wcscmp(argv[1], L"--verify-current-language-activation") == 0;
+  const bool setCurrentLanguage =
+      argc == 3 && std::wcscmp(argv[1], L"--set-current-language") == 0;
+  LANGID requestedLanguage = 0;
+  bool validRequestedLanguage = !setCurrentLanguage;
+  if (setCurrentLanguage) {
+    wchar_t* end = nullptr;
+    const unsigned long parsed = std::wcstoul(argv[2], &end, 0);
+    validRequestedLanguage = end != argv[2] && *end == L'\0' && parsed <= 0xFFFFUL;
+    if (validRequestedLanguage) requestedLanguage = static_cast<LANGID>(parsed);
+  }
   DWORD holdMilliseconds = 0;
   if (!verifyActiveProfile && !verifyRestoreActiveProfile &&
       !verifyFailedActivationRecovery && !verifyRegistration &&
-      !verifyCurrentLanguageActivation &&
+      !verifyCurrentLanguageActivation && !setCurrentLanguage &&
       !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
     std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\n"
                << L"       SubornoTsfProfileActivate.exe --verify-active {PROFILE-GUID}\n"
                << L"       SubornoTsfProfileActivate.exe --verify-restore-active\n"
                << L"       SubornoTsfProfileActivate.exe --verify-failed-activation-recovery\n"
                << L"       SubornoTsfProfileActivate.exe --verify-registration\n"
-               << L"       SubornoTsfProfileActivate.exe --verify-current-language-activation\n";
+               << L"       SubornoTsfProfileActivate.exe --verify-current-language-activation\n"
+               << L"       SubornoTsfProfileActivate.exe --set-current-language 0x0845\n";
     return 2;
+  }
+
+  if (setCurrentLanguage) {
+    if (!validRequestedLanguage) {
+      std::wcerr << L"FAIL: invalid LANGID supplied to --set-current-language.\n";
+      CoUninitialize();
+      return 2;
+    }
+    ITfInputProcessorProfiles* languageProfiles = nullptr;
+    HRESULT hr = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfiles,
+        reinterpret_cast<void**>(&languageProfiles));
+    if (FAILED(hr) || !languageProfiles) {
+      std::wcerr << L"FAIL: could not create ITfInputProcessorProfiles; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      if (languageProfiles) languageProfiles->Release();
+      CoUninitialize();
+      return 1;
+    }
+    hr = languageProfiles->ChangeCurrentLanguage(requestedLanguage);
+    LANGID actualLanguage = 0;
+    const HRESULT queryResult = languageProfiles->GetCurrentLanguage(&actualLanguage);
+    languageProfiles->Release();
+    if (hr != S_OK || queryResult != S_OK || actualLanguage != requestedLanguage) {
+      std::wcerr << L"FAIL: TSF ChangeCurrentLanguage did not activate LANGID 0x"
+                 << std::hex << requestedLanguage
+                 << L"; change HRESULT=0x" << static_cast<unsigned long>(hr)
+                 << L"; query HRESULT=0x" << static_cast<unsigned long>(queryResult)
+                 << L"; actual LANGID=0x" << actualLanguage << L"\n";
+      CoUninitialize();
+      return 1;
+    }
+    std::wcout << L"[PASS] TSF current input language changed to LANGID 0x"
+               << std::hex << actualLanguage
+               << L" using TSF API. No language-pack installation is performed by this test helper.\n";
+    CoUninitialize();
+    return 0;
   }
 
   const HRESULT apartmentResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -298,36 +347,61 @@ int wmain(int argc, wchar_t** argv) {
 
     hr = languageProfiles->GetCurrentLanguage(&originalLanguage);
     if (hr != S_OK) {
-      std::wcerr << L"FAIL: unsupported current Windows input language for Suborno; HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr)
-                 << L"; LANGID=0x" << originalLanguage << L"\n";
+      std::wcerr << L"FAIL: could not read the current Windows input language; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
       languageProfiles->Release();
       CoUninitialize();
       return 1;
     }
-    std::wcout << L"[INFO] Existing Windows input language retained: 0x"
+    std::wcout << L"[INFO] Current Windows input language: 0x"
                << std::hex << originalLanguage << L"\n";
+
+    if (originalLanguage != TEXTSERVICE_LANGID) {
+      const HRESULT activationResult =
+          suborno::tsf::ActivateLayoutProfile(profiles.front().layout);
+      suborno::tsf::ActiveInputProfile afterAttempt{};
+      const HRESULT afterQuery =
+          suborno::tsf::CaptureActiveInputProfile(afterAttempt);
+      LANGID languageAfterAttempt = 0;
+      const HRESULT languageAfterQuery =
+          languageProfiles->GetCurrentLanguage(&languageAfterAttempt);
+      const bool unchanged =
+          activationResult == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) &&
+          afterQuery == S_OK && afterAttempt.valid &&
+          languageAfterQuery == S_OK &&
+          languageAfterAttempt == originalLanguage &&
+          previousProfile.profile.dwProfileType == afterAttempt.profile.dwProfileType &&
+          previousProfile.profile.langid == afterAttempt.profile.langid &&
+          IsEqualCLSID(previousProfile.profile.clsid, afterAttempt.profile.clsid) &&
+          IsEqualGUID(previousProfile.profile.guidProfile, afterAttempt.profile.guidProfile) &&
+          previousProfile.profile.hkl == afterAttempt.profile.hkl;
+      languageProfiles->Release();
+      if (!unchanged) {
+        std::wcerr << L"FAIL: Suborno must not activate a Bengali 0x0845 profile while another Windows input language is current; result=0x"
+                   << std::hex << static_cast<unsigned long>(activationResult)
+                   << L"; after-query=0x" << static_cast<unsigned long>(afterQuery)
+                   << L"; lang-after=0x" << languageAfterAttempt << L"\n";
+        PrintInputProfile(L"Profile before attempt:", previousProfile);
+        PrintInputProfile(L"Profile after attempt:", afterAttempt);
+        CoUninitialize();
+        return 1;
+      }
+      std::wcout << L"[PASS] Borno contract: activation is not forced from a mismatched Windows input language; no 0x0409 compatibility profile is created.\n";
+      CoUninitialize();
+      return 0;
+    }
 
     const Entry& probe = profiles.front();
     hr = suborno::tsf::ActivateLayoutProfile(probe.layout);
     suborno::tsf::ActiveInputProfile activatedProfile{};
-    const HRESULT activatedQuery = suborno::tsf::CaptureActiveInputProfile(activatedProfile);
+    const HRESULT activatedQuery =
+        suborno::tsf::CaptureActiveInputProfile(activatedProfile);
     const bool activated =
         hr == S_OK && activatedQuery == S_OK && activatedProfile.valid &&
         activatedProfile.profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
         activatedProfile.profile.langid == TEXTSERVICE_LANGID &&
         IsEqualCLSID(activatedProfile.profile.clsid, suborno::tsf::SubornoTSFCLSID) &&
         IsEqualGUID(activatedProfile.profile.guidProfile, *probe.guid);
-    if (!activated) {
-      std::wcerr << L"FAIL: Borno profile did not become active under the existing Windows input language; activation HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr)
-                 << L"; active-profile query HRESULT=0x"
-                 << static_cast<unsigned long>(activatedQuery) << L"\n";
-      PrintInputProfile(L"Profile after activation attempt:", activatedProfile);
-    } else {
-      std::wcout << L"[PASS] Borno TSF profile became active without changing the Windows input language.\n";
-    }
-
     const HRESULT restoreResult =
         suborno::tsf::RestoreActiveInputProfile(previousProfile);
     LANGID restoredLanguage = 0;
@@ -345,16 +419,14 @@ int wmain(int argc, wchar_t** argv) {
         IsEqualCLSID(previousProfile.profile.clsid, restoredProfile.profile.clsid) &&
         IsEqualGUID(previousProfile.profile.guidProfile, restoredProfile.profile.guidProfile) &&
         previousProfile.profile.hkl == restoredProfile.profile.hkl;
-    if (!restored) {
-      std::wcerr << L"FAIL: previous input profile or Windows input language was not restored; restore HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(restoreResult)
-                 << L"; language query HRESULT=0x"
-                 << static_cast<unsigned long>(languageQuery)
+    if (!activated || !restored) {
+      std::wcerr << L"FAIL: Bengali-language activation or exact profile restore failed; activation HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr)
                  << L"; restored LANGID=0x" << restoredLanguage << L"\n";
-      PrintInputProfile(L"Expected original profile:", previousProfile);
-      PrintInputProfile(L"Actual restored profile:", restoredProfile);
+      PrintInputProfile(L"Profile after activation:", activatedProfile);
+      PrintInputProfile(L"Profile after restore:", restoredProfile);
     } else {
-      std::wcout << L"[PASS] Original profile restored; Windows input language remained unchanged.\n";
+      std::wcout << L"[PASS] Borno profile activates and restores while Windows input LANGID 0x0845 is current.\n";
     }
 
     languageProfiles->Release();
