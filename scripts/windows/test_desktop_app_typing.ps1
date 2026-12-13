@@ -416,11 +416,13 @@ function Select-Layout-From-Topbar($p) {
     throw "The Top Bar layout menu remained open after selecting $($p.Name)."
   }
   Start-Sleep -Milliseconds 500
-  Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
-  Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
-  $report.Add("[PASS] TSF read-only query confirmed active profile: $($p.Name).")
-  $report.Add("[PASS] Top Bar click selected $($p.Name).")
-  Write-Host "[PASS] TSF read-only query confirmed active profile: $($p.Name)."
+  # The menu closing confirms the selection action completed. A separate
+  # verifier process cannot authoritatively query the focused application's
+  # per-thread TSF profile; the following physical typing/readback in that
+  # focused app is the end-to-end assertion.
+  Write-TopbarProgress "Menu closed; the focused application's physical typing/readback will verify $($p.Name)."
+  $report.Add("[INFO] Top Bar selected $($p.Name); focused-app typing/readback verification follows.")
+  Write-Host "[INFO] Top Bar selected $($p.Name); focused-app typing/readback verification follows."
 }
 
 function Stop-ActivationHost {
@@ -470,9 +472,9 @@ function Activate-Profile($p) {
     Start-Sleep -Milliseconds 500
     Assert-ActivationHostAlive
 
-    # Verify through a separate TSF manager instance; do not infer activation
-    # merely from process start or a fixed delay.
-    Invoke-TopbarProcessBounded -FilePath $activator -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
+    # The activation host validates a stable profile transition itself
+    # before it remains alive. The focused application's physical typing and
+    # exact text readback below prove the selected profile actually works.
   }
   $script:ProfileActivationCount++
   $script:LastActivatedProfileGuid = $p.Guid
