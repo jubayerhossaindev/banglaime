@@ -21,7 +21,8 @@ namespace suborno::tsf {
 
 namespace {
 
-void TraceTsfActivation(const char* phase, HRESULT result = S_OK, WPARAM key = 0) {
+void TraceTsfActivation(const char* phase, HRESULT result = S_OK,
+                        WPARAM key = 0, const GUID* profile = nullptr) {
   // Resolve the opt-in diagnostic destination once. In normal installations
   // this leaves the hot keyboard path with only a cached empty-string check.
   static const std::wstring diagnosticPath = [] {
@@ -38,14 +39,26 @@ void TraceTsfActivation(const char* phase, HRESULT result = S_OK, WPARAM key = 0
   DWORD sessionId = 0;
   (void)ProcessIdToSessionId(GetCurrentProcessId(), &sessionId);
 
-  char line[512]{};
+  char profileText[40]{};
+  if (profile) {
+    wchar_t wideProfileText[40]{};
+    if (StringFromGUID2(*profile, wideProfileText,
+                        static_cast<int>(ARRAYSIZE(wideProfileText))) > 0) {
+      (void)WideCharToMultiByte(CP_UTF8, 0, wideProfileText, -1,
+                                profileText, static_cast<int>(ARRAYSIZE(profileText)),
+                                nullptr, nullptr);
+    }
+  }
+
+  char line[640]{};
   const int lineLength = std::snprintf(
       line, sizeof(line),
-      "pid=%lu tid=%lu session=%lu exe=%s %s hr=0x%08lX key=0x%08llX\n",
+      "pid=%lu tid=%lu session=%lu exe=%s %s hr=0x%08lX key=0x%08llX%s%s\n",
       static_cast<unsigned long>(GetCurrentProcessId()),
       static_cast<unsigned long>(GetCurrentThreadId()),
       static_cast<unsigned long>(sessionId), executablePath, phase,
-      static_cast<unsigned long>(result), static_cast<unsigned long long>(key));
+      static_cast<unsigned long>(result), static_cast<unsigned long long>(key),
+      profile ? " profile=" : "", profile ? profileText : "");
   if (lineLength <= 0 || static_cast<size_t>(lineLength) >= sizeof(line)) return;
 
   HANDLE file = CreateFileW(diagnosticPath.c_str(), FILE_APPEND_DATA,
@@ -765,7 +778,7 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid,
                                      _In_ BOOL isActivated) {
   TraceTsfActivation(isActivated ? "OnActivated profile enabled" :
                                    "OnActivated profile disabled",
-                     S_OK, guidProfile.Data1);
+                     S_OK, guidProfile.Data1, &guidProfile);
   if (!IsEqualCLSID(clsid, SubornoTSFCLSID)) return S_OK;
 
   using suborno::engine::LayoutId;
