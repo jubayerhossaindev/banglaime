@@ -357,10 +357,16 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
 
   ITfInputProcessorProfileMgr* manager = nullptr;
   HRESULT result = CreateProfileManager(&manager);
-  // BornoTSF registers and activates every layout under the Bengali
-  // (Bangladesh) TSF language ID, regardless of the currently selected
-  // substitute keyboard layout.
-  constexpr LANGID activationLanguageId = TEXTSERVICE_LANGID;
+  LANGID activationLanguageId = 0;
+  if (SUCCEEDED(result)) {
+    result = GetCurrentInputLanguage(&activationLanguageId);
+    if (result == S_OK && activationLanguageId != TEXTSERVICE_LANGID) {
+      // BornoTSF owns a Bengali (Bangladesh) profile. TSF cannot immediately
+      // activate it while an unrelated input language (for example en-US)
+      // is current. Do not synthesize a 0x0409 profile alias.
+      result = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    }
+  }
   if (SUCCEEDED(result)) {
     TF_INPUTPROCESSORPROFILE previousProfile{};
     const HRESULT captureResult =
