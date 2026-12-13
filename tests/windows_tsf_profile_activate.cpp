@@ -1216,10 +1216,41 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   if (verifyActiveProfile) {
-    // Verify from a separate process through the profile manager's active
-    // keyboard-profile view. GetActiveLanguageProfile is a per-service query;
-    // GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD) is the cross-process session
-    // state that a newly launched TSF application must observe.
+    // GetActiveProfile returns the current active profile for the verifier's
+    // input-language context. A fresh process normally starts under en-US,
+    // so prepare the same bn-BD (0x0845) context used by the target editor
+    // before asking TSF which keyboard profile is active.
+    BengaliTestLanguageContext languageContext;
+    hr = languageContext.Prepare(false);
+    if (hr != S_OK) {
+      std::wcerr << L"FAIL: could not prepare Bengali (Bangladesh) context for fresh-process verification; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    ITfInputProcessorProfiles* languageProfiles = nullptr;
+    hr = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfiles,
+        reinterpret_cast<void**>(&languageProfiles));
+    LANGID currentLanguage = 0;
+    if (SUCCEEDED(hr) && languageProfiles) {
+      hr = languageProfiles->GetCurrentLanguage(&currentLanguage);
+    } else if (SUCCEEDED(hr)) {
+      hr = E_UNEXPECTED;
+    }
+    if (languageProfiles) languageProfiles->Release();
+    if (hr != S_OK || currentLanguage != TEXTSERVICE_LANGID) {
+      std::wcerr << L"FAIL: fresh-process verifier did not enter Bengali (Bangladesh) LANGID 0x0845; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr)
+                 << L"; actual=0x" << currentLanguage
+                 << L"; expected=0x" << TEXTSERVICE_LANGID << L"\\n";
+      languageContext.Cleanup();
+      CoUninitialize();
+      return 1;
+    }
+
     ITfInputProcessorProfileMgr* profileManager = nullptr;
     hr = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
@@ -1227,8 +1258,10 @@ int wmain(int argc, wchar_t** argv) {
         reinterpret_cast<void**>(&profileManager));
     if (FAILED(hr) || !profileManager) {
       std::wcerr << L"FAIL: could not create ITfInputProcessorProfileMgr for fresh-process verification; HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+                 << std::hex << static_cast<unsigned long>(hr) << L"\\n";
       if (profileManager) profileManager->Release();
+      languageContext.Cleanup();
+      CoUninitialize();
       return 1;
     }
 
@@ -1248,21 +1281,25 @@ int wmain(int argc, wchar_t** argv) {
       wchar_t activeGuid[64]{};
       StringFromGUID2(activeProfile.clsid, activeClsid, ARRAYSIZE(activeClsid));
       StringFromGUID2(activeProfile.guidProfile, activeGuid, ARRAYSIZE(activeGuid));
-      std::wcerr << L"FAIL: fresh process does not observe the requested Suborno keyboard profile. Expected "
+      std::wcerr << L"FAIL: fresh process with Bengali context does not observe the requested Suborno keyboard profile. Expected "
                  << selected->name << L"; query HRESULT=0x" << std::hex
                  << static_cast<unsigned long>(queryResult)
+                 << L"; verifier LANGID=0x" << currentLanguage
                  << L"; active type=" << std::dec << activeProfile.dwProfileType
-                 << L"; LANGID=0x" << std::hex << activeProfile.langid
+                 << L"; active LANGID=0x" << std::hex << activeProfile.langid
                  << L"; CLSID=" << activeClsid
                  << L"; profile=" << activeGuid
-                 << L"; flags=0x" << activeProfile.dwFlags << L"\n";
+                 << L"; flags=0x" << activeProfile.dwFlags << L"\\n";
+      languageContext.Cleanup();
+      CoUninitialize();
       return 1;
     }
 
-    std::wcout << L"[PASS] Fresh process sees active keyboard profile: "
+    std::wcout << L"[PASS] Fresh process with Bengali (Bangladesh) input context sees active keyboard profile: "
                << selected->name << L"; LANGID=0x" << std::hex
                << activeProfile.langid << L"; flags=0x"
-               << activeProfile.dwFlags << L"\n";
+               << activeProfile.dwFlags << L"\\n";
+    languageContext.Cleanup();
     CoUninitialize();
     return 0;
   }
