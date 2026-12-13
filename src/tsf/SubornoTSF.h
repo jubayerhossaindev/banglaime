@@ -171,6 +171,7 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
   void UpdateLanguageBarOnSetFocus(ITfDocumentMgr* documentManager) noexcept;
 
   ITfThreadMgr* pThreadMgr_ = nullptr;
+  ITfDocumentMgr* pDocMgrLastFocused_ = nullptr;
   TfClientId tfClientId_ = TF_CLIENTID_NULL;
   DWORD activateFlags_ = 0;
 
