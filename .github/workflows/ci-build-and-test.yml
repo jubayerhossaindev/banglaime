@@ -215,6 +215,15 @@ jobs:
           Write-Host "WordPad executable: $wordPad"
           Write-Host "PASS: Suborno 1.0.8 installed and WordPad is available."
 
+      - name: Select Bengali (Bangladesh) TSF language for WordPad typing
+        shell: pwsh
+        run: |
+          $verifier = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
+          & $verifier --set-current-language 0x0845
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows TSF could not select Bengali (Bangladesh) LANGID 0x0845 for the WordPad test."
+          }
+
       - name: Verify real Bengali typing in WordPad with all five layouts
         shell: pwsh
         run: |
@@ -525,13 +534,22 @@ jobs:
           Set-Content -LiteralPath $sentinelFile -Value "delete-me"
           Write-Host "PASS: fresh 1.0.8 installed; COM registration, five Bengali 0x0845 profiles and uninstall markers verified."
 
-      - name: Verify BornoTSF profile mapping and absence of a Suborno tray indicator
+      - name: Verify BornoTSF profile mapping and System Tray capability
         shell: pwsh
         run: |
           $verifier = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
           & $verifier --verify-registration
           if ($LASTEXITCODE -ne 0) {
-            throw "BornoTSF profile mapping / no-tray-indicator verification failed."
+            throw "BornoTSF profile mapping / System Tray capability verification failed."
+          }
+
+      - name: Select Bengali (Bangladesh) input language for Borno-style typing E2E
+        shell: pwsh
+        run: |
+          $verifier = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
+          & $verifier --set-current-language 0x0845
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows TSF could not select Bengali (Bangladesh) LANGID 0x0845 for this isolated typing test."
           }
 
       - name: Verify all five layouts type under Bengali TSF profiles with the English (US) substitute
