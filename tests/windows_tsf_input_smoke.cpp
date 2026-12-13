@@ -385,23 +385,11 @@ class BengaliSmokeLanguageContext final {
     if (FAILED(hr)) return hr;
     threadManagerActive_ = true;
 
-    ITfInputProcessorProfileMgr* profileManager = nullptr;
-    hr = CoCreateInstance(
-        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-        IID_ITfInputProcessorProfileMgr,
-        reinterpret_cast<void**>(&profileManager));
-    if (FAILED(hr) || !profileManager) {
-      if (profileManager) profileManager->Release();
-      return FAILED(hr) ? hr : E_UNEXPECTED;
-    }
-
-    const HRESULT keyboardProfileResult = profileManager->ActivateProfile(
-        TF_PROFILETYPE_KEYBOARDLAYOUT, TEXTSERVICE_LANGID,
-        CLSID_NULL, GUID_NULL, banglaLayout,
-        TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE);
-    profileManager->Release();
-    if (FAILED(keyboardProfileResult)) return keyboardProfileResult;
-
+    // Do not activate TF_PROFILETYPE_KEYBOARDLAYOUT here: that would select
+    // the native Bangla physical keyboard and override Suborno's registered
+    // English (US) substitute. ChangeCurrentLanguage selects only the
+    // Bengali (Bangladesh) TSF language context; the TIP profile is activated
+    // by RunLayoutTest below.
     ITfInputProcessorProfiles* languageProfiles = nullptr;
     hr = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
