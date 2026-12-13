@@ -20,6 +20,8 @@ constexpr wchar_t kClsidRegistryPath[] =
     L"CLSID\\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}";
 constexpr wchar_t kFailureEnvironmentVariable[] =
     L"SUBORNO_TSF_TEST_FAIL_UNREGISTER";
+constexpr LANGID kLegacyEnglishCompatibilityLangId =
+    MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
 const std::array<const GUID*, 5> kProfileGuids = {
     &suborno::tsf::GuidProfileSuborno,
     &suborno::tsf::GuidProfileAvroPhonetic,
@@ -58,10 +60,13 @@ bool IsComRegistrationPresent(bool* isPresent) {
 }
 
 bool ReadRegisteredProfiles(std::array<bool, 5>* registeredProfiles, LANGID languageId) {
-  if (!registeredProfiles || languageId != TEXTSERVICE_LANGID) return false;
+  if (!registeredProfiles ||
+      (languageId != TEXTSERVICE_LANGID &&
+       languageId != kLegacyEnglishCompatibilityLangId)) return false;
   registeredProfiles->fill(false);
 
-  constexpr const wchar_t* languageKey = L"0x00000845";
+  const wchar_t* languageKey =
+      languageId == TEXTSERVICE_LANGID ? L"0x00000845" : L"0x00000409";
   const std::wstring profileRegistryBase =
       std::wstring(L"SOFTWARE\\Microsoft\\CTF\\TIP\\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\\LanguageProfile\\") +
       languageKey;
@@ -120,7 +125,7 @@ void PrintProfileRegistrationDiagnostics() {
                << std::hex << static_cast<unsigned long>(hr) << L"\n";
   } else {
     for (const LANGID languageId :
-         std::array<LANGID, 1>{TEXTSERVICE_LANGID}) {
+         std::array<LANGID, 2>{TEXTSERVICE_LANGID, kLegacyEnglishCompatibilityLangId}) {
       for (const GUID* guid : kProfileGuids) {
         TF_INPUTPROCESSORPROFILE profile{};
         hr = manager->GetProfile(
@@ -213,7 +218,9 @@ bool ComRegistrationMatches(bool expected) {
 }
 
 bool ReadEnabledProfiles(std::array<bool, 5>* enabledProfiles, LANGID languageId) {
-  if (!enabledProfiles || languageId != TEXTSERVICE_LANGID) return false;
+  if (!enabledProfiles ||
+      (languageId != TEXTSERVICE_LANGID &&
+       languageId != kLegacyEnglishCompatibilityLangId)) return false;
   enabledProfiles->fill(false);
 
   ITfInputProcessorProfiles* profiles = nullptr;
@@ -257,6 +264,12 @@ bool EnabledProfilesMatch(const std::array<bool, 5>& expected, LANGID languageId
   for (const bool value : expected) std::wcerr << L" " << (value ? L"1" : L"0");
   std::wcerr << L"\n";
   return false;
+}
+
+bool LegacyEnglishAliasesAreAbsent() {
+  constexpr std::array<bool, 5> none{false, false, false, false, false};
+  return ProfilesMatch(none, kLegacyEnglishCompatibilityLangId) &&
+      EnabledProfilesMatch(none, kLegacyEnglishCompatibilityLangId);
 }
 
 void PrintResult(const wchar_t* label, HRESULT hr) {
@@ -333,7 +346,7 @@ int wmain(int argc, wchar_t** argv) {
       std::wcerr << L"[FAIL] New registration did not enable all five Bengali profiles under LANGID 0x0845.\n";
       break;
     }
-    std::wcout << L"[PASS] Five Bengali profiles and English LANGID aliases are registered and enabled.\n";
+    std::wcout << L"[PASS] Five Bengali profiles under LANGID 0x0845 are registered; legacy English aliases are absent.\n";
 
     if (!SetFailureMode(L"profiles")) break;
     hr = unregisterServer();
