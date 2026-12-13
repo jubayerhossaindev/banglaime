@@ -370,12 +370,6 @@ public static class SubornoPhysicalKeyboard {
   }
   public static void Press(byte vk){Key(vk,false);Key(vk,true);}
   public static void Chord(byte modifier,byte key){Key(modifier,false);Press(key);Key(modifier,true);}
-  public static void PressWindowsSpace(){
-    Key(0x5B,false);
-    try { Thread.Sleep(50); Press(0x20); Thread.Sleep(250); }
-    finally { Key(0x5B,true); }
-    Thread.Sleep(350);
-  }
   public static void Type(string text,IntPtr hkl) {
     foreach(char c in text) {
       if(c==' '){Press(0x20);Thread.Sleep(50);continue;}
@@ -767,105 +761,155 @@ function Write-TsfActivationDiagnostics(
     Write-Host "[DIAG] No target-process trace lines; this is diagnostic only. The required acceptance check is real keyboard input followed by exact Unicode readback."
   }
 }
-function Get-ActiveSubornoProfileGuid {
-  $output = & $activator --query-active-suborno-profile 2>&1 | Out-String
-  if ($LASTEXITCODE -ne 0) {
-    throw "Read-only Suborno active-profile query failed: $output"
+function Get-ActiveKeyboardProfileSnapshot {
+  $output = & $activator --query-active-keyboard-profile 2>&1 | Out-String
+  $exitCode = $LASTEXITCODE
+  if ($exitCode -ne 0) {
+    throw "Fresh GetActiveProfile observer failed (exit $exitCode): $output"
   }
-  if ($output -match '(?im)^ACTIVE_PROFILE=NONE\s*$') { return $null }
-  $languageMatch = [regex]::Match($output, '(?im)^ACTIVE_PROFILE_LANGID=0x([0-9A-F]+)\s*$')
-  $match = [regex]::Match($output, '(?im)^ACTIVE_PROFILE_GUID=(\{[0-9A-F-]{36}\})\s*$')
-  if (-not $languageMatch.Success -or
-      [Convert]::ToInt32($languageMatch.Groups[1].Value, 16) -ne 0x0845 -or
-      -not $match.Success) {
-    throw "Read-only active-profile query did not return a Suborno GUID under LANGID 0x0845: $output"
+  if ($output -match '(?im)^ACTIVE_KEYBOARD_PROFILE=NONE\s*$') { return $null }
+
+  $session = [regex]::Match($output, '(?im)^OBSERVER_SESSION_ID=(\d+)\s*$')
+  $type = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_TYPE=(\d+)\s*$')
+  $lang = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_LANGID=0x([0-9A-F]+)\s*$')
+  $clsid = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_CLSID=(\{[0-9A-F-]{36}\})\s*$')
+  $guid = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_GUID=(\{[0-9A-F-]{36}\})\s*$')
+  $flags = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_FLAGS=0x([0-9A-F]+)\s*$')
+  $active = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_IS_ACTIVE=(\d+)\s*$')
+  $enabled = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_IS_ENABLED=(\d+)\s*$')
+  $substitute = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_SUBSTITUTE=0x([0-9A-F]+)\s*$')
+  $hkl = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_HKL=0x([0-9A-F]+)\s*$')
+
+  if (-not $session.Success -or -not $type.Success -or -not $lang.Success -or
+      -not $clsid.Success -or -not $guid.Success -or -not $flags.Success -or
+      -not $active.Success -or -not $enabled.Success -or
+      -not $substitute.Success -or -not $hkl.Success) {
+    throw "Fresh GetActiveProfile observer returned incomplete fields: $output"
   }
-  return $match.Groups[1].Value.ToUpperInvariant()
+
+  [pscustomobject]@{
+    SessionId = [int]$session.Groups[1].Value
+    ProfileType = [int]$type.Groups[1].Value
+    LangId = [Convert]::ToInt32($lang.Groups[1].Value,16)
+    Clsid = $clsid.Groups[1].Value.ToUpperInvariant()
+    Guid = $guid.Groups[1].Value.ToUpperInvariant()
+    Flags = [Convert]::ToUInt32($flags.Groups[1].Value,16)
+    IsActive = ([int]$active.Groups[1].Value -eq 1)
+    IsEnabled = ([int]$enabled.Groups[1].Value -eq 1)
+    SubstituteHkl = [Convert]::ToInt64($substitute.Groups[1].Value,16)
+    Hkl = [Convert]::ToInt64($hkl.Groups[1].Value,16)
+  }
 }
 
-function Select-SubornoProfileThroughWindowsInputSwitcher(
-  $p,
-  [IntPtr]$TargetWindow,
-  [string]$ApplicationName
-) {
-  if ($TargetWindow -eq [IntPtr]::Zero) {
-    throw "$ApplicationName cannot select a Suborno profile for a null target HWND."
-  }
+function Get-ActiveSubornoProfileGuid {
+  $snapshot = Get-ActiveKeyboardProfileSnapshot
+  if ($null -eq $snapshot) { return $null }
+  $expectedClsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+  if ($snapshot.ProfileType -ne 1 -or $snapshot.LangId -ne 0x0845 -or
+      $snapshot.Clsid -cne $expectedClsid -or
+      -not $snapshot.IsActive -or -not $snapshot.IsEnabled) { return $null }
+  return $snapshot.Guid
+}
 
+function Wait-ForActiveSubornoProfile($p,[int]$TimeoutSeconds = 20) {
   $expectedGuid = $p.Guid.ToUpperInvariant()
-  $initialHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
-  if ([int]($initialHkl.ToInt64() -band 0xFFFF) -ne 0x0845) {
-    throw "$ApplicationName target thread is not bn-BD (0x0845) before Windows profile selection; HKL=0x$($initialHkl.ToInt64().ToString('X'))."
-  }
-
-  $beforeGuid = Get-ActiveSubornoProfileGuid
-  $leftExpectedProfile = ($beforeGuid -ne $expectedGuid)
-  Write-Host "[DIAG] $ApplicationName input switcher initial GUID=$beforeGuid; expected=$expectedGuid."
-
-  # A real transition away and back prevents a stale already-selected state
-  # from being mistaken for a target-app activation.
-  $deadline = [DateTime]::UtcNow.AddSeconds(25)
-  for ($attempt = 1; $attempt -le 32 -and [DateTime]::UtcNow -lt $deadline; $attempt++) {
-    [SubornoPhysicalKeyboard]::PressWindowsSpace()
-    $activeGuid = Get-ActiveSubornoProfileGuid
-    $threadHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
-    Write-Host "[DIAG] $ApplicationName switcher step=$attempt GUID=$activeGuid; target HKL=0x$($threadHkl.ToInt64().ToString('X'))."
-
-    if ($activeGuid -ne $expectedGuid) {
-      $leftExpectedProfile = $true
-      continue
-    }
-    if (-not $leftExpectedProfile) { continue }
-
-    $stable = $true
-    for ($sample = 0; $sample -lt 3; $sample++) {
-      Start-Sleep -Milliseconds 120
-      if ((Get-ActiveSubornoProfileGuid) -ne $expectedGuid) {
-        $stable = $false
-        break
+  $expectedClsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+  $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+  $consecutive = 0
+  $last = $null
+  do {
+    $last = Get-ActiveKeyboardProfileSnapshot
+    $matches = $null -ne $last -and
+      $last.SessionId -eq $script:InteractiveSessionId -and
+      $last.ProfileType -eq 1 -and $last.LangId -eq 0x0845 -and
+      $last.Clsid -ceq $expectedClsid -and $last.Guid -ceq $expectedGuid -and
+      $last.IsActive -and $last.IsEnabled
+    if ($matches) {
+      $consecutive++
+      if ($consecutive -ge 2) {
+        Write-Host ("[PASS] Fresh GetActiveProfile observer: session={0}; LANGID=0x{1:X}; CLSID={2}; GUID={3}; flags=0x{4:X}; ACTIVE=1; ENABLED=1; substitute HKL=0x{5:X}." -f $last.SessionId,$last.LangId,$last.Clsid,$last.Guid,$last.Flags,$last.SubstituteHkl)
+        return $last
+      }
+    } else {
+      $consecutive = 0
+      if ($null -eq $last) {
+        Write-Host "[DIAG] Fresh GetActiveProfile observer returned no active keyboard profile."
+      } else {
+        Write-Host ("[DIAG] Active profile mismatch: session={0}; LANGID=0x{1:X}; CLSID={2}; GUID={3}; flags=0x{4:X}; ACTIVE={5}; ENABLED={6}; substitute=0x{7:X}; HKL=0x{8:X}." -f $last.SessionId,$last.LangId,$last.Clsid,$last.Guid,$last.Flags,[int]$last.IsActive,[int]$last.IsEnabled,$last.SubstituteHkl,$last.Hkl)
       }
     }
-    if (-not $stable) { continue }
-
-    $substituteDeadline = [DateTime]::UtcNow.AddSeconds(5)
-    $threadHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
-    while ($threadHkl -ne $hkl -and [DateTime]::UtcNow -lt $substituteDeadline) {
-      Start-Sleep -Milliseconds 100
-      $threadHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
-    }
-    if ($threadHkl -ne $hkl) {
-      throw "$ApplicationName selected $expectedGuid, but its GUI thread did not adopt the registered US substitute HKL; actual=0x$($threadHkl.ToInt64().ToString('X')), expected=0x$($hkl.ToInt64().ToString('X'))."
-    }
-
-    $script:ProfileActivationCount++
-    $script:LastActivatedProfileGuid = $expectedGuid
-    $script:SelectedSubornoProfileGuid = $expectedGuid
-    Write-Host "[PASS] Windows input switcher selected $($p.Name) ($expectedGuid) while $ApplicationName was foreground."
-    return
-  }
-
-  $finalGuid = Get-ActiveSubornoProfileGuid
-  throw "$ApplicationName could not select $($p.Name) through the Windows input switcher; initial=$beforeGuid final=$finalGuid expected=$expectedGuid."
+    Start-Sleep -Milliseconds 400
+  } while ([DateTime]::UtcNow -lt $deadline)
+  throw "Windows did not expose the exact active/enabled Suborno profile for $($p.Name) after $TimeoutSeconds seconds. Last snapshot: $($last | ConvertTo-Json -Compress)"
 }
 
-function Ensure-SubornoProfileSelected($p, [IntPtr]$TargetWindow, [string]$ApplicationName) {
-  if (-not $UseTopbar) {
-    Select-SubornoProfileThroughWindowsInputSwitcher $p $TargetWindow $ApplicationName
-    return
+function Assert-TargetApplicationSession([IntPtr]$TargetWindow,[string]$ApplicationName) {
+  $targetPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($TargetWindow)
+  $targetProcess = Get-Process -Id $targetPid -ErrorAction Stop
+  if ($targetProcess.SessionId -ne $script:InteractiveSessionId) {
+    throw "$ApplicationName PID=$targetPid is in session $($targetProcess.SessionId), but TSF activator/ctfmon session is $script:InteractiveSessionId."
   }
-  if (-not $script:SubornoProfileSelectedBySwitcher) {
-    Select-SubornoProfileThroughWindowsInputSwitcher $p $TargetWindow $ApplicationName
-    $script:SubornoProfileSelectedBySwitcher = $true
+  if ($null -ne $script:ActivationHostProcess) {
+    $script:ActivationHostProcess.Refresh()
+    if ($script:ActivationHostProcess.HasExited) {
+      throw "The TSF FORSESSION activator exited before $ApplicationName typing completed."
+    }
+    if ($script:ActivationHostProcess.SessionId -ne $targetProcess.SessionId) {
+      throw "TSF activator session $($script:ActivationHostProcess.SessionId) differs from $ApplicationName session $($targetProcess.SessionId)."
+    }
+  }
+  Write-Host "[DIAG] $ApplicationName target PID=$targetPid; SessionId=$($targetProcess.SessionId); activator PID=$($script:ActivationHostProcess.Id)."
+  return [uint32]$targetPid
+}
+
+function Wait-ForTargetSubstituteLayout([IntPtr]$TargetWindow,[string]$ApplicationName,[int]$TimeoutSeconds = 10) {
+  $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+  $actual = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
+  while ($actual -ne $hkl -and [DateTime]::UtcNow -lt $deadline) {
+    Start-Sleep -Milliseconds 150
+    $actual = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
+  }
+  Write-Host ("[DIAG] {0} target GUI thread HKL=0x{1:X}; expected registered US substitute HKL=0x{2:X}." -f $ApplicationName,$actual.ToInt64(),$hkl.ToInt64())
+  if ($actual -ne $hkl) {
+    throw "$ApplicationName did not adopt the registered English (US) substitute HKL; actual=0x$($actual.ToInt64().ToString('X')), expected=0x$($hkl.ToInt64().ToString('X'))."
   }
 }
 
 function Activate-Profile($p) {
-  if (-not $UseTopbar) {
-    throw "Activate-Profile is reserved for Top Bar internal layout selection. Use the Windows input switcher for TSF profile selection."
+  Stop-ActivationHost
+  $arguments = '"' + $p.Guid + '" --hold-ms 300000'
+  $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
+  if ($null -eq $script:ActivationHostProcess) {
+    throw "Could not start the STA TSF FORSESSION activator for $($p.Name)."
   }
-  Select-Layout-From-Topbar $p
+  $script:ActivationHostProcess.Refresh()
+  if ($script:ActivationHostProcess.HasExited) {
+    throw "TSF activator exited immediately for $($p.Name), exit code $($script:ActivationHostProcess.ExitCode)."
+  }
+  if ($script:ActivationHostProcess.SessionId -ne $script:InteractiveSessionId) {
+    throw "TSF activator started in session $($script:ActivationHostProcess.SessionId), expected interactive session $script:InteractiveSessionId."
+  }
+  $null = Wait-ForActiveSubornoProfile $p 20
   $script:ProfileActivationCount++
-  $script:LastActivatedProfileGuid = $p.Guid
+  $script:LastActivatedProfileGuid = $p.Guid.ToUpperInvariant()
+  $script:SelectedSubornoProfileGuid = $p.Guid.ToUpperInvariant()
+  Write-Host "[PASS] Session TSF activation requested for $($p.Name); STA activator PID=$($script:ActivationHostProcess.Id) remains alive with its message pump."
+}
+
+function Ensure-SubornoProfileSelected($p,[IntPtr]$TargetWindow,[string]$ApplicationName) {
+  if ($UseTopbar) {
+    if (-not $script:SubornoProfileSelectedBySwitcher) {
+      Activate-Profile $profiles[0]
+      $script:SubornoProfileSelectedBySwitcher = $true
+    }
+    Select-Layout-From-Topbar $p
+    return
+  }
+  if ((Get-ActiveSubornoProfileGuid) -cne $p.Guid.ToUpperInvariant()) {
+    Activate-Profile $p
+  }
+  Assert-TargetApplicationSession $TargetWindow $ApplicationName | Out-Null
+  Wait-ForTargetSubstituteLayout $TargetWindow $ApplicationName
 }
 function Type-Text($text) {
   [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
