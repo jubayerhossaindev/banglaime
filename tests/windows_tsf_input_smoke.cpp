@@ -454,14 +454,6 @@ class BengaliSmokeLanguageContext final {
 }  // namespace
 
 int RunSmokeTest() {
-  BengaliSmokeLanguageContext languageContext;
-  const HRESULT languageContextResult = languageContext.Prepare();
-  if (languageContextResult != S_OK) {
-    std::cerr << "FAIL: could not prepare a Bengali (Bangladesh) input-language context in the Rich Edit test process; HRESULT=0x"
-              << std::hex << static_cast<unsigned long>(languageContextResult) << "\\n";
-    return 1;
-  }
-
   ConfigureServiceDiagnostics();
 
   int exitCode = 1;
@@ -553,23 +545,6 @@ int RunSmokeTest() {
     return 1;
   }
 
-  LANGID currentLanguage = 0;
-  hr = languageProfiles->GetCurrentLanguage(&currentLanguage);
-  languageProfiles->Release();
-  if (hr != S_OK || currentLanguage != TEXTSERVICE_LANGID) {
-    std::cerr << "[FAIL] The Rich Edit smoke test must run with Bengali (Bangladesh) "
-              << "as the current input language; HRESULT=0x" << std::hex
-              << static_cast<unsigned long>(hr) << ", LANGID=0x"
-              << currentLanguage << "\\n";
-    profileManager->Release();
-    DestroyWindow(hostWindow);
-    FreeLibrary(richEditModule);
-
-    return 1;
-  }
-  std::cout << "[PASS] Current input language is Bengali (Bangladesh), LANGID 0x0845; "
-            << "built-in US is loaded only as the substitute keyboard.\\n";
-
   // TSF requires the target editor to be the active foreground text store.
   BOOL activationFocusRequest = FALSE;
   if (!ActivateTestEditorFocus(hostWindow, editControl, &activationFocusRequest)) {
@@ -581,12 +556,50 @@ int RunSmokeTest() {
               << ", active=" << GetActiveWindow()
               << ", focus=" << GetFocus()
               << ", edit=" << editControl << '\n';
+    languageProfiles->Release();
     profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
 
     return 1;
   }
+
+  // Create the TSF thread manager and change the input language only after
+  // the Rich Edit window has been shown and is the focused text store. Window
+  // activation can inherit the foreground application's input language, so
+  // doing this before CreateWindow/SetFocus can silently revert to en-US.
+  BengaliSmokeLanguageContext languageContext;
+  const HRESULT languageContextResult = languageContext.Prepare();
+  if (languageContextResult != S_OK) {
+    std::cerr << "[FAIL] Could not prepare Bengali (Bangladesh) input language "
+              << "after Rich Edit focus; HRESULT=0x" << std::hex
+              << static_cast<unsigned long>(languageContextResult)
+              << "; thread HKL=0x" << reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0))
+              << "\\n";
+    languageProfiles->Release();
+    profileManager->Release();
+    DestroyWindow(hostWindow);
+    FreeLibrary(richEditModule);
+    return 1;
+  }
+
+  LANGID currentLanguage = 0;
+  hr = languageProfiles->GetCurrentLanguage(&currentLanguage);
+  if (hr != S_OK || currentLanguage != TEXTSERVICE_LANGID) {
+    std::cerr << "[FAIL] Rich Edit current input language is not Bengali (Bangladesh) "
+              << "after focus-bound context setup; HRESULT=0x" << std::hex
+              << static_cast<unsigned long>(hr) << ", LANGID=0x"
+              << currentLanguage << ", thread HKL=0x"
+              << reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) << "\\n";
+    languageProfiles->Release();
+    profileManager->Release();
+    DestroyWindow(hostWindow);
+    FreeLibrary(richEditModule);
+    return 1;
+  }
+  languageProfiles->Release();
+  std::cout << "[PASS] Focused Rich Edit thread uses Bengali (Bangladesh) LANGID 0x0845; "
+            << "built-in US is loaded only as the substitute keyboard.\\n";
 
   const std::array<LayoutTestCase, 5> testCases = {{
       {&suborno::tsf::GuidProfileSuborno, "Borno Phonetic", "ami ", L"আমি "},
