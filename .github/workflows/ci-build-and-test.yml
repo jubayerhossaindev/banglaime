@@ -713,8 +713,6 @@ jobs:
           $ErrorActionPreference = "Stop"
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
-          Add-Type -AssemblyName UIAutomationClient
-          Add-Type -AssemblyName UIAutomationTypes
 
           $explorer = Get-Process -Name "explorer" -ErrorAction SilentlyContinue
           if (-not [Environment]::UserInteractive -or -not $explorer) {
@@ -757,31 +755,7 @@ jobs:
           Write-Host "DIAGNOSTIC: captured the complete Windows desktop after Top Bar Borno/Avro typing: $imagePath"
           Write-Host "Screen bounds: $($bounds.Width)x$($bounds.Height); working area: $($screen.WorkingArea)"
 
-          $uiaPath = Join-Path $env:RUNNER_TEMP "suborno-taskbar-uia.txt"
-          $taskbarHandle = [SubornoTaskbarNative]::FindWindow("Shell_TrayWnd", $null)
-          $uiaLines = [System.Collections.Generic.List[string]]::new()
-          if ($taskbarHandle -ne [IntPtr]::Zero) {
-            $taskbar = [System.Windows.Automation.AutomationElement]::FromHandle($taskbarHandle)
-            $elements = $taskbar.FindAll(
-              [System.Windows.Automation.TreeScope]::Descendants,
-              [System.Windows.Automation.Condition]::TrueCondition
-            )
-            $uiaLines.Add("Taskbar UI Automation descendants: $($elements.Count)")
-            $limit = [Math]::Min($elements.Count, 600)
-            for ($index = 0; $index -lt $limit; $index++) {
-              $element = $elements.Item($index)
-              $current = $element.Current
-              $name = ($current.Name -replace "[\r\n\t]", " ").Trim()
-              $automationId = ($current.AutomationId -replace "[\r\n\t]", " ").Trim()
-              $className = ($current.ClassName -replace "[\r\n\t]", " ").Trim()
-              $uiaLines.Add("Name='$name' AutomationId='$automationId' ClassName='$className' ControlType='$($current.ControlType.ProgrammaticName)'")
-            }
-          } else {
-            $uiaLines.Add("Shell_TrayWnd was not found; screenshot remains available for visual inspection.")
-          }
-          Set-Content -LiteralPath $uiaPath -Value $uiaLines -Encoding UTF8
-          Write-Host "DIAGNOSTIC: Taskbar UI Automation inventory saved: $uiaPath"
-          Write-Host "This evidence is for visual/UI inspection; screenshot capture alone is not a PASS assertion that the Input Indicator is absent."
+          Write-Host "DIAGNOSTIC ONLY: screenshot capture does not itself assert that the Input Indicator is absent."
 
       - name: Keep desktop-typing runner isolated from uninstall lifecycle
         shell: pwsh
@@ -803,7 +777,6 @@ jobs:
             ${{ runner.temp }}/suborno-topbar-click-typing.stdout.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
             ${{ runner.temp }}/suborno-taskbar-input-indicator.png
-            ${{ runner.temp }}/suborno-taskbar-uia.txt
             ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn
 
