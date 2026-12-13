@@ -389,15 +389,17 @@ int wmain() {
   ShowWindow(hostWindow, SW_SHOW);
   UpdateWindow(hostWindow);
 
-  HKL keyboardLayout = LoadKeyboardLayoutW(L"00000409", KLF_ACTIVATE | KLF_NOTELLSHELL);
+  // BornoTSF loads the built-in US keyboard as a substitute layout; it
+  // does not activate en-US as the current input language. Keep that identity
+  // separate from the Bengali (Bangladesh) TSF profile LANGID 0x0845.
+  HKL keyboardLayout = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
   if (!keyboardLayout) {
-    std::cerr << "[FAIL] English (United States) keyboard layout is unavailable.\n";
+    std::cerr << "[FAIL] Built-in English (US) substitute keyboard layout is unavailable.\\n";
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
     CoUninitialize();
     return 1;
   }
-  ActivateKeyboardLayout(keyboardLayout, KLF_SETFORPROCESS);
 
   ITfInputProcessorProfileMgr* profileManager = nullptr;
   HRESULT hr = CoCreateInstance(
@@ -412,6 +414,38 @@ int wmain() {
     return 1;
   }
 
+  ITfInputProcessorProfiles* languageProfiles = nullptr;
+  hr = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&languageProfiles));
+  if (FAILED(hr) || !languageProfiles) {
+    std::cerr << "[FAIL] Could not query the current TSF input language. HRESULT=0x"
+              << std::hex << static_cast<unsigned long>(hr) << "\\n";
+    if (languageProfiles) languageProfiles->Release();
+    profileManager->Release();
+    DestroyWindow(hostWindow);
+    FreeLibrary(richEditModule);
+    CoUninitialize();
+    return 1;
+  }
+
+  LANGID currentLanguage = 0;
+  hr = languageProfiles->GetCurrentLanguage(&currentLanguage);
+  languageProfiles->Release();
+  if (hr != S_OK || currentLanguage != TEXTSERVICE_LANGID) {
+    std::cerr << "[FAIL] The Rich Edit smoke test must run with Bengali (Bangladesh) "
+              << "as the current input language; HRESULT=0x" << std::hex
+              << static_cast<unsigned long>(hr) << ", LANGID=0x"
+              << currentLanguage << "\\n";
+    profileManager->Release();
+    DestroyWindow(hostWindow);
+    FreeLibrary(richEditModule);
+    CoUninitialize();
+    return 1;
+  }
+  std::cout << "[PASS] Current input language is Bengali (Bangladesh), LANGID 0x0845; "
+            << "built-in US is loaded only as the substitute keyboard.\\n";
+
   // TSF requires the target editor to be the active foreground text store.
   BOOL activationFocusRequest = FALSE;
   if (!ActivateTestEditorFocus(hostWindow, editControl, &activationFocusRequest)) {
@@ -423,7 +457,7 @@ int wmain() {
               << ", active=" << GetActiveWindow()
               << ", focus=" << GetFocus()
               << ", edit=" << editControl << '\n';
-    profileManager->Release();    profileManager->Release();
+    profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
     CoUninitialize();
