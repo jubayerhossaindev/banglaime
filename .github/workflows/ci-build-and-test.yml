@@ -759,9 +759,13 @@ jobs:
           # Close any remaining desktop-test applications through a separate,
           # graceful-only operation. It cannot force-close anything and protects
           # the PowerShell/runner parent process chain.
-          $remainingAppCleanup = Start-Process -FilePath $installedCleanupHelper -ArgumentList ('"' + $installDir + '" --graceful-only') -Wait -PassThru -NoNewWindow
+          $remainingAppStdout = Join-Path $env:RUNNER_TEMP "suborno-uninstall-graceful.stdout.log"
+          $remainingAppStderr = Join-Path $env:RUNNER_TEMP "suborno-uninstall-graceful.stderr.log"
+          $remainingAppCleanup = Start-Process -FilePath $installedCleanupHelper -ArgumentList ('"' + $installDir + '" --graceful-only') -Wait -PassThru -RedirectStandardOutput $remainingAppStdout -RedirectStandardError $remainingAppStderr
+          if (Test-Path $remainingAppStdout) { Get-Content $remainingAppStdout }
+          if (Test-Path $remainingAppStderr) { Get-Content $remainingAppStderr }
           if ($remainingAppCleanup.ExitCode -ne 0) {
-            throw "Graceful-only cleanup could not release remaining test-app TSF DLL users; exit code $($remainingAppCleanup.ExitCode)."
+            throw "Graceful-only cleanup could not safely release remaining test-app TSF DLL users; exit code $($remainingAppCleanup.ExitCode). Review the captured Restart Manager diagnostics above."
           }
           Write-Host "PASS: all remaining test-app DLL users were gracefully closed without force-close or runner shutdown."
 
