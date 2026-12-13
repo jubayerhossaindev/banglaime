@@ -308,10 +308,11 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClien
   TraceTsfActivation("InitFunctionProvider succeeded");
 
   if (!InitLanguageBarItem()) {
-    TraceTsfActivation("InitLanguageBarItem unavailable", E_FAIL);
-  } else {
-    TraceTsfActivation("InitLanguageBarItem succeeded");
+    TraceTsfActivation("InitLanguageBarItem failed", E_FAIL);
+    Deactivate();
+    return E_FAIL;
   }
+  TraceTsfActivation("InitLanguageBarItem succeeded");
 
   ITfDocumentMgr* pDocMgrFocus = nullptr;
   if (SUCCEEDED(pThreadMgr_->GetFocus(&pDocMgrFocus)) && pDocMgrFocus) {
