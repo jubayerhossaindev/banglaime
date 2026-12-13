@@ -345,9 +345,19 @@ bool RunLayoutTest(HWND hostWindow,
             << ", substitute HKL=0x" << reinterpret_cast<ULONG_PTR>(activeProfile.hklSubstitute)
             << ", editor thread HKL=0x" << reinterpret_cast<ULONG_PTR>(activeThreadLayout)
             << std::dec << '\n';
-  if (!activeProfile.hklSubstitute || activeThreadLayout != activeProfile.hklSubstitute) {
+  // hklSubstitute is not populated in GetActiveProfile for an
+  // INPUTPROCESSOR profile on supported Windows builds (it is meaningful for
+  // keyboard-layout profiles). The registration verifier independently
+  // checks that each Suborno TIP is registered with the built-in 00000409
+  // substitute. Here verify that Windows kept that loaded US HKL on the
+  // focused Rich Edit thread while the Bengali TIP profile is active.
+  if (activeThreadLayout != keyboardLayout) {
     std::cerr << "[FAIL] " << testCase.name
-              << " did not apply its registered substitute keyboard to the focused Rich Edit thread.\n";
+              << " did not retain the registered English (US) substitute HKL "
+              << "on the focused Rich Edit thread; actual=0x" << std::hex
+              << reinterpret_cast<ULONG_PTR>(activeThreadLayout)
+              << ", expected=0x" << reinterpret_cast<ULONG_PTR>(keyboardLayout)
+              << std::dec << ".\n";
     DumpServiceDiagnostics();
     return false;
   }
