@@ -226,7 +226,7 @@ class BengaliTestLanguageContext final {
   BengaliTestLanguageContext& operator=(const BengaliTestLanguageContext&) = delete;
   ~BengaliTestLanguageContext() { Cleanup(); }
 
-  HRESULT Prepare(bool activateTextServiceClient = true) noexcept {
+  HRESULT Prepare() noexcept {
     const int count = GetKeyboardLayoutList(0, nullptr);
     if (count <= 0) {
       const DWORD error = GetLastError();
@@ -273,23 +273,21 @@ class BengaliTestLanguageContext final {
       return HRESULT_FROM_WIN32(error != ERROR_SUCCESS ? error : ERROR_NOT_SUPPORTED);
     }
 
-    HRESULT hr = S_OK;
-    if (activateTextServiceClient) {
-      hr = CoCreateInstance(
-          CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
-          IID_ITfThreadMgr, reinterpret_cast<void**>(&threadManager_));
-      if (FAILED(hr) || !threadManager_) {
-        return FAILED(hr) ? hr : E_UNEXPECTED;
-      }
-      hr = threadManager_->Activate(&clientId_);
-      if (FAILED(hr)) return hr;
+    // TSF current-language selection requires an activated thread manager.
+    // An HKL switch alone does not guarantee GetCurrentLanguage() reports 0x0845.
+    // This fixture has no target text window, so the TSF client has no focused
+    // document context; the real editor remains the foreground typing client.
+    HRESULT hr = CoCreateInstance(
+        CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfThreadMgr, reinterpret_cast<void**>(&threadManager_));
+    if (FAILED(hr) || !threadManager_) {
+      return FAILED(hr) ? hr : E_UNEXPECTED;
     }
+    hr = threadManager_->Activate(&clientId_);
+    if (FAILED(hr)) return hr;
 
-    // Activating the language profile is a desktop-session operation. A
-    // headless helper that merely selects the profile must not also activate
-    // the TIP inside its own process; doing so creates a competing TSF client
-    // with its own foreground key-event sink instead of letting the focused
-    // Notepad/WordPad/other text application own keyboard events.
+    // Activate the already-installed Bengali keyboard layout in this desktop
+    // session, then set the TSF language context on this activated client.
     ITfInputProcessorProfileMgr* profileManager = nullptr;
     hr = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
@@ -307,15 +305,8 @@ class BengaliTestLanguageContext final {
     profileManager->Release();
     if (FAILED(keyboardProfileResult)) return keyboardProfileResult;
 
-    // The desktop profile-selector path deliberately has no ITfThreadMgr:
-    // creating one would load the TIP into this helper and register a
-    // competing foreground key sink. ChangeCurrentLanguage is documented to
-    // require a thread manager on the calling thread (otherwise E_UNEXPECTED).
-    // The workflow has already selected LANGID 0x0845 before launching this
-    // helper; ActivateLayoutProfile below independently verifies that current
-    // language before activating the requested Suborno profile.
-    if (!activateTextServiceClient) return S_OK;
-
+    // This STA keeps its thread manager active and pumps messages while the
+    // profile activator runs. It has no document window or target text store.
     ITfInputProcessorProfiles* languageProfiles = nullptr;
     hr = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
@@ -1456,7 +1447,7 @@ int wmain(int argc, wchar_t** argv) {
   // activate a TSF thread manager here. The foreground target editor (for
   // example WordPad or Notepad) must own the TSF key-event sink.
   BengaliTestLanguageContext languageContext;
-  hr = languageContext.Prepare(false);
+  hr = languageContext.Prepare();
   if (hr != S_OK) {
     std::wcerr << L"FAIL: could not prepare Bengali (Bangladesh) input language for the TSF activation fixture; HRESULT=0x"
                << std::hex << static_cast<unsigned long>(hr) << L"\\n";
