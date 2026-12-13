@@ -207,14 +207,21 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   do {
-    if (!ComRegistrationMatches(false) ||
+    // Start by repairing the exact orphaned per-user state seen on the user's
+    // PC and reproduced by CI: machine COM/CTF keys may be absent while
+    // IsEnabledLanguageProfile still reports all five Suborno profiles TRUE.
+    HRESULT hr = unregisterServer();
+    PrintResult(L"[INFO] Initial cleanup of orphaned Suborno TSF user profiles", hr);
+    if (FAILED(hr) ||
+        !ComRegistrationMatches(false) ||
         !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}) ||
         !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
-      std::wcerr << L"[FAIL] CI runner already has Suborno TSF registration; refusing to overwrite it.\n";
+      std::wcerr << L"[FAIL] Initial unregister did not clear stale Suborno profile state before test registration.\n";
       break;
     }
+    std::wcout << L"[PASS] Initial cleanup cleared any orphaned Suborno per-user TSF profiles.\n";
 
-    HRESULT hr = registerServer();
+    hr = registerServer();
     PrintResult(L"[INFO] Test-only TSF registration", hr);
     if (FAILED(hr)) {
       std::wcerr << L"[FAIL] Could not register the failure-test TSF DLL.\n";
@@ -223,8 +230,9 @@ int wmain(int argc, wchar_t** argv) {
     registrationMayRemain = true;
 
     if (!ComRegistrationMatches(true) ||
-        !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true})) {
-      std::wcerr << L"[FAIL] New registration did not retain exactly five 0x0409 profiles in the Windows TSF catalog.\n";
+        !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true}) ||
+        !EnabledProfilesMatch(std::array<bool, 5>{true, true, true, true, true})) {
+      std::wcerr << L"[FAIL] New registration did not enable and register all five 0x0409 profiles.\n";
       break;
     }
     std::wcout << L"[PASS] All five layouts registered under 0x0409.\n";
@@ -237,8 +245,9 @@ int wmain(int argc, wchar_t** argv) {
       break;
     }
     if (!ComRegistrationMatches(true) ||
-        !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true})) {
-      std::wcerr << L"[FAIL] Atomic all-profile unregister failure changed TSF catalog or COM registration state.\n";
+        !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true}) ||
+        !EnabledProfilesMatch(std::array<bool, 5>{true, true, true, true, true})) {
+      std::wcerr << L"[FAIL] Atomic all-profile unregister failure changed TSF enabled state or COM registration.\n";
       break;
     }
     std::wcout << L"[PASS] Profile failure propagated; all profiles and COM registration stayed intact and retryable.\n";
@@ -251,8 +260,9 @@ int wmain(int argc, wchar_t** argv) {
       break;
     }
     if (!ComRegistrationMatches(true) ||
-        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
-      std::wcerr << L"[FAIL] Category failure did not preserve COM registration after all TSF profiles were removed.\n";
+        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}) ||
+        !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
+      std::wcerr << L"[FAIL] Category failure did not preserve COM registration after all TSF profiles were disabled and unregistered.\n";
       break;
     }
     std::wcout << L"[PASS] Category failure propagated; COM registration remained for retry.\n";
@@ -267,8 +277,9 @@ int wmain(int argc, wchar_t** argv) {
     registrationMayRemain = false;
 
     if (!ComRegistrationMatches(false) ||
-        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
-      std::wcerr << L"[FAIL] Successful retry left COM or TSF catalog profiles registered.\n";
+        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}) ||
+        !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
+      std::wcerr << L"[FAIL] Successful retry left COM registration or enabled Suborno profiles behind.\n";
       break;
     }
 
@@ -278,8 +289,9 @@ int wmain(int argc, wchar_t** argv) {
     PrintResult(L"[INFO] Repeated unregister after successful cleanup", hr);
     if (FAILED(hr) ||
         !ComRegistrationMatches(false) ||
-        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
-      std::wcerr << L"[FAIL] Repeated unregister was not idempotent in COM, registry, and Windows TSF catalog.\n";
+        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}) ||
+        !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
+      std::wcerr << L"[FAIL] Repeated unregister was not idempotent in COM, registry, and enabled TSF state.\n";
       break;
     }
 
