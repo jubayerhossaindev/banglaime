@@ -436,6 +436,8 @@ $script:LastActivatedProfileGuid = $null
 $script:SelectedSubornoProfileGuid = $null
 $script:SubornoProfileSelectedBySwitcher = $false
 $script:ActivationHostProcess = $null
+$script:ActivationStdoutPath = $null
+$script:ActivationStderrPath = $null
 $script:SubornoTopbarProcess = $null
 $script:ProfileRecoveryChecksCompleted = $false
 
@@ -825,6 +827,18 @@ function Wait-ForActiveSubornoProfile($p,[int]$TimeoutSeconds = 20) {
   $consecutive = 0
   $last = $null
   do {
+    if ($null -ne $script:ActivationHostProcess) {
+      $script:ActivationHostProcess.Refresh()
+      if ($script:ActivationHostProcess.HasExited) {
+        $stdout = if ($script:ActivationStdoutPath -and (Test-Path $script:ActivationStdoutPath)) {
+          Get-Content -LiteralPath $script:ActivationStdoutPath -Tail 60 | Out-String
+        } else { "<no activator stdout log>" }
+        $stderr = if ($script:ActivationStderrPath -and (Test-Path $script:ActivationStderrPath)) {
+          Get-Content -LiteralPath $script:ActivationStderrPath -Tail 60 | Out-String
+        } else { "<no activator stderr log>" }
+        throw ("TSF activator PID={0} exited with code {1} before the session profile became active. STDOUT: {2} STDERR: {3}" -f $script:ActivationHostProcess.Id,$script:ActivationHostProcess.ExitCode,$stdout,$stderr)
+      }
+    }
     $last = Get-ActiveKeyboardProfileSnapshot
     $matches = $null -ne $last -and
       $last.SessionId -eq $script:InteractiveSessionId -and
@@ -847,7 +861,13 @@ function Wait-ForActiveSubornoProfile($p,[int]$TimeoutSeconds = 20) {
     }
     Start-Sleep -Milliseconds 400
   } while ([DateTime]::UtcNow -lt $deadline)
-  throw "Windows did not expose the exact active/enabled Suborno profile for $($p.Name) after $TimeoutSeconds seconds. Last snapshot: $($last | ConvertTo-Json -Compress)"
+  $stdout = if ($script:ActivationStdoutPath -and (Test-Path $script:ActivationStdoutPath)) {
+    Get-Content -LiteralPath $script:ActivationStdoutPath -Tail 80 | Out-String
+  } else { "<no activator stdout log>" }
+  $stderr = if ($script:ActivationStderrPath -and (Test-Path $script:ActivationStderrPath)) {
+    Get-Content -LiteralPath $script:ActivationStderrPath -Tail 80 | Out-String
+  } else { "<no activator stderr log>" }
+  throw ("Windows did not expose active Suborno profile for {0} after {1}s. Last snapshot: {2}. ACTIVATOR STDOUT: {3}. ACTIVATOR STDERR: {4}" -f $p.Name,$TimeoutSeconds,($last | ConvertTo-Json -Compress),$stdout,$stderr)
 }
 
 function Assert-TargetApplicationSession([IntPtr]$TargetWindow,[string]$ApplicationName) {
@@ -884,8 +904,12 @@ function Wait-ForTargetSubstituteLayout([IntPtr]$TargetWindow,[string]$Applicati
 
 function Activate-Profile($p) {
   Stop-ActivationHost
+  $logStem = "suborno-tsf-activator-" + ($p.Name -replace '[^A-Za-z0-9]+','-')
+  $script:ActivationStdoutPath = Join-Path $env:RUNNER_TEMP ($logStem + ".stdout.log")
+  $script:ActivationStderrPath = Join-Path $env:RUNNER_TEMP ($logStem + ".stderr.log")
+  Remove-Item -LiteralPath @($script:ActivationStdoutPath,$script:ActivationStderrPath) -Force -ErrorAction SilentlyContinue
   $arguments = '"' + $p.Guid + '" --hold-ms 300000'
-  $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
+  $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow -RedirectStandardOutput $script:ActivationStdoutPath -RedirectStandardError $script:ActivationStderrPath
   if ($null -eq $script:ActivationHostProcess) {
     throw "Could not start the STA TSF FORSESSION activator for $($p.Name)."
   }
