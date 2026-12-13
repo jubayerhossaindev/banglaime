@@ -387,6 +387,8 @@ int wmain(int argc, wchar_t** argv) {
       argc == 2 && std::wcscmp(argv[1], L"--verify-current-language-activation") == 0;
   const bool queryActiveSubornoProfile =
       argc == 2 && std::wcscmp(argv[1], L"--query-active-suborno-profile") == 0;
+  const bool queryActiveKeyboardProfile =
+      argc == 2 && std::wcscmp(argv[1], L"--query-active-keyboard-profile") == 0;
   const bool setCurrentLanguage =
       argc == 3 && std::wcscmp(argv[1], L"--set-current-language") == 0;
   LANGID requestedLanguage = 0;
@@ -404,14 +406,15 @@ int wmain(int argc, wchar_t** argv) {
   DWORD holdMilliseconds = 0;
   if (!verifyRestoreActiveProfile && !verifyFailedActivationRecovery &&
       !verifyRegistration && !verifyCurrentLanguageActivation &&
-      !queryActiveSubornoProfile && !setCurrentLanguage &&
-      !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
+      !queryActiveSubornoProfile && !queryActiveKeyboardProfile &&
+      !setCurrentLanguage && !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
     std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\\n"
                << L"       SubornoTsfProfileActivate.exe --verify-restore-active\\n"
                << L"       SubornoTsfProfileActivate.exe --verify-failed-activation-recovery\\n"
                << L"       SubornoTsfProfileActivate.exe --verify-registration\\n"
                << L"       SubornoTsfProfileActivate.exe --verify-current-language-activation\\n"
                << L"       SubornoTsfProfileActivate.exe --query-active-suborno-profile\\n"
+               << L"       SubornoTsfProfileActivate.exe --query-active-keyboard-profile\\n"
                << L"       SubornoTsfProfileActivate.exe --set-current-language 0x0845\\n";
     return 2;
   }
@@ -447,6 +450,54 @@ int wmain(int argc, wchar_t** argv) {
     }
     std::wcout << L"ACTIVE_PROFILE_LANGID=0x" << std::hex << activeLanguage
                << L"\nACTIVE_PROFILE_GUID=" << profileText << L"\n";
+    CoUninitialize();
+    return 0;
+  }
+
+  if (queryActiveKeyboardProfile) {
+    ITfInputProcessorProfileMgr* profileManager = nullptr;
+    HRESULT hr = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfileMgr,
+        reinterpret_cast<void**>(&profileManager));
+    if (FAILED(hr) || !profileManager) {
+      std::wcerr << L"FAIL: could not create the read-only TSF profile observer; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      if (profileManager) profileManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+
+    TF_INPUTPROCESSORPROFILE active{};
+    hr = profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
+    profileManager->Release();
+    if (hr == S_FALSE) {
+      std::wcout << L"ACTIVE_KEYBOARD_PROFILE=NONE\n";
+      CoUninitialize();
+      return 0;
+    }
+    if (FAILED(hr)) {
+      std::wcerr << L"FAIL: GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD) failed; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    wchar_t clsidText[64]{};
+    wchar_t guidText[64]{};
+    StringFromGUID2(active.clsid, clsidText, ARRAYSIZE(clsidText));
+    StringFromGUID2(active.guidProfile, guidText, ARRAYSIZE(guidText));
+    std::wcout << L"ACTIVE_KEYBOARD_PROFILE_TYPE=" << std::dec
+               << active.dwProfileType
+               << L"\nACTIVE_KEYBOARD_PROFILE_LANGID=0x" << std::hex
+               << active.langid
+               << L"\nACTIVE_KEYBOARD_PROFILE_CLSID=" << clsidText
+               << L"\nACTIVE_KEYBOARD_PROFILE_GUID=" << guidText
+               << L"\nACTIVE_KEYBOARD_PROFILE_FLAGS=0x" << active.dwFlags
+               << L"\nACTIVE_KEYBOARD_PROFILE_SUBSTITUTE=0x"
+               << reinterpret_cast<ULONG_PTR>(active.hklSubstitute)
+               << L"\nACTIVE_KEYBOARD_PROFILE_HKL=0x"
+               << reinterpret_cast<ULONG_PTR>(active.hkl) << L"\n";
     CoUninitialize();
     return 0;
   }
