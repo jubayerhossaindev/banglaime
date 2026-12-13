@@ -1574,17 +1574,41 @@ int wmain(int argc, wchar_t** argv) {
     return 1;
   }
 
-  std::wcout << L"[DIAG] Active profile after activation: query HRESULT=0x"
+  wchar_t activeClsidText[64]{};
+  wchar_t activeGuidText[64]{};
+  const bool expectedProfileActive =
+      activeQuery == S_OK &&
+      activeAfterActivation.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+      activeAfterActivation.langid == TEXTSERVICE_LANGID &&
+      IsEqualCLSID(activeAfterActivation.clsid, suborno::tsf::SubornoTSFCLSID) &&
+      IsEqualGUID(activeAfterActivation.guidProfile, *selected->guid) &&
+      (activeAfterActivation.dwFlags & TF_IPP_FLAG_ACTIVE) != 0 &&
+      (activeAfterActivation.dwFlags & TF_IPP_FLAG_ENABLED) != 0;
+  StringFromGUID2(activeAfterActivation.clsid, activeClsidText, ARRAYSIZE(activeClsidText));
+  StringFromGUID2(activeAfterActivation.guidProfile, activeGuidText, ARRAYSIZE(activeGuidText));
+  std::wcout << L"[DIAG] Activator-thread profile after ActivateProfile: query HRESULT=0x"
              << std::hex << static_cast<unsigned long>(activeQuery)
              << L"; type=" << std::dec << activeAfterActivation.dwProfileType
              << L"; LANGID=0x" << std::hex << activeAfterActivation.langid
-             << L"; CLSID.Data1=0x" << activeAfterActivation.clsid.Data1
-             << L"; GUID.Data1=0x" << activeAfterActivation.guidProfile.Data1
+             << L"; CLSID=" << activeClsidText
+             << L"; GUID=" << activeGuidText
              << L"; flags=0x" << activeAfterActivation.dwFlags
              << L"; HKL=0x" << reinterpret_cast<ULONG_PTR>(activeAfterActivation.hkl)
              << L"\n";
+  if (!expectedProfileActive) {
+    std::wcerr << L"FAIL: the activator thread did not observe the exact active/enabled Suborno profile after ActivateProfile.\n";
+    languageContext.Cleanup();
+    CoUninitialize();
+    return 1;
+  }
+  std::wcout << L"ACTIVATION_COMPLETE=1\n"
+             << L"ACTIVE_PROFILE_LANGID=0x" << std::hex << activeAfterActivation.langid
+             << L"\nACTIVE_PROFILE_CLSID=" << activeClsidText
+             << L"\nACTIVE_PROFILE_GUID=" << activeGuidText
+             << L"\nACTIVE_PROFILE_FLAGS=0x" << activeAfterActivation.dwFlags
+             << std::endl;
   std::wcout << L"[PASS] " << selected->name
-             << L" activated session-wide under Bengali (Bangladesh) LANGID 0x0845."
+             << L" activated in the STA helper thread under Bengali (Bangladesh) LANGID 0x0845."
              << std::endl;
 
   if (holdMilliseconds != 0) {
