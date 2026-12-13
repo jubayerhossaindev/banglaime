@@ -487,13 +487,19 @@ int wmain(int argc, wchar_t** argv) {
     wchar_t guidText[64]{};
     StringFromGUID2(active.clsid, clsidText, ARRAYSIZE(clsidText));
     StringFromGUID2(active.guidProfile, guidText, ARRAYSIZE(guidText));
-    std::wcout << L"ACTIVE_KEYBOARD_PROFILE_TYPE=" << std::dec
-               << active.dwProfileType
+    DWORD sessionId = 0;
+    (void)ProcessIdToSessionId(GetCurrentProcessId(), &sessionId);
+    std::wcout << L"OBSERVER_SESSION_ID=" << std::dec << sessionId
+               << L"\nACTIVE_KEYBOARD_PROFILE_TYPE=" << active.dwProfileType
                << L"\nACTIVE_KEYBOARD_PROFILE_LANGID=0x" << std::hex
                << active.langid
                << L"\nACTIVE_KEYBOARD_PROFILE_CLSID=" << clsidText
                << L"\nACTIVE_KEYBOARD_PROFILE_GUID=" << guidText
                << L"\nACTIVE_KEYBOARD_PROFILE_FLAGS=0x" << active.dwFlags
+               << L"\nACTIVE_KEYBOARD_PROFILE_IS_ACTIVE="
+               << ((active.dwFlags & TF_IPP_FLAG_ACTIVE) != 0 ? 1 : 0)
+               << L"\nACTIVE_KEYBOARD_PROFILE_IS_ENABLED="
+               << ((active.dwFlags & TF_IPP_FLAG_ENABLED) != 0 ? 1 : 0)
                << L"\nACTIVE_KEYBOARD_PROFILE_SUBSTITUTE=0x"
                << reinterpret_cast<ULONG_PTR>(active.hklSubstitute)
                << L"\nACTIVE_KEYBOARD_PROFILE_HKL=0x"
