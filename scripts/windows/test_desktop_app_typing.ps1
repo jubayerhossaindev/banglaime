@@ -1253,6 +1253,12 @@ try {
   if($UseTopbar){Write-TopbarProgress "FAIL: $($_.Exception.Message)"}
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
   Write-Error $_
+  if ($env:SUBORNO_TSF_DIAGNOSTICS -and (Test-Path -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS)) {
+    Write-Host "[DIAG] Suborno TSF activation/input event trace:"
+    Get-Content -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS
+  } else {
+    Write-Host "[DIAG] No Suborno TSF activation trace was created at '$env:SUBORNO_TSF_DIAGNOSTICS'."
+  }
   exit 1
 }
 
