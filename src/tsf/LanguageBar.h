@@ -11,6 +11,8 @@
 
 namespace suborno::tsf {
 
+class CompartmentEventSink;
+
 class LanguageBarItem final : public ITfLangBarItemButton, public ITfSource {
  public:
   using SettingsProvider = std::function<suborno::engine::SettingsState()>;
@@ -20,7 +22,7 @@ class LanguageBarItem final : public ITfLangBarItemButton, public ITfSource {
   LanguageBarItem(SettingsProvider settingsProvider,
                   LayoutSelector layoutSelector,
                   ImeToggle imeToggle);
-  ~LanguageBarItem() override;
+  ~LanguageBarItem();
 
   HRESULT Initialize(ITfThreadMgr* threadManager, TfClientId clientId);
   void CleanUp() noexcept;
