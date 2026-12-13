@@ -89,15 +89,19 @@ int wmain(int argc, wchar_t** argv) {
       argc == 2 && std::wcscmp(argv[1], L"--verify-failed-activation-recovery") == 0;
   const bool verifyRegistration =
       argc == 2 && std::wcscmp(argv[1], L"--verify-registration") == 0;
+  const bool verifyCurrentLanguageSwitch =
+      argc == 2 && std::wcscmp(argv[1], L"--verify-current-language-switch") == 0;
   DWORD holdMilliseconds = 0;
   if (!verifyActiveProfile && !verifyRestoreActiveProfile &&
       !verifyFailedActivationRecovery && !verifyRegistration &&
+      !verifyCurrentLanguageSwitch &&
       !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
     std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\n"
                << L"       SubornoTsfProfileActivate.exe --verify-active {PROFILE-GUID}\n"
                << L"       SubornoTsfProfileActivate.exe --verify-restore-active\n"
                << L"       SubornoTsfProfileActivate.exe --verify-failed-activation-recovery\n"
-               << L"       SubornoTsfProfileActivate.exe --verify-registration\n";
+               << L"       SubornoTsfProfileActivate.exe --verify-registration\n"
+               << L"       SubornoTsfProfileActivate.exe --verify-current-language-switch\n";
     return 2;
   }
 
@@ -209,6 +213,151 @@ int wmain(int argc, wchar_t** argv) {
     if (passed) {
       std::wcout << L"PASS: five Borno-style Bengali profiles use the built-in English (US) substitute without a Suborno TSF tray indicator.\n";
     }
+    CoUninitialize();
+    return passed ? 0 : 1;
+  }
+
+  if (verifyCurrentLanguageSwitch) {
+    ITfInputProcessorProfileMgr* profileManager = nullptr;
+    HRESULT hr = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfileMgr,
+        reinterpret_cast<void**>(&profileManager));
+    if (FAILED(hr) || !profileManager) {
+      std::wcerr << L"FAIL: could not create the profile manager; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      if (profileManager) profileManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+
+    suborno::tsf::ActiveInputProfile previousProfile{};
+    hr = suborno::tsf::CaptureActiveInputProfile(previousProfile);
+    if (hr != S_OK || !previousProfile.valid) {
+      std::wcerr << L"FAIL: could not capture the active profile before language-switch probe; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      profileManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+    PrintInputProfile(L"Active profile before language-switch probe:", previousProfile);
+
+    ITfThreadMgr* threadManager = nullptr;
+    hr = CoCreateInstance(
+        CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfThreadMgr, reinterpret_cast<void**>(&threadManager));
+    if (FAILED(hr) || !threadManager) {
+      std::wcerr << L"FAIL: could not create a TSF thread manager; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      if (threadManager) threadManager->Release();
+      profileManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+
+    TfClientId clientId = TF_CLIENTID_NULL;
+    hr = threadManager->Activate(&clientId);
+    if (FAILED(hr)) {
+      std::wcerr << L"FAIL: could not activate TSF thread manager; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      threadManager->Release();
+      profileManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+
+    ITfInputProcessorProfiles* languageProfiles = nullptr;
+    hr = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfiles,
+        reinterpret_cast<void**>(&languageProfiles));
+    LANGID originalLanguage = 0;
+    bool passed = SUCCEEDED(hr) && languageProfiles != nullptr;
+    if (!passed) {
+      std::wcerr << L"FAIL: could not create ITfInputProcessorProfiles; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+    }
+
+    if (passed) {
+      hr = languageProfiles->GetCurrentLanguage(&originalLanguage);
+      if (FAILED(hr)) {
+        std::wcerr << L"FAIL: GetCurrentLanguage before switch HRESULT=0x"
+                   << std::hex << static_cast<unsigned long>(hr) << L"\n";
+        passed = false;
+      } else {
+        std::wcout << L"[INFO] Current language before switch=0x"
+                   << std::hex << originalLanguage << L"\n";
+      }
+    }
+
+    if (passed) {
+      hr = languageProfiles->ChangeCurrentLanguage(TEXTSERVICE_LANGID);
+      std::wcout << L"[INFO] ChangeCurrentLanguage(0x"
+                 << std::hex << TEXTSERVICE_LANGID << L") HRESULT=0x"
+                 << static_cast<unsigned long>(hr) << L"\n";
+      if (FAILED(hr)) {
+        passed = false;
+      } else {
+        LANGID changedLanguage = 0;
+        const HRESULT queryLanguage = languageProfiles->GetCurrentLanguage(&changedLanguage);
+        std::wcout << L"[INFO] Current language after switch query HRESULT=0x"
+                   << std::hex << static_cast<unsigned long>(queryLanguage)
+                   << L"; LANGID=0x" << changedLanguage << L"\n";
+        if (queryLanguage != S_OK || changedLanguage != TEXTSERVICE_LANGID) {
+          passed = false;
+        }
+      }
+    }
+
+    if (passed) {
+      const Entry& probe = profiles.front();
+      constexpr DWORD flags = TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION;
+      hr = profileManager->ActivateProfile(
+          TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
+          suborno::tsf::SubornoTSFCLSID, *probe.guid, nullptr, flags);
+      std::wcout << L"[INFO] ActivateProfile without DONTCARE HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      if (hr != S_OK) {
+        passed = false;
+      } else {
+        TF_INPUTPROCESSORPROFILE expected{};
+        expected.dwProfileType = TF_PROFILETYPE_INPUTPROCESSOR;
+        expected.langid = TEXTSERVICE_LANGID;
+        expected.clsid = suborno::tsf::SubornoTSFCLSID;
+        expected.guidProfile = *probe.guid;
+        if (!WaitForActiveInputProfile(expected)) {
+          std::wcerr << L"FAIL: Bengali profile did not become active after ChangeCurrentLanguage.\n";
+          passed = false;
+        } else {
+          std::wcout << L"[PASS] Bengali profile became active after ChangeCurrentLanguage.\n";
+        }
+      }
+    }
+
+    // Restore the exact pre-probe profile and input-language identity.
+    const HRESULT restoreProfileResult =
+        suborno::tsf::RestoreActiveInputProfile(previousProfile);
+    const HRESULT restoreLanguageResult =
+        languageProfiles && originalLanguage != 0
+            ? languageProfiles->ChangeCurrentLanguage(originalLanguage)
+            : E_UNEXPECTED;
+    const bool restored =
+        restoreProfileResult == S_OK && restoreLanguageResult == S_OK &&
+        WaitForActiveInputProfile(previousProfile.profile);
+    if (!restored) {
+      std::wcerr << L"FAIL: previous input profile/language could not be restored; profile HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(restoreProfileResult)
+                 << L"; language HRESULT=0x"
+                 << static_cast<unsigned long>(restoreLanguageResult) << L"\n";
+      passed = false;
+    } else {
+      std::wcout << L"[PASS] Previous input profile and input language restored.\n";
+    }
+
+    if (languageProfiles) languageProfiles->Release();
+    threadManager->Deactivate();
+    threadManager->Release();
+    profileManager->Release();
     CoUninitialize();
     return passed ? 0 : 1;
   }
