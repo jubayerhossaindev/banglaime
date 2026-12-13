@@ -215,6 +215,11 @@ jobs:
           Write-Host "WordPad executable: $wordPad"
           Write-Host "PASS: Suborno 1.0.8 installed and WordPad is available."
 
+      - name: Prepare temporary Bengali TSF language context without installing a language pack
+        shell: pwsh
+        run: |
+          & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Prepare
+
       - name: Select Bengali (Bangladesh) TSF language for WordPad typing
         shell: pwsh
         run: |
@@ -252,6 +257,12 @@ jobs:
             ${{ runner.temp }}/suborno-wordpad-install.log
             ${{ runner.temp }}/suborno-wordpad-typing-report.txt
           if-no-files-found: warn
+
+      - name: Restore Windows user language list after WordPad E2E
+        if: always()
+        shell: pwsh
+        run: |
+          & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Restore
 
   windows-x64-installer-e2e:
     name: Windows x64 1.0.8 fresh install, TSF typing, desktop apps & uninstall E2E
@@ -545,6 +556,11 @@ jobs:
             throw "BornoTSF profile mapping / System Tray capability verification failed."
           }
 
+      - name: Prepare temporary Bengali TSF language context without installing a language pack
+        shell: pwsh
+        run: |
+          & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Prepare
+
       - name: Select Bengali (Bangladesh) input language for Borno-style typing E2E
         shell: pwsh
         run: |
@@ -791,6 +807,12 @@ jobs:
             ${{ runner.temp }}/suborno-taskbar-input-indicator.png
             ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn
+
+      - name: Restore Windows user language list after desktop typing E2E
+        if: always()
+        shell: pwsh
+        run: |
+          & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Restore
 
   windows-x64-uninstall-lifecycle:
     name: Windows x64 isolated full uninstall, immediate reinstall & second uninstall E2E
