@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <strsafe.h>
+#include <shellapi.h>
 
 namespace suborno::tsf {
 namespace {
@@ -40,6 +41,45 @@ const LayoutMenuItem* FindLayoutByCommand(UINT command) noexcept {
       kLayoutMenuItems.begin(), kLayoutMenuItems.end(),
       [command](const LayoutMenuItem& item) { return item.command == command; });
   return found == kLayoutMenuItems.end() ? nullptr : &*found;
+}
+
+HRESULT LaunchSubornoHostCommand(HWND owner, const wchar_t* arguments) {
+  const std::wstring moduleDirectory = GetModuleDirectory(g_dllInstance);
+  if (moduleDirectory.empty()) return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+
+  const std::wstring executablePath = moduleDirectory + L"\\Suborno.exe";
+  const DWORD attributes = GetFileAttributesW(executablePath.c_str());
+  if (attributes == INVALID_FILE_ATTRIBUTES ||
+      (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+    return HRESULT_FROM_WIN32(
+        GetLastError() == ERROR_SUCCESS ? ERROR_FILE_NOT_FOUND : GetLastError());
+  }
+
+  const HINSTANCE result = ShellExecuteW(
+      owner, L"open", executablePath.c_str(), arguments, moduleDirectory.c_str(),
+      SW_SHOWNORMAL);
+  const INT_PTR code = reinterpret_cast<INT_PTR>(result);
+  return code > 32 ? S_OK : HRESULT_FROM_WIN32(static_cast<DWORD>(code));
+}
+
+HRESULT OpenKeyboardLayoutGuide(HWND owner) {
+  const std::wstring moduleDirectory = GetModuleDirectory(g_dllInstance);
+  if (moduleDirectory.empty()) return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+
+  const std::wstring guidePath =
+      moduleDirectory + L"\\docs\\KEYBOARD_LAYOUTS.md";
+  const DWORD attributes = GetFileAttributesW(guidePath.c_str());
+  if (attributes == INVALID_FILE_ATTRIBUTES ||
+      (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+    return HRESULT_FROM_WIN32(
+        GetLastError() == ERROR_SUCCESS ? ERROR_FILE_NOT_FOUND : GetLastError());
+  }
+
+  const HINSTANCE result = ShellExecuteW(
+      owner, L"open", guidePath.c_str(), nullptr, moduleDirectory.c_str(),
+      SW_SHOWNORMAL);
+  const INT_PTR code = reinterpret_cast<INT_PTR>(result);
+  return code > 32 ? S_OK : HRESULT_FROM_WIN32(static_cast<DWORD>(code));
 }
 
 }  // namespace
@@ -172,6 +212,13 @@ HRESULT LanguageBarItem::OnClick(
   HMENU menu = CreatePopupMenu();
   if (!menu) return HRESULT_FROM_WIN32(GetLastError());
 
+  HMENU layoutMenu = CreatePopupMenu();
+  if (!layoutMenu) {
+    const HRESULT error = HRESULT_FROM_WIN32(GetLastError());
+    DestroyMenu(menu);
+    return error;
+  }
+
   const auto settings = settingsProvider_ ? settingsProvider_()
                                           : suborno::engine::SettingsState{};
   const auto currentLayout = settings.currentLayout;
@@ -182,14 +229,28 @@ HRESULT LanguageBarItem::OnClick(
 
     const UINT flags = MF_STRING |
         (item.layout == currentLayout ? MF_CHECKED : MF_UNCHECKED);
-    if (AppendMenuW(menu, flags, item.command, item.label)) {
+    if (AppendMenuW(layoutMenu, flags, item.command, item.label)) {
       hasLayoutItems = true;
     }
   }
 
   if (hasLayoutItems) {
-    (void)AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    (void)AppendMenuW(
+        menu, MF_POPUP | MF_STRING,
+        reinterpret_cast<UINT_PTR>(layoutMenu), L"Keyboard Layout");
+  } else {
+    DestroyMenu(layoutMenu);
   }
+
+  (void)AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  (void)AppendMenuW(menu, MF_STRING, MENU_ITEM_OPEN_HOST, L"Settings");
+  (void)AppendMenuW(menu, MF_STRING, MENU_ITEM_OPEN_KEYMAP,
+                    L"Keyboard Layout Guide");
+  (void)AppendMenuW(menu, MF_STRING, MENU_ITEM_OPEN_PROJECT,
+                    L"Suborno Project on GitHub");
+  (void)AppendMenuW(menu, MF_STRING, MENU_ITEM_OPEN_ABOUT, L"About Suborno");
+
+  (void)AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   const wchar_t* toggleText = settings.imeEnabled
       ? L"Disable Suborno Bengali input"
       : L"Enable Suborno Bengali input";
@@ -198,8 +259,9 @@ HRESULT LanguageBarItem::OnClick(
   POINT menuPoint = point;
   if (menuPoint.x == 0 && menuPoint.y == 0) {
     if (!GetCursorPos(&menuPoint)) {
+      const HRESULT error = HRESULT_FROM_WIN32(GetLastError());
       DestroyMenu(menu);
-      return HRESULT_FROM_WIN32(GetLastError());
+      return error;
     }
   }
 
@@ -227,6 +289,24 @@ HRESULT LanguageBarItem::OnMenuSelect(UINT menuId) {
     if (imeToggle_) imeToggle_();
     UpdateIcon();
     return S_OK;
+  }
+
+  const HWND owner = GetFocusedContextWindow();
+  if (menuId == MENU_ITEM_OPEN_HOST) {
+    return LaunchSubornoHostCommand(owner, L"--settings");
+  }
+  if (menuId == MENU_ITEM_OPEN_KEYMAP) {
+    return OpenKeyboardLayoutGuide(owner);
+  }
+  if (menuId == MENU_ITEM_OPEN_PROJECT) {
+    const HINSTANCE result = ShellExecuteW(
+        owner, L"open", L"https://github.com/jubayerhossaindev/banglaime",
+        nullptr, nullptr, SW_SHOWNORMAL);
+    const INT_PTR code = reinterpret_cast<INT_PTR>(result);
+    return code > 32 ? S_OK : HRESULT_FROM_WIN32(static_cast<DWORD>(code));
+  }
+  if (menuId == MENU_ITEM_OPEN_ABOUT) {
+    return LaunchSubornoHostCommand(owner, L"--about");
   }
 
   return S_FALSE;
