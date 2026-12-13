@@ -174,11 +174,7 @@ HRESULT LanguageBarItem::OnClick(
   bool hasLayoutItems = false;
 
   for (const LayoutMenuItem& item : kLayoutMenuItems) {
-    if (std::find(settings.enabledLayouts.begin(),
-                  settings.enabledLayouts.end(), item.layout) ==
-        settings.enabledLayouts.end()) {
-      continue;
-    }
+    if (!IsLayoutEnabled(item.layout)) continue;
 
     const UINT flags = MF_STRING |
         (item.layout == currentLayout ? MF_CHECKED : MF_UNCHECKED);
