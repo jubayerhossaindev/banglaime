@@ -428,9 +428,9 @@ jobs:
           if (-not (Test-Path -LiteralPath $orphanedTipKey)) {
             throw "Could not reproduce the partial-repair precondition: legacy CTF/TIP tree is missing before the test."
           }
-          $legacyLanguageProfileRoot = Join-Path $orphanedTipKey "LanguageProfile\0x00000409"
+          $legacyLanguageProfileRoot = Join-Path $orphanedTipKey "LanguageProfile\0x00000445"
           if (-not (Test-Path -LiteralPath $legacyLanguageProfileRoot)) {
-            throw "Legacy CTF/TIP tree has no en-US LanguageProfile entries to preserve before orphaning."
+            throw "Legacy CTF/TIP tree has no Bengali (0x0445) LanguageProfile entries to preserve before orphaning."
           }
           $legacyProfileCount = @(Get-ChildItem -LiteralPath $legacyLanguageProfileRoot -ErrorAction Stop).Count
           if ($legacyProfileCount -ne 5) {
