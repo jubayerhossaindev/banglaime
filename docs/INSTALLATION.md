@@ -15,7 +15,7 @@ The installer does not require English (US) to be present in the user's preferre
 2. Run `Suborno-Setup-x64.exe` (UAC will prompt for Administrator privileges so `SubornoTSF-1.0.8.dll` can be registered per-machine in COM/TSF).
 3. Accept the **GNU GPL v3.0 or later** license.
 4. Optionally select **Create Desktop shortcut**.
-5. Complete installation. Suborno registers its native TSF component and verifies all five Suborno input profiles under the existing English (United States) language. No files are copied to `System32` or `SysWOW64`.
+5. Complete installation. Suborno registers its native TSF component and verifies all five Suborno input profiles under Bangla (Bangladesh), LANGID `0x0845`, each with the built-in US keyboard as its substitute. No files are copied to `System32` or `SysWOW64`.
 
 Autostart is a per-user preference. After launching Suborno, open **Settings → General → Start with Windows**. The native application creates its own current-user Run entry; the elevated machine-wide installer does not modify another user's profile.
 
