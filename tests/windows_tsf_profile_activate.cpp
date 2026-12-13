@@ -129,85 +129,113 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   if (setCurrentLanguage) {
-    wchar_t* end = nullptr;
-    const unsigned long parsed = std::wcstoul(argv[2], &end, 0);
-    validRequestedLanguage = end != argv[2] && *end == L'\0' && parsed <= 0xFFFFUL;
-    if (validRequestedLanguage) requestedLanguage = static_cast<LANGID>(parsed);
-  }
-  DWORD holdMilliseconds = 0;
-  if (!verifyActiveProfile && !verifyRestoreActiveProfile &&
-      !verifyFailedActivationRecovery && !verifyRegistration &&
-      !verifyCurrentLanguageActivation && !setCurrentLanguage &&
-      !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
-    std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\n"
-               << L"       SubornoTsfProfileActivate.exe --verify-active {PROFILE-GUID}\n"
-               << L"       SubornoTsfProfileActivate.exe --verify-restore-active\n"
-               << L"       SubornoTsfProfileActivate.exe --verify-failed-activation-recovery\n"
-               << L"       SubornoTsfProfileActivate.exe --verify-registration\n"
-               << L"       SubornoTsfProfileActivate.exe --verify-current-language-activation\n"
-               << L"       SubornoTsfProfileActivate.exe --set-current-language 0x0845\n";
-    return 2;
-  }
-
-  if (setCurrentLanguage) {
-    if (!validRequestedLanguage) {
-      std::wcerr << L"FAIL: invalid LANGID supplied to --set-current-language.\n";
+    if (!validRequestedLanguage || requestedLanguage != TEXTSERVICE_LANGID) {
+      std::wcerr << L"FAIL: this BornoTSF fixture supports only Bangla (Bangladesh) LANGID 0x0845.\\n";
       CoUninitialize();
       return 2;
     }
+
+    // Windows default input locale for Bangla (Bangladesh) is
+    // 0845:00000445. Load its built-in Bangla keyboard layout and activate
+    // that keyboard profile for the current desktop. The Suborno TSF profile
+    // separately retains the built-in US keyboard (00000409) as its substitute.
+    HKL banglaKeyboard = LoadKeyboardLayoutW(L"00000445", KLF_NOTELLSHELL);
+    if (!banglaKeyboard) {
+      const DWORD error = GetLastError();
+      std::wcerr << L"FAIL: Windows built-in Bangla keyboard layout 00000445 could not be loaded; Win32="
+                 << std::dec << error << L"\\n";
+      CoUninitialize();
+      return 1;
+    }
+
     ITfThreadMgr* threadManager = nullptr;
     HRESULT hr = CoCreateInstance(
         CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
         IID_ITfThreadMgr, reinterpret_cast<void**>(&threadManager));
     if (FAILED(hr) || !threadManager) {
       std::wcerr << L"FAIL: could not create ITfThreadMgr; HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+                 << std::hex << static_cast<unsigned long>(hr) << L"\\n";
       if (threadManager) threadManager->Release();
       CoUninitialize();
       return 1;
     }
+
     TfClientId clientId = TF_CLIENTID_NULL;
     hr = threadManager->Activate(&clientId);
     if (FAILED(hr)) {
       std::wcerr << L"FAIL: ITfThreadMgr::Activate failed; HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+                 << std::hex << static_cast<unsigned long>(hr) << L"\\n";
       threadManager->Release();
       CoUninitialize();
       return 1;
     }
 
-    ITfInputProcessorProfiles* languageProfiles = nullptr;
+    ITfInputProcessorProfileMgr* profileManager = nullptr;
     hr = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-        IID_ITfInputProcessorProfiles,
-        reinterpret_cast<void**>(&languageProfiles));
-    if (FAILED(hr) || !languageProfiles) {
-      std::wcerr << L"FAIL: could not create ITfInputProcessorProfiles; HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
-      if (languageProfiles) languageProfiles->Release();
+        IID_ITfInputProcessorProfileMgr,
+        reinterpret_cast<void**>(&profileManager));
+    if (FAILED(hr) || !profileManager) {
+      std::wcerr << L"FAIL: could not create ITfInputProcessorProfileMgr; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\\n";
+      if (profileManager) profileManager->Release();
       (void)threadManager->Deactivate();
       threadManager->Release();
       CoUninitialize();
       return 1;
     }
-    hr = languageProfiles->ChangeCurrentLanguage(requestedLanguage);
+
+    hr = profileManager->ActivateProfile(
+        TF_PROFILETYPE_KEYBOARDLAYOUT, requestedLanguage,
+        CLSID_NULL, GUID_NULL, banglaKeyboard,
+        TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE);
+
+    TF_INPUTPROCESSORPROFILE activeProfile{};
+    const HRESULT activeQuery =
+        profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
     LANGID actualLanguage = 0;
-    const HRESULT queryResult = languageProfiles->GetCurrentLanguage(&actualLanguage);
-    languageProfiles->Release();
+    ITfInputProcessorProfiles* languageProfiles = nullptr;
+    HRESULT languageQuery = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfiles,
+        reinterpret_cast<void**>(&languageProfiles));
+    if (SUCCEEDED(languageQuery) && languageProfiles) {
+      languageQuery = languageProfiles->GetCurrentLanguage(&actualLanguage);
+      languageProfiles->Release();
+    } else if (SUCCEEDED(languageQuery)) {
+      languageQuery = E_UNEXPECTED;
+    }
+
+    profileManager->Release();
     (void)threadManager->Deactivate();
     threadManager->Release();
-    if (hr != S_OK || queryResult != S_OK || actualLanguage != requestedLanguage) {
-      std::wcerr << L"FAIL: TSF ChangeCurrentLanguage did not activate LANGID 0x"
-                 << std::hex << requestedLanguage
-                 << L"; change HRESULT=0x" << static_cast<unsigned long>(hr)
-                 << L"; query HRESULT=0x" << static_cast<unsigned long>(queryResult)
-                 << L"; actual LANGID=0x" << actualLanguage << L"\n";
+
+    const bool keyboardProfileMatches =
+        activeQuery == S_OK &&
+        activeProfile.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT &&
+        activeProfile.langid == requestedLanguage &&
+        activeProfile.hkl == banglaKeyboard;
+    if (hr != S_OK || !keyboardProfileMatches ||
+        languageQuery != S_OK || actualLanguage != requestedLanguage) {
+      std::wcerr << L"FAIL: TSF could not select the built-in Bangla keyboard profile for the current desktop; activation HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr)
+                 << L"; active-profile HRESULT=0x" << static_cast<unsigned long>(activeQuery)
+                 << L"; language-query HRESULT=0x" << static_cast<unsigned long>(languageQuery)
+                 << L"; actual LANGID=0x" << actualLanguage
+                 << L"; expected LANGID=0x" << requestedLanguage
+                 << L"; active profile type=" << std::dec << activeProfile.dwProfileType
+                 << L"; active profile HKL=0x" << std::hex
+                 << reinterpret_cast<ULONG_PTR>(activeProfile.hkl)
+                 << L"; expected Bangla HKL=0x"
+                 << reinterpret_cast<ULONG_PTR>(banglaKeyboard) << L"\\n";
       CoUninitialize();
       return 1;
     }
-    std::wcout << L"[PASS] TSF current input language changed to LANGID 0x"
-               << std::hex << actualLanguage
-               << L" using TSF API. No language-pack installation is performed by this test helper.\n";
+
+    std::wcout << L"[PASS] TSF activated Windows' built-in Bangla keyboard profile "
+               << L"0845:00000445 for the current desktop. The Suborno TSF profile "
+               << L"continues to use built-in US 00000409 as its substitute; "
+               << L"no language-pack capability was installed.\\n";
     CoUninitialize();
     return 0;
   }
