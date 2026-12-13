@@ -119,53 +119,42 @@ int wmain(int argc, wchar_t** argv) {
       return 1;
     }
 
-    ITfInputProcessorProfileMgr* profileManager = nullptr;
+    ITfInputProcessorProfileSubstituteLayout* substituteLayoutManager = nullptr;
     HRESULT hr = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-        IID_ITfInputProcessorProfileMgr,
-        reinterpret_cast<void**>(&profileManager));
-    if (FAILED(hr) || !profileManager) {
-      std::wcerr << L"FAIL: could not create the TSF profile manager; HRESULT=0x"
+        IID_ITfInputProcessorProfileSubstituteLayout,
+        reinterpret_cast<void**>(&substituteLayoutManager));
+    if (FAILED(hr) || !substituteLayoutManager) {
+      std::wcerr << L"FAIL: could not create the TSF substitute-layout manager; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr) << L"\n";
-      if (profileManager) profileManager->Release();
+      if (substituteLayoutManager) substituteLayoutManager->Release();
       CoUninitialize();
       return 1;
     }
 
     bool passed = true;
     for (const Entry& entry : profiles) {
-      TF_INPUTPROCESSORPROFILE registered{};
-      hr = profileManager->GetProfile(
-          TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
-          suborno::tsf::SubornoTSFCLSID, *entry.guid, nullptr, &registered);
-      if (hr != S_OK) {
+      HKL registeredSubstitute = nullptr;
+      hr = substituteLayoutManager->GetSubstituteKeyboardLayout(
+          suborno::tsf::SubornoTSFCLSID, TEXTSERVICE_LANGID, *entry.guid,
+          &registeredSubstitute);
+      if (hr != S_OK || registeredSubstitute != expectedSubstitute) {
         std::wcerr << L"[FAIL] " << entry.name
-                   << L": TSF profile lookup HRESULT=0x" << std::hex
-                   << static_cast<unsigned long>(hr) << L"\n";
-        passed = false;
-        continue;
-      }
-
-      const bool correctMapping =
-          registered.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
-          registered.langid == TEXTSERVICE_LANGID &&
-          registered.hklSubstitute == expectedSubstitute;
-      if (!correctMapping) {
-        std::wcerr << L"[FAIL] " << entry.name
-                   << L": LANGID=0x" << std::hex << registered.langid
-                   << L"; substitute HKL=0x"
-                   << reinterpret_cast<ULONG_PTR>(registered.hklSubstitute)
-                   << L"; expected US HKL=0x"
+                   << L": substitute-layout query HRESULT=0x" << std::hex
+                   << static_cast<unsigned long>(hr)
+                   << L"; returned HKL=0x"
+                   << reinterpret_cast<ULONG_PTR>(registeredSubstitute)
+                   << L"; expected built-in US HKL=0x"
                    << reinterpret_cast<ULONG_PTR>(expectedSubstitute) << L"\n";
         passed = false;
       } else {
         std::wcout << L"[PASS] " << entry.name
-                   << L": LANGID=0x" << std::hex << registered.langid
+                   << L": LANGID=0x" << std::hex << TEXTSERVICE_LANGID
                    << L"; built-in US substitute HKL=0x"
-                   << reinterpret_cast<ULONG_PTR>(registered.hklSubstitute) << L"\n";
+                   << reinterpret_cast<ULONG_PTR>(registeredSubstitute) << L"\n";
       }
     }
-    profileManager->Release();
+    substituteLayoutManager->Release();
 
     ITfCategoryMgr* categoryManager = nullptr;
     hr = CoCreateInstance(
