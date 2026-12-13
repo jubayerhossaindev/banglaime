@@ -3,6 +3,7 @@
 // Derived from BornoTSF (Copyright (C) 2026 Jayed Ahsan Saad)
 
 #include "SubornoTSF.h"
+#include "LanguageBar.h"
 #include "DisplayAttribute.h"
 #include "CandidateWindow.h"
 #include "Compartment.h"
@@ -284,6 +285,12 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClien
   }
   TraceTsfActivation("InitFunctionProvider succeeded");
 
+  if (!InitLanguageBarItem()) {
+    TraceTsfActivation("InitLanguageBarItem unavailable", E_FAIL);
+  } else {
+    TraceTsfActivation("InitLanguageBarItem succeeded");
+  }
+
   ITfDocumentMgr* pDocMgrFocus = nullptr;
   if (SUCCEEDED(pThreadMgr_->GetFocus(&pDocMgrFocus)) && pDocMgrFocus) {
     InitTextEditSink(pDocMgrFocus);
@@ -330,6 +337,7 @@ STDMETHODIMP SubornoTSF::Deactivate() {
   CandidateWindow::GetInstance().Destroy();
 
   UninitFunctionProvider();
+  UninitLanguageBarItem();
   InitTextEditSink(nullptr);
   UninitThreadFocusSink();
   UninitActiveLanguageProfileNotifySink();
@@ -361,6 +369,12 @@ STDMETHODIMP SubornoTSF::OnSetFocus(_In_ ITfDocumentMgr* pDocMgrFocus,
   TraceTsfActivation(pDocMgrFocus ? "OnSetFocus document manager" :
                                      "OnSetFocus null document manager");
   InitTextEditSink(pDocMgrFocus);
+  UpdateLanguageBarOnSetFocus(pDocMgrFocus);
+  if (pDocMgrFocus && pThreadMgr_) {
+    Compartment keyboardOpen(
+        pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
+    (void)keyboardOpen.SetBool(TRUE);
+  }
   return S_OK;
 }
 
@@ -767,7 +781,11 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid,
     CandidateWindow::GetInstance().ApplySettings(settings);
     SyncGlobalSettings();
     SettingsStore::NotifySettingsChanged();
+  }
 
+  if (languageBarItem_) {
+    languageBarItem_->SetStatus(TF_LBI_STATUS_HIDDEN, isActivated ? FALSE : TRUE);
+    languageBarItem_->UpdateIcon();
   }
   return S_OK;
 }
@@ -843,6 +861,7 @@ void SubornoTSF::ToggleImeFromUi() {
     Compartment compOpen(pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
     compOpen.SetBool(engine_.GetSettings().imeEnabled ? TRUE : FALSE);
   }
+  if (languageBarItem_) languageBarItem_->UpdateIcon();
 }
 
 void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
@@ -861,6 +880,7 @@ void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
   }
   SyncGlobalSettings();
   SettingsStore::NotifySettingsChanged();
+  if (languageBarItem_) languageBarItem_->UpdateIcon();
 }
 
 HRESULT SubornoTSF::EnsureComposition(TfEditCookie ec, ITfContext* pContext) {
@@ -1378,6 +1398,59 @@ void SubornoTSF::UninitFunctionProvider() {
       pSourceSingle) {
     pSourceSingle->UnadviseSingleSink(tfClientId_, IID_ITfFunctionProvider);
     pSourceSingle->Release();
+  }
+}
+
+bool SubornoTSF::InitLanguageBarItem() {
+  if (languageBarItem_) return true;
+  if (!pThreadMgr_) return false;
+
+  auto* item = new (std::nothrow) LanguageBarItem(
+      [this] { return engine_.GetSettings(); },
+      [this](suborno::engine::LayoutId layout) { SwitchLayoutFromUi(layout); },
+      [this] { ToggleImeFromUi(); });
+  if (!item) return false;
+
+  const HRESULT hr = item->Initialize(pThreadMgr_, tfClientId_);
+  if (FAILED(hr)) {
+    item->CleanUp();
+    item->Release();
+    return false;
+  }
+
+  languageBarItem_ = item;
+  languageBarItem_->SetStatus(TF_LBI_STATUS_HIDDEN, FALSE);
+  languageBarItem_->UpdateIcon();
+  return true;
+}
+
+void SubornoTSF::UninitLanguageBarItem() noexcept {
+  if (!languageBarItem_) return;
+  languageBarItem_->SetStatus(TF_LBI_STATUS_HIDDEN, TRUE);
+  languageBarItem_->CleanUp();
+  languageBarItem_->Release();
+  languageBarItem_ = nullptr;
+}
+
+void SubornoTSF::UpdateLanguageBarOnSetFocus(
+    ITfDocumentMgr* documentManager) noexcept {
+  BOOL disableButtons = TRUE;
+  if (documentManager) {
+    IEnumTfContexts* contexts = nullptr;
+    const HRESULT enumResult = documentManager->EnumContexts(&contexts);
+    if (SUCCEEDED(enumResult) && contexts) {
+      ITfContext* context = nullptr;
+      ULONG fetched = 0;
+      const HRESULT nextResult = contexts->Next(1, &context, &fetched);
+      disableButtons = FAILED(nextResult) || fetched != 1 || !context;
+      if (context) context->Release();
+      contexts->Release();
+    }
+  }
+
+  if (languageBarItem_) {
+    languageBarItem_->SetStatus(
+        TF_LBI_STATUS_DISABLED, disableButtons ? TRUE : FALSE);
   }
 }
 
