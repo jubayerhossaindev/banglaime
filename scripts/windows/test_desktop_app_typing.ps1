@@ -826,6 +826,11 @@ function Test-Browser(
   [switch]$KeepCurrentProfile
 ) {
   if(!(Test-Path $driverPath)){throw "$browser driver not found: $driverPath"}
+  $profilePreactivatedBeforeBrowserLaunch = $false
+  if (-not $KeepCurrentProfile -and -not $UseTopbar -and $SelectedProfiles.Count -gt 0) {
+    Activate-Profile $SelectedProfiles[0]
+    $profilePreactivatedBeforeBrowserLaunch = $true
+  }
   Write-TopbarProgress "${browser}: starting WebDriver/browser session."
   $title="Suborno TSF Browser Typing Validation"
   $htmlPath=Join-Path $env:RUNNER_TEMP "suborno-browser-typing.html"
@@ -864,7 +869,9 @@ function Test-Browser(
 
     foreach($p in $SelectedProfiles) {
       Write-TopbarProgress "${browser}: starting profile $($p.Name)."
-      if(!$KeepCurrentProfile){Activate-Profile $p}
+      $isInitialProfileAlreadyActive = $profilePreactivatedBeforeBrowserLaunch -and
+        $SelectedProfiles.Count -gt 0 -and $p.Guid -ceq $SelectedProfiles[0].Guid
+      if (-not $KeepCurrentProfile -and -not $isInitialProfileAlreadyActive) { Activate-Profile $p }
 
       # TSF activation can move the foreground to the helper process. Restore
       # the real browser window before preparing its editor for physical input.
@@ -1094,7 +1101,8 @@ function Test-VSCode(
   }
 
   foreach($p in $SelectedProfiles) {
-    Write-TopbarProgress "VS Code: starting profile $($p.Name)."
+    Write-TopbarProgress "VS Code: preparing profile $($p.Name) before launching Code.exe."
+    if (-not $KeepCurrentProfile -and -not $UseTopbar) { Activate-Profile $p }
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-VSCode-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
     $leaf=[IO.Path]::GetFileName($file)
@@ -1114,8 +1122,8 @@ function Test-VSCode(
 
     try {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      if(!$KeepCurrentProfile){Activate-Profile $p}
-      Write-TopbarProgress "VS Code: $($p.Name) profile selected; sending real keys."
+      if ($UseTopbar -and -not $KeepCurrentProfile) { Activate-Profile $p }
+      Write-TopbarProgress "VS Code: $($p.Name) profile selected before editor input; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       Start-Sleep -Milliseconds 250
       Type-Text $p.Input
@@ -1182,7 +1190,8 @@ function Test-WindowsTerminal(
   }
 
   foreach($p in $SelectedProfiles) {
-    Write-TopbarProgress "Windows Terminal: starting profile $($p.Name)."
+    Write-TopbarProgress "Windows Terminal: preparing profile $($p.Name) before launching a terminal window."
+    if (-not $KeepCurrentProfile -and -not $UseTopbar) { Activate-Profile $p }
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     if(Test-Path $file){Remove-Item -LiteralPath $file -Force}
     $consoleScript=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+[guid]::NewGuid().ToString("N")+".ps1")
@@ -1259,7 +1268,7 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
     try {
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
       [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($windowHandle) | Out-Null
-      if(!$KeepCurrentProfile){Activate-Profile $p}
+      if ($UseTopbar -and -not $KeepCurrentProfile) { Activate-Profile $p }
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
       Write-TopbarProgress "Windows Terminal: $($p.Name) profile active with the registered US substitute; sending real keys."
       Start-Sleep -Seconds 3
