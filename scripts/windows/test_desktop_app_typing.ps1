@@ -438,6 +438,7 @@ $script:SubornoProfileSelectedBySwitcher = $false
 $script:ActivationHostProcess = $null
 $script:ActivationStdoutPath = $null
 $script:ActivationStderrPath = $null
+$script:ActivationStatusPath = $null
 $script:SubornoTopbarProcess = $null
 $script:ProfileRecoveryChecksCompleted = $false
 
@@ -771,11 +772,14 @@ function Write-TsfActivationDiagnostics(
   }
 }
 function Get-HelperActivationSnapshot {
-  if ([string]::IsNullOrWhiteSpace($script:ActivationStdoutPath) -or
-      -not (Test-Path -LiteralPath $script:ActivationStdoutPath)) {
+  if ([string]::IsNullOrWhiteSpace($script:ActivationStatusPath) -or
+      -not (Test-Path -LiteralPath $script:ActivationStatusPath)) {
     return $null
   }
-  $output = [IO.File]::ReadAllText($script:ActivationStdoutPath)
+  # The activator intentionally stays alive to own its STA message pump. Its
+  # redirected stdout file remains open for that lifetime, so consume the
+  # independently published, atomically renamed status snapshot instead.
+  $output = [IO.File]::ReadAllText($script:ActivationStatusPath)
   if ($output -notmatch '(?im)^ACTIVATION_COMPLETE=1\s*$') {
     return $null
   }
@@ -839,12 +843,8 @@ function Wait-ForActiveSubornoProfile($p,[int]$TimeoutSeconds = 20) {
     Start-Sleep -Milliseconds 100
   } while ([DateTime]::UtcNow -lt $deadline)
 
-  $stdout = if ($script:ActivationStdoutPath -and (Test-Path $script:ActivationStdoutPath)) {
-    Get-Content -LiteralPath $script:ActivationStdoutPath -Tail 100 | Out-String
-  } else { "<no activator stdout log>" }
-  $stderr = if ($script:ActivationStderrPath -and (Test-Path $script:ActivationStderrPath)) {
-    Get-Content -LiteralPath $script:ActivationStderrPath -Tail 100 | Out-String
-  } else { "<no activator stderr log>" }
+  $stdout = "<redirected stdout is not read while the STA helper is alive; status file: $script:ActivationStatusPath>"
+  $stderr = "<redirected stderr is not read while the STA helper is alive>"
   throw ("No exact STA activation evidence for {0} within {1}s. STDOUT: {2} STDERR: {3}" -f $p.Name,$TimeoutSeconds,$stdout,$stderr)
 }
 
@@ -888,8 +888,9 @@ function Activate-Profile($p) {
   $logStem = "suborno-tsf-activator-" + ($p.Name -replace '[^A-Za-z0-9]+','-')
   $script:ActivationStdoutPath = Join-Path $env:RUNNER_TEMP ($logStem + ".stdout.log")
   $script:ActivationStderrPath = Join-Path $env:RUNNER_TEMP ($logStem + ".stderr.log")
-  Remove-Item -LiteralPath @($script:ActivationStdoutPath,$script:ActivationStderrPath) -Force -ErrorAction SilentlyContinue
-  $arguments = '"' + $p.Guid + '" --hold-ms 300000'
+  $script:ActivationStatusPath = Join-Path $env:RUNNER_TEMP ($logStem + ".status.txt")
+  Remove-Item -LiteralPath @($script:ActivationStdoutPath,$script:ActivationStderrPath,$script:ActivationStatusPath) -Force -ErrorAction SilentlyContinue
+  $arguments = '"' + $p.Guid + '" --hold-ms 300000 --status-file "' + $script:ActivationStatusPath + '"'
   $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow -RedirectStandardOutput $script:ActivationStdoutPath -RedirectStandardError $script:ActivationStderrPath
   if ($null -eq $script:ActivationHostProcess) {
     throw "Could not start the STA TSF FORSESSION activator for $($p.Name)."

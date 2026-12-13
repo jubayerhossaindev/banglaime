@@ -7,6 +7,8 @@
 #include <array>
 #include <cwchar>
 #include <iostream>
+#include <sstream>
+#include <string>
 #include <vector>
 
 namespace {
@@ -24,17 +26,93 @@ constexpr std::array<Entry, 5> profiles = {{
     {&suborno::tsf::GuidProfileProbhat, suborno::engine::LayoutId::Probhat, L"Probhat"},
 }};
 
-bool ParseHoldDuration(int argc, wchar_t** argv, DWORD* holdMilliseconds) noexcept {
+bool ParseActivationOptions(
+    int argc, wchar_t** argv, DWORD* holdMilliseconds,
+    std::wstring* statusFilePath) {
+  if (!holdMilliseconds || !statusFilePath || argc < 2) return false;
   *holdMilliseconds = 0;
-  if (argc == 2) return true;
-  if (argc != 4 || std::wcscmp(argv[2], L"--hold-ms") != 0) return false;
+  statusFilePath->clear();
 
-  wchar_t* end = nullptr;
-  const unsigned long parsed = std::wcstoul(argv[3], &end, 10);
-  if (end == argv[3] || *end != L'\0' || parsed < 1000UL || parsed > 300000UL) {
+  for (int index = 2; index < argc;) {
+    if (std::wcscmp(argv[index], L"--hold-ms") == 0) {
+      if (*holdMilliseconds != 0 || index + 1 >= argc) return false;
+      wchar_t* end = nullptr;
+      const unsigned long parsed = std::wcstoul(argv[index + 1], &end, 10);
+      if (end == argv[index + 1] || *end != L'\0' ||
+          parsed < 1000UL || parsed > 300000UL) {
+        return false;
+      }
+      *holdMilliseconds = static_cast<DWORD>(parsed);
+      index += 2;
+      continue;
+    }
+
+    if (std::wcscmp(argv[index], L"--status-file") == 0) {
+      if (!statusFilePath->empty() || index + 1 >= argc ||
+          argv[index + 1][0] == L'\0') {
+        return false;
+      }
+      *statusFilePath = argv[index + 1];
+      index += 2;
+      continue;
+    }
+
     return false;
   }
-  *holdMilliseconds = static_cast<DWORD>(parsed);
+  return true;
+}
+
+// Publish a complete activation snapshot independently of redirected stdout.
+// The temporary file is closed before the atomic rename, so readers never race
+// the long-lived STA helper's stdout handle or observe a partially written file.
+bool WriteActivationStatusFile(
+    const std::wstring& statusFilePath,
+    const std::wstring& contents) {
+  if (statusFilePath.empty() ||
+      contents.size() > static_cast<size_t>(MAXDWORD / sizeof(wchar_t))) {
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return false;
+  }
+
+  const std::wstring temporaryPath =
+      statusFilePath + L".tmp." + std::to_wstring(GetCurrentProcessId());
+  HANDLE file = CreateFileW(
+      temporaryPath.c_str(), GENERIC_WRITE,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+      nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return false;
+
+  const wchar_t byteOrderMark = static_cast<wchar_t>(0xFEFF);
+  const DWORD contentBytes =
+      static_cast<DWORD>(contents.size() * sizeof(wchar_t));
+  DWORD bytesWritten = 0;
+  bool succeeded =
+      WriteFile(file, &byteOrderMark, sizeof(byteOrderMark), &bytesWritten, nullptr) &&
+      bytesWritten == sizeof(byteOrderMark);
+  if (succeeded && contentBytes != 0) {
+    succeeded = WriteFile(file, contents.data(), contentBytes, &bytesWritten, nullptr) &&
+                bytesWritten == contentBytes;
+  }
+  if (succeeded) succeeded = FlushFileBuffers(file) != FALSE;
+
+  DWORD error = succeeded ? ERROR_SUCCESS : GetLastError();
+  if (!CloseHandle(file) && succeeded) {
+    succeeded = false;
+    error = GetLastError();
+  }
+  if (!succeeded) {
+    DeleteFileW(temporaryPath.c_str());
+    SetLastError(error != ERROR_SUCCESS ? error : ERROR_WRITE_FAULT);
+    return false;
+  }
+
+  if (!MoveFileExW(temporaryPath.c_str(), statusFilePath.c_str(),
+                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    error = GetLastError();
+    DeleteFileW(temporaryPath.c_str());
+    SetLastError(error);
+    return false;
+  }
   return true;
 }
 
@@ -392,10 +470,13 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   DWORD holdMilliseconds = 0;
+  std::wstring activationStatusFilePath;
   if (!verifyRestoreActiveProfile && !verifyFailedActivationRecovery &&
       !verifyRegistration && !verifyCurrentLanguageActivation &&
       !queryActiveSubornoProfile && !queryActiveKeyboardProfile &&
-      !setCurrentLanguage && !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
+      !setCurrentLanguage &&
+      !ParseActivationOptions(argc, argv, &holdMilliseconds,
+                              &activationStatusFilePath)) {
     std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\\n"
                << L"       SubornoTsfProfileActivate.exe --verify-restore-active\\n"
                << L"       SubornoTsfProfileActivate.exe --verify-failed-activation-recovery\\n"
@@ -1587,12 +1668,27 @@ int wmain(int argc, wchar_t** argv) {
     CoUninitialize();
     return 1;
   }
-  std::wcout << L"ACTIVATION_COMPLETE=1\n"
-             << L"ACTIVE_PROFILE_LANGID=0x" << std::hex << activeAfterActivation.langid
-             << L"\nACTIVE_PROFILE_CLSID=" << activeClsidText
-             << L"\nACTIVE_PROFILE_GUID=" << activeGuidText
-             << L"\nACTIVE_PROFILE_FLAGS=0x" << activeAfterActivation.dwFlags
-             << std::endl;
+  std::wostringstream activationSnapshot;
+  activationSnapshot << L"ACTIVATION_COMPLETE=1\r\n"
+                     << L"ACTIVE_PROFILE_LANGID=0x" << std::hex
+                     << activeAfterActivation.langid
+                     << L"\r\nACTIVE_PROFILE_CLSID=" << activeClsidText
+                     << L"\r\nACTIVE_PROFILE_GUID=" << activeGuidText
+                     << L"\r\nACTIVE_PROFILE_FLAGS=0x"
+                     << activeAfterActivation.dwFlags << L"\r\n";
+  const std::wstring activationSnapshotText = activationSnapshot.str();
+  if (!activationStatusFilePath.empty() &&
+      !WriteActivationStatusFile(activationStatusFilePath,
+                                 activationSnapshotText)) {
+    const DWORD error = GetLastError();
+    std::wcerr << L"FAIL: could not publish activation status file '"
+               << activationStatusFilePath << L"'; Win32 error=0x"
+               << std::hex << error << L"\n";
+    languageContext.Cleanup();
+    CoUninitialize();
+    return 1;
+  }
+  std::wcout << activationSnapshotText << std::flush;
   std::wcout << L"[PASS] " << selected->name
              << L" activated in the STA helper thread under Bengali (Bangladesh) LANGID 0x0845."
              << std::endl;
