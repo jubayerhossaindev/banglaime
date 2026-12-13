@@ -640,6 +640,9 @@ int wmain(int argc, wchar_t** argv) {
         IsEqualGUID(activeProfileGuid, suborno::tsf::GuidProfileSuborno);
     if (hr != S_OK || !activeProfileStable || !activeSubornoProfile ||
         languageQuery != S_OK || actualLanguage != requestedLanguage) {
+      wchar_t activeProfileGuidText[64]{};
+      StringFromGUID2(activeProfileGuid, activeProfileGuidText,
+                      ARRAYSIZE(activeProfileGuidText));
       std::wcerr << L"FAIL: TSF could not activate Suborno under Bangla (Bangladesh); "
                  << L"activation HRESULT=0x" << std::hex
                  << static_cast<unsigned long>(hr)
@@ -650,7 +653,7 @@ int wmain(int argc, wchar_t** argv) {
                  << L"; actual LANGID=0x" << actualLanguage
                  << L"; expected LANGID=0x" << requestedLanguage
                  << L"; active Suborno profile LANGID=0x" << activeProfileLanguage
-                 << L"; active Suborno profile GUID=" << activeProfileGuid
+                 << L"; active Suborno profile GUID=" << activeProfileGuidText
                  << L"; requested bn-BD HKL=0x"
                  << reinterpret_cast<ULONG_PTR>(banglaKeyboard)
                  << L"; current HKL=0x"
