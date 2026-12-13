@@ -121,6 +121,31 @@ int wmain(int argc, wchar_t** argv) {
       argc == 3 && std::wcscmp(argv[1], L"--set-current-language") == 0;
   LANGID requestedLanguage = 0;
   bool validRequestedLanguage = !setCurrentLanguage;
+  if (setCurrentLanguage) {
+    wchar_t* end = nullptr;
+    const unsigned long parsed = std::wcstoul(argv[2], &end, 0);
+    validRequestedLanguage =
+        end != argv[2] && *end == L'\\0' && parsed <= 0xFFFFUL;
+    if (validRequestedLanguage) {
+      requestedLanguage = static_cast<LANGID>(parsed);
+    }
+  }
+
+  DWORD holdMilliseconds = 0;
+  if (!verifyActiveProfile && !verifyRestoreActiveProfile &&
+      !verifyFailedActivationRecovery && !verifyRegistration &&
+      !verifyCurrentLanguageActivation && !setCurrentLanguage &&
+      !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
+    std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\\n"
+               << L"       SubornoTsfProfileActivate.exe --verify-active {PROFILE-GUID}\\n"
+               << L"       SubornoTsfProfileActivate.exe --verify-restore-active\\n"
+               << L"       SubornoTsfProfileActivate.exe --verify-failed-activation-recovery\\n"
+               << L"       SubornoTsfProfileActivate.exe --verify-registration\\n"
+               << L"       SubornoTsfProfileActivate.exe --verify-current-language-activation\\n"
+               << L"       SubornoTsfProfileActivate.exe --set-current-language 0x0845\\n";
+    return 2;
+  }
+
   const HRESULT apartmentResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   if (FAILED(apartmentResult)) {
     std::wcerr << L"FAIL: STA COM initialization HRESULT=0x" << std::hex
