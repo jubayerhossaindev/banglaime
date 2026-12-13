@@ -32,15 +32,16 @@ HRESULT CreateProfileManager(ITfInputProcessorProfileMgr** manager) noexcept {
   return result;
 }
 
-bool ShouldInjectActivationFailure() noexcept {
+DWORD GetActivationFailureInjectionMode() noexcept {
 #if defined(SUBORNO_TSF_TESTING)
   wchar_t value[2]{};
   const DWORD length = GetEnvironmentVariableW(
       L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", value, ARRAYSIZE(value));
-  return length > 0 && value[0] != L'0';
-#else
-  return false;
+  if (length > 0 && value[0] >= L'1' && value[0] <= L'2') {
+    return static_cast<DWORD>(value[0] - L'0');
+  }
 #endif
+  return 0;
 }
 
 HRESULT RestoreWithManager(
@@ -189,7 +190,10 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
       }
 
       if (SUCCEEDED(result)) {
-        if (ShouldInjectActivationFailure()) {
+        const DWORD injectionMode = GetActivationFailureInjectionMode();
+        if (injectionMode == 1) {
+          // Fail before activation (used to verify same-profile recovery after
+          // DeactivateProfile has already succeeded).
           result = E_FAIL;
         } else {
           constexpr DWORD flags = TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION |
@@ -197,6 +201,11 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
           result = manager->ActivateProfile(
               TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
               SubornoTSFCLSID, *guid, nullptr, flags);
+          if (injectionMode == 2 && SUCCEEDED(result)) {
+            // Simulate a failure reported after Windows switched profiles so
+            // the caller's rollback must restore its captured active profile.
+            result = E_FAIL;
+          }
         }
       }
 

@@ -150,6 +150,14 @@ int wmain(int argc, wchar_t** argv) {
           IsEqualGUID(left.profile.guidProfile, right.profile.guidProfile) &&
           left.profile.hkl == right.profile.hkl;
     };
+    const auto isSubornoProfile = [](const suborno::tsf::ActiveInputProfile& profile,
+                                     const GUID& expectedGuid) {
+      return profile.valid &&
+          profile.profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+          profile.profile.langid == TEXTSERVICE_LANGID &&
+          IsEqualCLSID(profile.profile.clsid, suborno::tsf::SubornoTSFCLSID) &&
+          IsEqualGUID(profile.profile.guidProfile, expectedGuid);
+    };
 
     suborno::tsf::ActiveInputProfile originalWindowsProfile{};
     hr = suborno::tsf::CaptureActiveInputProfile(originalWindowsProfile);
@@ -169,15 +177,15 @@ int wmain(int argc, wchar_t** argv) {
 
     suborno::tsf::ActiveInputProfile activeBorno{};
     hr = suborno::tsf::CaptureActiveInputProfile(activeBorno);
-    if (hr != S_OK || !activeBorno.valid ||
-        activeBorno.profile.dwProfileType != TF_PROFILETYPE_INPUTPROCESSOR ||
-        !IsEqualCLSID(activeBorno.profile.clsid, suborno::tsf::SubornoTSFCLSID) ||
-        !IsEqualGUID(activeBorno.profile.guidProfile, suborno::tsf::GuidProfileSuborno)) {
+    if (hr != S_OK || !isSubornoProfile(activeBorno, suborno::tsf::GuidProfileSuborno)) {
       std::wcerr << L"FAIL: Borno was not the active profile before the failure test.\n";
       CoUninitialize();
       return 1;
     }
 
+    // Startup regression: the requested profile is already active, so
+    // ActivateLayoutProfile must deactivate/reload it. Force that second step
+    // to fail and verify the helper restores Borno itself.
     if (!SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", L"1")) {
       std::wcerr << L"FAIL: could not enable the isolated activation-failure injection.\n";
       CoUninitialize();
@@ -200,16 +208,28 @@ int wmain(int argc, wchar_t** argv) {
       return 1;
     }
 
-    suborno::tsf::ActiveInputProfile beforeAvroRequest{};
-    hr = suborno::tsf::CaptureActiveInputProfile(beforeAvroRequest);
-    if (hr != S_OK || !sameProfile(activeBorno, beforeAvroRequest)) {
-      std::wcerr << L"FAIL: Borno was not active immediately before the Avro request.\n";
+    // Return to the Windows profile that was active before any Suborno
+    // selection. This becomes the caller's rollback target for the next case.
+    hr = suborno::tsf::RestoreActiveInputProfile(originalWindowsProfile);
+    if (hr != S_OK) {
+      std::wcerr << L"FAIL: could not restore the pre-test Windows input profile after Borno recovery.\n";
       CoUninitialize();
       return 1;
     }
 
-    if (!SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", L"1")) {
-      std::wcerr << L"FAIL: could not enable the isolated layout activation failure.\n";
+    suborno::tsf::ActiveInputProfile beforeAvroRequest{};
+    hr = suborno::tsf::CaptureActiveInputProfile(beforeAvroRequest);
+    if (hr != S_OK || !sameProfile(originalWindowsProfile, beforeAvroRequest)) {
+      std::wcerr << L"FAIL: original Windows input profile was not active immediately before Avro request.\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    // Caller rollback regression: let Windows activate Avro, then simulate a
+    // failure reported to SetLayoutAndStyle. The caller must switch back to
+    // the exact previously active Windows profile (not a remembered Suborno layout).
+    if (!SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", L"2")) {
+      std::wcerr << L"FAIL: could not enable post-activation failure injection.\n";
       CoUninitialize();
       return 1;
     }
@@ -217,43 +237,39 @@ int wmain(int argc, wchar_t** argv) {
         suborno::tsf::ActivateLayoutProfile(suborno::engine::LayoutId::AvroPhonetic);
     SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", nullptr);
     if (layoutFailure == S_OK) {
-      std::wcerr << L"FAIL: requested layout activation failure was not injected.\n";
+      std::wcerr << L"FAIL: post-activation failure was not injected.\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    suborno::tsf::ActiveInputProfile avroAfterReportedFailure{};
+    hr = suborno::tsf::CaptureActiveInputProfile(avroAfterReportedFailure);
+    if (hr != S_OK ||
+        !isSubornoProfile(avroAfterReportedFailure, suborno::tsf::GuidProfileAvroPhonetic)) {
+      std::wcerr << L"FAIL: post-activation injection did not leave Avro active for caller rollback.\n";
       CoUninitialize();
       return 1;
     }
 
     hr = suborno::tsf::RestoreActiveInputProfile(beforeAvroRequest);
     if (hr != S_OK) {
-      std::wcerr << L"FAIL: caller could not restore Borno after Avro activation failed.\n";
-      CoUninitialize();
-      return 1;
-    }
-    suborno::tsf::ActiveInputProfile restoredBornoAfterAvroFailure{};
-    hr = suborno::tsf::CaptureActiveInputProfile(restoredBornoAfterAvroFailure);
-    if (hr != S_OK || !sameProfile(beforeAvroRequest, restoredBornoAfterAvroFailure)) {
-      std::wcerr << L"FAIL: exact pre-Avro Borno profile was not restored after layout failure.\n";
+      std::wcerr << L"FAIL: caller could not restore the pre-Avro Windows input profile.\n";
       CoUninitialize();
       return 1;
     }
 
-    hr = suborno::tsf::RestoreActiveInputProfile(originalWindowsProfile);
-    if (hr != S_OK) {
-      std::wcerr << L"FAIL: could not restore the runner's original input profile after the test.\n";
-      CoUninitialize();
-      return 1;
-    }
-    suborno::tsf::ActiveInputProfile restoredOriginalProfile{};
-    hr = suborno::tsf::CaptureActiveInputProfile(restoredOriginalProfile);
-    if (hr != S_OK || !sameProfile(originalWindowsProfile, restoredOriginalProfile)) {
-      const auto& expected = originalWindowsProfile.profile;
-      const auto& actual = restoredOriginalProfile.profile;
-      std::wcerr << L"FAIL: regression test did not restore the runner's original input profile.\n"
+    suborno::tsf::ActiveInputProfile restoredWindowsProfile{};
+    hr = suborno::tsf::CaptureActiveInputProfile(restoredWindowsProfile);
+    if (hr != S_OK || !sameProfile(beforeAvroRequest, restoredWindowsProfile)) {
+      const auto& expected = beforeAvroRequest.profile;
+      const auto& actual = restoredWindowsProfile.profile;
+      std::wcerr << L"FAIL: caller rollback did not restore the exact Windows input profile.\n"
                  << L"Expected: type=" << expected.dwProfileType
                  << L" lang=0x" << std::hex << expected.langid
                  << L" hkl=0x" << reinterpret_cast<ULONG_PTR>(expected.hkl)
                  << L" substitute=0x" << reinterpret_cast<ULONG_PTR>(expected.hklSubstitute)
                  << L" flags=0x" << expected.dwFlags << L"\n"
-                 << L"Actual:   valid=" << restoredOriginalProfile.valid
+                 << L"Actual:   valid=" << restoredWindowsProfile.valid
                  << L" type=" << std::dec << actual.dwProfileType
                  << L" lang=0x" << std::hex << actual.langid
                  << L" hkl=0x" << reinterpret_cast<ULONG_PTR>(actual.hkl)
@@ -263,7 +279,7 @@ int wmain(int argc, wchar_t** argv) {
       return 1;
     }
 
-    std::wcout << L"[PASS] same-profile activation recovery and failed Avro switch restored their exact previous profiles.\n";
+    std::wcout << L"[PASS] same-profile startup recovery and post-activation caller rollback restored the exact prior Windows profile.\n";
     CoUninitialize();
     return 0;
   }
