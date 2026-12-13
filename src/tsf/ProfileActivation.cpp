@@ -360,9 +360,10 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
   LANGID activationLanguageId = 0;
   if (SUCCEEDED(result)) {
     result = GetCurrentInputLanguage(&activationLanguageId);
-    if (result == S_OK &&
-        activationLanguageId != TEXTSERVICE_LANGID &&
-        activationLanguageId != ENGLISH_COMPAT_TEXTSERVICE_LANGID) {
+    if (result != S_OK) {
+      result = FAILED(result) ? result : HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    } else if (activationLanguageId != TEXTSERVICE_LANGID &&
+               activationLanguageId != ENGLISH_COMPAT_TEXTSERVICE_LANGID) {
       result = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     }
   }
