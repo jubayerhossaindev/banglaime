@@ -258,24 +258,43 @@ int wmain(int argc, wchar_t** argv) {
       return 1;
     }
 
-    hr = profileManager->ActivateProfile(
-        TF_PROFILETYPE_KEYBOARDLAYOUT, requestedLanguage,
-        CLSID_NULL, GUID_NULL, banglaKeyboard,
-        TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE);
-    if (hr == S_OK) {
-      // Now that LANGID 0x0845 is the current input language, activate the
-      // real Suborno TSF profile. This is the same profile identity users
-      // choose in Windows Input Selector; no hidden en-US alias is involved.
-      hr = profileManager->ActivateProfile(
-          TF_PROFILETYPE_INPUTPROCESSOR, requestedLanguage,
-          suborno::tsf::SubornoTSFCLSID,
-          suborno::tsf::GuidProfileSuborno, nullptr,
-          TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE);
+    // A keyboard-layout profile activation through ITfInputProcessorProfileMgr
+    // can report S_OK without changing the process input locale on hosted
+    // Windows images. Select the already-installed bn-BD HKL through the
+    // documented Win32 input-locale API first, then synchronize TSF's
+    // current language before activating Suborno's 0x0845 TIP profile.
+    const HKL previousKeyboard =
+        ActivateKeyboardLayout(banglaKeyboard, KLF_SETFORPROCESS);
+    if (!previousKeyboard) {
+      const DWORD error = GetLastError();
+      std::wcerr << L"FAIL: ActivateKeyboardLayout could not select the bn-BD HKL; Win32="
+                 << std::dec << error << L"\\n";
+      profileManager->Release();
+      (void)threadManager->Deactivate();
+      threadManager->Release();
+      CoUninitialize();
+      return 1;
     }
 
-    TF_INPUTPROCESSORPROFILE activeProfile{};
-    const HRESULT activeQuery =
-        profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+
+    const HKL currentKeyboard = GetKeyboardLayout(0);
+    if (LOWORD(reinterpret_cast<ULONG_PTR>(currentKeyboard)) != requestedLanguage) {
+      std::wcerr << L"FAIL: Win32 did not switch the process input locale to LANGID 0x"
+                 << std::hex << requestedLanguage
+                 << L"; current HKL=0x"
+                 << reinterpret_cast<ULONG_PTR>(currentKeyboard) << L"\\n";
+      profileManager->Release();
+      (void)threadManager->Deactivate();
+      threadManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+
     ITfInputProcessorProfiles* languageProfiles = nullptr;
     HRESULT languageQuery = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
@@ -283,11 +302,40 @@ int wmain(int argc, wchar_t** argv) {
         reinterpret_cast<void**>(&languageProfiles));
     LANGID actualLanguage = 0;
     if (SUCCEEDED(languageQuery) && languageProfiles) {
-      languageQuery = languageProfiles->GetCurrentLanguage(&actualLanguage);
-      languageProfiles->Release();
+      languageQuery = languageProfiles->ChangeCurrentLanguage(requestedLanguage);
+      if (languageQuery == S_OK) {
+        const ULONGLONG deadline = GetTickCount64() + 3000ULL;
+        do {
+          languageQuery = languageProfiles->GetCurrentLanguage(&actualLanguage);
+          if (languageQuery == S_OK && actualLanguage == requestedLanguage) break;
+          MsgWaitForMultipleObjectsEx(0, nullptr, 50, QS_ALLINPUT,
+                                      MWMO_INPUTAVAILABLE);
+          while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+          }
+        } while (GetTickCount64() < deadline);
+      }
     } else if (SUCCEEDED(languageQuery)) {
       languageQuery = E_UNEXPECTED;
     }
+
+    if (languageQuery == S_OK && actualLanguage == requestedLanguage) {
+      // Activate the real Suborno TSF profile only after Windows and TSF
+      // agree that Bengali (Bangladesh) is the current input language.
+      hr = profileManager->ActivateProfile(
+          TF_PROFILETYPE_INPUTPROCESSOR, requestedLanguage,
+          suborno::tsf::SubornoTSFCLSID,
+          suborno::tsf::GuidProfileSuborno, nullptr,
+          TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE);
+    } else {
+      hr = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    }
+
+    TF_INPUTPROCESSORPROFILE activeProfile{};
+    const HRESULT activeQuery =
+        profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
+    if (languageProfiles) languageProfiles->Release();
 
     profileManager->Release();
     (void)threadManager->Deactivate();
@@ -315,7 +363,9 @@ int wmain(int argc, wchar_t** argv) {
                  << L"; active HKL=0x"
                  << reinterpret_cast<ULONG_PTR>(activeProfile.hkl)
                  << L"; requested bn-BD HKL=0x"
-                 << reinterpret_cast<ULONG_PTR>(banglaKeyboard) << L"\\n";
+                 << reinterpret_cast<ULONG_PTR>(banglaKeyboard)
+                 << L"; current HKL=0x"
+                 << reinterpret_cast<ULONG_PTR>(currentKeyboard) << L"\\n";
       CoUninitialize();
       return 1;
     }
