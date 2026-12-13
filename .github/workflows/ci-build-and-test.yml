@@ -233,6 +233,8 @@ jobs:
         shell: pwsh
         run: |
           $activator = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
+          $env:SUBORNO_TSF_DIAGNOSTICS = Join-Path $env:RUNNER_TEMP "suborno-wordpad-tsf-activation.log"
+          Remove-Item -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS -Force -ErrorAction SilentlyContinue
           & $activator --set-current-language 0x0845
           if ($LASTEXITCODE -ne 0) { throw "TSF could not select the Borno Bengali (Bangladesh) language identity 0x0845 for WordPad typing." }
           $report = Join-Path $env:RUNNER_TEMP "suborno-wordpad-typing-report.txt"
@@ -256,6 +258,7 @@ jobs:
           path: |
             ${{ runner.temp }}/suborno-wordpad-install.log
             ${{ runner.temp }}/suborno-wordpad-typing-report.txt
+            ${{ runner.temp }}/suborno-wordpad-tsf-activation.log
           if-no-files-found: warn
 
       - name: Restore Windows user language list after WordPad E2E
@@ -579,6 +582,8 @@ jobs:
           $inputTest = (Resolve-Path "build\win-x64-release\suborno_tsf_input_smoke.exe").Path
           $inputStdout = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stdout.log"
           $inputStderr = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stderr.log"
+          $env:SUBORNO_TSF_DIAGNOSTICS = Join-Path $env:RUNNER_TEMP "suborno-tsf-input-activation.log"
+          Remove-Item -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS -Force -ErrorAction SilentlyContinue
           $process = Start-Process -FilePath $inputTest -PassThru -RedirectStandardOutput $inputStdout -RedirectStandardError $inputStderr
           if (-not $process.WaitForExit(45000)) {
             Stop-Process -Id $process.Id -Force
@@ -799,6 +804,7 @@ jobs:
             ${{ runner.temp }}/suborno-install-1.0.8.log
             ${{ runner.temp }}/suborno-tsf-input.stdout.log
             ${{ runner.temp }}/suborno-tsf-input.stderr.log
+            ${{ runner.temp }}/suborno-tsf-input-activation.log
             ${{ runner.temp }}/suborno-desktop-app-typing-report.txt
             ${{ runner.temp }}/suborno-topbar-click-typing-report.txt
             ${{ runner.temp }}/suborno-topbar-click-typing-progress.log
