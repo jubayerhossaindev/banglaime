@@ -1207,42 +1207,56 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   if (verifyActiveProfile) {
-    ITfInputProcessorProfiles* profileManager = nullptr;
+    // Verify from a separate process through the profile manager's active
+    // keyboard-profile view. GetActiveLanguageProfile is a per-service query;
+    // GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD) is the cross-process session
+    // state that a newly launched TSF application must observe.
+    ITfInputProcessorProfileMgr* profileManager = nullptr;
     hr = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-        IID_ITfInputProcessorProfiles,
+        IID_ITfInputProcessorProfileMgr,
         reinterpret_cast<void**>(&profileManager));
     if (FAILED(hr) || !profileManager) {
-      std::wcerr << L"FAIL: could not create ITfInputProcessorProfiles for read-only verification; HRESULT=0x"
+      std::wcerr << L"FAIL: could not create ITfInputProcessorProfileMgr for fresh-process verification; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr) << L"\n";
       if (profileManager) profileManager->Release();
       return 1;
     }
 
-    LANGID activeLanguageId = 0;
-    GUID activeProfileGuid = GUID_NULL;
-    const HRESULT queryResult = profileManager->GetActiveLanguageProfile(
-        suborno::tsf::SubornoTSFCLSID, &activeLanguageId, &activeProfileGuid);
+    TF_INPUTPROCESSORPROFILE activeProfile{};
+    const HRESULT queryResult = profileManager->GetActiveProfile(
+        GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
     profileManager->Release();
 
     const bool expectedProfileIsActive =
         queryResult == S_OK &&
-        activeLanguageId == TEXTSERVICE_LANGID &&
-        IsEqualGUID(activeProfileGuid, *selected->guid);
+        activeProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+        activeProfile.langid == TEXTSERVICE_LANGID &&
+        IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) &&
+        IsEqualGUID(activeProfile.guidProfile, *selected->guid);
     if (!expectedProfileIsActive) {
-      std::wcerr << L"FAIL: requested profile is not the active Suborno language profile. Expected "
+      wchar_t activeClsid[64]{};
+      wchar_t activeGuid[64]{};
+      StringFromGUID2(activeProfile.clsid, activeClsid, ARRAYSIZE(activeClsid));
+      StringFromGUID2(activeProfile.guidProfile, activeGuid, ARRAYSIZE(activeGuid));
+      std::wcerr << L"FAIL: fresh process does not observe the requested Suborno keyboard profile. Expected "
                  << selected->name << L"; query HRESULT=0x" << std::hex
-                 << static_cast<unsigned long>(queryResult) << L"; LANGID=0x"
-                 << activeLanguageId << L"\n";
+                 << static_cast<unsigned long>(queryResult)
+                 << L"; active type=" << std::dec << activeProfile.dwProfileType
+                 << L"; LANGID=0x" << std::hex << activeProfile.langid
+                 << L"; CLSID=" << activeClsid
+                 << L"; profile=" << activeGuid
+                 << L"; flags=0x" << activeProfile.dwFlags << L"\n";
       return 1;
     }
 
-    std::wcout << L"[PASS] Active profile verified: " << selected->name
-               << L"; LANGID=0x" << std::hex << activeLanguageId << L"\n";
+    std::wcout << L"[PASS] Fresh process sees active keyboard profile: "
+               << selected->name << L"; LANGID=0x" << std::hex
+               << activeProfile.langid << L"; flags=0x"
+               << activeProfile.dwFlags << L"\n";
     CoUninitialize();
     return 0;
   }
-
   // This executable is a profile-selection fixture, not a text application.
   // Keep the Bengali input-language context in this process, but do not
   // activate a TSF thread manager here. The foreground target editor (for
