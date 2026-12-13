@@ -216,7 +216,7 @@ jobs:
           Write-Host "PASS: Suborno 1.0.8 installed and WordPad is available."
 
       - name: Prepare temporary Bengali TSF language context without installing a language pack
-        shell: pwsh
+        shell: powershell
         run: |
           & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Prepare
 
@@ -260,7 +260,7 @@ jobs:
 
       - name: Restore Windows user language list after WordPad E2E
         if: always()
-        shell: pwsh
+        shell: powershell
         run: |
           & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Restore
 
@@ -810,7 +810,7 @@ jobs:
 
       - name: Restore Windows user language list after desktop typing E2E
         if: always()
-        shell: pwsh
+        shell: powershell
         run: |
           & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Restore
 
