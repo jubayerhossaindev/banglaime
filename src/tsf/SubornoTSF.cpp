@@ -596,26 +596,36 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext* pContext,
                      });
       break;
     case KeyAction::CommitAndForward: {
-      const bool showNextWordPredictions = (wParam == VK_SPACE);
+      const bool insertSeparator = (wParam == VK_SPACE);
+      const bool showNextWordPredictions = insertSeparator;
       const int selIdx = CandidateWindow::GetInstance().IsVisible()
                              ? CandidateWindow::GetInstance().GetSelectedIndex()
                              : 0;
-      // Commit synchronously in the TSF key callback. Windows then delivers the
-      // original key to the application; the IME does not inject a synthetic key.
+
+      // Commit synchronously in the TSF edit session. A separator is inserted
+      // by TSF itself immediately after the committed composition, rather than
+      // relying on the host app to process a forwarded Space key while the
+      // composition is being torn down. Navigation/Enter keys are still
+      // forwarded unchanged.
       const HRESULT commitResult = RunEditSession(
           pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
-          [this, pContext, selIdx, showNextWordPredictions](TfEditCookie ec) {
+          [this, pContext, selIdx, showNextWordPredictions,
+           insertSeparator](TfEditCookie ec) {
+            HRESULT result = S_OK;
             if (CandidateWindow::GetInstance().IsVisible() && !showingNextWordPredictions_) {
-              return DoEditSessionCandidateSelect(ec, pContext, static_cast<size_t>(selIdx),
-                                                  showNextWordPredictions);
+              result = DoEditSessionCandidateSelect(
+                  ec, pContext, static_cast<size_t>(selIdx), showNextWordPredictions);
+            } else {
+              result = DoEditSessionCommit(ec, pContext, showNextWordPredictions);
             }
-            return DoEditSessionCommit(ec, pContext, showNextWordPredictions);
+            if (FAILED(result) || !insertSeparator) return result;
+            return DoEditSessionDirectUtf8(ec, pContext, " ");
           });
       if (FAILED(commitResult)) {
         TraceTsfActivation("OnKeyDown commit-before-forward failed", commitResult, wParam);
         *pIsEaten = TRUE;
       } else {
-        *pIsEaten = FALSE;
+        *pIsEaten = insertSeparator ? TRUE : FALSE;
       }
       break;
     }
