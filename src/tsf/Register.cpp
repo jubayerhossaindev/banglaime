@@ -61,8 +61,11 @@ bool ShouldInjectUnregisterFailure(const wchar_t* stage) noexcept {
 }
 #endif
 
-HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr* profileManager, LANGID languageId) {
-  if (!profileManager) return E_POINTER;
+HRESULT UnregisterProfileSet(
+    ITfInputProcessorProfileMgr* profileManager,
+    ITfInputProcessorProfiles* profiles,
+    LANGID languageId) {
+  if (!profileManager || !profiles) return E_POINTER;
   if (languageId != TEXTSERVICE_LANGID) return E_INVALIDARG;
 
 #ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
@@ -71,11 +74,30 @@ HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr* profileManager, LANGID
   }
 #endif
 
+  // User-enabled state is stored separately from the machine CTF/TIP owner
+  // tree. If that tree was removed manually, UnregisterProfile alone can
+  // return S_OK while Windows still reports the per-user profiles enabled.
+  // Explicitly disable every Suborno layout first, using TSF's user-profile
+  // API rather than editing undocumented/current-user registry values.
+  for (const ProfileItem& item : kProfileItems) {
+    BOOL isEnabled = FALSE;
+    HRESULT hr = profiles->IsEnabledLanguageProfile(
+        SubornoTSFCLSID, languageId, *item.guid, &isEnabled);
+    if (FAILED(hr)) {
+      return hr;
+    }
+    if (!isEnabled) continue;
+
+    hr = profiles->EnableLanguageProfile(
+        SubornoTSFCLSID, languageId, *item.guid, FALSE);
+    if (FAILED(hr)) {
+      return hr;
+    }
+  }
+
   // Do not use the HKLM\\SOFTWARE\\Microsoft\\CTF\\TIP tree as the
-  // source of truth here. That key can be missing after an interrupted or
-  // manually repaired uninstall while TSF still retains the user's enabled
-  // language-profile entries. The TSF API owns that catalog and supports
-  // removing every profile for this CLSID in one operation.
+  // source of truth. Ask the TSF profile manager to remove the complete
+  // machine registration set even when its registry owner tree is absent.
   return profileManager->UnregisterProfile(
       SubornoTSFCLSID, languageId, GUID_NULL, TF_URP_ALLPROFILES);
 }
@@ -188,7 +210,7 @@ HRESULT RegisterProfiles() {
   if (FAILED(hr)) {
     // Registration is transactional: do not leave a partial set of layouts.
     const HRESULT rollbackResult =
-        UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+        UnregisterProfileSet(profileManager, profiles, TEXTSERVICE_LANGID);
     if (FAILED(rollbackResult)) {
       hr = rollbackResult;
     }
@@ -207,8 +229,18 @@ HRESULT UnregisterProfiles() {
   if (FAILED(hr)) return hr;
   if (!profileManager) return E_UNEXPECTED;
 
+  ITfInputProcessorProfiles* profiles = nullptr;
+  hr = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&profiles));
+  if (FAILED(hr) || !profiles) {
+    profileManager->Release();
+    return FAILED(hr) ? hr : E_UNEXPECTED;
+  }
+
   const HRESULT profileCleanupResult =
-      UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+      UnregisterProfileSet(profileManager, profiles, TEXTSERVICE_LANGID);
+  profiles->Release();
   profileManager->Release();
   return profileCleanupResult;
 }
