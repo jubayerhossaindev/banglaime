@@ -773,9 +773,12 @@ function Get-ActiveSubornoProfileGuid {
     throw "Read-only Suborno active-profile query failed: $output"
   }
   if ($output -match '(?im)^ACTIVE_PROFILE=NONE\s*$') { return $null }
+  $languageMatch = [regex]::Match($output, '(?im)^ACTIVE_PROFILE_LANGID=0x([0-9A-F]+)\s*$')
   $match = [regex]::Match($output, '(?im)^ACTIVE_PROFILE_GUID=(\{[0-9A-F-]{36}\})\s*$')
-  if (-not $match.Success) {
-    throw "Read-only Suborno active-profile query returned no exact GUID: $output"
+  if (-not $languageMatch.Success -or
+      [Convert]::ToInt32($languageMatch.Groups[1].Value, 16) -ne 0x0845 -or
+      -not $match.Success) {
+    throw "Read-only active-profile query did not return a Suborno GUID under LANGID 0x0845: $output"
   }
   return $match.Groups[1].Value.ToUpperInvariant()
 }
