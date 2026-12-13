@@ -70,9 +70,11 @@
 
 ## 3. Current Suborno TSF alignment with BornoTSF
 
-- **Language ID**: `TEXTSERVICE_LANGID` resolves to English (United States), `0x0409`. Suborno registers all five profiles under this existing language only.
-- **Profile set**: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat each have an independent TSF profile GUID and remain selectable from Suborno.
-- **Physical keyboard mapping**: the TSF input handler uses `LoadKeyboardLayoutW("00000409", KLF_NOTELLSHELL)` as the built-in US keyboard HKL and `MapVirtualKey`/`ToUnicodeEx` for physical key translation.
+- **Language ID**: `TEXTSERVICE_LANGID` resolves to Bangla (Bangladesh), `0x0845`, exactly matching BornoTSF's `MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH)`.
+- **Profile set**: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat each have an independent TSF profile GUID under `0x0845`.
+- **Substitute keyboard**: `RegisterProfile` assigns the existing built-in US keyboard HKL `00000409` as each Bengali profile's substitute. This is not an English profile identity.
+- **Language Bar**: Suborno implements `ITfLangBarItemButton` and `ITfSource`, adds `GUID_LBI_INPUTMODE` with `ITfLangBarItemMgr::AddItem`, and registers `TF_LBI_STYLE_SHOWNINTRAY` support plus keyboard-open/conversion compartment handling.
 - **Key input path**: `ITfKeyEventSink` classifies keystrokes and requests read/write TSF edit sessions with `TF_ES_ASYNCDONTCARE | TF_ES_READWRITE`, while using the portable C++23 Suborno engine.
-- **Registration lifecycle**: profile registration, profile-state inspection, and unregistration are scoped to the five Suborno profiles under English (United States), `0x0409`. No cross-language profile migration or cleanup is performed.
-- **Font packaging**: Noto Sans Bengali is bundled with its OFL 1.1 license and installed as a Windows font, independently of Windows language/profile registration.
+- **Activation behavior**: Windows must select the Bengali `0x0845` input profile for the Bengali text service to activate. Suborno does not add hidden `0x0409` aliases or force-activate a mismatched language session.
+- **Registration lifecycle**: registration, per-user enablement, and unregistration cover only five profiles under `0x0845`.
+- **Font packaging**: Noto Sans Bengali is bundled with its OFL 1.1 license and installed as a Windows font, independently of Windows TSF language-profile registration.
