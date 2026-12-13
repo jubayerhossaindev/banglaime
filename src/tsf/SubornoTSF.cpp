@@ -1400,7 +1400,7 @@ bool SubornoTSF::InitLanguageBar() {
       !pMgr) {
     return false;
   }
-  pLangBarButton_ = new (std::nothrow) LangBarItemButton(this, GuidLangBarIMEMode, L"Suborno IME");
+  pLangBarButton_ = new (std::nothrow) LangBarItemButton(this, GUID_LBI_INPUTMODE, L"Suborno IME");
   if (!pLangBarButton_) {
     pMgr->Release();
     return false;
