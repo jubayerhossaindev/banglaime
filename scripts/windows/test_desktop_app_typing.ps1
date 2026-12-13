@@ -670,21 +670,21 @@ function Ensure-TsfSessionRuntime {
           [StringComparison]::OrdinalIgnoreCase)
       })
   }
-  $hosts = & $findHosts
-  if ($hosts.Count -eq 0) {
+  $tsfHostProcesses = & $findHosts
+  if ($tsfHostProcesses.Count -eq 0) {
     Write-Host "[DIAG] No 64-bit ctfmon.exe found in interactive session $sessionId; starting the Windows TSF host."
     Start-Process -FilePath $ctfmon64 | Out-Null
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     do {
       Start-Sleep -Milliseconds 250
-      $hosts = & $findHosts
-    } while ($hosts.Count -eq 0 -and [DateTime]::UtcNow -lt $deadline)
+      $tsfHostProcesses = & $findHosts
+    } while ($tsfHostProcesses.Count -eq 0 -and [DateTime]::UtcNow -lt $deadline)
   }
-  if ($hosts.Count -eq 0) {
+  if ($tsfHostProcesses.Count -eq 0) {
     throw "64-bit ctfmon.exe is not running in target interactive session $sessionId; TSF cannot be certified."
   }
 
-  foreach ($hostProcess in $hosts) {
+  foreach ($hostProcess in $tsfHostProcesses) {
     Write-Host "[DIAG] Windows TSF host: PID=$($hostProcess.ProcessId), SessionId=$($hostProcess.SessionId), Image=$($hostProcess.ExecutablePath)"
   }
 
