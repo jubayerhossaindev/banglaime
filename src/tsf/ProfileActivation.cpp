@@ -32,6 +32,22 @@ HRESULT CreateProfileManager(ITfInputProcessorProfileMgr** manager) noexcept {
   return result;
 }
 
+HRESULT GetCurrentInputLanguage(LANGID* languageId) noexcept {
+  if (!languageId) return E_POINTER;
+  *languageId = 0;
+  ITfInputProcessorProfiles* profiles = nullptr;
+  HRESULT result = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&profiles));
+  if (SUCCEEDED(result) && profiles) {
+    result = profiles->GetCurrentLanguage(languageId);
+  } else if (SUCCEEDED(result)) {
+    result = E_UNEXPECTED;
+  }
+  if (profiles) profiles->Release();
+  return result;
+}
+
 DWORD GetActivationFailureInjectionMode() noexcept {
 #if defined(SUBORNO_TSF_TESTING)
   wchar_t value[2]{};
@@ -215,10 +231,9 @@ HRESULT RestoreWithManager(
   if (!manager) return E_POINTER;
   DWORD flags = TF_IPPMF_FORSESSION;
   if (profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR) {
-    flags |= TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
     return manager->ActivateProfile(
         TF_PROFILETYPE_INPUTPROCESSOR, profile.langid, profile.clsid,
-        profile.guidProfile, nullptr, flags);
+        profile.guidProfile, nullptr, flags | TF_IPPMF_ENABLEPROFILE);
   }
   if (profile.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT) {
     // The captured keyboard layout was already enabled, but explicitly keep
@@ -342,6 +357,15 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
 
   ITfInputProcessorProfileMgr* manager = nullptr;
   HRESULT result = CreateProfileManager(&manager);
+  LANGID activationLanguageId = 0;
+  if (SUCCEEDED(result)) {
+    result = GetCurrentInputLanguage(&activationLanguageId);
+    if (result == S_OK &&
+        activationLanguageId != TEXTSERVICE_LANGID &&
+        activationLanguageId != ENGLISH_COMPAT_TEXTSERVICE_LANGID) {
+      result = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    }
+  }
   if (SUCCEEDED(result)) {
     TF_INPUTPROCESSORPROFILE previousProfile{};
     const HRESULT captureResult =
@@ -354,13 +378,13 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
       const bool isAlreadyActive =
           hadPreviousProfile &&
           previousProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
-          previousProfile.langid == TEXTSERVICE_LANGID &&
+          previousProfile.langid == activationLanguageId &&
           IsEqualCLSID(previousProfile.clsid, SubornoTSFCLSID) &&
           IsEqualGUID(previousProfile.guidProfile, *guid);
 
       if (isAlreadyActive) {
         result = manager->DeactivateProfile(
-            TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
+            TF_PROFILETYPE_INPUTPROCESSOR, activationLanguageId,
             SubornoTSFCLSID, *guid, nullptr, TF_IPPMF_FORSESSION);
       }
 
@@ -372,10 +396,9 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
           // DeactivateProfile has already succeeded).
           result = E_FAIL;
         } else {
-          constexpr DWORD flags = TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION |
-              TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+          constexpr DWORD flags = TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION;
           result = manager->ActivateProfile(
-              TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
+              TF_PROFILETYPE_INPUTPROCESSOR, activationLanguageId,
               SubornoTSFCLSID, *guid, nullptr, flags);
           if (injectionMode == 2 && SUCCEEDED(result)) {
             // Simulate a failure reported after Windows switched profiles so
@@ -388,7 +411,7 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
       if (result == S_OK && injectionMode != 2) {
         TF_INPUTPROCESSORPROFILE expectedProfile{};
         expectedProfile.dwProfileType = TF_PROFILETYPE_INPUTPROCESSOR;
-        expectedProfile.langid = TEXTSERVICE_LANGID;
+        expectedProfile.langid = activationLanguageId;
         expectedProfile.clsid = SubornoTSFCLSID;
         expectedProfile.guidProfile = *guid;
         if (!WaitForActiveInputProfile(expectedProfile)) {
