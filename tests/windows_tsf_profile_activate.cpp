@@ -1216,21 +1216,11 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   if (verifyActiveProfile) {
-    // Match BornoTSF's startup query: ask TSF for the active profile belonging
-    // to this specific text service. GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD)
-    // instead reports the caller's current keyboard profile; after preparing
-    // a bn-BD input context that may legitimately be the 0845:00000445
-    // keyboard-layout profile (dwProfileType=KEYBOARDLAYOUT), not the Suborno
-    // TIP. GetActiveLanguageProfile is the service-specific contract.
-    BengaliTestLanguageContext languageContext;
-    hr = languageContext.Prepare(false);
-    if (hr != S_OK) {
-      std::wcerr << L"FAIL: could not prepare Bengali (Bangladesh) context for active-service verification; HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr) << L"\\n";
-      CoUninitialize();
-      return 1;
-    }
-
+    // This mirrors BornoTSF's startup path: query the active profile for the
+    // specified text service. Do not activate a keyboard-layout profile or
+    // change this verifier's input locale before querying; doing so would
+    // mutate the session's current profile and could deactivate the Suborno
+    // TIP that this process is meant to observe.
     ITfInputProcessorProfiles* profilesManager = nullptr;
     hr = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
@@ -1240,7 +1230,6 @@ int wmain(int argc, wchar_t** argv) {
       std::wcerr << L"FAIL: could not create ITfInputProcessorProfiles for service-specific verification; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr) << L"\\n";
       if (profilesManager) profilesManager->Release();
-      languageContext.Cleanup();
       CoUninitialize();
       return 1;
     }
@@ -1264,7 +1253,6 @@ int wmain(int argc, wchar_t** argv) {
                  << L"; active LANGID=0x" << activeLanguage
                  << L"; expected LANGID=0x" << TEXTSERVICE_LANGID
                  << L"; active profile=" << activeGuidText << L"\\n";
-      languageContext.Cleanup();
       CoUninitialize();
       return 1;
     }
@@ -1272,7 +1260,6 @@ int wmain(int argc, wchar_t** argv) {
     std::wcout << L"[PASS] TSF reports active Suborno language profile for this service: "
                << selected->name << L"; LANGID=0x" << std::hex
                << activeLanguage << L"\\n";
-    languageContext.Cleanup();
     CoUninitialize();
     return 0;
   }
