@@ -65,10 +65,14 @@ void PumpStaMessagesFor(DWORD durationMilliseconds) noexcept {
 int wmain(int argc, wchar_t** argv) {
   const bool verifyActiveProfile =
       argc == 3 && std::wcscmp(argv[1], L"--verify-active") == 0;
+  const bool verifyRestoreActiveProfile =
+      argc == 2 && std::wcscmp(argv[1], L"--verify-restore-active") == 0;
   DWORD holdMilliseconds = 0;
-  if (!verifyActiveProfile && !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
+  if (!verifyActiveProfile && !verifyRestoreActiveProfile &&
+      !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
     std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\n"
-               << L"       SubornoTsfProfileActivate.exe --verify-active {PROFILE-GUID}\n";
+               << L"       SubornoTsfProfileActivate.exe --verify-active {PROFILE-GUID}\n"
+               << L"       SubornoTsfProfileActivate.exe --verify-restore-active\n";
     return 2;
   }
 
@@ -77,6 +81,57 @@ int wmain(int argc, wchar_t** argv) {
     std::wcerr << L"FAIL: STA COM initialization HRESULT=0x" << std::hex
                << static_cast<unsigned long>(apartmentResult) << L"\n";
     return 1;
+  }
+
+  if (verifyRestoreActiveProfile) {
+    suborno::tsf::ActiveInputProfile before{};
+    hr = suborno::tsf::CaptureActiveInputProfile(before);
+    if (hr != S_OK || !before.valid) {
+      std::wcerr << L"FAIL: could not capture the active Windows input profile; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    hr = suborno::tsf::RestoreActiveInputProfile(before);
+    if (hr != S_OK) {
+      std::wcerr << L"FAIL: restoring the captured Windows input profile failed; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    ITfInputProcessorProfileMgr* manager = nullptr;
+    hr = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&manager));
+    if (FAILED(hr) || !manager) {
+      std::wcerr << L"FAIL: could not query the restored input profile.\n";
+      if (manager) manager->Release();
+      CoUninitialize();
+      return 1;
+    }
+
+    TF_INPUTPROCESSORPROFILE after{};
+    const HRESULT queryResult =
+        manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &after);
+    manager->Release();
+    const bool sameProfile =
+        queryResult == S_OK &&
+        before.profile.dwProfileType == after.dwProfileType &&
+        before.profile.langid == after.langid &&
+        IsEqualCLSID(before.profile.clsid, after.clsid) &&
+        IsEqualGUID(before.profile.guidProfile, after.guidProfile) &&
+        before.profile.hkl == after.hkl;
+    if (!sameProfile) {
+      std::wcerr << L"FAIL: exact active Windows input profile was not restored.\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    std::wcout << L"[PASS] exact active Windows input profile capture/restore verified.\n";
+    CoUninitialize();
+    return 0;
   }
 
   GUID guid{};

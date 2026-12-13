@@ -221,6 +221,16 @@ jobs:
           Write-Host "WordPad executable: $wordPad"
           Write-Host "PASS: Suborno 1.0.8 installed and WordPad is available."
 
+      - name: Verify exact active Windows input profile can be restored
+        shell: pwsh
+        run: |
+          $activator = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
+          & $activator --verify-restore-active
+          if ($LASTEXITCODE -ne 0) {
+            throw "Exact active Windows input profile capture/restore regression failed."
+          }
+
+
       - name: Verify real Bengali typing in WordPad with all five layouts
         shell: pwsh
         run: |

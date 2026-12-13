@@ -13,6 +13,20 @@ class SettingsStore {
  public:
   static suborno::engine::SettingsState Load();
   static bool Save(const suborno::engine::SettingsState& state);
+  static bool SaveMerged(
+      const suborno::engine::SettingsState& baseline,
+      const suborno::engine::SettingsState& requested,
+      suborno::engine::SettingsState& savedState);
+  static bool UpdateLayoutAndStyle(
+      suborno::engine::LayoutId layout,
+      suborno::engine::TypingStyle style,
+      suborno::engine::SettingsState& previousState,
+      suborno::engine::SettingsState& updatedState);
+  static bool RollbackLayoutAndStyle(
+      const suborno::engine::SettingsState& previousState,
+      suborno::engine::LayoutId expectedLayout,
+      suborno::engine::TypingStyle expectedStyle,
+      bool expectedImeEnabled);
   static void NotifySettingsChanged();
 
   // Learnt words & candidate choice persistence under %APPDATA%\Suborno

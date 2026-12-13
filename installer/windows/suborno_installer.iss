@@ -249,45 +249,66 @@ begin
   Result := RegKeyExists(HKLM64, ProfileKey);
 end;
 
-function VerifyTsfRegistration(): Boolean;
+function VerifyTsfRegistration(IsFinalVerification: Boolean): Boolean;
 var
   InprocVal: String;
 begin
   Result := False;
   if not RegQueryStringValue(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32', '', InprocVal) then
   begin
-    Log('ERROR: COM CLSID {#MyTsfClsid} InProcServer32 missing after registration.');
+    if IsFinalVerification then
+      Log('ERROR: COM CLSID {#MyTsfClsid} InProcServer32 missing after explicit registration.')
+    else
+      Log('INFO: COM CLSID is not registered yet; explicit 64-bit registration will be attempted.');
     Exit;
   end;
   if CompareText(InprocVal, ExpandConstant('{app}\{#MyTsfDllName}')) <> 0 then
   begin
-    Log('ERROR: COM InProcServer32 points to an unexpected DLL path: ' + InprocVal);
+    if IsFinalVerification then
+      Log('ERROR: COM InProcServer32 points to an unexpected DLL path: ' + InprocVal)
+    else
+      Log('INFO: COM InProcServer32 currently points to a different DLL; the installed TSF will be registered explicitly.');
     Exit;
   end;
 
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then
   begin
-    Log('ERROR: Borno Phonetic profile is missing under English (United States).');
+    if IsFinalVerification then
+      Log('ERROR: Borno Phonetic profile is missing after explicit registration.')
+    else
+      Log('INFO: Borno Phonetic profile is not registered yet; explicit registration will be attempted.');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then
   begin
-    Log('ERROR: Avro Phonetic profile is missing under English (United States).');
+    if IsFinalVerification then
+      Log('ERROR: Avro Phonetic profile is missing after explicit registration.')
+    else
+      Log('INFO: Avro Phonetic profile is not registered yet; explicit registration will be attempted.');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then
   begin
-    Log('ERROR: Khipro profile is missing under English (United States).');
+    if IsFinalVerification then
+      Log('ERROR: Khipro profile is missing after explicit registration.')
+    else
+      Log('INFO: Khipro profile is not registered yet; explicit registration will be attempted.');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then
   begin
-    Log('ERROR: National (Jatiyo) profile is missing under English (United States).');
+    if IsFinalVerification then
+      Log('ERROR: National (Jatiyo) profile is missing after explicit registration.')
+    else
+      Log('INFO: National (Jatiyo) profile is not registered yet; explicit registration will be attempted.');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
   begin
-    Log('ERROR: Probhat profile is missing under English (United States).');
+    if IsFinalVerification then
+      Log('ERROR: Probhat profile is missing after explicit registration.')
+    else
+      Log('INFO: Probhat profile is not registered yet; explicit registration will be attempted.');
     Exit;
   end;
 
@@ -574,13 +595,13 @@ begin
   if CurStep = ssPostInstall then
   begin
     DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
-    if not VerifyTsfRegistration() then
+    if not VerifyTsfRegistration(False) then
     begin
       Log('Running explicit 64-bit regsvr32 registration for {#MyTsfDllName}...');
       if not Exec(ExpandConstant('{sys}\regsvr32.exe'),
                   '/s "' + DllPath + '"', '', SW_HIDE,
                   ewWaitUntilTerminated, ResultCode) or
-         (ResultCode <> 0) or (not VerifyTsfRegistration()) then
+         (ResultCode <> 0) or (not VerifyTsfRegistration(True)) then
       begin
         RollbackRegistration();
         if not WizardSilent() then

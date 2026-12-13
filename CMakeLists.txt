@@ -77,6 +77,30 @@ if(WIN32)
     target_compile_options(suborno_tsf_profile_activate PRIVATE /W4 /WX /utf-8 /permissive-)
   endif()
 
+  add_executable(suborno_settings_store_transaction_test
+    tests/windows_settings_store_transaction.cpp
+    src/tsf/SettingsStore.cpp
+    src/tsf/RegKey.cpp
+  )
+  target_include_directories(suborno_settings_store_transaction_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(suborno_settings_store_transaction_test PRIVATE
+    user32 shell32 advapi32
+  )
+  target_compile_definitions(suborno_settings_store_transaction_test PRIVATE
+    UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00
+  )
+  if(MSVC)
+    target_compile_options(suborno_settings_store_transaction_test PRIVATE
+      /W4 /WX /utf-8 /permissive-
+    )
+  endif()
+  add_test(
+    NAME SubornoWindowsSettingsStoreTransaction
+    COMMAND suborno_settings_store_transaction_test
+  )
+
   set(SUBORNO_TSF_SOURCES
     src/tsf/DllMain.cpp
     src/tsf/Server.cpp

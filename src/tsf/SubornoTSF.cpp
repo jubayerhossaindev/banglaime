@@ -754,12 +754,19 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid,
 
     // Each registered BornoTSF-style TSF profile selects its matching internal
     // C++23 layout. Preserve all other user preferences when Windows switches.
-    auto settings = SettingsStore::Load();
+    const auto baseline = SettingsStore::Load();
+    auto settings = baseline;
     settings.currentLayout = layout;
+    SettingsState savedSettings;
+    if (SettingsStore::SaveMerged(baseline, settings, savedSettings)) {
+      settings = savedSettings;
+    } else {
+      settings = SettingsStore::Load();
+      OutputDebugStringW(L"Suborno TSF: failed to persist the activated layout snapshot.\\n");
+    }
     engine_.SetSettings(settings);
     CandidateWindow::GetInstance().ApplySettings(settings);
     SyncGlobalSettings();
-    SettingsStore::Save(settings);
     SettingsStore::NotifySettingsChanged();
 
     if (pLangBarButton_) {
@@ -827,9 +834,17 @@ void SubornoTSF::ToggleImeFromUi() {
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
+  const auto baseline = SettingsStore::Load();
+  engine_.SetSettings(baseline);
   engine_.ToggleImeEnabled();
+  SettingsState savedSettings;
+  if (SettingsStore::SaveMerged(baseline, engine_.GetSettings(), savedSettings)) {
+    engine_.SetSettings(savedSettings);
+  } else {
+    engine_.SetSettings(SettingsStore::Load());
+    OutputDebugStringW(L"Suborno TSF: failed to persist the IME enabled state.\\n");
+  }
   SyncGlobalSettings();
-  SettingsStore::Save(engine_.GetSettings());
   SettingsStore::NotifySettingsChanged();
   if (pThreadMgr_) {
     Compartment compOpen(pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
@@ -844,9 +859,17 @@ void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
+  const auto baseline = SettingsStore::Load();
+  engine_.SetSettings(baseline);
   engine_.SwitchToLayout(layout);
+  SettingsState savedSettings;
+  if (SettingsStore::SaveMerged(baseline, engine_.GetSettings(), savedSettings)) {
+    engine_.SetSettings(savedSettings);
+  } else {
+    engine_.SetSettings(SettingsStore::Load());
+    OutputDebugStringW(L"Suborno TSF: failed to persist the selected layout.\\n");
+  }
   SyncGlobalSettings();
-  SettingsStore::Save(engine_.GetSettings());
   SettingsStore::NotifySettingsChanged();
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
