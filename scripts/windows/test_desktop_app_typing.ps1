@@ -1047,7 +1047,7 @@ try {
     Write-TopbarProgress "App sequence 1/5: Notepad."
     Write-Host "[TOPBAR E2E] 1/5: real Top Bar click -> Notepad typing."
     Test-Notepad -SelectedProfiles $topbarProfiles
-    $report.Add("[PASS] Disabled-state Avro regression: selecting Avro from the Top Bar typed 'amar ' as 'আমার ' in a Notepad .txt file.")
+    $report.Add("[PASS] Top Bar Avro phrase regression: physical typing 'amar sonar bangla' produced the verified Bengali phrase in Notepad.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
     Write-TopbarProgress "App sequence 2/5: Chrome."
