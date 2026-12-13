@@ -1430,8 +1430,38 @@ bool SubornoTSF::InitLanguageBarItem() {
   }
 
   languageBarItem_ = item;
-  languageBarItem_->SetStatus(TF_LBI_STATUS_HIDDEN, FALSE);
-  languageBarItem_->UpdateIcon();
+
+  // Match BornoTSF's ActivateEx startup path: its engine queries the active
+  // TSF profile because OnActivated may have fired before the item existed.
+  // Show the item only when one of Suborno's Bengali (Bangladesh) profiles
+  // is already the active input profile.
+  ITfInputProcessorProfileMgr* profileManager = nullptr;
+  const HRESULT managerResult = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr,
+      reinterpret_cast<void**>(&profileManager));
+  if (SUCCEEDED(managerResult) && profileManager) {
+    TF_INPUTPROCESSORPROFILE activeProfile{};
+    const HRESULT activeResult =
+        profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
+    profileManager->Release();
+
+    const bool isSubornoProfile =
+        activeResult == S_OK &&
+        activeProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+        activeProfile.langid == TEXTSERVICE_LANGID &&
+        IsEqualCLSID(activeProfile.clsid, SubornoTSFCLSID);
+
+    if (isSubornoProfile) {
+      (void)OnActivated(activeProfile.clsid, activeProfile.guidProfile, TRUE);
+    } else {
+      languageBarItem_->SetStatus(TF_LBI_STATUS_HIDDEN, TRUE);
+      languageBarItem_->UpdateIcon();
+    }
+  } else {
+    languageBarItem_->SetStatus(TF_LBI_STATUS_HIDDEN, TRUE);
+    languageBarItem_->UpdateIcon();
+  }
   return true;
 }
 
