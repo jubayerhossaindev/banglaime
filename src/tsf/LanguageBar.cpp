@@ -324,26 +324,57 @@ HRESULT LanguageBarItem::RemoveItem() noexcept {
 
 HRESULT LanguageBarItem::RegisterCompartment(ITfThreadMgr* threadManager) {
   if (!threadManager) return E_INVALIDARG;
-  if (compartmentSink_) return S_OK;
+  if (compartmentSink_ && conversionCompartmentSink_) return S_OK;
 
-  compartmentSink_ = new (std::nothrow) CompartmentEventSink(
-      &LanguageBarItem::OnCompartmentChanged, this);
-  if (!compartmentSink_) return E_OUTOFMEMORY;
+  if (!compartmentSink_) {
+    compartmentSink_ = new (std::nothrow) CompartmentEventSink(
+        &LanguageBarItem::OnCompartmentChanged, this);
+    if (!compartmentSink_) return E_OUTOFMEMORY;
 
-  const HRESULT hr = compartmentSink_->Advise(
-      threadManager, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
-  if (FAILED(hr)) {
-    compartmentSink_->Release();
-    compartmentSink_ = nullptr;
+    const HRESULT openResult = compartmentSink_->Advise(
+        threadManager, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
+    if (FAILED(openResult)) {
+      compartmentSink_->Release();
+      compartmentSink_ = nullptr;
+      return openResult;
+    }
   }
-  return hr;
+
+  if (!conversionCompartmentSink_) {
+    conversionCompartmentSink_ = new (std::nothrow) CompartmentEventSink(
+        &LanguageBarItem::OnCompartmentChanged, this);
+    if (!conversionCompartmentSink_) {
+      (void)compartmentSink_->Unadvise();
+      compartmentSink_->Release();
+      compartmentSink_ = nullptr;
+      return E_OUTOFMEMORY;
+    }
+
+    const HRESULT conversionResult = conversionCompartmentSink_->Advise(
+        threadManager, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION);
+    if (FAILED(conversionResult)) {
+      conversionCompartmentSink_->Release();
+      conversionCompartmentSink_ = nullptr;
+      (void)compartmentSink_->Unadvise();
+      compartmentSink_->Release();
+      compartmentSink_ = nullptr;
+      return conversionResult;
+    }
+  }
+  return S_OK;
 }
 
 void LanguageBarItem::UnregisterCompartment() noexcept {
-  if (!compartmentSink_) return;
-  (void)compartmentSink_->Unadvise();
-  compartmentSink_->Release();
-  compartmentSink_ = nullptr;
+  if (conversionCompartmentSink_) {
+    (void)conversionCompartmentSink_->Unadvise();
+    conversionCompartmentSink_->Release();
+    conversionCompartmentSink_ = nullptr;
+  }
+  if (compartmentSink_) {
+    (void)compartmentSink_->Unadvise();
+    compartmentSink_->Release();
+    compartmentSink_ = nullptr;
+  }
 }
 
 HRESULT LanguageBarItem::OnCompartmentChanged(
