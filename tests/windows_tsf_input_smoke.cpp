@@ -322,6 +322,21 @@ bool RunLayoutTest(HWND hostWindow,
     return false;
   }
 
+  // Compare the manager created before the TSF thread context with the fresh
+  // manager above. A cached manager can retain a stale active-profile view.
+  if (profileManager) {
+    TF_INPUTPROCESSORPROFILE cachedProfile{};
+    const HRESULT cachedResult =
+        profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &cachedProfile);
+    std::cerr << "[DIAG] Original TSF manager view: HRESULT=0x" << std::hex
+              << static_cast<unsigned long>(cachedResult)
+              << ", type=0x" << cachedProfile.dwProfileType
+              << ", LANGID=0x" << cachedProfile.langid
+              << ", profile.Data1=0x" << cachedProfile.guidProfile.Data1
+              << ", flags=0x" << cachedProfile.dwFlags
+              << std::dec << '\n';
+  }
+
   // Check that TSF actually applied the profile's registered substitute HKL
   // to this editor thread rather than leaving the native Bangla keyboard active.
   const HKL activeThreadLayout = GetKeyboardLayout(0);
