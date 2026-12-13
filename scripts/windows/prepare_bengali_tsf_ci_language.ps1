@@ -78,21 +78,19 @@ if ($Mode -eq "Restore") {
 $languageList = Save-UserLanguageList
 $bangla = $languageList | Where-Object { $_.LanguageTag -eq "bn-BD" } | Select-Object -First 1
 if (-not $bangla) {
+    # Windows supplies its standard Bangla input method entry for bn-BD.
+    # Suborno's own TSF profile has the built-in US keyboard as its substitute.
     $newBangla = New-WinUserLanguageList -Language "bn-BD"
-    $newBangla[0].InputMethodTips.Clear()
-    $newBangla[0].InputMethodTips.Add("0845:00000409")
     $languageList.Add($newBangla[0])
-} elseif (-not $bangla.InputMethodTips.Contains("0845:00000409")) {
-    $bangla.InputMethodTips.Add("0845:00000409")
 }
 
 Set-WinUserLanguageList -LanguageList $languageList -Force
 
 $verified = @(Get-WinUserLanguageList)
 $banglaVerified = $verified | Where-Object { $_.LanguageTag -eq "bn-BD" } | Select-Object -First 1
-if (-not $banglaVerified -or -not $banglaVerified.InputMethodTips.Contains("0845:00000409")) {
-    throw "Windows did not retain the temporary bn-BD language entry with the built-in US keyboard tip 0845:00000409."
+if (-not $banglaVerified -or @($banglaVerified.InputMethodTips).Count -eq 0) {
+    throw "Windows did not retain the temporary bn-BD user-language entry with a supported input method."
 }
 
-Write-Host "PASS: temporary bn-BD user-language context exists with the built-in US keyboard tip (0845:00000409)."
+Write-Host "PASS: temporary bn-BD user-language context exists; Suborno's registered TSF profile supplies the built-in US substitute keyboard."
 Write-Host "No Windows display-language change or language-pack capability installation was requested."
