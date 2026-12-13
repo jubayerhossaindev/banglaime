@@ -3,6 +3,7 @@ param(
   [Parameter(Mandatory=$false)][string]$ProfileActivator,
   [Parameter(Mandatory=$true)][string]$ReportPath,
   [Parameter(Mandatory=$false)][switch]$OnlyWordPad,
+  [Parameter(Mandatory=$false)][switch]$VerifyProfileRestoreAndFailureRecovery,
   [Parameter(Mandatory=$false)][switch]$UseTopbar,
   [Parameter(Mandatory=$false)][string]$SubornoExePath,
   [Parameter(Mandatory=$false)][string]$ProgressLogPath
@@ -227,6 +228,7 @@ $script:ProfileActivationCount = 0
 $script:LastActivatedProfileGuid = $null
 $script:ActivationHostProcess = $null
 $script:SubornoTopbarProcess = $null
+$script:ProfileRecoveryChecksCompleted = $false
 
 
 function Invoke-TopbarProcessBounded(
@@ -678,6 +680,22 @@ function Test-WordPad([string]$wordPadExe) {
       throw "WordPad main window was not found for $leaf. Processes: $processDiagnostics"
     }
     try {
+      if ($VerifyProfileRestoreAndFailureRecovery -and -not $script:ProfileRecoveryChecksCompleted) {
+        # Exercise session-wide TSF activation while a real WordPad edit control
+        # is foregrounded. Running this probe before any text client is opened
+        # can make Windows return E_FAIL even though the profile is registered
+        # and enabled; the actual typing path always has a focused editor.
+        [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+        Start-Sleep -Milliseconds 200
+        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-restore-active' -TimeoutSeconds 20 -Purpose "exact active Windows input profile capture/restore" | Out-Null
+        $report.Add("[PASS] Exact active Windows input profile capture/restore with focused WordPad editor.")
+        Write-Host "[PASS] Exact active Windows input profile capture/restore with focused WordPad editor."
+        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-failed-activation-recovery' -TimeoutSeconds 30 -Purpose "injected TSF activation-failure recovery" | Out-Null
+        $report.Add("[PASS] Injected TSF activation-failure recovery with focused WordPad editor.")
+        Write-Host "[PASS] Injected TSF activation-failure recovery with focused WordPad editor."
+        $script:ProfileRecoveryChecksCompleted = $true
+      }
+
       Activate-Profile $p
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 200
