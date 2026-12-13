@@ -213,35 +213,39 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     for (const Entry& entry : profiles) {
-      TF_INPUTPROCESSORPROFILE alias{};
-      hr = profileManager->GetProfile(
-          TF_PROFILETYPE_INPUTPROCESSOR, ENGLISH_COMPAT_TEXTSERVICE_LANGID,
-          suborno::tsf::SubornoTSFCLSID, *entry.guid, nullptr, &alias);
+      HKL compatibilitySubstitute = nullptr;
+      const HRESULT substituteResult =
+          substituteLayoutManager->GetSubstituteKeyboardLayout(
+              suborno::tsf::SubornoTSFCLSID,
+              ENGLISH_COMPAT_TEXTSERVICE_LANGID, *entry.guid,
+              &compatibilitySubstitute);
       BOOL enabled = FALSE;
       const HRESULT enabledResult = enabledProfiles->IsEnabledLanguageProfile(
           suborno::tsf::SubornoTSFCLSID,
           ENGLISH_COMPAT_TEXTSERVICE_LANGID, *entry.guid, &enabled);
-      // TF_INPUTPROCESSORPROFILE::dwFlags contains runtime active/enabled
-      // state, not RegisterProfile's TF_RP_* flags. The hidden setting-UI flag
-      // is passed by Register.cpp; verify the alias identity and enabled state
-      // through the supported TSF profile APIs here.
-      if (hr != S_OK || alias.langid != ENGLISH_COMPAT_TEXTSERVICE_LANGID ||
-          alias.hklSubstitute != expectedSubstitute ||
+
+      // Hidden profiles are intentionally omitted from the Windows Settings
+      // picker. GetProfile may return E_FAIL for that hidden alias even though
+      // TSF can activate it in the matching en-US session. Verify its exact
+      // substitute mapping through the dedicated substitute-layout API and
+      // verify the user's enabled state through ITfInputProcessorProfiles.
+      if (substituteResult != S_OK ||
+          compatibilitySubstitute != expectedSubstitute ||
           enabledResult != S_OK || !enabled) {
         std::wcerr << L"[FAIL] " << entry.name
-                   << L": en-US alias verification failed; GetProfile HRESULT=0x"
-                   << std::hex << static_cast<unsigned long>(hr)
+                   << L": hidden en-US alias verification failed; substitute-query HRESULT=0x"
+                   << std::hex << static_cast<unsigned long>(substituteResult)
                    << L"; enabled-state HRESULT=0x"
                    << static_cast<unsigned long>(enabledResult)
-                   << L"; LANGID=0x" << alias.langid
                    << L"; substitute HKL=0x"
-                   << reinterpret_cast<ULONG_PTR>(alias.hklSubstitute)
+                   << reinterpret_cast<ULONG_PTR>(compatibilitySubstitute)
                    << L"; enabled=" << std::dec << enabled << L"\n";
         passed = false;
       } else {
         std::wcout << L"[PASS] " << entry.name
-                   << L": hidden en-US compatibility profile; LANGID=0x"
-                   << std::hex << alias.langid << L"; built-in US substitute verified.\n";
+                   << L": hidden en-US compatibility alias enabled; built-in US substitute HKL=0x"
+                   << std::hex << reinterpret_cast<ULONG_PTR>(compatibilitySubstitute)
+                   << L" verified.\n";
       }
     }
     enabledProfiles->Release();
