@@ -66,7 +66,7 @@ HRESULT UnregisterProfileSet(
     LANGID languageId) {
   if (!profileManager || !profiles) return E_POINTER;
   if (languageId != TEXTSERVICE_LANGID &&
-      languageId != LEGACY_TEXTSERVICE_LANGID) return E_INVALIDARG;
+      languageId != ENGLISH_COMPAT_TEXTSERVICE_LANGID) return E_INVALIDARG;
 
 #ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
   if (ShouldInjectUnregisterFailure(L"profiles")) {
