@@ -251,7 +251,7 @@ bool RunLayoutTest(HWND hostWindow,
       suborno::tsf::SubornoTSFCLSID,
       *testCase.profileGuid,
       nullptr,
-      TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+      TF_IPPMF_FORPROCESS | TF_IPPMF_ENABLEPROFILE);
   if (FAILED(activationResult) || activationResult == S_FALSE) {
     std::cerr << "[FAIL] Could not activate " << testCase.name
               << " TSF profile, HRESULT=0x" << std::hex
