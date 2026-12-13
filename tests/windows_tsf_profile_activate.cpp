@@ -765,6 +765,117 @@ int wmain(int argc, wchar_t** argv) {
       return 1;
     }
 
+    // Verify the actual Bengali language-profile registration, not only the
+    // substitute HKL mapping. EnumLanguageProfiles is the TSF API Windows uses
+    // to enumerate profiles associated with a language.
+    IEnumTfLanguageProfiles* languageEnumerator = nullptr;
+    hr = enabledProfiles->EnumLanguageProfiles(TEXTSERVICE_LANGID,
+                                               &languageEnumerator);
+    if (FAILED(hr) || !languageEnumerator) {
+      std::wcerr << L"FAIL: EnumLanguageProfiles(0x0845) failed; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      if (languageEnumerator) languageEnumerator->Release();
+      enabledProfiles->Release();
+      substituteLayoutManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+
+    std::array<bool, profiles.size()> languageProfileFound{};
+    std::array<bool, profiles.size()> languageProfileActive{};
+    while (true) {
+      TF_LANGUAGEPROFILE languageProfile{};
+      ULONG fetched = 0;
+      hr = languageEnumerator->Next(1, &languageProfile, &fetched);
+      if (hr == S_FALSE) break;
+      if (FAILED(hr) || fetched != 1) {
+        std::wcerr << L"FAIL: EnumLanguageProfiles::Next failed; HRESULT=0x"
+                   << std::hex << static_cast<unsigned long>(hr) << L"\n";
+        passed = false;
+        break;
+      }
+      if (languageProfile.langid != TEXTSERVICE_LANGID ||
+          !IsEqualCLSID(languageProfile.clsid, suborno::tsf::SubornoTSFCLSID)) {
+        continue;
+      }
+      for (size_t index = 0; index < profiles.size(); ++index) {
+        if (IsEqualGUID(languageProfile.guidProfile, *profiles[index].guid)) {
+          languageProfileFound[index] = true;
+          languageProfileActive[index] = languageProfile.fActive != FALSE;
+        }
+      }
+    }
+    languageEnumerator->Release();
+
+    ITfInputProcessorProfileMgr* profileManager = nullptr;
+    hr = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfileMgr,
+        reinterpret_cast<void**>(&profileManager));
+    if (FAILED(hr) || !profileManager) {
+      std::wcerr << L"FAIL: could not create the TSF profile manager for exact registration verification; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      if (profileManager) profileManager->Release();
+      enabledProfiles->Release();
+      substituteLayoutManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+
+    for (size_t index = 0; index < profiles.size(); ++index) {
+      const Entry& entry = profiles[index];
+      BOOL enabled = FALSE;
+      const HRESULT enabledResult = enabledProfiles->IsEnabledLanguageProfile(
+          suborno::tsf::SubornoTSFCLSID, TEXTSERVICE_LANGID,
+          *entry.guid, &enabled);
+
+      TF_INPUTPROCESSORPROFILE registeredProfile{};
+      const HRESULT profileResult = profileManager->GetProfile(
+          TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
+          suborno::tsf::SubornoTSFCLSID, *entry.guid, nullptr,
+          &registeredProfile);
+
+      const bool exactRegistration =
+          languageProfileFound[index] &&
+          profileResult == S_OK &&
+          registeredProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+          registeredProfile.langid == TEXTSERVICE_LANGID &&
+          IsEqualCLSID(registeredProfile.clsid, suborno::tsf::SubornoTSFCLSID) &&
+          IsEqualGUID(registeredProfile.guidProfile, *entry.guid);
+      const bool enabledConsistently =
+          enabledResult == S_OK && enabled != FALSE &&
+          (registeredProfile.dwFlags & TF_IPP_FLAG_ENABLED) != 0;
+
+      if (!exactRegistration || !enabledConsistently) {
+        std::wcerr << L"[FAIL] " << entry.name
+                   << L": language-profile enumeration="
+                   << (languageProfileFound[index] ? L"FOUND" : L"MISSING")
+                   << L"; enumeration fActive=" << (languageProfileActive[index] ? 1 : 0)
+                   << L"; GetProfile HRESULT=0x" << std::hex
+                   << static_cast<unsigned long>(profileResult)
+                   << L"; enabled-query HRESULT=0x"
+                   << static_cast<unsigned long>(enabledResult)
+                   << L"; IsEnabledLanguageProfile=" << std::dec << (enabled ? 1 : 0)
+                   << L"; TF_IPP_FLAG_ENABLED="
+                   << ((registeredProfile.dwFlags & TF_IPP_FLAG_ENABLED) != 0 ? 1 : 0)
+                   << L"; LANGID=0x" << std::hex << registeredProfile.langid
+                   << L"; profile GUID.Data1=0x" << registeredProfile.guidProfile.Data1
+                   << L"; substitute HKL=0x"
+                   << reinterpret_cast<ULONG_PTR>(registeredProfile.hklSubstitute)
+                   << L"\n";
+        passed = false;
+      } else {
+        std::wcout << L"[PASS] " << entry.name
+                   << L": exact registered GUID under LANGID 0x0845; enabled=1; "
+                   << L"enumeration fActive=" << std::dec
+                   << (languageProfileActive[index] ? 1 : 0)
+                   << L"; substitute HKL=0x" << std::hex
+                   << reinterpret_cast<ULONG_PTR>(registeredProfile.hklSubstitute)
+                   << L"\n";
+      }
+    }
+    profileManager->Release();
+
     for (const Entry& entry : profiles) {
       BOOL enabled = TRUE;
       const HRESULT enabledResult = enabledProfiles->IsEnabledLanguageProfile(
