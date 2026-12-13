@@ -1454,29 +1454,26 @@ bool SubornoTSF::InitLanguageBarItem() {
 
   languageBarItem_ = item;
 
-  // Match BornoTSF's ActivateEx startup path: its engine queries the active
-  // TSF profile because OnActivated may have fired before the item existed.
-  // Show the item only when one of Suborno's Bengali (Bangladesh) profiles
-  // is already the active input profile.
-  ITfInputProcessorProfileMgr* profileManager = nullptr;
-  const HRESULT managerResult = CoCreateInstance(
+  // Match BornoTSF's ActivateEx startup path exactly: OnActivated may have
+  // fired before the Language Bar item existed, so query the active profile
+  // for this text service by CLSID (not the caller's generic keyboard profile).
+  ITfInputProcessorProfiles* languageProfiles = nullptr;
+  const HRESULT profilesResult = CoCreateInstance(
       CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-      IID_ITfInputProcessorProfileMgr,
-      reinterpret_cast<void**>(&profileManager));
-  if (SUCCEEDED(managerResult) && profileManager) {
-    TF_INPUTPROCESSORPROFILE activeProfile{};
-    const HRESULT activeResult =
-        profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
-    profileManager->Release();
+      IID_ITfInputProcessorProfiles,
+      reinterpret_cast<void**>(&languageProfiles));
+  if (SUCCEEDED(profilesResult) && languageProfiles) {
+    LANGID activeLanguage = 0;
+    GUID activeGuid = GUID_NULL;
+    const HRESULT activeResult = languageProfiles->GetActiveLanguageProfile(
+        SubornoTSFCLSID, &activeLanguage, &activeGuid);
+    languageProfiles->Release();
 
     const bool isSubornoProfile =
-        activeResult == S_OK &&
-        activeProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
-        activeProfile.langid == TEXTSERVICE_LANGID &&
-        IsEqualCLSID(activeProfile.clsid, SubornoTSFCLSID);
+        activeResult == S_OK && activeLanguage == TEXTSERVICE_LANGID;
 
     if (isSubornoProfile) {
-      (void)OnActivated(activeProfile.clsid, activeProfile.guidProfile, TRUE);
+      (void)OnActivated(SubornoTSFCLSID, activeGuid, TRUE);
     } else {
       languageBarItem_->SetStatus(TF_LBI_STATUS_HIDDEN, TRUE);
       languageBarItem_->UpdateIcon();
