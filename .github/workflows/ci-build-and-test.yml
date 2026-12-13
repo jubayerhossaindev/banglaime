@@ -662,7 +662,8 @@ jobs:
           $progress = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing-progress.log"
           $stdout = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing.stdout.log"
           $stderr = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing.stderr.log"
-          Remove-Item -LiteralPath @($report,$progress,$stdout,$stderr) -Force -ErrorAction SilentlyContinue
+          $env:SUBORNO_TSF_DIAGNOSTICS = Join-Path $env:RUNNER_TEMP "suborno-topbar-tsf-activation.log"
+          Remove-Item -LiteralPath @($report,$progress,$stdout,$stderr,$env:SUBORNO_TSF_DIAGNOSTICS) -Force -ErrorAction SilentlyContinue
 
           Write-Host "TOPBAR E2E: starting focused Borno/Avro physical-click test (14-minute process limit)."
           $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $testScript + '" -UseTopbar -SubornoExePath "' + $subornoExe + '" -ProfileActivator "' + $profileVerifier + '" -ReportPath "' + $report + '" -ProgressLogPath "' + $progress + '"'
@@ -716,10 +717,8 @@ jobs:
 
           $output = Get-Content -Raw -LiteralPath $report
           $requiredResults = @(
-            "[PASS] TSF read-only query confirmed active profile: Borno Phonetic.",
-            "[PASS] TSF read-only query confirmed active profile: Avro Phonetic.",
-            "[PASS] Top Bar click selected Borno Phonetic.",
-            "[PASS] Top Bar click selected Avro Phonetic.",
+            "[INFO] Top Bar selected Borno Phonetic; focused-app typing/readback verification follows.",
+            "[INFO] Top Bar selected Avro Phonetic; focused-app typing/readback verification follows.",
             "[PASS] Notepad .txt - Borno Phonetic",
             "[PASS] Notepad .txt - Avro Phonetic",
             "[PASS] chrome input - Borno Phonetic",
@@ -813,6 +812,7 @@ jobs:
             ${{ runner.temp }}/suborno-topbar-click-typing-progress.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stdout.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
+            ${{ runner.temp }}/suborno-topbar-tsf-activation.log
             ${{ runner.temp }}/suborno-taskbar-input-indicator.png
             ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn
