@@ -291,10 +291,14 @@ int wmain(int argc, wchar_t** argv) {
     // tree as proof that no profiles remain.
     hr = registerServer();
     PrintResult(L"[INFO] Re-register before orphaned-profile regression", hr);
-    if (FAILED(hr) ||
-        !ComRegistrationMatches(true) ||
+    if (FAILED(hr)) {
+      std::wcerr << L"[FAIL] Could not prepare orphaned-profile regression registration.\n";
+      break;
+    }
+    registrationMayRemain = true;
+    if (!ComRegistrationMatches(true) ||
         !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true})) {
-      std::wcerr << L"[FAIL] Could not prepare orphaned-profile regression precondition.\n";
+      std::wcerr << L"[FAIL] Could not verify orphaned-profile regression precondition.\n";
       break;
     }
 
@@ -313,8 +317,12 @@ int wmain(int argc, wchar_t** argv) {
 
     hr = unregisterServer();
     PrintResult(L"[INFO] Unregister after CTF TIP owner tree deletion", hr);
-    if (FAILED(hr) ||
-        !ComRegistrationMatches(false) ||
+    if (FAILED(hr)) {
+      std::wcerr << L"[FAIL] Unregistration failed after the HKLM TIP owner tree was deleted.\n";
+      break;
+    }
+    registrationMayRemain = false;
+    if (!ComRegistrationMatches(false) ||
         !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
       std::wcerr << L"[FAIL] Unregistration did not clear Suborno TSF profiles after the HKLM TIP owner tree was deleted.\n";
       break;
