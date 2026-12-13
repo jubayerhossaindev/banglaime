@@ -1,7 +1,7 @@
 # Windows CI-only fixture for BornoTSF's Bengali (Bangladesh) TSF profile.
-# This changes the disposable runner's user language list, not Windows display
-# language or installed language-pack capabilities. Restore the snapshot after
-# the typing E2E job.
+# This temporarily adds bn-BD and its built-in Bangla keyboard input locale to
+# the disposable runner's user language list. It does not install a language
+# pack or change the Windows display language. Restore runs in an always() step.
 
 [CmdletBinding()]
 param(
@@ -12,21 +12,23 @@ param(
 
 $ErrorActionPreference = "Stop"
 $statePath = Join-Path $env:RUNNER_TEMP "suborno-original-user-language-list.json"
+$banglaInputTip = "0845:00000445"
 
 function Save-UserLanguageList {
     $current = @(Get-WinUserLanguageList)
+    if ($current.Count -eq 0) {
+        throw "The Windows runner returned an empty user language list; refusing to overwrite it."
+    }
+
     $snapshot = @(
         foreach ($item in $current) {
             [pscustomobject]@{
                 LanguageTag = [string]$item.LanguageTag
                 InputMethodTips = @($item.InputMethodTips | ForEach-Object { [string]$_ })
-                Handwriting = [bool]$item.Handwriting
-                Spellchecking = [bool]$item.Spellchecking
-                TextPrediction = [bool]$item.TextPrediction
             }
         }
     )
-    $snapshot | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $statePath -Encoding utf8
+    $snapshot | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $statePath -Encoding utf8
     return $current
 }
 
@@ -41,17 +43,28 @@ function Restore-UserLanguageList {
         throw "Saved Windows user-language list is empty; refusing to write an empty list."
     }
 
-    $restored = New-WinUserLanguageList -Language ([string]$snapshot[0].LanguageTag)
-    $restored.Clear()
+    # Reuse the current WinUserLanguage objects so properties untouched by this
+    # fixture (handwriting, spelling, prediction, etc.) retain their values.
+    # The fixture only adds bn-BD and its default Bangla input-method tip.
+    $restored = Get-WinUserLanguageList
+    $savedTags = @($snapshot | ForEach-Object { [string]$_.LanguageTag })
 
-    foreach ($saved in $snapshot) {
-        $restored.Add([string]$saved.LanguageTag)
+    for ($index = $restored.Count - 1; $index -ge 0; $index--) {
+        if ($savedTags -notcontains [string]$restored[$index].LanguageTag) {
+            $restored.RemoveAt($index)
+        }
     }
 
     foreach ($saved in $snapshot) {
-        $entry = $restored | Where-Object { $_.LanguageTag -eq [string]$saved.LanguageTag } | Select-Object -First 1
+        $tag = [string]$saved.LanguageTag
+        $entry = $restored | Where-Object { $_.LanguageTag -eq $tag } | Select-Object -First 1
         if (-not $entry) {
-            throw "Could not reconstruct saved language entry: $($saved.LanguageTag)"
+            $newEntry = New-WinUserLanguageList -Language $tag
+            $restored.Add($newEntry[0])
+            $entry = $restored | Where-Object { $_.LanguageTag -eq $tag } | Select-Object -First 1
+        }
+        if (-not $entry) {
+            throw "Could not restore saved language entry: $tag"
         }
 
         $entry.InputMethodTips.Clear()
@@ -60,14 +73,15 @@ function Restore-UserLanguageList {
                 $entry.InputMethodTips.Add([string]$tip)
             }
         }
-        $entry.Handwriting = [bool]$saved.Handwriting
-        $entry.Spellchecking = [bool]$saved.Spellchecking
-        $entry.TextPrediction = [bool]$saved.TextPrediction
+    }
+
+    if ($restored.Count -eq 0) {
+        throw "Refusing to restore an empty Windows user language list."
     }
 
     Set-WinUserLanguageList -LanguageList $restored -Force
     Remove-Item -LiteralPath $statePath -Force
-    Write-Host "PASS: restored the exact pre-test Windows user language tags, input methods and language preferences."
+    Write-Host "PASS: restored the original Windows user language tags and input-method lists."
 }
 
 if ($Mode -eq "Restore") {
@@ -78,19 +92,25 @@ if ($Mode -eq "Restore") {
 $languageList = Save-UserLanguageList
 $bangla = $languageList | Where-Object { $_.LanguageTag -eq "bn-BD" } | Select-Object -First 1
 if (-not $bangla) {
-    # Windows supplies its standard Bangla input method entry for bn-BD.
-    # Suborno's own TSF profile has the built-in US keyboard as its substitute.
     $newBangla = New-WinUserLanguageList -Language "bn-BD"
     $languageList.Add($newBangla[0])
+    $bangla = $languageList | Where-Object { $_.LanguageTag -eq "bn-BD" } | Select-Object -First 1
+}
+if (-not $bangla) {
+    throw "Could not add a temporary bn-BD user-language entry for the disposable TSF test."
+}
+if (-not $bangla.InputMethodTips.Contains($banglaInputTip)) {
+    $bangla.InputMethodTips.Add($banglaInputTip)
 }
 
 Set-WinUserLanguageList -LanguageList $languageList -Force
 
 $verified = @(Get-WinUserLanguageList)
 $banglaVerified = $verified | Where-Object { $_.LanguageTag -eq "bn-BD" } | Select-Object -First 1
-if (-not $banglaVerified -or @($banglaVerified.InputMethodTips).Count -eq 0) {
-    throw "Windows did not retain the temporary bn-BD user-language entry with a supported input method."
+if (-not $banglaVerified -or -not $banglaVerified.InputMethodTips.Contains($banglaInputTip)) {
+    throw "Windows did not retain the temporary bn-BD input locale $banglaInputTip."
 }
 
-Write-Host "PASS: temporary bn-BD user-language context exists; Suborno's registered TSF profile supplies the built-in US substitute keyboard."
+Write-Host "PASS: temporary bn-BD user-language context exists with the built-in Bangla keyboard locale $banglaInputTip."
+Write-Host "The Suborno TSF registration still uses built-in US 00000409 as its substitute keyboard."
 Write-Host "No Windows display-language change or language-pack capability installation was requested."
