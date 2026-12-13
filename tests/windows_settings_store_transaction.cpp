@@ -111,12 +111,11 @@ int wmain() {
               L"merge-safe layout rollback");
   loaded = SettingsStore::Load();
   ok &= Check(loaded.currentLayout == previous.currentLayout &&
-              loaded.typingStyle == previous.typingStyle &&
-              loaded.imeEnabled == previous.imeEnabled,
-              L"failed activation restores only the previous layout fields");
+              loaded.typingStyle == previous.typingStyle,
+              L"failed activation restores the previous layout and typing style");
   ok &= Check(!loaded.showCandidateWindow && loaded.theme == ThemeId::Pearl &&
               !loaded.imeEnabled,
-              L"concurrent TSF preferences and IME-mode change survive layout rollback");
+              L"concurrent TSF preferences and IME-mode update survive layout rollback");
 
   // A stale settings window may submit while TSF changes another field.
   const SettingsState baseline = SettingsStore::Load();
