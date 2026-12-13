@@ -61,6 +61,13 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll", EntryPoint="GetKeyboardLayoutList", SetLastError=true)]
   static extern int GetKeyboardLayoutList(int count, [Out] IntPtr[] layouts);
   [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint threadId);
+  public static IntPtr GetThreadKeyboardLayout(IntPtr hwnd) {
+    if(hwnd==IntPtr.Zero) throw new Exception("Cannot query keyboard layout for a null window.");
+    uint processId;
+    uint threadId=GetWindowThreadProcessId(hwnd,out processId);
+    if(threadId==0) throw new Exception("GetWindowThreadProcessId failed for HWND "+hwnd);
+    return GetKeyboardLayout(threadId);
+  }
 
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
   private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
@@ -746,6 +753,11 @@ function Test-WordPad([string]$wordPadExe) {
       Activate-Profile $p
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       Start-Sleep -Milliseconds 200
+      $activeHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($window.MainWindowHandle)
+      Write-Host ("[DIAG] WordPad {0}: target-thread HKL=0x{1:X}; expected US substitute HKL=0x{2:X}" -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
+      if($activeHkl -ne $hkl) {
+        throw ("WordPad {0}: target thread did not adopt the registered US substitute; actual HKL=0x{1:X}, expected HKL=0x{2:X}." -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
+      }
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
