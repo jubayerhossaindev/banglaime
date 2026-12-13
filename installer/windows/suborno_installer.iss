@@ -243,10 +243,13 @@ end;
 
 function IsTsfProfileRegistered(const ProfileGuid: String): Boolean;
 var
-  ProfileKey: String;
+  BengaliProfileKey: String;
+  EnglishCompatibilityProfileKey: String;
 begin
-  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid;
-  Result := RegKeyExists(HKLM64, ProfileKey);
+  BengaliProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid;
+  EnglishCompatibilityProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
+  Result := RegKeyExists(HKLM64, BengaliProfileKey) and
+    RegKeyExists(HKLM64, EnglishCompatibilityProfileKey);
 end;
 
 function VerifyTsfRegistration(IsFinalVerification: Boolean): Boolean;
