@@ -159,7 +159,6 @@ public static class SubornoPhysicalKeyboard {
     if(hwnd==IntPtr.Zero) throw new Exception("Cannot select Bengali input language for a null window.");
     const ushort bengaliBangladeshLangId=0x0845;
     const uint WM_INPUTLANGCHANGEREQUEST=0x0050;
-    const uint SMTO_ABORTIFHUNG=0x0002;
     int count=GetKeyboardLayoutList(0,null);
     if(count<=0) throw new Exception("GetKeyboardLayoutList returned no layouts; error "+Marshal.GetLastWin32Error());
     IntPtr[] layouts=new IntPtr[count];
