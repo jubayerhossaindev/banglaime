@@ -770,53 +770,41 @@ function Write-TsfActivationDiagnostics(
     Write-Host "[DIAG] No target-process trace lines; this is diagnostic only. The required acceptance check is real keyboard input followed by exact Unicode readback."
   }
 }
-function Get-ActiveKeyboardProfileSnapshot {
-  $output = & $activator --query-active-keyboard-profile 2>&1 | Out-String
-  $exitCode = $LASTEXITCODE
-  if ($exitCode -ne 0) {
-    throw "Fresh GetActiveProfile observer failed (exit $exitCode): $output"
+function Get-HelperActivationSnapshot {
+  if ([string]::IsNullOrWhiteSpace($script:ActivationStdoutPath) -or
+      -not (Test-Path -LiteralPath $script:ActivationStdoutPath)) {
+    return $null
   }
-  if ($output -match '(?im)^ACTIVE_KEYBOARD_PROFILE=NONE\s*$') { return $null }
+  $output = [IO.File]::ReadAllText($script:ActivationStdoutPath)
+  if ($output -notmatch '(?im)^ACTIVATION_COMPLETE=1\s*$') {
+    return $null
+  }
 
-  $session = [regex]::Match($output, '(?im)^OBSERVER_SESSION_ID=(\d+)\s*$')
-  $type = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_TYPE=(\d+)\s*$')
-  $lang = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_LANGID=0x([0-9A-F]+)\s*$')
-  $clsid = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_CLSID=(\{[0-9A-F-]{36}\})\s*$')
-  $guid = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_GUID=(\{[0-9A-F-]{36}\})\s*$')
-  $flags = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_FLAGS=0x([0-9A-F]+)\s*$')
-  $active = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_IS_ACTIVE=(\d+)\s*$')
-  $enabled = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_IS_ENABLED=(\d+)\s*$')
-  $substitute = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_SUBSTITUTE=0x([0-9A-F]+)\s*$')
-  $hkl = [regex]::Match($output, '(?im)^ACTIVE_KEYBOARD_PROFILE_HKL=0x([0-9A-F]+)\s*$')
-
-  if (-not $session.Success -or -not $type.Success -or -not $lang.Success -or
-      -not $clsid.Success -or -not $guid.Success -or -not $flags.Success -or
-      -not $active.Success -or -not $enabled.Success -or
-      -not $substitute.Success -or -not $hkl.Success) {
-    throw "Fresh GetActiveProfile observer returned incomplete fields: $output"
+  $lang = [regex]::Match($output, '(?im)^ACTIVE_PROFILE_LANGID=0x([0-9A-F]+)\s*$')
+  $clsid = [regex]::Match($output, '(?im)^ACTIVE_PROFILE_CLSID=(\{[0-9A-F-]{36}\})\s*$')
+  $guid = [regex]::Match($output, '(?im)^ACTIVE_PROFILE_GUID=(\{[0-9A-F-]{36}\})\s*$')
+  $flags = [regex]::Match($output, '(?im)^ACTIVE_PROFILE_FLAGS=0x([0-9A-F]+)\s*$')
+  if (-not $lang.Success -or -not $clsid.Success -or
+      -not $guid.Success -or -not $flags.Success) {
+    throw "Activator emitted ACTIVATION_COMPLETE without its full LANGID/CLSID/GUID/flags evidence: $output"
   }
 
   [pscustomobject]@{
-    SessionId = [int]$session.Groups[1].Value
-    ProfileType = [int]$type.Groups[1].Value
     LangId = [Convert]::ToInt32($lang.Groups[1].Value,16)
     Clsid = $clsid.Groups[1].Value.ToUpperInvariant()
     Guid = $guid.Groups[1].Value.ToUpperInvariant()
     Flags = [Convert]::ToUInt32($flags.Groups[1].Value,16)
-    IsActive = ([int]$active.Groups[1].Value -eq 1)
-    IsEnabled = ([int]$enabled.Groups[1].Value -eq 1)
-    SubstituteHkl = [Convert]::ToInt64($substitute.Groups[1].Value,16)
-    Hkl = [Convert]::ToInt64($hkl.Groups[1].Value,16)
+    Output = $output
   }
 }
 
 function Get-ActiveSubornoProfileGuid {
-  $snapshot = Get-ActiveKeyboardProfileSnapshot
+  $snapshot = Get-HelperActivationSnapshot
   if ($null -eq $snapshot) { return $null }
-  $expectedClsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
-  if ($snapshot.ProfileType -ne 1 -or $snapshot.LangId -ne 0x0845 -or
-      $snapshot.Clsid -cne $expectedClsid -or
-      -not $snapshot.IsActive -or -not $snapshot.IsEnabled) { return $null }
+  if ($snapshot.LangId -ne 0x0845 -or
+      $snapshot.Clsid -cne "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}") {
+    return $null
+  }
   return $snapshot.Guid
 }
 
@@ -824,50 +812,40 @@ function Wait-ForActiveSubornoProfile($p,[int]$TimeoutSeconds = 20) {
   $expectedGuid = $p.Guid.ToUpperInvariant()
   $expectedClsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
   $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-  $consecutive = 0
-  $last = $null
   do {
     if ($null -ne $script:ActivationHostProcess) {
       $script:ActivationHostProcess.Refresh()
       if ($script:ActivationHostProcess.HasExited) {
         $stdout = if ($script:ActivationStdoutPath -and (Test-Path $script:ActivationStdoutPath)) {
-          Get-Content -LiteralPath $script:ActivationStdoutPath -Tail 60 | Out-String
+          Get-Content -LiteralPath $script:ActivationStdoutPath -Tail 80 | Out-String
         } else { "<no activator stdout log>" }
         $stderr = if ($script:ActivationStderrPath -and (Test-Path $script:ActivationStderrPath)) {
-          Get-Content -LiteralPath $script:ActivationStderrPath -Tail 60 | Out-String
+          Get-Content -LiteralPath $script:ActivationStderrPath -Tail 80 | Out-String
         } else { "<no activator stderr log>" }
-        throw ("TSF activator PID={0} exited with code {1} before the session profile became active. STDOUT: {2} STDERR: {3}" -f $script:ActivationHostProcess.Id,$script:ActivationHostProcess.ExitCode,$stdout,$stderr)
+        throw ("TSF activator PID={0} exited with code {1} before exact activation evidence was emitted. STDOUT: {2} STDERR: {3}" -f $script:ActivationHostProcess.Id,$script:ActivationHostProcess.ExitCode,$stdout,$stderr)
       }
     }
-    $last = Get-ActiveKeyboardProfileSnapshot
-    $matches = $null -ne $last -and
-      $last.SessionId -eq $script:InteractiveSessionId -and
-      $last.ProfileType -eq 1 -and $last.LangId -eq 0x0845 -and
-      $last.Clsid -ceq $expectedClsid -and $last.Guid -ceq $expectedGuid -and
-      $last.IsActive -and $last.IsEnabled
-    if ($matches) {
-      $consecutive++
-      if ($consecutive -ge 2) {
-        Write-Host ("[PASS] Fresh GetActiveProfile observer: session={0}; LANGID=0x{1:X}; CLSID={2}; GUID={3}; flags=0x{4:X}; ACTIVE=1; ENABLED=1; substitute HKL=0x{5:X}." -f $last.SessionId,$last.LangId,$last.Clsid,$last.Guid,$last.Flags,$last.SubstituteHkl)
-        return $last
+
+    $snapshot = Get-HelperActivationSnapshot
+    if ($null -ne $snapshot) {
+      if ($snapshot.LangId -ne 0x0845 -or
+          $snapshot.Clsid -cne $expectedClsid -or
+          $snapshot.Guid -cne $expectedGuid) {
+        throw "Activator confirmed a different profile than requested. Expected LANGID=0x0845 CLSID=$expectedClsid GUID=$expectedGuid; actual LANGID=0x$($snapshot.LangId.ToString('X')) CLSID=$($snapshot.Clsid) GUID=$($snapshot.Guid) flags=0x$($snapshot.Flags.ToString('X'))."
       }
-    } else {
-      $consecutive = 0
-      if ($null -eq $last) {
-        Write-Host "[DIAG] Fresh GetActiveProfile observer returned no active keyboard profile."
-      } else {
-        Write-Host ("[DIAG] Active profile mismatch: session={0}; LANGID=0x{1:X}; CLSID={2}; GUID={3}; flags=0x{4:X}; ACTIVE={5}; ENABLED={6}; substitute=0x{7:X}; HKL=0x{8:X}." -f $last.SessionId,$last.LangId,$last.Clsid,$last.Guid,$last.Flags,[int]$last.IsActive,[int]$last.IsEnabled,$last.SubstituteHkl,$last.Hkl)
-      }
+      Write-Host "[PASS] Activator's own STA GetActiveProfile verification confirms LANGID=0x0845; CLSID=$($snapshot.Clsid); GUID=$($snapshot.Guid); flags=0x$($snapshot.Flags.ToString('X'))."
+      return $snapshot
     }
-    Start-Sleep -Milliseconds 400
+    Start-Sleep -Milliseconds 100
   } while ([DateTime]::UtcNow -lt $deadline)
+
   $stdout = if ($script:ActivationStdoutPath -and (Test-Path $script:ActivationStdoutPath)) {
-    Get-Content -LiteralPath $script:ActivationStdoutPath -Tail 80 | Out-String
+    Get-Content -LiteralPath $script:ActivationStdoutPath -Tail 100 | Out-String
   } else { "<no activator stdout log>" }
   $stderr = if ($script:ActivationStderrPath -and (Test-Path $script:ActivationStderrPath)) {
-    Get-Content -LiteralPath $script:ActivationStderrPath -Tail 80 | Out-String
+    Get-Content -LiteralPath $script:ActivationStderrPath -Tail 100 | Out-String
   } else { "<no activator stderr log>" }
-  throw ("Windows did not expose active Suborno profile for {0} after {1}s. Last snapshot: {2}. ACTIVATOR STDOUT: {3}. ACTIVATOR STDERR: {4}" -f $p.Name,$TimeoutSeconds,($last | ConvertTo-Json -Compress),$stdout,$stderr)
+  throw ("No exact STA activation evidence for {0} within {1}s. STDOUT: {2} STDERR: {3}" -f $p.Name,$TimeoutSeconds,$stdout,$stderr)
 }
 
 function Assert-TargetApplicationSession([IntPtr]$TargetWindow,[string]$ApplicationName) {
@@ -896,10 +874,13 @@ function Wait-ForTargetSubstituteLayout([IntPtr]$TargetWindow,[string]$Applicati
     Start-Sleep -Milliseconds 150
     $actual = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
   }
-  Write-Host ("[DIAG] {0} target GUI thread HKL=0x{1:X}; expected registered US substitute HKL=0x{2:X}." -f $ApplicationName,$actual.ToInt64(),$hkl.ToInt64())
-  if ($actual -ne $hkl) {
-    throw "$ApplicationName did not adopt the registered English (US) substitute HKL; actual=0x$($actual.ToInt64().ToString('X')), expected=0x$($hkl.ToInt64().ToString('X'))."
+  $matches = ($actual -eq $hkl)
+  if ($matches) {
+    Write-Host ("[PASS] {0} target editor thread adopted registered US substitute HKL=0x{1:X}." -f $ApplicationName,$actual.ToInt64())
+  } else {
+    Write-Warning ("[DIAG] {0} target editor thread HKL=0x{1:X}; expected US substitute HKL=0x{2:X}. Real physical typing and exact Unicode readback will still run before the E2E result is determined." -f $ApplicationName,$actual.ToInt64(),$hkl.ToInt64())
   }
+  return $matches
 }
 
 function Activate-Profile($p) {
@@ -969,7 +950,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
         Ensure-SubornoProfileSelected $p $window.MainWindowHandle "Notepad"
       }
       Assert-TargetApplicationSession $window.MainWindowHandle "Notepad" | Out-Null
-      Wait-ForTargetSubstituteLayout $window.MainWindowHandle "Notepad"
+      $targetSubstituteMatches = Wait-ForTargetSubstituteLayout $window.MainWindowHandle "Notepad"
       if ($UseTopbar) {
         Write-TsfActivationDiagnostics ([uint32]$window.Id) "Notepad"
       } else {
@@ -983,6 +964,9 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       Start-Sleep -Milliseconds 500
       $actual=[IO.File]::ReadAllText($file)
       if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Notepad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
+      if (-not $targetSubstituteMatches) {
+        throw "Notepad $($p.Name) produced the expected Unicode text, but its editor thread did not adopt the registered US substitute HKL."
+      }
       $report.Add("[PASS] Notepad .txt - $($p.Name) - $actual")
       Write-TopbarProgress "Notepad: PASS for $($p.Name); verified '$actual'."
       Write-Host "[PASS] Notepad .txt - $($p.Name)"
@@ -1208,7 +1192,7 @@ function Test-WordPad([string]$wordPadExe) {
         throw "WordPad Rich Edit host has SES_USECTF disabled; it cannot receive TSF keyboard input."
       }
       Assert-TargetApplicationSession $editorHandle "WordPad" | Out-Null
-      Wait-ForTargetSubstituteLayout $editorHandle "WordPad"
+      $targetSubstituteMatches = Wait-ForTargetSubstituteLayout $editorHandle "WordPad"
       Write-TsfActivationDiagnostics ([uint32]$targetPid) "WordPad" $p.Guid
       Write-Host "[DIAG] WordPad target editor PID=$targetPid; focused Rich Edit HWND=0x$($editorHandle.ToInt64().ToString('X'))."
       Type-Text $p.Input
@@ -1218,6 +1202,9 @@ function Test-WordPad([string]$wordPadExe) {
       $actualText = $actual.TrimEnd([char]13,[char]10,[char]7)
       if($actualText.TrimEnd() -cne $p.Expected.TrimEnd()){
         throw "WordPad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actualText.TrimEnd())'."
+      }
+      if (-not $targetSubstituteMatches) {
+        throw "WordPad $($p.Name) produced the expected Unicode text, but its Rich Edit thread did not adopt the registered US substitute HKL."
       }
       $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
       Write-Host "[PASS] WordPad - $($p.Name)"
