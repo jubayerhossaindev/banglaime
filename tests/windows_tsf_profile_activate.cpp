@@ -215,10 +215,10 @@ void PrintInputProfile(const wchar_t* label,
              << L" flags=0x" << profile.dwFlags << L"\n";
 }
 
-// Keep a Bengali (Bangladesh) input-language context alive in this process.
-// Recovery tests may opt into a TSF thread manager; the desktop profile
-// activator must not create its own TSF client, because only the foreground
-// text application should own the foreground key-event sink.
+// Establish the Bengali (Bangladesh) TSF current-language context on this
+// helper's STA thread. The helper creates no application window/document
+// context; the foreground editor remains the only text-store with keyboard
+// focus. Its thread manager must be active for ChangeCurrentLanguage to work.
 class BengaliTestLanguageContext final {
  public:
   BengaliTestLanguageContext() = default;
