@@ -690,15 +690,20 @@ function Test-WordPad([string]$wordPadExe) {
         # and enabled; the actual typing path always has a focused editor.
         [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
         Start-Sleep -Milliseconds 200
-        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-current-language-activation' -TimeoutSeconds 30 -Purpose "Borno Bengali profile activation with unchanged Windows input language" | Out-Null
-        $report.Add("[PASS] Borno Bengali profile activated under the current Windows input language and exact rollback passed with focused WordPad editor.")
-        Write-Host "[PASS] Borno Bengali profile activation and exact rollback passed without changing the Windows input language."
+        # Keep the successful bn-BD (0x0845) session active while testing
+        # capture/restore and injected recovery. The language-mismatch contract
+        # test deliberately switches its fixture back to en-US (0x0409), so it
+        # must run last; otherwise the following probes incorrectly try to
+        # activate Bengali profiles while English is still current.
         Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-restore-active' -TimeoutSeconds 20 -Purpose "exact active Windows input profile capture/restore" | Out-Null
         $report.Add("[PASS] Exact active Windows input profile capture/restore with focused WordPad editor.")
         Write-Host "[PASS] Exact active Windows input profile capture/restore with focused WordPad editor."
         Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-failed-activation-recovery' -TimeoutSeconds 30 -Purpose "injected TSF activation-failure recovery" | Out-Null
         $report.Add("[PASS] Injected TSF activation-failure recovery with focused WordPad editor.")
         Write-Host "[PASS] Injected TSF activation-failure recovery with focused WordPad editor."
+        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-current-language-activation' -TimeoutSeconds 30 -Purpose "Borno Bengali profile activation with unchanged Windows input language" | Out-Null
+        $report.Add("[PASS] Borno Bengali profile activation under the current Windows input language and exact rollback passed with focused WordPad editor.")
+        Write-Host "[PASS] Borno Bengali profile activation and exact rollback passed without changing the Windows input language."
         $script:ProfileRecoveryChecksCompleted = $true
       }
 
