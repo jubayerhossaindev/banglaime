@@ -245,7 +245,20 @@ int wmain(int argc, wchar_t** argv) {
     suborno::tsf::ActiveInputProfile restoredOriginalProfile{};
     hr = suborno::tsf::CaptureActiveInputProfile(restoredOriginalProfile);
     if (hr != S_OK || !sameProfile(originalWindowsProfile, restoredOriginalProfile)) {
-      std::wcerr << L"FAIL: regression test did not restore the runner's original input profile.\n";
+      const auto& expected = originalWindowsProfile.profile;
+      const auto& actual = restoredOriginalProfile.profile;
+      std::wcerr << L"FAIL: regression test did not restore the runner's original input profile.\n"
+                 << L"Expected: type=" << expected.dwProfileType
+                 << L" lang=0x" << std::hex << expected.langid
+                 << L" hkl=0x" << reinterpret_cast<ULONG_PTR>(expected.hkl)
+                 << L" substitute=0x" << reinterpret_cast<ULONG_PTR>(expected.hklSubstitute)
+                 << L" flags=0x" << expected.dwFlags << L"\n"
+                 << L"Actual:   valid=" << restoredOriginalProfile.valid
+                 << L" type=" << std::dec << actual.dwProfileType
+                 << L" lang=0x" << std::hex << actual.langid
+                 << L" hkl=0x" << reinterpret_cast<ULONG_PTR>(actual.hkl)
+                 << L" substitute=0x" << reinterpret_cast<ULONG_PTR>(actual.hklSubstitute)
+                 << L" flags=0x" << actual.dwFlags << L"\n";
       CoUninitialize();
       return 1;
     }

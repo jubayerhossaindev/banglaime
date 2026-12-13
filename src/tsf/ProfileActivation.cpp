@@ -47,9 +47,11 @@ HRESULT RestoreWithManager(
     ITfInputProcessorProfileMgr* manager,
     const TF_INPUTPROCESSORPROFILE& profile) noexcept {
   if (!manager) return E_POINTER;
-  const DWORD flags = TF_IPPMF_FORSESSION |
-      (profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR
-           ? TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE : 0);
+  // Restore the captured profile even when the request changed the
+  // current language. This is required for layouts whose LANGID differs
+  // from the Suborno profile that was selected before rollback.
+  constexpr DWORD flags =
+      TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
   if (profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR) {
     return manager->ActivateProfile(
         TF_PROFILETYPE_INPUTPROCESSOR, profile.langid, profile.clsid,
@@ -94,7 +96,60 @@ HRESULT RestoreActiveInputProfile(const ActiveInputProfile& snapshot) noexcept {
 
   ITfInputProcessorProfileMgr* manager = nullptr;
   HRESULT result = CreateProfileManager(&manager);
-  if (SUCCEEDED(result)) result = RestoreWithManager(manager, snapshot.profile);
+  if (SUCCEEDED(result)) {
+    TF_INPUTPROCESSORPROFILE currentProfile{};
+    const HRESULT currentResult =
+        manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &currentProfile);
+    const bool hasCurrentProfile = currentResult == S_OK;
+
+    if (FAILED(currentResult) && currentResult != S_FALSE) {
+      result = currentResult;
+    } else {
+      const bool targetAlreadyActive =
+          hasCurrentProfile &&
+          currentProfile.dwProfileType == snapshot.profile.dwProfileType &&
+          currentProfile.langid == snapshot.profile.langid &&
+          IsEqualCLSID(currentProfile.clsid, snapshot.profile.clsid) &&
+          IsEqualGUID(currentProfile.guidProfile, snapshot.profile.guidProfile) &&
+          currentProfile.hkl == snapshot.profile.hkl;
+
+      bool deactivatedCurrentProcessor = false;
+      // Switching from a TIP to a plain keyboard layout is not consistently
+      // honored while the TIP is still the active profile. Deactivate that
+      // session profile explicitly before restoring the captured HKL.
+      if (!targetAlreadyActive &&
+          snapshot.profile.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT &&
+          hasCurrentProfile &&
+          currentProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR) {
+        result = manager->DeactivateProfile(
+            TF_PROFILETYPE_INPUTPROCESSOR,
+            currentProfile.langid,
+            currentProfile.clsid,
+            currentProfile.guidProfile,
+            nullptr,
+            TF_IPPMF_FORSESSION);
+        deactivatedCurrentProcessor = SUCCEEDED(result);
+      }
+
+      if (!targetAlreadyActive && SUCCEEDED(result)) {
+        result = RestoreWithManager(manager, snapshot.profile);
+      } else if (targetAlreadyActive) {
+        result = S_OK;
+      }
+
+      // Do not leave the desktop without its previous input profile if the
+      // keyboard layout could not be restored after deactivating a TIP.
+      if (result != S_OK && deactivatedCurrentProcessor) {
+        const HRESULT rollbackResult =
+            RestoreWithManager(manager, currentProfile);
+        if (rollbackResult != S_OK) {
+          OutputDebugStringW(
+              L"Suborno: failed to reactivate the current TSF profile after input-profile restore failed.\n");
+        }
+      }
+    }
+  }
+
   if (manager) manager->Release();
   if (ownsCom) CoUninitialize();
   return result;
