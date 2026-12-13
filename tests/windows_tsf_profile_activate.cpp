@@ -989,7 +989,6 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     std::wcout << L"[PASS] exact active Windows input profile capture/restore verified.\n";
-    CoUninitialize();
     return 0;
   }
 
@@ -1184,7 +1183,6 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     std::wcout << L"[PASS] same-profile startup recovery and post-activation caller rollback restored the exact prior Windows profile.\n";
-    CoUninitialize();
     return 0;
   }
 
@@ -1247,6 +1245,17 @@ int wmain(int argc, wchar_t** argv) {
     return 0;
   }
 
+  // This executable is a test fixture, not the product. Give this process a
+  // real bn-BD input-language context so profile activation and the host
+  // text application run under the same language session.
+  BengaliTestLanguageContext languageContext;
+  hr = languageContext.Prepare();
+  if (hr != S_OK) {
+    std::wcerr << L"FAIL: could not prepare Bengali (Bangladesh) input language for the TSF activation fixture; HRESULT=0x"
+               << std::hex << static_cast<unsigned long>(hr) << L"\\n";
+    return 1;
+  }
+
   hr = suborno::tsf::ActivateLayoutProfile(selected->layout);
   if (hr != S_OK) {
     std::wcerr << L"FAIL: activation HRESULT=0x" << std::hex
@@ -1261,6 +1270,5 @@ int wmain(int argc, wchar_t** argv) {
     PumpStaMessagesFor(holdMilliseconds);
   }
 
-  CoUninitialize();
   return 0;
 }
