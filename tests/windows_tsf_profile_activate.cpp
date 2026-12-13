@@ -84,6 +84,7 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   if (verifyRestoreActiveProfile) {
+    HRESULT hr = S_OK;
     suborno::tsf::ActiveInputProfile before{};
     hr = suborno::tsf::CaptureActiveInputProfile(before);
     if (hr != S_OK || !before.valid) {
