@@ -1002,9 +1002,15 @@ function Test-WordPad([string]$wordPadExe) {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       $editorHandle=[SubornoPhysicalKeyboard]::FocusTextEditor($window.MainWindowHandle)
       [SubornoPhysicalKeyboard]::ClickTextEditor($editorHandle)
+
+      # WM_INPUTLANGCHANGEREQUEST must be delivered to the actual target
+      # application's window thread. ClickTextEditor only establishes focus;
+      # unlike ClickClientCenter it does not request the Bengali input locale.
+      $requestedHkl = [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($window.MainWindowHandle)
       Start-Sleep -Milliseconds 250
       $targetPid=[SubornoPhysicalKeyboard]::GetWindowProcessId($editorHandle)
       $activeHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
+      Write-Host ("[DIAG] WordPad {0}: requested bn-BD HKL=0x{1:X}; target-thread HKL after request=0x{2:X}." -f $p.Name,$requestedHkl.ToInt64(),$activeHkl.ToInt64())
       Write-Host "[DIAG] WordPad target editor PID=$targetPid; focused Rich Edit HWND=0x$($editorHandle.ToInt64().ToString('X'))."
       Write-Host ("[DIAG] WordPad {0}: focused Rich Edit HWND=0x{1:X}; target-thread HKL=0x{2:X}; expected US substitute HKL=0x{3:X}" -f $p.Name,$editorHandle.ToInt64(),$activeHkl.ToInt64(),$hkl.ToInt64())
       Assert-TsfActivatedInProcess ([uint32]$targetPid) "WordPad" $p.Guid
