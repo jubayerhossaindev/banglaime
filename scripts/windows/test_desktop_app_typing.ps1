@@ -652,9 +652,96 @@ function Assert-ActivationHostAlive {
   }
 }
 
+function Ensure-TsfSessionRuntime {
+  $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
+  $ctfmon64 = Join-Path $env:WINDIR "System32\ctfmon.exe"
+  if (-not (Test-Path -LiteralPath $ctfmon64)) {
+    throw "Windows TSF runtime host is missing: $ctfmon64"
+  }
+
+  $findHosts = {
+    @(Get-CimInstance -ClassName Win32_Process -Filter "Name='ctfmon.exe'" -ErrorAction Stop |
+      Where-Object {
+        $_.SessionId -eq $sessionId -and
+        $_.ExecutablePath -and
+        [string]::Equals(
+          [IO.Path]::GetFullPath([string]$_.ExecutablePath),
+          [IO.Path]::GetFullPath($ctfmon64),
+          [StringComparison]::OrdinalIgnoreCase)
+      })
+  }
+  $hosts = & $findHosts
+  if ($hosts.Count -eq 0) {
+    Write-Host "[DIAG] No 64-bit ctfmon.exe found in interactive session $sessionId; starting the Windows TSF host."
+    Start-Process -FilePath $ctfmon64 | Out-Null
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+      Start-Sleep -Milliseconds 250
+      $hosts = & $findHosts
+    } while ($hosts.Count -eq 0 -and [DateTime]::UtcNow -lt $deadline)
+  }
+  if ($hosts.Count -eq 0) {
+    throw "64-bit ctfmon.exe is not running in target interactive session $sessionId; TSF cannot be certified."
+  }
+
+  foreach ($hostProcess in $hosts) {
+    Write-Host "[DIAG] Windows TSF host: PID=$($hostProcess.ProcessId), SessionId=$($hostProcess.SessionId), Image=$($hostProcess.ExecutablePath)"
+  }
+
+  $ctfmon32 = Join-Path $env:WINDIR "SysWOW64\ctfmon.exe"
+  if (Test-Path -LiteralPath $ctfmon32) {
+    $x86Hosts = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='ctfmon.exe'" -ErrorAction Stop |
+      Where-Object {
+        $_.SessionId -eq $sessionId -and
+        $_.ExecutablePath -and
+        [string]::Equals(
+          [IO.Path]::GetFullPath([string]$_.ExecutablePath),
+          [IO.Path]::GetFullPath($ctfmon32),
+          [StringComparison]::OrdinalIgnoreCase)
+      })
+    foreach ($hostProcess in $x86Hosts) {
+      Write-Host "[DIAG] Windows TSF x86 host: PID=$($hostProcess.ProcessId), SessionId=$($hostProcess.SessionId), Image=$($hostProcess.ExecutablePath)"
+    }
+  }
+}
+
+function Assert-TsfActivatedInProcess([uint32]$ProcessId, [string]$ApplicationName) {
+  if ([string]::IsNullOrWhiteSpace($env:SUBORNO_TSF_DIAGNOSTICS)) {
+    Write-Host "[DIAG] TSF activation trace is disabled; cannot assert in-process activation for $ApplicationName."
+    return
+  }
+
+  $deadline = [DateTime]::UtcNow.AddSeconds(5)
+  $activationLine = $null
+  do {
+    if (Test-Path -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS) {
+      $activationLine = Get-Content -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS |
+        Where-Object { $_ -match ("^pid=" + $ProcessId + "\s+.*\bActivateEx begin\b") } |
+        Select-Object -First 1
+      if ($activationLine) { break }
+    }
+    Start-Sleep -Milliseconds 100
+  } while ([DateTime]::UtcNow -lt $deadline)
+
+  if (-not $activationLine) {
+    $trace = if (Test-Path -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS) {
+      (Get-Content -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS | Select-Object -Last 100) -join [Environment]::NewLine
+    } else {
+      "<no TSF activation trace file>"
+    }
+    throw ($ApplicationName + " PID=" + $ProcessId + " never loaded/activated SubornoTSF.dll." +
+      [Environment]::NewLine + "TSF trace:" + [Environment]::NewLine + $trace)
+  }
+  Write-Host "[PASS] $ApplicationName PID=$ProcessId activated SubornoTSF.dll: $activationLine"
+}
+
 function Activate-Profile($p) {
   if($UseTopbar) {
     Select-Layout-From-Topbar $p
+    & $profileVerifier --verify-active $p.Guid
+    if ($LASTEXITCODE -ne 0) {
+      throw "A fresh observer process did not see the Top Bar-selected TSF keyboard profile '$($p.Name)'."
+    }
   } else {
     Stop-ActivationHost
     $arguments = '"' + $p.Guid + '" --hold-ms 240000'
@@ -663,9 +750,13 @@ function Activate-Profile($p) {
     Start-Sleep -Milliseconds 500
     Assert-ActivationHostAlive
 
-    # The activation host validates a stable profile transition itself
-    # before it remains alive. The focused application's physical typing and
-    # exact text readback below prove the selected profile actually works.
+    # Do not trust the activator's own success result. Query the active
+    # keyboard profile from another process, as required by the TSF session
+    # contract, before launching or typing in the target application.
+    & $activator --verify-active $p.Guid
+    if ($LASTEXITCODE -ne 0) {
+      throw "A fresh observer process did not see the requested TSF keyboard profile '$($p.Name)'."
+    }
   }
   $script:ProfileActivationCount++
   $script:LastActivatedProfileGuid = $p.Guid
@@ -681,7 +772,8 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
   $exe=Join-Path $env:WINDIR "System32\notepad.exe"
   if(!(Test-Path $exe)){throw "Notepad.exe is unavailable."}
   foreach($p in $SelectedProfiles) {
-    Write-TopbarProgress "Notepad: starting profile $($p.Name)."
+    Write-TopbarProgress "Notepad: preparing profile $($p.Name) before launching the TSF client."
+    if (-not $KeepCurrentProfile -and -not $UseTopbar) { Activate-Profile $p }
     $file=Join-Path $env:RUNNER_TEMP ("suborno-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
     $leaf=[IO.Path]::GetFileName($file)
@@ -696,8 +788,11 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     if(!$window){throw "Notepad window not found for $leaf."}
     try {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      if(!$KeepCurrentProfile){Activate-Profile $p}
-      Write-TopbarProgress "Notepad: $($p.Name) profile selected; sending real keys."
+      if($UseTopbar -and -not $KeepCurrentProfile){Activate-Profile $p}
+      if (-not $UseTopbar) {
+        Assert-TsfActivatedInProcess ([uint32]$window.Id) "Notepad"
+      }
+      Write-TopbarProgress "Notepad: $($p.Name) profile selected before app startup; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       Start-Sleep -Milliseconds 200
       Type-Text $p.Input
@@ -856,6 +951,9 @@ function Test-WordPad([string]$wordPadExe) {
     return "BLOCKED"
   }
   foreach($p in $profiles) {
+    # Activate the desktop TSF profile before WordPad starts. A fresh
+    # application process must load the already-active TIP on its own.
+    Activate-Profile $p
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-WordPad-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".rtf")
     $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }"
     [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
@@ -878,7 +976,6 @@ function Test-WordPad([string]$wordPadExe) {
     }
     try {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      Activate-Profile $p
       $editorHandle=[SubornoPhysicalKeyboard]::FocusTextEditor($window.MainWindowHandle)
       [SubornoPhysicalKeyboard]::ClickTextEditor($editorHandle)
       Start-Sleep -Milliseconds 250
@@ -886,6 +983,7 @@ function Test-WordPad([string]$wordPadExe) {
       $activeHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
       Write-Host "[DIAG] WordPad target editor PID=$targetPid; focused Rich Edit HWND=0x$($editorHandle.ToInt64().ToString('X'))."
       Write-Host ("[DIAG] WordPad {0}: focused Rich Edit HWND=0x{1:X}; target-thread HKL=0x{2:X}; expected US substitute HKL=0x{3:X}" -f $p.Name,$editorHandle.ToInt64(),$activeHkl.ToInt64(),$hkl.ToInt64())
+      Assert-TsfActivatedInProcess ([uint32]$targetPid) "WordPad"
       if($activeHkl -ne $hkl) {
         throw ("WordPad {0}: target thread did not adopt the registered US substitute; actual HKL=0x{1:X}, expected HKL=0x{2:X}." -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
       }
@@ -1242,6 +1340,7 @@ function Test-Word([string]$wordExe) {
 }
 
 try {
+  Ensure-TsfSessionRuntime
   if($UseTopbar) {
     Write-TopbarProgress "Starting the fresh installed Top Bar application host."
     Start-SubornoTopbarHost
@@ -1383,13 +1482,13 @@ try {
   $report.Add("[FAIL] $($_.Exception.Message)")
   if($UseTopbar){Write-TopbarProgress "FAIL: $($_.Exception.Message)"}
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
-  Write-Error $_
   if ($env:SUBORNO_TSF_DIAGNOSTICS -and (Test-Path -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS)) {
     Write-Host "[DIAG] Suborno TSF activation/input event trace:"
     Get-Content -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS
   } else {
     Write-Host "[DIAG] No Suborno TSF activation trace was created at '$env:SUBORNO_TSF_DIAGNOSTICS'."
   }
+  Write-Error $_
   exit 1
 }
 
