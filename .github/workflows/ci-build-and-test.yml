@@ -433,6 +433,33 @@ jobs:
           if (-not $legacyHolder.WaitForExit(10000)) {
             throw "Could not release the CI-only legacy DLL lock-holder after the refusal test."
           }
+
+          # Reproduce the user's partial manual repair: remove only the
+          # machine CTF/TIP owner tree while leaving the COM server and
+          # per-user enabled TSF profiles registered. The upgrade must call
+          # DllUnregisterServer through the old DLL, remove those orphaned
+          # per-user profiles, and then register the new server cleanly.
+          $orphanedTipKey = "HKLM:\\SOFTWARE\\Microsoft\\CTF\\TIP\\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          if (-not (Test-Path -LiteralPath $orphanedTipKey)) {
+            throw "Could not reproduce the partial-repair precondition: legacy CTF/TIP tree is missing before the test."
+          }
+          $legacyLanguageProfileRoot = Join-Path $orphanedTipKey "LanguageProfile\\0x00000409"
+          if (-not (Test-Path -LiteralPath $legacyLanguageProfileRoot)) {
+            throw "Legacy CTF/TIP tree has no en-US LanguageProfile entries to preserve before orphaning."
+          }
+          $legacyProfileCount = @(Get-ChildItem -LiteralPath $legacyLanguageProfileRoot -ErrorAction Stop).Count
+          if ($legacyProfileCount -ne 5) {
+            throw "Expected five legacy English (US) profile entries before simulating partial repair; found $legacyProfileCount."
+          }
+          Remove-Item -LiteralPath $orphanedTipKey -Recurse -Force
+          if (Test-Path -LiteralPath $orphanedTipKey) {
+            throw "Could not remove the machine CTF/TIP owner tree for the orphaned-profile upgrade test."
+          }
+          if (-not (Test-Path -LiteralPath $legacyClsidPath)) {
+            throw "The partial-repair simulation unexpectedly removed the legacy COM CLSID."
+          }
+          Write-Host "PASS: simulated partial repair: legacy COM remains, five TSF profiles were registered, but the machine CTF/TIP tree is absent."
+
           $installLog = Join-Path $env:RUNNER_TEMP "suborno-install-1.0.8.log"
           $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $installLog + '"'
           Write-Host "E2E: retrying silent Setup after the DLL lock has been released."
