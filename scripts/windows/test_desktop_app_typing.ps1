@@ -982,9 +982,9 @@ function Test-WordPad([string]$wordPadExe) {
     return "BLOCKED"
   }
   foreach($p in $profiles) {
-    # Activate the desktop TSF profile before WordPad starts. A fresh
-    # application process must load the already-active TIP on its own.
-    Activate-Profile $p
+    # Start WordPad first so its real editor thread has a TSF text store and
+    # can select the required Bengali input language. Activate the Suborno
+    # profile only after that target-thread language identity is established.
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-WordPad-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".rtf")
     $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }"
     [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
@@ -1016,10 +1016,21 @@ function Test-WordPad([string]$wordPadExe) {
       $requestedHkl = [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($editorHandle)
       Start-Sleep -Milliseconds 250
       $targetPid=[SubornoPhysicalKeyboard]::GetWindowProcessId($editorHandle)
+      $inputLanguageHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
+      Write-Host ("[DIAG] WordPad {0}: requested bn-BD HKL=0x{1:X}; target-thread HKL before selecting Suborno=0x{2:X}." -f $p.Name,$requestedHkl.ToInt64(),$inputLanguageHkl.ToInt64())
+      if ($inputLanguageHkl -ne $requestedHkl) {
+        throw ("WordPad {0}: target editor thread did not accept the requested bn-BD input language; actual HKL=0x{1:X}, requested HKL=0x{2:X}." -f $p.Name,$inputLanguageHkl.ToInt64(),$requestedHkl.ToInt64())
+      }
+
+      # Now that the focused editor thread has LANGID 0x0845, ask TSF to
+      # activate the registered Suborno profile for the desktop session.
+      # Windows should apply that profile's registered US substitute HKL
+      # (00000409) to the target thread and load the TIP in WordPad itself.
+      Activate-Profile $p
+      Start-Sleep -Milliseconds 250
       $activeHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
-      Write-Host ("[DIAG] WordPad {0}: requested bn-BD HKL=0x{1:X}; target-thread HKL after request=0x{2:X}." -f $p.Name,$requestedHkl.ToInt64(),$activeHkl.ToInt64())
       Write-Host "[DIAG] WordPad target editor PID=$targetPid; focused Rich Edit HWND=0x$($editorHandle.ToInt64().ToString('X'))."
-      Write-Host ("[DIAG] WordPad {0}: focused Rich Edit HWND=0x{1:X}; target-thread HKL=0x{2:X}; expected US substitute HKL=0x{3:X}" -f $p.Name,$editorHandle.ToInt64(),$activeHkl.ToInt64(),$hkl.ToInt64())
+      Write-Host ("[DIAG] WordPad {0}: target-thread HKL after Suborno profile activation=0x{1:X}; expected US substitute HKL=0x{2:X}" -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
       Assert-TsfActivatedInProcess ([uint32]$targetPid) "WordPad" $p.Guid
       if($activeHkl -ne $hkl) {
         throw ("WordPad {0}: target thread did not adopt the registered US substitute; actual HKL=0x{1:X}, expected HKL=0x{2:X}." -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
