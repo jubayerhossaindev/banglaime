@@ -147,17 +147,17 @@ HRESULT QueryActiveSubornoProfileFresh(LANGID* languageId, GUID* profileGuid) no
   if (!languageId || !profileGuid) return E_POINTER;
   *languageId = 0;
   *profileGuid = GUID_NULL;
-  ITfInputProcessorProfiles* profiles = nullptr;
+  ITfInputProcessorProfiles* profileApi = nullptr;
   const HRESULT createResult = CoCreateInstance(
       CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-      IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&profiles));
-  if (FAILED(createResult) || !profiles) {
-    if (profiles) profiles->Release();
+      IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&profileApi));
+  if (FAILED(createResult) || !profileApi) {
+    if (profileApi) profileApi->Release();
     return FAILED(createResult) ? createResult : E_UNEXPECTED;
   }
-  const HRESULT result = profiles->GetActiveLanguageProfile(
+  const HRESULT result = profileApi->GetActiveLanguageProfile(
       suborno::tsf::SubornoTSFCLSID, languageId, profileGuid);
-  profiles->Release();
+  profileApi->Release();
   return result;
 }
 
