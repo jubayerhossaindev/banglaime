@@ -385,6 +385,8 @@ int wmain(int argc, wchar_t** argv) {
       argc == 2 && std::wcscmp(argv[1], L"--verify-registration") == 0;
   const bool verifyCurrentLanguageActivation =
       argc == 2 && std::wcscmp(argv[1], L"--verify-current-language-activation") == 0;
+  const bool queryActiveSubornoProfile =
+      argc == 2 && std::wcscmp(argv[1], L"--query-active-suborno-profile") == 0;
   const bool setCurrentLanguage =
       argc == 3 && std::wcscmp(argv[1], L"--set-current-language") == 0;
   LANGID requestedLanguage = 0;
@@ -402,12 +404,14 @@ int wmain(int argc, wchar_t** argv) {
   DWORD holdMilliseconds = 0;
   if (!verifyRestoreActiveProfile && !verifyFailedActivationRecovery &&
       !verifyRegistration && !verifyCurrentLanguageActivation &&
-      !setCurrentLanguage && !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
+      !queryActiveSubornoProfile && !setCurrentLanguage &&
+      !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
     std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\\n"
                << L"       SubornoTsfProfileActivate.exe --verify-restore-active\\n"
                << L"       SubornoTsfProfileActivate.exe --verify-failed-activation-recovery\\n"
                << L"       SubornoTsfProfileActivate.exe --verify-registration\\n"
                << L"       SubornoTsfProfileActivate.exe --verify-current-language-activation\\n"
+               << L"       SubornoTsfProfileActivate.exe --query-active-suborno-profile\\n"
                << L"       SubornoTsfProfileActivate.exe --set-current-language 0x0845\\n";
     return 2;
   }
@@ -417,6 +421,34 @@ int wmain(int argc, wchar_t** argv) {
     std::wcerr << L"FAIL: STA COM initialization HRESULT=0x" << std::hex
                << static_cast<unsigned long>(apartmentResult) << L"\n";
     return 1;
+  }
+
+  if (queryActiveSubornoProfile) {
+    LANGID activeLanguage = 0;
+    GUID activeProfile = GUID_NULL;
+    const HRESULT queryResult =
+        QueryActiveSubornoProfileFresh(&activeLanguage, &activeProfile);
+    if (queryResult == S_FALSE) {
+      std::wcout << L"ACTIVE_PROFILE=NONE\\n";
+      CoUninitialize();
+      return 0;
+    }
+    if (FAILED(queryResult)) {
+      std::wcerr << L"FAIL: GetActiveLanguageProfile query failed; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(queryResult) << L"\\n";
+      CoUninitialize();
+      return 1;
+    }
+    wchar_t profileText[64]{};
+    if (!StringFromGUID2(activeProfile, profileText, ARRAYSIZE(profileText))) {
+      std::wcerr << L"FAIL: could not format the active Suborno profile GUID.\\n";
+      CoUninitialize();
+      return 1;
+    }
+    std::wcout << L"ACTIVE_PROFILE_LANGID=0x" << std::hex << activeLanguage
+               << L"\\nACTIVE_PROFILE_GUID=" << profileText << L"\\n";
+    CoUninitialize();
+    return 0;
   }
 
   if (setCurrentLanguage) {
