@@ -476,15 +476,9 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
         }
       }
 
-      if (result == S_OK && injectionMode != 2) {
-        TF_INPUTPROCESSORPROFILE expectedProfile{};
-        expectedProfile.dwProfileType = TF_PROFILETYPE_INPUTPROCESSOR;
-        expectedProfile.langid = activationLanguageId;
-        expectedProfile.clsid = SubornoTSFCLSID;
-        expectedProfile.guidProfile = *guid;
-        if (!WaitForActiveSubornoLanguageProfile(*guid)) {
-          result = HRESULT_FROM_WIN32(ERROR_RETRY);
-        }
+      if (result == S_OK && injectionMode != 2 &&
+          !WaitForActiveSubornoLanguageProfile(*guid)) {
+        result = HRESULT_FROM_WIN32(ERROR_RETRY);
       }
 
       // Restore the exact previous profile after any real activation failure,
