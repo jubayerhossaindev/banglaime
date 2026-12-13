@@ -167,16 +167,18 @@ HRESULT CaptureActiveInputProfile(ActiveInputProfile& snapshot) noexcept {
 
 HRESULT RestoreActiveInputProfile(const ActiveInputProfile& snapshot) noexcept {
   if (!snapshot.valid) return S_FALSE;
+
   const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   const bool ownsCom = comResult == S_OK || comResult == S_FALSE;
   if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE) return comResult;
 
   ITfInputProcessorProfileMgr* manager = nullptr;
   HRESULT result = CreateProfileManager(&manager);
-  if (SUCCEEDED(result)) {
+  if (SUCCEEDED(result) && manager) {
     TF_INPUTPROCESSORPROFILE initialProfile{};
     const HRESULT initialQuery = QueryActiveInputProfileFresh(initialProfile);
     const bool hadInitialProfile = initialQuery == S_OK;
+
     if (FAILED(initialQuery) && initialQuery != S_FALSE) {
       result = initialQuery;
     } else if (hadInitialProfile &&
@@ -184,65 +186,69 @@ HRESULT RestoreActiveInputProfile(const ActiveInputProfile& snapshot) noexcept {
                WaitForActiveInputProfile(snapshot.profile)) {
       result = S_OK;
     } else {
-      // First ask TSF to activate the captured profile directly. Verify through
-      // fresh profile-manager instances rather than trusting a possibly stale
-      // view held by the manager that performed ActivateProfile.
-      result = RestoreWithManager(manager, snapshot.profile);
-      if (result == S_OK &&
-          WaitForActiveInputProfile(snapshot.profile)) {
-        result = S_OK;
-      } else {
-        if (result == S_OK) result = HRESULT_FROM_WIN32(ERROR_RETRY);
+      bool restored = false;
+      HRESULT transitionResult = S_OK;
 
-        TF_INPUTPROCESSORPROFILE currentProfile{};
-        const HRESULT currentQuery = QueryActiveInputProfileFresh(currentProfile);
-        const bool canRetryAfterDeactivation =
-            snapshot.profile.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT &&
-            currentQuery == S_OK &&
-            currentProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR;
+      // When returning from a TSF text service to a real keyboard layout,
+      // explicitly deactivate the active TIP first. Asking TSF to activate
+      // the keyboard layout while the TIP remains active can return S_OK
+      // without changing the active profile on some Windows desktop builds.
+      if (snapshot.profile.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT &&
+          hadInitialProfile &&
+          initialProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR) {
+        transitionResult = manager->DeactivateProfile(
+            TF_PROFILETYPE_INPUTPROCESSOR,
+            initialProfile.langid,
+            initialProfile.clsid,
+            initialProfile.guidProfile,
+            nullptr,
+            TF_IPPMF_FORSESSION);
 
-        bool deactivatedCurrentProcessor = false;
-        if (canRetryAfterDeactivation) {
-          const HRESULT deactivateResult = manager->DeactivateProfile(
-              TF_PROFILETYPE_INPUTPROCESSOR,
-              currentProfile.langid,
-              currentProfile.clsid,
-              currentProfile.guidProfile,
-              nullptr,
-              TF_IPPMF_FORSESSION);
-          deactivatedCurrentProcessor = deactivateResult == S_OK;
-          if (FAILED(deactivateResult) || deactivateResult == S_FALSE) {
-            result = deactivateResult;
+        if (transitionResult == S_OK) {
+          // Deactivation may itself select the captured keyboard layout.
+          restored = WaitForActiveInputProfile(snapshot.profile);
+        } else if (transitionResult == S_FALSE) {
+          transitionResult = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        }
+      }
+
+      if (!restored && SUCCEEDED(transitionResult)) {
+        transitionResult = RestoreWithManager(manager, snapshot.profile);
+        if (transitionResult == S_OK) {
+          restored = WaitForActiveInputProfile(snapshot.profile);
+          if (!restored) {
+            transitionResult = HRESULT_FROM_WIN32(ERROR_RETRY);
           }
         }
+      }
 
-        if (deactivatedCurrentProcessor) {
-          const HRESULT retryResult = RestoreWithManager(manager, snapshot.profile);
-          if (retryResult == S_OK &&
-              WaitForActiveInputProfile(snapshot.profile)) {
-            result = S_OK;
-          } else {
-            result = retryResult == S_OK
-                ? HRESULT_FROM_WIN32(ERROR_RETRY)
-                : retryResult;
-            if (hadInitialProfile) {
-              const HRESULT rollbackResult =
-                  RestoreWithManager(manager, initialProfile);
-              if (rollbackResult != S_OK ||
-                  !WaitForActiveInputProfile(initialProfile)) {
-                OutputDebugStringW(
-                    L"Suborno: failed to reactivate the original input profile after keyboard-layout restore failed.\n");
-              }
-            }
+      if (restored) {
+        result = S_OK;
+      } else {
+        result = FAILED(transitionResult)
+            ? transitionResult
+            : HRESULT_FROM_WIN32(ERROR_RETRY);
+
+        // A failed restore must never strand the user without their original
+        // input method. Re-activate the exact profile observed before mutation.
+        if (hadInitialProfile) {
+          const HRESULT rollbackResult =
+              RestoreWithManager(manager, initialProfile);
+          if (rollbackResult != S_OK ||
+              !WaitForActiveInputProfile(initialProfile)) {
+            OutputDebugStringW(
+                L"Suborno: failed to restore the original input profile after a recovery failure.\\n");
           }
         }
       }
     }
 
-    // Final independent confirmation before reporting success to the caller.
+    // Confirm once more through fresh manager instances before returning S_OK.
     if (result == S_OK && !WaitForActiveInputProfile(snapshot.profile)) {
       result = HRESULT_FROM_WIN32(ERROR_RETRY);
     }
+  } else if (SUCCEEDED(result)) {
+    result = E_UNEXPECTED;
   }
 
   if (manager) manager->Release();
