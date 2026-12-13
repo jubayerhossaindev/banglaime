@@ -61,84 +61,23 @@ bool ShouldInjectUnregisterFailure(const wchar_t* stage) noexcept {
 }
 #endif
 
-HRESULT IsProfileRegistered(LANGID languageId,
-                            REFGUID profileGuid,
-                            bool* isRegistered) {
-  if (!isRegistered) return E_POINTER;
-  *isRegistered = false;
-  if (languageId != TEXTSERVICE_LANGID) {
-    return E_INVALIDARG;
-  }
-
-  wchar_t clsidText[CLSID_STRLEN + 1]{};
-  wchar_t profileText[CLSID_STRLEN + 1]{};
-  if (!CLSIDToString(SubornoTSFCLSID, clsidText, ARRAYSIZE(clsidText)) ||
-      !CLSIDToString(profileGuid, profileText, ARRAYSIZE(profileText))) {
-    return E_FAIL;
-  }
-
-  wchar_t languageIdText[11]{};
-  const int languageIdLength = std::swprintf(
-      languageIdText, std::size(languageIdText), L"0x%08X",
-      static_cast<unsigned int>(languageId));
-  if (languageIdLength < 0 ||
-      static_cast<size_t>(languageIdLength) >= std::size(languageIdText)) {
-    return E_FAIL;
-  }
-
-  const std::wstring profileKeyPath =
-      std::wstring(L"SOFTWARE\\Microsoft\\CTF\\TIP\\") + clsidText +
-      L"\\LanguageProfile\\" + languageIdText + L"\\" + profileText;
-  RegKey profileKey;
-  const LONG status = profileKey.Open(
-      HKEY_LOCAL_MACHINE,
-      profileKeyPath.c_str(),
-      KEY_READ | KEY_WOW64_64KEY);
-
-  if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND) {
-    return S_OK;
-  }
-  if (status != ERROR_SUCCESS) {
-    return HRESULT_FROM_WIN32(status);
-  }
-
-  *isRegistered = true;
-  return S_OK;
-}
-
 HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr* profileManager, LANGID languageId) {
   if (!profileManager) return E_POINTER;
-
-  HRESULT firstFailure = S_OK;
-#ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
-  bool injectedProfileFailure = false;
-#endif
-
-  for (const ProfileItem& item : kProfileItems) {
-    bool isRegistered = false;
-    HRESULT hr = IsProfileRegistered(languageId, *item.guid, &isRegistered);
-    if (FAILED(hr)) {
-      if (SUCCEEDED(firstFailure)) firstFailure = hr;
-      continue;
-    }
-    if (!isRegistered) continue;
+  if (languageId != TEXTSERVICE_LANGID) return E_INVALIDARG;
 
 #ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
-    if (!injectedProfileFailure && ShouldInjectUnregisterFailure(L"profiles")) {
-      hr = E_ACCESSDENIED;
-      injectedProfileFailure = true;
-    } else {
-      hr = profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *item.guid, 0);
-    }
-#else
-    hr = profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *item.guid, 0);
-#endif
-
-    if (FAILED(hr) && SUCCEEDED(firstFailure)) {
-      firstFailure = hr;
-    }
+  if (ShouldInjectUnregisterFailure(L"profiles")) {
+    return E_ACCESSDENIED;
   }
-  return firstFailure;
+#endif
+
+  // Do not use the HKLM\\SOFTWARE\\Microsoft\\CTF\\TIP tree as the
+  // source of truth here. That key can be missing after an interrupted or
+  // manually repaired uninstall while TSF still retains the user's enabled
+  // language-profile entries. The TSF API owns that catalog and supports
+  // removing every profile for this CLSID in one operation.
+  return profileManager->UnregisterProfile(
+      SubornoTSFCLSID, languageId, GUID_NULL, TF_URP_ALLPROFILES);
 }
 }  // namespace
 
@@ -322,26 +261,9 @@ HRESULT UnregisterCategories() {
   if (ShouldInjectUnregisterFailure(L"categories")) return E_ACCESSDENIED;
 #endif
 
-  wchar_t clsidText[CLSID_STRLEN + 1]{};
-  if (!CLSIDToString(SubornoTSFCLSID, clsidText, ARRAYSIZE(clsidText))) {
-    return E_FAIL;
-  }
-  const std::wstring tipKeyPath =
-      std::wstring(L"SOFTWARE\\Microsoft\\CTF\\TIP\\") + clsidText;
-  RegKey tipKey;
-  const LONG tipKeyStatus = tipKey.Open(
-      HKEY_LOCAL_MACHINE, tipKeyPath.c_str(), KEY_READ | KEY_WOW64_64KEY);
-  if (tipKeyStatus == ERROR_FILE_NOT_FOUND ||
-      tipKeyStatus == ERROR_PATH_NOT_FOUND) {
-    // An earlier successful unregister already removed this TSF owner's
-    // categories and TIP registry tree. Repeated unregister is a no-op.
-    return S_OK;
-  }
-  if (tipKeyStatus != ERROR_SUCCESS) {
-    return HRESULT_FROM_WIN32(tipKeyStatus);
-  }
-  tipKey.Close();
-
+  // Enumerate TSF category state directly. The machine CTF\\TIP owner key
+  // may already be absent after an interrupted/manual cleanup, while the
+  // category manager can still retain registrations for this CLSID.
   ITfCategoryMgr* pCatMgr = nullptr;
   HRESULT hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_ITfCategoryMgr, reinterpret_cast<void**>(&pCatMgr));
