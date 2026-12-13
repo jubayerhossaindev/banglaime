@@ -1027,13 +1027,22 @@ function Test-WordPad([string]$wordPadExe) {
       # Windows should apply that profile's registered US substitute HKL
       # (00000409) to the target thread and load the TIP in WordPad itself.
       Activate-Profile $p
-      Start-Sleep -Milliseconds 250
-      $activeHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
+      Assert-TsfActivatedInProcess ([uint32]$targetPid) "WordPad" $p.Guid
+
+      # The TSF activation callback and Windows' substitute-HKL notification
+      # are asynchronous. Verify the target GUI thread after the callback,
+      # with a bounded wait rather than sampling the old HKL immediately.
+      $substituteDeadline = [DateTime]::UtcNow.AddSeconds(5)
+      $activeHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
+      while ($activeHkl -ne $hkl -and [DateTime]::UtcNow -lt $substituteDeadline) {
+        Start-Sleep -Milliseconds 100
+        $activeHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
+      }
+
       Write-Host "[DIAG] WordPad target editor PID=$targetPid; focused Rich Edit HWND=0x$($editorHandle.ToInt64().ToString('X'))."
       Write-Host ("[DIAG] WordPad {0}: target-thread HKL after Suborno profile activation=0x{1:X}; expected US substitute HKL=0x{2:X}" -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
-      Assert-TsfActivatedInProcess ([uint32]$targetPid) "WordPad" $p.Guid
       if($activeHkl -ne $hkl) {
-        throw ("WordPad {0}: target thread did not adopt the registered US substitute; actual HKL=0x{1:X}, expected HKL=0x{2:X}." -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
+        throw ("WordPad {0}: target thread did not adopt the registered US substitute after TSF activation; actual HKL=0x{1:X}, expected HKL=0x{2:X}." -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
       }
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
