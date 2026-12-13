@@ -808,7 +808,9 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     try {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       if($UseTopbar -and -not $KeepCurrentProfile){Activate-Profile $p}
-      if (-not $UseTopbar) {
+      if ($UseTopbar) {
+        Assert-TsfActivatedInProcess ([uint32]$window.Id) "Notepad"
+      } else {
         Assert-TsfActivatedInProcess ([uint32]$window.Id) "Notepad" $p.Guid
       }
       Write-TopbarProgress "Notepad: $($p.Name) profile selected before app startup; sending real keys."
@@ -928,6 +930,13 @@ function Test-Browser(
         $activeElementId=[string]$focusResult.value
         if($activeElementId -ne $field.Id) {
           throw "$browser $($field.Name) lost focus before physical typing; active element '$activeElementId'."
+        }
+
+        $browserPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($window.MainWindowHandle)
+        if ($UseTopbar) {
+          Assert-TsfActivatedInProcess $browserPid $browser
+        } else {
+          Assert-TsfActivatedInProcess $browserPid $browser $p.Guid
         }
 
         Type-Text $p.Input
@@ -1151,6 +1160,11 @@ function Test-VSCode(
       Write-TopbarProgress "VS Code: $($p.Name) profile selected before editor input; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       Start-Sleep -Milliseconds 250
+      if ($UseTopbar) {
+        Assert-TsfActivatedInProcess ([uint32]$window.Id) "VS Code"
+      } else {
+        Assert-TsfActivatedInProcess ([uint32]$window.Id) "VS Code" $p.Guid
+      }
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       $until=[DateTime]::UtcNow.AddSeconds(10);$actual=""
@@ -1295,6 +1309,12 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
       [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($windowHandle) | Out-Null
       if ($UseTopbar -and -not $KeepCurrentProfile) { Activate-Profile $p }
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
+      $terminalPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
+      if ($UseTopbar) {
+        Assert-TsfActivatedInProcess $terminalPid "Windows Terminal"
+      } else {
+        Assert-TsfActivatedInProcess $terminalPid "Windows Terminal" $p.Guid
+      }
       Write-TopbarProgress "Windows Terminal: $($p.Name) profile active with the registered US substitute; sending real keys."
       Start-Sleep -Seconds 3
       Type-Text $p.Input
