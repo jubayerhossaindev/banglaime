@@ -868,7 +868,14 @@ int wmain(int argc, wchar_t** argv) {
     if (hr != S_OK || !before.valid) {
       std::wcerr << L"FAIL: could not capture the active Windows input profile; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr) << L"\n";
-      CoUninitialize();
+      return 1;
+    }
+
+    BengaliTestLanguageContext languageContext;
+    hr = languageContext.Prepare();
+    if (hr != S_OK) {
+      std::wcerr << L"FAIL: could not keep a Bengali (Bangladesh) TSF context alive for the restore test; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\\n";
       return 1;
     }
 
@@ -918,7 +925,6 @@ int wmain(int argc, wchar_t** argv) {
                  << std::hex << static_cast<unsigned long>(afterProbeResult) << L"\n";
       PrintInputProfile(L"Active profile after failed probe:", afterProbeFailure);
       (void)suborno::tsf::RestoreActiveInputProfile(before);
-      CoUninitialize();
       return 1;
     }
 
@@ -930,7 +936,6 @@ int wmain(int argc, wchar_t** argv) {
         !IsEqualGUID(probe.profile.guidProfile, probeGuid)) {
       (void)suborno::tsf::RestoreActiveInputProfile(before);
       std::wcerr << L"FAIL: probe TSF profile did not become active before restore.\n";
-      CoUninitialize();
       return 1;
     }
 
@@ -954,7 +959,6 @@ int wmain(int argc, wchar_t** argv) {
                  << static_cast<unsigned long>(afterRestoreResult) << L"\n";
       PrintInputProfile(L"Expected:", before);
       PrintInputProfile(L"Actual:  ", afterRestore);
-      CoUninitialize();
       return 1;
     }
 
@@ -965,7 +969,6 @@ int wmain(int argc, wchar_t** argv) {
     if (FAILED(hr) || !manager) {
       std::wcerr << L"FAIL: could not query the restored input profile.\n";
       if (manager) manager->Release();
-      CoUninitialize();
       return 1;
     }
 
@@ -982,7 +985,6 @@ int wmain(int argc, wchar_t** argv) {
         before.profile.hkl == after.hkl;
     if (!sameProfile) {
       std::wcerr << L"FAIL: exact active Windows input profile was not restored.\n";
-      CoUninitialize();
       return 1;
     }
 
@@ -1000,7 +1002,6 @@ int wmain(int argc, wchar_t** argv) {
         inheritedFailureMode, ARRAYSIZE(inheritedFailureMode));
     if (!SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", nullptr)) {
       std::wcerr << L"FAIL: could not clear inherited TSF failure-injection environment.\n";
-      CoUninitialize();
       return 1;
     }
     if (inheritedLength > 0) {
@@ -1029,7 +1030,14 @@ int wmain(int argc, wchar_t** argv) {
     hr = suborno::tsf::CaptureActiveInputProfile(originalWindowsProfile);
     if (hr != S_OK || !originalWindowsProfile.valid) {
       std::wcerr << L"FAIL: no active Windows input profile was available for recovery test.\n";
-      CoUninitialize();
+      return 1;
+    }
+
+    BengaliTestLanguageContext languageContext;
+    hr = languageContext.Prepare();
+    if (hr != S_OK) {
+      std::wcerr << L"FAIL: could not keep a Bengali (Bangladesh) TSF context alive for activation recovery; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\\n";
       return 1;
     }
 
@@ -1050,7 +1058,6 @@ int wmain(int argc, wchar_t** argv) {
                  << activeAfterFailure.profile.langid
                  << L"; HKL=0x" << reinterpret_cast<ULONG_PTR>(
                         activeAfterFailure.profile.hkl) << L"\n";
-      CoUninitialize();
       return 1;
     }
 
@@ -1058,7 +1065,6 @@ int wmain(int argc, wchar_t** argv) {
     hr = suborno::tsf::CaptureActiveInputProfile(activeBorno);
     if (hr != S_OK || !isSubornoProfile(activeBorno, suborno::tsf::GuidProfileSuborno)) {
       std::wcerr << L"FAIL: Borno was not the active profile before the failure test.\n";
-      CoUninitialize();
       return 1;
     }
 
@@ -1067,7 +1073,6 @@ int wmain(int argc, wchar_t** argv) {
     // to fail and verify the helper restores Borno itself.
     if (!SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", L"1")) {
       std::wcerr << L"FAIL: could not enable the isolated activation-failure injection.\n";
-      CoUninitialize();
       return 1;
     }
     const HRESULT sameProfileFailure =
@@ -1075,7 +1080,6 @@ int wmain(int argc, wchar_t** argv) {
     SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", nullptr);
     if (sameProfileFailure == S_OK) {
       std::wcerr << L"FAIL: same-profile activation failure was not injected.\n";
-      CoUninitialize();
       return 1;
     }
 
@@ -1083,7 +1087,6 @@ int wmain(int argc, wchar_t** argv) {
     hr = suborno::tsf::CaptureActiveInputProfile(restoredBorno);
     if (hr != S_OK || !sameProfile(activeBorno, restoredBorno)) {
       std::wcerr << L"FAIL: previously active Suborno profile was not restored after deactivation failure.\n";
-      CoUninitialize();
       return 1;
     }
 
@@ -1092,7 +1095,6 @@ int wmain(int argc, wchar_t** argv) {
     hr = suborno::tsf::RestoreActiveInputProfile(originalWindowsProfile);
     if (hr != S_OK) {
       std::wcerr << L"FAIL: could not restore the pre-test Windows input profile after Borno recovery.\n";
-      CoUninitialize();
       return 1;
     }
 
@@ -1121,7 +1123,6 @@ int wmain(int argc, wchar_t** argv) {
                  << L" lang=0x" << std::hex << actual.langid
                  << L" hkl=0x" << reinterpret_cast<ULONG_PTR>(actual.hkl)
                  << L" clsid=" << actualClsid << L" guid=" << actualGuid << L"\n";
-      CoUninitialize();
       return 1;
     }
 
@@ -1130,7 +1131,6 @@ int wmain(int argc, wchar_t** argv) {
     // the exact previously active Windows profile (not a remembered Suborno layout).
     if (!SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", L"2")) {
       std::wcerr << L"FAIL: could not enable post-activation failure injection.\n";
-      CoUninitialize();
       return 1;
     }
     const HRESULT layoutFailure =
@@ -1138,7 +1138,6 @@ int wmain(int argc, wchar_t** argv) {
     SetEnvironmentVariableW(L"SUBORNO_TSF_TEST_FAIL_ACTIVATION", nullptr);
     if (layoutFailure == S_OK) {
       std::wcerr << L"FAIL: post-activation failure was not injected.\n";
-      CoUninitialize();
       return 1;
     }
 
@@ -1147,14 +1146,12 @@ int wmain(int argc, wchar_t** argv) {
     if (hr != S_OK ||
         !isSubornoProfile(avroAfterReportedFailure, suborno::tsf::GuidProfileAvroPhonetic)) {
       std::wcerr << L"FAIL: post-activation injection did not leave Avro active for caller rollback.\n";
-      CoUninitialize();
       return 1;
     }
 
     hr = suborno::tsf::RestoreActiveInputProfile(beforeAvroRequest);
     if (hr != S_OK) {
       std::wcerr << L"FAIL: caller could not restore the pre-Avro Windows input profile.\n";
-      CoUninitialize();
       return 1;
     }
 
@@ -1183,7 +1180,6 @@ int wmain(int argc, wchar_t** argv) {
                  << L" hkl=0x" << reinterpret_cast<ULONG_PTR>(actual.hkl)
                  << L" clsid=" << actualClsid << L" guid=" << actualGuid
                  << L" flags=0x" << actual.dwFlags << L"\\n";
-      CoUninitialize();
       return 1;
     }
 
@@ -1224,7 +1220,6 @@ int wmain(int argc, wchar_t** argv) {
       std::wcerr << L"FAIL: could not create ITfInputProcessorProfiles for read-only verification; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr) << L"\n";
       if (profileManager) profileManager->Release();
-      CoUninitialize();
       return 1;
     }
 
@@ -1243,7 +1238,6 @@ int wmain(int argc, wchar_t** argv) {
                  << selected->name << L"; query HRESULT=0x" << std::hex
                  << static_cast<unsigned long>(queryResult) << L"; LANGID=0x"
                  << activeLanguageId << L"\n";
-      CoUninitialize();
       return 1;
     }
 
