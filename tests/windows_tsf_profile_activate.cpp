@@ -73,9 +73,10 @@ void PrintInputProfile(const wchar_t* label,
              << L" type=" << profile.dwProfileType
              << L" lang=0x" << std::hex << profile.langid
              << L" hkl=0x" << reinterpret_cast<ULONG_PTR>(profile.hkl)
+             << L" substitute=0x" << reinterpret_cast<ULONG_PTR>(profile.hklSubstitute)
              << L" clsid=" << clsid
              << L" guid=" << guid
-             << L" flags=0x" << profile.dwFlags << L"\\n";
+             << L" flags=0x" << profile.dwFlags << L"\n";
 }
 }  // namespace
 
@@ -167,7 +168,7 @@ int wmain(int argc, wchar_t** argv) {
                  << L" Restore HRESULT=0x" << std::hex
                  << static_cast<unsigned long>(restoreResult)
                  << L"; verification HRESULT=0x"
-                 << static_cast<unsigned long>(afterRestoreResult) << L"\\n";
+                 << static_cast<unsigned long>(afterRestoreResult) << L"\n";
       PrintInputProfile(L"Expected:", before);
       PrintInputProfile(L"Actual:  ", afterRestore);
       CoUninitialize();

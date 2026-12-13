@@ -216,17 +216,12 @@ HRESULT RegisterProfiles() {
     return FAILED(hr) ? hr : E_UNEXPECTED;
   }
 
-  // Use the built-in US keyboard table for physical-key translation.
-  // The TSF profiles attach to the existing English (US) language; this does
-  // not install a Bengali language pack or add a separate Windows language.
-  const HKL usKeyboard = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
-  if (!usKeyboard) {
-    const HRESULT result = HRESULT_FROM_WIN32(GetLastError());
-    profiles->Release();
-    profileManager->Release();
-    return FAILED(result) ? result : E_FAIL;
-  }
-
+  // Do not assign an HKL substitute to these profiles. RegisterProfile's
+  // hklSubstitute associates the TIP with a Windows keyboard layout; using the
+  // built-in 00000409 layout here makes TSF resolve an explicit request to
+  // restore that keyboard profile back to Suborno instead. Suborno's own
+  // TranslateVirtualKey implementation independently loads 00000409 for
+  // physical-key translation, so this substitution is unnecessary.
   wchar_t iconFile[MAX_PATH]{};
   const DWORD iconLength = GetModuleFileNameW(g_dllInstance, iconFile, ARRAYSIZE(iconFile));
   if (iconLength == 0 || iconLength >= ARRAYSIZE(iconFile)) {
@@ -242,7 +237,7 @@ HRESULT RegisterProfiles() {
         SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid,
         item.description, static_cast<ULONG>(descriptionLength),
         iconFile, iconLength, static_cast<ULONG>(-1),
-        usKeyboard, 0, TRUE, 0);
+        nullptr, 0, TRUE, 0);
     if (FAILED(hr)) break;
 
     hr = profiles->EnableLanguageProfile(
