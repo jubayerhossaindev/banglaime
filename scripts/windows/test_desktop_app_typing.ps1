@@ -41,9 +41,18 @@ public static class SubornoPhysicalKeyboard {
     public uint time;
     public UIntPtr dwExtraInfo;
   }
+  [StructLayout(LayoutKind.Sequential)]
+  private struct KEYBDINPUT {
+    public ushort wVk;
+    public ushort wScan;
+    public uint dwFlags;
+    public uint time;
+    public UIntPtr dwExtraInfo;
+  }
   [StructLayout(LayoutKind.Explicit)]
   private struct INPUTUNION {
     [FieldOffset(0)] public MOUSEINPUT mi;
+    [FieldOffset(0)] public KEYBDINPUT ki;
   }
   [StructLayout(LayoutKind.Sequential)]
   private struct INPUT {
@@ -54,7 +63,6 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder className, int maxCount);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
   [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
-  [DllImport("user32.dll", SetLastError=true)] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern short VkKeyScanExW(char ch, IntPtr hkl);
   [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr LoadKeyboardLayoutW(string id, uint flags);
   [DllImport("user32.dll")] static extern IntPtr ActivateKeyboardLayout(IntPtr hkl, uint flags);
@@ -319,7 +327,27 @@ public static class SubornoPhysicalKeyboard {
     Thread.Sleep(150);
     if(requestBengaliLanguage) RequestBengaliInputLanguage(h);
   }
-  static void Key(byte vk,bool up){keybd_event(vk,0,up?2u:0u,UIntPtr.Zero);}
+  public static void ClickTextEditor(IntPtr editor) {
+    if(editor==IntPtr.Zero) throw new Exception("Text editor HWND is zero.");
+    RECT r;
+    if(!GetClientRect(editor,out r)) throw new Exception("GetClientRect failed for text editor HWND "+editor);
+    POINT p=new POINT(); p.X=(r.Right-r.Left)/2; p.Y=(r.Bottom-r.Top)/2;
+    if(!ClientToScreen(editor,ref p)) throw new Exception("ClientToScreen failed for text editor HWND "+editor);
+    if(!SetCursorPos(p.X,p.Y)) throw new Exception("SetCursorPos failed for text editor: "+Marshal.GetLastWin32Error());
+    mouse_event(0x0002,0,0,0,UIntPtr.Zero);
+    mouse_event(0x0004,0,0,0,UIntPtr.Zero);
+    Thread.Sleep(150);
+  }
+  static void Key(byte vk,bool up) {
+    INPUT input=new INPUT();
+    input.type=1; // INPUT_KEYBOARD
+    input.U.ki.wVk=vk;
+    input.U.ki.dwFlags=up?0x0002u:0u; // KEYEVENTF_KEYUP
+    uint sent=SendInput(1,new INPUT[]{input},Marshal.SizeOf(typeof(INPUT)));
+    if(sent!=1)
+      throw new Exception("SendInput delivered "+sent+" of 1 keyboard event for VK 0x"+
+        vk.ToString("X2")+"; Win32 error "+Marshal.GetLastWin32Error());
+  }
   public static void Press(byte vk){Key(vk,false);Key(vk,true);}
   public static void Chord(byte modifier,byte key){Key(modifier,false);Press(key);Key(modifier,true);}
   public static void Type(string text,IntPtr hkl) {
@@ -844,6 +872,7 @@ function Test-WordPad([string]$wordPadExe) {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Activate-Profile $p
       $editorHandle=[SubornoPhysicalKeyboard]::FocusTextEditor($window.MainWindowHandle)
+      [SubornoPhysicalKeyboard]::ClickTextEditor($editorHandle)
       Start-Sleep -Milliseconds 250
       $activeHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
       Write-Host ("[DIAG] WordPad {0}: focused Rich Edit HWND=0x{1:X}; target-thread HKL=0x{2:X}; expected US substitute HKL=0x{3:X}" -f $p.Name,$editorHandle.ToInt64(),$activeHkl.ToInt64(),$hkl.ToInt64())
