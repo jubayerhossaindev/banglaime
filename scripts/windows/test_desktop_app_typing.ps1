@@ -769,13 +769,9 @@ function Activate-Profile($p) {
     Start-Sleep -Milliseconds 500
     Assert-ActivationHostAlive
 
-    # The verifier explicitly prepares its own bn-BD (0x0845) input
-    # context before calling GetActiveProfile. A fresh en-US process would
-    # otherwise query the wrong language context and report its US keyboard.
-    & $activator --verify-active $p.Guid
-    if ($LASTEXITCODE -ne 0) {
-      throw "A fresh verifier in Bengali (Bangladesh) context did not observe the requested TSF profile '$($p.Name)'."
-    }
+    # Do not use a second profile-manager process as an E2E substitute.
+    # The target application's own TSF activation trace and real Unicode
+    # readback below are the authoritative proof for this profile.
   }
   $script:ProfileActivationCount++
   $script:LastActivatedProfileGuid = $p.Guid
