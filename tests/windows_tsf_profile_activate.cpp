@@ -286,27 +286,13 @@ class BengaliTestLanguageContext final {
     hr = threadManager_->Activate(&clientId_);
     if (FAILED(hr)) return hr;
 
-    // Activate the already-installed Bengali keyboard layout in this desktop
-    // session, then set the TSF language context on this activated client.
-    ITfInputProcessorProfileMgr* profileManager = nullptr;
-    hr = CoCreateInstance(
-        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-        IID_ITfInputProcessorProfileMgr,
-        reinterpret_cast<void**>(&profileManager));
-    if (FAILED(hr) || !profileManager) {
-      if (profileManager) profileManager->Release();
-      return FAILED(hr) ? hr : E_UNEXPECTED;
-    }
-
-    const HRESULT keyboardProfileResult = profileManager->ActivateProfile(
-        TF_PROFILETYPE_KEYBOARDLAYOUT, TEXTSERVICE_LANGID,
-        CLSID_NULL, GUID_NULL, banglaLayout,
-        TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE);
-    profileManager->Release();
-    if (FAILED(keyboardProfileResult)) return keyboardProfileResult;
-
-    // This STA keeps its thread manager active and pumps messages while the
-    // profile activator runs. It has no document window or target text store.
+    // Match the proven Rich Edit smoke-test sequence: activate the already
+    // loaded Bengali HKL for this helper's thread, activate TSF, then use
+    // ChangeCurrentLanguage to establish the Bengali TSF language identity.
+    // Do not activate a keyboard-layout profile through ProfileMgr here:
+    // that would select the native Bangla keyboard profile instead of keeping
+    // the built-in US keyboard as Suborno's registered substitute.
+    // This STA has no document window or focused text-store context.
     ITfInputProcessorProfiles* languageProfiles = nullptr;
     hr = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
