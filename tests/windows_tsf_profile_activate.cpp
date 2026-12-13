@@ -60,6 +60,23 @@ void PumpStaMessagesFor(DWORD durationMilliseconds) noexcept {
     }
   }
 }
+
+void PrintInputProfile(const wchar_t* label,
+                       const suborno::tsf::ActiveInputProfile& snapshot) noexcept {
+  const auto& profile = snapshot.profile;
+  wchar_t clsid[64]{};
+  wchar_t guid[64]{};
+  StringFromGUID2(profile.clsid, clsid, ARRAYSIZE(clsid));
+  StringFromGUID2(profile.guidProfile, guid, ARRAYSIZE(guid));
+  std::wcerr << label
+             << L" valid=" << snapshot.valid
+             << L" type=" << profile.dwProfileType
+             << L" lang=0x" << std::hex << profile.langid
+             << L" hkl=0x" << reinterpret_cast<ULONG_PTR>(profile.hkl)
+             << L" clsid=" << clsid
+             << L" guid=" << guid
+             << L" flags=0x" << profile.dwFlags << L"\\n";
+}
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -133,10 +150,26 @@ int wmain(int argc, wchar_t** argv) {
       return 1;
     }
 
-    hr = suborno::tsf::RestoreActiveInputProfile(before);
-    if (hr != S_OK) {
-      std::wcerr << L"FAIL: restoring the captured Windows input profile failed; HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+    const HRESULT restoreResult = suborno::tsf::RestoreActiveInputProfile(before);
+    suborno::tsf::ActiveInputProfile afterRestore{};
+    const HRESULT afterRestoreResult =
+        suborno::tsf::CaptureActiveInputProfile(afterRestore);
+    const bool restoredExactly =
+        restoreResult == S_OK && afterRestoreResult == S_OK &&
+        afterRestore.valid &&
+        before.profile.dwProfileType == afterRestore.profile.dwProfileType &&
+        before.profile.langid == afterRestore.profile.langid &&
+        IsEqualCLSID(before.profile.clsid, afterRestore.profile.clsid) &&
+        IsEqualGUID(before.profile.guidProfile, afterRestore.profile.guidProfile) &&
+        before.profile.hkl == afterRestore.profile.hkl;
+    if (!restoredExactly) {
+      std::wcerr << L"FAIL: exact active Windows input profile was not restored."
+                 << L" Restore HRESULT=0x" << std::hex
+                 << static_cast<unsigned long>(restoreResult)
+                 << L"; verification HRESULT=0x"
+                 << static_cast<unsigned long>(afterRestoreResult) << L"\\n";
+      PrintInputProfile(L"Expected:", before);
+      PrintInputProfile(L"Actual:  ", afterRestore);
       CoUninitialize();
       return 1;
     }

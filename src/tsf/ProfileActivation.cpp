@@ -190,46 +190,17 @@ HRESULT RestoreActiveInputProfile(const ActiveInputProfile& snapshot) noexcept {
                WaitForActiveInputProfile(snapshot.profile)) {
       result = S_OK;
     } else {
+      // Restore by activating the exact captured profile through TSF. Do not
+      // call ReleaseInputProcessor here: it deactivates/releases a text-service
+      // instance but is not a keyboard-layout activation primitive, and can
+      // cause TSF to choose a fallback TIP before the keyboard profile changes.
+      // ActivateProfile is the documented operation for both TIPs and layouts.
       bool restored = false;
-      HRESULT transitionResult = S_OK;
-
-      // A single Suborno CLSID owns five selectable language profiles. Deactivating
-      // only the active GUID lets TSF immediately select another Suborno profile
-      // (observed in CI as Avro GUID ...E502), so release the whole text processor
-      // before restoring the captured Windows keyboard-layout profile.
-      if (snapshot.profile.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT &&
-          hadInitialProfile &&
-          initialProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR) {
-        if (IsEqualCLSID(initialProfile.clsid, SubornoTSFCLSID)) {
-          transitionResult = manager->ReleaseInputProcessor(SubornoTSFCLSID, 0);
-        } else {
-          // For a non-Suborno TIP, deactivate only the exact profile captured
-          // as active; do not release an unrelated text service instance.
-          transitionResult = manager->DeactivateProfile(
-              TF_PROFILETYPE_INPUTPROCESSOR,
-              initialProfile.langid,
-              initialProfile.clsid,
-              initialProfile.guidProfile,
-              nullptr,
-              TF_IPPMF_FORSESSION);
-        }
-
-        if (transitionResult == S_OK) {
-          // ReleaseInputProcessor can switch to a keyboard layout on its own.
-          // Accept that only after a sustained independent observation.
-          restored = WaitForActiveInputProfile(snapshot.profile);
-        } else if (transitionResult == S_FALSE) {
-          transitionResult = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
-        }
-      }
-
-      if (!restored && SUCCEEDED(transitionResult)) {
-        transitionResult = RestoreWithManager(manager, snapshot.profile);
-        if (transitionResult == S_OK) {
-          restored = WaitForActiveInputProfile(snapshot.profile);
-          if (!restored) {
-            transitionResult = HRESULT_FROM_WIN32(ERROR_RETRY);
-          }
+      HRESULT transitionResult = RestoreWithManager(manager, snapshot.profile);
+      if (transitionResult == S_OK) {
+        restored = WaitForActiveInputProfile(snapshot.profile);
+        if (!restored) {
+          transitionResult = HRESULT_FROM_WIN32(ERROR_RETRY);
         }
       }
 
