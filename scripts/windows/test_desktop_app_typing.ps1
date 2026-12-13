@@ -68,8 +68,89 @@ public static class SubornoPhysicalKeyboard {
     if(threadId==0) throw new Exception("GetWindowThreadProcessId failed for HWND "+hwnd);
     return GetKeyboardLayout(threadId);
   }
+  public static string GetChildWindowDiagnostics(IntPtr root) {
+    List<string> descriptions=new List<string>();
+    EnumChildWindows(root,delegate(IntPtr child,IntPtr extra) {
+      StringBuilder name=new StringBuilder(256);
+      GetClassName(child,name,name.Capacity);
+      RECT rect; GetWindowRect(child,out rect);
+      uint pid; uint tid=GetWindowThreadProcessId(child,out pid);
+      descriptions.Add(name+" HWND=0x"+child.ToInt64().ToString("X")+
+        " TID="+tid+" bounds="+(rect.Right-rect.Left)+"x"+(rect.Bottom-rect.Top));
+      return true;
+    },IntPtr.Zero);
+    return descriptions.Count==0?"<no child windows>":string.Join("; ",descriptions.ToArray());
+  }
+  public static IntPtr FocusTextEditor(IntPtr root) {
+    if(root==IntPtr.Zero) throw new Exception("WordPad root window is null.");
+    List<IntPtr> editors=new List<IntPtr>();
+    EnumChildWindows(root,delegate(IntPtr child,IntPtr extra) {
+      StringBuilder name=new StringBuilder(256);
+      if(GetClassName(child,name,name.Capacity)>0) {
+        string cls=name.ToString();
+        if(string.Equals(cls,"RICHEDIT50W",StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(cls,"RICHEDIT20W",StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(cls,"RICHEDIT",StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(cls,"RichEditD2DPT",StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(cls,"RICHEDIT60W",StringComparison.OrdinalIgnoreCase)) {
+          editors.Add(child);
+        }
+      }
+      return true;
+    },IntPtr.Zero);
+    if(editors.Count==0)
+      throw new Exception("Could not find WordPad Rich Edit child. Child windows: "+GetChildWindowDiagnostics(root));
+    IntPtr editor=editors[editors.Count-1];
+    uint rootPid; uint targetThread=GetWindowThreadProcessId(root,out rootPid);
+    uint currentThread=GetCurrentThreadId();
+    IntPtr oldForeground=GetForegroundWindow();
+    uint oldPid; uint foregroundThread=oldForeground==IntPtr.Zero?0:GetWindowThreadProcessId(oldForeground,out oldPid);
+    bool attachedTarget=false,attachedForeground=false;
+    try {
+      if(targetThread!=0 && targetThread!=currentThread)
+        attachedTarget=AttachThreadInput(currentThread,targetThread,true);
+      if(foregroundThread!=0 && foregroundThread!=currentThread && foregroundThread!=targetThread)
+        attachedForeground=AttachThreadInput(currentThread,foregroundThread,true);
+      ShowWindow(root,9);
+      BringWindowToTop(root);
+      SetForegroundWindow(root);
+      SetFocus(editor);
+      for(int i=0;i<40;i++) {
+        GUITHREADINFO info=new GUITHREADINFO();
+        info.cbSize=Marshal.SizeOf(typeof(GUITHREADINFO));
+        if(GetGUIThreadInfo(targetThread,ref info) &&
+           GetForegroundWindow()==root && info.hwndFocus==editor) return editor;
+        Thread.Sleep(50);
+      }
+      GUITHREADINFO finalInfo=new GUITHREADINFO();
+      finalInfo.cbSize=Marshal.SizeOf(typeof(GUITHREADINFO));
+      GetGUIThreadInfo(targetThread,ref finalInfo);
+      throw new Exception("WordPad did not retain foreground editor focus. foreground=0x"+
+        GetForegroundWindow().ToInt64().ToString("X")+", root=0x"+root.ToInt64().ToString("X")+
+        ", active=0x"+finalInfo.hwndActive.ToInt64().ToString("X")+
+        ", focus=0x"+finalInfo.hwndFocus.ToInt64().ToString("X")+
+        ", expected editor=0x"+editor.ToInt64().ToString("X")+
+        ". Child windows: "+GetChildWindowDiagnostics(root));
+    } finally {
+      if(attachedForeground) AttachThreadInput(currentThread,foregroundThread,false);
+      if(attachedTarget) AttachThreadInput(currentThread,targetThread,false);
+    }
+  }
 
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint fromThread, uint toThread, bool attach);
+  [StructLayout(LayoutKind.Sequential)]
+  private struct GUITHREADINFO {
+    public int cbSize; public uint flags;
+    public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret;
+    public RECT rcCaret;
+  }
+  [DllImport("user32.dll", SetLastError=true)]
+  static extern bool GetGUIThreadInfo(uint threadId, ref GUITHREADINFO info);
+  private delegate bool EnumChildWindowsProc(IntPtr hwnd, IntPtr lParam);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumChildWindowsProc callback, IntPtr extra);
   private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extra);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
@@ -751,10 +832,10 @@ function Test-WordPad([string]$wordPadExe) {
     try {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Activate-Profile $p
-      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
-      Start-Sleep -Milliseconds 200
-      $activeHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($window.MainWindowHandle)
-      Write-Host ("[DIAG] WordPad {0}: target-thread HKL=0x{1:X}; expected US substitute HKL=0x{2:X}" -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
+      $editorHandle=[SubornoPhysicalKeyboard]::FocusTextEditor($window.MainWindowHandle)
+      Start-Sleep -Milliseconds 250
+      $activeHkl=[SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($editorHandle)
+      Write-Host ("[DIAG] WordPad {0}: focused Rich Edit HWND=0x{1:X}; target-thread HKL=0x{2:X}; expected US substitute HKL=0x{3:X}" -f $p.Name,$editorHandle.ToInt64(),$activeHkl.ToInt64(),$hkl.ToInt64())
       if($activeHkl -ne $hkl) {
         throw ("WordPad {0}: target thread did not adopt the registered US substitute; actual HKL=0x{1:X}, expected HKL=0x{2:X}." -f $p.Name,$activeHkl.ToInt64(),$hkl.ToInt64())
       }
