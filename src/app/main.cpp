@@ -23,7 +23,6 @@
 #include "../tsf/Globals.h"
 #include "../tsf/RegKey.h"
 #include "../tsf/SettingsStore.h"
-#include "../tsf/ProfileActivation.h"
 #include "../tsf/Theme.h"
 #include "AboutWindow.h"
 #include "AppController.h"
@@ -117,10 +116,9 @@ class AppHost final : public suborno::app::IAppController {
 
     topbar_->Create();
     EnsureAutoStartConfigured();
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
-    if (activationResult != S_OK) {
-      OutputDebugStringW(L"Suborno: failed to restore the selected TSF profile at startup.\n");
-    }
+    // Match BornoTSF: Windows activates the Bengali (Bangladesh) TSF
+    // profile through its input-language selector. The Suborno host restores
+    // UI/layout settings but does not synthesize an en-US profile alias.
     return true;
   }
 
@@ -192,20 +190,9 @@ class AppHost final : public suborno::app::IAppController {
   }
 
   void SetLayoutAndStyle(LayoutId layout, TypingStyle style) override {
-    // Capture the actual Windows input profile, not the last Suborno layout
-    // remembered in settings. Rollback must restore what the user had active.
-    suborno::tsf::ActiveInputProfile previousInputProfile{};
-    const HRESULT captureResult =
-        suborno::tsf::CaptureActiveInputProfile(previousInputProfile);
-    if (FAILED(captureResult)) {
-      const std::wstring message =
-          L"Suborno could not inspect the active Windows input profile. No layout change was applied.\n\nHRESULT: " +
-          std::to_wstring(static_cast<long>(captureResult));
-      MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Profile Error",
-                  MB_OK | MB_ICONERROR);
-      return;
-    }
-
+    // BornoTSF's language-bar menu changes the internal layout setting; it
+    // does not programmatically activate a sibling TSF profile. The OS owns
+    // activation of the Bengali (Bangladesh) profile (LANGID 0x0845).
     SettingsState previousSettings;
     SettingsState updatedSettings;
     if (!SettingsStore::UpdateLayoutAndStyle(
@@ -219,39 +206,6 @@ class AppHost final : public suborno::app::IAppController {
     settings_ = std::move(updatedSettings);
     SettingsStore::NotifySettingsChanged();
     BroadcastRefreshToWindows();
-
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout);
-    if (activationResult != S_OK) {
-      const bool settingsRollbackSucceeded =
-          SettingsStore::RollbackLayoutAndStyle(
-              previousSettings, layout, style, true);
-      if (!settingsRollbackSucceeded) {
-        OutputDebugStringW(
-            L"Suborno: failed to roll back layout settings after TSF activation failure.\n");
-      }
-
-      if (previousInputProfile.valid) {
-        const HRESULT profileRestoreResult =
-            suborno::tsf::RestoreActiveInputProfile(previousInputProfile);
-        if (profileRestoreResult != S_OK) {
-          OutputDebugStringW(
-              L"Suborno: failed to restore the exact Windows input profile after TSF activation failure.\n");
-        }
-      }
-
-      // Reload so unrelated settings committed by the TSF during activation
-      // are retained in the host's in-memory state as well.
-      settings_ = SettingsStore::Load();
-      SettingsStore::NotifySettingsChanged();
-      BroadcastRefreshToWindows();
-
-      const std::wstring message =
-          std::wstring(L"Windows could not activate the selected Suborno keyboard layout.\n\n") +
-          L"Make sure Suborno is installed correctly and English (United States) is available.\n\nHRESULT (decimal): " +
-          std::to_wstring(static_cast<long>(activationResult));
-      MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Activation Failed",
-                  MB_OK | MB_ICONERROR);
-    }
   }
 
   void SetTheme(ThemeId theme) override {
