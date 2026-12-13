@@ -727,11 +727,11 @@ function Write-TsfActivationDiagnostics(
   $processLines = @()
   if (Test-Path -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS) {
     $processLines = @(Get-Content -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS |
-      Where-Object { $_ -match ("^pid=" + $ProcessId + "\\s") })
+      Where-Object { $_ -match ("^pid=" + $ProcessId + "\s") })
   }
 
   $profileMatch = if ([string]::IsNullOrWhiteSpace($ExpectedProfileGuid)) {
-    'profile=\\{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E50[1-5]\\}'
+    'profile=\{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E50[1-5]\}'
   } else {
     'profile=' + [regex]::Escape($ExpectedProfileGuid.ToUpperInvariant())
   }
