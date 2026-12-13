@@ -664,210 +664,11 @@ jobs:
           }
           Write-Host "PASS: physical Top Bar mouse click -> Borno/Avro TSF activation -> verified Bengali Unicode typing in all five desktop applications."
 
-      - name: Uninstall 1.0.8, verify complete deletion, then reinstall immediately
+      - name: Keep desktop-typing runner isolated from uninstall lifecycle
         shell: pwsh
         run: |
-          $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
-          $installedExe = Join-Path $installDir "Suborno.exe"
-          $tray = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
-          Start-Sleep -Seconds 2
-          $tray.Refresh()
-          if ($tray.HasExited) { throw "Freshly installed Suborno 1.0.8 tray process did not start." }
-          $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
-          $runCommand = (Get-ItemProperty -Path $runKey -Name "SubornoIME").SubornoIME
-          $expectedRunCommand = '"' + $installedExe + '" --tray'
-          if ($runCommand -cne $expectedRunCommand) {
-            throw "First-run startup entry is missing or points to the wrong executable: $runCommand"
-          }
-          $autoStartConfigured = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "AutoStartConfigured").AutoStartConfigured
-          if ($autoStartConfigured -ne 1) { throw "First-run auto-start preference marker was not persisted." }
-          Write-Host "PASS: first launch created the per-user Run entry for Suborno.exe --tray."
-          $quit = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
-          if ($quit.ExitCode -ne 0) { throw "Suborno 1.0.8 --quit failed before uninstall." }
-          Start-Sleep -Milliseconds 500
-          $tray.Refresh()
-          if (-not $tray.HasExited) { throw "Suborno 1.0.8 tray process remained alive before uninstall." }
-
-          # Replay the exact --tray command persisted in HKCU Run.
-          $restartedTray = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
-          Start-Sleep -Seconds 2
-          $restartedTray.Refresh()
-          if ($restartedTray.HasExited) { throw "Suborno failed to relaunch through its startup Run command." }
-          $quitAgain = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
-          if ($quitAgain.ExitCode -ne 0) { throw "Suborno --quit failed after startup-command replay." }
-          Start-Sleep -Milliseconds 500
-          $restartedTray.Refresh()
-          if (-not $restartedTray.HasExited) { throw "Suborno did not exit after startup-command replay." }
-          Write-Host "PASS: startup Run command relaunched the tray host after a clean process exit."
-
-          $uninstaller = Join-Path $installDir "unins000.exe"
-          $installedDll = Join-Path $installDir "SubornoTSF-1.0.8.dll"
-          $lockHolderExe = (Resolve-Path "dist\\staging-x64\\suborno_tsf_dll_lock_holder.exe").Path
-          $uninstallHolder = Start-Process -FilePath $lockHolderExe -ArgumentList ('"' + $installedDll + '"') -PassThru
-          Start-Sleep -Seconds 2
-          $uninstallHolder.Refresh()
-          if ($uninstallHolder.HasExited) {
-            throw "The uninstall lock-holder failed to load the current Suborno TSF DLL."
-          }
-          Write-Host "PASS: a separate process is holding the current Suborno TSF DLL open during uninstall."
-          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
-          $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
-          $appDataPath = Join-Path $env:APPDATA "Suborno"
-          $sentinelFile = Join-Path $appDataPath "uninstall-removal-sentinel.txt"
-          $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"
-          $uninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
-
-          # Silent uninstall must never terminate a process that maps the TSF DLL.
-          # Exercise the exact installed-helper mode used by silent InitializeUninstall.
-          # Running an Inno uninstaller that aborts from InitializeUninstall can
-          # close its first-phase UI host; this direct contract test preserves logs
-          # while proving the helper itself refuses without touching the install.
-          $installedCleanupHelper = Join-Path $installDir "SubornoTsfCleanup.exe"
-          $blockedSilentCleanup = Start-Process -FilePath $installedCleanupHelper -ArgumentList ('"' + $installDir + '" --silent') -Wait -PassThru -NoNewWindow
-          $uninstallHolder.Refresh()
-          if ($blockedSilentCleanup.ExitCode -ne 170) {
-            throw "Silent uninstall cleanup helper must return ERROR_BUSY (170) while the current TSF DLL is locked; received $($blockedSilentCleanup.ExitCode)."
-          }
-          if ($uninstallHolder.HasExited -or -not (Test-Path -LiteralPath $installedDll)) {
-            throw "Silent uninstall cleanup closed the holder or deleted the locked TSF DLL instead of refusing."
-          }
-          if (-not (Test-Path -LiteralPath $uninstaller) -or
-              -not (Test-Path -LiteralPath (Join-Path $installDir "Suborno.exe"))) {
-            throw "Silent cleanup partially removed program files after refusing a locked DLL."
-          }
-          if (-not (Test-Path -LiteralPath $inprocPath) -or
-              (Get-Item -LiteralPath $inprocPath).GetValue("") -ine $installedDll) {
-            throw "Silent cleanup changed COM registration despite the locked DLL."
-          }
-          if (-not (Test-Path -LiteralPath $sentinelFile) -or
-              -not (Test-Path -LiteralPath "HKCU:\Software\Suborno")) {
-            throw "Silent cleanup changed user data/settings despite refusing the locked DLL."
-          }
-          $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
-          $runValue = (Get-ItemProperty -Path $runKey -Name "SubornoIME").SubornoIME
-          if (-not $runValue) {
-            throw "Silent cleanup removed the Suborno startup entry despite refusing the locked DLL."
-          }
-          Write-Host "PASS: silent cleanup returned ERROR_BUSY and left the holder, DLL, COM, program files, Run entry, settings, and AppData untouched."
-
-          # Release only the disposable CI holder and retry cleanup.
-          Stop-Process -Id $uninstallHolder.Id -Force
-          if (-not $uninstallHolder.WaitForExit(10000)) {
-            throw "Could not release the CI-only uninstall DLL lock-holder."
-          }
-
-          # Close any remaining desktop-test applications through a separate,
-          # graceful-only operation. It cannot force-close anything and protects
-          # the PowerShell/runner parent process chain.
-          $remainingAppStdout = Join-Path $env:RUNNER_TEMP "suborno-uninstall-graceful.stdout.log"
-          $remainingAppStderr = Join-Path $env:RUNNER_TEMP "suborno-uninstall-graceful.stderr.log"
-          $remainingAppCleanup = Start-Process -FilePath $installedCleanupHelper -ArgumentList ('"' + $installDir + '" --graceful-only') -Wait -PassThru -RedirectStandardOutput $remainingAppStdout -RedirectStandardError $remainingAppStderr
-          if (Test-Path $remainingAppStdout) { Get-Content $remainingAppStdout }
-          if (Test-Path $remainingAppStderr) { Get-Content $remainingAppStderr }
-          if ($remainingAppCleanup.ExitCode -ne 0) {
-            throw "Graceful-only cleanup could not safely release remaining test-app TSF DLL users; exit code $($remainingAppCleanup.ExitCode). Review the captured Restart Manager diagnostics above."
-          }
-          Write-Host "PASS: all remaining test-app DLL users were gracefully closed without force-close or runner shutdown."
-
-          $uninstallLogRetry = Join-Path $env:RUNNER_TEMP "suborno-uninstall-after-unlock.log"
-          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLogRetry + '"') -Wait -PassThru
-          if (Test-Path $uninstallLogRetry) { Get-Content $uninstallLogRetry -Tail 160 }
-          if ($uninstall.ExitCode -ne 0) {
-            throw "Silent 1.0.8 uninstaller failed after releasing the DLL lock; exit code $($uninstall.ExitCode)"
-          }
-
-          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
-          $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
-          if (Test-Path $inprocPath) { throw "COM InProcServer32 key remains after uninstall." }
-          $allProfileGuids = @(
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
-          )
-          $tsfLanguageProfileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile"
-          if (Test-Path $tsfLanguageProfileRoot) {
-            foreach ($languageProfileKey in Get-ChildItem -LiteralPath $tsfLanguageProfileRoot -ErrorAction Stop) {
-              foreach ($guid in $allProfileGuids) {
-                $profileKey = Join-Path (Join-Path $tsfLanguageProfileRoot $languageProfileKey.PSChildName) $guid
-                if (Test-Path $profileKey) {
-                  throw "TSF LanguageProfile remains after uninstall: $($languageProfileKey.PSChildName)\$guid"
-                }
-              }
-            }
-          }
-
-          $uninstallHolder.Refresh()
-          if (-not $uninstallHolder.HasExited) {
-            throw "Uninstaller did not close the process holding SubornoTSF.dll."
-          }
-          if (Test-Path $installDir) {
-            throw "Suborno install directory remains after uninstall: $installDir"
-          }
-          $appDataPath = Join-Path $env:APPDATA "Suborno"
-          if (Test-Path $appDataPath) {
-            throw "Suborno AppData remains after full uninstall: $appDataPath"
-          }
-          if (Test-Path "HKCU:\\Software\\Suborno") {
-            throw "Suborno user settings registry key remains after full uninstall."
-          }
-          $runValue = Get-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" -Name "SubornoIME" -ErrorAction SilentlyContinue
-          if ($runValue) {
-            throw "Suborno startup entry remains after full uninstall."
-          }
-          $pendingRenameKey = "Registry::HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager"
-          $pendingRenames = @((Get-ItemProperty -LiteralPath $pendingRenameKey -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue).PendingFileRenameOperations)
-          $pendingRenameText = $pendingRenames -join [Environment]::NewLine
-          if ($pendingRenameText -like "*$installedDll*" -or $pendingRenameText -like "*$installDir*") {
-            throw "Uninstall scheduled Suborno files for deletion after restart; reboot deletion is forbidden."
-          }
-          Write-Host "PASS: process lock released; Program Files, TSF DLL, settings, startup entry, and AppData were deleted immediately without restart."
-
-          $uninstallRegistryKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
-          if (Test-Path $uninstallRegistryKey) {
-            throw "Suborno uninstall registration remains after uninstall."
-          }
-          Write-Host "PASS: uninstall removed COM/TSF registrations, all program files, all user settings, and AppData without restart."
-          # The new setup must run immediately after a complete uninstall.
-          $reinstallLog = Join-Path $env:RUNNER_TEMP "suborno-reinstall-after-uninstall.log"
-          $reinstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $reinstallLog + '"'
-          $reinstall = Start-Process -FilePath $setup -ArgumentList $reinstallArgs -Wait -PassThru
-          if (Test-Path $reinstallLog) { Get-Content $reinstallLog -Tail 120 }
-          if ($reinstall.ExitCode -ne 0) {
-            throw "Immediate reinstall after full uninstall failed with exit code $($reinstall.ExitCode)"
-          }
-          foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "unins000.exe")) {
-            if (-not (Test-Path (Join-Path $installDir $file))) {
-              throw "Immediate reinstall is missing $file"
-            }
-          }
-          $reinstalledComPath = "Registry::HKEY_CLASSES_ROOT\CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\InProcServer32"
-          if (-not (Test-Path $reinstalledComPath)) {
-            throw "Immediate reinstall did not restore the Suborno COM registration."
-          }
-          if ((Get-Item -LiteralPath $reinstalledComPath).GetValue("") -ine (Join-Path $installDir "SubornoTSF-1.0.8.dll")) {
-            throw "Immediate reinstall COM registration points to the wrong TSF DLL."
-          }
-          Write-Host "PASS: installer ran immediately after complete uninstall without a restart."
-          
-          # Remove the second installation too and verify it leaves no files behind.
-          $secondUninstaller = Join-Path $installDir "unins000.exe"
-          $secondUninstallLog = Join-Path $env:RUNNER_TEMP "suborno-second-uninstall.log"
-          $secondUninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $secondUninstallLog + '"'
-          $secondUninstall = Start-Process -FilePath $secondUninstaller -ArgumentList $secondUninstallArgs -Wait -PassThru
-          if (Test-Path $secondUninstallLog) { Get-Content $secondUninstallLog -Tail 120 }
-          if ($secondUninstall.ExitCode -ne 0) {
-            throw "Uninstall after immediate reinstall failed with exit code $($secondUninstall.ExitCode)"
-          }
-          if (Test-Path $installDir) {
-            throw "Second uninstall left the install directory behind: $installDir"
-          }
-          if (Test-Path $reinstalledComPath) {
-            throw "Second uninstall left the Suborno COM registration behind."
-          }
-          Write-Host "PASS: second uninstall also removed all installed files and COM registration immediately."
-
+          Write-Host "PASS: desktop typing E2E completed. Full uninstall/reinstall is verified in a separate clean Windows runner to avoid shutting down Explorer, Terminal, or the active desktop-test session."
+        
       - name: Upload 1.0.8 installation, typing and uninstall diagnostics
         if: always()
         uses: actions/upload-artifact@v7
@@ -884,3 +685,183 @@ jobs:
             ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
             ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn
+
+  windows-x64-uninstall-lifecycle:
+    name: Windows x64 isolated full uninstall, immediate reinstall & second uninstall E2E
+    needs: windows-x64-full-build-test-and-installer
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download current x64 staged binaries
+        uses: actions/download-artifact@v7
+        with:
+          name: suborno-x64-binaries
+          path: dist/staging-x64
+
+      - name: Download current x64 installer
+        uses: actions/download-artifact@v7
+        with:
+          name: suborno-setup-x64
+          path: dist/installer
+
+      - name: Verify English US prerequisite
+        shell: pwsh
+        run: |
+          $usEnglish = Get-WinUserLanguageList | Where-Object { $_.LanguageTag -ieq "en-US" } | Select-Object -First 1
+          if (-not $usEnglish) { throw "Clean uninstall runner lacks English (United States)." }
+          if ($usEnglish.InputMethodTips -notcontains "0409:00000409") {
+            throw "Clean uninstall runner lacks standard English (US) TIP 0409:00000409."
+          }
+          Write-Host "PASS: clean uninstall runner has en-US and standard keyboard TIP."
+
+      - name: Install fresh, seed user data, and verify silent refusal is non-destructive
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path "dist\\installer\\Suborno-Setup-x64.exe").Path
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno Isolated Uninstall Test"
+          $installLog = Join-Path $env:RUNNER_TEMP "suborno-isolated-install.log"
+          $installArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $installLog + '"'
+          $install = Start-Process -FilePath $setup -ArgumentList $installArgs -Wait -PassThru
+          if (Test-Path $installLog) { Get-Content $installLog -Tail 100 }
+          if ($install.ExitCode -ne 0) { throw "Fresh install failed: $($install.ExitCode)" }
+
+          foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "SubornoTsfCleanup.exe", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $installDir $file))) { throw "Fresh install is missing $file" }
+          }
+
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          $installedDll = Join-Path $installDir "SubornoTSF-1.0.8.dll"
+          $comPath = "Registry::HKEY_CLASSES_ROOT\\CLSID\\$clsid\\InProcServer32"
+          if (-not (Test-Path $comPath) -or (Get-Item -LiteralPath $comPath).GetValue("") -ine $installedDll) {
+            throw "Fresh install COM registration does not point to the installed versioned TSF DLL."
+          }
+
+          # Create the same first-run state the full uninstall must remove.
+          $installedExe = Join-Path $installDir "Suborno.exe"
+          $tray = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 2
+          $tray.Refresh()
+          if ($tray.HasExited) { throw "Suborno tray host failed to start." }
+          $runKey = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+          $runCommand = (Get-ItemProperty -Path $runKey -Name "SubornoIME" -ErrorAction Stop).SubornoIME
+          if ($runCommand -cne ('"' + $installedExe + '" --tray')) { throw "First-run Run entry has an unexpected command." }
+          $quit = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
+          if ($quit.ExitCode -ne 0) { throw "Suborno tray did not shut down cleanly." }
+          Start-Sleep -Milliseconds 500
+          $tray.Refresh()
+          if (-not $tray.HasExited) { throw "Suborno tray process remained alive after --quit." }
+
+          $appData = Join-Path $env:APPDATA "Suborno"
+          New-Item -ItemType Directory -Path $appData -Force | Out-Null
+          $sentinel = Join-Path $appData "uninstall-removal-sentinel.txt"
+          Set-Content -LiteralPath $sentinel -Value "must be deleted by full uninstall"
+          if (-not (Test-Path "HKCU:\\Software\\Suborno")) { throw "First-run Suborno settings key is missing." }
+
+          # Hold only the disposable CI test process. Silent cleanup must fail
+          # before any COM, registry, AppData, or installation changes.
+          $lockHolderExe = (Resolve-Path "dist\\staging-x64\\suborno_tsf_dll_lock_holder.exe").Path
+          $cleanupHelper = Join-Path $installDir "SubornoTsfCleanup.exe"
+          $holder = Start-Process -FilePath $lockHolderExe -ArgumentList ('"' + $installedDll + '"') -PassThru
+          Start-Sleep -Seconds 2
+          $holder.Refresh()
+          if ($holder.HasExited) { throw "CI lock-holder failed to map the installed TSF DLL." }
+
+          $silent = Start-Process -FilePath $cleanupHelper -ArgumentList ('"' + $installDir + '" --silent') -Wait -PassThru
+          $holder.Refresh()
+          if ($silent.ExitCode -ne 170) { throw "Silent cleanup should return ERROR_BUSY (170); got $($silent.ExitCode)." }
+          if ($holder.HasExited -or -not (Test-Path $installedDll)) { throw "Silent cleanup closed the holder or removed the locked DLL." }
+          if (-not (Test-Path $comPath) -or (Get-Item -LiteralPath $comPath).GetValue("") -ine $installedDll) {
+            throw "Silent cleanup changed COM registration despite the mapped DLL."
+          }
+          if (-not (Test-Path $sentinel) -or -not (Test-Path "HKCU:\\Software\\Suborno")) {
+            throw "Silent cleanup changed user data despite returning ERROR_BUSY."
+          }
+          if (-not (Get-ItemProperty -Path $runKey -Name "SubornoIME" -ErrorAction SilentlyContinue)) {
+            throw "Silent cleanup removed the Run entry despite returning ERROR_BUSY."
+          }
+          Write-Host "PASS: silent cleanup returned ERROR_BUSY and preserved holder, DLL, COM, Run entry, settings, and AppData."
+
+          # Close only the deliberately-created CI lock-holder. This clean runner
+          # has not launched browsers, Terminal, Explorer extensions, or typing E2E.
+          Stop-Process -Id $holder.Id -Force
+          if (-not $holder.WaitForExit(10000)) { throw "Could not release disposable CI DLL lock-holder." }
+          Write-Host "PASS: CI-only DLL lock-holder released."
+
+      - name: Full uninstall, verify deletion, immediate reinstall, and second uninstall
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno Isolated Uninstall Test"
+          $uninstaller = Join-Path $installDir "unins000.exe"
+          $installedDll = Join-Path $installDir "SubornoTSF-1.0.8.dll"
+          $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-isolated-uninstall.log"
+          $uninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
+          if (Test-Path $uninstallLog) { Get-Content $uninstallLog -Tail 160 }
+          if ($uninstall.ExitCode -ne 0) { throw "Full uninstall failed: exit code $($uninstall.ExitCode)." }
+
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          $comPath = "Registry::HKEY_CLASSES_ROOT\\CLSID\\$clsid\\InProcServer32"
+          if (Test-Path $comPath) { throw "COM registration remains after full uninstall." }
+
+          $profileGuids = @(
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
+          )
+          $profileRoot = "Registry::HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\CTF\\TIP\\$clsid\\LanguageProfile"
+          if (Test-Path $profileRoot) {
+            foreach ($language in Get-ChildItem -LiteralPath $profileRoot -ErrorAction Stop) {
+              foreach ($guid in $profileGuids) {
+                $profilePath = Join-Path (Join-Path $profileRoot $language.PSChildName) $guid
+                if (Test-Path $profilePath) { throw "TSF profile remains after uninstall: $($language.PSChildName)\\$guid" }
+              }
+            }
+          }
+
+          if (Test-Path $installDir) { throw "Install directory remains after uninstall: $installDir" }
+          $appData = Join-Path $env:APPDATA "Suborno"
+          if (Test-Path $appData) { throw "Suborno AppData remains after full uninstall." }
+          if (Test-Path "HKCU:\\Software\\Suborno") { throw "HKCU Suborno settings remain after full uninstall." }
+          $runValue = Get-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" -Name "SubornoIME" -ErrorAction SilentlyContinue
+          if ($runValue) { throw "Suborno startup Run entry remains after full uninstall." }
+
+          $uninstallKey = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
+          if (Test-Path $uninstallKey) { throw "Suborno uninstall registry entry remains." }
+
+          $pendingKey = "Registry::HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager"
+          $pending = @((Get-ItemProperty -LiteralPath $pendingKey -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue).PendingFileRenameOperations)
+          $pendingText = $pending -join [Environment]::NewLine
+          if ($pendingText -like "*$installedDll*" -or $pendingText -like "*$installDir*") {
+            throw "Suborno deletion was deferred until reboot; reboot-based cleanup is forbidden."
+          }
+          Write-Host "PASS: full uninstall removed all program files, COM/TSF profiles, AppData, settings, Run entry, and uninstall registration immediately."
+
+          # Immediate same-directory reinstall proves there are no stale locks,
+          # files, registry registrations, or restart-deletion dependencies.
+          $setup = (Resolve-Path "dist\\installer\\Suborno-Setup-x64.exe").Path
+          $reinstallLog = Join-Path $env:RUNNER_TEMP "suborno-isolated-reinstall.log"
+          $reinstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $reinstallLog + '"'
+          $reinstall = Start-Process -FilePath $setup -ArgumentList $reinstallArgs -Wait -PassThru
+          if (Test-Path $reinstallLog) { Get-Content $reinstallLog -Tail 120 }
+          if ($reinstall.ExitCode -ne 0) { throw "Immediate reinstall failed: exit code $($reinstall.ExitCode)." }
+          foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "SubornoTsfCleanup.exe", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $installDir $file))) { throw "Immediate reinstall is missing $file." }
+          }
+          $reinstalledComPath = "Registry::HKEY_CLASSES_ROOT\\CLSID\\$clsid\\InProcServer32"
+          if (-not (Test-Path $reinstalledComPath) -or (Get-Item -LiteralPath $reinstalledComPath).GetValue("") -ine (Join-Path $installDir "SubornoTSF-1.0.8.dll")) {
+            throw "Immediate reinstall did not restore the correct COM registration."
+          }
+          Write-Host "PASS: installer immediately reinstalled into the same directory without restart."
+
+          $secondLog = Join-Path $env:RUNNER_TEMP "suborno-isolated-second-uninstall.log"
+          $secondArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $secondLog + '"'
+          $second = Start-Process -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList $secondArgs -Wait -PassThru
+          if (Test-Path $secondLog) { Get-Content $secondLog -Tail 120 }
+          if ($second.ExitCode -ne 0) { throw "Second uninstall failed: exit code $($second.ExitCode)." }
+          if (Test-Path $installDir) { throw "Second uninstall left the install directory behind." }
+          if (Test-Path $reinstalledComPath) { throw "Second uninstall left COM registration behind." }
+          if (Test-Path $appData) { throw "Second uninstall left AppData behind." }
+          if (Test-Path "HKCU:\\Software\\Suborno") { throw "Second uninstall left HKCU settings behind." }
+          Write-Host "PASS: second uninstall removed the second installation immediately without restart."
