@@ -160,6 +160,144 @@ void PrintInputProfile(const wchar_t* label,
              << L" guid=" << guid
              << L" flags=0x" << profile.dwFlags << L"\n";
 }
+
+// Keep a Bengali (Bangladesh) input-language context alive within the same
+// process as activation/recovery tests. A separate fixture process tears down
+// its TSF thread manager on exit and is not a reliable session-state setup.
+class BengaliTestLanguageContext final {
+ public:
+  BengaliTestLanguageContext() = default;
+  BengaliTestLanguageContext(const BengaliTestLanguageContext&) = delete;
+  BengaliTestLanguageContext& operator=(const BengaliTestLanguageContext&) = delete;
+  ~BengaliTestLanguageContext() { Cleanup(); }
+
+  HRESULT Prepare() noexcept {
+    const int count = GetKeyboardLayoutList(0, nullptr);
+    if (count <= 0) {
+      const DWORD error = GetLastError();
+      return HRESULT_FROM_WIN32(error != ERROR_SUCCESS ? error : ERROR_NOT_SUPPORTED);
+    }
+
+    std::vector<HKL> layouts(static_cast<size_t>(count));
+    const int fetched = GetKeyboardLayoutList(count, layouts.data());
+    if (fetched <= 0) {
+      const DWORD error = GetLastError();
+      return HRESULT_FROM_WIN32(error != ERROR_SUCCESS ? error : ERROR_NOT_SUPPORTED);
+    }
+    layouts.resize(static_cast<size_t>(fetched));
+
+    const auto findBangla = [&]() noexcept -> HKL {
+      for (const HKL layout : layouts) {
+        if (LOWORD(reinterpret_cast<ULONG_PTR>(layout)) == TEXTSERVICE_LANGID) {
+          return layout;
+        }
+      }
+      return nullptr;
+    };
+
+    HKL banglaLayout = findBangla();
+    if (!banglaLayout) {
+      (void)LoadKeyboardLayoutW(L"00000445", KLF_NOTELLSHELL);
+      const int refreshedCount = GetKeyboardLayoutList(0, nullptr);
+      if (refreshedCount > 0) {
+        layouts.resize(static_cast<size_t>(refreshedCount));
+        const int refreshedFetched =
+            GetKeyboardLayoutList(refreshedCount, layouts.data());
+        if (refreshedFetched > 0) {
+          layouts.resize(static_cast<size_t>(refreshedFetched));
+          banglaLayout = findBangla();
+        }
+      }
+    }
+    if (!banglaLayout) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+
+    previousKeyboard_ =
+        ActivateKeyboardLayout(banglaLayout, KLF_SETFORPROCESS);
+    if (!previousKeyboard_) {
+      const DWORD error = GetLastError();
+      return HRESULT_FROM_WIN32(error != ERROR_SUCCESS ? error : ERROR_NOT_SUPPORTED);
+    }
+
+    HRESULT hr = CoCreateInstance(
+        CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfThreadMgr, reinterpret_cast<void**>(&threadManager_));
+    if (FAILED(hr) || !threadManager_) {
+      return FAILED(hr) ? hr : E_UNEXPECTED;
+    }
+    hr = threadManager_->Activate(&clientId_);
+    if (FAILED(hr)) return hr;
+
+    ITfInputProcessorProfileMgr* profileManager = nullptr;
+    hr = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfileMgr,
+        reinterpret_cast<void**>(&profileManager));
+    if (FAILED(hr) || !profileManager) {
+      if (profileManager) profileManager->Release();
+      return FAILED(hr) ? hr : E_UNEXPECTED;
+    }
+
+    const HRESULT keyboardProfileResult = profileManager->ActivateProfile(
+        TF_PROFILETYPE_KEYBOARDLAYOUT, TEXTSERVICE_LANGID,
+        CLSID_NULL, GUID_NULL, banglaLayout,
+        TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE);
+    profileManager->Release();
+    if (FAILED(keyboardProfileResult)) return keyboardProfileResult;
+
+    ITfInputProcessorProfiles* languageProfiles = nullptr;
+    hr = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfiles,
+        reinterpret_cast<void**>(&languageProfiles));
+    if (FAILED(hr) || !languageProfiles) {
+      if (languageProfiles) languageProfiles->Release();
+      return FAILED(hr) ? hr : E_UNEXPECTED;
+    }
+
+    hr = languageProfiles->ChangeCurrentLanguage(TEXTSERVICE_LANGID);
+    LANGID currentLanguage = 0;
+    if (SUCCEEDED(hr)) {
+      const ULONGLONG deadline = GetTickCount64() + 3000ULL;
+      do {
+        hr = languageProfiles->GetCurrentLanguage(&currentLanguage);
+        if (hr == S_OK && currentLanguage == TEXTSERVICE_LANGID) break;
+        MsgWaitForMultipleObjectsEx(0, nullptr, 50, QS_ALLINPUT,
+                                    MWMO_INPUTAVAILABLE);
+        MSG message{};
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+          if (message.message == WM_QUIT) {
+            PostQuitMessage(static_cast<int>(message.wParam));
+            hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+            break;
+          }
+          TranslateMessage(&message);
+          DispatchMessageW(&message);
+        }
+        if (FAILED(hr)) break;
+      } while (GetTickCount64() < deadline);
+      if (SUCCEEDED(hr) && currentLanguage != TEXTSERVICE_LANGID) {
+        hr = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+      }
+    }
+    languageProfiles->Release();
+    return hr;
+  }
+
+  void Cleanup() noexcept {
+    if (threadManager_) {
+      (void)threadManager_->Deactivate();
+      threadManager_->Release();
+      threadManager_ = nullptr;
+    }
+    clientId_ = TF_CLIENTID_NULL;
+  }
+
+ private:
+  ITfThreadMgr* threadManager_ = nullptr;
+  TfClientId clientId_ = TF_CLIENTID_NULL;
+  HKL previousKeyboard_ = nullptr;
+};
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
