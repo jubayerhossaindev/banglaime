@@ -98,6 +98,41 @@ int wmain(int argc, wchar_t** argv) {
       return 1;
     }
 
+    // Force a real profile transition before restore. The previous version of
+    // this test restored an already-active snapshot and could pass without
+    // exercising TIP -> Windows keyboard-layout recovery at all.
+    const bool beforeWasBorno =
+        before.profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+        IsEqualCLSID(before.profile.clsid, suborno::tsf::SubornoTSFCLSID) &&
+        IsEqualGUID(before.profile.guidProfile, suborno::tsf::GuidProfileSuborno);
+    const auto probeLayout = beforeWasBorno
+        ? suborno::engine::LayoutId::AvroPhonetic
+        : suborno::engine::LayoutId::BornoPhonetic;
+    const GUID& probeGuid = beforeWasBorno
+        ? suborno::tsf::GuidProfileAvroPhonetic
+        : suborno::tsf::GuidProfileSuborno;
+
+    hr = suborno::tsf::ActivateLayoutProfile(probeLayout);
+    if (hr != S_OK) {
+      (void)suborno::tsf::RestoreActiveInputProfile(before);
+      std::wcerr << L"FAIL: could not activate a probe profile before restore; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    suborno::tsf::ActiveInputProfile probe{};
+    hr = suborno::tsf::CaptureActiveInputProfile(probe);
+    if (hr != S_OK || !probe.valid ||
+        probe.profile.dwProfileType != TF_PROFILETYPE_INPUTPROCESSOR ||
+        !IsEqualCLSID(probe.profile.clsid, suborno::tsf::SubornoTSFCLSID) ||
+        !IsEqualGUID(probe.profile.guidProfile, probeGuid)) {
+      (void)suborno::tsf::RestoreActiveInputProfile(before);
+      std::wcerr << L"FAIL: probe TSF profile did not become active before restore.\n";
+      CoUninitialize();
+      return 1;
+    }
+
     hr = suborno::tsf::RestoreActiveInputProfile(before);
     if (hr != S_OK) {
       std::wcerr << L"FAIL: restoring the captured Windows input profile failed; HRESULT=0x"

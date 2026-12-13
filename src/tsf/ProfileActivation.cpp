@@ -82,25 +82,29 @@ HRESULT QueryActiveInputProfileFresh(
 
 bool WaitForActiveInputProfile(
     const TF_INPUTPROCESSORPROFILE& expected,
-    DWORD timeoutMilliseconds = 1500) noexcept {
+    DWORD timeoutMilliseconds = 3000) noexcept {
   const ULONGLONG deadline = GetTickCount64() + timeoutMilliseconds;
+  ULONGLONG firstMatchAt = 0;
   unsigned consecutiveMatches = 0;
   do {
     TF_INPUTPROCESSORPROFILE actual{};
     const HRESULT queryResult = QueryActiveInputProfileFresh(actual);
+    const ULONGLONG now = GetTickCount64();
     if (queryResult == S_OK && IsSameInputProfile(actual, expected)) {
-      // Require three independent COM observations. A single successful
-      // ActivateProfile call or a transient profile-manager view is not proof
-      // that the desktop's active input profile has actually changed.
-      if (++consecutiveMatches >= 3) return true;
+      // Require a sustained series of independent observations. A single
+      // ActivateProfile S_OK or a brief intermediate profile is not recovery.
+      if (consecutiveMatches == 0) firstMatchAt = now;
+      ++consecutiveMatches;
+      if (consecutiveMatches >= 5 && now - firstMatchAt >= 300ULL) {
+        return true;
+      }
     } else {
       consecutiveMatches = 0;
+      firstMatchAt = 0;
     }
 
     // TSF profile-change notifications can be delivered through the STA queue.
-    // Pump only this thread's queued messages while waiting for the independent
-    // profile-manager observations to converge; the timeout remains bounded.
-    const ULONGLONG now = GetTickCount64();
+    // Pump only this thread's queued messages while waiting for stable state.
     if (now >= deadline) break;
     const DWORD remaining = static_cast<DWORD>(
         (deadline - now) > 75ULL ? 75ULL : (deadline - now));
@@ -189,23 +193,30 @@ HRESULT RestoreActiveInputProfile(const ActiveInputProfile& snapshot) noexcept {
       bool restored = false;
       HRESULT transitionResult = S_OK;
 
-      // When returning from a TSF text service to a real keyboard layout,
-      // explicitly deactivate the active TIP first. Asking TSF to activate
-      // the keyboard layout while the TIP remains active can return S_OK
-      // without changing the active profile on some Windows desktop builds.
+      // A single Suborno CLSID owns five selectable language profiles. Deactivating
+      // only the active GUID lets TSF immediately select another Suborno profile
+      // (observed in CI as Avro GUID ...E502), so release the whole text processor
+      // before restoring the captured Windows keyboard-layout profile.
       if (snapshot.profile.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT &&
           hadInitialProfile &&
           initialProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR) {
-        transitionResult = manager->DeactivateProfile(
-            TF_PROFILETYPE_INPUTPROCESSOR,
-            initialProfile.langid,
-            initialProfile.clsid,
-            initialProfile.guidProfile,
-            nullptr,
-            TF_IPPMF_FORSESSION);
+        if (IsEqualCLSID(initialProfile.clsid, SubornoTSFCLSID)) {
+          transitionResult = manager->ReleaseInputProcessor(SubornoTSFCLSID, 0);
+        } else {
+          // For a non-Suborno TIP, deactivate only the exact profile captured
+          // as active; do not release an unrelated text service instance.
+          transitionResult = manager->DeactivateProfile(
+              TF_PROFILETYPE_INPUTPROCESSOR,
+              initialProfile.langid,
+              initialProfile.clsid,
+              initialProfile.guidProfile,
+              nullptr,
+              TF_IPPMF_FORSESSION);
+        }
 
         if (transitionResult == S_OK) {
-          // Deactivation may itself select the captured keyboard layout.
+          // ReleaseInputProcessor can switch to a keyboard layout on its own.
+          // Accept that only after a sustained independent observation.
           restored = WaitForActiveInputProfile(snapshot.profile);
         } else if (transitionResult == S_FALSE) {
           transitionResult = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
@@ -281,16 +292,15 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
           IsEqualCLSID(previousProfile.clsid, SubornoTSFCLSID) &&
           IsEqualGUID(previousProfile.guidProfile, *guid);
 
-      bool deactivatedPrevious = false;
       if (isAlreadyActive) {
         result = manager->DeactivateProfile(
             TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
             SubornoTSFCLSID, *guid, nullptr, TF_IPPMF_FORSESSION);
-        deactivatedPrevious = SUCCEEDED(result);
       }
 
+      DWORD injectionMode = 0;
       if (SUCCEEDED(result)) {
-        const DWORD injectionMode = GetActivationFailureInjectionMode();
+        injectionMode = GetActivationFailureInjectionMode();
         if (injectionMode == 1) {
           // Fail before activation (used to verify same-profile recovery after
           // DeactivateProfile has already succeeded).
@@ -309,11 +319,30 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
         }
       }
 
-      if (result != S_OK && deactivatedPrevious && hadPreviousProfile) {
-        const HRESULT restoreResult = RestoreWithManager(manager, previousProfile);
-        if (restoreResult != S_OK) {
+      if (result == S_OK && injectionMode != 2) {
+        TF_INPUTPROCESSORPROFILE expectedProfile{};
+        expectedProfile.dwProfileType = TF_PROFILETYPE_INPUTPROCESSOR;
+        expectedProfile.langid = TEXTSERVICE_LANGID;
+        expectedProfile.clsid = SubornoTSFCLSID;
+        expectedProfile.guidProfile = *guid;
+        if (!WaitForActiveInputProfile(expectedProfile)) {
+          result = HRESULT_FROM_WIN32(ERROR_RETRY);
+        }
+      }
+
+      // Restore the exact previous profile after any real activation failure,
+      // including partial transitions where ActivateProfile returned S_OK but
+      // the requested profile never became stably active. Injection mode 2 is
+      // deliberately excluded so caller-level rollback is exercised.
+      if (result != S_OK && hadPreviousProfile && injectionMode != 2) {
+        ActiveInputProfile previousSnapshot{};
+        previousSnapshot.profile = previousProfile;
+        previousSnapshot.valid = true;
+        const HRESULT restoreResult = RestoreActiveInputProfile(previousSnapshot);
+        if (restoreResult != S_OK ||
+            !WaitForActiveInputProfile(previousProfile)) {
           OutputDebugStringW(
-              L"Suborno: failed to restore the previously active TSF profile after activation failure.\n");
+              L"Suborno: failed to restore the previously active input profile after activation failure.\n");
         }
       }
     }
