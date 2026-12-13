@@ -426,6 +426,7 @@ if($UseTopbar) {
   $activator = (Resolve-Path -LiteralPath $ProfileActivator).Path
   $report.Add("Activation path: isolated TSF profile activator.")
 }
+$script:InteractiveSessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
 $script:ProfileActivationCount = 0
 $script:LastActivatedProfileGuid = $null
 $script:SelectedSubornoProfileGuid = $null
@@ -627,7 +628,7 @@ function Select-Layout-From-Topbar($p) {
 }
 
 function Stop-ActivationHost {
-  if($UseTopbar -or $null -eq $script:ActivationHostProcess){return}
+  if($null -eq $script:ActivationHostProcess){return}
   try {
     $script:ActivationHostProcess.Refresh()
     if(-not $script:ActivationHostProcess.HasExited) {
@@ -652,14 +653,16 @@ function Assert-ActivationHostAlive {
     if((Get-TopbarWindow) -eq [IntPtr]::Zero) {
       throw "SubornoFloatingTopbar is no longer visible."
     }
-    return
   }
   if($null -eq $script:ActivationHostProcess) {
-    throw "The STA TSF activation host is not running."
+    throw "The STA TSF FORSESSION activator is not running."
   }
   $script:ActivationHostProcess.Refresh()
   if($script:ActivationHostProcess.HasExited) {
-    throw "The STA TSF activation host exited unexpectedly with code $($script:ActivationHostProcess.ExitCode)."
+    throw "The STA TSF FORSESSION activator exited unexpectedly with code $($script:ActivationHostProcess.ExitCode)."
+  }
+  if($script:ActivationHostProcess.SessionId -ne $script:InteractiveSessionId) {
+    throw "The TSF activator is no longer in the expected interactive desktop session."
   }
 }
 
