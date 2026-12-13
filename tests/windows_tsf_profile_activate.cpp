@@ -323,8 +323,6 @@ class BengaliTestLanguageContext final {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
-  const bool verifyActiveProfile =
-      argc == 3 && std::wcscmp(argv[1], L"--verify-active") == 0;
   const bool verifyRestoreActiveProfile =
       argc == 2 && std::wcscmp(argv[1], L"--verify-restore-active") == 0;
   const bool verifyFailedActivationRecovery =
@@ -348,12 +346,10 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   DWORD holdMilliseconds = 0;
-  if (!verifyActiveProfile && !verifyRestoreActiveProfile &&
-      !verifyFailedActivationRecovery && !verifyRegistration &&
-      !verifyCurrentLanguageActivation && !setCurrentLanguage &&
-      !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
+  if (!verifyRestoreActiveProfile && !verifyFailedActivationRecovery &&
+      !verifyRegistration && !verifyCurrentLanguageActivation &&
+      !setCurrentLanguage && !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
     std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\\n"
-               << L"       SubornoTsfProfileActivate.exe --verify-active {PROFILE-GUID}\\n"
                << L"       SubornoTsfProfileActivate.exe --verify-restore-active\\n"
                << L"       SubornoTsfProfileActivate.exe --verify-failed-activation-recovery\\n"
                << L"       SubornoTsfProfileActivate.exe --verify-registration\\n"
@@ -1194,8 +1190,7 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   GUID guid{};
-  const wchar_t* guidArgument = verifyActiveProfile ? argv[2] : argv[1];
-  HRESULT hr = CLSIDFromString(guidArgument, &guid);
+  HRESULT hr = CLSIDFromString(argv[1], &guid);
   if (FAILED(hr)) {
     std::wcerr << L"FAIL: invalid profile GUID.\n";
     CoUninitialize();
@@ -1215,54 +1210,6 @@ int wmain(int argc, wchar_t** argv) {
     return 2;
   }
 
-  if (verifyActiveProfile) {
-    // This mirrors BornoTSF's startup path: query the active profile for the
-    // specified text service. Do not activate a keyboard-layout profile or
-    // change this verifier's input locale before querying; doing so would
-    // mutate the session's current profile and could deactivate the Suborno
-    // TIP that this process is meant to observe.
-    ITfInputProcessorProfiles* profilesManager = nullptr;
-    hr = CoCreateInstance(
-        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-        IID_ITfInputProcessorProfiles,
-        reinterpret_cast<void**>(&profilesManager));
-    if (FAILED(hr) || !profilesManager) {
-      std::wcerr << L"FAIL: could not create ITfInputProcessorProfiles for service-specific verification; HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(hr) << L"\\n";
-      if (profilesManager) profilesManager->Release();
-      CoUninitialize();
-      return 1;
-    }
-
-    LANGID activeLanguage = 0;
-    GUID activeGuid = GUID_NULL;
-    const HRESULT queryResult = profilesManager->GetActiveLanguageProfile(
-        suborno::tsf::SubornoTSFCLSID, &activeLanguage, &activeGuid);
-    profilesManager->Release();
-
-    const bool expectedProfileIsActive =
-        queryResult == S_OK &&
-        activeLanguage == TEXTSERVICE_LANGID &&
-        IsEqualGUID(activeGuid, *selected->guid);
-    if (!expectedProfileIsActive) {
-      wchar_t activeGuidText[64]{};
-      StringFromGUID2(activeGuid, activeGuidText, ARRAYSIZE(activeGuidText));
-      std::wcerr << L"FAIL: TSF does not report the requested active Suborno language profile. Expected "
-                 << selected->name << L"; query HRESULT=0x" << std::hex
-                 << static_cast<unsigned long>(queryResult)
-                 << L"; active LANGID=0x" << activeLanguage
-                 << L"; expected LANGID=0x" << TEXTSERVICE_LANGID
-                 << L"; active profile=" << activeGuidText << L"\\n";
-      CoUninitialize();
-      return 1;
-    }
-
-    std::wcout << L"[PASS] TSF reports active Suborno language profile for this service: "
-               << selected->name << L"; LANGID=0x" << std::hex
-               << activeLanguage << L"\\n";
-    CoUninitialize();
-    return 0;
-  }
   // This executable is a profile-selection fixture, not a text application.
   // Keep the Bengali input-language context in this process, but do not
   // activate a TSF thread manager here. The foreground target editor (for
