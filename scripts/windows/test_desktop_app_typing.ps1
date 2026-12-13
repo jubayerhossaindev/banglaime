@@ -147,6 +147,7 @@ public static class SubornoPhysicalKeyboard {
   }
 
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
   [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hwnd);
