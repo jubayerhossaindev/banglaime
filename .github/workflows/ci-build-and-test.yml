@@ -706,6 +706,83 @@ jobs:
           }
           Write-Host "PASS: physical Top Bar mouse click -> Borno/Avro TSF activation -> verified Bengali Unicode typing in all five desktop applications."
 
+      - name: Capture Windows taskbar and Input Indicator diagnostics after Top Bar typing
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+
+          $explorer = Get-Process -Name "explorer" -ErrorAction SilentlyContinue
+          if (-not [Environment]::UserInteractive -or -not $explorer) {
+            throw "Cannot capture Taskbar/Input Indicator evidence: interactive Explorer desktop is unavailable."
+          }
+
+          try {
+            $shell = New-Object -ComObject Shell.Application
+            $shell.ToggleDesktop()
+          } catch {
+            Write-Warning "Could not minimize desktop windows before capture: $($_.Exception.Message)"
+          }
+
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class SubornoTaskbarNative {
+            [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            public static extern IntPtr FindWindow(string className, string windowName);
+            [DllImport("user32.dll")]
+            public static extern bool SetCursorPos(int x, int y);
+          }
+          "@
+
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen
+          $bounds = $screen.Bounds
+          [void][SubornoTaskbarNative]::SetCursorPos($bounds.Right - 2, $bounds.Bottom - 2)
+          Start-Sleep -Seconds 2
+
+          $imagePath = Join-Path $env:RUNNER_TEMP "suborno-taskbar-input-indicator.png"
+          $bitmap = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+          $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+          try {
+            $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bitmap.Save($imagePath, [System.Drawing.Imaging.ImageFormat]::Png)
+          } finally {
+            $graphics.Dispose()
+            $bitmap.Dispose()
+          }
+          Write-Host "DIAGNOSTIC: captured the complete Windows desktop after Top Bar Borno/Avro typing: $imagePath"
+          Write-Host "Screen bounds: $($bounds.Width)x$($bounds.Height); working area: $($screen.WorkingArea)"
+
+          $uiaPath = Join-Path $env:RUNNER_TEMP "suborno-taskbar-uia.txt"
+          $taskbarHandle = [SubornoTaskbarNative]::FindWindow("Shell_TrayWnd", $null)
+          $uiaLines = [System.Collections.Generic.List[string]]::new()
+          if ($taskbarHandle -ne [IntPtr]::Zero) {
+            $taskbar = [System.Windows.Automation.AutomationElement]::FromHandle($taskbarHandle)
+            $elements = $taskbar.FindAll(
+              [System.Windows.Automation.TreeScope]::Descendants,
+              [System.Windows.Automation.Condition]::TrueCondition
+            )
+            $uiaLines.Add("Taskbar UI Automation descendants: $($elements.Count)")
+            $limit = [Math]::Min($elements.Count, 600)
+            for ($index = 0; $index -lt $limit; $index++) {
+              $element = $elements.Item($index)
+              $current = $element.Current
+              $name = ($current.Name -replace "[\r\n\t]", " ").Trim()
+              $automationId = ($current.AutomationId -replace "[\r\n\t]", " ").Trim()
+              $className = ($current.ClassName -replace "[\r\n\t]", " ").Trim()
+              $uiaLines.Add("Name='$name' AutomationId='$automationId' ClassName='$className' ControlType='$($current.ControlType.ProgrammaticName)'")
+            }
+          } else {
+            $uiaLines.Add("Shell_TrayWnd was not found; screenshot remains available for visual inspection.")
+          }
+          Set-Content -LiteralPath $uiaPath -Value $uiaLines -Encoding UTF8
+          Write-Host "DIAGNOSTIC: Taskbar UI Automation inventory saved: $uiaPath"
+          Write-Host "This evidence is for visual/UI inspection; screenshot capture alone is not a PASS assertion that the Input Indicator is absent."
+
       - name: Keep desktop-typing runner isolated from uninstall lifecycle
         shell: pwsh
         run: |
@@ -725,6 +802,8 @@ jobs:
             ${{ runner.temp }}/suborno-topbar-click-typing-progress.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stdout.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
+            ${{ runner.temp }}/suborno-taskbar-input-indicator.png
+            ${{ runner.temp }}/suborno-taskbar-uia.txt
             ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn
 
