@@ -147,8 +147,10 @@ HRESULT LanguageBarItem::GetStatus(_Out_ DWORD* status) {
   return S_OK;
 }
 
-HRESULT LanguageBarItem::Show(BOOL /*show*/) {
-  Notify(TF_LBI_STATUS);
+HRESULT LanguageBarItem::Show(BOOL show) {
+  // ITfLangBarItem::Show is the language-bar manager's visibility contract.
+  // Do not leave the item visible when the host explicitly hides it.
+  SetStatus(TF_LBI_STATUS_HIDDEN, show ? FALSE : TRUE);
   return S_OK;
 }
 
@@ -470,7 +472,7 @@ HICON LanguageBarItem::CreateLayoutIcon(
   const int height = std::max(1, GetSystemMetrics(SM_CYSMICON));
   return static_cast<HICON>(LoadImageW(
       g_dllInstance, MAKEINTRESOURCEW(resourceId), IMAGE_ICON,
-      width, height, LR_DEFAULTCOLOR));
+      width, height, LR_DEFAULTCOLOR | LR_SHARED));
 }
 
 }  // namespace suborno::tsf
