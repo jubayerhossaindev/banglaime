@@ -429,24 +429,24 @@ int wmain(int argc, wchar_t** argv) {
     const HRESULT queryResult =
         QueryActiveSubornoProfileFresh(&activeLanguage, &activeProfile);
     if (queryResult == S_FALSE) {
-      std::wcout << L"ACTIVE_PROFILE=NONE\\n";
+      std::wcout << L"ACTIVE_PROFILE=NONE\n";
       CoUninitialize();
       return 0;
     }
     if (FAILED(queryResult)) {
       std::wcerr << L"FAIL: GetActiveLanguageProfile query failed; HRESULT=0x"
-                 << std::hex << static_cast<unsigned long>(queryResult) << L"\\n";
+                 << std::hex << static_cast<unsigned long>(queryResult) << L"\n";
       CoUninitialize();
       return 1;
     }
     wchar_t profileText[64]{};
     if (!StringFromGUID2(activeProfile, profileText, ARRAYSIZE(profileText))) {
-      std::wcerr << L"FAIL: could not format the active Suborno profile GUID.\\n";
+      std::wcerr << L"FAIL: could not format the active Suborno profile GUID.\n";
       CoUninitialize();
       return 1;
     }
     std::wcout << L"ACTIVE_PROFILE_LANGID=0x" << std::hex << activeLanguage
-               << L"\\nACTIVE_PROFILE_GUID=" << profileText << L"\\n";
+               << L"\nACTIVE_PROFILE_GUID=" << profileText << L"\n";
     CoUninitialize();
     return 0;
   }
