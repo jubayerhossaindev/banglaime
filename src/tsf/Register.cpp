@@ -199,6 +199,10 @@ HRESULT RegisterProfiles() {
   const auto settings = SettingsStore::Load();
   for (const ProfileItem& item : kProfileItems) {
     const size_t descriptionLength = std::wcslen(item.description);
+    const BOOL enabled = IsLayoutEnabled(settings, item.layout) ? TRUE : FALSE;
+
+    // BornoTSF-compatible primary profile: Bengali (Bangladesh) identity
+    // with the built-in English (US) keyboard as its substitute.
     hr = profileManager->RegisterProfile(
         SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid,
         item.description, static_cast<ULONG>(descriptionLength),
@@ -207,15 +211,33 @@ HRESULT RegisterProfiles() {
     if (FAILED(hr)) break;
 
     hr = profiles->EnableLanguageProfile(
-        SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid,
-        IsLayoutEnabled(settings, item.layout) ? TRUE : FALSE);
+        SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid, enabled);
+    if (FAILED(hr)) break;
+
+    // Windows keeps en-US as the current input language on machines that do
+    // not add Bengali to the user language list. Register a hidden alias with
+    // the same profile GUID so Top Bar activation is immediate in that
+    // session. This does not add a Windows language or a custom language bar.
+    hr = profileManager->RegisterProfile(
+        SubornoTSFCLSID, ENGLISH_COMPAT_TEXTSERVICE_LANGID, *item.guid,
+        item.description, static_cast<ULONG>(descriptionLength),
+        iconFile, iconLength, static_cast<ULONG>(-1),
+        substituteLayout, 0, TRUE, TF_RP_HIDDENINSETTINGUI);
+    if (FAILED(hr)) break;
+
+    hr = profiles->EnableLanguageProfile(
+        SubornoTSFCLSID, ENGLISH_COMPAT_TEXTSERVICE_LANGID, *item.guid, enabled);
     if (FAILED(hr)) break;
   }
 
   if (FAILED(hr)) {
     // Registration is transactional: do not leave a partial set of layouts.
-    const HRESULT rollbackResult =
+    HRESULT rollbackResult =
         UnregisterProfileSet(profileManager, profiles, TEXTSERVICE_LANGID);
+    if (SUCCEEDED(rollbackResult)) {
+      rollbackResult = UnregisterProfileSet(
+          profileManager, profiles, ENGLISH_COMPAT_TEXTSERVICE_LANGID);
+    }
     if (FAILED(rollbackResult)) {
       hr = rollbackResult;
     }
@@ -246,11 +268,11 @@ HRESULT UnregisterProfiles() {
   HRESULT profileCleanupResult =
       UnregisterProfileSet(profileManager, profiles, TEXTSERVICE_LANGID);
   if (SUCCEEDED(profileCleanupResult) &&
-      LEGACY_TEXTSERVICE_LANGID != TEXTSERVICE_LANGID) {
-    // Remove profiles left by earlier Suborno builds that used en-US as the
-    // profile LANGID. This makes upgrade and repeated uninstall idempotent.
-    profileCleanupResult =
-        UnregisterProfileSet(profileManager, profiles, LEGACY_TEXTSERVICE_LANGID);
+      ENGLISH_COMPAT_TEXTSERVICE_LANGID != TEXTSERVICE_LANGID) {
+    // Remove the hidden en-US aliases together with the primary Bengali
+    // profiles. Uninstall remains idempotent across both TSF identities.
+    profileCleanupResult = UnregisterProfileSet(
+        profileManager, profiles, ENGLISH_COMPAT_TEXTSERVICE_LANGID);
   }
   profiles->Release();
   profileManager->Release();
@@ -265,10 +287,12 @@ BOOL UpdateProfileRegistration(REFGUID guidProfile, BOOL enable) {
   if (FAILED(hr) || !pProfiles) {
     return FALSE;
   }
-  const HRESULT hrEnable =
-      pProfiles->EnableLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, guidProfile, enable);
+  const HRESULT primaryResult = pProfiles->EnableLanguageProfile(
+      SubornoTSFCLSID, TEXTSERVICE_LANGID, guidProfile, enable);
+  const HRESULT compatibilityResult = pProfiles->EnableLanguageProfile(
+      SubornoTSFCLSID, ENGLISH_COMPAT_TEXTSERVICE_LANGID, guidProfile, enable);
   pProfiles->Release();
-  return SUCCEEDED(hrEnable) ? TRUE : FALSE;
+  return SUCCEEDED(primaryResult) && SUCCEEDED(compatibilityResult) ? TRUE : FALSE;
 }
 
 HRESULT RegisterCategories() {
