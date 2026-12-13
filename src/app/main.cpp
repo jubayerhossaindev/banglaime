@@ -45,6 +45,8 @@ using suborno::tsf::RegKey;
 using suborno::tsf::SettingsStore;
 
 constexpr UINT WM_TRAY_ICON = WM_APP + 101;
+constexpr UINT WM_SHOW_SETTINGS = WM_APP + 102;
+constexpr UINT WM_SHOW_ABOUT = WM_APP + 103;
 constexpr wchar_t kTrayClassName[] = L"SubornoIME_TrayHostWindow";
 constexpr DWORD kApplicationShutdownTimeoutMs = 5000;
 
@@ -139,7 +141,9 @@ class AppHost final : public suborno::app::IAppController {
   }
 
   void ApplyStartupCommand(const std::wstring& cmdLine) {
-    if (cmdLine.find(L"--settings") != std::wstring::npos) {
+    if (cmdLine.find(L"--about") != std::wstring::npos) {
+      ShowAbout();
+    } else if (cmdLine.find(L"--settings") != std::wstring::npos) {
       ShowSettings();
     } else if (cmdLine.find(L"--osk") != std::wstring::npos) {
       ShowOsk();
@@ -479,6 +483,12 @@ class AppHost final : public suborno::app::IAppController {
     }
 
     switch (msg) {
+      case WM_SHOW_SETTINGS:
+        self->ShowSettings();
+        return 0;
+      case WM_SHOW_ABOUT:
+        self->ShowAbout();
+        return 0;
       case WM_TRAY_ICON:
         if (lParam == WM_LBUTTONUP) {
           const SettingsState previousSettings = self->settings_;
@@ -535,7 +545,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
     HWND existing = FindWindowW(kTrayClassName, nullptr);
     if (existing) {
-      PostMessageW(existing, WM_COMMAND, IDM_TRAY_OPEN, 0);
+      if (cmdLine.find(L"--about") != std::wstring::npos) {
+        PostMessageW(existing, WM_SHOW_ABOUT, 0, 0);
+      } else if (cmdLine.find(L"--settings") != std::wstring::npos) {
+        PostMessageW(existing, WM_SHOW_SETTINGS, 0, 0);
+      } else {
+        PostMessageW(existing, WM_COMMAND, IDM_TRAY_OPEN, 0);
+      }
     }
     CloseHandle(hMutex);
     return 0;
