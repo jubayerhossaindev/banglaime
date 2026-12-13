@@ -245,13 +245,26 @@ bool RunLayoutTest(HWND hostWindow,
     return false;
   }
 
-  const HRESULT activationResult = profileManager->ActivateProfile(
+  ITfInputProcessorProfileMgr* activationManager = nullptr;
+  HRESULT activationManagerResult = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr,
+      reinterpret_cast<void**>(&activationManager));
+  if (FAILED(activationManagerResult) || !activationManager) {
+    if (activationManager) activationManager->Release();
+    std::cerr << "[FAIL] Could not create a fresh TSF activation manager for "
+              << testCase.name << ", HRESULT=0x" << std::hex
+              << static_cast<unsigned long>(activationManagerResult) << std::dec << '\n';
+    return false;
+  }
+  const HRESULT activationResult = activationManager->ActivateProfile(
       TF_PROFILETYPE_INPUTPROCESSOR,
       TEXTSERVICE_LANGID,
       suborno::tsf::SubornoTSFCLSID,
       *testCase.profileGuid,
       nullptr,
       TF_IPPMF_FORPROCESS | TF_IPPMF_ENABLEPROFILE);
+  activationManager->Release();
   if (FAILED(activationResult) || activationResult == S_FALSE) {
     std::cerr << "[FAIL] Could not activate " << testCase.name
               << " TSF profile, HRESULT=0x" << std::hex
@@ -273,15 +286,39 @@ bool RunLayoutTest(HWND hostWindow,
   }
 
   TF_INPUTPROCESSORPROFILE activeProfile{};
+  ITfInputProcessorProfileMgr* verificationManager = nullptr;
+  const HRESULT verificationManagerResult = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr,
+      reinterpret_cast<void**>(&verificationManager));
+  if (FAILED(verificationManagerResult) || !verificationManager) {
+    if (verificationManager) verificationManager->Release();
+    std::cerr << "[FAIL] Could not create a fresh TSF verification manager for "
+              << testCase.name << ", HRESULT=0x" << std::hex
+              << static_cast<unsigned long>(verificationManagerResult) << std::dec << '\n';
+    return false;
+  }
   const HRESULT activeProfileResult =
-      profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
+      verificationManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
+  verificationManager->Release();
   if (FAILED(activeProfileResult) || activeProfileResult == S_FALSE ||
+      activeProfile.dwProfileType != TF_PROFILETYPE_INPUTPROCESSOR ||
       activeProfile.langid != TEXTSERVICE_LANGID ||
       !IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) ||
       !IsEqualGUID(activeProfile.guidProfile, *testCase.profileGuid)) {
     std::cerr << "[FAIL] Windows did not activate the requested " << testCase.name
-              << " profile. HRESULT=0x" << std::hex
-              << static_cast<unsigned long>(activeProfileResult) << std::dec << '\n';
+              << " profile. Query HRESULT=0x" << std::hex
+              << static_cast<unsigned long>(activeProfileResult)
+              << ", type=0x" << activeProfile.dwProfileType
+              << ", LANGID=0x" << activeProfile.langid
+              << ", CLSID.Data1=0x" << activeProfile.clsid.Data1
+              << ", profile.Data1=0x" << activeProfile.guidProfile.Data1
+              << ", expected profile.Data1=0x" << testCase.profileGuid->Data1
+              << ", flags=0x" << activeProfile.dwFlags
+              << ", substitute HKL=0x"
+              << reinterpret_cast<ULONG_PTR>(activeProfile.hklSubstitute)
+              << std::dec << '\n';
+    DumpServiceDiagnostics();
     return false;
   }
 
