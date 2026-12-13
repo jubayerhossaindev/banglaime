@@ -117,6 +117,53 @@ bool ComRegistrationMatches(bool expected) {
   return false;
 }
 
+bool ReadEnabledProfiles(std::array<bool, 5>* enabledProfiles) {
+  if (!enabledProfiles) return false;
+  enabledProfiles->fill(false);
+
+  ITfInputProcessorProfiles* profiles = nullptr;
+  HRESULT hr = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&profiles));
+  if (FAILED(hr) || !profiles) {
+    std::wcerr << L"[FAIL] Could not create ITfInputProcessorProfiles. HRESULT=0x"
+               << std::hex << static_cast<unsigned long>(hr) << L"\n";
+    return false;
+  }
+
+  bool success = true;
+  for (size_t index = 0; index < kProfileGuids.size(); ++index) {
+    BOOL enabled = FALSE;
+    hr = profiles->IsEnabledLanguageProfile(
+        suborno::tsf::SubornoTSFCLSID, TEXTSERVICE_LANGID,
+        *kProfileGuids[index], &enabled);
+    if (FAILED(hr)) {
+      std::wcerr << L"[FAIL] Could not query enabled state for profile "
+                 << index << L". HRESULT=0x" << std::hex
+                 << static_cast<unsigned long>(hr) << L"\n";
+      success = false;
+      break;
+    }
+    (*enabledProfiles)[index] = enabled != FALSE;
+  }
+
+  profiles->Release();
+  return success;
+}
+
+bool EnabledProfilesMatch(const std::array<bool, 5>& expected) {
+  std::array<bool, 5> actual{};
+  if (!ReadEnabledProfiles(&actual)) return false;
+  if (actual == expected) return true;
+
+  std::wcerr << L"[FAIL] Unexpected per-user TSF enabled-profile state. Actual:";
+  for (const bool value : actual) std::wcerr << L" " << (value ? L"1" : L"0");
+  std::wcerr << L" expected:";
+  for (const bool value : expected) std::wcerr << L" " << (value ? L"1" : L"0");
+  std::wcerr << L"\n";
+  return false;
+}
+
 void PrintResult(const wchar_t* label, HRESULT hr) {
   std::wcout << label << L" HRESULT=0x" << std::hex
              << static_cast<unsigned long>(hr) << std::dec << L"\n";
@@ -236,6 +283,44 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     std::wcout << L"[PASS] Repeated unregister after cleanup is idempotent.\n";
+
+    // Recreate registration, then simulate the user's reported interrupted
+    // repair: delete only the machine CTF TIP owner tree while leaving the
+    // COM server and current-user enabled-profile state behind. Unregistration
+    // must still ask TSF to remove every profile, not trust the deleted HKLM
+    // tree as proof that no profiles remain.
+    hr = registerServer();
+    PrintResult(L"[INFO] Re-register before orphaned-profile regression", hr);
+    if (FAILED(hr) ||
+        !ComRegistrationMatches(true) ||
+        !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true})) {
+      std::wcerr << L"[FAIL] Could not prepare orphaned-profile regression precondition.\n";
+      break;
+    }
+
+    const LONG deleteTipStatus = RegDeleteTreeW(
+        HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\Microsoft\\CTF\\TIP\\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}");
+    if (deleteTipStatus != ERROR_SUCCESS) {
+      std::wcerr << L"[FAIL] Could not simulate the missing CTF TIP owner tree. Win32="
+                 << deleteTipStatus << L"\n";
+      break;
+    }
+    if (!ComRegistrationMatches(true)) {
+      std::wcerr << L"[FAIL] Removing the TIP owner tree unexpectedly removed COM registration.\n";
+      break;
+    }
+
+    hr = unregisterServer();
+    PrintResult(L"[INFO] Unregister after CTF TIP owner tree deletion", hr);
+    if (FAILED(hr) ||
+        !ComRegistrationMatches(false) ||
+        !EnabledProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
+      std::wcerr << L"[FAIL] Unregistration did not clear Suborno TSF profiles after the HKLM TIP owner tree was deleted.\n";
+      break;
+    }
+
+    std::wcout << L"[PASS] Orphaned per-user TSF profile state was removed even with the HKLM TIP owner tree missing.\n";
     exitCode = 0;
   } while (false);
 
