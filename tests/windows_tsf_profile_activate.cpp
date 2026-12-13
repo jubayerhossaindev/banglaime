@@ -190,7 +190,7 @@ int wmain(int argc, wchar_t** argv) {
         IID_ITfInputProcessorProfiles,
         reinterpret_cast<void**>(&enabledProfiles));
     if (FAILED(hr) || !enabledProfiles) {
-      std::wcerr << L"FAIL: could not query obsolete en-US compatibility aliases; HRESULT=0x"
+      std::wcerr << L"FAIL: could not verify absence of obsolete en-US language-profile aliases; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr) << L"\\n";
       if (enabledProfiles) enabledProfiles->Release();
       substituteLayoutManager->Release();
@@ -202,14 +202,14 @@ int wmain(int argc, wchar_t** argv) {
       BOOL enabled = TRUE;
       const HRESULT enabledResult = enabledProfiles->IsEnabledLanguageProfile(
           suborno::tsf::SubornoTSFCLSID,
-          ENGLISH_COMPAT_TEXTSERVICE_LANGID, *entry.guid, &enabled);
+          MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), *entry.guid, &enabled);
       if (enabledResult == S_OK && enabled) {
         std::wcerr << L"[FAIL] " << entry.name
-                   << L": obsolete en-US compatibility alias is still enabled.\\n";
+                   << L": obsolete en-US profile alias is still enabled.\\n";
         passed = false;
       } else {
         std::wcout << L"[PASS] " << entry.name
-                   << L": no en-US compatibility alias is enabled.\\n";
+                   << L": no en-US profile alias is enabled.\\n";
       }
     }
     enabledProfiles->Release();
@@ -266,7 +266,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (passed) {
-      std::wcout << L"PASS: five Bengali profiles use the built-in US substitute; no en-US aliases; BornoTSF System Tray capability registered.\\n";
+      std::wcout << L"PASS: five Bengali TSF profiles use LANGID 0x0845 and the built-in US substitute; no 0x0409 aliases; BornoTSF System Tray capability registered.\\n";
     }
     CoUninitialize();
     return passed ? 0 : 1;
@@ -297,9 +297,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     hr = languageProfiles->GetCurrentLanguage(&originalLanguage);
-    if (hr != S_OK ||
-        (originalLanguage != ENGLISH_COMPAT_TEXTSERVICE_LANGID &&
-         originalLanguage != TEXTSERVICE_LANGID)) {
+    if (hr != S_OK) {
       std::wcerr << L"FAIL: unsupported current Windows input language for Suborno; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr)
                  << L"; LANGID=0x" << originalLanguage << L"\n";
@@ -739,8 +737,7 @@ int wmain(int argc, wchar_t** argv) {
 
     const bool expectedProfileIsActive =
         queryResult == S_OK &&
-        (activeLanguageId == TEXTSERVICE_LANGID ||
-         activeLanguageId == ENGLISH_COMPAT_TEXTSERVICE_LANGID) &&
+        activeLanguageId == TEXTSERVICE_LANGID &&
         IsEqualGUID(activeProfileGuid, *selected->guid);
     if (!expectedProfileIsActive) {
       std::wcerr << L"FAIL: requested profile is not the active Suborno language profile. Expected "
