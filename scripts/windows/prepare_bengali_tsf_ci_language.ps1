@@ -28,7 +28,15 @@ function Save-UserLanguageList {
             }
         }
     )
-    $snapshot | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $statePath -Encoding utf8
+    if (-not (Get-Command Get-WinDefaultInputMethodOverride -ErrorAction SilentlyContinue)) {
+        throw "Get-WinDefaultInputMethodOverride is unavailable; refusing to change the CI input-language fixture without a restorable default."
+    }
+    $defaultOverride = Get-WinDefaultInputMethodOverride
+    $defaultTip = if ($defaultOverride) { [string]$defaultOverride.InputMethodTip } else { $null }
+    [pscustomobject]@{
+        Languages = $snapshot
+        DefaultInputMethodTip = $defaultTip
+    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $statePath -Encoding utf8
     return $current
 }
 
@@ -38,7 +46,9 @@ function Restore-UserLanguageList {
         return
     }
 
-    $snapshot = @(Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json)
+    $savedState = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+    $snapshot = @($savedState.Languages)
+    $defaultInputMethodTip = [string]$savedState.DefaultInputMethodTip
     if ($snapshot.Count -eq 0) {
         throw "Saved Windows user-language list is empty; refusing to write an empty list."
     }
@@ -80,8 +90,16 @@ function Restore-UserLanguageList {
     }
 
     Set-WinUserLanguageList -LanguageList $restored -Force
+    if (-not (Get-Command Set-WinDefaultInputMethodOverride -ErrorAction SilentlyContinue)) {
+        throw "Set-WinDefaultInputMethodOverride is unavailable; cannot restore the original Windows default input method."
+    }
+    if (-not [string]::IsNullOrWhiteSpace($defaultInputMethodTip)) {
+        Set-WinDefaultInputMethodOverride -InputTip $defaultInputMethodTip
+    } else {
+        Set-WinDefaultInputMethodOverride
+    }
     Remove-Item -LiteralPath $statePath -Force
-    Write-Host "PASS: restored the original Windows user language tags and input-method lists."
+    Write-Host "PASS: restored the original Windows user language tags, input-method lists and default input method."
 }
 
 if ($Mode -eq "Restore") {
@@ -104,6 +122,10 @@ if (-not $bangla.InputMethodTips.Contains($banglaInputTip)) {
 }
 
 Set-WinUserLanguageList -LanguageList $languageList -Force
+if (-not (Get-Command Set-WinDefaultInputMethodOverride -ErrorAction SilentlyContinue)) {
+    throw "Set-WinDefaultInputMethodOverride is unavailable; refusing to run cross-process TSF E2E without setting the user's default input method."
+}
+Set-WinDefaultInputMethodOverride -InputTip $banglaInputTip
 
 $verified = @(Get-WinUserLanguageList)
 $banglaVerified = $verified | Where-Object { $_.LanguageTag -eq "bn-BD" } | Select-Object -First 1
@@ -111,6 +133,12 @@ if (-not $banglaVerified -or -not $banglaVerified.InputMethodTips.Contains($bang
     throw "Windows did not retain the temporary bn-BD input locale $banglaInputTip."
 }
 
+$defaultVerified = Get-WinDefaultInputMethodOverride
+if (-not $defaultVerified -or [string]$defaultVerified.InputMethodTip -ne $banglaInputTip) {
+    throw "Windows did not retain the temporary default input method $banglaInputTip."
+}
+
 Write-Host "PASS: temporary bn-BD user-language context exists with the built-in Bangla keyboard locale $banglaInputTip."
+Write-Host "PASS: the current user's default input method is set to $banglaInputTip for cross-process desktop E2E."
 Write-Host "The Suborno TSF registration still uses built-in US 00000409 as its substitute keyboard."
 Write-Host "No Windows display-language change or language-pack capability installation was requested."
