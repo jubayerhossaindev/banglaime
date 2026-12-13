@@ -83,24 +83,33 @@ public static class SubornoPhysicalKeyboard {
   }
   public static IntPtr FocusTextEditor(IntPtr root) {
     if(root==IntPtr.Zero) throw new Exception("WordPad root window is null.");
-    List<IntPtr> editors=new List<IntPtr>();
+    IntPtr editor=IntPtr.Zero;
+    long largestVisibleEditorArea=0;
     EnumChildWindows(root,delegate(IntPtr child,IntPtr extra) {
       StringBuilder name=new StringBuilder(256);
-      if(GetClassName(child,name,name.Capacity)>0) {
+      if(GetClassName(child,name,name.Capacity)>0 && IsWindowVisible(child)) {
         string cls=name.ToString();
         if(string.Equals(cls,"RICHEDIT50W",StringComparison.OrdinalIgnoreCase) ||
            string.Equals(cls,"RICHEDIT20W",StringComparison.OrdinalIgnoreCase) ||
            string.Equals(cls,"RICHEDIT",StringComparison.OrdinalIgnoreCase) ||
            string.Equals(cls,"RichEditD2DPT",StringComparison.OrdinalIgnoreCase) ||
            string.Equals(cls,"RICHEDIT60W",StringComparison.OrdinalIgnoreCase)) {
-          editors.Add(child);
+          RECT rect;
+          if(GetWindowRect(child,out rect)) {
+            long width=Math.Max(0,rect.Right-rect.Left);
+            long height=Math.Max(0,rect.Bottom-rect.Top);
+            long area=width*height;
+            if(area>largestVisibleEditorArea) {
+              largestVisibleEditorArea=area;
+              editor=child;
+            }
+          }
         }
       }
       return true;
     },IntPtr.Zero);
-    if(editors.Count==0)
-      throw new Exception("Could not find WordPad Rich Edit child. Child windows: "+GetChildWindowDiagnostics(root));
-    IntPtr editor=editors[editors.Count-1];
+    if(editor==IntPtr.Zero)
+      throw new Exception("Could not find a visible WordPad Rich Edit child. Child windows: "+GetChildWindowDiagnostics(root));
     uint rootPid; uint targetThread=GetWindowThreadProcessId(root,out rootPid);
     uint currentThread=GetCurrentThreadId();
     IntPtr oldForeground=GetForegroundWindow();
