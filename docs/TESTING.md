@@ -24,31 +24,33 @@ received and committed Bengali text.
 The implementation and test harness must follow these Windows contracts:
 
 1. `ITfInputProcessorProfileMgr::ActivateProfile` must receive the matching
-   current input-language identity. A mismatched profile can be rejected;
-   `TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE` defers activation rather than
-   converting a Bengali profile into an English profile.
-2. Use `ITfInputProcessorProfiles::GetActiveLanguageProfile` when asking
-   which profile is active for a specific text-service CLSID. Do not use a
-   generic keyboard-profile query as a substitute for a service-specific
-   identity check.
-3. A test that changes the target application's input language must post
-   `WM_INPUTLANGCHANGEREQUEST` to the actual target window and verify the
-   target GUI thread's resulting HKL. Changing a helper process's HKL does not
-   prove the editor's input context changed.
-4. The Language Bar item must be added during text-service activation and
+   current input-language identity. A Bengali `0x0845` profile is not an
+   English profile; `TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE` defers activation
+   until its input language becomes current.
+2. `TF_IPPMF_FORSESSION` applies the selected profile to threads in the
+   current desktop session. Run the activator and target apps in the same
+   interactive session and integrity context, with `ctfmon.exe` running in
+   that session.
+3. After `ActivateProfile(TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE)`,
+   keep the STA activator alive and pump its message queue while Windows
+   propagates the active profile. Do not treat the HRESULT alone as proof.
+4. Verify from a fresh observer process using
+   `ITfInputProcessorProfileMgr::GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD)`.
+   Check the exact Suborno CLSID, LANGID `0x0845`, profile GUID,
+   `TF_IPP_FLAG_ACTIVE`, and `TF_IPP_FLAG_ENABLED`. The observer must run in
+   the same desktop session as the activator and target app.
+5. Launch the target app after the profile is active where possible. Do not
+   send another `WM_INPUTLANGCHANGEREQUEST` after activation: that can switch
+   the target thread back to the native Bangla keyboard and undo the US
+   substitute.
+6. For direct editor HWNDs such as Notepad and WordPad, verify that the editor
+   GUI thread adopts the registered built-in US substitute HKL. For browser,
+   Electron, and terminal hosts, a top-level window PID may not own the actual
+   renderer/text-store thread; use same-session diagnostics and mandatory
+   physical-keyboard typing plus exact Unicode readback.
+7. The Language Bar item must be added during text-service activation and
    removed during deactivation. Its status, icon and text updates must notify
    the registered item sink.
-5. A text-service profile must be selected through Windows' input switcher
-   while the real target editor is foreground. A separate helper calling
-   `ActivateProfile(TF_IPPMF_FORSESSION)` is not an E2E substitute: the helper
-   can receive its own `ActivateEx` callback while the target editor still
-   types through the built-in keyboard. The test-only driver uses the Windows
-   `Win+Space` picker chord, then calls a separate read-only
-   `GetActiveLanguageProfile(SubornoTSFCLSID)` query to observe the exact GUID.
-   It must also verify the focused app thread's US substitute HKL and exact
-   Bengali Unicode output from physical keypresses. This test chord is not a
-   Suborno product shortcut and does not replace the user's normal Windows
-   input-language selection.
 
 References:
 - [ITfInputProcessorProfileMgr::ActivateProfile](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofilemgr-activateprofile)
@@ -63,13 +65,15 @@ References:
 The Windows E2E harness must gather all of the following for each applicable
 profile/application pair:
 
-- Correct input language identity (`0x0845`) on the target editor thread.
-- Exact active Suborno profile GUID observed through the Windows input
-  switcher while the actual target editor is focused. A read-only query helper
-  may inspect the selected GUID but must not activate a TSF thread manager or
-  mutate the session profile.
-- Target GUI thread adopts the registered built-in US substitute HKL after
-  profile selection.
+- `ctfmon.exe`, the STA activator and target app are in the same interactive
+  desktop session.
+- The activator uses `FORSESSION | ENABLEPROFILE`, pumps messages, and
+  remains alive during target-app launch and typing.
+- A fresh same-session observer verifies exact CLSID, LANGID `0x0845`,
+  profile GUID, ACTIVE and ENABLED flags through
+  `GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD)`.
+- Notepad/WordPad editor threads adopt the registered built-in US substitute
+  HKL without a post-activation input-language reset.
 - Actual physical-keyboard input, not synthetic engine output.
 - Exact Unicode readback from the editor/document/terminal after composition
   commits.
@@ -79,12 +83,10 @@ profile/application pair:
   after releasing the holder, immediate file/COM cleanup, reinstall and a
   second successful uninstall.
 
-Process-local `ActivateEx` traces are diagnostic evidence, not a universal
-acceptance gate. The window PID may not own the actual editor/text-store process
-(for example, browser and Electron renderers use multiple processes), and TSF
-enablement in Rich Edit is controlled by the hosting application. A selector
-helper's success alone is never enough: the same E2E case must still pass real
-physical-keyboard input and exact Unicode readback.
+Process-local `ActivateEx` traces are diagnostic, not a universal acceptance
+gate. A browser/Electron window PID may not own the renderer/text-store thread.
+The same E2E case must still pass real physical-keyboard input and exact
+Unicode readback.
 
 ## Current PR #10 evidence
 
@@ -94,27 +96,25 @@ workflow.
 
 Earlier PR-head failures exposed test-harness defects:
 
-- The earlier desktop harness called `ActivateProfile(FORSESSION)` from a
-  separate helper. On Run #550, this emitted `ActivateEx` and the expected
-  `OnActivated` GUID only in the helper PID; WordPad had
-  `SES_USECTF=1` and adopted the US substitute HKL, but physical keys still
-  produced literal ASCII. The selector process therefore did not prove that
-  the focused editor had attached the TIP.
-- The external-app test now selects the registered profile using Windows'
-  input switcher while the target editor is foreground. The selector helper
-  has a read-only `--query-active-suborno-profile` mode that reports the
-  service-specific GUID but does not create `ITfThreadMgr` or call
-  `ActivateProfile`. The acceptance gate remains the exact active GUID,
-  target-thread substitute HKL, actual physical keypresses, and exact Unicode
-  readback. A missing activation trace is diagnostic; a wrong/missing typed
-  result is still a failure.
-- WordPad's input-language request is sent to the focused Rich Edit child;
-  its class, `EM_GETEDITSTYLE`, and `SES_USECTF` state are logged without
-  modifying the host application's style.
+- A separate helper could return success and emit `ActivateEx` /
+  `OnActivated` only in its own PID while WordPad still typed literal ASCII.
+  On Run #550, WordPad's `SES_USECTF` was enabled and its thread adopted the
+  US substitute HKL, but the target editor did not receive Suborno input.
+- A Win+Space experiment toggled keyboard HKLs; it did not prove that the
+  Suborno text-service profile became active. This workaround has been
+  removed.
+- The current source uses the session-level TSF contract: activate from an
+  STA helper in the same interactive session, keep its message pump alive,
+  verify exact profile state from a fresh
+  `GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD)` observer, and launch the target
+  app afterward. The target thread is not forcibly reset after activation.
+- WordPad's Rich Edit class, `EM_GETEDITSTYLE`, and `SES_USECTF` state are
+  logged without changing host-app styles. Its editor-thread HKL and exact
+  saved Unicode contents are both checked.
 
-The test-only Windows input-switcher chord is not a Suborno application
-shortcut. These source changes remain **awaiting exact-head runtime proof**;
-they are not PASS claims.
+These source changes remain **awaiting exact-head runtime proof**; they are
+not PASS claims.
+
 
 ## Release gates
 
@@ -124,7 +124,7 @@ they are not PASS claims.
 | Windows x64 strict build | MSVC C++23 /W4 /WX for engine, TSF, host and smoke tool | Pending exact PR head |
 | Windows CTest and COM exports | Native tests and required DLL exports | Pending exact PR head |
 | TSF profile registration | Five exact GUIDs under `0x0845`, no `0x0409` aliases | Pending exact PR head |
-| Service-specific active-profile query | Exact active Suborno CLSID/GUID via `GetActiveLanguageProfile` | Pending exact PR head |
+| Fresh active-profile observer | Exact CLSID/LANGID/GUID plus ACTIVE/ENABLED via `GetActiveProfile` | Pending exact PR head |
 | Language Bar | Add/remove, visibility, click, submenu actions, icon/text and compartment updates | Source implemented; interactive proof pending |
 | Five-layout typing | Real keyboard input and Unicode readback for all five layouts | Pending exact PR head |
 | Desktop applications | WordPad, Notepad, Chrome, Edge, VS Code and Windows Terminal | Pending exact PR head |
