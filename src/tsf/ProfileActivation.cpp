@@ -96,6 +96,68 @@ HRESULT QueryActiveInputProfileFresh(
   return result;
 }
 
+HRESULT QueryActiveSubornoLanguageProfile(
+    LANGID* languageId, GUID* profileGuid) noexcept {
+  if (!languageId || !profileGuid) return E_POINTER;
+  *languageId = 0;
+  *profileGuid = GUID_NULL;
+
+  ITfInputProcessorProfiles* profiles = nullptr;
+  const HRESULT createResult = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&profiles));
+  if (FAILED(createResult) || !profiles) {
+    if (profiles) profiles->Release();
+    return FAILED(createResult) ? createResult : E_UNEXPECTED;
+  }
+
+  const HRESULT result = profiles->GetActiveLanguageProfile(
+      SubornoTSFCLSID, languageId, profileGuid);
+  profiles->Release();
+  return result;
+}
+
+bool WaitForActiveSubornoLanguageProfile(
+    REFGUID expectedProfile, DWORD timeoutMilliseconds = 3000) noexcept {
+  const ULONGLONG deadline = GetTickCount64() + timeoutMilliseconds;
+  ULONGLONG firstMatchAt = 0;
+  unsigned consecutiveMatches = 0;
+  do {
+    LANGID activeLanguage = 0;
+    GUID activeProfile = GUID_NULL;
+    const HRESULT queryResult =
+        QueryActiveSubornoLanguageProfile(&activeLanguage, &activeProfile);
+    const ULONGLONG now = GetTickCount64();
+    if (queryResult == S_OK && activeLanguage == TEXTSERVICE_LANGID &&
+        IsEqualGUID(activeProfile, expectedProfile)) {
+      if (consecutiveMatches == 0) firstMatchAt = now;
+      ++consecutiveMatches;
+      if (consecutiveMatches >= 5 && now - firstMatchAt >= 300ULL) {
+        return true;
+      }
+    } else {
+      consecutiveMatches = 0;
+      firstMatchAt = 0;
+    }
+
+    if (now >= deadline) break;
+    const DWORD remaining = static_cast<DWORD>(
+        (deadline - now) > 75ULL ? 75ULL : (deadline - now));
+    MsgWaitForMultipleObjectsEx(0, nullptr, remaining, QS_ALLINPUT,
+                                MWMO_INPUTAVAILABLE);
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+      if (message.message == WM_QUIT) {
+        PostQuitMessage(static_cast<int>(message.wParam));
+        return false;
+      }
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+  } while (GetTickCount64() <= deadline);
+  return false;
+}
+
 bool WaitForActiveInputProfile(
     const TF_INPUTPROCESSORPROFILE& expected,
     DWORD timeoutMilliseconds = 3000) noexcept {
@@ -376,14 +438,19 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
     if (FAILED(captureResult) && captureResult != S_FALSE) {
       result = captureResult;
     } else {
+      LANGID activeSubornoLanguage = 0;
+      GUID activeSubornoGuid = GUID_NULL;
+      const HRESULT activeSubornoResult =
+          QueryActiveSubornoLanguageProfile(
+              &activeSubornoLanguage, &activeSubornoGuid);
       const bool isAlreadyActive =
-          hadPreviousProfile &&
-          previousProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
-          previousProfile.langid == activationLanguageId &&
-          IsEqualCLSID(previousProfile.clsid, SubornoTSFCLSID) &&
-          IsEqualGUID(previousProfile.guidProfile, *guid);
+          activeSubornoResult == S_OK &&
+          activeSubornoLanguage == activationLanguageId &&
+          IsEqualGUID(activeSubornoGuid, *guid);
 
-      if (isAlreadyActive) {
+      if (FAILED(activeSubornoResult) && activeSubornoResult != S_FALSE) {
+        result = activeSubornoResult;
+      } else if (isAlreadyActive) {
         result = manager->DeactivateProfile(
             TF_PROFILETYPE_INPUTPROCESSOR, activationLanguageId,
             SubornoTSFCLSID, *guid, nullptr, TF_IPPMF_FORSESSION);
@@ -415,7 +482,7 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
         expectedProfile.langid = activationLanguageId;
         expectedProfile.clsid = SubornoTSFCLSID;
         expectedProfile.guidProfile = *guid;
-        if (!WaitForActiveInputProfile(expectedProfile)) {
+        if (!WaitForActiveSubornoLanguageProfile(*guid)) {
           result = HRESULT_FROM_WIN32(ERROR_RETRY);
         }
       }
