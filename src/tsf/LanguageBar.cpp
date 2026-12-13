@@ -56,7 +56,9 @@ LanguageBarItem::LanguageBarItem(
   info_ = {};
   info_.clsidService = SubornoTSFCLSID;
   info_.guidItem = GUID_LBI_INPUTMODE;
-  info_.dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY;
+  info_.dwStyle = TF_LBI_STYLE_BTN_BUTTON |
+                   TF_LBI_STYLE_SHOWNINTRAY |
+                   TF_LBI_STYLE_HIDDENSTATUSCONTROL;
   info_.ulSort = 0;
   StringCchCopyW(info_.szDescription, ARRAYSIZE(info_.szDescription),
                  L"Suborno Input Mode");
