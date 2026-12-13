@@ -61,9 +61,7 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll", EntryPoint="GetKeyboardLayoutList", SetLastError=true)]
   static extern int GetKeyboardLayoutList(int count, [Out] IntPtr[] layouts);
   [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint threadId);
-  [DllImport("user32.dll", SetLastError=true)]
-  static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam,
-    IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
   private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extra);
@@ -193,11 +191,10 @@ public static class SubornoPhysicalKeyboard {
     uint processId;
     uint threadId=GetWindowThreadProcessId(hwnd,out processId);
     if(threadId==0) throw new Exception("Could not identify the target window's GUI thread.");
-    IntPtr messageResult;
-    IntPtr sent=SendMessageTimeout(hwnd,WM_INPUTLANGCHANGEREQUEST,IntPtr.Zero,bengali,
-      SMTO_ABORTIFHUNG,3000,out messageResult);
-    if(sent==IntPtr.Zero)
-      throw new Exception("WM_INPUTLANGCHANGEREQUEST for LANGID 0x0845 failed or timed out; error "+Marshal.GetLastWin32Error());
+    // Windows documents WM_INPUTLANGCHANGEREQUEST as a posted message.
+    // Posting avoids running DefWindowProc synchronously on a foreign UI thread.
+    if(!PostMessage(hwnd,WM_INPUTLANGCHANGEREQUEST,IntPtr.Zero,bengali))
+      throw new Exception("PostMessage(WM_INPUTLANGCHANGEREQUEST) for LANGID 0x0845 failed; error "+Marshal.GetLastWin32Error());
 
     for(int attempt=0;attempt<40;attempt++) {
       IntPtr current=GetKeyboardLayout(threadId);
