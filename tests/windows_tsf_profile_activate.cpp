@@ -799,7 +799,7 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   std::wcout << L"PASS: " << selected->name
-             << L" activated session-wide; LANGID=0x" << std::hex << activeLanguageId << L"\n";
+             << L" activated session-wide under the current Windows input language.\n";
   if (holdMilliseconds != 0) {
     PumpStaMessagesFor(holdMilliseconds);
   }
