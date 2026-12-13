@@ -61,6 +61,32 @@ void PumpStaMessagesFor(DWORD durationMilliseconds) noexcept {
   }
 }
 
+bool WaitForExpectedProfile(
+    ITfInputProcessorProfileMgr* manager,
+    const TF_INPUTPROCESSORPROFILE& expected,
+    DWORD timeoutMilliseconds = 5000) noexcept {
+  if (!manager) return false;
+  const ULONGLONG deadline = GetTickCount64() + timeoutMilliseconds;
+  do {
+    TF_INPUTPROCESSORPROFILE active{};
+    const HRESULT hr =
+        manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
+    if (hr == S_OK) {
+      const bool identityMatches =
+          active.dwProfileType == expected.dwProfileType &&
+          active.langid == expected.langid &&
+          IsEqualCLSID(active.clsid, expected.clsid) &&
+          IsEqualGUID(active.guidProfile, expected.guidProfile);
+      const bool keyboardLayoutMatches =
+          expected.dwProfileType != TF_PROFILETYPE_KEYBOARDLAYOUT ||
+          active.hkl == expected.hkl;
+      if (identityMatches && keyboardLayoutMatches) return true;
+    }
+    Sleep(10);
+  } while (GetTickCount64() < deadline);
+  return false;
+}
+
 void PrintInputProfile(const wchar_t* label,
                        const suborno::tsf::ActiveInputProfile& snapshot) noexcept {
   const auto& profile = snapshot.profile;
@@ -325,7 +351,7 @@ int wmain(int argc, wchar_t** argv) {
         expected.langid = TEXTSERVICE_LANGID;
         expected.clsid = suborno::tsf::SubornoTSFCLSID;
         expected.guidProfile = *probe.guid;
-        if (!WaitForActiveInputProfile(expected)) {
+        if (!WaitForExpectedProfile(profileManager, expected)) {
           std::wcerr << L"FAIL: Bengali profile did not become active after ChangeCurrentLanguage.\n";
           passed = false;
         } else {
@@ -343,7 +369,7 @@ int wmain(int argc, wchar_t** argv) {
             : E_UNEXPECTED;
     const bool restored =
         restoreProfileResult == S_OK && restoreLanguageResult == S_OK &&
-        WaitForActiveInputProfile(previousProfile.profile);
+        WaitForExpectedProfile(profileManager, previousProfile.profile);
     if (!restored) {
       std::wcerr << L"FAIL: previous input profile/language could not be restored; profile HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(restoreProfileResult)
