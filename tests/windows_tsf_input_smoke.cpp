@@ -317,24 +317,148 @@ bool RunLayoutTest(HWND hostWindow,
   return true;
 }
 
+
+// A child smoke-test process must establish its own Bengali input-language
+// context. A parent PowerShell process selecting 0x0845 does not guarantee that
+// a newly-created process/thread inherits that TSF language context.
+class BengaliSmokeLanguageContext final {
+ public:
+  BengaliSmokeLanguageContext() = default;
+  BengaliSmokeLanguageContext(const BengaliSmokeLanguageContext&) = delete;
+  BengaliSmokeLanguageContext& operator=(const BengaliSmokeLanguageContext&) = delete;
+  ~BengaliSmokeLanguageContext() { Cleanup(); }
+
+  HRESULT Prepare() noexcept {
+    const int count = GetKeyboardLayoutList(0, nullptr);
+    if (count <= 0) {
+      const DWORD error = GetLastError();
+      return HRESULT_FROM_WIN32(error != ERROR_SUCCESS ? error : ERROR_NOT_SUPPORTED);
+    }
+
+    std::vector<HKL> layouts(static_cast<size_t>(count));
+    int fetched = GetKeyboardLayoutList(count, layouts.data());
+    if (fetched <= 0) {
+      const DWORD error = GetLastError();
+      return HRESULT_FROM_WIN32(error != ERROR_SUCCESS ? error : ERROR_NOT_SUPPORTED);
+    }
+    layouts.resize(static_cast<size_t>(fetched));
+
+    const auto findBangla = [&]() noexcept -> HKL {
+      for (const HKL layout : layouts) {
+        if (LOWORD(reinterpret_cast<ULONG_PTR>(layout)) == TEXTSERVICE_LANGID) {
+          return layout;
+        }
+      }
+      return nullptr;
+    };
+
+    HKL banglaLayout = findBangla();
+    if (!banglaLayout) {
+      // KLID 00000445 can resolve to Bangla India (LANGID 0x0445) on some
+      // systems. Accept it only when the actual HKL language word is 0x0845.
+      (void)LoadKeyboardLayoutW(L"00000445", KLF_NOTELLSHELL);
+      const int refreshedCount = GetKeyboardLayoutList(0, nullptr);
+      if (refreshedCount > 0) {
+        layouts.resize(static_cast<size_t>(refreshedCount));
+        fetched = GetKeyboardLayoutList(refreshedCount, layouts.data());
+        if (fetched > 0) {
+          layouts.resize(static_cast<size_t>(fetched));
+          banglaLayout = findBangla();
+        }
+      }
+    }
+    if (!banglaLayout) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+
+    previousKeyboard_ =
+        ActivateKeyboardLayout(banglaLayout, KLF_SETFORPROCESS);
+    if (!previousKeyboard_) {
+      const DWORD error = GetLastError();
+      return HRESULT_FROM_WIN32(error != ERROR_SUCCESS ? error : ERROR_NOT_SUPPORTED);
+    }
+
+    HRESULT hr = CoCreateInstance(
+        CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfThreadMgr, reinterpret_cast<void**>(&threadManager_));
+    if (FAILED(hr) || !threadManager_) return FAILED(hr) ? hr : E_UNEXPECTED;
+
+    hr = threadManager_->Activate(&clientId_);
+    if (FAILED(hr)) return hr;
+    threadManagerActive_ = true;
+
+    ITfInputProcessorProfileMgr* profileManager = nullptr;
+    hr = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfileMgr,
+        reinterpret_cast<void**>(&profileManager));
+    if (FAILED(hr) || !profileManager) {
+      if (profileManager) profileManager->Release();
+      return FAILED(hr) ? hr : E_UNEXPECTED;
+    }
+
+    const HRESULT keyboardProfileResult = profileManager->ActivateProfile(
+        TF_PROFILETYPE_KEYBOARDLAYOUT, TEXTSERVICE_LANGID,
+        CLSID_NULL, GUID_NULL, banglaLayout,
+        TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE);
+    profileManager->Release();
+    if (FAILED(keyboardProfileResult)) return keyboardProfileResult;
+
+    ITfInputProcessorProfiles* languageProfiles = nullptr;
+    hr = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfiles,
+        reinterpret_cast<void**>(&languageProfiles));
+    if (FAILED(hr) || !languageProfiles) {
+      if (languageProfiles) languageProfiles->Release();
+      return FAILED(hr) ? hr : E_UNEXPECTED;
+    }
+
+    hr = languageProfiles->ChangeCurrentLanguage(TEXTSERVICE_LANGID);
+    LANGID currentLanguage = 0;
+    if (SUCCEEDED(hr)) {
+      const ULONGLONG deadline = GetTickCount64() + 3000ULL;
+      do {
+        hr = languageProfiles->GetCurrentLanguage(&currentLanguage);
+        if (hr == S_OK && currentLanguage == TEXTSERVICE_LANGID) break;
+        PumpMessages(50);
+        if (FAILED(hr)) break;
+      } while (GetTickCount64() < deadline);
+      if (SUCCEEDED(hr) && currentLanguage != TEXTSERVICE_LANGID) {
+        hr = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+      }
+    }
+    languageProfiles->Release();
+    return hr;
+  }
+
+  void Cleanup() noexcept {
+    if (threadManager_) {
+      if (threadManagerActive_) (void)threadManager_->Deactivate();
+      threadManager_->Release();
+      threadManager_ = nullptr;
+    }
+    threadManagerActive_ = false;
+    clientId_ = TF_CLIENTID_NULL;
+    if (previousKeyboard_) {
+      (void)ActivateKeyboardLayout(previousKeyboard_, KLF_SETFORPROCESS);
+      previousKeyboard_ = nullptr;
+    }
+  }
+
+ private:
+  ITfThreadMgr* threadManager_ = nullptr;
+  TfClientId clientId_ = TF_CLIENTID_NULL;
+  HKL previousKeyboard_ = nullptr;
+  bool threadManagerActive_ = false;
+};
+
 }  // namespace
 
-int wmain() {
-  if (!IsNotoSansBengaliFontInstalled()) {
-    std::cerr << "[FAIL] Noto Sans Bengali is not installed or visible to GDI.\n";
-    return 1;
-  }
-  std::cout << "[PASS] Noto Sans Bengali font installed and visible to GDI.\n";
-
-  if (!IsInteractiveInputDesktopAvailable()) {
-    std::cout << "[SKIP] No interactive Windows input desktop is available.\n";
-    return kSkipExitCode;
-  }
-
-  const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  if (FAILED(comResult)) {
-    std::cerr << "[FAIL] CoInitializeEx HRESULT=0x" << std::hex
-              << static_cast<unsigned long>(comResult) << "\n";
+int RunSmokeTest() {
+  BengaliSmokeLanguageContext languageContext;
+  const HRESULT languageContextResult = languageContext.Prepare();
+  if (languageContextResult != S_OK) {
+    std::cerr << "FAIL: could not prepare a Bengali (Bangladesh) input-language context in the Rich Edit test process; HRESULT=0x"
+              << std::hex << static_cast<unsigned long>(languageContextResult) << "\\n";
     return 1;
   }
 
@@ -344,7 +468,7 @@ int wmain() {
   HMODULE richEditModule = LoadLibraryW(L"Msftedit.dll");
   if (!richEditModule) {
     std::cerr << "[FAIL] Could not load Msftedit.dll.\n";
-    CoUninitialize();
+
     return 1;
   }
 
@@ -356,7 +480,7 @@ int wmain() {
   if (!RegisterClassW(&windowClass) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
     std::cerr << "[FAIL] RegisterClassW failed: " << GetLastError() << "\n";
     FreeLibrary(richEditModule);
-    CoUninitialize();
+
     return 1;
   }
 
@@ -367,7 +491,7 @@ int wmain() {
   if (!hostWindow) {
     std::cerr << "[FAIL] Could not create the TSF test host window.\n";
     FreeLibrary(richEditModule);
-    CoUninitialize();
+
     return 1;
   }
 
@@ -379,7 +503,7 @@ int wmain() {
     std::cerr << "[FAIL] Could not create a Rich Edit 4.1 control.\n";
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
-    CoUninitialize();
+
     return 1;
   }
 
@@ -397,7 +521,7 @@ int wmain() {
     std::cerr << "[FAIL] Built-in English (US) substitute keyboard layout is unavailable.\\n";
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
-    CoUninitialize();
+
     return 1;
   }
 
@@ -410,7 +534,7 @@ int wmain() {
     if (profileManager) profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
-    CoUninitialize();
+
     return 1;
   }
 
@@ -425,7 +549,7 @@ int wmain() {
     profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
-    CoUninitialize();
+
     return 1;
   }
 
@@ -440,7 +564,7 @@ int wmain() {
     profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
-    CoUninitialize();
+
     return 1;
   }
   std::cout << "[PASS] Current input language is Bengali (Bangladesh), LANGID 0x0845; "
@@ -460,7 +584,7 @@ int wmain() {
     profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
-    CoUninitialize();
+
     return 1;
   }
 
@@ -483,11 +607,35 @@ int wmain() {
   profileManager->Release();
   DestroyWindow(hostWindow);
   FreeLibrary(richEditModule);
-  CoUninitialize();
 
   if (passed) {
     std::cout << "[PASS] All five BornoTSF-style Suborno TSF profiles typed in Rich Edit 4.1.\n";
     exitCode = 0;
   }
+  return exitCode;
+}
+
+int wmain() {
+
+  if (!IsNotoSansBengaliFontInstalled()) {
+    std::cerr << "[FAIL] Noto Sans Bengali is not installed or visible to GDI.\n";
+    return 1;
+  }
+  std::cout << "[PASS] Noto Sans Bengali font installed and visible to GDI.\n";
+
+  if (!IsInteractiveInputDesktopAvailable()) {
+    std::cout << "[SKIP] No interactive Windows input desktop is available.\n";
+    return kSkipExitCode;
+  }
+
+  const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  if (FAILED(comResult)) {
+    std::cerr << "[FAIL] CoInitializeEx HRESULT=0x" << std::hex
+              << static_cast<unsigned long>(comResult) << "\n";
+    return 1;
+  }
+
+  const int exitCode = RunSmokeTest();
+  CoUninitialize();
   return exitCode;
 }
