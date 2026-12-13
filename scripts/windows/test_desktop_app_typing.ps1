@@ -687,6 +687,9 @@ function Test-WordPad([string]$wordPadExe) {
         # and enabled; the actual typing path always has a focused editor.
         [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
         Start-Sleep -Milliseconds 200
+        Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-current-language-switch' -TimeoutSeconds 30 -Purpose "Borno-style Bengali input-language activation probe" | Out-Null
+        $report.Add("[PASS] Borno-style Bengali input-language activation and exact rollback with focused WordPad editor.")
+        Write-Host "[PASS] Borno-style Bengali input-language activation and exact rollback with focused WordPad editor."
         Invoke-TopbarProcessBounded -FilePath $activator -Arguments '--verify-restore-active' -TimeoutSeconds 20 -Purpose "exact active Windows input profile capture/restore" | Out-Null
         $report.Add("[PASS] Exact active Windows input profile capture/restore with focused WordPad editor.")
         Write-Host "[PASS] Exact active Windows input profile capture/restore with focused WordPad editor."
