@@ -88,6 +88,61 @@ bool WaitForExpectedProfile(
   return false;
 }
 
+bool WaitForExpectedProfileFresh(
+    const TF_INPUTPROCESSORPROFILE& expected,
+    DWORD timeoutMilliseconds = 5000) noexcept {
+  const ULONGLONG deadline = GetTickCount64() + timeoutMilliseconds;
+  ULONGLONG firstMatchAt = 0;
+  unsigned consecutiveMatches = 0;
+  do {
+    ITfInputProcessorProfileMgr* manager = nullptr;
+    const HRESULT createResult = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&manager));
+    TF_INPUTPROCESSORPROFILE active{};
+    const HRESULT queryResult =
+        SUCCEEDED(createResult) && manager
+            ? manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active)
+            : createResult;
+    if (manager) manager->Release();
+
+    const ULONGLONG now = GetTickCount64();
+    const bool identityMatches =
+        queryResult == S_OK &&
+        active.dwProfileType == expected.dwProfileType &&
+        active.langid == expected.langid &&
+        IsEqualCLSID(active.clsid, expected.clsid) &&
+        IsEqualGUID(active.guidProfile, expected.guidProfile);
+    const bool keyboardLayoutMatches =
+        expected.dwProfileType != TF_PROFILETYPE_KEYBOARDLAYOUT ||
+        active.hkl == expected.hkl;
+    if (identityMatches && keyboardLayoutMatches) {
+      if (consecutiveMatches == 0) firstMatchAt = now;
+      ++consecutiveMatches;
+      if (consecutiveMatches >= 5 && now - firstMatchAt >= 300ULL) {
+        return true;
+      }
+    } else {
+      consecutiveMatches = 0;
+      firstMatchAt = 0;
+    }
+
+    if (now >= deadline) break;
+    MsgWaitForMultipleObjectsEx(0, nullptr, 50, QS_ALLINPUT,
+                                MWMO_INPUTAVAILABLE);
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+      if (message.message == WM_QUIT) {
+        PostQuitMessage(static_cast<int>(message.wParam));
+        return false;
+      }
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+  } while (GetTickCount64() <= deadline);
+  return false;
+}
+
 void PrintInputProfile(const wchar_t* label,
                        const suborno::tsf::ActiveInputProfile& snapshot) noexcept {
   const auto& profile = snapshot.profile;
@@ -341,9 +396,27 @@ int wmain(int argc, wchar_t** argv) {
       hr = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     }
 
+    TF_INPUTPROCESSORPROFILE expectedSubornoProfile{};
+    expectedSubornoProfile.dwProfileType = TF_PROFILETYPE_INPUTPROCESSOR;
+    expectedSubornoProfile.langid = requestedLanguage;
+    expectedSubornoProfile.clsid = suborno::tsf::SubornoTSFCLSID;
+    expectedSubornoProfile.guidProfile = suborno::tsf::GuidProfileSuborno;
+    const bool activeProfileStable =
+        hr == S_OK && WaitForExpectedProfileFresh(expectedSubornoProfile);
+
     TF_INPUTPROCESSORPROFILE activeProfile{};
-    const HRESULT activeQuery =
-        profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
+    ITfInputProcessorProfileMgr* verificationManager = nullptr;
+    HRESULT activeQuery = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfileMgr,
+        reinterpret_cast<void**>(&verificationManager));
+    if (SUCCEEDED(activeQuery) && verificationManager) {
+      activeQuery = verificationManager->GetActiveProfile(
+          GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
+    } else if (SUCCEEDED(activeQuery)) {
+      activeQuery = E_UNEXPECTED;
+    }
+    if (verificationManager) verificationManager->Release();
     if (languageProfiles) languageProfiles->Release();
 
     profileManager->Release();
@@ -356,7 +429,7 @@ int wmain(int argc, wchar_t** argv) {
         activeProfile.langid == TEXTSERVICE_LANGID &&
         IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) &&
         IsEqualGUID(activeProfile.guidProfile, suborno::tsf::GuidProfileSuborno);
-    if (hr != S_OK || !activeSubornoProfile ||
+    if (hr != S_OK || !activeProfileStable || !activeSubornoProfile ||
         languageQuery != S_OK || actualLanguage != requestedLanguage) {
       std::wcerr << L"FAIL: TSF could not activate Suborno under Bangla (Bangladesh); "
                  << L"activation HRESULT=0x" << std::hex
