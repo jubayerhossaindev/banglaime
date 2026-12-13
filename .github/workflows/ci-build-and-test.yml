@@ -153,12 +153,6 @@ jobs:
           $hash = (Get-FileHash "dist\installer\Suborno-Setup-x64.exe" -Algorithm SHA256).Hash
           Write-Host "Suborno-Setup-x64.exe SHA256: $hash"
 
-      - name: Verify installer blocks missing English (US) prerequisites
-        shell: pwsh
-        run: |
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_installer_en_us_prerequisite.ps1" -InstallerPath "dist\installer\Suborno-Setup-x64.exe"
-          if ($LASTEXITCODE -ne 0) { throw "Installer English (US) prerequisite negative tests failed." }
-
       - name: Upload x64 staged binaries
         uses: actions/upload-artifact@v7
         with:
@@ -274,18 +268,6 @@ jobs:
         with:
           name: suborno-tsf-smoke-tool
           path: build/win-x64-release
-
-      - name: Verify current user has English US and standard keyboard prerequisite
-        shell: pwsh
-        run: |
-          $usEnglish = Get-WinUserLanguageList | Where-Object { $_.LanguageTag -ieq "en-US" } | Select-Object -First 1
-          if (-not $usEnglish) {
-            throw "CI runner lacks English (United States) in the current user language list."
-          }
-          if ($usEnglish.InputMethodTips -notcontains "0409:00000409") {
-            throw "CI runner lacks the standard English (US) keyboard TIP 0409:00000409."
-          }
-          Write-Host "PASS: current user has en-US and standard keyboard TIP 0409:00000409."
 
       - name: Install Suborno 1.0.8 fresh and verify registration
         shell: pwsh
@@ -434,7 +416,7 @@ jobs:
           }
           $legacyProfileCount = @(Get-ChildItem -LiteralPath $legacyLanguageProfileRoot -ErrorAction Stop).Count
           if ($legacyProfileCount -ne 5) {
-            throw "Expected five legacy English (US) profile entries before simulating partial repair; found $legacyProfileCount."
+            throw "Expected five Bengali TSF profile entries under LANGID 0x0845 before simulating partial repair; found $legacyProfileCount."
           }
           Remove-Item -LiteralPath $orphanedTipKey -Recurse -Force
           if (Test-Path -LiteralPath $orphanedTipKey) {
@@ -511,17 +493,20 @@ jobs:
           if (Test-Path $languageProfileRoot) {
             $registeredLanguageIds = @(Get-ChildItem -LiteralPath $languageProfileRoot -ErrorAction Stop | Select-Object -ExpandProperty PSChildName)
           }
-          $requiredLanguageIds = @("0x00000845", "0x00000409")
+          $requiredLanguageIds = @("0x00000845")
+          if (Test-Path (Join-Path $languageProfileRoot "0x00000409")) {
+            throw "Suborno must not register an English (US) TSF language-profile alias under 0x0409."
+          }
           if ($registeredLanguageIds.Count -ne $requiredLanguageIds.Count -or
               @($requiredLanguageIds | Where-Object { $_ -notin $registeredLanguageIds }).Count -ne 0) {
             $foundLanguageIds = if ($registeredLanguageIds.Count -gt 0) { $registeredLanguageIds -join ", " } else { "<none>" }
-            throw "Suborno TSF must register five Borno-compatible Bengali profiles (0x0845) and five hidden en-US session aliases (0x0409); found language roots: $foundLanguageIds"
+            throw "Suborno TSF must register exactly five Borno-compatible Bengali profiles under LANGID 0x0845, with no 0x0409 aliases; found language roots: $foundLanguageIds"
           }
           foreach ($languageId in $requiredLanguageIds) {
             $profileBase = Join-Path $languageProfileRoot $languageId
             foreach ($guid in $profiles) {
               if (-not (Test-Path (Join-Path $profileBase $guid))) {
-                throw "Fresh 1.0.8 profile missing under TSF identity ${languageId}: $guid"
+                throw "Fresh 1.0.8 Bengali profile missing under TSF identity ${languageId}: $guid"
               }
             }
           }
@@ -532,7 +517,7 @@ jobs:
           New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerRemovalSentinel" -Value "delete-me" -PropertyType String -Force | Out-Null
           New-Item -ItemType Directory -Path (Split-Path $sentinelFile) -Force | Out-Null
           Set-Content -LiteralPath $sentinelFile -Value "delete-me"
-          Write-Host "PASS: fresh 1.0.8 installed; COM registration, five 0x0845 profiles, five hidden 0x0409 aliases and uninstall markers verified."
+          Write-Host "PASS: fresh 1.0.8 installed; COM registration, five Bengali 0x0845 profiles and uninstall markers verified."
 
       - name: Verify BornoTSF profile mapping and absence of a Suborno tray indicator
         shell: pwsh
@@ -568,7 +553,7 @@ jobs:
               throw "The five-profile TSF smoke test did not report PASS for $layout."
             }
           }
-          Write-Host "PASS: all five keyboard layouts produced real Bengali text through the Borno-compatible 0x0845 profiles and built-in English (US) substitute."
+          Write-Host "PASS: all five keyboard layouts produced real Bengali text through the Borno-compatible Bengali 0x0845 profiles and built-in English (US) substitute."
 
       - name: Provision VS Code and Windows Terminal for real keyboard E2E
         shell: pwsh
@@ -795,16 +780,6 @@ jobs:
         with:
           name: suborno-setup-x64
           path: dist/installer
-
-      - name: Verify English US prerequisite
-        shell: pwsh
-        run: |
-          $usEnglish = Get-WinUserLanguageList | Where-Object { $_.LanguageTag -ieq "en-US" } | Select-Object -First 1
-          if (-not $usEnglish) { throw "Clean uninstall runner lacks English (United States)." }
-          if ($usEnglish.InputMethodTips -notcontains "0409:00000409") {
-            throw "Clean uninstall runner lacks standard English (US) TIP 0409:00000409."
-          }
-          Write-Host "PASS: clean uninstall runner has en-US and standard keyboard TIP."
 
       - name: Install fresh, seed user data, and verify silent refusal is non-destructive
         shell: pwsh
