@@ -1,47 +1,113 @@
 # Testing & Verification
 
-Suborno IME uses three separate verification levels: portable C++23 engine tests, Windows x64 native build/integration tests, and interactive desktop acceptance. A successful compile alone is not evidence that typing works in a real TSF text store.
+Suborno IME has three independent verification layers: portable C++23 engine
+regressions, Windows x64 native build/TSF/installer tests, and interactive
+desktop acceptance. A successful compile is not evidence that a real editor
+received and committed Bengali text.
 
-## Current registration contract
+## TSF profile contract
 
-- All five Suborno TSF profiles register under Bangla (Bangladesh), LANGID `0x0845`.
-- The five GUIDs map to Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat.
-- The built-in English (US) keyboard `00000409` is assigned as the substitute keyboard layout for each Bengali profile. This is not an English TSF profile alias.
+- All five profiles register under Bangla (Bangladesh), LANGID `0x0845`.
+- Their profile GUIDs map one-to-one to Borno Phonetic, Avro Phonetic, Khipro,
+  National (Jatiyo), and Probhat.
+- Each Bengali TSF profile uses the built-in English (US) keyboard HKL
+  `00000409` as its substitute. This is not an English TSF profile alias.
+- The seven support categories match the pinned BornoTSF reference set.
+- The installer does not install a Bengali language pack or modify the user's
+  preferred-language list. Windows must already expose Bangla (Bangladesh)
+  input locale for the user to select the `0x0845` profile.
 - No hidden `0x0409` compatibility aliases are registered.
-- `GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT` is part of the Borno support-category set.
-- The native Language Bar item uses `GUID_LBI_INPUTMODE`, `TF_LBI_STYLE_SHOWNINTRAY`, and `ITfLangBarItemMgr::AddItem/RemoveItem`.
-- The installer does not install a Bengali language pack or modify the user's preferred-language list.
 - Noto Sans Bengali is a font asset, not a Windows language pack.
 
-## Windows input-language requirement for runtime tests
+## Official Windows TSF behavior
 
-Real typing tests must run with the Bengali TSF profile's language identity active (`0x0845`). Microsoft documents that `ITfInputProcessorProfileMgr::ActivateProfile` fails on a mismatched current input language unless `TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE` is supplied; with that flag, activation is deferred until the requested language is switched. The test harness therefore selects the Bengali TSF language before activating a profile. This is a test-session setting, not an installer action.
+The implementation and test harness must follow these Windows contracts:
 
-A test performed with English (`0x0409`) current and no Bengali language switch can validate registration and the expected activation refusal, but it cannot prove real Bengali TSF typing.
+1. `ITfInputProcessorProfileMgr::ActivateProfile` must receive the matching
+   current input-language identity. A mismatched profile can be rejected;
+   `TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE` defers activation rather than
+   converting a Bengali profile into an English profile.
+2. Use `ITfInputProcessorProfiles::GetActiveLanguageProfile` when asking
+   which profile is active for a specific text-service CLSID. Do not use a
+   generic keyboard-profile query as a substitute for a service-specific
+   identity check.
+3. A test that changes the target application's input language must post
+   `WM_INPUTLANGCHANGEREQUEST` to the actual target window and verify the
+   target GUI thread's resulting HKL. Changing a helper process's HKL does not
+   prove the editor's input context changed.
+4. The Language Bar item must be added during text-service activation and
+   removed during deactivation. Its status, icon and text updates must notify
+   the registered item sink.
 
-## Latest evidence and status
+References:
+- [ITfInputProcessorProfileMgr::ActivateProfile](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofilemgr-activateprofile)
+- [ITfInputProcessorProfiles::GetActiveLanguageProfile](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofiles-getactivelanguageprofile)
+- [ITfInputProcessorProfileMgr::GetActiveProfile](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofilemgr-getactiveprofile)
+- [WM_INPUTLANGCHANGEREQUEST](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-inputlangchangerequest)
+- [Text Services Framework Language Bar](https://learn.microsoft.com/en-us/windows/win32/tsf/language-bar)
+- [ITfLangBarItemMgr](https://learn.microsoft.com/en-us/windows/win32/api/ctfutb/nn-ctfutb-itflangbaritemmgr)
 
-- Previous Run #444: Linux and Windows build/integration jobs passed; desktop mapping and WordPad typing failed under the earlier English-current-session test path.
-- The failure report stated that the Bengali `0x0845` profile could not be activated while the current Windows input language remained unchanged.
-- A new CI test step now asks TSF to set the current input LANGID to `0x0845` on the disposable hosted runner before real typing. Latest full CI must pass before claiming the updated E2E path works.
+## Required E2E evidence
+
+The Windows E2E harness must gather all of the following for each applicable
+profile/application pair:
+
+- Correct input language identity (`0x0845`) in the target app's GUI thread.
+- Target-process TSF activation trace with the full profile GUID.
+- Actual physical-keyboard input, not just synthetic engine output.
+- Unicode readback from the editor/document/terminal after composition commits.
+- Correct active-layout behavior after physical Top Bar or Language Bar selection.
+- For upgrade/uninstall tests: locked-DLL refusal with no side effects, retry
+  after releasing the holder, immediate file/COM cleanup, reinstall and a
+  second successful uninstall.
+
+A diagnostic trace from the profile-selection helper is not a substitute for
+a trace from the target application. A workflow step must not report PASS when
+it only proves that the helper process activated the TIP.
+
+## Current PR #10 evidence
+
+PR [#10 — BornoTSF 1:1 profile and Language Bar port](https://github.com/jubayerhossaindev/banglaime/pull/10)
+is intentionally kept as a Draft until its exact head passes the full Windows
+workflow.
+
+Earlier PR-head failures exposed two test-harness defects:
+
+- The fresh verifier used `GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD)` after
+  changing its own input context. That queried the verifier's keyboard-layout
+  profile rather than the Suborno service profile, and the verifier's language
+  preparation could itself mutate the session profile. The verifier now makes
+  a side-effect-free, service-specific
+  `GetActiveLanguageProfile(SubornoTSFCLSID, ...)` query, following the
+  BornoTSF startup pattern.
+- WordPad's input-language request was sent to its top-level frame after the
+  Rich Edit child had focus. The test now posts the request to the focused
+  Rich Edit window and checks that thread's resulting HKL.
+
+Additional PR changes add the full profile GUID to TSF diagnostic records,
+target-process activation assertions for desktop clients, a diagnostic artifact
+for the physical Top Bar test, and required-result checks aligned with the
+current report format. These changes are **source changes awaiting exact-head
+runtime proof**; they are not PASS claims.
 
 ## Release gates
 
 | Gate | Required evidence | Status |
 |---|---|---|
-| Linux C++23 engine tests | CMake build, CTest, direct g++ `-std=c++23 -Werror` suite | PASS in earlier run #444; latest head pending |
-| Windows x64 strict build | MSVC C++23 /W4 /WX for engine, TSF, host and smoke test | PASS in earlier run #444; latest head pending |
-| Windows CTest | All configured native tests pass | PASS in earlier run #444; latest head pending |
-| COM DLL exports | Required exports verified by dumpbin | PASS in earlier run #444; latest head pending |
-| Tray lifecycle | `--tray` starts and `--quit` exits | PASS in earlier run #444; latest head pending |
-| Installer compilation | Suborno-Setup-x64.exe builds without warnings | PASS in earlier run #444; latest head pending |
-| Profile registration | Five GUIDs exist only under Bengali `0x0845`; no `0x0409` alias root | CI check included; latest head pending |
-| Substitute mapping | Each Bengali GUID maps to built-in US HKL `00000409` | CI check included; latest head pending |
-| Language Bar | Support category, input-mode item, visibility and menu behavior | Source implemented; latest runtime verification pending |
-| TSF typing smoke test | Five layouts type Bengali text with current input LANGID `0x0845` | Latest head pending |
-| Desktop E2E | Notepad, browsers, VS Code, Windows Terminal and WordPad | Latest head pending |
-| Upgrade/uninstall E2E | TSF profiles removed and reinstall succeeds without reboot | PASS in earlier run #444; latest head pending |
-| Mixed-DPI and accessibility | Per-monitor DPI, UI Automation and keyboard-only checks | Pending desktop acceptance |
+| Linux C++23 engine suite | CMake build, CTest, direct `g++ -std=c++23 -Werror` suite | Pending exact PR head |
+| Windows x64 strict build | MSVC C++23 /W4 /WX for engine, TSF, host and smoke tool | Pending exact PR head |
+| Windows CTest and COM exports | Native tests and required DLL exports | Pending exact PR head |
+| TSF profile registration | Five exact GUIDs under `0x0845`, no `0x0409` aliases | Pending exact PR head |
+| Service-specific active-profile query | Exact active Suborno CLSID/GUID via `GetActiveLanguageProfile` | Pending exact PR head |
+| Language Bar | Add/remove, visibility, click, submenu actions, icon/text and compartment updates | Source implemented; interactive proof pending |
+| Five-layout typing | Real keyboard input and Unicode readback for all five layouts | Pending exact PR head |
+| Desktop applications | WordPad, Notepad, Chrome, Edge, VS Code and Windows Terminal | Pending exact PR head |
+| Physical Top Bar | Mouse click → selected layout → target-process TSF activation → Unicode readback | Pending exact PR head |
+| Upgrade/uninstall lifecycle | Locked-DLL refusal, retry, complete cleanup, immediate reinstall and second uninstall | Pending exact PR head |
+| Windows 10 and Windows 11 acceptance | Separate OS-version runtime tests | Pending |
+| Mixed DPI and accessibility | Multi-monitor placement, UI Automation, keyboard-only and touch-keyboard checks | Pending |
 | Authenticode signing | Trusted publisher signature and timestamp | Pending signing certificate |
 
-Hosted-runner Rich Edit tests validate a TSF text-store path. They do not replace acceptance in every editor, browser, mixed-DPI setup, or accessibility workflow.
+A green build job alone does not satisfy the typing, Language Bar, or release
+gates. Do not mark this project 100% BornoTSF-parity or production-ready until
+the full exact-head E2E and remaining OS-version/accessibility acceptance pass.
