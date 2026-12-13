@@ -357,12 +357,16 @@ STDMETHODIMP SubornoTSF::Deactivate() {
     pThreadMgr_->Release();
     pThreadMgr_ = nullptr;
   }
+  if (pDocMgrLastFocused_) {
+    pDocMgrLastFocused_->Release();
+    pDocMgrLastFocused_ = nullptr;
+  }
   tfClientId_ = TF_CLIENTID_NULL;
   return S_OK;
 }
 
-STDMETHODIMP SubornoTSF::OnInitDocumentMgr(_In_ ITfDocumentMgr* /*pDocMgr*/) { return S_OK; }
-STDMETHODIMP SubornoTSF::OnUninitDocumentMgr(_In_ ITfDocumentMgr* /*pDocMgr*/) { return S_OK; }
+STDMETHODIMP SubornoTSF::OnInitDocumentMgr(_In_ ITfDocumentMgr* /*pDocMgr*/) { return E_NOTIMPL; }
+STDMETHODIMP SubornoTSF::OnUninitDocumentMgr(_In_ ITfDocumentMgr* /*pDocMgr*/) { return E_NOTIMPL; }
 
 STDMETHODIMP SubornoTSF::OnSetFocus(_In_ ITfDocumentMgr* pDocMgrFocus,
                                     _In_ ITfDocumentMgr* /*pDocMgrPrevFocus*/) {
@@ -375,11 +379,18 @@ STDMETHODIMP SubornoTSF::OnSetFocus(_In_ ITfDocumentMgr* pDocMgrFocus,
         pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
     (void)keyboardOpen.SetBool(TRUE);
   }
+
+  if (pDocMgrLastFocused_) {
+    pDocMgrLastFocused_->Release();
+    pDocMgrLastFocused_ = nullptr;
+  }
+  pDocMgrLastFocused_ = pDocMgrFocus;
+  if (pDocMgrLastFocused_) pDocMgrLastFocused_->AddRef();
   return S_OK;
 }
 
-STDMETHODIMP SubornoTSF::OnPushContext(_In_ ITfContext* /*pContext*/) { return S_OK; }
-STDMETHODIMP SubornoTSF::OnPopContext(_In_ ITfContext* /*pContext*/) { return S_OK; }
+STDMETHODIMP SubornoTSF::OnPushContext(_In_ ITfContext* /*pContext*/) { return E_NOTIMPL; }
+STDMETHODIMP SubornoTSF::OnPopContext(_In_ ITfContext* /*pContext*/) { return E_NOTIMPL; }
 
 STDMETHODIMP SubornoTSF::OnEndEdit(_In_ ITfContext* /*pContext*/,
                                    TfEditCookie /*ecReadOnly*/,
