@@ -196,21 +196,9 @@ STDMETHODIMP LangBarItemButton::GetIcon(_Out_ HICON* phIcon) {
 
 STDMETHODIMP LangBarItemButton::GetText(_Out_ BSTR* pbstrText) {
   if (!pbstrText) return E_INVALIDARG;
-
-  const wchar_t* text = L"বর্ণ";
-  switch (g_currentLayout.load()) {
-    case 1: text = L"বর্ণ"; break;
-    case 2: text = L"ক্ষিপ্র"; break;
-    case 3: text = L"অভ্র"; break;
-    case 5: text = L"জাতীয়"; break;
-    case 6: text = L"প্রভাত"; break;
-    default: text = L"বর্ণ"; break;
-  }
-
-  *pbstrText = SysAllocString(text);
+  *pbstrText = SysAllocString(L"Suborno");
   return (*pbstrText != nullptr) ? S_OK : E_OUTOFMEMORY;
 }
-
 STDMETHODIMP LangBarItemButton::AdviseSink(_In_ REFIID riid,
                                            _In_ IUnknown* punk,
                                            _Out_ DWORD* pdwCookie) {
