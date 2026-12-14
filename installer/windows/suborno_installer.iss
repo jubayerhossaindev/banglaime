@@ -248,13 +248,13 @@ begin
 end;
 
 function RemoveLegacyTsfProfiles(): Boolean;
-const
-  ProfileRoot = 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile';
 begin
   Result := True;
   if HasAnyTsfProfile() then
   begin
-    Result := RegDeleteKeyIncludingSubkeys(HKLM64, ProfileRoot);
+    Result := RegDeleteKeyIncludingSubkeys(
+      HKLM64,
+      'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile');
     if not Result then
       Log('ERROR: Could not remove the remaining legacy TSF LanguageProfile registry tree.');
   end;
