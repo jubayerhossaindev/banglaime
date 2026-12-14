@@ -7,11 +7,12 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <commctrl.h>
-#include <msctf.h>
-#include <objbase.h>
-#include <shellapi.h>
-#include <windows.h>
+#include <windows.h> // NOLINT(build/include_order): windows.h must precede other Windows headers
+
+#include <commctrl.h> // NOLINT(build/include_order)
+#include <msctf.h>    // NOLINT(build/include_order)
+#include <objbase.h>  // NOLINT(build/include_order)
+#include <shellapi.h> // NOLINT(build/include_order)
 
 #include <algorithm>
 #include <memory>
