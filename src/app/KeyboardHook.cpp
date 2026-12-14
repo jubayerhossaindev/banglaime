@@ -18,19 +18,6 @@ using suborno::engine::LayoutShortcut;
 
 KeyboardHook* KeyboardHook::activeInstance_ = nullptr;
 
-namespace {
-
-bool IsKeyDown(int virtualKey) {
-  return (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
-}
-
-bool IsModifierDown() {
-  return IsKeyDown(VK_CONTROL) || IsKeyDown(VK_MENU) ||
-         IsKeyDown(VK_LWIN) || IsKeyDown(VK_RWIN);
-}
-
-}  // namespace
-
 KeyboardHook::~KeyboardHook() {
   Stop();
 }
@@ -47,6 +34,10 @@ bool KeyboardHook::Start(HINSTANCE instance,
   }
 
   instance_ = instance;
+  controlDown_ = false;
+  altDown_ = false;
+  shiftDown_ = false;
+  windowsKeyDown_ = false;
   settings_ = settings;
   engine_.SetSettings(settings_);
   imeStateChanged_ = std::move(imeStateChanged);
@@ -103,6 +94,10 @@ bool KeyboardHook::Stop() noexcept {
   hook_ = nullptr;
   const BOOL unhooked = UnhookWindowsHookEx(hook);
   if (activeInstance_ == this) activeInstance_ = nullptr;
+  controlDown_ = false;
+  altDown_ = false;
+  shiftDown_ = false;
+  windowsKeyDown_ = false;
   return unhooked != FALSE;
 }
 
@@ -126,14 +121,18 @@ LRESULT CALLBACK KeyboardHook::HookProc(int code, WPARAM wParam, LPARAM lParam) 
 }
 
 LRESULT KeyboardHook::HandleKey(int code, WPARAM wParam, LPARAM lParam) {
-  if (code != HC_ACTION ||
-      (wParam != WM_KEYDOWN && wParam != WM_SYSKEYDOWN) ||
-      lParam == 0) {
+  if (code != HC_ACTION || lParam == 0) {
     return false;
   }
 
   const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
   if (key->dwExtraInfo == kInjectedInputTag) return false;
+  const bool keyDown = wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN;
+  const bool keyUp = wParam == WM_KEYUP || wParam == WM_SYSKEYUP;
+  if (!keyDown && !keyUp) return false;
+  UpdateModifierState(key->vkCode, keyDown,
+                      (key->flags & LLKHF_EXTENDED) != 0);
+  if (!keyDown) return false;
 
   HWND foreground = GetForegroundWindow();
   if (foreground) {
@@ -157,7 +156,7 @@ LRESULT KeyboardHook::HandleKey(int code, WPARAM wParam, LPARAM lParam) {
   }
   if (!settings_.imeEnabled) return false;
 
-  const bool ctrl = IsKeyDown(VK_CONTROL);
+  const bool ctrl = controlDown_;
   if (ctrl && wParam == VK_BACK && engine_.IsComposing()) {
     engine_.ProcessCancel();
     ReplaceComposition({});
@@ -200,11 +199,46 @@ LRESULT KeyboardHook::HandleKey(int code, WPARAM wParam, LPARAM lParam) {
   return false;
 }
 
+void KeyboardHook::UpdateModifierState(UINT virtualKey,
+                                      bool keyDown,
+                                      bool extended) {
+  switch (virtualKey) {
+    case VK_CONTROL:
+    case VK_LCONTROL:
+    case VK_RCONTROL:
+      controlDown_ = keyDown;
+      break;
+    case VK_MENU:
+    case VK_LMENU:
+    case VK_RMENU:
+      altDown_ = keyDown;
+      break;
+    case VK_SHIFT:
+    case VK_LSHIFT:
+    case VK_RSHIFT:
+      shiftDown_ = keyDown;
+      break;
+    case VK_LWIN:
+    case VK_RWIN:
+      windowsKeyDown_ = keyDown;
+      break;
+    default:
+      break;
+  }
+
+  if (virtualKey == VK_CONTROL && extended) controlDown_ = keyDown;
+  if (virtualKey == VK_MENU && extended) altDown_ = keyDown;
+}
+
+bool KeyboardHook::IsModifierDown() const noexcept {
+  return controlDown_ || altDown_ || windowsKeyDown_;
+}
+
 bool KeyboardHook::IsToggleShortcut(WPARAM key) const {
-  const bool ctrl = IsKeyDown(VK_CONTROL);
-  const bool alt = IsKeyDown(VK_MENU);
-  const bool shift = IsKeyDown(VK_SHIFT);
-  const bool win = IsKeyDown(VK_LWIN) || IsKeyDown(VK_RWIN);
+  const bool ctrl = controlDown_;
+  const bool alt = altDown_;
+  const bool shift = shiftDown_;
+  const bool win = windowsKeyDown_;
 
   switch (settings_.layoutShortcut) {
     case LayoutShortcut::F1: return key == VK_F1 && !ctrl && !alt && !shift;

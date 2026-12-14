@@ -37,6 +37,8 @@ class KeyboardHook {
  private:
   static LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam);
   LRESULT HandleKey(int code, WPARAM wParam, LPARAM lParam);
+  void UpdateModifierState(UINT virtualKey, bool keyDown, bool extended);
+  bool IsModifierDown() const noexcept;
   bool IsToggleShortcut(WPARAM key) const;
   wchar_t TranslateVirtualKey(UINT key, UINT scanCode) const;
   void ToggleIme();
@@ -54,6 +56,10 @@ class KeyboardHook {
   HKL keyboardLayout_ = nullptr;
   HWND compositionWindow_ = nullptr;
   DWORD processId_ = 0;
+  bool controlDown_ = false;
+  bool altDown_ = false;
+  bool shiftDown_ = false;
+  bool windowsKeyDown_ = false;
   ImeStateChanged imeStateChanged_;
   suborno::engine::SettingsState settings_;
   suborno::engine::ImeEngine engine_;
