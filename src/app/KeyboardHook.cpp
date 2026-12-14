@@ -347,18 +347,23 @@ bool KeyboardHook::SendCompositionInput(
   const size_t inputUnitCount = backspaceCount + utf16.size();
   if (inputUnitCount == 0) return true;
 
+  const UINT backspaceScanCode =
+      backspaceCount == 0 ? 0 : MapVirtualKeyW(VK_BACK, MAPVK_VK_TO_VSC);
+  if (backspaceCount > 0 && backspaceScanCode == 0) return false;
+
   std::vector<INPUT> inputs(inputUnitCount * 2);
   size_t inputIndex = 0;
   for (size_t i = 0; i < backspaceCount; ++i) {
     INPUT& down = inputs[inputIndex++];
     down.type = INPUT_KEYBOARD;
-    down.ki.wVk = VK_BACK;
+    down.ki.wScan = static_cast<WORD>(backspaceScanCode);
+    down.ki.dwFlags = KEYEVENTF_SCANCODE;
     down.ki.dwExtraInfo = kInjectedInputTag;
 
     INPUT& up = inputs[inputIndex++];
     up.type = INPUT_KEYBOARD;
-    up.ki.wVk = VK_BACK;
-    up.ki.dwFlags = KEYEVENTF_KEYUP;
+    up.ki.wScan = static_cast<WORD>(backspaceScanCode);
+    up.ki.dwFlags = KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP;
     up.ki.dwExtraInfo = kInjectedInputTag;
   }
   for (const char16_t character : utf16) {

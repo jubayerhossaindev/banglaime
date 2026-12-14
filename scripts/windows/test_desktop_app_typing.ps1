@@ -498,15 +498,15 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       Write-TopbarProgress "Notepad: $($p.Name) profile selected; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 200
+      if($UseTopbar -and $p.Name -eq "Borno Phonetic") {
+        Save-TaskbarScreenshot "01-notepad-borno.png"
+      }
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
       $actual=[IO.File]::ReadAllText($file)
       if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Notepad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
       $report.Add("[PASS] Notepad .txt - $($p.Name) - $actual")
-      if($UseTopbar -and $p.Name -eq "Borno Phonetic") {
-        Save-TaskbarScreenshot "01-notepad-borno.png"
-      }
       Write-TopbarProgress "Notepad: PASS for $($p.Name); verified '$actual'."
       Write-Host "[PASS] Notepad .txt - $($p.Name)"
     } finally {
