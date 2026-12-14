@@ -375,7 +375,7 @@ public static class SubornoPhysicalKeyboard {
     mouse_event(0x0002,0,0,0,UIntPtr.Zero);
     mouse_event(0x0004,0,0,0,UIntPtr.Zero);
     Thread.Sleep(150);
-    if(requestBengaliLanguage) RequestBengaliInputLanguage(h);
+    if(requestBengaliLanguage) RequestBengaliInputLanguage(h,ActivateUS());
   }
   public static void ClickTextEditor(IntPtr editor) {
     if(editor==IntPtr.Zero) throw new Exception("Text editor HWND is zero.");
