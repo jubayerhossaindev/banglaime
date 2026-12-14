@@ -14,8 +14,8 @@ Suborno IME uses **Inno Setup 6** (`ISCC.exe`) as its official packaging and dis
 
 | Source (from `dist\staging-x64\`) | Destination | Flags |
 | --- | --- | --- |
-| `Suborno.exe` | `{app}\Suborno.exe` | `ignoreversion restartreplace` |
-| `SubornoTSF.dll` | `{app}\SubornoTSF.dll` | `ignoreversion restartreplace regserver 64bit` |
+| `Suborno.exe` | `{app}\Suborno.exe` | `ignoreversion` |
+| `SubornoTSF.dll` | `{app}\SubornoTSF.dll` | `ignoreversion 64bit`; used to unregister legacy installations |
 | `LICENSE.md` | `{app}\LICENSE.md` | `ignoreversion` |
 | `assets\dictionaries\ac.json` | `{app}\assets\dictionaries\ac.json` | `ignoreversion` |
 | `assets\layouts\bn-khipro.mim` | `{app}\assets\layouts\bn-khipro.mim` | `ignoreversion` |
@@ -38,16 +38,13 @@ No `.pdb` debug symbols, build folders, source files, or `System32`/`SysWOW64` D
    - The payload does not use `restartreplace`: locked binaries must be closed by Restart Manager or installation fails cleanly. No reboot-deferred replacement is scheduled.
    - Automatic restart is explicitly disabled (`AlwaysRestart=no`, `RestartIfNeededByRun=no`).
    - Because the decision is based on the files in use, it works with the selected `{app}` directory, including custom paths. No nested installer-launched copy of `Suborno.exe` is required.
-3. **`DllRegisterServer` during install/upgrade**:
-   - Registers the five Suborno TSF profiles only under the existing English (United States) language ID, `0x0409`, using stable profile GUIDs ...E501 through ...E505.
-   - Uses the built-in US keyboard HKL for physical-key translation.
-   - Does not add a Windows language, install a Bengali language pack, or perform cross-language profile migration.
-4. **CurStepChanged(ssPostInstall)**:
-   - Verifies the COM InProcServer32 path and all five English (United States) TSF profile registry keys.
-   - Fails installation verification if any required `0x0409` profile is missing.
-5. **[UninstallRun]**:
+3. **CurStepChanged(ssPostInstall)**:
+   - Calls the legacy DLL's `DllUnregisterServer` to remove old Suborno COM/TSF registrations.
+   - Removes any remaining `LanguageProfile` registry tree for the legacy Suborno CLSID and verifies that both it and the COM InProcServer32 key are absent.
+   - Fails installation if legacy profiles cannot be removed.
+4. **[UninstallRun]**:
    - Sends Suborno.exe --quit and waits for the tray process to exit before Inno unregisters and removes the TSF DLL.
-   - Unregisters the five profiles attached to English (United States), `0x0409`.
+   - Retries legacy Suborno COM/TSF unregistration.
    - Preserves per-user settings and custom dictionaries. The shared Noto Sans Bengali font intentionally remains installed.
 
 Per-user autostart is configured by the native Settings UI. The machine-wide installer does not write to `HKCU`, avoiding cross-user profile corruption and the Inno Setup per-user-area compiler warning.

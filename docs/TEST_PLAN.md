@@ -18,14 +18,14 @@
    - BCC National/Jatiyo keymap verification, Probhat keymap verification.
    - Normal vs Traditional typing styles (pre-base `ি/ে/ৈ` before 1, 2, and 3+ consonant conjuncts, `ো/ৌ` synthesis, reph, `্র`/`্য` reordering).
 6. **IME Session & Performance Suite (`tests/test_ime_engine.cpp`)**:
-   - Composition start/update/commit/cancel, backspace, Ctrl+Backspace, candidate generation, `Ctrl+Alt+B` switching without text loss, throughput/latency microbenchmarks.
+   - Composition start/update/commit/cancel, backspace, candidate generation, IME enable/disable, throughput/latency microbenchmarks.
 7. **Golden Regression Corpus (`tests/test_golden_corpus.cpp`)**:
    - Common words, conjunct-heavy words, proper nouns, full sentences, Bangla/English mixed text, punctuation, digits, edge cases.
 
 ## 2. Windows Runtime & Installer Verification Matrix (Requires Windows 10/11 x64 + MSVC + ISCC)
 
-- Live `SubornoTSF.dll` COM + TSF registration & cleanup (`regsvr32`, `ITfInputProcessorProfileMgr`).
-- Typing in Notepad, Word, VS Code, Chrome, Edge.
-- Per-Monitor DPI CandidateWindow positioning and UI Automation accessibility.
-- `Suborno-Setup-x64.exe` fresh install, upgrade, reinstall, silent install (`/VERYSILENT`), uninstall, user data preservation, failure rollback.
-- Marked `BLOCKED` in this Linux container with exact reproduction commands for Windows verification.
+- Build the Win32 host and legacy TSF DLL; verify the installer does not register the DLL and removes legacy COM/profile keys.
+- With the Suborno host running, select Borno and Avro from the Top Bar and verify Bengali Unicode in Notepad, WordPad, VS Code, Chrome, Edge, and Windows Terminal.
+- Capture and visually inspect five full-desktop screenshots, including the taskbar, for an unwanted Windows input indicator.
+- Verify clean install, upgrade from a previous TSF-based release, silent install (`/VERYSILENT`), uninstall, user-data preservation, and failure rollback.
+- Secure-desktop, elevated-app, mixed-DPI, and accessibility behavior require additional manual Windows acceptance.

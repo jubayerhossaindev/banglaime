@@ -1,16 +1,16 @@
 # Keyboard Layouts & Shortcuts
 
-Suborno IME supports five Bangla keyboard layouts with a unified global toggle shortcut (`Ctrl+Alt+B`).
+Suborno supports five Bangla keyboard layouts. Keep its tray host running and select the active layout from the Suborno Top Bar.
 
 ## Global Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl + Alt + B` | Toggle Bangla typing vs. English passthrough (commits active composition safely) |
-| `Win + Space` | Switch Windows input language / TSF profile |
-| `Up` / `Down` / `Tab` | Navigate candidate popup (when multiple candidates are visible) |
-| `Space` / `Enter` | Commit selected candidate and insert space/newline |
-| `Esc` / `Ctrl + Backspace` | Cancel active composition buffer |
+| Configured IME shortcut (default `F10`) | Toggle Bangla typing vs. English passthrough |
+| `Space` / `Enter` | Commit active transliteration, then pass the key to the target application |
+| `Esc` / `Ctrl + Backspace` | Cancel active composition |
+
+`Win + Space` switches Windows input methods; Suborno does not register a Windows input profile. Candidate selection via the old TSF candidate popup is not part of the current app-hook input path.
 
 ---
 
@@ -20,7 +20,7 @@ Suborno IME supports five Bangla keyboard layouts with a unified global toggle s
 - **Special Consonants & Signs**: `k`/`kh`/`g`/`gh`, `Ng` = ঙ, `NG` = ঞ, `ng` = ং, `T`/`Th`/`D`/`Dh`/`N`, `t`/`th`/`d`/`dh`/`n`, `R` = ড়, `Rh` = ঢ়, `S`/`sh` = শ, `Sh` = ষ, `TH`/`X`/`t`` ` = ৎ, `xx` = ঁ, `::` = ঃ.
 - **Conjuncts & Reph**: `kkh` -> ক্ষ, `jNG` -> জ্ঞ, `rr` -> Reph (`র্`), e.g., `korrmo` -> কর্ম, `suborrNo` -> সুবর্ণ.
 - **Escaping to English**: `\` after a token preserves literal backslash; `\\` outputs preceding text as literal ASCII (e.g., `english\\` -> `english`).
-- **Auto-Correct**: Uses `assets/dictionaries/ac.json` (can be toggled in Settings or Candidate Window).
+- **Auto-Correct**: Uses `assets/dictionaries/ac.json` (can be toggled in Settings).
 
 ## 2. Avro Phonetic
 

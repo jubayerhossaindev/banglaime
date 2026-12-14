@@ -23,10 +23,10 @@
 #include "../tsf/Globals.h"
 #include "../tsf/RegKey.h"
 #include "../tsf/SettingsStore.h"
-#include "../tsf/ProfileActivation.h"
 #include "../tsf/Theme.h"
 #include "AboutWindow.h"
 #include "AppController.h"
+#include "KeyboardHook.h"
 #include "LayoutEditorWindow.h"
 #include "OskWindow.h"
 #include "SettingsWindow.h"
@@ -116,15 +116,28 @@ class AppHost final : public suborno::app::IAppController {
     aboutWin_ = std::make_unique<suborno::app::AboutWindow>(hInst_);
 
     topbar_->Create();
-    EnsureAutoStartConfigured();
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
-    if (activationResult != S_OK) {
-      OutputDebugStringW(L"Suborno: failed to restore the selected TSF profile at startup.\n");
+    keyboardHook_ = std::make_unique<suborno::app::KeyboardHook>();
+    std::wstring hookError;
+    if (!keyboardHook_->Start(
+            hInst_, settings_, suborno::tsf::GetModuleDirectory(hInst_),
+            [this](bool enabled) {
+              settings_.imeEnabled = enabled;
+              PersistAndSync();
+            },
+            hookError)) {
+      MessageBoxW(hwndHost_, hookError.c_str(), L"Suborno - Keyboard Input",
+                  MB_OK | MB_ICONERROR);
+      Shutdown();
+      return false;
     }
+    EnsureAutoStartConfigured();
     return true;
   }
 
   void Shutdown() {
+    if (keyboardHook_ && !keyboardHook_->Stop()) {
+      OutputDebugStringW(L"Suborno: failed to uninstall the keyboard input handler.\n");
+    }
     if (topbar_) topbar_->Destroy();
     if (settingsWin_) settingsWin_->Destroy();
     if (oskWin_) oskWin_->Destroy();
@@ -162,6 +175,7 @@ class AppHost final : public suborno::app::IAppController {
                      bool autoStartEnabled) override {
     settings_ = newState;
     suborno::engine::ClampSettings(settings_);
+    if (keyboardHook_) keyboardHook_->SetSettings(settings_);
     SettingsStore::Save(settings_);
     if (updateAutoStart && !SetAutoStartEnabled(autoStartEnabled)) {
       MessageBoxW(hwndHost_,
@@ -185,15 +199,6 @@ class AppHost final : public suborno::app::IAppController {
   }
 
   void SetLayoutAndStyle(LayoutId layout, TypingStyle style) override {
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout);
-    if (activationResult != S_OK) {
-      const std::wstring message =
-          std::wstring(L"Windows could not activate the selected Suborno keyboard layout.\n\n") +
-          L"Make sure Suborno is installed correctly and English (United States) is available.\n\nHRESULT (decimal): " +
-          std::to_wstring(static_cast<long>(activationResult));
-      MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Activation Failed", MB_OK | MB_ICONERROR);
-      return;
-    }
     settings_.currentLayout = layout;
     settings_.typingStyle = style;
     settings_.imeEnabled = true;
@@ -325,6 +330,7 @@ class AppHost final : public suborno::app::IAppController {
 
   void PersistAndSync() {
     SettingsStore::Save(settings_);
+    if (keyboardHook_) keyboardHook_->SetSettings(settings_);
     SettingsStore::NotifySettingsChanged();
     BroadcastRefreshToWindows();
   }
@@ -453,6 +459,7 @@ class AppHost final : public suborno::app::IAppController {
 
     if (self->wmSettingsChanged_ != 0 && msg == self->wmSettingsChanged_) {
       self->settings_ = SettingsStore::Load();
+      if (self->keyboardHook_) self->keyboardHook_->SetSettings(self->settings_);
       self->BroadcastRefreshToWindows();
       return 0;
     }
@@ -490,6 +497,7 @@ class AppHost final : public suborno::app::IAppController {
   UINT wmSettingsChanged_ = 0;
   SettingsState settings_;
 
+  std::unique_ptr<suborno::app::KeyboardHook> keyboardHook_;
   std::unique_ptr<suborno::app::TopbarWindow> topbar_;
   std::unique_ptr<suborno::app::SettingsWindow> settingsWin_;
   std::unique_ptr<suborno::app::OskWindow> oskWin_;

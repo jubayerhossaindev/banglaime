@@ -5,7 +5,8 @@ param(
   [Parameter(Mandatory=$false)][switch]$OnlyWordPad,
   [Parameter(Mandatory=$false)][switch]$UseTopbar,
   [Parameter(Mandatory=$false)][string]$SubornoExePath,
-  [Parameter(Mandatory=$false)][string]$ProgressLogPath
+  [Parameter(Mandatory=$false)][string]$ProgressLogPath,
+  [Parameter(Mandatory=$false)][string]$ScreenshotDirectory
 )
 $ErrorActionPreference = "Stop"
 if ([string]::IsNullOrWhiteSpace($ProgressLogPath)) { $ProgressLogPath = ($ReportPath + ".progress.log") }
@@ -22,6 +23,29 @@ if ($UseTopbar) {
 }
 Add-Type -AssemblyName System.Windows.Forms
 Write-TopbarProgress "Windows Forms assembly loaded."
+if (-not [string]::IsNullOrWhiteSpace($ScreenshotDirectory)) {
+  Add-Type -AssemblyName System.Drawing
+}
+
+function Save-TaskbarScreenshot([string]$Name) {
+  if ([string]::IsNullOrWhiteSpace($ScreenshotDirectory)) { return }
+  if (-not (Test-Path -LiteralPath $ScreenshotDirectory)) {
+    New-Item -ItemType Directory -Path $ScreenshotDirectory -Force | Out-Null
+  }
+  $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $bitmap = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+  $path = Join-Path $ScreenshotDirectory $Name
+  try {
+    $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+    $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+  } finally {
+    $graphics.Dispose()
+    $bitmap.Dispose()
+  }
+  $report.Add("[SCREENSHOT] $path")
+  Write-TopbarProgress "Saved desktop/taskbar screenshot: $path"
+}
 
 $code = @'
 using System;
@@ -195,8 +219,8 @@ $profiles = @(
   @{Name="Probhat";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}";Input="baLla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")}
 )
 $report = New-Object System.Collections.Generic.List[string]
-$report.Add("Suborno real desktop typing tests; LANGID=0x0409")
-Write-TopbarProgress "Preparing E2E profile list and loading English (US) keyboard."
+$report.Add("Suborno real desktop typing tests.")
+Write-TopbarProgress "Preparing E2E layout list and loading English (US) keyboard."
 $hkl = [SubornoPhysicalKeyboard]::ActivateUS()
 Write-TopbarProgress "English (US) keyboard layout activated for physical keystroke injection."
 $activator = $null
@@ -204,16 +228,12 @@ if($UseTopbar) {
   if([string]::IsNullOrWhiteSpace($SubornoExePath)) {
     throw "-SubornoExePath is required when -UseTopbar is specified."
   }
-  if([string]::IsNullOrWhiteSpace($ProfileActivator)) {
-    throw "-ProfileActivator is required as the read-only TSF verifier when -UseTopbar is specified."
-  }
   $SubornoExePath = (Resolve-Path -LiteralPath $SubornoExePath).Path
-  $profileVerifier = (Resolve-Path -LiteralPath $ProfileActivator).Path
   $profiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic","Avro Phonetic") })
   if($profiles.Count -ne 2) {
     throw "Top Bar E2E must include exactly the Borno and Avro profiles."
   }
-  $report.Add("Activation path: physical Top Bar mouse clicks; read-only TSF profile verification.")
+  $report.Add("Activation path: physical Top Bar mouse clicks; app-owned global keyboard hook.")
   $report.Add("Layouts: Borno Phonetic, Avro Phonetic")
   Write-TopbarProgress "Top Bar mode configured with exactly two profiles: Borno and Avro."
 } else {
@@ -395,11 +415,8 @@ function Select-Layout-FromTopbar($p) {
     throw "The Top Bar layout menu remained open after selecting $($p.Name)."
   }
   Start-Sleep -Milliseconds 500
-  Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
-  Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
-  $report.Add("[PASS] TSF read-only query confirmed active profile: $($p.Name).")
   $report.Add("[PASS] Top Bar click selected $($p.Name).")
-  Write-Host "[PASS] TSF read-only query confirmed active profile: $($p.Name)."
+  Write-Host "[PASS] Top Bar click selected $($p.Name)."
 }
 
 function Stop-ActivationHost {
@@ -487,6 +504,9 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       $actual=[IO.File]::ReadAllText($file)
       if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Notepad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
       $report.Add("[PASS] Notepad .txt - $($p.Name) - $actual")
+      if($UseTopbar -and $p.Name -eq "Borno Phonetic") {
+        Save-TaskbarScreenshot "01-notepad-borno.png"
+      }
       Write-TopbarProgress "Notepad: PASS for $($p.Name); verified '$actual'."
       Write-Host "[PASS] Notepad .txt - $($p.Name)"
     } finally {
@@ -513,12 +533,12 @@ function Test-Browser(
 ) {
   if(!(Test-Path $driverPath)){throw "$browser driver not found: $driverPath"}
   Write-TopbarProgress "${browser}: starting WebDriver/browser session."
-  $title="Suborno TSF Browser Typing Validation"
+  $title="Suborno Browser Typing Validation"
   $htmlPath=Join-Path $env:RUNNER_TEMP "suborno-browser-typing.html"
   $html=@"
 <!doctype html><html><head><meta charset="utf-8"><title>$title</title></head><body>
-<label for="tsf-input">Suborno TSF input</label><input id="tsf-input" aria-label="Suborno TSF input">
-<label for="tsf-area">Suborno TSF textarea</label><textarea id="tsf-area" aria-label="Suborno TSF textarea"></textarea>
+<label for="tsf-input">Suborno input</label><input id="tsf-input" aria-label="Suborno input">
+<label for="tsf-area">Suborno textarea</label><textarea id="tsf-area" aria-label="Suborno textarea"></textarea>
 </body></html>
 "@
   [IO.File]::WriteAllText($htmlPath,$html,[Text.UTF8Encoding]::new($false))
@@ -563,6 +583,9 @@ function Test-Browser(
         $actual=[string]$result.value
         if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "$browser $($field.Name) $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
         $report.Add("[PASS] $browser $($field.Name) - $($p.Name) - $actual")
+        if($UseTopbar -and $p.Name -eq "Borno Phonetic" -and $field.Name -eq "input") {
+          Save-TaskbarScreenshot "02-$($browser.ToLowerInvariant())-borno.png"
+        }
         Write-TopbarProgress "$browser $($field.Name): PASS for $($p.Name)."
         Write-Host "[PASS] $browser $($field.Name) - $($p.Name)"
       }
@@ -708,6 +731,9 @@ function Test-VSCode(
         throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."
       }
       $report.Add("[PASS] VS Code .txt - $($p.Name) - $actual")
+      if($UseTopbar -and $p.Name -eq "Borno Phonetic") {
+        Save-TaskbarScreenshot "04-vscode-borno.png"
+      }
       Write-TopbarProgress "VS Code: PASS for $($p.Name)."
       Write-Host "[PASS] VS Code .txt - $($p.Name)"
     } finally {
@@ -843,6 +869,9 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
         throw "Windows Terminal $($p.Name): expected '$($p.Expected.TrimEnd())' [$expectedUnits], got '$actualText' [$actualUnits]."
       }
       $report.Add("[PASS] Windows Terminal PowerShell input - $($p.Name) - $actual")
+      if($UseTopbar -and $p.Name -eq "Borno Phonetic") {
+        Save-TaskbarScreenshot "05-terminal-borno.png"
+      }
       Write-TopbarProgress "Windows Terminal: PASS for $($p.Name)."
       Write-Host "[PASS] Windows Terminal - $($p.Name)"
     } finally {
@@ -910,8 +939,20 @@ try {
   }
   if($UseTopbar) {
     $topbarProfiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic", "Avro Phonetic") })
-    if($topbarProfiles.Count -ne 2 -or @($topbarProfiles | Where-Object { $_.Guid }).Count -ne 2) {
-      throw "Top Bar E2E requires exactly the Borno Phonetic and Avro Phonetic profiles."
+    if($topbarProfiles.Count -ne 2) {
+      throw "Top Bar E2E requires exactly the Borno Phonetic and Avro Phonetic layouts."
+    }
+
+    if($OnlyWordPad) {
+      $wordPadStatus = Test-WordPad (Find-WordPadExe)
+      if($wordPadStatus -ne "PASS") {
+        throw "WordPad is not available or its real-keyboard typing test did not pass."
+      }
+      $report.Add("WordPad: PASS")
+      $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+      Stop-SubornoTopbarHost
+      Write-Host "PASS: WordPad accepted real keyboard input for Borno and Avro layouts."
+      exit 0
     }
 
     Write-TopbarProgress "App sequence 1/5: Notepad."

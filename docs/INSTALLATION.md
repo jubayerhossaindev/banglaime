@@ -2,7 +2,7 @@
 
 ## Required Windows Input Language
 
-Suborno registers its five TSF profiles under **English (United States)** only (`en-US`, LANGID `0x0409`). Before setup starts, the installer verifies that the current Windows user language list contains `en-US` and that the standard US keyboard input method (`0409:00000409`) is configured for it.
+The installer requires **English (United States)** (`en-US`) and the standard US keyboard input method (`0409:00000409`) in the current user's language list. Suborno does not register Windows language profiles.
 
 If either prerequisite is missing, interactive setup displays instructions and stops. Silent setup also stops with a non-zero result; it does not silently modify the user's language settings. Add **English (United States)** and the **US keyboard** under **Settings → Time & language → Language & region**, then run setup again. Changing the Windows display language is not required, and Suborno does not add Bengali (Bangladesh) or install a Bengali language pack.
 
@@ -12,10 +12,10 @@ If either prerequisite is missing, interactive setup displays instructions and s
    ```bat
    certutil -hashfile Suborno-Setup-x64.exe SHA256
    ```
-2. Run `Suborno-Setup-x64.exe` (UAC will prompt for Administrator privileges so `SubornoTSF.dll` can be registered per-machine in COM/TSF).
+2. Run `Suborno-Setup-x64.exe` (UAC is required for the installer and bundled font installation).
 3. Accept the **GNU GPL v3.0 or later** license.
 4. Optionally select **Create Desktop shortcut**.
-5. Complete installation. Suborno registers its native TSF component and verifies all five Suborno input profiles under the existing English (United States) language. No files are copied to `System32` or `SysWOW64`.
+5. Complete installation. The installer removes any legacy Suborno TSF registrations and verifies that no Suborno Windows input profiles remain. No files are copied to `System32` or `SysWOW64`.
 
 Autostart is a per-user preference. After launching Suborno, open **Settings → General → Start with Windows**. The native application creates its own current-user Run entry; the elevated machine-wide installer does not modify another user's profile.
 
@@ -34,16 +34,11 @@ Common Inno Setup switches:
 
 Configure autostart in **Suborno Settings → General → Start with Windows**. The installer does not add or remove per-user startup entries.
 
-## Activating in Windows Language Bar
+## Selecting a layout
 
-Suborno registers five independent TSF profiles under the existing **English (United States)** language (`0x0409`): Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat. These are Suborno input methods attached to the existing English language, not additional Windows languages. Suborno does not add Bengali (Bangladesh) to Windows Language Settings or install a Bengali language pack. The built-in US keyboard layout is used for physical-key translation.
+Keep the Suborno host running in the system tray. Select Borno Phonetic, Avro Phonetic, Khipro, National, or Probhat from Suborno's Top Bar. Its global low-level keyboard hook converts keystrokes to Unicode in regular desktop applications; the built-in US keyboard table is used for physical-key translation. This does not add a Windows input profile or a Suborno language-bar item.
 
-After installation:
-- Press **`Win + Space`** and select the Suborno layout you want under the existing **English (United States)** language.
-- Choose the same five layouts from the Suborno tray menu or Language Bar menu.
-- Press **`Ctrl + Alt + B`** in any text field to toggle Bangla typing vs. English passthrough.
-- Press **`Ctrl + Alt + B`** in any text field to toggle Bangla typing vs. English passthrough.
-- Right-click the **Suborno** Language Bar icon or the System Tray icon to switch between **Borno Phonetic**, **Avro Phonetic**, **Khipro**, **National (Jatiyo)**, and **Probhat**.
+The IME toggle shortcut is configurable in Suborno Settings (default: **F10**). Windows controls its own taskbar input indicator; Suborno does not create one, but cannot hide an indicator shown by Windows because of other input methods or taskbar settings. Elevated applications and secure-desktop surfaces are not covered by the regular desktop typing guarantee.
 
 ## Upgrade and uninstall behavior
 

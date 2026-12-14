@@ -6,21 +6,21 @@ This plan separates source implementation from successful platform verification.
 |---|---|---|---|
 | 1–4 | Workspace, BornoTSF audit, GPL attribution and architecture | Implemented | PASS (documented audit) |
 | 5–8 | Portable C++23 engine, Unicode, phonetic layouts, Khipro and dictionaries | Implemented | PASS: Linux CI 23/23 |
-| 9–11 | Windows TSF/COM DLL and native Win32 host | Implemented | PASS: MSVC x64 build, CTest, COM exports and tray lifecycle (run #19) |
+| 9–11 | Native Win32 host, app-owned keyboard hook, and legacy TSF cleanup | Implemented | 1.0.9 Windows CI and interactive typing verification pending |
 | 12 | Inno Setup x64 packaging and build scripts | Implemented | PASS: installer build, silent install and uninstall (run #19) |
 | 13 | Automated unit, regression and golden-corpus tests | Implemented | PASS: Linux 23/23 and Windows CTest (run #19) |
-| 14–18 | English-profile registration, interactive typing, mixed-DPI, UI Automation, upgrade and rollback | CI automation authored | PASS: all five English (US) profiles register and remove cleanly (run #19); interactive desktop checks remain BLOCKED until run on a Windows desktop |
+| 14–18 | No-profile install, interactive typing, taskbar screenshots, mixed-DPI, UI Automation, upgrade and rollback | CI automation authored | 1.0.9 Windows CI pending; manual accessibility and elevated-app acceptance remain |
 
 ## Language integration
 
-Suborno registers its TSF language profiles under English (United States), LANGID 0x0409. This lets users select Suborno from their existing English input language without installing a separate Bengali Windows language pack. The Windows display language is not changed.
+The installer requires English (United States) and the standard US keyboard in the current user's language list for physical-key translation. Suborno does not register Windows language profiles or change the Windows display language. Its running app host provides the global input hook.
 
 ## Release acceptance
 
 A release is not fully Production Ready until:
 1. Windows x64 Release builds cleanly with warnings treated as errors.
 2. Linux and Windows C++23 test suites pass.
-3. COM exports, all five English (US) TSF profiles, and clean registration removal are verified.
+3. The app-owned hook builds and types correctly; clean absence of TSF COM/profile registration is verified.
 4. The Inno Setup installer builds and passes install/uninstall and upgrade tests.
 5. Interactive typing is verified in supported real applications and Windows UI accessibility/DPI tests are recorded.
 6. Release artifacts include reproducible SHA-256 checksums and GPL/third-party notices.

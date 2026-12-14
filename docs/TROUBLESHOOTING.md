@@ -2,32 +2,29 @@
 
 ## 1. Suborno Does Not Appear in Windows Language Bar (`Win + Space`)
 
-Suborno is registered under **English (United States)** (`0x0409`); a Bengali Windows language pack is not required. Check the English (United States) input methods in Windows Language & region settings.
+This is expected: Suborno does not register a Windows language profile. Start `Suborno.exe` and choose the layout from its Top Bar instead. The installer requires the current user to have English (United States) and the standard US keyboard, but does not add a Suborno entry to `Win + Space`.
 
-1. Verify `SubornoTSF.dll` is registered for 64-bit COM/TSF in an **Elevated Command Prompt**:
+To check that no legacy profile remains, query the old registry locations from an **Elevated Command Prompt**:
    ```bat
    reg query "HKCR\CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\InProcServer32"
-   reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\LanguageProfile\0x00000409" /s
+   reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\LanguageProfile" /s
    ```
-2. If keys are missing, re-register cleanly from the installation folder (Administrator prompt):
-   ```bat
-   regsvr32 "C:\Program Files\Suborno\SubornoTSF.dll"
-   ```
-3. Restart `ctfmon.exe` or sign out and back in if Windows TSF cache is stale.
+Both keys should be absent after installing version 1.0.9. Do not register `SubornoTSF.dll` manually; it is retained only for legacy cleanup.
 
 ## 2. Bangla Text Appears Garbled or Missing Conjuncts in Specific Fonts
 
 - Ensure Windows uses a Unicode OpenType Bangla-capable font (e.g., `Nirmala UI`, `Vrinda`, `SolaimanLipi`, `Noto Sans Bengali`, `Kalpurush`).
 - Suborno outputs standard **UTF-16 / Unicode** normalization compatible with Windows DirectWrite/Uniscribe.
 
-## 3. Candidate Window Position Wrong on High-DPI / Multi-Monitor Setup
+## 3. Top Bar typing does not work in an application
 
-- Ensure Per-Monitor v2 DPI manifest is embedded in `Suborno.exe` (`src/app/Suborno.exe.manifest`) and Windows SDK 10.0.17763+ was used during compilation.
-- Note that inside third-party legacy GDI/non-DPI-aware host apps, TSF `ITfContextView::GetTextExt` returns coordinates scaled by the host process; `CandidateWindow::MoveToComposition` falls back to `GetGUIThreadInfo` caret and clamps to `MONITORINFO::rcWork`.
+- Confirm `Suborno.exe` is still running in the system tray and that Bangla input is enabled.
+- Click into a regular desktop text field and use the configured IME toggle shortcut (default `F10`) to switch between Bangla and English.
+- Elevated applications and secure-desktop surfaces are not guaranteed to accept input from the standard user-level hook.
 
-## 4. `Ctrl+Alt+B` Conflicts With Another Application
+## 4. IME toggle shortcut conflicts with another application
 
-- If another application intercepts `Ctrl+Alt+B` globally before TSF `ITfKeystrokeMgr::PreserveKey`, click the **Suborno** Language Bar icon or System Tray icon (`Suborno.exe`) to switch between Bangla and English.
+- Change the shortcut in Suborno Settings, or choose Bangla/English mode from Suborno's Top Bar.
 
 ## 5. Settings or Custom Dictionaries Not Loading (`%APPDATA%\Suborno`)
 

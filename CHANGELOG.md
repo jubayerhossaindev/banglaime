@@ -2,6 +2,12 @@
 
 All notable changes to **Suborno IME** are documented in this file.
 
+## [1.0.9] - 2026-12-14
+
+### Changed
+- Move Bengali keystroke processing into Suborno's app-owned global low-level keyboard hook so layout selection does not register Windows TSF language profiles or a taskbar language item.
+- Exercise Borno and Avro typing from the Top Bar in desktop E2E and capture five full-desktop screenshots, including the taskbar, for visual verification.
+
 ## [1.0.8] - 2026-12-14
 
 ### Fixed
