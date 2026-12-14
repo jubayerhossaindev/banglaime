@@ -220,6 +220,20 @@ jobs:
           Write-Host "WordPad executable: $wordPad"
           Write-Host "PASS: Suborno 1.0.8 installed and WordPad is available."
 
+      - name: Verify Bengali TSF profiles and English US substitutes before WordPad typing
+        shell: pwsh
+        run: |
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          $languageProfileRoot = "Registry::HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\CTF\\TIP\\$clsid\\LanguageProfile"
+          if (Test-Path (Join-Path $languageProfileRoot "0x00000409")) {
+            throw "WordPad E2E found an obsolete en-US TSF language-profile alias."
+          }
+          $verifier = (Resolve-Path "dist\\staging-x64\\SubornoTsfProfileActivate.exe").Path
+          & $verifier --verify-registration
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bengali 0x0845 profile identity / English US substitute / TSF category verification failed before WordPad typing."
+          }
+
       - name: Verify real Bengali typing in WordPad with all five layouts
         shell: pwsh
         run: |
@@ -543,11 +557,6 @@ jobs:
           New-Item -ItemType Directory -Path (Split-Path $sentinelFile) -Force | Out-Null
           Set-Content -LiteralPath $sentinelFile -Value "delete-me"
           Write-Host "PASS: fresh 1.0.8 installed; COM registration, five Bengali 0x0845 profiles and uninstall markers verified."
-
-      - name: Prepare temporary Bengali TSF language context without installing a language pack
-        shell: pwsh
-        run: |
-          & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Prepare
 
       - name: Verify BornoTSF profile mapping and System Tray capability
         shell: pwsh

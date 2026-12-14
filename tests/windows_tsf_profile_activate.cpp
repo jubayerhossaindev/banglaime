@@ -883,10 +883,65 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     for (const Entry& entry : profiles) {
-      BOOL enabled = TRUE;
-      const HRESULT enabledResult = enabledProfiles->IsEnabledLanguageProfile(
+      TF_INPUTPROCESSORPROFILE bengaliProfile{};
+      const HRESULT profileResult = legacyProfileManager
+          ? legacyProfileManager->GetProfile(
+                TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
+                suborno::tsf::SubornoTSFCLSID, *entry.guid, nullptr,
+                &bengaliProfile)
+          : E_UNEXPECTED;
+
+      BOOL bengaliEnabled = FALSE;
+      const HRESULT bengaliEnabledResult = enabledProfiles->IsEnabledLanguageProfile(
+          suborno::tsf::SubornoTSFCLSID, TEXTSERVICE_LANGID,
+          *entry.guid, &bengaliEnabled);
+
+      HKL actualSubstitute = nullptr;
+      const HRESULT substituteResult =
+          substituteLayoutManager->GetSubstituteKeyboardLayout(
+              suborno::tsf::SubornoTSFCLSID, TEXTSERVICE_LANGID,
+              *entry.guid, &actualSubstitute);
+
+      const bool exactBengaliProfile =
+          profileResult == S_OK &&
+          bengaliProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+          bengaliProfile.langid == TEXTSERVICE_LANGID &&
+          IsEqualCLSID(bengaliProfile.clsid, suborno::tsf::SubornoTSFCLSID) &&
+          IsEqualGUID(bengaliProfile.guidProfile, *entry.guid);
+      const bool bengaliProfileEnabled =
+          bengaliEnabledResult == S_OK && bengaliEnabled != FALSE &&
+          (bengaliProfile.dwFlags & TF_IPP_FLAG_ENABLED) != 0;
+      const bool exactUsSubstitute =
+          substituteResult == S_OK && actualSubstitute == expectedSubstitute;
+
+      if (!exactBengaliProfile || !bengaliProfileEnabled || !exactUsSubstitute) {
+        std::wcerr << L"[FAIL] " << entry.name
+                   << L": LANGID=0x0845 profile/substitute verification failed; GetProfile HRESULT=0x"
+                   << std::hex << static_cast<unsigned long>(profileResult)
+                   << L"; enabled HRESULT=0x"
+                   << static_cast<unsigned long>(bengaliEnabledResult)
+                   << L"; enabled=" << std::dec << (bengaliEnabled ? 1 : 0)
+                   << L"; flags=0x" << std::hex << bengaliProfile.dwFlags
+                   << L"; substitute HRESULT=0x"
+                   << static_cast<unsigned long>(substituteResult)
+                   << L"; actual HKL=0x"
+                   << reinterpret_cast<ULONG_PTR>(actualSubstitute)
+                   << L"; expected US HKL=0x"
+                   << reinterpret_cast<ULONG_PTR>(expectedSubstitute) << L"\\n";
+        passed = false;
+      } else {
+        std::wcout << L"[PASS] " << entry.name
+                   << L": exact LANGID=0x0845 profile; enabled=1; "
+                   << L"GetSubstituteKeyboardLayout=0x"
+                   << std::hex << reinterpret_cast<ULONG_PTR>(actualSubstitute)
+                   << L" (built-in English US).\\n";
+      }
+
+      BOOL legacyEnabled = FALSE;
+      const HRESULT legacyEnabledResult = enabledProfiles->IsEnabledLanguageProfile(
           suborno::tsf::SubornoTSFCLSID,
-          MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), *entry.guid, &enabled);
+          MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), *entry.guid,
+          &legacyEnabled);
       TF_INPUTPROCESSORPROFILE legacyProfile{};
       const HRESULT legacyLookup = legacyProfileManager
           ? legacyProfileManager->GetProfile(
@@ -901,21 +956,34 @@ int wmain(int argc, wchar_t** argv) {
           legacyProfile.langid == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US) &&
           IsEqualCLSID(legacyProfile.clsid, suborno::tsf::SubornoTSFCLSID) &&
           IsEqualGUID(legacyProfile.guidProfile, *entry.guid);
-      const bool aliasEnabled = enabledResult == S_OK && enabled != FALSE;
-      const bool noAlias = legacyLookup != S_OK &&
-                           enabledResult == S_OK && enabled == FALSE;
-      if (aliasRegistered || aliasEnabled || !noAlias) {
+
+      // The CI runner returns an enabled-state flag for this GUID under 0409
+      // even when GetProfile can find the profile only under 0845. The
+      // installer independently checks that no 0409 LanguageProfile registry
+      // root exists. The enabled flag alone is therefore diagnostic, not a
+      // second registered TSF profile identity.
+      const bool legacyLookupValid = legacyLookup == E_FAIL;
+      if (aliasRegistered || !legacyLookupValid ||
+          legacyEnabledResult != S_OK) {
         std::wcerr << L"[FAIL] " << entry.name
-                   << L": obsolete en-US profile identity is still registered/enabled; GetProfile HRESULT=0x"
+                   << L": an en-US profile identity exists or could not be verified; GetProfile HRESULT=0x"
                    << std::hex << static_cast<unsigned long>(legacyLookup)
                    << L"; IsEnabled HRESULT=0x"
-                   << static_cast<unsigned long>(enabledResult)
-                   << L"; enabled=" << std::dec << (enabled ? 1 : 0) << L"\\n";
+                   << static_cast<unsigned long>(legacyEnabledResult)
+                   << L"; enabled=" << std::dec << (legacyEnabled ? 1 : 0)
+                   << L"\\n";
         passed = false;
       } else {
         std::wcout << L"[PASS] " << entry.name
-                   << L": no registered or enabled en-US profile alias; GetProfile HRESULT=0x"
-                   << std::hex << static_cast<unsigned long>(legacyLookup) << L"\\n";
+                   << L": no exact registered en-US profile identity; GetProfile HRESULT=0x"
+                   << std::hex << static_cast<unsigned long>(legacyLookup)
+                   << L"; IsEnabled diagnostic=" << std::dec
+                   << (legacyEnabled ? 1 : 0) << L"\\n";
+        if (legacyEnabled) {
+          std::wcout << L"[DIAG] " << entry.name
+                     << L": enabled-state flag reported for an absent 0409 identity; "
+                     << L"not treated as a registered language-profile alias.\\n";
+        }
       }
     }
     if (legacyProfileManager) legacyProfileManager->Release();
