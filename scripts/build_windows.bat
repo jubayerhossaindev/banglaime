@@ -75,7 +75,7 @@ copy /y "assets\fonts\NotoSansBengali.ttf" "%STAGING%\assets\fonts\NotoSansBenga
 if errorlevel 1 exit /b 1
 copy /y "assets\fonts\OFL.txt" "%STAGING%\assets\fonts\OFL.txt" >nul
 if errorlevel 1 exit /b 1
-copy /y "assets\icons\*.ico" "%STAGING%\assets\icons\" >nul
+copy /y "assets\image\*.ico" "%STAGING%\assets\icons\" >nul
 if errorlevel 1 exit /b 1
 
 where dumpbin >nul 2>&1

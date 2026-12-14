@@ -38,6 +38,9 @@ bool ParseJsonString(std::string_view json, size_t& pos, std::string& out) {
     if (ch == '"') {
       return true;
     }
+    if (static_cast<unsigned char>(ch) < 0x20) {
+      return false;
+    }
     if (ch == '\\') {
       if (pos >= json.size()) return false;
       char esc = json[pos++];
@@ -54,13 +57,22 @@ bool ParseJsonString(std::string_view json, size_t& pos, std::string& out) {
           uint32_t cp = 0;
           if (!ParseHex4(json, pos, cp)) return false;
           pos += 4;
-          if (cp >= 0xD800 && cp <= 0xDBFF && pos + 6 <= json.size() &&
-              json[pos] == '\\' && json[pos + 1] == 'u') {
-            uint32_t low = 0;
-            if (ParseHex4(json, pos + 2, low) && low >= 0xDC00 && low <= 0xDFFF) {
-              cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
-              pos += 6;
+          if (cp >= 0xD800 && cp <= 0xDBFF) {
+            if (pos + 6 > json.size() ||
+                json[pos] != '\\' || json[pos + 1] != 'u') {
+              return false;
             }
+            uint32_t low = 0;
+            if (!ParseHex4(json, pos + 2, low) ||
+                low < 0xDC00 || low > 0xDFFF) {
+              return false;
+            }
+            cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+            pos += 6;
+          } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+            return false;
+          } else if (cp > 0x10FFFF) {
+            return false;
           }
           std::u32string u32(1, static_cast<char32_t>(cp));
           out += unicode::Utf32ToUtf8(u32);
@@ -116,6 +128,9 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
     if (pos < jsonContent.size() && jsonContent[pos] == ',') {
       ++pos;
       SkipWhitespace(jsonContent, pos);
+      if (pos >= jsonContent.size() || jsonContent[pos] == '}') {
+        return false;
+      }
     }
     if (pos >= jsonContent.size()) return false;
     if (jsonContent[pos] == '}') {
@@ -145,6 +160,11 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
       return false;
     }
     parsed[std::move(key)] = std::move(val);
+    SkipWhitespace(jsonContent, pos);
+    if (pos >= jsonContent.size()) return false;
+    if (jsonContent[pos] != ',' && jsonContent[pos] != '}') {
+      return false;
+    }
   }
   return false;
 }

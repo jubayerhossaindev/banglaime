@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace suborno::engine {
@@ -222,8 +223,33 @@ inline const char* MapAsciiDigitToBanglaUtf8(char asciiDigit) noexcept {
 }
 
 inline void ClampSettings(SettingsState& st) noexcept {
-  if (st.enabledLayouts.empty()) {
-    st.enabledLayouts.push_back(LayoutId::BornoPhonetic);
+  std::vector<LayoutId> validLayouts;
+  validLayouts.reserve(st.enabledLayouts.size());
+  for (const LayoutId layout : st.enabledLayouts) {
+    switch (layout) {
+      case LayoutId::BornoPhonetic:
+      case LayoutId::AvroPhonetic:
+      case LayoutId::Khipro:
+      case LayoutId::National:
+      case LayoutId::Probhat:
+        if (std::find(validLayouts.begin(), validLayouts.end(), layout) == validLayouts.end()) {
+          validLayouts.push_back(layout);
+        }
+        break;
+      default:
+        break;
+    }
+  }
+  if (validLayouts.empty()) {
+    validLayouts.push_back(LayoutId::BornoPhonetic);
+  }
+  st.enabledLayouts = std::move(validLayouts);
+  if (std::find(st.enabledLayouts.begin(), st.enabledLayouts.end(), st.currentLayout) ==
+      st.enabledLayouts.end()) {
+    st.currentLayout = st.enabledLayouts.front();
+  }
+  if (static_cast<uint32_t>(st.typingStyle) > static_cast<uint32_t>(TypingStyle::Traditional)) {
+    st.typingStyle = TypingStyle::Normal;
   }
   st.idleOpacityPercent = std::clamp(st.idleOpacityPercent, 10, 100);
   st.idleTimeSeconds = std::clamp(st.idleTimeSeconds, 1, 60);

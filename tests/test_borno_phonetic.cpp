@@ -50,3 +50,17 @@ SUBORNO_TEST(BornoPhonetic, AutoCorrectIntegration) {
   EXPECT_EQ(bp.Convert("wifi", &dict, true), "ওয়াইফাই");
   EXPECT_EQ(bp.Convert("wifi", &dict, false), "ওইফি");
 }
+
+SUBORNO_TEST(BornoPhonetic, InvalidJsonDictionaryDoesNotReplaceLoadedData) {
+  AutoCorrectDictionary dict;
+  dict.SetEntry("wifi", "waifai");
+  EXPECT_FALSE(dict.LoadFromJsonString(R"({"bad":"\uD800"})"));
+  EXPECT_FALSE(dict.LoadFromJsonString("{\"bad\":\"line\nbreak\"}"));
+  EXPECT_FALSE(dict.LoadFromJsonString("{\"bad\":\"value\",}"));
+  EXPECT_FALSE(dict.LoadFromJsonString("{\"one\":\"value\"\"two\":\"value\"}"));
+  EXPECT_EQ(dict.Size(), 1u);
+
+  std::string output;
+  EXPECT_TRUE(dict.Lookup("wifi", output));
+  EXPECT_EQ(output, "waifai");
+}

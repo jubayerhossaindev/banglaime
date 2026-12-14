@@ -2,13 +2,13 @@
 #include <windows.h>
 #include "Define.h"
 
-IDIS_SUBORNO      ICON "../../assets/icons/BornoTSF.ico"
-IDI_IME_MODE_ON   ICON "../../assets/icons/BornoTSF.ico"
-IDI_ICON_BORNO    ICON "../../assets/icons/borno.ico"
-IDI_ICON_AVRO     ICON "../../assets/icons/avro.ico"
-IDI_ICON_KHIPRO   ICON "../../assets/icons/khipro.ico"
-IDI_ICON_JATIYO   ICON "../../assets/icons/jatiyo.ico"
-IDI_ICON_PROBHAT  ICON "../../assets/icons/probhat.ico"
+IDIS_SUBORNO      ICON "../../assets/image/BornoTSF.ico"
+IDI_IME_MODE_ON   ICON "../../assets/image/BornoTSF.ico"
+IDI_ICON_BORNO    ICON "../../assets/image/borno.ico"
+IDI_ICON_AVRO     ICON "../../assets/image/avro.ico"
+IDI_ICON_KHIPRO   ICON "../../assets/image/khipro.ico"
+IDI_ICON_JATIYO   ICON "../../assets/image/jatiyo.ico"
+IDI_ICON_PROBHAT  ICON "../../assets/image/probhat.ico"
 
 1 VERSIONINFO
  FILEVERSION 1,0,7,0

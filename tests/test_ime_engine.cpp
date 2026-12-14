@@ -134,13 +134,22 @@ SUBORNO_TEST(ImeEngine, UiSettingsClampingAndHelpers) {
   SettingsState st;
   st.idleOpacityPercent = 2;
   st.idleTimeSeconds = 999;
-  st.enabledLayouts.clear();
+  st.currentLayout = static_cast<LayoutId>(99);
+  st.typingStyle = static_cast<TypingStyle>(99);
+  st.enabledLayouts = {
+      static_cast<LayoutId>(99),
+      LayoutId::National,
+      LayoutId::National,
+  };
   st.theme = static_cast<ThemeId>(99);
   ClampSettings(st);
 
   EXPECT_EQ(st.idleOpacityPercent, 10);
   EXPECT_EQ(st.idleTimeSeconds, 60);
   EXPECT_EQ(st.enabledLayouts.size(), 1u);
+  EXPECT_EQ(st.enabledLayouts[0], LayoutId::National);
+  EXPECT_EQ(st.currentLayout, LayoutId::National);
+  EXPECT_EQ(st.typingStyle, TypingStyle::Normal);
   EXPECT_EQ(st.theme, ThemeId::Default);
 
   EXPECT_EQ(std::string(ThemeDisplayName(ThemeId::Air)), "Suborno Air");
