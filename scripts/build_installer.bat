@@ -6,13 +6,9 @@ echo   Suborno IME - Inno Setup Installer Build
 echo =======================================================
 
 set ISCC_EXE=
-if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" (
-    set "ISCC_EXE=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
-) else if exist "%ProgramFiles%\Inno Setup 6\ISCC.exe" (
-    set "ISCC_EXE=%ProgramFiles%\Inno Setup 6\ISCC.exe"
-) else (
-    for /f "delims=" %%i in ('where ISCC.exe 2^>nul') do set "ISCC_EXE=%%i"
-)
+for /f "delims=" %%i in ('where ISCC.exe 2^>nul') do if not defined ISCC_EXE set "ISCC_EXE=%%i"
+if not defined ISCC_EXE set "ISCC_EXE=C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+if not exist "%ISCC_EXE%" set "ISCC_EXE="
 
 if "%ISCC_EXE%"=="" (
     echo [ERROR] ISCC.exe (Inno Setup 6 Compiler) not found.
