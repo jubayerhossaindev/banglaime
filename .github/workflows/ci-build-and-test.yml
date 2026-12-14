@@ -192,6 +192,11 @@ jobs:
           name: suborno-setup-x64
           path: dist/installer
 
+      - name: Prepare temporary Bengali TSF language context without installing a language pack
+        shell: powershell
+        run: |
+          & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Prepare
+
       - name: Install Suborno 1.0.8 and register TSF profiles
         shell: pwsh
         run: |
