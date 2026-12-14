@@ -19,15 +19,15 @@
 #define AVRO_PHONETIC_HPP
 
 #include <algorithm>
-#include <cstddef>
+#include <cctype>
 #include <string>
 bool getAutoCorrect(const std::string& input, std::string& output);
 
 class AvroPhonetic {
 private:
     std::string pEnglishText;
-    std::size_t ln; //Length of English string
-    std::size_t pos; //Position of processing at English string
+    int ln; //Length of English string
+    int pos; //Position of processing at English string
     std::string Rs; //Result string
 
     //Bangla Numbers
@@ -117,7 +117,7 @@ private:
     {
         std::string tt = ""; //Temporary string
 
-        ln = pEnglishText.length();
+        ln = static_cast<int>(pEnglishText.length());
         pos = 1;
         Rs = "";
 
@@ -665,12 +665,12 @@ private:
 
     std::string CorrectCase(std::string inputT)
     {
-        std::size_t i = 0;
+        int i = 0;
         std::string s = "";
-        std::size_t l = 0;
+        int l = 0;
         std::string T = "";
 
-        l = inputT.length();
+        l = static_cast<int>(inputT.length());
 
         for (i = 1; i <= l; i++)
         {
@@ -685,7 +685,9 @@ private:
             }
             else
             {
-                std::transform(T.begin(), T.end(), T.begin(), ::tolower);
+                std::transform(T.begin(), T.end(), T.begin(), [](unsigned char ch) {
+                    return static_cast<char>(std::tolower(ch));
+                });
                 s = s + T;
             }
         }
@@ -1750,10 +1752,10 @@ private:
     {
         bool tempCnv = false;
 
-        std::size_t i = 0;
+        int i = 0;
         std::string tmp = "";
 
-        i = Compare.length();
+        i = static_cast<int>(Compare.length());
         tmp = pEnglishText.substr(pos - 1, i);
 
         if (Compare == tmp)

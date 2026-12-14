@@ -19,8 +19,8 @@ std::string WideToUtf8(std::wstring_view wide) {
   return suborno::engine::unicode::Utf16ToUtf8(u16);
 }
 
-BufferedPaint::BufferedPaint(HWND hwnd, HDC targetDc, const RECT& rc)
-    : hwnd_(hwnd), targetDc_(targetDc), rc_(rc) {
+BufferedPaint::BufferedPaint(HWND, HDC targetDc, const RECT& rc)
+    : targetDc_(targetDc), rc_(rc) {
   const int w = std::max(1L, rc.right - rc.left);
   const int h = std::max(1L, rc.bottom - rc.top);
   memDc_ = CreateCompatibleDC(targetDc);

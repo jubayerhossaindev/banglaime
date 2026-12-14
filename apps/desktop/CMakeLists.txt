@@ -16,6 +16,7 @@ add_executable(Suborno WIN32
 
 target_include_directories(Suborno PRIVATE
   "${CMAKE_SOURCE_DIR}/src/platform/windows"
+  "${CMAKE_SOURCE_DIR}/src/platform/windows/registry"
   "${CMAKE_SOURCE_DIR}/src/core"
   "${CMAKE_SOURCE_DIR}/src/core/common"
   "${CMAKE_SOURCE_DIR}/src/core/phonetic"

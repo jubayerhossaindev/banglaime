@@ -43,7 +43,6 @@ class BufferedPaint {
   BufferedPaint& operator=(const BufferedPaint&) = delete;
 
  private:
-  HWND hwnd_ = nullptr;
   HDC targetDc_ = nullptr;
   HDC memDc_ = nullptr;
   HBITMAP bmp_ = nullptr;
