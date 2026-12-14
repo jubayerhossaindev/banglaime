@@ -70,6 +70,9 @@
 
 ## 3. Current Suborno TSF alignment with BornoTSF
 
+- **Pinned upstream profile identity**: At pinned BornoTSF commit `2a4c96f46d4558c70fa241ab5ce6e4f3b78922a5`, `TEXTSERVICE_LANGID` is `MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH)` (`0x0845`); `LoadKeyboardLayout("00000409", ...)` supplies the US physical-keyboard table, not the profile language ID. This differs from Suborno's English-US-only `0x0409` profile contract.
+- **CI evidence boundary**: GitHub Actions run `49246691410` passed real Top Bar typing, but its uploaded E2E reports identify `LANGID=0x0845`. It therefore does not verify the current `0x0409` profile behavior in an English-only language list.
+- **Intentional parity limits**: Upstream registers `GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT` and publishes an `ITfLangBarItemButton`; Suborno omits these per the no-TSF-taskbar-indicator requirement. Upstream also documents Boost.Regex for National/Probhat; Suborno keeps its zero-external-dependency C++23 implementation. These are explicit product-contract differences, not 1:1 source parity.
 - **Language ID**: `TEXTSERVICE_LANGID` resolves to English (United States), `0x0409`. Suborno registers all five profiles under this existing language only.
 - **Profile set**: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat each have an independent TSF profile GUID and remain selectable from Suborno.
 - **Physical keyboard mapping**: the TSF input handler uses `LoadKeyboardLayoutW("00000409", KLF_NOTELLSHELL)` as the built-in US keyboard HKL and `MapVirtualKey`/`ToUnicodeEx` for physical key translation.
