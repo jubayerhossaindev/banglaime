@@ -6,7 +6,7 @@ jobs:
   build:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: amd64
@@ -58,6 +58,12 @@ jobs:
           foreach ($profile in $profiles) {
             & $profileTest $profile
             if ($LASTEXITCODE -ne 0) {
+              Write-Host "Installer log:"
+              Get-Content -LiteralPath $logPath -Tail 100
+              Write-Host "Machine TSF registration:"
+              & reg.exe query 'HKLM\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}' /s
+              Write-Host "User TSF registration:"
+              & reg.exe query 'HKCU\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}' /s
               throw "TSF profile activation failed for $profile (exit $LASTEXITCODE)"
             }
             & $profileTest --verify-active $profile
