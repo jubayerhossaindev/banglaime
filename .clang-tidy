@@ -1,0 +1,11 @@
+Checks: >
+  -*,
+  bugprone-use-after-move,
+  bugprone-virtual-near-miss,
+  clang-analyzer-*,
+  modernize-use-nullptr,
+  modernize-use-override,
+  performance-move-const-arg
+WarningsAsErrors: ''
+HeaderFilterRegex: '(^|/)(engine|apps|platform)/'
+FormatStyle: file

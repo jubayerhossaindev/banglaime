@@ -22,7 +22,7 @@ Suborno is registered under **English (United States)** (`0x0409`); a Bengali Wi
 
 ## 3. Candidate Window Position Wrong on High-DPI / Multi-Monitor Setup
 
-- Ensure Per-Monitor v2 DPI manifest is embedded in `Suborno.exe` (`src/app/Suborno.exe.manifest`) and Windows SDK 10.0.17763+ was used during compilation.
+- Ensure Per-Monitor v2 DPI manifest is embedded in `Suborno.exe` (`apps/desktop/Suborno.exe.manifest`) and a supported Windows SDK was used during compilation.
 - Note that inside third-party legacy GDI/non-DPI-aware host apps, TSF `ITfContextView::GetTextExt` returns coordinates scaled by the host process; `CandidateWindow::MoveToComposition` falls back to `GetGUIThreadInfo` caret and clamps to `MONITORINFO::rcWork`.
 
 ## 4. `Ctrl+Alt+B` Conflicts With Another Application

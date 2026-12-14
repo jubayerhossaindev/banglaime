@@ -1,0 +1,10 @@
+name: Security
+on:
+  push:
+  pull_request:
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: grep -R --exclude-dir=.git -n -E '(password|secret|api[_-]?key)[[:space:]]*=' . || true

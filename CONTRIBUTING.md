@@ -1,6 +1,6 @@
 # Contributing to Suborno IME
 
-Thank you for contributing to **Suborno IME**. All contributions must preserve compatibility with native Windows TSF/COM, C++23 portability for `src/engine/`, and the project's **GNU GPL v3.0 or later** (`GPL-3.0-or-later`) license.
+Thank you for contributing to **Suborno IME**. All contributions must preserve compatibility with native Windows TSF/COM, C++23 portability for `engine/`, and the project's **GNU GPL v3.0 or later** (`GPL-3.0-or-later`) license.
 
 ## Contribution Rules
 
@@ -9,8 +9,8 @@ Thank you for contributing to **Suborno IME**. All contributions must preserve c
      `// SPDX-License-Identifier: GPL-3.0-or-later` (or `; SPDX-License-Identifier: GPL-3.0-or-later` in `.iss`).
    - Never strip upstream copyright notices or third-party attributions (`BornoTSF`, `cppAvroPhonetic`, `bn-khipro.mim`).
 2. **Engine Separation**:
-   - Keep `src/engine/` 100% portable C++23 with zero `<windows.h>` includes so unit and golden-corpus tests compile and run cleanly on both Windows MSVC and Linux `g++`/`clang++`.
-   - Put all COM/TSF and Win32 API calls inside `src/tsf/` and `src/app/`.
+   - Keep `engine/` 100% portable C++23 with zero `<windows.h>` includes so unit and golden-corpus tests compile and run cleanly on both Windows MSVC and Linux `g++`/`clang++`.
+   - Put TSF/COM code in `platform/windows/tsf/` and host UI code in `apps/desktop/`.
 3. **No Web/Script Runtimes**:
    - Do not introduce Node.js, Electron, WebView2, Python, or `.NET` runtime dependencies into Suborno IME binaries or the Windows installer.
 4. **Tests Required**:
@@ -21,7 +21,7 @@ Thank you for contributing to **Suborno IME**. All contributions must preserve c
 ## Workflow
 
 1. Fork or branch from `main`.
-2. Make focused changes in `src/engine/`, `src/tsf/`, `src/app/`, `tests/`, or `installer/windows/`.
+2. Make focused changes in `engine/`, `layouts/`, `platform/windows/tsf/`, `apps/desktop/`, `resources/`, `tests/`, or `installer/windows/`.
 3. Run the C++23 test suite:
    ```bash
    bash scripts/run_tests.sh

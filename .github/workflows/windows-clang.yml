@@ -1,0 +1,11 @@
+name: Windows Clang
+on:
+  push:
+  pull_request:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake --preset windows-clang-release
+      - run: cmake --build --preset windows-clang-release

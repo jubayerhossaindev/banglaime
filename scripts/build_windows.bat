@@ -41,7 +41,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-ctest --test-dir build\win-x64-release --output-on-failure
+ctest --test-dir build\windows-msvc-release --output-on-failure
 if errorlevel 1 (
     echo [ERROR] Automated tests failed.
     exit /b 1
@@ -55,11 +55,11 @@ mkdir "%STAGING%\assets\icons"
 mkdir "%STAGING%\assets\fonts"
 mkdir "%STAGING%\docs"
 
-copy /y "build\win-x64-release\Suborno.exe" "%STAGING%\Suborno.exe" >nul
+copy /y "build\windows-msvc-release\Suborno.exe" "%STAGING%\Suborno.exe" >nul
 if errorlevel 1 exit /b 1
-copy /y "build\win-x64-release\SubornoTSF.dll" "%STAGING%\SubornoTSF.dll" >nul
+copy /y "build\windows-msvc-release\SubornoTSF.dll" "%STAGING%\SubornoTSF.dll" >nul
 if errorlevel 1 exit /b 1
-copy /y "build\win-x64-release\suborno_tsf_profile_activate.exe" "%STAGING%\SubornoTsfProfileActivate.exe" >nul
+copy /y "build\windows-msvc-release\suborno_tsf_profile_activate.exe" "%STAGING%\SubornoTsfProfileActivate.exe" >nul
 if errorlevel 1 exit /b 1
 copy /y "LICENSE.md" "%STAGING%\LICENSE.md" >nul
 if errorlevel 1 exit /b 1
@@ -67,15 +67,15 @@ copy /y "docs\KEYBOARD_LAYOUTS.md" "%STAGING%\docs\KEYBOARD_LAYOUTS.md" >nul
 if errorlevel 1 exit /b 1
 copy /y "docs\LICENSE_COMPLIANCE.md" "%STAGING%\docs\LICENSE_COMPLIANCE.md" >nul
 if errorlevel 1 exit /b 1
-copy /y "assets\dictionaries\ac.json" "%STAGING%\assets\dictionaries\ac.json" >nul
+copy /y "resources\dictionaries\ac.json" "%STAGING%\assets\dictionaries\ac.json" >nul
 if errorlevel 1 exit /b 1
-copy /y "assets\layouts\bn-khipro.mim" "%STAGING%\assets\layouts\bn-khipro.mim" >nul
+copy /y "resources\layouts\bn-khipro.mim" "%STAGING%\assets\layouts\bn-khipro.mim" >nul
 if errorlevel 1 exit /b 1
-copy /y "assets\fonts\NotoSansBengali.ttf" "%STAGING%\assets\fonts\NotoSansBengali.ttf" >nul
+copy /y "resources\fonts\NotoSansBengali.ttf" "%STAGING%\assets\fonts\NotoSansBengali.ttf" >nul
 if errorlevel 1 exit /b 1
-copy /y "assets\fonts\OFL.txt" "%STAGING%\assets\fonts\OFL.txt" >nul
+copy /y "resources\fonts\OFL.txt" "%STAGING%\assets\fonts\OFL.txt" >nul
 if errorlevel 1 exit /b 1
-copy /y "assets\image\*.ico" "%STAGING%\assets\icons\" >nul
+copy /y "resources\images\*.ico" "%STAGING%\assets\icons\" >nul
 if errorlevel 1 exit /b 1
 
 where dumpbin >nul 2>&1

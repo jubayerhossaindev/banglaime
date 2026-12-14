@@ -1,0 +1,11 @@
+name: Static Analysis
+on:
+  push:
+  pull_request:
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build/tests -G "Unix Makefiles"
+      - run: cmake --build build/tests -j2

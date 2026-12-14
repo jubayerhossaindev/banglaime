@@ -1,11 +1,16 @@
 {
   "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
   "configurePresets": [
     {
       "name": "windows-x64-release",
       "displayName": "Windows x64 Release (MSVC, static CRT)",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/win-x64-release",
+      "binaryDir": "${sourceDir}/build/windows-msvc-release",
       "architecture": { "value": "x64", "strategy": "external" },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
@@ -21,7 +26,7 @@
       "name": "windows-x64-debug",
       "displayName": "Windows x64 Debug (MSVC, static CRT)",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/win-x64-debug",
+      "binaryDir": "${sourceDir}/build/windows-msvc-debug",
       "architecture": { "value": "x64", "strategy": "external" },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
@@ -36,16 +41,112 @@
     {
       "name": "linux-tests-release",
       "displayName": "Linux C++23 Engine & Tests",
-      "generator": "Unix Makefiles",
-      "binaryDir": "${sourceDir}/build/linux-tests",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/tests",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "linux-tests-debug",
+      "displayName": "Linux C++23 Engine & Tests (Debug)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/tests",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "windows-clang-debug",
+      "displayName": "Windows x64 Debug (clang-cl, static CRT)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-clang-debug",
+      "architecture": { "value": "x64", "strategy": "external" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_COMPILER": "clang-cl",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "windows-clang-release",
+      "displayName": "Windows x64 Release (clang-cl, static CRT)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-clang-release",
+      "architecture": { "value": "x64", "strategy": "external" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "clang-cl",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "benchmarks",
+      "displayName": "Suborno engine microbenchmarks",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/benchmarks",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "OFF",
+        "SUBORNO_BUILD_BENCHMARKS": "ON"
       }
     }
   ],
   "buildPresets": [
     { "name": "windows-x64-release", "configurePreset": "windows-x64-release" },
     { "name": "windows-x64-debug", "configurePreset": "windows-x64-debug" },
-    { "name": "linux-tests-release", "configurePreset": "linux-tests-release" }
+    { "name": "linux-tests-release", "configurePreset": "linux-tests-release" },
+    { "name": "linux-tests-debug", "configurePreset": "linux-tests-debug" },
+    { "name": "windows-clang-debug", "configurePreset": "windows-clang-debug" },
+    { "name": "windows-clang-release", "configurePreset": "windows-clang-release" },
+    { "name": "benchmarks", "configurePreset": "benchmarks" }
+  ],
+  "testPresets": [
+    {
+      "name": "windows-x64-release",
+      "configurePreset": "windows-x64-release",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error", "stopOnFailure": true }
+    },
+    {
+      "name": "windows-clang-debug",
+      "configurePreset": "windows-clang-debug",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error", "stopOnFailure": true }
+    },
+    {
+      "name": "windows-clang-release",
+      "configurePreset": "windows-clang-release",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error", "stopOnFailure": true }
+    },
+    {
+      "name": "windows-x64-debug",
+      "configurePreset": "windows-x64-debug",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error", "stopOnFailure": true }
+    },
+    {
+      "name": "linux-tests-release",
+      "configurePreset": "linux-tests-release",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error", "stopOnFailure": true }
+    },
+    {
+      "name": "linux-tests-debug",
+      "configurePreset": "linux-tests-debug",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error", "stopOnFailure": true }
+    }
   ]
 }
