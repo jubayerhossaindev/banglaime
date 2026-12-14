@@ -87,7 +87,6 @@ if(WIN32)
     src/tsf/Compartment.cpp
     src/tsf/DisplayAttribute.cpp
     src/tsf/CandidateWindow.cpp
-    src/tsf/LanguageBar.cpp
     src/tsf/SubornoTSF.cpp
     src/tsf/SubornoTSF.def
     src/tsf/SubornoTSF.rc

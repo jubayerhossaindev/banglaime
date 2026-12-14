@@ -18,14 +18,13 @@ namespace suborno::tsf {
 namespace {
 
 // Windows SDK category GUIDs are exported extern const objects, not constexpr values.
-const std::array<GUID, 7> kSupportCategories = {
+const std::array<GUID, 6> kSupportCategories = {
     GUID_TFCAT_TIP_KEYBOARD,
     GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
     GUID_TFCAT_TIPCAP_SECUREMODE,
     GUID_TFCAT_TIPCAP_COMLESS,
     GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
     GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
-    GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
 };
 
 struct ProfileItem {
@@ -139,6 +138,41 @@ HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr* profileManager, LANGID
     }
   }
   return firstFailure;
+}
+
+HRESULT UnregisterCategoryIfPresent(ITfCategoryMgr* categoryManager, REFGUID category) {
+  if (!categoryManager) return E_POINTER;
+
+  IEnumGUID* categoryEnumerator = nullptr;
+  HRESULT hr = categoryManager->EnumCategoriesInItem(SubornoTSFCLSID, &categoryEnumerator);
+  if (FAILED(hr) || !categoryEnumerator) {
+    return FAILED(hr) ? hr : E_UNEXPECTED;
+  }
+
+  bool isRegistered = false;
+  while (true) {
+    GUID registeredCategory{};
+    ULONG fetched = 0;
+    hr = categoryEnumerator->Next(1, &registeredCategory, &fetched);
+    if (hr == S_FALSE) {
+      hr = S_OK;
+      break;
+    }
+    if (FAILED(hr)) break;
+    if (fetched != 1) {
+      hr = E_UNEXPECTED;
+      break;
+    }
+    if (IsEqualGUID(registeredCategory, category)) {
+      isRegistered = true;
+      break;
+    }
+  }
+  categoryEnumerator->Release();
+
+  if (FAILED(hr) || !isRegistered) return hr;
+  return categoryManager->UnregisterCategory(
+      SubornoTSFCLSID, category, SubornoTSFCLSID);
 }
 }  // namespace
 
@@ -288,6 +322,12 @@ HRESULT RegisterCategories() {
   if (FAILED(hr)) return hr;
   if (!pCatMgr) return E_UNEXPECTED;
 
+  hr = UnregisterCategoryIfPresent(pCatMgr, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT);
+  if (FAILED(hr)) {
+    pCatMgr->Release();
+    return hr;
+  }
+
   size_t registeredCount = 0;
   for (const GUID& guid : kSupportCategories) {
     hr = pCatMgr->RegisterCategory(SubornoTSFCLSID, guid, SubornoTSFCLSID);
@@ -364,6 +404,12 @@ HRESULT UnregisterCategories() {
     if (FAILED(removeResult) && SUCCEEDED(firstFailure)) {
       firstFailure = removeResult;
     }
+  }
+
+  const HRESULT legacyCategoryResult =
+      UnregisterCategoryIfPresent(pCatMgr, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT);
+  if (FAILED(legacyCategoryResult) && SUCCEEDED(firstFailure)) {
+    firstFailure = legacyCategoryResult;
   }
 
   pCatMgr->Release();

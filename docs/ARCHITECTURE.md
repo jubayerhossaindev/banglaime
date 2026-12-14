@@ -18,7 +18,7 @@ Suborno IME separates **pure Bangla Unicode text processing** from **Windows TSF
 |                  SubornoTSF.dll (x64 COM InProcServer)            |
 |  - ITfTextInputProcessorEx, ITfKeyEventSink, ITfCompositionSink   |
 |  - ITfThreadMgrEventSink, ITfTextEditSink, ITfThreadFocusSink     |
-|  - ITfDisplayAttributeProvider, ITfLangBarItemButton              |
+|  - ITfDisplayAttributeProvider                                    |
 |  - Per-Monitor v2 DPI-Aware CandidateWindow                       |
 |  - Ctrl+Alt+B Preserved Key + Safe Composition Commit on Switch   |
 +------------------------------+------------------------------------+
@@ -46,6 +46,7 @@ Suborno IME separates **pure Bangla Unicode text processing** from **Windows TSF
 - **CLSID (`SubornoTSFCLSID`)**: `{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}`
 - **Language ID**: `TEXTSERVICE_LANGID` resolves to English (United States), `0x0409`. All five Suborno TSF profiles are registered only under this existing Windows language.
 - **Keyboard mapping**: The built-in English (US) keyboard HKL is used for physical-key translation. It does not install or register any additional Windows language.
+- **Taskbar indicator**: The TSF does not publish a language-bar button in the taskbar and removes that capability when upgrading older installs. The separate Suborno system-tray app remains available; Windows' standard indicator for the active English (US) profile is still OS-managed.
 - **Registration scope**: Registration, profile-state inspection, and unregistration operate only on the five Suborno profiles under `0x0409`; no cross-language migration or legacy-language cleanup is performed.
 - **Profile GUIDs** (five independent TSF profiles, same model as BornoTSF):
   - Borno Phonetic: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`

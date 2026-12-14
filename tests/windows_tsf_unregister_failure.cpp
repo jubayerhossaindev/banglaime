@@ -122,6 +122,115 @@ void PrintResult(const wchar_t* label, HRESULT hr) {
              << static_cast<unsigned long>(hr) << std::dec << L"\n";
 }
 
+bool IsSystemTrayCategoryRegistered(bool* isRegistered) {
+  if (!isRegistered) return false;
+  *isRegistered = false;
+
+  ITfCategoryMgr* categoryManager = nullptr;
+  HRESULT hr = CoCreateInstance(
+      CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfCategoryMgr, reinterpret_cast<void**>(&categoryManager));
+  if (FAILED(hr) || !categoryManager) {
+    std::wcerr << L"[FAIL] Could not create TSF category manager. HRESULT=0x"
+               << std::hex << static_cast<unsigned long>(hr) << std::dec << L"\n";
+    if (categoryManager) categoryManager->Release();
+    return false;
+  }
+
+  IEnumGUID* categoryEnumerator = nullptr;
+  hr = categoryManager->EnumCategoriesInItem(
+      suborno::tsf::SubornoTSFCLSID, &categoryEnumerator);
+  if (FAILED(hr) || !categoryEnumerator) {
+    std::wcerr << L"[FAIL] Could not enumerate TSF categories. HRESULT=0x"
+               << std::hex << static_cast<unsigned long>(hr) << std::dec << L"\n";
+    if (categoryEnumerator) categoryEnumerator->Release();
+    categoryManager->Release();
+    return false;
+  }
+
+  bool succeeded = true;
+  while (true) {
+    GUID category{};
+    ULONG fetched = 0;
+    hr = categoryEnumerator->Next(1, &category, &fetched);
+    if (hr == S_FALSE) break;
+    if (FAILED(hr) || fetched != 1) {
+      std::wcerr << L"[FAIL] TSF category enumeration failed. HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << std::dec << L"\n";
+      succeeded = false;
+      break;
+    }
+    if (IsEqualGUID(category, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT)) {
+      *isRegistered = true;
+      break;
+    }
+  }
+
+  categoryEnumerator->Release();
+  categoryManager->Release();
+  return succeeded;
+}
+
+bool RegisterSystemTrayCategory() {
+  ITfCategoryMgr* categoryManager = nullptr;
+  HRESULT hr = CoCreateInstance(
+      CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfCategoryMgr, reinterpret_cast<void**>(&categoryManager));
+  if (FAILED(hr) || !categoryManager) {
+    std::wcerr << L"[FAIL] Could not create TSF category manager. HRESULT=0x"
+               << std::hex << static_cast<unsigned long>(hr) << std::dec << L"\n";
+    if (categoryManager) categoryManager->Release();
+    return false;
+  }
+
+  hr = categoryManager->RegisterCategory(
+      suborno::tsf::SubornoTSFCLSID, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
+      suborno::tsf::SubornoTSFCLSID);
+  categoryManager->Release();
+  if (FAILED(hr)) {
+    std::wcerr << L"[FAIL] Could not seed the legacy TSF system-tray category. HRESULT=0x"
+               << std::hex << static_cast<unsigned long>(hr) << std::dec << L"\n";
+    return false;
+  }
+  return true;
+}
+
+bool VerifySystemTrayCategoryRemoved() {
+  bool isRegistered = false;
+  if (!IsSystemTrayCategoryRegistered(&isRegistered)) return false;
+  if (!isRegistered) return true;
+  std::wcerr << L"[FAIL] The legacy TSF system-tray category is still registered.\n";
+  return false;
+}
+
+bool RemoveSystemTrayCategoryForCleanup() {
+  bool isRegistered = false;
+  if (!IsSystemTrayCategoryRegistered(&isRegistered)) return false;
+  if (!isRegistered) return true;
+
+  ITfCategoryMgr* categoryManager = nullptr;
+  HRESULT hr = CoCreateInstance(
+      CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfCategoryMgr, reinterpret_cast<void**>(&categoryManager));
+  if (FAILED(hr) || !categoryManager) {
+    std::wcerr << L"[FAIL] Could not create TSF category manager for cleanup. HRESULT=0x"
+               << std::hex << static_cast<unsigned long>(hr) << std::dec << L"\n";
+    if (categoryManager) categoryManager->Release();
+    return false;
+  }
+
+  hr = categoryManager->UnregisterCategory(
+      suborno::tsf::SubornoTSFCLSID, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
+      suborno::tsf::SubornoTSFCLSID);
+  categoryManager->Release();
+  if (FAILED(hr)) {
+    std::wcerr << L"[FAIL] Could not remove the legacy TSF system-tray category. HRESULT=0x"
+               << std::hex << static_cast<unsigned long>(hr) << std::dec << L"\n";
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -140,6 +249,7 @@ int wmain(int argc, wchar_t** argv) {
 
   int exitCode = 1;
   bool registrationMayRemain = false;
+  bool legacyCategorySeeded = false;
   HMODULE testDll = LoadLibraryW(argv[1]);
   if (!testDll) {
     std::wcerr << L"[FAIL] Could not load failure-test DLL. Win32="
@@ -165,6 +275,12 @@ int wmain(int argc, wchar_t** argv) {
       std::wcerr << L"[FAIL] CI runner already has Suborno TSF registration; refusing to overwrite it.\n";
       break;
     }
+    if (!VerifySystemTrayCategoryRemoved()) {
+      std::wcerr << L"[FAIL] CI runner already has the legacy TSF system-tray category; refusing to overwrite it.\n";
+      break;
+    }
+    if (!RegisterSystemTrayCategory()) break;
+    legacyCategorySeeded = true;
 
     HRESULT hr = registerServer();
     PrintResult(L"[INFO] Test-only TSF registration", hr);
@@ -179,6 +295,7 @@ int wmain(int argc, wchar_t** argv) {
       std::wcerr << L"[FAIL] New registration did not retain all five 0x0409 profiles.\n";
       break;
     }
+    if (!VerifySystemTrayCategoryRemoved()) break;
     std::wcout << L"[PASS] All five layouts registered under 0x0409.\n";
 
     if (!SetFailureMode(L"profiles")) break;
@@ -219,7 +336,8 @@ int wmain(int argc, wchar_t** argv) {
     registrationMayRemain = false;
 
     if (!ComRegistrationMatches(false) ||
-        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
+        !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false}) ||
+        !VerifySystemTrayCategoryRemoved()) {
       std::wcerr << L"[FAIL] Successful retry left COM or TSF profiles registered.\n";
       break;
     }
@@ -247,6 +365,10 @@ int wmain(int argc, wchar_t** argv) {
       std::wcerr << L"[FAIL] Could not clean up the temporary test registration.\n";
       exitCode = 1;
     }
+  }
+  if (legacyCategorySeeded && !RemoveSystemTrayCategoryForCleanup()) {
+    std::wcerr << L"[FAIL] Could not clean up the seeded legacy TSF system-tray category.\n";
+    exitCode = 1;
   }
 
   FreeLibrary(testDll);

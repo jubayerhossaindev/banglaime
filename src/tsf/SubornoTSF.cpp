@@ -8,7 +8,6 @@
 #include "Compartment.h"
 #include "Define.h"
 #include "Globals.h"
-#include "LanguageBar.h"
 #include "SettingsStore.h"
 #include "../engine/Unicode.h"
 
@@ -208,9 +207,6 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   engine_.SetSettings(st);
   CandidateWindow::GetInstance().ApplySettings(st);
   SyncGlobalSettings();
-  if (pLangBarButton_) {
-    pLangBarButton_->UpdateUI();
-  }
 }
 
 void SubornoTSF::SyncGlobalSettings() {
@@ -288,12 +284,6 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClien
   }
   TraceTsfActivation("InitFunctionProvider succeeded");
 
-  if (!InitLanguageBar()) {
-    TraceTsfActivation("InitLanguageBar failed", E_FAIL);
-  } else {
-    TraceTsfActivation("InitLanguageBar succeeded");
-  }
-
   ITfDocumentMgr* pDocMgrFocus = nullptr;
   if (SUCCEEDED(pThreadMgr_->GetFocus(&pDocMgrFocus)) && pDocMgrFocus) {
     InitTextEditSink(pDocMgrFocus);
@@ -339,7 +329,6 @@ STDMETHODIMP SubornoTSF::Deactivate() {
   CandidateWindow::GetInstance().ClearCandidates();
   CandidateWindow::GetInstance().Destroy();
 
-  UninitLanguageBar();
   UninitFunctionProvider();
   InitTextEditSink(nullptr);
   UninitThreadFocusSink();
@@ -762,12 +751,6 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid,
     SettingsStore::Save(settings);
     SettingsStore::NotifySettingsChanged();
 
-    if (pLangBarButton_) {
-      pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, FALSE);
-      pLangBarButton_->UpdateUI();
-    }
-  } else if (pLangBarButton_) {
-    pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, TRUE);
   }
   return S_OK;
 }
@@ -834,22 +817,6 @@ void SubornoTSF::ToggleImeFromUi() {
   if (pThreadMgr_) {
     Compartment compOpen(pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
     compOpen.SetBool(engine_.GetSettings().imeEnabled ? TRUE : FALSE);
-  }
-  if (pLangBarButton_) {
-    pLangBarButton_->UpdateUI();
-  }
-}
-
-void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
-  RequestSimpleCommit();
-  showingNextWordPredictions_ = false;
-  CandidateWindow::GetInstance().ClearCandidates();
-  engine_.SwitchToLayout(layout);
-  SyncGlobalSettings();
-  SettingsStore::Save(engine_.GetSettings());
-  SettingsStore::NotifySettingsChanged();
-  if (pLangBarButton_) {
-    pLangBarButton_->UpdateUI();
   }
 }
 
@@ -1369,39 +1336,6 @@ void SubornoTSF::UninitFunctionProvider() {
     pSourceSingle->UnadviseSingleSink(tfClientId_, IID_ITfFunctionProvider);
     pSourceSingle->Release();
   }
-}
-
-bool SubornoTSF::InitLanguageBar() {
-  ITfLangBarItemMgr* pMgr = nullptr;
-  if (FAILED(pThreadMgr_->QueryInterface(IID_ITfLangBarItemMgr, reinterpret_cast<void**>(&pMgr))) ||
-      !pMgr) {
-    return false;
-  }
-  pLangBarButton_ = new (std::nothrow) LangBarItemButton(this, GuidLangBarIMEMode, L"Suborno IME");
-  if (!pLangBarButton_) {
-    pMgr->Release();
-    return false;
-  }
-  const HRESULT hr = pMgr->AddItem(static_cast<ITfLangBarItem*>(pLangBarButton_));
-  pMgr->Release();
-  if (FAILED(hr)) {
-    pLangBarButton_->Release();
-    pLangBarButton_ = nullptr;
-    return false;
-  }
-  return true;
-}
-
-void SubornoTSF::UninitLanguageBar() {
-  if (!pLangBarButton_ || !pThreadMgr_) return;
-  ITfLangBarItemMgr* pMgr = nullptr;
-  if (SUCCEEDED(pThreadMgr_->QueryInterface(IID_ITfLangBarItemMgr, reinterpret_cast<void**>(&pMgr))) &&
-      pMgr) {
-    pMgr->RemoveItem(static_cast<ITfLangBarItem*>(pLangBarButton_));
-    pMgr->Release();
-  }
-  pLangBarButton_->Release();
-  pLangBarButton_ = nullptr;
 }
 
 bool SubornoTSF::InitDisplayAttributeGuidAtom() {

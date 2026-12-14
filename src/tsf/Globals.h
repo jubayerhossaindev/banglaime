@@ -43,7 +43,6 @@ extern const GUID GuidProfileKhipro;
 extern const GUID GuidProfileNational;
 extern const GUID GuidProfileProbhat;
 extern const GUID GuidToggleImePreserveKey;
-extern const GUID GuidLangBarIMEMode;
 extern const GUID GuidDisplayAttributeInput;
 extern const GUID GuidDisplayAttributeConverted;
 
