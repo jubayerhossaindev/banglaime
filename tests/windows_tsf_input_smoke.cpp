@@ -337,25 +337,43 @@ bool RunLayoutTest(HWND hostWindow,
               << std::dec << '\n';
   }
 
-  // Check that TSF actually applied the profile's registered substitute HKL
-  // to this editor thread rather than leaving the native Bangla keyboard active.
+  // A TSF profile has two different identities here: its Bengali
+  // input-language context (LANGID 0x0845) and its registered substitute
+  // keyboard (built-in English US, 00000409). GetKeyboardLayout reports the
+  // focused thread's active input locale and is therefore not required to be
+  // numerically equal to the substitute HKL.
   const HKL activeThreadLayout = GetKeyboardLayout(0);
+  ITfInputProcessorProfileSubstituteLayout* substituteLayoutManager = nullptr;
+  const HRESULT substituteManagerResult = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileSubstituteLayout,
+      reinterpret_cast<void**>(&substituteLayoutManager));
+  HKL registeredSubstitute = nullptr;
+  const HRESULT substituteResult =
+      (SUCCEEDED(substituteManagerResult) && substituteLayoutManager)
+          ? substituteLayoutManager->GetSubstituteKeyboardLayout(
+                suborno::tsf::SubornoTSFCLSID, TEXTSERVICE_LANGID,
+                *testCase.profileGuid, &registeredSubstitute)
+          : substituteManagerResult;
+  if (substituteLayoutManager) substituteLayoutManager->Release();
+
   std::cerr << "[DIAG] " << testCase.name
             << ": profile LANGID=0x" << std::hex << activeProfile.langid
-            << ", substitute HKL=0x" << reinterpret_cast<ULONG_PTR>(activeProfile.hklSubstitute)
-            << ", editor thread HKL=0x" << reinterpret_cast<ULONG_PTR>(activeThreadLayout)
+            << ", registered substitute HKL=0x"
+            << reinterpret_cast<ULONG_PTR>(registeredSubstitute)
+            << ", editor thread input-locale HKL=0x"
+            << reinterpret_cast<ULONG_PTR>(activeThreadLayout)
+            << ", substitute HRESULT=0x"
+            << static_cast<unsigned long>(substituteResult)
             << std::dec << '\n';
-  // hklSubstitute is not populated in GetActiveProfile for an
-  // INPUTPROCESSOR profile on supported Windows builds (it is meaningful for
-  // keyboard-layout profiles). The registration verifier independently
-  // checks that each Suborno TIP is registered with the built-in 00000409
-  // substitute. Here verify that Windows kept that loaded US HKL on the
-  // focused Rich Edit thread while the Bengali TIP profile is active.
-  if (activeThreadLayout != keyboardLayout) {
+
+  if (FAILED(substituteResult) || registeredSubstitute != keyboardLayout) {
     std::cerr << "[FAIL] " << testCase.name
-              << " did not retain the registered English (US) substitute HKL "
-              << "on the focused Rich Edit thread; actual=0x" << std::hex
-              << reinterpret_cast<ULONG_PTR>(activeThreadLayout)
+              << " did not expose the registered English (US) substitute "
+              << "through GetSubstituteKeyboardLayout; HRESULT=0x" << std::hex
+              << static_cast<unsigned long>(substituteResult)
+              << ", actual=0x"
+              << reinterpret_cast<ULONG_PTR>(registeredSubstitute)
               << ", expected=0x" << reinterpret_cast<ULONG_PTR>(keyboardLayout)
               << std::dec << ".\n";
     DumpServiceDiagnostics();
