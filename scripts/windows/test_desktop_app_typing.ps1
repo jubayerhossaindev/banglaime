@@ -913,8 +913,8 @@ function Wait-ForTargetSubstituteLayout([IntPtr]$TargetWindow,[string]$Applicati
   return $matches
 }
 
-function Request-TargetBengaliInputLanguage([IntPtr]$TargetWindow,[string]$ApplicationName,$Profile) {
-  if($null -eq $Profile) { throw "$ApplicationName: target TSF activation requires the exact keyboard profile." }
+function Request-TargetBengaliInputLanguage([IntPtr]$TargetWindow,[string]$ApplicationName,$TsfProfile) {
+  if($null -eq $TsfProfile) { throw "$ApplicationName: target TSF activation requires the exact keyboard profile." }
   $languageHkl = [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($TargetWindow,$hkl)
   Write-Host ("[DIAG] {0}: target language request selected LANGID 0x0845; initial thread HKL=0x{1:X}. This can select the built-in Bangla keyboard profile before the TSF TIP is activated." -f $ApplicationName,$languageHkl.ToInt64())
 
@@ -922,7 +922,7 @@ function Request-TargetBengaliInputLanguage([IntPtr]$TargetWindow,[string]$Appli
   # LANGID 0x0845. Activating it before the app exists only proves the helper's
   # own TSF context; this second session activation must cause the target TSF
   # client to load Suborno and adopt the registered US substitute HKL.
-  Activate-Profile $Profile
+  Activate-Profile $TsfProfile
   $substituteMatches = Wait-ForTargetSubstituteLayout $TargetWindow "$ApplicationName after target-thread TSF activation" 10
   $effectiveHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
   Write-Host ("[DIAG] {0}: post-activation target thread HKL=0x{1:X}; required registered US substitute HKL=0x{2:X}; adopted={3}." -f $ApplicationName,$effectiveHkl.ToInt64(),$hkl.ToInt64(),[int]$substituteMatches)
