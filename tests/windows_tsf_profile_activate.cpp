@@ -856,6 +856,20 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     bool passed = true;
+    ITfInputProcessorProfiles* enabledProfiles = nullptr;
+    hr = CoCreateInstance(
+        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+        IID_ITfInputProcessorProfiles,
+        reinterpret_cast<void**>(&enabledProfiles));
+    if (FAILED(hr) || !enabledProfiles) {
+      std::wcerr << L"FAIL: could not inspect current-user TSF profile enablement; HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(hr) << L"\\n";
+      if (enabledProfiles) enabledProfiles->Release();
+      substituteLayoutManager->Release();
+      CoUninitialize();
+      return 1;
+    }
+
     ITfInputProcessorProfileMgr* legacyProfileManager = nullptr;
     HRESULT legacyManagerResult = CoCreateInstance(
         CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
