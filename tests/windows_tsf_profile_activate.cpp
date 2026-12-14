@@ -883,13 +883,10 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     for (const Entry& entry : profiles) {
-      TF_INPUTPROCESSORPROFILE bengaliProfile{};
-      const HRESULT profileResult = legacyProfileManager
-          ? legacyProfileManager->GetProfile(
-                TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
-                suborno::tsf::SubornoTSFCLSID, *entry.guid, nullptr,
-                &bengaliProfile)
-          : E_UNEXPECTED;
+      BSTR profileDescription = nullptr;
+      const HRESULT descriptionResult = enabledProfiles->GetLanguageProfileDescription(
+          suborno::tsf::SubornoTSFCLSID, TEXTSERVICE_LANGID,
+          *entry.guid, &profileDescription);
 
       BOOL bengaliEnabled = FALSE;
       const HRESULT bengaliEnabledResult = enabledProfiles->IsEnabledLanguageProfile(
@@ -903,27 +900,23 @@ int wmain(int argc, wchar_t** argv) {
               *entry.guid, &actualSubstitute);
 
       const bool exactBengaliProfile =
-          profileResult == S_OK &&
-          bengaliProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
-          bengaliProfile.langid == TEXTSERVICE_LANGID &&
-          IsEqualCLSID(bengaliProfile.clsid, suborno::tsf::SubornoTSFCLSID) &&
-          IsEqualGUID(bengaliProfile.guidProfile, *entry.guid);
+          descriptionResult == S_OK && profileDescription != nullptr &&
+          SysStringLen(profileDescription) != 0;
       const bool bengaliProfileEnabled =
-          bengaliEnabledResult == S_OK && bengaliEnabled != FALSE &&
-          (bengaliProfile.dwFlags & TF_IPP_FLAG_ENABLED) != 0;
+          bengaliEnabledResult == S_OK && bengaliEnabled != FALSE;
       const bool exactUsSubstitute =
           substituteResult == S_OK && actualSubstitute == expectedSubstitute;
 
       if (!exactBengaliProfile || !bengaliProfileEnabled || !exactUsSubstitute) {
         std::wcerr << L"[FAIL] " << entry.name
-                   << L": LANGID=0x0845 profile/substitute verification failed; GetProfile HRESULT=0x"
-                   << std::hex << static_cast<unsigned long>(profileResult)
+                   << L": LANGID=0x0845 profile/substitute verification failed; "
+                   << L"GetLanguageProfileDescription HRESULT=0x"
+                   << std::hex << static_cast<unsigned long>(descriptionResult)
                    << L"; enabled HRESULT=0x"
                    << static_cast<unsigned long>(bengaliEnabledResult)
                    << L"; enabled=" << std::dec << (bengaliEnabled ? 1 : 0)
-                   << L"; flags=0x" << std::hex << bengaliProfile.dwFlags
                    << L"; substitute HRESULT=0x"
-                   << static_cast<unsigned long>(substituteResult)
+                   << std::hex << static_cast<unsigned long>(substituteResult)
                    << L"; actual HKL=0x"
                    << reinterpret_cast<ULONG_PTR>(actualSubstitute)
                    << L"; expected US HKL=0x"
@@ -931,10 +924,14 @@ int wmain(int argc, wchar_t** argv) {
         passed = false;
       } else {
         std::wcout << L"[PASS] " << entry.name
-                   << L": exact LANGID=0x0845 profile; enabled=1; "
+                   << L": exact CLSID/GUID description under LANGID=0x0845; enabled=1; "
                    << L"GetSubstituteKeyboardLayout=0x"
                    << std::hex << reinterpret_cast<ULONG_PTR>(actualSubstitute)
                    << L" (built-in English US).\\n";
+      }
+      if (profileDescription) {
+        SysFreeString(profileDescription);
+        profileDescription = nullptr;
       }
 
       BOOL legacyEnabled = FALSE;
