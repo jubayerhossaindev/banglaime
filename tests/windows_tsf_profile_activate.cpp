@@ -891,15 +891,17 @@ int wmain(int argc, wchar_t** argv) {
       return 1;
     }
 
-    // Use the modern ProfileMgr enumerator for registered profiles. Microsoft
-    // recommends ITfInputProcessorProfileMgr over the legacy
-    // ITfInputProcessorProfiles::EnumLanguageProfiles on Windows Vista+.
-    // Each sample uses fresh COM objects and we require two consecutive full
-    // snapshots so transient TSF cache propagation cannot create a false fail.
+    // Query each exact profile through the modern ProfileMgr API. The
+    // enumerator can return an empty/stale snapshot on a freshly registered
+    // language context even while the exact profile is registered and enabled.
+    // GetProfile is the direct identity lookup for a text-service profile;
+    // cross-check it against the per-user enabled state and registered US
+    // substitute. Do not accept registry-only evidence.
     struct RegistrationObservation {
-      bool enumerated = false;
+      bool found = false;
       bool enabled = false;
       BOOL enabledValue = FALSE;
+      HRESULT profileResult = E_FAIL;
       HRESULT enabledResult = E_FAIL;
       TF_INPUTPROCESSORPROFILE profile{};
     };
@@ -928,43 +930,15 @@ int wmain(int argc, wchar_t** argv) {
         return FAILED(observationResult) ? observationResult : E_UNEXPECTED;
       }
 
-      IEnumTfInputProcessorProfiles* profileEnumerator = nullptr;
-      observationResult =
-          freshManager->EnumProfiles(TEXTSERVICE_LANGID, &profileEnumerator);
-      if (FAILED(observationResult) || !profileEnumerator) {
-        if (profileEnumerator) profileEnumerator->Release();
-        freshManager->Release();
-        languageProfiles->Release();
-        return FAILED(observationResult) ? observationResult : E_UNEXPECTED;
-      }
-
-      while (true) {
-        TF_INPUTPROCESSORPROFILE profile{};
-        ULONG fetched = 0;
-        const HRESULT nextResult =
-            profileEnumerator->Next(1, &profile, &fetched);
-        if (nextResult == S_FALSE) break;
-        if (FAILED(nextResult) || fetched != 1) {
-          observationResult = FAILED(nextResult) ? nextResult : E_UNEXPECTED;
-          break;
-        }
-        if (profile.dwProfileType != TF_PROFILETYPE_INPUTPROCESSOR ||
-            profile.langid != TEXTSERVICE_LANGID ||
-            !IsEqualCLSID(profile.clsid, suborno::tsf::SubornoTSFCLSID)) {
-          continue;
-        }
-        for (size_t index = 0; index < profiles.size(); ++index) {
-          if (IsEqualGUID(profile.guidProfile, *profiles[index].guid)) {
-            lastObservations[index].enumerated = true;
-            lastObservations[index].profile = profile;
-          }
-        }
-      }
-      profileEnumerator->Release();
-
-      bool complete = SUCCEEDED(observationResult);
+      bool complete = true;
       for (size_t index = 0; index < profiles.size(); ++index) {
         RegistrationObservation& item = lastObservations[index];
+        item.profileResult = freshManager->GetProfile(
+            TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
+            suborno::tsf::SubornoTSFCLSID, *profiles[index].guid, nullptr,
+            &item.profile);
+        item.found = item.profileResult == S_OK;
+
         item.enabledResult = languageProfiles->IsEnabledLanguageProfile(
             suborno::tsf::SubornoTSFCLSID, TEXTSERVICE_LANGID,
             *profiles[index].guid, &item.enabledValue);
@@ -972,23 +946,21 @@ int wmain(int argc, wchar_t** argv) {
                        item.enabledValue != FALSE;
 
         const bool exactProfile =
-            item.enumerated &&
+            item.found &&
             item.profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
             item.profile.langid == TEXTSERVICE_LANGID &&
             IsEqualCLSID(item.profile.clsid, suborno::tsf::SubornoTSFCLSID) &&
-            IsEqualGUID(item.profile.guidProfile, *profiles[index].guid);
+            IsEqualGUID(item.profile.guidProfile, *profiles[index].guid) &&
+            item.profile.hklSubstitute == expectedSubstitute;
         const bool enabledConsistently =
-            item.enabled && item.enumerated &&
+            item.enabled && item.found &&
             (item.profile.dwFlags & TF_IPP_FLAG_ENABLED) != 0;
         if (!exactProfile || !enabledConsistently) complete = false;
       }
 
       freshManager->Release();
       languageProfiles->Release();
-      return complete ? S_OK
-                      : (FAILED(observationResult)
-                             ? observationResult
-                             : HRESULT_FROM_WIN32(ERROR_NOT_READY));
+      return complete ? S_OK : HRESULT_FROM_WIN32(ERROR_NOT_READY);
     };
 
     constexpr DWORD kRegistrationConvergenceTimeoutMs = 120000;
@@ -1010,13 +982,13 @@ int wmain(int argc, wchar_t** argv) {
 
       const ULONGLONG now = GetTickCount64();
       if (lastProgressAt == 0 || now - lastProgressAt >= 10000ULL) {
-        std::wcout << L"[INFO] ProfileMgr::EnumProfiles sample "
+        std::wcout << L"[INFO] ProfileMgr::GetProfile sample "
                    << std::dec << observationCount
                    << L"; HRESULT=0x" << std::hex
                    << static_cast<unsigned long>(lastObservationResult)
                    << L"; consecutive complete snapshots="
                    << std::dec << consecutiveCompleteSnapshots
-                   << L"; waiting for fresh TSF profile state.\n";
+                   << L"; waiting for fresh TSF profile state.\\n";
         lastProgressAt = now;
       }
 
@@ -1025,15 +997,17 @@ int wmain(int argc, wchar_t** argv) {
     } while (GetTickCount64() <= registrationDeadline);
 
     if (consecutiveCompleteSnapshots < 2) {
-      std::wcerr << L"FAIL: modern TSF profile enumeration did not converge to two consecutive exact snapshots within "
+      std::wcerr << L"FAIL: modern TSF exact-profile lookup did not converge to two consecutive exact snapshots within "
                  << std::dec << (kRegistrationConvergenceTimeoutMs / 1000)
                  << L" seconds; last observer HRESULT=0x" << std::hex
                  << static_cast<unsigned long>(lastObservationResult)
-                 << L"; samples=" << std::dec << observationCount << L".\n";
+                 << L"; samples=" << std::dec << observationCount << L".\\n";
       for (size_t index = 0; index < profiles.size(); ++index) {
         const RegistrationObservation& item = lastObservations[index];
         std::wcerr << L"[FAIL] " << profiles[index].name
-                   << L": EnumProfiles found=" << (item.enumerated ? 1 : 0)
+                   << L": GetProfile HRESULT=0x" << std::hex
+                   << static_cast<unsigned long>(item.profileResult)
+                   << L"; GetProfile found=" << std::dec << (item.found ? 1 : 0)
                    << L"; IsEnabled HRESULT=0x" << std::hex
                    << static_cast<unsigned long>(item.enabledResult)
                    << L"; IsEnabledLanguageProfile=" << std::dec
@@ -1044,12 +1018,12 @@ int wmain(int argc, wchar_t** argv) {
                    << L"; GUID.Data1=0x" << item.profile.guidProfile.Data1
                    << L"; substitute HKL=0x"
                    << reinterpret_cast<ULONG_PTR>(item.profile.hklSubstitute)
-                   << L"\n";
+                   << L"\\n";
       }
       passed = false;
     } else {
-      std::wcout << L"[PASS] Five exact Bengali (Bangladesh) TSF profiles are enumerated and enabled by ProfileMgr::EnumProfiles in two consecutive fresh COM observations ("
-                 << std::dec << observationCount << L" samples; LANGID=0x0845).\n";
+      std::wcout << L"[PASS] Five exact Bengali (Bangladesh) TSF profiles are found and enabled through ProfileMgr::GetProfile in two consecutive fresh COM observations ("
+                 << std::dec << observationCount << L" samples; LANGID=0x0845).\\n";
       for (size_t index = 0; index < profiles.size(); ++index) {
         const auto& item = lastObservations[index];
         std::wcout << L"[PASS] " << profiles[index].name
@@ -1057,7 +1031,7 @@ int wmain(int argc, wchar_t** argv) {
                    << std::hex << item.profile.dwFlags
                    << L"; substitute HKL=0x"
                    << reinterpret_cast<ULONG_PTR>(item.profile.hklSubstitute)
-                   << L"\n";
+                   << L"\\n";
       }
     }
 
