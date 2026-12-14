@@ -138,18 +138,20 @@ SUBORNO_TEST(ImeEngine, UiSettingsClampingAndHelpers) {
   SettingsState st;
   st.idleOpacityPercent = 2;
   st.idleTimeSeconds = 999;
-  st.currentLayout = static_cast<LayoutId>(static_cast<std::underlying_type_t<LayoutId>>(
-      99)); // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
-  st.typingStyle = static_cast<TypingStyle>(static_cast<std::underlying_type_t<TypingStyle>>(
-      99)); // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+  constexpr auto invalidLayout =
+      static_cast<LayoutId>(99); // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+  constexpr auto invalidStyle =
+      static_cast<TypingStyle>(99); // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+  constexpr auto invalidTheme =
+      static_cast<ThemeId>(99); // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+  st.currentLayout = invalidLayout;
+  st.typingStyle = invalidStyle;
   st.enabledLayouts = {
-      static_cast<LayoutId>(static_cast<std::underlying_type_t<LayoutId>>(
-          99)), // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+      invalidLayout,
       LayoutId::National,
       LayoutId::National,
   };
-  st.theme = static_cast<ThemeId>(static_cast<std::underlying_type_t<ThemeId>>(
-      99)); // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+  st.theme = invalidTheme;
   ClampSettings(st);
 
   EXPECT_EQ(st.idleOpacityPercent, 10);
