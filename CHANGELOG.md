@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.8] - 2026-12-15
+
+### Fixed
+- Added native Restart Manager cleanup for Suborno.exe and versioned SubornoTSF DLLs.
+- Silent setup/uninstall now fails safely with ERROR_BUSY while target files are in use; it never shuts down applications.
+- Interactive cleanup asks Restart Manager for graceful shutdown and requires confirmation before forced close.
+- TSF/COM registration is verified removed before immediate TSF DLL deletion; reboot-deferred deletion is not used.
+- Preserved HKCU settings and %APPDATA% dictionaries during elevated machine-wide uninstall.
+
+### Verification
+- Release candidate requires real mapped-DLL lock-holder, non-destructive silent refusal, immediate reinstall and repeated-uninstall CI gates.
+
+
 All notable changes to **Suborno IME** are documented in this file.
 
 ## [1.0.6] - 2026-12-12
