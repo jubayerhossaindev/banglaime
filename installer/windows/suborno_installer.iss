@@ -93,10 +93,6 @@ Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; 
 ; Gracefully shut down running Suborno.exe before TSF DLL unregistration
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
 
-[UninstallDelete]
-; Force-delete the TSF DLL before Inno Setup's standard file cleanup
-Type: filesandordirs; Name: "{app}\{#MyTsfDllName}"
-
 [Code]
 function CompareVersions(const V1, V2: String): Integer;
 var
@@ -309,26 +305,6 @@ begin
   end;
 end;
 
-{ Per-user settings and dictionaries are intentionally preserved on uninstall.
-  User-level cleanup is handled by the application while running as that user. }
-
-procedure UnregisterTsfDll();
-var
-  DllPath: String;
-  ResultCode: Integer;
-begin
-  DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
-  if FileExists(DllPath) then
-  begin
-    Exec(ExpandConstant('{sys}\regsvr32.exe'), '/u /s "' + DllPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Log('Unregistered SubornoTSF.dll (regsvr32 /u) exit code: ' + IntToStr(ResultCode));
-    if DeleteFile(DllPath) then
-      Log('Deleted SubornoTSF.dll during uninstall.')
-    else
-      Log('Failed to delete SubornoTSF.dll during uninstall; may be in use.');
-  end;
-end;
-
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
@@ -354,3 +330,6 @@ begin
     Log('Verified COM CLSID and TSF LanguageProfile registration for SubornoTSF.dll.');
   end;
 end;
+
+{ Per-user settings and dictionaries are intentionally preserved on uninstall.
+  User-level cleanup is handled by the application while running as that user. }
