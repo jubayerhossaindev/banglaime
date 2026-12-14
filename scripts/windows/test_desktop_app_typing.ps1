@@ -914,16 +914,22 @@ function Wait-ForTargetSubstituteLayout([IntPtr]$TargetWindow,[string]$Applicati
   return $matches
 }
 
-function Request-TargetBengaliInputLanguage([IntPtr]$TargetWindow,[string]$ApplicationName,$TsfProfile) {
+function Request-TargetBengaliInputLanguage([IntPtr]$TargetWindow,[string]$ApplicationName,$TsfProfile,[switch]$KeepCurrentProfile) {
   if($null -eq $TsfProfile) { throw "${ApplicationName}: target TSF activation requires the exact keyboard profile." }
   $languageHkl = [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($TargetWindow,$hkl)
   Write-Host ("[DIAG] {0}: target language request selected LANGID 0x0845; initial thread HKL=0x{1:X}. This can select the built-in Bangla keyboard profile before the TSF TIP is activated." -f $ApplicationName,$languageHkl.ToInt64())
 
-  # Apply the text-service profile after the target thread has switched to
-  # LANGID 0x0845. Activating it before the app exists only proves the helper's
-  # own TSF context; this second session activation must cause the target TSF
-  # client to load Suborno and adopt the registered US substitute HKL.
-  if($UseTopbar) {
+  # A session-retention pass must not reactivate the selected profile after
+  # every target's input-language switch. The existing session-wide profile
+  # should flow into the newly focused application without another selection.
+  if ($KeepCurrentProfile) {
+    $activeProfileGuid = Get-ActiveSubornoProfileGuid
+    $expectedProfileGuid = $TsfProfile.Guid.ToUpperInvariant()
+    if ($activeProfileGuid -cne $expectedProfileGuid) {
+      throw "${ApplicationName}: session-wide TSF profile changed before typing; expected=$expectedProfileGuid actual=$activeProfileGuid."
+    }
+    Write-Host "[PASS] $ApplicationName retained the existing session-wide TSF profile without reactivation."
+  } elseif($UseTopbar) {
     # Load the TIP into the target app without preselecting the requested
     # layout by GUID. The topbar click below must remain the only operation
     # that selects the requested Borno/Avro layout in this E2E path.
@@ -1024,7 +1030,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       }
       Write-TopbarProgress "Notepad: $($p.Name) profile selected before app startup; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
-      $targetSubstituteMatches = Request-TargetBengaliInputLanguage $window.MainWindowHandle "Notepad" $p
+      $targetSubstituteMatches = Request-TargetBengaliInputLanguage $window.MainWindowHandle "Notepad" $p -KeepCurrentProfile:$KeepCurrentProfile
       Start-Sleep -Milliseconds 200
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
@@ -1167,7 +1173,7 @@ function Test-Browser(
         # selection that a user makes from Windows' input selector. Activating
         # a session profile in the PowerShell helper alone does not switch the
         # browser renderer's focused input context.
-        $null = Request-TargetBengaliInputLanguage $window.MainWindowHandle "$browser" $p
+        $null = Request-TargetBengaliInputLanguage $window.MainWindowHandle "$browser" $p -KeepCurrentProfile:$KeepCurrentProfile
 
         $browserPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($window.MainWindowHandle)
         Assert-TargetApplicationSession $window.MainWindowHandle $browser | Out-Null
@@ -1414,7 +1420,7 @@ function Test-VSCode(
       Write-Host ("[DIAG] VS Code top-level GUI-thread HKL=0x{0:X}; renderer input is certified by exact editor-file Unicode readback." -f $vscodeWindowHkl.ToInt64())
       Write-TopbarProgress "VS Code: $($p.Name) profile selected while the editor was foreground; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
-      $null = Request-TargetBengaliInputLanguage $window.MainWindowHandle "VS Code" $p
+      $null = Request-TargetBengaliInputLanguage $window.MainWindowHandle "VS Code" $p -KeepCurrentProfile:$KeepCurrentProfile
       Start-Sleep -Milliseconds 250
       if ($UseTopbar) {
         Write-TsfActivationDiagnostics ([uint32]$window.Id) "VS Code"
@@ -1569,7 +1575,7 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
       $terminalWindowHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($windowHandle)
       Write-Host ("[DIAG] Windows Terminal top-level GUI-thread HKL=0x{0:X}; console Unicode readback below is authoritative." -f $terminalWindowHkl.ToInt64())
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
-      $null = Request-TargetBengaliInputLanguage $windowHandle "Windows Terminal" $p
+      $null = Request-TargetBengaliInputLanguage $windowHandle "Windows Terminal" $p -KeepCurrentProfile:$KeepCurrentProfile
       $terminalPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
       if ($UseTopbar) {
         Write-TsfActivationDiagnostics $terminalPid "Windows Terminal"
@@ -1741,9 +1747,10 @@ try {
   $sessionProfile=$profiles | Where-Object {$_.Name -eq "Avro Phonetic"} | Select-Object -First 1
   if(!$sessionProfile){throw "Avro profile is missing from the E2E profile table."}
   try {
-    Test-Notepad -SelectedProfiles @($sessionProfile)
+    Activate-Profile $sessionProfile
     $sessionActivationCount = $script:ProfileActivationCount
     $sessionProfileGuid = $script:LastActivatedProfileGuid
+    Test-Notepad -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
     Test-VSCode -CodeExe $codeExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
     Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9517 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
     Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9518 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
