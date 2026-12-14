@@ -1221,7 +1221,6 @@ function Test-WordPad([string]$wordPadExe) {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       $editorHandle=[SubornoPhysicalKeyboard]::FocusTextEditor($window.MainWindowHandle)
       [SubornoPhysicalKeyboard]::ClickTextEditor($editorHandle)
-      Request-TargetBengaliInputLanguage $editorHandle "WordPad"
       $editorClass = [SubornoPhysicalKeyboard]::GetWindowClassName($editorHandle)
       if ($editorClass -match 'RICHEDIT') {
         $editorStyle = [SubornoPhysicalKeyboard]::GetRichEditEditStyle($editorHandle)
@@ -1237,6 +1236,7 @@ function Test-WordPad([string]$wordPadExe) {
       }
       Assert-TargetApplicationSession $editorHandle "WordPad" | Out-Null
       $targetSubstituteMatches = Wait-ForTargetSubstituteLayout $editorHandle "WordPad"
+      Request-TargetBengaliInputLanguage $editorHandle "WordPad"
       Write-TsfActivationDiagnostics ([uint32]$targetPid) "WordPad" $p.Guid
       Write-Host "[DIAG] WordPad target editor PID=$targetPid; focused Rich Edit HWND=0x$($editorHandle.ToInt64().ToString('X'))."
       Type-Text $p.Input
