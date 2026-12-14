@@ -59,19 +59,51 @@ jobs:
         shell: pwsh
         run: |
           $staging = "dist\staging-x64"
-          $sbom = @{}
-          $sbom["schema"] = "https://spdx.dev/spdx"
-          $sbom["created"] = (Get-Date).ToUniversalTime().ToString("o")
-          $sbom["name"] = "Suborno-IME-x64"
-          $sbom["version"] = $env:GITHUB_REF_NAME -replace '^refs/tags/', ''
-          $files = @()
+          $version = $env:GITHUB_REF_NAME -replace '^refs/tags/', ''
+          $created = (Get-Date).ToUniversalTime().ToString("o")
+          $docNamespace = "https://github.com/jubayerhossaindev/banglaime/sbom/$version"
+          $sbom = @"
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "documentName": "Suborno-IME-x64",
+  "documentNamespace": "$docNamespace",
+  "creator": [
+    "Tool: suborno-sbom-generator"
+  ],
+  "created": "$created",
+  "name": "Suborno-IME-x64",
+  "version": "$version",
+  "files": [
+"@
+          $first = $true
           Get-ChildItem -Path $staging -Recurse -File | ForEach-Object {
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             $relPath = $_.FullName.Substring($staging.Length).TrimStart('\')
-            $files += @{path = $relPath; sha256 = $hash; size = $_.Length}
+            $size = $_.Length
+            $packageName = $relPath -replace '[\\/]', '-'
+            if (-not $first) { $sbom += "," }
+            $first = $false
+            $sbom += @"
+  {
+    "SPDXID": "SPDXRef-$packageName",
+    "fileName": "$relPath",
+    "checksums": [
+      {
+        "algorithm": "SHA256",
+        "checksumValue": "$hash"
+      }
+    ],
+    "fileSize": $size
+  }
+"@
           }
-          $sbom["files"] = $files
-          $sbom | ConvertTo-Json -Depth 10 | Out-File -FilePath "dist/installer/sbom.spdx.json" -Encoding ascii
+          $sbom += @"
+  ]
+}
+"@
+          $sbom | Out-File -FilePath "dist/installer/sbom.spdx.json" -Encoding ascii
           Get-Content "dist/installer/sbom.spdx.json"
 
       - name: Upload Release Artifacts

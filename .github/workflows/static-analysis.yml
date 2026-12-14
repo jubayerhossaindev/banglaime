@@ -17,7 +17,7 @@ jobs:
 
       - name: Configure CMake (portable build for compile commands)
         run: |
-          cmake -S . -B build/tests -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake -S . -B build/tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
       - name: Build
         run: cmake --build build/tests -j2
@@ -30,4 +30,8 @@ jobs:
         run: |
           clang-tidy -p build/tests \
             $(find src/core tests -name '*.cpp' ! -path '*windows*') \
-            --header-filter='(^|/)(engine|apps|platform)/' 2>&1 | grep -E 'error:|warning:' || true
+            --header-filter='(^|/)(engine|apps|platform)/' 2>&1 | tee /tmp/tidy-output.txt
+          if grep -qE 'error:|warning:' /tmp/tidy-output.txt; then
+            echo "::error::Clang-tidy findings detected"
+            exit 1
+          fi
