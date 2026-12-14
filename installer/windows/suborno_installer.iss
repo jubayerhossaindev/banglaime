@@ -92,8 +92,10 @@ Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; 
 [UninstallRun]
 ; Gracefully shut down running Suborno.exe before TSF DLL unregistration
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
+
+[UninstallDelete]
 ; Force-delete the TSF DLL before Inno Setup's standard file cleanup
-Filename: "cmd.exe"; Parameters: "/c del /f /q ""{app}\{#MyTsfDllName}"""; RunOnceId: "DeleteTsfDll"; Flags: runhidden
+Type: filesandordirs; Name: "{app}\{#MyTsfDllName}"
 
 [Code]
 function CompareVersions(const V1, V2: String): Integer;
