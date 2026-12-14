@@ -92,6 +92,8 @@ Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; 
 [UninstallRun]
 ; Gracefully shut down running Suborno.exe before TSF DLL unregistration
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
+; Force-delete the TSF DLL before Inno Setup's standard file cleanup
+Filename: "cmd.exe"; Parameters: "/c del /f /q ""{app}\{#MyTsfDllName}"""; RunOnceId: "DeleteTsfDll"; Flags: runhidden
 
 [Code]
 function CompareVersions(const V1, V2: String): Integer;
@@ -348,18 +350,5 @@ begin
       end;
     end;
     Log('Verified COM CLSID and TSF LanguageProfile registration for SubornoTSF.dll.');
-  end;
-end;
-
-procedure CurUninstallStepChanged(CurStep: TUninstallStep);
-var
-  ResultCode: Integer;
-begin
-  if CurStep = usUninstall then
-  begin
-    { Gracefully stop Suborno.exe so the TSF DLL is no longer locked. }
-    Exec(ExpandConstant('{app}\{#MyAppExeName}'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    UnregisterTsfDll();
-    Log('Completed SubornoTSF.dll uninstall cleanup.');
   end;
 end;
