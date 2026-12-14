@@ -317,13 +317,35 @@ void KeyboardHook::CommitComposition() {
 }
 
 void KeyboardHook::ReplaceComposition(const std::string& textUtf8) {
-  const size_t backspaces =
-      suborno::engine::unicode::CountGraphemeClustersUtf8(shownCompositionUtf8_);
-  const bool inputSent = SendCompositionInput(backspaces, textUtf8);
+  const auto previousClusters =
+      suborno::engine::unicode::SplitGraphemeClustersUtf8(shownCompositionUtf8_);
+  size_t commonBytes = 0;
+  while (commonBytes < shownCompositionUtf8_.size() &&
+         commonBytes < textUtf8.size() &&
+         shownCompositionUtf8_[commonBytes] == textUtf8[commonBytes]) {
+    ++commonBytes;
+  }
+  while (commonBytes > 0 && commonBytes < shownCompositionUtf8_.size() &&
+         (static_cast<unsigned char>(shownCompositionUtf8_[commonBytes]) &
+          0xC0U) == 0x80U) {
+    --commonBytes;
+  }
+
+  size_t sharedClusterCount = 0;
+  size_t sharedPrefixBytes = 0;
+  for (const auto& cluster : previousClusters) {
+    if (sharedPrefixBytes + cluster.size() > commonBytes) break;
+    sharedPrefixBytes += cluster.size();
+    ++sharedClusterCount;
+  }
+  const size_t backspaces = previousClusters.size() - sharedClusterCount;
+  const std::string changedText = textUtf8.substr(sharedPrefixBytes);
+  const bool inputSent = SendCompositionInput(backspaces, changedText);
   WriteKeyboardHookDiagnostic(
       "replace oldClusters=" + std::to_string(backspaces) +
+      " sharedClusters=" + std::to_string(sharedClusterCount) +
       " inputSent=" + std::to_string(inputSent) +
-      " newBytes=" + std::to_string(textUtf8.size()) +
+      " insertedBytes=" + std::to_string(changedText.size()) +
       "\r\n");
   if (!inputSent) {
     OutputDebugStringW(L"Suborno: failed to replace the active composition.\n");
