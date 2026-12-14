@@ -352,9 +352,13 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurStep: TUninstallStep);
+var
+  ResultCode: Integer;
 begin
-  if CurStep = usPostUninstall then
+  if CurStep = usUninstall then
   begin
+    { Gracefully stop Suborno.exe so the TSF DLL is no longer locked. }
+    Exec(ExpandConstant('{app}\{#MyAppExeName}'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     UnregisterTsfDll();
     Log('Completed SubornoTSF.dll uninstall cleanup.');
   end;
