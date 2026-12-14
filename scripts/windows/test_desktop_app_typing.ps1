@@ -282,10 +282,15 @@ public static class SubornoPhysicalKeyboard {
     if(h==IntPtr.Zero) throw new Exception("English US substitute keyboard table unavailable");
     return h;
   }
-  public static IntPtr RequestBengaliInputLanguage(IntPtr hwnd) {
+  public static IntPtr RequestBengaliInputLanguage(IntPtr hwnd, IntPtr substituteHkl) {
     if(hwnd==IntPtr.Zero) throw new Exception("Cannot select Bengali input language for a null window.");
     const ushort bengaliBangladeshLangId=0x0845;
+    const ushort englishUsLangId=0x0409;
     const uint WM_INPUTLANGCHANGEREQUEST=0x0050;
+    if(substituteHkl==IntPtr.Zero ||
+       unchecked((ushort)substituteHkl.ToInt64())!=englishUsLangId)
+      throw new Exception("The registered English (US) substitute HKL is invalid.");
+
     int count=GetKeyboardLayoutList(0,null);
     if(count<=0) throw new Exception("GetKeyboardLayoutList returned no layouts; error "+Marshal.GetLastWin32Error());
     IntPtr[] layouts=new IntPtr[count];
@@ -312,24 +317,49 @@ public static class SubornoPhysicalKeyboard {
       }
     }
     if(bengali==IntPtr.Zero)
-      throw new Exception("No loaded Bengali (Bangladesh) HKL (LANGID 0x0845) is available to the target process.");
+      throw new Exception("No loaded Bengali (Bangladesh) HKL (LANGID 0x0845) is available to the target application.");
 
-    uint processId;
-    uint threadId=GetWindowThreadProcessId(hwnd,out processId);
-    if(threadId==0) throw new Exception("Could not identify the target window's GUI thread.");
-    // Windows documents WM_INPUTLANGCHANGEREQUEST as a posted message.
-    // Posting avoids running DefWindowProc synchronously on a foreign UI thread.
-    if(!PostMessage(hwnd,WM_INPUTLANGCHANGEREQUEST,IntPtr.Zero,bengali))
+    uint rootProcessId;
+    uint rootThreadId=GetWindowThreadProcessId(hwnd,out rootProcessId);
+    if(rootThreadId==0) throw new Exception("Could not identify the target window's GUI thread.");
+
+    // WM_INPUTLANGCHANGEREQUEST is posted to the window that currently owns
+    // keyboard focus. Resolve that HWND instead of posting to a background
+    // top-level frame when the editor is a child window.
+    IntPtr focusedWindow=hwnd;
+    GUITHREADINFO gui=new GUITHREADINFO();
+    gui.cbSize=Marshal.SizeOf(typeof(GUITHREADINFO));
+    if(GetGUIThreadInfo(rootThreadId,ref gui) && gui.hwndFocus!=IntPtr.Zero)
+      focusedWindow=gui.hwndFocus;
+
+    uint targetProcessId;
+    uint targetThreadId=GetWindowThreadProcessId(focusedWindow,out targetProcessId);
+    if(targetThreadId==0) throw new Exception("Could not identify the focused editor thread.");
+
+    // Match the Windows input-selector contract: post the request and let the
+    // focused application's WindowProc/DefWindowProc process it. The TSF
+    // profile's hklSubstitute may make the effective HKL appear as en-US (0409)
+    // even though the requested language profile is Bengali (0845). The
+    // exact Unicode readback after real SendInput is the final acceptance test.
+    if(!PostMessage(focusedWindow,WM_INPUTLANGCHANGEREQUEST,IntPtr.Zero,bengali))
       throw new Exception("PostMessage(WM_INPUTLANGCHANGEREQUEST) for LANGID 0x0845 failed; error "+Marshal.GetLastWin32Error());
 
-    for(int attempt=0;attempt<40;attempt++) {
-      IntPtr current=GetKeyboardLayout(threadId);
-      if(unchecked((ushort)current.ToInt64())==bengaliBangladeshLangId) return current;
+    IntPtr actual=IntPtr.Zero;
+    int stableObservations=0;
+    for(int attempt=0;attempt<20;attempt++) {
       Thread.Sleep(50);
+      actual=GetKeyboardLayout(targetThreadId);
+      ushort actualLanguage=unchecked((ushort)actual.ToInt64());
+      if(actualLanguage==bengaliBangladeshLangId || actual==substituteHkl) {
+        stableObservations++;
+        if(stableObservations>=3) return actual;
+      } else {
+        stableObservations=0;
+      }
     }
-    IntPtr actual=GetKeyboardLayout(threadId);
-    throw new Exception("Target application did not adopt Bengali (Bangladesh) input language; thread HKL=0x"+
-      actual.ToInt64().ToString("X")+", requested HKL=0x"+bengali.ToInt64().ToString("X")+".");
+    throw new Exception("Focused editor thread did not settle on Bengali (Bangladesh) LANGID 0x0845 or its registered US substitute; effective HKL=0x"+
+      actual.ToInt64().ToString("X")+", requested Bengali HKL=0x"+bengali.ToInt64().ToString("X")+
+      ", expected substitute HKL=0x"+substituteHkl.ToInt64().ToString("X")+".");
   }
   public static void Foreground(IntPtr h) { if(h!=IntPtr.Zero){ShowWindow(h,9);SetForegroundWindow(h);} }
   public static void ClickClientCenter(IntPtr h, bool requestBengaliLanguage=true) {
@@ -883,6 +913,11 @@ function Wait-ForTargetSubstituteLayout([IntPtr]$TargetWindow,[string]$Applicati
   return $matches
 }
 
+function Request-TargetBengaliInputLanguage([IntPtr]$TargetWindow,[string]$ApplicationName) {
+  $effectiveHkl = [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($TargetWindow,$hkl)
+  Write-Host ("[DIAG] {0}: posted WM_INPUTLANGCHANGEREQUEST for Bengali (Bangladesh) LANGID 0x0845 to the focused editor; effective thread HKL=0x{1:X}; registered US substitute HKL=0x{2:X}. Exact Bengali Unicode readback remains mandatory." -f $ApplicationName,$effectiveHkl.ToInt64(),$hkl.ToInt64())
+}
+
 function Activate-Profile($p) {
   Stop-ActivationHost
   $logStem = "suborno-tsf-activator-" + ($p.Name -replace '[^A-Za-z0-9]+','-')
@@ -959,6 +994,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       }
       Write-TopbarProgress "Notepad: $($p.Name) profile selected before app startup; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+      Request-TargetBengaliInputLanguage $window.MainWindowHandle "Notepad"
       Start-Sleep -Milliseconds 200
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
@@ -1097,6 +1133,12 @@ function Test-Browser(
           $profileSelectedForThisLayout = $true
         }
 
+        # The focused DOM editor must receive the same Bengali input-language
+        # selection that a user makes from Windows' input selector. Activating
+        # a session profile in the PowerShell helper alone does not switch the
+        # browser renderer's focused input context.
+        Request-TargetBengaliInputLanguage $window.MainWindowHandle "$browser"
+
         $browserPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($window.MainWindowHandle)
         Assert-TargetApplicationSession $window.MainWindowHandle $browser | Out-Null
         if ($UseTopbar) {
@@ -1179,6 +1221,7 @@ function Test-WordPad([string]$wordPadExe) {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
       $editorHandle=[SubornoPhysicalKeyboard]::FocusTextEditor($window.MainWindowHandle)
       [SubornoPhysicalKeyboard]::ClickTextEditor($editorHandle)
+      Request-TargetBengaliInputLanguage $editorHandle "WordPad"
       $editorClass = [SubornoPhysicalKeyboard]::GetWindowClassName($editorHandle)
       if ($editorClass -match 'RICHEDIT') {
         $editorStyle = [SubornoPhysicalKeyboard]::GetRichEditEditStyle($editorHandle)
@@ -1338,6 +1381,7 @@ function Test-VSCode(
       Write-Host ("[DIAG] VS Code top-level GUI-thread HKL=0x{0:X}; renderer input is certified by exact editor-file Unicode readback." -f $vscodeWindowHkl.ToInt64())
       Write-TopbarProgress "VS Code: $($p.Name) profile selected while the editor was foreground; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
+      Request-TargetBengaliInputLanguage $window.MainWindowHandle "VS Code"
       Start-Sleep -Milliseconds 250
       if ($UseTopbar) {
         Write-TsfActivationDiagnostics ([uint32]$window.Id) "VS Code"
@@ -1492,6 +1536,7 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
       $terminalWindowHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($windowHandle)
       Write-Host ("[DIAG] Windows Terminal top-level GUI-thread HKL=0x{0:X}; console Unicode readback below is authoritative." -f $terminalWindowHkl.ToInt64())
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
+      Request-TargetBengaliInputLanguage $windowHandle "Windows Terminal"
       $terminalPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
       if ($UseTopbar) {
         Write-TsfActivationDiagnostics $terminalPid "Windows Terminal"
@@ -1556,6 +1601,7 @@ function Test-Word([string]$wordExe) {
       Assert-TargetApplicationSession $wordWindow "Microsoft Word Desktop" | Out-Null
       Wait-ForTargetSubstituteLayout $wordWindow "Microsoft Word Desktop"
       [SubornoPhysicalKeyboard]::Foreground($wordWindow)
+      Request-TargetBengaliInputLanguage $wordWindow "Microsoft Word Desktop"
       $selection=$word.Selection
       $selection.SetRange(0,0)
       Start-Sleep -Milliseconds 200
