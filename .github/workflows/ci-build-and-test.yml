@@ -383,8 +383,11 @@ jobs:
           $screenshots = Join-Path $env:RUNNER_TEMP "suborno-taskbar-screenshots"
           $stdout = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing.stdout.log"
           $stderr = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing.stderr.log"
+          $hookTrace = Join-Path $env:RUNNER_TEMP "suborno-keyboard-hook-trace.log"
           Remove-Item -LiteralPath @($report,$progress,$stdout,$stderr) -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath $hookTrace -Force -ErrorAction SilentlyContinue
           if (Test-Path $screenshots) { Remove-Item -LiteralPath $screenshots -Recurse -Force }
+          $env:SUBORNO_KEYBOARD_HOOK_TRACE = $hookTrace
 
           Write-Host "TOPBAR E2E: starting Borno/Avro physical-click test and five full-desktop screenshots (14-minute process limit)."
           $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $testScript + '" -UseTopbar -SubornoExePath "' + $subornoExe + '" -ReportPath "' + $report + '" -ProgressLogPath "' + $progress + '" -ScreenshotDirectory "' + $screenshots + '"'
@@ -559,5 +562,6 @@ jobs:
             ${{ runner.temp }}/suborno-topbar-click-typing-progress.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stdout.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
+            ${{ runner.temp }}/suborno-keyboard-hook-trace.log
             ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn

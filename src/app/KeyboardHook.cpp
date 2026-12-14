@@ -9,12 +9,33 @@
 #include <array>
 #include <climits>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace suborno::app {
 
 using suborno::engine::LayoutShortcut;
+
+namespace {
+void WriteKeyboardHookDiagnostic(std::string_view message) {
+  std::array<wchar_t, 32768> path{};
+  const DWORD pathLength = GetEnvironmentVariableW(
+      L"SUBORNO_KEYBOARD_HOOK_TRACE", path.data(),
+      static_cast<DWORD>(path.size()));
+  if (pathLength == 0 || pathLength >= path.size()) return;
+
+  HANDLE file = CreateFileW(path.data(), FILE_APPEND_DATA,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return;
+
+  DWORD bytesWritten = 0;
+  const DWORD bytesToWrite = static_cast<DWORD>(message.size());
+  WriteFile(file, message.data(), bytesToWrite, &bytesWritten, nullptr);
+  CloseHandle(file);
+}
+}  // namespace
 
 KeyboardHook* KeyboardHook::activeInstance_ = nullptr;
 
@@ -190,6 +211,10 @@ LRESULT KeyboardHook::HandleKey(int code, WPARAM wParam, LPARAM lParam) {
   if (translated >= 0x21 && translated <= 0x7E) {
     const auto update = engine_.ProcessChar(static_cast<char>(translated));
     if (update.handled) {
+      WriteKeyboardHookDiagnostic(
+          "key vk=" + std::to_string(key->vkCode) +
+          " char=" + std::to_string(static_cast<unsigned int>(translated)) +
+          " rawBytes=" + std::to_string(update.rawKeysUtf8.size()) + "\r\n");
       ReplaceComposition(update.composedUtf8);
       return true;
     }
@@ -294,11 +319,20 @@ void KeyboardHook::CommitComposition() {
 void KeyboardHook::ReplaceComposition(const std::string& textUtf8) {
   const size_t backspaces =
       suborno::engine::unicode::CountGraphemeClustersUtf8(shownCompositionUtf8_);
-  if (backspaces > 0 && !SendBackspaces(backspaces)) {
+  const bool backspacesSent =
+      backspaces == 0 || SendBackspaces(backspaces);
+  const bool textSent =
+      backspacesSent && (textUtf8.empty() || SendUnicodeText(textUtf8));
+  WriteKeyboardHookDiagnostic(
+      "replace oldClusters=" + std::to_string(backspaces) +
+      " backspacesSent=" + std::to_string(backspacesSent) +
+      " newBytes=" + std::to_string(textUtf8.size()) +
+      " textSent=" + std::to_string(textSent) + "\r\n");
+  if (!backspacesSent) {
     OutputDebugStringW(L"Suborno: failed to replace the active composition.\n");
     return;
   }
-  if (!textUtf8.empty() && !SendUnicodeText(textUtf8)) {
+  if (!textSent) {
     OutputDebugStringW(L"Suborno: failed to inject Unicode composition text.\n");
     shownCompositionUtf8_.clear();
     return;
