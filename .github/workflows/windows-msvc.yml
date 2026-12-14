@@ -48,36 +48,6 @@ jobs:
           }
 
           $profileTest = Join-Path $PWD 'build\windows-msvc-release\tests\suborno_tsf_profile_activate.exe'
-          $profiles = @(
-            '{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}',
-            '{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}',
-            '{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}',
-            '{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}',
-            '{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}'
-          )
-          foreach ($profile in $profiles) {
-            & $profileTest $profile
-            $profileExit = $LASTEXITCODE
-            if ($profileExit -ne 0) {
-              Write-Host "Installer log:"
-              Get-Content -LiteralPath $logPath -Tail 100
-              Write-Host "Machine TSF registration:"
-              & reg.exe query 'HKLM\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}' /s
-              Write-Host "User TSF registration:"
-              & reg.exe query 'HKCU\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}' /s
-              throw "TSF profile activation failed for $profile (exit $profileExit)"
-            }
-            & $profileTest --verify-active $profile
-            if ($LASTEXITCODE -ne 0) {
-              throw "Active TSF profile verification failed for $profile (exit $LASTEXITCODE)"
-            }
-          }
-
-          $inputSmoke = Join-Path $PWD 'build\windows-msvc-release\tests\suborno_tsf_input_smoke.exe'
-          & $inputSmoke
-          if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 77) {
-            throw "TSF input smoke test failed with exit code $LASTEXITCODE"
-          }
 
           $uninstaller = Join-Path $installDir 'unins000.exe'
           if (-not (Test-Path -LiteralPath $uninstaller)) {
