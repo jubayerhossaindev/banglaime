@@ -185,13 +185,13 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Download current x64 staged binaries
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: suborno-x64-binaries
           path: dist/staging-x64
 
       - name: Download current x64 installer
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: suborno-setup-x64
           path: dist/installer
@@ -256,19 +256,19 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Download current x64 staged binaries
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: suborno-x64-binaries
           path: dist/staging-x64
 
       - name: Download current 1.0.7 installer
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: suborno-setup-x64
           path: dist/installer
 
       - name: Download current TSF typing smoke test tool
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: suborno-tsf-smoke-tool
           path: build/win-x64-release
