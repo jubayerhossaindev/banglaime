@@ -5,5 +5,7 @@
 #endif
 
 namespace suborno::com {
-inline bool Failed(long result) noexcept { return result < 0; }
+inline bool Failed(long result) noexcept {
+  return result < 0;
 }
+} // namespace suborno::com

@@ -13,35 +13,32 @@
 
 namespace {
 
-using ComRegistrationFunction = HRESULT(STDAPICALLTYPE*)();
+using ComRegistrationFunction = HRESULT(STDAPICALLTYPE *)();
 
-constexpr wchar_t kClsidRegistryPath[] =
-    L"CLSID\\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}";
-constexpr wchar_t kFailureEnvironmentVariable[] =
-    L"SUBORNO_TSF_TEST_FAIL_UNREGISTER";
-const std::array<const GUID*, 5> kProfileGuids = {
-    &suborno::tsf::GuidProfileSuborno,
-    &suborno::tsf::GuidProfileAvroPhonetic,
-    &suborno::tsf::GuidProfileKhipro,
-    &suborno::tsf::GuidProfileNational,
+constexpr wchar_t kClsidRegistryPath[] = L"CLSID\\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}";
+constexpr wchar_t kFailureEnvironmentVariable[] = L"SUBORNO_TSF_TEST_FAIL_UNREGISTER";
+const std::array<const GUID *, 5> kProfileGuids = {
+    &suborno::tsf::GuidProfileSuborno, &suborno::tsf::GuidProfileAvroPhonetic,
+    &suborno::tsf::GuidProfileKhipro,  &suborno::tsf::GuidProfileNational,
     &suborno::tsf::GuidProfileProbhat,
 };
 
-bool SetFailureMode(const wchar_t* mode) {
-  if (SetEnvironmentVariableW(kFailureEnvironmentVariable, mode)) return true;
+bool SetFailureMode(const wchar_t *mode) {
+  if (SetEnvironmentVariableW(kFailureEnvironmentVariable, mode))
+    return true;
   std::wcerr << L"[FAIL] Could not set failure-injection environment variable. Win32="
              << GetLastError() << L"\n";
   return false;
 }
 
-bool IsComRegistrationPresent(bool* isPresent) {
-  if (!isPresent) return false;
+bool IsComRegistrationPresent(bool *isPresent) {
+  if (!isPresent)
+    return false;
   *isPresent = false;
 
   HKEY key = nullptr;
-  const LONG status = RegOpenKeyExW(
-      HKEY_CLASSES_ROOT, kClsidRegistryPath, 0,
-      KEY_READ | KEY_WOW64_64KEY, &key);
+  const LONG status =
+      RegOpenKeyExW(HKEY_CLASSES_ROOT, kClsidRegistryPath, 0, KEY_READ | KEY_WOW64_64KEY, &key);
   if (status == ERROR_SUCCESS) {
     RegCloseKey(key);
     *isPresent = true;
@@ -51,31 +48,29 @@ bool IsComRegistrationPresent(bool* isPresent) {
     return true;
   }
 
-  std::wcerr << L"[FAIL] Could not inspect COM CLSID registration. Win32="
-             << status << L"\n";
+  std::wcerr << L"[FAIL] Could not inspect COM CLSID registration. Win32=" << status << L"\n";
   return false;
 }
 
-bool ReadRegisteredProfiles(std::array<bool, 5>* registeredProfiles) {
-  if (!registeredProfiles) return false;
+bool ReadRegisteredProfiles(std::array<bool, 5> *registeredProfiles) {
+  if (!registeredProfiles)
+    return false;
   registeredProfiles->fill(false);
 
-  const std::wstring profileRegistryBase =
-      L"SOFTWARE\\Microsoft\\CTF\\TIP\\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\\LanguageProfile\\0x00000409";
+  const std::wstring profileRegistryBase = L"SOFTWARE\\Microsoft\\CTF\\TIP\\{7E4A2D19-5B3C-489F-"
+                                           L"9A14-C2E8F1A07B32}\\LanguageProfile\\0x00000409";
 
   for (size_t index = 0; index < kProfileGuids.size(); ++index) {
     wchar_t profileText[39]{};
-    if (!suborno::tsf::CLSIDToString(
-            *kProfileGuids[index], profileText, std::size(profileText))) {
+    if (!suborno::tsf::CLSIDToString(*kProfileGuids[index], profileText, std::size(profileText))) {
       std::wcerr << L"[FAIL] Could not format a Suborno profile GUID.\n";
       return false;
     }
 
     const std::wstring profileKeyPath = profileRegistryBase + L"\\" + profileText;
     HKEY key = nullptr;
-    const LONG status = RegOpenKeyExW(
-        HKEY_LOCAL_MACHINE, profileKeyPath.c_str(), 0,
-        KEY_READ | KEY_WOW64_64KEY, &key);
+    const LONG status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, profileKeyPath.c_str(), 0,
+                                      KEY_READ | KEY_WOW64_64KEY, &key);
     if (status == ERROR_SUCCESS) {
       (*registeredProfiles)[index] = true;
       RegCloseKey(key);
@@ -85,53 +80,57 @@ bool ReadRegisteredProfiles(std::array<bool, 5>* registeredProfiles) {
       continue;
     }
 
-    std::wcerr << L"[FAIL] Could not inspect TSF profile registry state for "
-               << profileText << L". Win32=" << status << L"\n";
+    std::wcerr << L"[FAIL] Could not inspect TSF profile registry state for " << profileText
+               << L". Win32=" << status << L"\n";
     return false;
   }
 
   return true;
 }
 
-bool ProfilesMatch(const std::array<bool, 5>& expected) {
+bool ProfilesMatch(const std::array<bool, 5> &expected) {
   std::array<bool, 5> actual{};
-  if (!ReadRegisteredProfiles(&actual)) return false;
-  if (actual == expected) return true;
+  if (!ReadRegisteredProfiles(&actual))
+    return false;
+  if (actual == expected)
+    return true;
 
   std::wcerr << L"[FAIL] Unexpected registered TSF profile state for LANGID 0x0409. Actual:";
-  for (const bool value : actual) std::wcerr << L" " << (value ? L"1" : L"0");
+  for (const bool value : actual)
+    std::wcerr << L" " << (value ? L"1" : L"0");
   std::wcerr << L" expected:";
-  for (const bool value : expected) std::wcerr << L" " << (value ? L"1" : L"0");
+  for (const bool value : expected)
+    std::wcerr << L" " << (value ? L"1" : L"0");
   std::wcerr << L"\n";
   return false;
 }
 
 bool ComRegistrationMatches(bool expected) {
   bool actual = false;
-  if (!IsComRegistrationPresent(&actual)) return false;
-  if (actual == expected) return true;
+  if (!IsComRegistrationPresent(&actual))
+    return false;
+  if (actual == expected)
+    return true;
 
-  std::wcerr << L"[FAIL] COM CLSID registration expected "
-             << (expected ? L"present" : L"absent")
+  std::wcerr << L"[FAIL] COM CLSID registration expected " << (expected ? L"present" : L"absent")
              << L" but was " << (actual ? L"present" : L"absent") << L".\n";
   return false;
 }
 
-void PrintResult(const wchar_t* label, HRESULT hr) {
-  std::wcout << label << L" HRESULT=0x" << std::hex
-             << static_cast<unsigned long>(hr) << std::dec << L"\n";
+void PrintResult(const wchar_t *label, HRESULT hr) {
+  std::wcout << label << L" HRESULT=0x" << std::hex << static_cast<unsigned long>(hr) << std::dec
+             << L"\n";
 }
 
-}  // namespace
+} // namespace
 
-int wmain(int argc, wchar_t** argv) {
+int wmain(int argc, wchar_t **argv) {
   if (argc != 2) {
     std::wcerr << L"Usage: suborno_tsf_unregister_failure_test.exe <failure-test-dll>\n";
     return 2;
   }
 
-  const HRESULT initializeResult =
-      CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  const HRESULT initializeResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   if (FAILED(initializeResult)) {
     std::wcerr << L"[FAIL] CoInitializeEx. HRESULT=0x" << std::hex
                << static_cast<unsigned long>(initializeResult) << L"\n";
@@ -142,16 +141,15 @@ int wmain(int argc, wchar_t** argv) {
   bool registrationMayRemain = false;
   HMODULE testDll = LoadLibraryW(argv[1]);
   if (!testDll) {
-    std::wcerr << L"[FAIL] Could not load failure-test DLL. Win32="
-               << GetLastError() << L"\n";
+    std::wcerr << L"[FAIL] Could not load failure-test DLL. Win32=" << GetLastError() << L"\n";
     CoUninitialize();
     return 1;
   }
 
-  const auto registerServer = reinterpret_cast<ComRegistrationFunction>(
-      GetProcAddress(testDll, "DllRegisterServer"));
-  const auto unregisterServer = reinterpret_cast<ComRegistrationFunction>(
-      GetProcAddress(testDll, "DllUnregisterServer"));
+  const auto registerServer =
+      reinterpret_cast<ComRegistrationFunction>(GetProcAddress(testDll, "DllRegisterServer"));
+  const auto unregisterServer =
+      reinterpret_cast<ComRegistrationFunction>(GetProcAddress(testDll, "DllUnregisterServer"));
   if (!registerServer || !unregisterServer) {
     std::wcerr << L"[FAIL] Failure-test DLL is missing COM registration exports.\n";
     FreeLibrary(testDll);
@@ -162,7 +160,8 @@ int wmain(int argc, wchar_t** argv) {
   do {
     if (!ComRegistrationMatches(false) ||
         !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
-      std::wcerr << L"[FAIL] CI runner already has Suborno TSF registration; refusing to overwrite it.\n";
+      std::wcerr
+          << L"[FAIL] CI runner already has Suborno TSF registration; refusing to overwrite it.\n";
       break;
     }
 
@@ -181,7 +180,8 @@ int wmain(int argc, wchar_t** argv) {
     }
     std::wcout << L"[PASS] All five layouts registered under 0x0409.\n";
 
-    if (!SetFailureMode(L"profiles")) break;
+    if (!SetFailureMode(L"profiles"))
+      break;
     hr = unregisterServer();
     PrintResult(L"[INFO] Injected profile-unregister failure", hr);
     if (hr != E_ACCESSDENIED) {
@@ -190,12 +190,15 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (!ComRegistrationMatches(true) ||
         !ProfilesMatch(std::array<bool, 5>{true, false, false, false, false})) {
-      std::wcerr << L"[FAIL] Profile failure did not preserve the failed profile and COM registration.\n";
+      std::wcerr
+          << L"[FAIL] Profile failure did not preserve the failed profile and COM registration.\n";
       break;
     }
-    std::wcout << L"[PASS] Profile failure propagated; partial cleanup stayed registered and retryable.\n";
+    std::wcout
+        << L"[PASS] Profile failure propagated; partial cleanup stayed registered and retryable.\n";
 
-    if (!SetFailureMode(L"categories")) break;
+    if (!SetFailureMode(L"categories"))
+      break;
     hr = unregisterServer();
     PrintResult(L"[INFO] Injected category-unregister failure", hr);
     if (hr != E_ACCESSDENIED) {
@@ -204,12 +207,14 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (!ComRegistrationMatches(true) ||
         !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
-      std::wcerr << L"[FAIL] Category failure did not preserve COM registration after profile cleanup.\n";
+      std::wcerr
+          << L"[FAIL] Category failure did not preserve COM registration after profile cleanup.\n";
       break;
     }
     std::wcout << L"[PASS] Category failure propagated; COM registration remained for retry.\n";
 
-    if (!SetFailureMode(nullptr)) break;
+    if (!SetFailureMode(nullptr))
+      break;
     hr = unregisterServer();
     PrintResult(L"[INFO] Final unregister retry", hr);
     if (FAILED(hr)) {
@@ -224,12 +229,12 @@ int wmain(int argc, wchar_t** argv) {
       break;
     }
 
-    std::wcout << L"[PASS] Failure-injection test verified error propagation, partial cleanup, and successful retry.\n";
+    std::wcout << L"[PASS] Failure-injection test verified error propagation, partial cleanup, and "
+                  L"successful retry.\n";
 
     hr = unregisterServer();
     PrintResult(L"[INFO] Repeated unregister after successful cleanup", hr);
-    if (FAILED(hr) ||
-        !ComRegistrationMatches(false) ||
+    if (FAILED(hr) || !ComRegistrationMatches(false) ||
         !ProfilesMatch(std::array<bool, 5>{false, false, false, false, false})) {
       std::wcerr << L"[FAIL] Repeated unregister was not idempotent.\n";
       break;

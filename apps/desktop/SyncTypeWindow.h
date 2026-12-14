@@ -18,16 +18,18 @@
 namespace suborno::app {
 
 class SyncTypeWindow {
- public:
+public:
   explicit SyncTypeWindow(HINSTANCE hInst);
   ~SyncTypeWindow();
 
   void Show(suborno::engine::ThemeId theme);
   void Destroy();
   void RefreshTheme(suborno::engine::ThemeId theme);
-  HWND Hwnd() const noexcept { return hwnd_; }
+  HWND Hwnd() const noexcept {
+    return hwnd_;
+  }
 
- private:
+private:
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
   void OnPaint(HWND hwnd);
   void RebuildFonts();
@@ -49,10 +51,10 @@ class SyncTypeWindow {
   bool copiedFeedback_ = false;
   RECT rcClose_{};
   RECT rcCopyBtn_{};
-  int hoverId_ = 0;  // 1 close, 2 copy
+  int hoverId_ = 0; // 1 close, 2 copy
   bool dragging_ = false;
   POINT dragStartCursor_{};
   POINT dragStartWin_{};
 };
 
-}  // namespace suborno::app
+} // namespace suborno::app

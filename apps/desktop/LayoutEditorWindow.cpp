@@ -2,14 +2,14 @@
 // Copyright (C) 2026 Suborno IME Authors
 
 #include "LayoutEditorWindow.h"
+#include "Theme.h"
 #include "ThemeDraw.h"
 #include "tsf/Globals.h"
 #include "tsf/SettingsStore.h"
-#include "Theme.h"
 
-#include <shlobj.h>
 #include <filesystem>
 #include <fstream>
+#include <shlobj.h>
 #include <sstream>
 
 namespace suborno::app {
@@ -22,10 +22,8 @@ constexpr int IDC_LE_RULE_KEY = 6002;
 constexpr int IDC_LE_RULE_VAL = 6003;
 
 const suborno::engine::LayoutId kLayoutIds[5] = {
-    suborno::engine::LayoutId::BornoPhonetic,
-    suborno::engine::LayoutId::AvroPhonetic,
-    suborno::engine::LayoutId::Khipro,
-    suborno::engine::LayoutId::National,
+    suborno::engine::LayoutId::BornoPhonetic, suborno::engine::LayoutId::AvroPhonetic,
+    suborno::engine::LayoutId::Khipro,        suborno::engine::LayoutId::National,
     suborno::engine::LayoutId::Probhat,
 };
 
@@ -33,23 +31,29 @@ std::string EscapeJson(std::string_view s) {
   std::string out;
   out.reserve(s.size() + 4);
   for (char c : s) {
-    if (c == '"' || c == '\\') out.push_back('\\');
+    if (c == '"' || c == '\\')
+      out.push_back('\\');
     out.push_back(c);
   }
   return out;
 }
 
-}  // namespace
+} // namespace
 
-LayoutEditorWindow::LayoutEditorWindow(HINSTANCE hInst, IAppController* controller)
+LayoutEditorWindow::LayoutEditorWindow(HINSTANCE hInst, IAppController *controller)
     : hInst_(hInst), controller_(controller) {}
 
-LayoutEditorWindow::~LayoutEditorWindow() { Destroy(); }
+LayoutEditorWindow::~LayoutEditorWindow() {
+  Destroy();
+}
 
 void LayoutEditorWindow::RebuildFonts() {
-  if (fontTitle_) DeleteObject(fontTitle_);
-  if (fontUi_) DeleteObject(fontUi_);
-  if (fontBangla_) DeleteObject(fontBangla_);
+  if (fontTitle_)
+    DeleteObject(fontTitle_);
+  if (fontUi_)
+    DeleteObject(fontUi_);
+  if (fontBangla_)
+    DeleteObject(fontBangla_);
   fontTitle_ = draw::CreateUiFont(dpi_, 10, FW_SEMIBOLD, L"Segoe UI");
   fontUi_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
   fontBangla_ = draw::CreateUiFont(dpi_, 13, FW_NORMAL, L"Nirmala UI");
@@ -69,12 +73,14 @@ void LayoutEditorWindow::LoadEngineAndRules() {
 }
 
 void LayoutEditorWindow::UpdateLivePreview() {
-  if (!edtInput_) return;
+  if (!edtInput_)
+    return;
   wchar_t buf[512] = {};
   GetWindowTextW(edtInput_, buf, ARRAYSIZE(buf));
   const std::string ascii = draw::WideToUtf8(buf);
   livePreview_ = draw::Utf8ToWide(engine_.ConvertString(ascii, true));
-  if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+  if (hwnd_)
+    InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void LayoutEditorWindow::SaveCustomRule() {
@@ -118,7 +124,8 @@ void LayoutEditorWindow::SaveCustomRule() {
       std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
       if (out.is_open()) {
         out << prefix;
-        if (needsComma) out << ",\n";
+        if (needsComma)
+          out << ",\n";
         out << "  \"" << EscapeJson(key) << "\": \"" << EscapeJson(val) << "\"\n}\n";
       }
     } else {
@@ -132,16 +139,18 @@ void LayoutEditorWindow::SaveCustomRule() {
   SetWindowTextW(edtRuleKey_, L"");
   SetWindowTextW(edtRuleVal_, L"");
   suborno::tsf::SettingsStore::NotifySettingsChanged();
-  statusText_ = L"Saved custom auto-correct rule (" + std::wstring(keyBuf) + L" -> " + std::wstring(valBuf) + L")";
+  statusText_ = L"Saved custom auto-correct rule (" + std::wstring(keyBuf) + L" -> " +
+                std::wstring(valBuf) + L")";
   UpdateLivePreview();
 }
 
-void LayoutEditorWindow::Show(const suborno::engine::SettingsState& st) {
+void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
   settings_ = st;
   statusText_.clear();
 
-  const auto& pal = suborno::tsf::GetThemePalette(settings_.theme);
-  if (ctrlBgBrush_) DeleteObject(ctrlBgBrush_);
+  const auto &pal = suborno::tsf::GetThemePalette(settings_.theme);
+  if (ctrlBgBrush_)
+    DeleteObject(ctrlBgBrush_);
   ctrlBgBrush_ = CreateSolidBrush(pal.surfaceBg);
 
   if (!hwnd_) {
@@ -154,17 +163,15 @@ void LayoutEditorWindow::Show(const suborno::engine::SettingsState& st) {
     wc.lpszClassName = kLayoutEditorClassName;
     RegisterClassExW(&wc);
 
-    hwnd_ = CreateWindowExW(
-        WS_EX_APPWINDOW,
-        kLayoutEditorClassName,
-        L"Suborno Keyboard Layout Editor",
-        WS_POPUP,
-        0, 0, width_, height_,
-        nullptr, nullptr, hInst_, this);
-    if (!hwnd_) return;
+    hwnd_ =
+        CreateWindowExW(WS_EX_APPWINDOW, kLayoutEditorClassName, L"Suborno Keyboard Layout Editor",
+                        WS_POPUP, 0, 0, width_, height_, nullptr, nullptr, hInst_, this);
+    if (!hwnd_)
+      return;
 
     dpi_ = GetDpiForWindow(hwnd_);
-    if (dpi_ == 0) dpi_ = 96;
+    if (dpi_ == 0)
+      dpi_ = 96;
     width_ = draw::DpiScale(560, dpi_);
     height_ = draw::DpiScale(450, dpi_);
     RebuildFonts();
@@ -180,24 +187,21 @@ void LayoutEditorWindow::Show(const suborno::engine::SettingsState& st) {
     }
 
     edtInput_ = CreateWindowExW(
-        0, L"EDIT", L"ami bangla likhchi",
-        WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
-        s(24), s(124), width_ - s(48), s(30),
-        hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_TEST_INPUT)), hInst_, nullptr);
+        0, L"EDIT", L"ami bangla likhchi", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+        s(24), s(124), width_ - s(48), s(30), hwnd_,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_TEST_INPUT)), hInst_, nullptr);
     SendMessageW(edtInput_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
 
     edtRuleKey_ = CreateWindowExW(
-        0, L"EDIT", L"",
-        WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
-        s(24), s(296), s(190), s(30),
-        hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_KEY)), hInst_, nullptr);
+        0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, s(24), s(296), s(190),
+        s(30), hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_KEY)), hInst_,
+        nullptr);
     SendMessageW(edtRuleKey_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
 
     edtRuleVal_ = CreateWindowExW(
-        0, L"EDIT", L"",
-        WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
-        s(226), s(296), s(200), s(30),
-        hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_VAL)), hInst_, nullptr);
+        0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, s(226), s(296), s(200),
+        s(30), hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_VAL)), hInst_,
+        nullptr);
     SendMessageW(edtRuleVal_, WM_SETFONT, reinterpret_cast<WPARAM>(fontBangla_), TRUE);
 
     rcAddRuleBtn_ = {s(438), s(296), width_ - s(24), s(326)};
@@ -225,16 +229,29 @@ void LayoutEditorWindow::Destroy() {
     edtRuleKey_ = nullptr;
     edtRuleVal_ = nullptr;
   }
-  if (ctrlBgBrush_) { DeleteObject(ctrlBgBrush_); ctrlBgBrush_ = nullptr; }
-  if (fontTitle_) { DeleteObject(fontTitle_); fontTitle_ = nullptr; }
-  if (fontUi_) { DeleteObject(fontUi_); fontUi_ = nullptr; }
-  if (fontBangla_) { DeleteObject(fontBangla_); fontBangla_ = nullptr; }
+  if (ctrlBgBrush_) {
+    DeleteObject(ctrlBgBrush_);
+    ctrlBgBrush_ = nullptr;
+  }
+  if (fontTitle_) {
+    DeleteObject(fontTitle_);
+    fontTitle_ = nullptr;
+  }
+  if (fontUi_) {
+    DeleteObject(fontUi_);
+    fontUi_ = nullptr;
+  }
+  if (fontBangla_) {
+    DeleteObject(fontBangla_);
+    fontBangla_ = nullptr;
+  }
 }
 
 void LayoutEditorWindow::RefreshTheme(suborno::engine::ThemeId theme) {
   settings_.theme = theme;
-  const auto& pal = suborno::tsf::GetThemePalette(theme);
-  if (ctrlBgBrush_) DeleteObject(ctrlBgBrush_);
+  const auto &pal = suborno::tsf::GetThemePalette(theme);
+  if (ctrlBgBrush_)
+    DeleteObject(ctrlBgBrush_);
   ctrlBgBrush_ = CreateSolidBrush(pal.surfaceBg);
   if (hwnd_ && IsWindowVisible(hwnd_)) {
     InvalidateRect(hwnd_, nullptr, TRUE);
@@ -250,7 +267,7 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
   {
     draw::BufferedPaint bp(hwnd, screenDc, rc);
     HDC hdc = bp.Dc();
-    const auto& pal = suborno::tsf::GetThemePalette(settings_.theme);
+    const auto &pal = suborno::tsf::GetThemePalette(settings_.theme);
     auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
 
     draw::FillRoundRect(hdc, rc, s(10), pal.windowBg, pal.border, 1);
@@ -284,14 +301,16 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
 
     SetTextColor(hdc, pal.textSecondary);
     RECT l1{s(24), s(100), s(360), s(120)};
-    DrawTextW(hdc, L"Type ASCII test keys below to verify live output:", -1, &l1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, L"Type ASCII test keys below to verify live output:", -1, &l1,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     RECT outBox{s(24), s(166), width_ - s(24), s(232)};
     draw::FillRoundRect(hdc, outBox, s(8), pal.cardBg, pal.subtleBorder, 1);
     SelectObject(hdc, fontBangla_);
     SetTextColor(hdc, pal.textPrimary);
     RECT outText{outBox.left + s(12), outBox.top, outBox.right - s(12), outBox.bottom};
-    DrawTextW(hdc, livePreview_.c_str(), -1, &outText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    DrawTextW(hdc, livePreview_.c_str(), -1, &outText,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
     SelectObject(hdc, fontUi_);
     SetTextColor(hdc, pal.textSecondary);
@@ -307,13 +326,15 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
     if (!statusText_.empty()) {
       SetTextColor(hdc, pal.accent);
       RECT stRc{s(24), s(344), width_ - s(24), s(376)};
-      DrawTextW(hdc, statusText_.c_str(), -1, &stRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+      DrawTextW(hdc, statusText_.c_str(), -1, &stRc,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
 
     draw::FillRoundRect(hdc, rcUseLayoutBtn_, s(6),
                         (hoverId_ == 21) ? pal.surfaceHover : pal.surfaceBg, pal.border, 1);
     SetTextColor(hdc, pal.textPrimary);
-    DrawTextW(hdc, L"Set Active Layout", -1, &rcUseLayoutBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, L"Set Active Layout", -1, &rcUseLayoutBtn_,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdc, oldF);
   }
@@ -321,127 +342,130 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
 }
 
 LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-  LayoutEditorWindow* self = nullptr;
+  LayoutEditorWindow *self = nullptr;
   if (msg == WM_NCCREATE) {
-    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
-    self = static_cast<LayoutEditorWindow*>(cs->lpCreateParams);
+    auto *cs = reinterpret_cast<CREATESTRUCTW *>(lParam);
+    self = static_cast<LayoutEditorWindow *>(cs->lpCreateParams);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
   } else {
-    self = reinterpret_cast<LayoutEditorWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    self = reinterpret_cast<LayoutEditorWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   }
-  if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
+  if (!self)
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
 
   switch (msg) {
-    case WM_ERASEBKGND:
-      return 1;
-    case WM_CTLCOLOREDIT: {
-      HDC hdc = reinterpret_cast<HDC>(wParam);
-      const auto& pal = suborno::tsf::GetThemePalette(self->settings_.theme);
-      SetTextColor(hdc, pal.textPrimary);
-      SetBkColor(hdc, pal.surfaceBg);
-      return reinterpret_cast<LRESULT>(self->ctrlBgBrush_);
+  case WM_ERASEBKGND:
+    return 1;
+  case WM_CTLCOLOREDIT: {
+    HDC hdc = reinterpret_cast<HDC>(wParam);
+    const auto &pal = suborno::tsf::GetThemePalette(self->settings_.theme);
+    SetTextColor(hdc, pal.textPrimary);
+    SetBkColor(hdc, pal.surfaceBg);
+    return reinterpret_cast<LRESULT>(self->ctrlBgBrush_);
+  }
+  case WM_COMMAND:
+    if (LOWORD(wParam) == IDC_LE_TEST_INPUT && HIWORD(wParam) == EN_CHANGE) {
+      self->UpdateLivePreview();
+      return 0;
     }
-    case WM_COMMAND:
-      if (LOWORD(wParam) == IDC_LE_TEST_INPUT && HIWORD(wParam) == EN_CHANGE) {
+    break;
+  case WM_MOUSEMOVE: {
+    if (self->dragging_) {
+      POINT cur{};
+      GetCursorPos(&cur);
+      SetWindowPos(hwnd, nullptr, self->dragStartWin_.x + (cur.x - self->dragStartCursor_.x),
+                   self->dragStartWin_.y + (cur.y - self->dragStartCursor_.y), 0, 0,
+                   SWP_NOSIZE | SWP_NOZORDER);
+      return 0;
+    }
+    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    int nh = 0;
+    if (PtInRect(&self->rcClose_, pt))
+      nh = 1;
+    else if (PtInRect(&self->rcAddRuleBtn_, pt))
+      nh = 20;
+    else if (PtInRect(&self->rcUseLayoutBtn_, pt))
+      nh = 21;
+    else {
+      for (int i = 0; i < 5; ++i) {
+        if (PtInRect(&self->rcLayoutPills_[i], pt)) {
+          nh = 10 + i;
+          break;
+        }
+      }
+    }
+    if (nh != self->hoverId_) {
+      self->hoverId_ = nh;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+    TrackMouseEvent(&tme);
+    return 0;
+  }
+  case WM_MOUSELEAVE:
+    if (self->hoverId_ != 0) {
+      self->hoverId_ = 0;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  case WM_LBUTTONDOWN: {
+    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    if (PtInRect(&self->rcClose_, pt)) {
+      ShowWindow(hwnd, SW_HIDE);
+      return 0;
+    }
+    for (int i = 0; i < 5; ++i) {
+      if (PtInRect(&self->rcLayoutPills_[i], pt)) {
+        self->settings_.currentLayout = kLayoutIds[i];
+        self->engine_.SetSettings(self->settings_);
         self->UpdateLivePreview();
         return 0;
       }
-      break;
-    case WM_MOUSEMOVE: {
-      if (self->dragging_) {
-        POINT cur{};
-        GetCursorPos(&cur);
-        SetWindowPos(hwnd, nullptr,
-                     self->dragStartWin_.x + (cur.x - self->dragStartCursor_.x),
-                     self->dragStartWin_.y + (cur.y - self->dragStartCursor_.y),
-                     0, 0, SWP_NOSIZE | SWP_NOZORDER);
-        return 0;
-      }
-      POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
-      int nh = 0;
-      if (PtInRect(&self->rcClose_, pt)) nh = 1;
-      else if (PtInRect(&self->rcAddRuleBtn_, pt)) nh = 20;
-      else if (PtInRect(&self->rcUseLayoutBtn_, pt)) nh = 21;
-      else {
-        for (int i = 0; i < 5; ++i) {
-          if (PtInRect(&self->rcLayoutPills_[i], pt)) {
-            nh = 10 + i;
-            break;
-          }
-        }
-      }
-      if (nh != self->hoverId_) {
-        self->hoverId_ = nh;
-        InvalidateRect(hwnd, nullptr, FALSE);
-      }
-      TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
-      TrackMouseEvent(&tme);
+    }
+    if (PtInRect(&self->rcAddRuleBtn_, pt)) {
+      self->SaveCustomRule();
       return 0;
     }
-    case WM_MOUSELEAVE:
-      if (self->hoverId_ != 0) {
-        self->hoverId_ = 0;
-        InvalidateRect(hwnd, nullptr, FALSE);
+    if (PtInRect(&self->rcUseLayoutBtn_, pt)) {
+      if (self->controller_) {
+        self->controller_->SetLayoutAndStyle(self->settings_.currentLayout,
+                                             self->settings_.typingStyle);
       }
-      return 0;
-    case WM_LBUTTONDOWN: {
-      POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
-      if (PtInRect(&self->rcClose_, pt)) {
-        ShowWindow(hwnd, SW_HIDE);
-        return 0;
-      }
-      for (int i = 0; i < 5; ++i) {
-        if (PtInRect(&self->rcLayoutPills_[i], pt)) {
-          self->settings_.currentLayout = kLayoutIds[i];
-          self->engine_.SetSettings(self->settings_);
-          self->UpdateLivePreview();
-          return 0;
-        }
-      }
-      if (PtInRect(&self->rcAddRuleBtn_, pt)) {
-        self->SaveCustomRule();
-        return 0;
-      }
-      if (PtInRect(&self->rcUseLayoutBtn_, pt)) {
-        if (self->controller_) {
-          self->controller_->SetLayoutAndStyle(self->settings_.currentLayout,
-                                               self->settings_.typingStyle);
-        }
-        ShowWindow(hwnd, SW_HIDE);
-        return 0;
-      }
-      if (pt.y <= draw::DpiScale(42, self->dpi_)) {
-        self->dragging_ = true;
-        GetCursorPos(&self->dragStartCursor_);
-        RECT wr{};
-        GetWindowRect(hwnd, &wr);
-        self->dragStartWin_ = {wr.left, wr.top};
-        SetCapture(hwnd);
-      }
-      return 0;
-    }
-    case WM_LBUTTONUP:
-      if (self->dragging_) {
-        ReleaseCapture();
-        self->dragging_ = false;
-      }
-      return 0;
-    case WM_KEYDOWN:
-      if (wParam == VK_ESCAPE) {
-        ShowWindow(hwnd, SW_HIDE);
-        return 0;
-      }
-      break;
-    case WM_CLOSE:
       ShowWindow(hwnd, SW_HIDE);
       return 0;
-    case WM_PAINT:
-      self->OnPaint(hwnd);
+    }
+    if (pt.y <= draw::DpiScale(42, self->dpi_)) {
+      self->dragging_ = true;
+      GetCursorPos(&self->dragStartCursor_);
+      RECT wr{};
+      GetWindowRect(hwnd, &wr);
+      self->dragStartWin_ = {wr.left, wr.top};
+      SetCapture(hwnd);
+    }
+    return 0;
+  }
+  case WM_LBUTTONUP:
+    if (self->dragging_) {
+      ReleaseCapture();
+      self->dragging_ = false;
+    }
+    return 0;
+  case WM_KEYDOWN:
+    if (wParam == VK_ESCAPE) {
+      ShowWindow(hwnd, SW_HIDE);
       return 0;
-    default:
-      break;
+    }
+    break;
+  case WM_CLOSE:
+    ShowWindow(hwnd, SW_HIDE);
+    return 0;
+  case WM_PAINT:
+    self->OnPaint(hwnd);
+    return 0;
+  default:
+    break;
   }
   return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-}  // namespace suborno::app
+} // namespace suborno::app

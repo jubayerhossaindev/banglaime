@@ -4,8 +4,8 @@
 
 namespace suborno::tsf {
 class DisplayAttributeInfo {
- public:
+public:
   virtual ~DisplayAttributeInfo() = default;
-  virtual const std::string& Name() const noexcept = 0;
+  virtual const std::string &Name() const noexcept = 0;
 };
-}
+} // namespace suborno::tsf

@@ -20,4 +20,4 @@ struct CompositionState {
   }
 };
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

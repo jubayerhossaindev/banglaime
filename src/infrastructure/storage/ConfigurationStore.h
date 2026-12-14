@@ -5,11 +5,13 @@
 
 namespace suborno::infrastructure {
 class ConfigurationStore {
- public:
+public:
   explicit ConfigurationStore(std::string path) : path_(std::move(path)) {}
-  const std::string& Path() const noexcept { return path_; }
+  const std::string &Path() const noexcept {
+    return path_;
+  }
 
- private:
+private:
   std::string path_;
 };
-}
+} // namespace suborno::infrastructure

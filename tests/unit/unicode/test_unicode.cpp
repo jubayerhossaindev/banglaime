@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "test_framework.h"
 #include "Unicode.h"
+#include "test_framework.h"
 
 namespace u = suborno::engine::unicode;
 
@@ -28,7 +28,7 @@ SUBORNO_TEST(Unicode, BengaliClassifiers) {
 SUBORNO_TEST(Unicode, NormalizeConsecutiveKarsBugFix) {
   // Upstream BornoPhonetic passed UTF-8 char bytes to wchar_t classifier, failing to normalize.
   // Verify UTF-32 code point normalization converts consecutive kars properly:
-  const std::string input = "কাি";  // ক + া + ি
+  const std::string input = "কাি"; // ক + া + ি
   EXPECT_EQ(u::NormalizeConsecutiveKarsUtf8(input), "কাই");
   EXPECT_EQ(u::NormalizeConsecutiveKarsUtf8("কিু"), "কিউ");
 }

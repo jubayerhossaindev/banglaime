@@ -15,16 +15,14 @@
 namespace suborno::engine {
 
 class BornoPhonetic {
- public:
+public:
   BornoPhonetic();
 
-  std::string Convert(std::string_view input,
-                      const AutoCorrectDictionary* dict = nullptr,
+  std::string Convert(std::string_view input, const AutoCorrectDictionary *dict = nullptr,
                       bool autoCorrectEnabled = true) const;
 
- private:
-  std::string Parse(std::string_view input,
-                    const AutoCorrectDictionary* dict,
+private:
+  std::string Parse(std::string_view input, const AutoCorrectDictionary *dict,
                     bool autoCorrectEnabled) const;
   std::string ParseSegment(std::string_view input) const;
   std::vector<std::string> Tokenize(std::string_view text) const;
@@ -48,4 +46,4 @@ class BornoPhonetic {
   size_t max_token_length_ = 0;
 };
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

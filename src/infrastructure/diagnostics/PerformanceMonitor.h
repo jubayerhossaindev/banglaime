@@ -5,12 +5,14 @@
 
 namespace suborno::infrastructure {
 class PerformanceMonitor {
- public:
+public:
   using Clock = std::chrono::steady_clock;
-  void Start() noexcept { start_ = Clock::now(); }
+  void Start() noexcept {
+    start_ = Clock::now();
+  }
   double ElapsedMilliseconds() const noexcept;
 
- private:
+private:
   Clock::time_point start_ = Clock::now();
 };
-}
+} // namespace suborno::infrastructure

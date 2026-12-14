@@ -35,4 +35,4 @@ void CompositionEngine::SetComposed(std::string composed) {
   state_.handled = true;
 }
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

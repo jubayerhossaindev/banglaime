@@ -17,12 +17,11 @@
 namespace suborno::engine {
 
 class AvroPhonetic {
- public:
+public:
   AvroPhonetic() = default;
 
-  std::string Convert(std::string_view englishInput,
-                      const AutoCorrectDictionary* dict = nullptr,
+  std::string Convert(std::string_view englishInput, const AutoCorrectDictionary *dict = nullptr,
                       bool autoCorrectEnabled = true) const;
 };
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

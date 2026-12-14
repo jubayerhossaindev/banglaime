@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "test_framework.h"
 #include "ImeEngine.h"
+#include "test_framework.h"
 
 #include <chrono>
 #include <iostream>
+#include <type_traits>
 
 using namespace suborno::engine;
 
@@ -71,9 +72,9 @@ SUBORNO_TEST(ImeEngine, CandidateGenerationAndSelection) {
   }
   const auto cands = ime.BuildCandidates();
   EXPECT_TRUE(cands.size() >= 3);
-  EXPECT_EQ(cands[0], "ওয়াইফাই");  // Auto-correct primary
-  EXPECT_EQ(cands[1], "ওইফি");      // Direct phonetic
-  EXPECT_EQ(cands[2], "wifi");       // Raw ASCII
+  EXPECT_EQ(cands[0], "ওয়াইফাই"); // Auto-correct primary
+  EXPECT_EQ(cands[1], "ওইফি");    // Direct phonetic
+  EXPECT_EQ(cands[2], "wifi");    // Raw ASCII
 
   auto sel = ime.SelectCandidate(1);
   EXPECT_EQ(sel.committedUtf8, "ওইফি");
@@ -86,7 +87,8 @@ SUBORNO_TEST(ImeEngine, PerformanceMeasurement) {
   EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
   EXPECT_TRUE(ime.LoadKhiproSpec(suborno::test::AssetPath("layouts/phonetic/bn-khipro.mim")));
   const auto tDict1 = std::chrono::steady_clock::now();
-  const auto loadUs = std::chrono::duration_cast<std::chrono::microseconds>(tDict1 - tDict0).count();
+  const auto loadUs =
+      std::chrono::duration_cast<std::chrono::microseconds>(tDict1 - tDict0).count();
 
   constexpr int kIterations = 2000;
   const auto t0 = std::chrono::steady_clock::now();
@@ -99,7 +101,7 @@ SUBORNO_TEST(ImeEngine, PerformanceMeasurement) {
 
   std::cout << "[PERF] AssetLoad(ac.json+bn-khipro.mim)=" << loadUs
             << "us, AvgWordTransliteration=" << avgUs << "us (" << kIterations << " runs)\n";
-  EXPECT_TRUE(avgUs < 500.0);  // Well under 0.5 ms per keystroke conversion
+  EXPECT_TRUE(avgUs < 500.0); // Well under 0.5 ms per keystroke conversion
 }
 
 SUBORNO_TEST(ImeEngine, CandidateChoiceLearningAndNextWordPrediction) {
@@ -107,12 +109,14 @@ SUBORNO_TEST(ImeEngine, CandidateChoiceLearningAndNextWordPrediction) {
   EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
 
   // Type 'wifi' and pick secondary direct transliteration ('ওইফি')
-  for (char c : std::string("wifi")) ime.ProcessChar(c);
+  for (char c : std::string("wifi"))
+    ime.ProcessChar(c);
   auto sel = ime.SelectCandidate(1);
   EXPECT_EQ(sel.committedUtf8, "ওইফি");
 
   // Re-typing 'wifi' should now promote the learnt candidate 'ওইফি' first
-  for (char c : std::string("wifi")) ime.ProcessChar(c);
+  for (char c : std::string("wifi"))
+    ime.ProcessChar(c);
   const auto promoted = ime.BuildCandidates();
   EXPECT_TRUE(!promoted.empty());
   EXPECT_EQ(promoted[0], "ওইফি");
@@ -134,14 +138,18 @@ SUBORNO_TEST(ImeEngine, UiSettingsClampingAndHelpers) {
   SettingsState st;
   st.idleOpacityPercent = 2;
   st.idleTimeSeconds = 999;
-  st.currentLayout = static_cast<LayoutId>(99);
-  st.typingStyle = static_cast<TypingStyle>(99);
+  st.currentLayout = static_cast<LayoutId>(static_cast<std::underlying_type_t<LayoutId>>(
+      99)); // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+  st.typingStyle = static_cast<TypingStyle>(static_cast<std::underlying_type_t<TypingStyle>>(
+      99)); // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
   st.enabledLayouts = {
-      static_cast<LayoutId>(99),
+      static_cast<LayoutId>(static_cast<std::underlying_type_t<LayoutId>>(
+          99)), // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
       LayoutId::National,
       LayoutId::National,
   };
-  st.theme = static_cast<ThemeId>(99);
+  st.theme = static_cast<ThemeId>(static_cast<std::underlying_type_t<ThemeId>>(
+      99)); // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
   ClampSettings(st);
 
   EXPECT_EQ(st.idleOpacityPercent, 10);

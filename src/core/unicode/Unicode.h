@@ -42,24 +42,36 @@ constexpr bool IsBengaliKarSign(char32_t cp) noexcept {
 }
 
 constexpr bool IsBengaliPostMark(char32_t cp) noexcept {
-  return IsBengaliKarSign(cp) || cp == kBengaliCandrabindu ||
-         cp == kBengaliAnusvara || cp == kBengaliVisarga || cp == kBengaliNukta;
+  return IsBengaliKarSign(cp) || cp == kBengaliCandrabindu || cp == kBengaliAnusvara ||
+         cp == kBengaliVisarga || cp == kBengaliNukta;
 }
 
 constexpr char32_t KarSignToIndependentVowel(char32_t sign) noexcept {
   switch (sign) {
-    case 0x09BE: return 0x0986;  // া -> আ
-    case 0x09BF: return 0x0987;  // ি -> ই
-    case 0x09C0: return 0x0988;  // ী -> ঈ
-    case 0x09C1: return 0x0989;  // ু -> উ
-    case 0x09C2: return 0x098A;  // ূ -> ঊ
-    case 0x09C3: return 0x098B;  // ৃ -> ঋ
-    case 0x09C7: return 0x098F;  // ে -> এ
-    case 0x09C8: return 0x0990;  // ৈ -> ঐ
-    case 0x09CB: return 0x0993;  // ো -> ও
-    case 0x09CC: return 0x0994;  // ৌ -> ঔ
-    case 0x09D7: return 0x0994;  // ৗ -> ঔ
-    default:     return sign;
+  case 0x09BE:
+    return 0x0986; // া -> আ
+  case 0x09BF:
+    return 0x0987; // ি -> ই
+  case 0x09C0:
+    return 0x0988; // ী -> ঈ
+  case 0x09C1:
+    return 0x0989; // ু -> উ
+  case 0x09C2:
+    return 0x098A; // ূ -> ঊ
+  case 0x09C3:
+    return 0x098B; // ৃ -> ঋ
+  case 0x09C7:
+    return 0x098F; // ে -> এ
+  case 0x09C8:
+    return 0x0990; // ৈ -> ঐ
+  case 0x09CB:
+    return 0x0993; // ো -> ও
+  case 0x09CC:
+    return 0x0994; // ৌ -> ঔ
+  case 0x09D7:
+    return 0x0994; // ৗ -> ঔ
+  default:
+    return sign;
   }
 }
 
@@ -70,7 +82,7 @@ std::string NormalizeConsecutiveKarsUtf8(std::string_view utf8);
 // Grapheme cluster segmentation for Bengali (handles conjuncts C(্C)*, ZWJ/ZWNJ, kars, marks)
 std::vector<std::string> SplitGraphemeClustersUtf8(std::string_view utf8);
 size_t CountGraphemeClustersUtf8(std::string_view utf8);
-bool PopLastGraphemeClusterUtf8(std::string& utf8);
-bool PopLastCodePointUtf8(std::string& utf8);
+bool PopLastGraphemeClusterUtf8(std::string &utf8);
+bool PopLastCodePointUtf8(std::string &utf8);
 
-}  // namespace suborno::engine::unicode
+} // namespace suborno::engine::unicode

@@ -9,4 +9,4 @@ struct ApplicationConfig {
   bool autoStart = false;
   bool showCandidateWindow = true;
 };
-}
+} // namespace suborno::app

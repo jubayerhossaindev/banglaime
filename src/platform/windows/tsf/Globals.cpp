@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Suborno IME Authors
 // Derived from BornoTSF (Copyright (C) 2026 Jayed Ahsan Saad)
 
-#include <initguid.h>
 #include "Globals.h"
+#include <initguid.h>
 
 #include <msctf.h>
 #include <objbase.h>
@@ -62,47 +62,63 @@ const GUID GuidDisplayAttributeConverted = {
     0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x13}};
 
 HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
-  const GUID* profile = nullptr;
+  const GUID *profile = nullptr;
   using suborno::engine::LayoutId;
   switch (layout) {
-    case LayoutId::BornoPhonetic: profile = &GuidProfileSuborno; break;
-    case LayoutId::AvroPhonetic: profile = &GuidProfileAvroPhonetic; break;
-    case LayoutId::Khipro: profile = &GuidProfileKhipro; break;
-    case LayoutId::National: profile = &GuidProfileNational; break;
-    case LayoutId::Probhat: profile = &GuidProfileProbhat; break;
-    default: return E_INVALIDARG;
+  case LayoutId::BornoPhonetic:
+    profile = &GuidProfileSuborno;
+    break;
+  case LayoutId::AvroPhonetic:
+    profile = &GuidProfileAvroPhonetic;
+    break;
+  case LayoutId::Khipro:
+    profile = &GuidProfileKhipro;
+    break;
+  case LayoutId::National:
+    profile = &GuidProfileNational;
+    break;
+  case LayoutId::Probhat:
+    profile = &GuidProfileProbhat;
+    break;
+  default:
+    return E_INVALIDARG;
   }
 
   const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   const bool ownsCom = comResult == S_OK || comResult == S_FALSE;
-  if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE) return comResult;
+  if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE)
+    return comResult;
 
-  ITfInputProcessorProfileMgr* manager = nullptr;
-  HRESULT result = CoCreateInstance(
-      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-      IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&manager));
-  if (SUCCEEDED(result) && manager == nullptr) result = E_UNEXPECTED;
+  ITfInputProcessorProfileMgr *manager = nullptr;
+  HRESULT result =
+      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                       IID_ITfInputProcessorProfileMgr, reinterpret_cast<void **>(&manager));
+  if (SUCCEEDED(result) && manager == nullptr)
+    result = E_UNEXPECTED;
   if (SUCCEEDED(result)) {
-    constexpr DWORD flags = TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION |
-                            TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
-    result = manager->ActivateProfile(
-        TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
-        *profile, nullptr, flags);
+    constexpr DWORD flags =
+        TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+    result = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
+                                      SubornoTSFCLSID, *profile, nullptr, flags);
   }
-  if (manager != nullptr) manager->Release();
-  if (ownsCom) CoUninitialize();
+  if (manager != nullptr)
+    manager->Release();
+  if (ownsCom)
+    CoUninitialize();
   return result;
 }
 
-bool CLSIDToString(REFGUID refGUID, wchar_t* pchA, size_t cchMax) {
-  if (!pchA || cchMax < CLSID_STRLEN + 1) return false;
+bool CLSIDToString(REFGUID refGUID, wchar_t *pchA, size_t cchMax) {
+  if (!pchA || cchMax < CLSID_STRLEN + 1)
+    return false;
   return StringFromGUID2(refGUID, pchA, static_cast<int>(cchMax)) > 0;
 }
 
 std::wstring GetModuleDirectory(HINSTANCE hInst) {
   wchar_t path[MAX_PATH] = {0};
   const DWORD len = GetModuleFileNameW(hInst, path, MAX_PATH);
-  if (len == 0 || len >= MAX_PATH) return L"";
+  if (len == 0 || len >= MAX_PATH)
+    return L"";
   std::wstring dir(path, len);
   const size_t slash = dir.find_last_of(L"\\/");
   if (slash != std::wstring::npos) {
@@ -111,38 +127,43 @@ std::wstring GetModuleDirectory(HINSTANCE hInst) {
   return dir;
 }
 
-static bool FileExists(const std::wstring& path) {
+static bool FileExists(const std::wstring &path) {
   const DWORD attr = GetFileAttributesW(path.c_str());
   return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-std::wstring ResolveAssetPath(HINSTANCE hInst, const wchar_t* relativeSubPath) {
-  if (!relativeSubPath) return L"";
+std::wstring ResolveAssetPath(HINSTANCE hInst, const wchar_t *relativeSubPath) {
+  if (!relativeSubPath)
+    return L"";
 
   // 1. User AppData override (%APPDATA%\Suborno\<rel>)
   wchar_t appData[MAX_PATH] = {0};
   if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appData))) {
     std::wstring p = std::wstring(appData) + L"\\Suborno\\" + relativeSubPath;
-    if (FileExists(p)) return p;
+    if (FileExists(p))
+      return p;
   }
 
   // 2. Installed Application Directory (<AppDir>\assets\<rel> or <AppDir>\<rel>)
   const std::wstring modDir = GetModuleDirectory(hInst);
   if (!modDir.empty()) {
     std::wstring p1 = modDir + L"\\assets\\" + relativeSubPath;
-    if (FileExists(p1)) return p1;
+    if (FileExists(p1))
+      return p1;
     std::wstring p2 = modDir + L"\\" + relativeSubPath;
-    if (FileExists(p2)) return p2;
+    if (FileExists(p2))
+      return p2;
   }
 
   // 3. ProgramData fallback (%ProgramData%\Suborno\<rel>)
   wchar_t progData[MAX_PATH] = {0};
   if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, 0, progData))) {
     std::wstring p = std::wstring(progData) + L"\\Suborno\\" + relativeSubPath;
-    if (FileExists(p)) return p;
+    if (FileExists(p))
+      return p;
   }
 
   return L"";
 }
 
-}  // namespace suborno::tsf
+} // namespace suborno::tsf

@@ -3,20 +3,22 @@
 #include <fstream>
 
 namespace suborno::infrastructure {
-bool DictionaryLoader::LoadJsonMap(const std::string& path,
-                                   std::unordered_map<std::string, std::string>& result) {
+bool DictionaryLoader::LoadJsonMap(const std::string &path,
+                                   std::unordered_map<std::string, std::string> &result) {
   std::ifstream input(path);
-  if (!input) return false;
+  if (!input)
+    return false;
   result.clear();
   std::string key;
   std::string value;
   char ch = 0;
   bool inKey = false;
   bool escape = false;
-  std::string* current = nullptr;
+  std::string *current = nullptr;
   while (input.get(ch)) {
     if (escape) {
-      if (current) current->push_back(ch);
+      if (current)
+        current->push_back(ch);
       escape = false;
       continue;
     }
@@ -41,4 +43,4 @@ bool DictionaryLoader::LoadJsonMap(const std::string& path,
   }
   return true;
 }
-}
+} // namespace suborno::infrastructure

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "test_framework.h"
 #include "BornoPhonetic.h"
 #include "Dictionary.h"
+#include "test_framework.h"
 
 using suborno::engine::AutoCorrectDictionary;
 using suborno::engine::BornoPhonetic;

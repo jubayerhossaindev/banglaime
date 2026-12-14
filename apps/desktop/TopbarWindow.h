@@ -17,18 +17,20 @@
 namespace suborno::app {
 
 class TopbarWindow {
- public:
-  TopbarWindow(HINSTANCE hInst, IAppController* controller);
+public:
+  TopbarWindow(HINSTANCE hInst, IAppController *controller);
   ~TopbarWindow();
 
   bool Create();
   void Destroy();
   void Show(bool visible);
   bool IsVisible() const noexcept;
-  void UpdateFromSettings(const suborno::engine::SettingsState& st);
-  HWND Hwnd() const noexcept { return hwnd_; }
+  void UpdateFromSettings(const suborno::engine::SettingsState &st);
+  HWND Hwnd() const noexcept {
+    return hwnd_;
+  }
 
- private:
+private:
   enum class Zone { None = -1, Shield = 0, Layout = 1, Wrench = 2, Close = 3 };
 
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -42,7 +44,7 @@ class TopbarWindow {
   void ResetIdleTimer();
 
   HINSTANCE hInst_ = nullptr;
-  IAppController* controller_ = nullptr;
+  IAppController *controller_ = nullptr;
   HWND hwnd_ = nullptr;
   HFONT font_ = nullptr;
   UINT dpi_ = 96;
@@ -63,4 +65,4 @@ class TopbarWindow {
   suborno::engine::SettingsState settings_;
 };
 
-}  // namespace suborno::app
+} // namespace suborno::app

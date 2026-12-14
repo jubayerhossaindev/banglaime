@@ -18,23 +18,20 @@ constexpr int kSkipExitCode = 77;
 constexpr wchar_t kHostWindowClass[] = L"SubornoTsfInputSmokeHost";
 
 struct LayoutTestCase {
-  const GUID* profileGuid;
-  const char* name;
-  const char* input;
-  const wchar_t* expected;
+  const GUID *profileGuid;
+  const char *name;
+  const char *input;
+  const wchar_t *expected;
 };
 
 LRESULT CALLBACK HostWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
   return DefWindowProcW(hwnd, message, wParam, lParam);
 }
 
-int CALLBACK MatchNotoSansBengaliFont(const LOGFONTW* font,
-                                     const TEXTMETRICW*,
-                                     DWORD,
-                                     LPARAM context) {
-  if (font && context &&
-      _wcsicmp(font->lfFaceName, L"Noto Sans Bengali") == 0) {
-    *reinterpret_cast<bool*>(context) = true;
+int CALLBACK MatchNotoSansBengaliFont(const LOGFONTW *font, const TEXTMETRICW *, DWORD,
+                                      LPARAM context) {
+  if (font && context && _wcsicmp(font->lfFaceName, L"Noto Sans Bengali") == 0) {
+    *reinterpret_cast<bool *>(context) = true;
     return 0;
   }
   return 1;
@@ -42,7 +39,8 @@ int CALLBACK MatchNotoSansBengaliFont(const LOGFONTW* font,
 
 bool IsNotoSansBengaliFontInstalled() {
   HDC deviceContext = GetDC(nullptr);
-  if (!deviceContext) return false;
+  if (!deviceContext)
+    return false;
 
   LOGFONTW filter{};
   filter.lfCharSet = DEFAULT_CHARSET;
@@ -59,7 +57,8 @@ void PumpMessages(DWORD durationMs) {
   do {
     MSG message{};
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
-      if (message.message == WM_QUIT) return;
+      if (message.message == WM_QUIT)
+        return;
       TranslateMessage(&message);
       DispatchMessageW(&message);
     }
@@ -67,8 +66,7 @@ void PumpMessages(DWORD durationMs) {
   } while (GetTickCount64() < deadline);
 }
 
-bool ActivateTestEditorFocus(HWND hostWindow, HWND editControl,
-                             BOOL* foregroundRequest = nullptr) {
+bool ActivateTestEditorFocus(HWND hostWindow, HWND editControl, BOOL *foregroundRequest = nullptr) {
   const DWORD currentThreadId = GetCurrentThreadId();
   BOOL lastForegroundRequest = FALSE;
 
@@ -77,42 +75,40 @@ bool ActivateTestEditorFocus(HWND hostWindow, HWND editControl,
     const DWORD previousForegroundThread =
         previousForeground ? GetWindowThreadProcessId(previousForeground, nullptr) : 0;
     const bool attachedToForeground =
-        previousForegroundThread != 0 &&
-        previousForegroundThread != currentThreadId &&
+        previousForegroundThread != 0 && previousForegroundThread != currentThreadId &&
         AttachThreadInput(currentThreadId, previousForegroundThread, TRUE) != FALSE;
 
     ShowWindow(hostWindow, SW_SHOW);
-    SetWindowPos(hostWindow, HWND_TOP, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    SetWindowPos(hostWindow, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     BringWindowToTop(hostWindow);
     lastForegroundRequest = SetForegroundWindow(hostWindow);
     SetActiveWindow(hostWindow);
     SetFocus(editControl);
     PumpMessages(100);
 
-    const bool hasEditorFocus =
-        GetForegroundWindow() == hostWindow &&
-        GetActiveWindow() == hostWindow &&
-        GetFocus() == editControl;
+    const bool hasEditorFocus = GetForegroundWindow() == hostWindow &&
+                                GetActiveWindow() == hostWindow && GetFocus() == editControl;
 
     if (attachedToForeground) {
       AttachThreadInput(currentThreadId, previousForegroundThread, FALSE);
     }
     if (hasEditorFocus) {
-      if (foregroundRequest) *foregroundRequest = lastForegroundRequest;
+      if (foregroundRequest)
+        *foregroundRequest = lastForegroundRequest;
       return true;
     }
     Sleep(100);
   }
 
-  if (foregroundRequest) *foregroundRequest = lastForegroundRequest;
+  if (foregroundRequest)
+    *foregroundRequest = lastForegroundRequest;
   return false;
 }
 
-
 bool IsInteractiveInputDesktopAvailable() {
   HDESK desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
-  if (!desktop) return false;
+  if (!desktop)
+    return false;
   CloseDesktop(desktop);
   return true;
 }
@@ -135,34 +131,41 @@ bool SendVirtualKey(WORD virtualKey) {
 
 bool SendAsciiCharacter(char character, HKL keyboardLayout) {
   const SHORT translated = VkKeyScanExW(static_cast<wchar_t>(character), keyboardLayout);
-  if (translated == -1) return false;
+  if (translated == -1)
+    return false;
 
   const BYTE modifiers = HIBYTE(translated);
   std::vector<INPUT> inputs;
   inputs.reserve(4);
 
-  if ((modifiers & 0x01) != 0) inputs.push_back(MakeKeyInput(VK_LSHIFT, false));
-  if ((modifiers & 0x02) != 0) inputs.push_back(MakeKeyInput(VK_LCONTROL, false));
-  if ((modifiers & 0x04) != 0) inputs.push_back(MakeKeyInput(VK_LMENU, false));
+  if ((modifiers & 0x01) != 0)
+    inputs.push_back(MakeKeyInput(VK_LSHIFT, false));
+  if ((modifiers & 0x02) != 0)
+    inputs.push_back(MakeKeyInput(VK_LCONTROL, false));
+  if ((modifiers & 0x04) != 0)
+    inputs.push_back(MakeKeyInput(VK_LMENU, false));
 
   const WORD virtualKey = LOBYTE(translated);
   inputs.push_back(MakeKeyInput(virtualKey, false));
   inputs.push_back(MakeKeyInput(virtualKey, true));
 
-  if ((modifiers & 0x04) != 0) inputs.push_back(MakeKeyInput(VK_LMENU, true));
-  if ((modifiers & 0x02) != 0) inputs.push_back(MakeKeyInput(VK_LCONTROL, true));
-  if ((modifiers & 0x01) != 0) inputs.push_back(MakeKeyInput(VK_LSHIFT, true));
+  if ((modifiers & 0x04) != 0)
+    inputs.push_back(MakeKeyInput(VK_LMENU, true));
+  if ((modifiers & 0x02) != 0)
+    inputs.push_back(MakeKeyInput(VK_LCONTROL, true));
+  if ((modifiers & 0x01) != 0)
+    inputs.push_back(MakeKeyInput(VK_LSHIFT, true));
 
   return SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT)) ==
          static_cast<UINT>(inputs.size());
 }
 
-bool SendText(const char* asciiText, HKL keyboardLayout) {
-  for (const char* current = asciiText; *current != '\0'; ++current) {
-    const bool sent = (*current == ' ')
-                          ? SendVirtualKey(VK_SPACE)
-                          : SendAsciiCharacter(*current, keyboardLayout);
-    if (!sent) return false;
+bool SendText(const char *asciiText, HKL keyboardLayout) {
+  for (const char *current = asciiText; *current != '\0'; ++current) {
+    const bool sent =
+        (*current == ' ') ? SendVirtualKey(VK_SPACE) : SendAsciiCharacter(*current, keyboardLayout);
+    if (!sent)
+      return false;
     PumpMessages(35);
   }
   return true;
@@ -170,12 +173,13 @@ bool SendText(const char* asciiText, HKL keyboardLayout) {
 
 std::wstring ReadControlText(HWND editControl) {
   const int textLength = GetWindowTextLengthW(editControl);
-  if (textLength < 0) return {};
+  if (textLength < 0)
+    return {};
 
   std::wstring text(static_cast<size_t>(textLength) + 1, L'\0');
-  const int copied = GetWindowTextW(editControl, text.data(),
-                                    static_cast<int>(text.size()));
-  if (copied < 0) return {};
+  const int copied = GetWindowTextW(editControl, text.data(), static_cast<int>(text.size()));
+  if (copied < 0)
+    return {};
   text.resize(static_cast<size_t>(copied));
   return text;
 }
@@ -184,9 +188,9 @@ std::wstring g_diagnosticLogPath;
 
 void ConfigureServiceDiagnostics() {
   wchar_t temporaryDirectory[MAX_PATH]{};
-  const DWORD pathLength =
-      GetTempPathW(ARRAYSIZE(temporaryDirectory), temporaryDirectory);
-  if (pathLength == 0 || pathLength >= ARRAYSIZE(temporaryDirectory)) return;
+  const DWORD pathLength = GetTempPathW(ARRAYSIZE(temporaryDirectory), temporaryDirectory);
+  if (pathLength == 0 || pathLength >= ARRAYSIZE(temporaryDirectory))
+    return;
 
   g_diagnosticLogPath = std::wstring(temporaryDirectory) + L"SubornoTSF-activation.log";
   DeleteFileW(g_diagnosticLogPath.c_str());
@@ -195,10 +199,11 @@ void ConfigureServiceDiagnostics() {
 }
 
 void DumpServiceDiagnostics() {
-  if (g_diagnosticLogPath.empty()) return;
+  if (g_diagnosticLogPath.empty())
+    return;
   HANDLE file = CreateFileW(g_diagnosticLogPath.c_str(), GENERIC_READ,
-                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (file == INVALID_HANDLE_VALUE) {
     std::cerr << "[DIAG] No TSF activation log was written.\n";
     return;
@@ -213,8 +218,7 @@ void DumpServiceDiagnostics() {
 
   std::vector<char> contents(static_cast<size_t>(fileSize) + 1, '\0');
   DWORD bytesRead = 0;
-  const BOOL readSucceeded =
-      ReadFile(file, contents.data(), fileSize, &bytesRead, nullptr);
+  const BOOL readSucceeded = ReadFile(file, contents.data(), fileSize, &bytesRead, nullptr);
   CloseHandle(file);
   if (!readSucceeded) {
     std::cerr << "[DIAG] Reading TSF activation log failed: " << GetLastError() << '\n';
@@ -224,38 +228,26 @@ void DumpServiceDiagnostics() {
             << std::string(contents.data(), static_cast<size_t>(bytesRead));
 }
 
-
-bool RunLayoutTest(HWND hostWindow,
-                   HWND editControl,
-                   HKL keyboardLayout,
-                   ITfInputProcessorProfileMgr* profileManager,
-                   const LayoutTestCase& testCase) {
+bool RunLayoutTest(HWND hostWindow, HWND editControl, HKL keyboardLayout,
+                   ITfInputProcessorProfileMgr *profileManager, const LayoutTestCase &testCase) {
   SetWindowTextW(editControl, L"");
   SendMessageW(editControl, EM_SETSEL, 0, 0);
   BOOL foregroundRequest = FALSE;
   if (!ActivateTestEditorFocus(hostWindow, editControl, &foregroundRequest)) {
     std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus for "
-              << testCase.name
-              << ". SetForegroundWindow=" << (foregroundRequest ? 1 : 0)
-              << ", foreground=" << GetForegroundWindow()
-              << ", host=" << hostWindow
-              << ", active=" << GetActiveWindow()
-              << ", focus=" << GetFocus()
+              << testCase.name << ". SetForegroundWindow=" << (foregroundRequest ? 1 : 0)
+              << ", foreground=" << GetForegroundWindow() << ", host=" << hostWindow
+              << ", active=" << GetActiveWindow() << ", focus=" << GetFocus()
               << ", edit=" << editControl << '\n';
     return false;
   }
 
   const HRESULT activationResult = profileManager->ActivateProfile(
-      TF_PROFILETYPE_INPUTPROCESSOR,
-      TEXTSERVICE_LANGID,
-      suborno::tsf::SubornoTSFCLSID,
-      *testCase.profileGuid,
-      nullptr,
-      TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+      TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, suborno::tsf::SubornoTSFCLSID,
+      *testCase.profileGuid, nullptr, TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
   if (FAILED(activationResult) || activationResult == S_FALSE) {
-    std::cerr << "[FAIL] Could not activate " << testCase.name
-              << " TSF profile, HRESULT=0x" << std::hex
-              << static_cast<unsigned long>(activationResult) << std::dec << '\n';
+    std::cerr << "[FAIL] Could not activate " << testCase.name << " TSF profile, HRESULT=0x"
+              << std::hex << static_cast<unsigned long>(activationResult) << std::dec << '\n';
     DumpServiceDiagnostics();
     return false;
   }
@@ -263,10 +255,8 @@ bool RunLayoutTest(HWND hostWindow,
   PumpMessages(250);
   if (!ActivateTestEditorFocus(hostWindow, editControl)) {
     std::cerr << "[FAIL] Editor lost focus after activating " << testCase.name
-              << ". foreground=" << GetForegroundWindow()
-              << ", host=" << hostWindow
-              << ", active=" << GetActiveWindow()
-              << ", focus=" << GetFocus()
+              << ". foreground=" << GetForegroundWindow() << ", host=" << hostWindow
+              << ", active=" << GetActiveWindow() << ", focus=" << GetFocus()
               << ", edit=" << editControl << '\n';
     DumpServiceDiagnostics();
     return false;
@@ -288,8 +278,7 @@ bool RunLayoutTest(HWND hostWindow,
   if (!SendText(testCase.input, keyboardLayout)) {
     std::cerr << "[FAIL] SendInput for ";
     std::cerr << testCase.name;
-    std::cerr << " input " << testCase.input
-              << ", GetLastError=" << GetLastError() << '\n';
+    std::cerr << " input " << testCase.input << ", GetLastError=" << GetLastError() << '\n';
     return false;
   }
 
@@ -300,7 +289,7 @@ bool RunLayoutTest(HWND hostWindow,
     std::cerr << "[FAIL] layout=";
     std::cerr << testCase.name;
     std::cerr << " input=" << testCase.input << " expected-utf16:";
-    for (const wchar_t* codeUnit = testCase.expected; *codeUnit != L'\0'; ++codeUnit) {
+    for (const wchar_t *codeUnit = testCase.expected; *codeUnit != L'\0'; ++codeUnit) {
       std::cerr << " 0x" << std::hex
                 << static_cast<unsigned int>(static_cast<unsigned short>(*codeUnit));
     }
@@ -317,7 +306,7 @@ bool RunLayoutTest(HWND hostWindow,
   return true;
 }
 
-}  // namespace
+} // namespace
 
 int wmain() {
   if (!IsNotoSansBengaliFontInstalled()) {
@@ -360,10 +349,9 @@ int wmain() {
     return 1;
   }
 
-  HWND hostWindow = CreateWindowExW(
-      0, kHostWindowClass, L"Suborno TSF Input Smoke Test",
-      WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 760, 260,
-      nullptr, nullptr, instance, nullptr);
+  HWND hostWindow = CreateWindowExW(0, kHostWindowClass, L"Suborno TSF Input Smoke Test",
+                                    WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+                                    760, 260, nullptr, nullptr, instance, nullptr);
   if (!hostWindow) {
     std::cerr << "[FAIL] Could not create the TSF test host window.\n";
     FreeLibrary(richEditModule);
@@ -371,10 +359,10 @@ int wmain() {
     return 1;
   }
 
-  HWND editControl = CreateWindowExW(
-      WS_EX_CLIENTEDGE, MSFTEDIT_CLASS, L"",
-      WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL,
-      8, 8, 720, 200, hostWindow, nullptr, instance, nullptr);
+  HWND editControl =
+      CreateWindowExW(WS_EX_CLIENTEDGE, MSFTEDIT_CLASS, L"",
+                      WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL, 8, 8, 720,
+                      200, hostWindow, nullptr, instance, nullptr);
   if (!editControl) {
     std::cerr << "[FAIL] Could not create a Rich Edit 4.1 control.\n";
     DestroyWindow(hostWindow);
@@ -399,13 +387,14 @@ int wmain() {
   }
   ActivateKeyboardLayout(keyboardLayout, KLF_SETFORPROCESS);
 
-  ITfInputProcessorProfileMgr* profileManager = nullptr;
-  HRESULT hr = CoCreateInstance(
-      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-      IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&profileManager));
+  ITfInputProcessorProfileMgr *profileManager = nullptr;
+  HRESULT hr =
+      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                       IID_ITfInputProcessorProfileMgr, reinterpret_cast<void **>(&profileManager));
   if (FAILED(hr) || !profileManager) {
     std::cerr << "[FAIL] Could not create ITfInputProcessorProfileMgr.\n";
-    if (profileManager) profileManager->Release();
+    if (profileManager)
+      profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
     CoUninitialize();
@@ -417,13 +406,11 @@ int wmain() {
   if (!ActivateTestEditorFocus(hostWindow, editControl, &activationFocusRequest)) {
     std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus before "
               << "BornoTSF-style profile activation. SetForegroundWindow="
-              << (activationFocusRequest ? 1 : 0)
-              << ", foreground=" << GetForegroundWindow()
-              << ", host=" << hostWindow
-              << ", active=" << GetActiveWindow()
-              << ", focus=" << GetFocus()
-              << ", edit=" << editControl << '\n';
-    profileManager->Release();    profileManager->Release();
+              << (activationFocusRequest ? 1 : 0) << ", foreground=" << GetForegroundWindow()
+              << ", host=" << hostWindow << ", active=" << GetActiveWindow()
+              << ", focus=" << GetFocus() << ", edit=" << editControl << '\n';
+    profileManager->Release();
+    profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
     CoUninitialize();
@@ -439,7 +426,7 @@ int wmain() {
   }};
 
   bool passed = true;
-  for (const auto& testCase : testCases) {
+  for (const auto &testCase : testCases) {
     if (!RunLayoutTest(hostWindow, editControl, keyboardLayout, profileManager, testCase)) {
       passed = false;
       break;

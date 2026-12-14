@@ -10,15 +10,15 @@ namespace suborno::engine {
 
 ImeEngine::ImeEngine() = default;
 
-bool ImeEngine::LoadAutoCorrectDictionary(const std::string& path) {
+bool ImeEngine::LoadAutoCorrectDictionary(const std::string &path) {
   return dict_.LoadFromFile(path);
 }
 
-bool ImeEngine::LoadKhiproSpec(const std::string& mimPath) {
+bool ImeEngine::LoadKhiproSpec(const std::string &mimPath) {
   return khipro_.LoadFromFile(mimPath);
 }
 
-void ImeEngine::SetSettings(const SettingsState& settings) {
+void ImeEngine::SetSettings(const SettingsState &settings) {
   settings_ = settings;
   ClampSettings(settings_);
 }
@@ -103,12 +103,13 @@ CompositionUpdate ImeEngine::ProcessCommit() {
   if (!rawKeys_.empty()) {
     const auto candidates = BuildCandidates();
     upd.committedUtf8 = candidates.empty() ? ConvertString(rawKeys_, true) : candidates.front();
-    if (settings_.nextWordPrediction && !lastCommittedWord_.empty() &&
-        !upd.committedUtf8.empty() && lastCommittedWord_ != upd.committedUtf8) {
-      auto& vec = learntNextWords_[lastCommittedWord_];
+    if (settings_.nextWordPrediction && !lastCommittedWord_.empty() && !upd.committedUtf8.empty() &&
+        lastCommittedWord_ != upd.committedUtf8) {
+      auto &vec = learntNextWords_[lastCommittedWord_];
       vec.erase(std::remove(vec.begin(), vec.end(), upd.committedUtf8), vec.end());
       vec.insert(vec.begin(), upd.committedUtf8);
-      if (vec.size() > 5) vec.resize(5);
+      if (vec.size() > 5)
+        vec.resize(5);
     }
     lastCommittedWord_ = upd.committedUtf8;
     rawKeys_.clear();
@@ -133,10 +134,11 @@ CompositionUpdate ImeEngine::SelectCandidate(size_t index) {
     RecordCandidateChoice(rawKeys_, upd.committedUtf8);
     if (settings_.nextWordPrediction && !lastCommittedWord_.empty() &&
         lastCommittedWord_ != upd.committedUtf8) {
-      auto& vec = learntNextWords_[lastCommittedWord_];
+      auto &vec = learntNextWords_[lastCommittedWord_];
       vec.erase(std::remove(vec.begin(), vec.end(), upd.committedUtf8), vec.end());
       vec.insert(vec.begin(), upd.committedUtf8);
-      if (vec.size() > 5) vec.resize(5);
+      if (vec.size() > 5)
+        vec.resize(5);
     }
     lastCommittedWord_ = upd.committedUtf8;
   }
@@ -147,7 +149,8 @@ CompositionUpdate ImeEngine::SelectCandidate(size_t index) {
 }
 
 void ImeEngine::RecordCandidateChoice(std::string_view rawKeys, std::string_view chosenUtf8) {
-  if (rawKeys.empty() || chosenUtf8.empty()) return;
+  if (rawKeys.empty() || chosenUtf8.empty())
+    return;
   learntChoices_[std::string(rawKeys)] = std::string(chosenUtf8);
 }
 
@@ -190,29 +193,31 @@ std::vector<std::string> ImeEngine::PredictNextWords(std::string_view previousWo
 }
 
 std::string ImeEngine::ConvertString(std::string_view input, bool withAutoCorrect) const {
-  if (input.empty()) return "";
+  if (input.empty())
+    return "";
   const bool useAc = withAutoCorrect && settings_.phoneticAutoCorrect;
   switch (settings_.currentLayout) {
-    case LayoutId::BornoPhonetic:
-      return borno_.Convert(input, &dict_, useAc);
-    case LayoutId::AvroPhonetic:
-      return avro_.Convert(input, &dict_, useAc);
-    case LayoutId::Khipro:
-      return khipro_.Convert(input);
-    case LayoutId::National:
-      return FixedLayouts::ConvertNational(input, settings_.typingStyle);
-    case LayoutId::Probhat:
-      return FixedLayouts::ConvertProbhat(input, settings_.typingStyle);
-    default:
-      return borno_.Convert(input, &dict_, useAc);
+  case LayoutId::BornoPhonetic:
+    return borno_.Convert(input, &dict_, useAc);
+  case LayoutId::AvroPhonetic:
+    return avro_.Convert(input, &dict_, useAc);
+  case LayoutId::Khipro:
+    return khipro_.Convert(input);
+  case LayoutId::National:
+    return FixedLayouts::ConvertNational(input, settings_.typingStyle);
+  case LayoutId::Probhat:
+    return FixedLayouts::ConvertProbhat(input, settings_.typingStyle);
+  default:
+    return borno_.Convert(input, &dict_, useAc);
   }
 }
 
 std::vector<std::string> ImeEngine::BuildCandidates() const {
   std::vector<std::string> candidates;
-  if (rawKeys_.empty()) return candidates;
+  if (rawKeys_.empty())
+    return candidates;
 
-  auto pushUnique = [&](const std::string& item) {
+  auto pushUnique = [&](const std::string &item) {
     if (!item.empty() &&
         std::find(candidates.begin(), candidates.end(), item) == candidates.end()) {
       candidates.push_back(item);
@@ -248,4 +253,4 @@ CompositionUpdate ImeEngine::BuildUpdate(bool handled) const {
   return upd;
 }
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

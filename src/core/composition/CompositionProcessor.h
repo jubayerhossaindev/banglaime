@@ -6,8 +6,8 @@
 namespace suborno::engine {
 
 class CompositionProcessor {
- public:
+public:
   CompositionState ProcessText(std::string_view text, CompositionState state) const;
 };
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

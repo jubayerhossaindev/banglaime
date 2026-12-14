@@ -5,9 +5,9 @@
 
 namespace suborno::tsf {
 class RegistryManager {
- public:
+public:
   static bool IsRegistered();
   static bool RegisterProfile();
   static bool UnregisterProfile();
 };
-}
+} // namespace suborno::tsf

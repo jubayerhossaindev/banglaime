@@ -15,9 +15,9 @@ namespace suborno::engine {
 // Supports Normal (post-base kar) and Traditional (pre-base kar reordering across
 // arbitrary-length Bengali conjunct clusters C(্C)*), reph placement, and phala reordering.
 class FixedLayouts {
- public:
+public:
   static std::string ConvertNational(std::string_view asciiInput, TypingStyle style);
   static std::string ConvertProbhat(std::string_view asciiInput, TypingStyle style);
 };
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

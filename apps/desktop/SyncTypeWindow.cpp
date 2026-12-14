@@ -12,8 +12,8 @@
 #include <ws2tcpip.h>
 
 #include "SyncTypeWindow.h"
-#include "ThemeDraw.h"
 #include "Theme.h"
+#include "ThemeDraw.h"
 
 #include <algorithm>
 #include <array>
@@ -28,10 +28,10 @@ constexpr wchar_t kSyncTypeClassName[] = L"SubornoSyncTypeWindow";
 
 // Compact ISO/IEC 18004 QR Code Version 2-L (25x25) encoder with GF(256) Reed-Solomon ECC
 class QrVersion2Encoder {
- public:
+public:
   static constexpr int kSize = 25;
 
-  static std::array<uint8_t, kSize * kSize> Encode(const std::string& payload) {
+  static std::array<uint8_t, kSize * kSize> Encode(const std::string &payload) {
     // Version 2-L capacity: 34 data codewords, 10 ECC codewords
     std::vector<uint8_t> bits;
     auto pushBits = [&](uint32_t val, int count) {
@@ -41,7 +41,7 @@ class QrVersion2Encoder {
     };
 
     const size_t len = std::min<size_t>(payload.size(), 32);
-    pushBits(0x4U, 4);  // Byte mode
+    pushBits(0x4U, 4); // Byte mode
     pushBits(static_cast<uint32_t>(len), 8);
     for (size_t i = 0; i < len; ++i) {
       pushBits(static_cast<uint8_t>(payload[i]), 8);
@@ -49,7 +49,8 @@ class QrVersion2Encoder {
     const size_t totalDataBits = 34 * 8;
     const size_t term = std::min<size_t>(4, totalDataBits - bits.size());
     pushBits(0, static_cast<int>(term));
-    while (bits.size() % 8 != 0) bits.push_back(0);
+    while (bits.size() % 8 != 0)
+      bits.push_back(0);
 
     std::vector<uint8_t> codewords(34, 0);
     for (size_t i = 0; i < bits.size() / 8; ++i) {
@@ -71,23 +72,27 @@ class QrVersion2Encoder {
     auto gfMul = [](uint8_t a, uint8_t b) -> uint8_t {
       uint8_t res = 0;
       for (int i = 0; i < 8; ++i) {
-        if (b & 1U) res ^= a;
+        if (b & 1U)
+          res ^= a;
         const bool hi = (a & 0x80U) != 0;
         a <<= 1;
-        if (hi) a ^= 0x1DU;
+        if (hi)
+          a ^= 0x1DU;
         b >>= 1;
       }
       return res;
     };
     for (uint8_t d : codewords) {
       const uint8_t factor = static_cast<uint8_t>(d ^ ecc[0]);
-      for (int i = 0; i < 9; ++i) ecc[static_cast<size_t>(i)] = ecc[static_cast<size_t>(i + 1)];
+      for (int i = 0; i < 9; ++i)
+        ecc[static_cast<size_t>(i)] = ecc[static_cast<size_t>(i + 1)];
       ecc[9] = 0;
       for (int i = 0; i < 10; ++i) {
         ecc[static_cast<size_t>(i)] ^= gfMul(gen[i + 1], factor);
       }
     }
-    for (uint8_t e : ecc) codewords.push_back(e);
+    for (uint8_t e : ecc)
+      codewords.push_back(e);
 
     // Populate base function patterns
     std::array<uint8_t, kSize * kSize> mod{};
@@ -129,21 +134,26 @@ class QrVersion2Encoder {
 
     // Format info placeholders (will be filled with mask 0, ECL L = 01 -> 0x77C4)
     auto applyFormat = [&](uint16_t fmt) {
-      for (int i = 0; i <= 5; ++i) setFunc(8, i, ((fmt >> i) & 1U) != 0);
+      for (int i = 0; i <= 5; ++i)
+        setFunc(8, i, ((fmt >> i) & 1U) != 0);
       setFunc(8, 7, ((fmt >> 6) & 1U) != 0);
       setFunc(8, 8, ((fmt >> 7) & 1U) != 0);
       setFunc(7, 8, ((fmt >> 8) & 1U) != 0);
-      for (int i = 9; i < 15; ++i) setFunc(14 - i, 8, ((fmt >> i) & 1U) != 0);
+      for (int i = 9; i < 15; ++i)
+        setFunc(14 - i, 8, ((fmt >> i) & 1U) != 0);
 
-      for (int i = 0; i <= 7; ++i) setFunc(kSize - 1 - i, 8, ((fmt >> i) & 1U) != 0);
-      for (int i = 8; i < 15; ++i) setFunc(8, kSize - 15 + i, ((fmt >> i) & 1U) != 0);
+      for (int i = 0; i <= 7; ++i)
+        setFunc(kSize - 1 - i, 8, ((fmt >> i) & 1U) != 0);
+      for (int i = 8; i < 15; ++i)
+        setFunc(8, kSize - 15 + i, ((fmt >> i) & 1U) != 0);
     };
-    applyFormat(0x77C4U);  // ECL L (01), Mask 0 (000) -> BCH + XOR 0x5412 = 0x77C4
+    applyFormat(0x77C4U); // ECL L (01), Mask 0 (000) -> BCH + XOR 0x5412 = 0x77C4
 
     // Zigzag placement with Mask 0: ((x + y) % 2 == 0)
     size_t bitIdx = 0;
     for (int right = kSize - 1; right >= 1; right -= 2) {
-      if (right == 6) right = 5;
+      if (right == 6)
+        right = 5;
       for (int vert = 0; vert < kSize; ++vert) {
         for (int j = 0; j < 2; ++j) {
           const int x = right - j;
@@ -155,7 +165,8 @@ class QrVersion2Encoder {
               bit = ((codewords[bitIdx / 8] >> (7 - (bitIdx % 8))) & 1U) != 0;
               ++bitIdx;
             }
-            if (((x + y) % 2) == 0) bit = !bit;
+            if (((x + y) % 2) == 0)
+              bit = !bit;
             mod[static_cast<size_t>(y * kSize + x)] = bit ? 1 : 0;
           }
         }
@@ -176,11 +187,12 @@ std::wstring DetectLocalIpv4() {
     addrinfo hints{};
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
-    addrinfo* res = nullptr;
+    addrinfo *res = nullptr;
     if (getaddrinfo(host, nullptr, &hints, &res) == 0 && res) {
-      for (addrinfo* p = res; p != nullptr; p = p->ai_next) {
-        if (!p->ai_addr) continue;
-        auto* sin = reinterpret_cast<sockaddr_in*>(p->ai_addr);
+      for (addrinfo *p = res; p != nullptr; p = p->ai_next) {
+        if (!p->ai_addr)
+          continue;
+        auto *sin = reinterpret_cast<sockaddr_in *>(p->ai_addr);
         char buf[INET_ADDRSTRLEN] = {};
         if (inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof(buf))) {
           const std::string ip(buf);
@@ -197,15 +209,20 @@ std::wstring DetectLocalIpv4() {
   return bestIp;
 }
 
-}  // namespace
+} // namespace
 
 SyncTypeWindow::SyncTypeWindow(HINSTANCE hInst) : hInst_(hInst) {}
-SyncTypeWindow::~SyncTypeWindow() { Destroy(); }
+SyncTypeWindow::~SyncTypeWindow() {
+  Destroy();
+}
 
 void SyncTypeWindow::RebuildFonts() {
-  if (fontTitle_) DeleteObject(fontTitle_);
-  if (fontBody_) DeleteObject(fontBody_);
-  if (fontIp_) DeleteObject(fontIp_);
+  if (fontTitle_)
+    DeleteObject(fontTitle_);
+  if (fontBody_)
+    DeleteObject(fontBody_);
+  if (fontIp_)
+    DeleteObject(fontIp_);
   fontTitle_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
   fontBody_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
   fontIp_ = draw::CreateUiFont(dpi_, 11, FW_SEMIBOLD, L"Segoe UI");
@@ -217,12 +234,13 @@ void SyncTypeWindow::RefreshNetworkInfo() {
 }
 
 void SyncTypeWindow::CopyIpToClipboard() {
-  if (!OpenClipboard(hwnd_)) return;
+  if (!OpenClipboard(hwnd_))
+    return;
   EmptyClipboard();
   const size_t bytes = (localIp_.size() + 1) * sizeof(wchar_t);
   HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
   if (hMem) {
-    void* dst = GlobalLock(hMem);
+    void *dst = GlobalLock(hMem);
     if (dst) {
       memcpy(dst, localIp_.c_str(), bytes);
       GlobalUnlock(hMem);
@@ -250,17 +268,15 @@ void SyncTypeWindow::Show(suborno::engine::ThemeId theme) {
     wc.lpszClassName = kSyncTypeClassName;
     RegisterClassExW(&wc);
 
-    hwnd_ = CreateWindowExW(
-        WS_EX_APPWINDOW,
-        kSyncTypeClassName,
-        L"Suborno SyncType — Local Pairing",
-        WS_POPUP,
-        0, 0, width_, height_,
-        nullptr, nullptr, hInst_, this);
-    if (!hwnd_) return;
+    hwnd_ =
+        CreateWindowExW(WS_EX_APPWINDOW, kSyncTypeClassName, L"Suborno SyncType — Local Pairing",
+                        WS_POPUP, 0, 0, width_, height_, nullptr, nullptr, hInst_, this);
+    if (!hwnd_)
+      return;
 
     dpi_ = GetDpiForWindow(hwnd_);
-    if (dpi_ == 0) dpi_ = 96;
+    if (dpi_ == 0)
+      dpi_ = 96;
     width_ = draw::DpiScale(360, dpi_);
     height_ = draw::DpiScale(410, dpi_);
     RebuildFonts();
@@ -287,9 +303,18 @@ void SyncTypeWindow::Destroy() {
     DestroyWindow(hwnd_);
     hwnd_ = nullptr;
   }
-  if (fontTitle_) { DeleteObject(fontTitle_); fontTitle_ = nullptr; }
-  if (fontBody_) { DeleteObject(fontBody_); fontBody_ = nullptr; }
-  if (fontIp_) { DeleteObject(fontIp_); fontIp_ = nullptr; }
+  if (fontTitle_) {
+    DeleteObject(fontTitle_);
+    fontTitle_ = nullptr;
+  }
+  if (fontBody_) {
+    DeleteObject(fontBody_);
+    fontBody_ = nullptr;
+  }
+  if (fontIp_) {
+    DeleteObject(fontIp_);
+    fontIp_ = nullptr;
+  }
 }
 
 void SyncTypeWindow::RefreshTheme(suborno::engine::ThemeId theme) {
@@ -308,7 +333,7 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
   {
     draw::BufferedPaint bp(hwnd, screenDc, rc);
     HDC hdc = bp.Dc();
-    const auto& pal = suborno::tsf::GetThemePalette(theme_);
+    const auto &pal = suborno::tsf::GetThemePalette(theme_);
     auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
 
     draw::FillRoundRect(hdc, rc, s(10), pal.windowBg, pal.border, 1);
@@ -342,7 +367,7 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
     DrawTextW(hdc, localIp_.c_str(), -1, &rIp, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     // Crisp White QR Card (25x25 modules + 2-module quiet zone)
-    const int qrBoxSz = s(203);  // 29 * 7 at 96 DPI
+    const int qrBoxSz = s(203); // 29 * 7 at 96 DPI
     const int qrX = (width_ - qrBoxSz) / 2;
     const int qrY = s(138);
     RECT qrBg{qrX, qrY, qrX + qrBoxSz, qrY + qrBoxSz};
@@ -352,7 +377,7 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
 
     const std::string payload = "suborno://" + draw::WideToUtf8(localIp_) + ":8765";
     const auto modules = QrVersion2Encoder::Encode(payload);
-    const int totalUnits = QrVersion2Encoder::kSize + 4;  // 2px quiet zone each side
+    const int totalUnits = QrVersion2Encoder::kSize + 4; // 2px quiet zone each side
     const int cellPx = std::max(1, qrBoxSz / totalUnits);
     const int gridOffsetX = qrX + (qrBoxSz - totalUnits * cellPx) / 2;
     const int gridOffsetY = qrY + (qrBoxSz - totalUnits * cellPx) / 2;
@@ -375,8 +400,7 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
 
     // Copy IP pill button
     SelectObject(hdc, fontBody_);
-    draw::FillRoundRect(hdc, rcCopyBtn_, s(6),
-                        (hoverId_ == 2) ? pal.surfaceHover : pal.surfaceBg,
+    draw::FillRoundRect(hdc, rcCopyBtn_, s(6), (hoverId_ == 2) ? pal.surfaceHover : pal.surfaceBg,
                         pal.border, 1);
     DrawTextW(hdc, copiedFeedback_ ? L"Copied!" : L"Copy IP", -1, &rcCopyBtn_,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -387,89 +411,91 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
 }
 
 LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-  SyncTypeWindow* self = nullptr;
+  SyncTypeWindow *self = nullptr;
   if (msg == WM_NCCREATE) {
-    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
-    self = static_cast<SyncTypeWindow*>(cs->lpCreateParams);
+    auto *cs = reinterpret_cast<CREATESTRUCTW *>(lParam);
+    self = static_cast<SyncTypeWindow *>(cs->lpCreateParams);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
   } else {
-    self = reinterpret_cast<SyncTypeWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    self = reinterpret_cast<SyncTypeWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   }
-  if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
+  if (!self)
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
 
   switch (msg) {
-    case WM_ERASEBKGND:
-      return 1;
-    case WM_MOUSEMOVE: {
-      if (self->dragging_) {
-        POINT cur{};
-        GetCursorPos(&cur);
-        SetWindowPos(hwnd, nullptr,
-                     self->dragStartWin_.x + (cur.x - self->dragStartCursor_.x),
-                     self->dragStartWin_.y + (cur.y - self->dragStartCursor_.y),
-                     0, 0, SWP_NOSIZE | SWP_NOZORDER);
-        return 0;
-      }
-      POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
-      int nh = 0;
-      if (PtInRect(&self->rcClose_, pt)) nh = 1;
-      else if (PtInRect(&self->rcCopyBtn_, pt)) nh = 2;
-      if (nh != self->hoverId_) {
-        self->hoverId_ = nh;
-        InvalidateRect(hwnd, nullptr, FALSE);
-      }
-      TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
-      TrackMouseEvent(&tme);
+  case WM_ERASEBKGND:
+    return 1;
+  case WM_MOUSEMOVE: {
+    if (self->dragging_) {
+      POINT cur{};
+      GetCursorPos(&cur);
+      SetWindowPos(hwnd, nullptr, self->dragStartWin_.x + (cur.x - self->dragStartCursor_.x),
+                   self->dragStartWin_.y + (cur.y - self->dragStartCursor_.y), 0, 0,
+                   SWP_NOSIZE | SWP_NOZORDER);
       return 0;
     }
-    case WM_MOUSELEAVE:
-      if (self->hoverId_ != 0) {
-        self->hoverId_ = 0;
-        InvalidateRect(hwnd, nullptr, FALSE);
-      }
-      return 0;
-    case WM_LBUTTONDOWN: {
-      POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
-      if (PtInRect(&self->rcClose_, pt)) {
-        ShowWindow(hwnd, SW_HIDE);
-        return 0;
-      }
-      if (PtInRect(&self->rcCopyBtn_, pt)) {
-        self->CopyIpToClipboard();
-        return 0;
-      }
-      if (pt.y <= draw::DpiScale(40, self->dpi_)) {
-        self->dragging_ = true;
-        GetCursorPos(&self->dragStartCursor_);
-        RECT wr{};
-        GetWindowRect(hwnd, &wr);
-        self->dragStartWin_ = {wr.left, wr.top};
-        SetCapture(hwnd);
-      }
-      return 0;
+    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    int nh = 0;
+    if (PtInRect(&self->rcClose_, pt))
+      nh = 1;
+    else if (PtInRect(&self->rcCopyBtn_, pt))
+      nh = 2;
+    if (nh != self->hoverId_) {
+      self->hoverId_ = nh;
+      InvalidateRect(hwnd, nullptr, FALSE);
     }
-    case WM_LBUTTONUP:
-      if (self->dragging_) {
-        ReleaseCapture();
-        self->dragging_ = false;
-      }
-      return 0;
-    case WM_KEYDOWN:
-      if (wParam == VK_ESCAPE) {
-        ShowWindow(hwnd, SW_HIDE);
-        return 0;
-      }
-      break;
-    case WM_CLOSE:
+    TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+    TrackMouseEvent(&tme);
+    return 0;
+  }
+  case WM_MOUSELEAVE:
+    if (self->hoverId_ != 0) {
+      self->hoverId_ = 0;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  case WM_LBUTTONDOWN: {
+    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    if (PtInRect(&self->rcClose_, pt)) {
       ShowWindow(hwnd, SW_HIDE);
       return 0;
-    case WM_PAINT:
-      self->OnPaint(hwnd);
+    }
+    if (PtInRect(&self->rcCopyBtn_, pt)) {
+      self->CopyIpToClipboard();
       return 0;
-    default:
-      break;
+    }
+    if (pt.y <= draw::DpiScale(40, self->dpi_)) {
+      self->dragging_ = true;
+      GetCursorPos(&self->dragStartCursor_);
+      RECT wr{};
+      GetWindowRect(hwnd, &wr);
+      self->dragStartWin_ = {wr.left, wr.top};
+      SetCapture(hwnd);
+    }
+    return 0;
+  }
+  case WM_LBUTTONUP:
+    if (self->dragging_) {
+      ReleaseCapture();
+      self->dragging_ = false;
+    }
+    return 0;
+  case WM_KEYDOWN:
+    if (wParam == VK_ESCAPE) {
+      ShowWindow(hwnd, SW_HIDE);
+      return 0;
+    }
+    break;
+  case WM_CLOSE:
+    ShowWindow(hwnd, SW_HIDE);
+    return 0;
+  case WM_PAINT:
+    self->OnPaint(hwnd);
+    return 0;
+  default:
+    break;
   }
   return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-}  // namespace suborno::app
+} // namespace suborno::app

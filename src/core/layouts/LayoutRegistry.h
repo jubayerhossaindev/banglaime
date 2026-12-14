@@ -5,15 +5,20 @@
 
 namespace suborno::engine {
 
-inline const char* LayoutName(LayoutId layout) {
+inline const char *LayoutName(LayoutId layout) {
   switch (layout) {
-    case LayoutId::AvroPhonetic: return "Avro Phonetic";
-    case LayoutId::BornoPhonetic: return "Borno Phonetic";
-    case LayoutId::Khipro: return "Khipro";
-    case LayoutId::National: return "Jatiyo";
-    case LayoutId::Probhat: return "Probhat";
+  case LayoutId::AvroPhonetic:
+    return "Avro Phonetic";
+  case LayoutId::BornoPhonetic:
+    return "Borno Phonetic";
+  case LayoutId::Khipro:
+    return "Khipro";
+  case LayoutId::National:
+    return "Jatiyo";
+  case LayoutId::Probhat:
+    return "Probhat";
   }
   return "Unknown";
 }
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

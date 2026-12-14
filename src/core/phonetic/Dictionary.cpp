@@ -14,24 +14,30 @@ namespace suborno::engine {
 
 namespace {
 
-bool ParseHex4(std::string_view s, size_t pos, uint32_t& out) {
-  if (pos + 4 > s.size()) return false;
+bool ParseHex4(std::string_view s, size_t pos, uint32_t &out) {
+  if (pos + 4 > s.size())
+    return false;
   uint32_t val = 0;
   for (size_t i = 0; i < 4; ++i) {
     char c = s[pos + i];
     val <<= 4;
-    if (c >= '0' && c <= '9') val |= static_cast<uint32_t>(c - '0');
-    else if (c >= 'a' && c <= 'f') val |= static_cast<uint32_t>(c - 'a' + 10);
-    else if (c >= 'A' && c <= 'F') val |= static_cast<uint32_t>(c - 'A' + 10);
-    else return false;
+    if (c >= '0' && c <= '9')
+      val |= static_cast<uint32_t>(c - '0');
+    else if (c >= 'a' && c <= 'f')
+      val |= static_cast<uint32_t>(c - 'a' + 10);
+    else if (c >= 'A' && c <= 'F')
+      val |= static_cast<uint32_t>(c - 'A' + 10);
+    else
+      return false;
   }
   out = val;
   return true;
 }
 
-bool ParseJsonString(std::string_view json, size_t& pos, std::string& out) {
+bool ParseJsonString(std::string_view json, size_t &pos, std::string &out) {
   out.clear();
-  if (pos >= json.size() || json[pos] != '"') return false;
+  if (pos >= json.size() || json[pos] != '"')
+    return false;
   ++pos;
   while (pos < json.size()) {
     char ch = json[pos++];
@@ -42,45 +48,61 @@ bool ParseJsonString(std::string_view json, size_t& pos, std::string& out) {
       return false;
     }
     if (ch == '\\') {
-      if (pos >= json.size()) return false;
+      if (pos >= json.size())
+        return false;
       char esc = json[pos++];
       switch (esc) {
-        case '"':  out.push_back('"'); break;
-        case '\\': out.push_back('\\'); break;
-        case '/':  out.push_back('/'); break;
-        case 'b':  out.push_back('\b'); break;
-        case 'f':  out.push_back('\f'); break;
-        case 'n':  out.push_back('\n'); break;
-        case 'r':  out.push_back('\r'); break;
-        case 't':  out.push_back('\t'); break;
-        case 'u': {
-          uint32_t cp = 0;
-          if (!ParseHex4(json, pos, cp)) return false;
-          pos += 4;
-          if (cp >= 0xD800 && cp <= 0xDBFF) {
-            if (pos + 6 > json.size() ||
-                json[pos] != '\\' || json[pos + 1] != 'u') {
-              return false;
-            }
-            uint32_t low = 0;
-            if (!ParseHex4(json, pos + 2, low) ||
-                low < 0xDC00 || low > 0xDFFF) {
-              return false;
-            }
-            cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
-            pos += 6;
-          } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
-            return false;
-          } else if (cp > 0x10FFFF) {
+      case '"':
+        out.push_back('"');
+        break;
+      case '\\':
+        out.push_back('\\');
+        break;
+      case '/':
+        out.push_back('/');
+        break;
+      case 'b':
+        out.push_back('\b');
+        break;
+      case 'f':
+        out.push_back('\f');
+        break;
+      case 'n':
+        out.push_back('\n');
+        break;
+      case 'r':
+        out.push_back('\r');
+        break;
+      case 't':
+        out.push_back('\t');
+        break;
+      case 'u': {
+        uint32_t cp = 0;
+        if (!ParseHex4(json, pos, cp))
+          return false;
+        pos += 4;
+        if (cp >= 0xD800 && cp <= 0xDBFF) {
+          if (pos + 6 > json.size() || json[pos] != '\\' || json[pos + 1] != 'u') {
             return false;
           }
-          std::u32string u32(1, static_cast<char32_t>(cp));
-          out += unicode::Utf32ToUtf8(u32);
-          break;
+          uint32_t low = 0;
+          if (!ParseHex4(json, pos + 2, low) || low < 0xDC00 || low > 0xDFFF) {
+            return false;
+          }
+          cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+          pos += 6;
+        } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+          return false;
+        } else if (cp > 0x10FFFF) {
+          return false;
         }
-        default:
-          out.push_back(esc);
-          break;
+        std::u32string u32(1, static_cast<char32_t>(cp));
+        out += unicode::Utf32ToUtf8(u32);
+        break;
+      }
+      default:
+        out.push_back(esc);
+        break;
       }
     } else {
       out.push_back(ch);
@@ -89,7 +111,7 @@ bool ParseJsonString(std::string_view json, size_t& pos, std::string& out) {
   return false;
 }
 
-void SkipWhitespace(std::string_view s, size_t& pos) {
+void SkipWhitespace(std::string_view s, size_t &pos) {
   while (pos < s.size()) {
     unsigned char c = static_cast<unsigned char>(s[pos]);
     if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
@@ -100,12 +122,11 @@ void SkipWhitespace(std::string_view s, size_t& pos) {
   }
 }
 
-}  // namespace
+} // namespace
 
-bool AutoCorrectDictionary::LoadFromFile(const std::string& path) {
-  std::filesystem::path fsPath(
-      reinterpret_cast<const char8_t*>(path.data()),
-      reinterpret_cast<const char8_t*>(path.data() + path.size()));
+bool AutoCorrectDictionary::LoadFromFile(const std::string &path) {
+  std::filesystem::path fsPath(reinterpret_cast<const char8_t *>(path.data()),
+                               reinterpret_cast<const char8_t *>(path.data() + path.size()));
   std::ifstream in(fsPath, std::ios::binary);
   if (!in.is_open()) {
     return false;
@@ -132,7 +153,8 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
         return false;
       }
     }
-    if (pos >= jsonContent.size()) return false;
+    if (pos >= jsonContent.size())
+      return false;
     if (jsonContent[pos] == '}') {
       std::unique_lock lock(mutex_);
       entries_ = std::move(parsed);
@@ -161,7 +183,8 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
     }
     parsed[std::move(key)] = std::move(val);
     SkipWhitespace(jsonContent, pos);
-    if (pos >= jsonContent.size()) return false;
+    if (pos >= jsonContent.size())
+      return false;
     if (jsonContent[pos] != ',' && jsonContent[pos] != '}') {
       return false;
     }
@@ -175,7 +198,7 @@ void AutoCorrectDictionary::Clear() {
   loaded_ = false;
 }
 
-bool AutoCorrectDictionary::Lookup(std::string_view key, std::string& output) const {
+bool AutoCorrectDictionary::Lookup(std::string_view key, std::string &output) const {
   std::shared_lock lock(mutex_);
   auto it = entries_.find(std::string(key));
   if (it != entries_.end()) {
@@ -185,7 +208,8 @@ bool AutoCorrectDictionary::Lookup(std::string_view key, std::string& output) co
   return false;
 }
 
-bool AutoCorrectDictionary::ResolveAutoCorrect(std::string_view input, std::string& output, bool enabled) const {
+bool AutoCorrectDictionary::ResolveAutoCorrect(std::string_view input, std::string &output,
+                                               bool enabled) const {
   if (!enabled) {
     output.assign(input);
     return false;
@@ -213,4 +237,4 @@ bool AutoCorrectDictionary::IsLoaded() const {
   return loaded_;
 }
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

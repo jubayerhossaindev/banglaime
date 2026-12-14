@@ -6,7 +6,7 @@
 
 namespace suborno::tsf {
 class EditSession {
- public:
+public:
   virtual ~EditSession() = default;
 };
-}
+} // namespace suborno::tsf

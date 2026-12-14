@@ -4,9 +4,9 @@
 
 #pragma once
 
-#include "Private.h"
-#include "Define.h"
 #include "../../../core/common/Types.h"
+#include "Define.h"
+#include "Private.h"
 
 #include <atomic>
 #include <string>
@@ -19,7 +19,7 @@ void DllRelease();
 
 namespace suborno::tsf {
 
-inline void SafeRelease(IUnknown* punk) noexcept {
+inline void SafeRelease(IUnknown *punk) noexcept {
   if (punk != nullptr) {
     punk->Release();
   }
@@ -47,9 +47,9 @@ extern const GUID GuidLangBarIMEMode;
 extern const GUID GuidDisplayAttributeInput;
 extern const GUID GuidDisplayAttributeConverted;
 
-bool CLSIDToString(REFGUID refGUID, wchar_t* pchA, size_t cchMax);
+bool CLSIDToString(REFGUID refGUID, wchar_t *pchA, size_t cchMax);
 std::wstring GetModuleDirectory(HINSTANCE hInst);
-std::wstring ResolveAssetPath(HINSTANCE hInst, const wchar_t* relativeSubPath);
+std::wstring ResolveAssetPath(HINSTANCE hInst, const wchar_t *relativeSubPath);
 HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept;
 
-}  // namespace suborno::tsf
+} // namespace suborno::tsf

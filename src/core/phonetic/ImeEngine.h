@@ -19,17 +19,25 @@
 namespace suborno::engine {
 
 class ImeEngine {
- public:
+public:
   ImeEngine();
 
-  bool LoadAutoCorrectDictionary(const std::string& path);
-  bool LoadKhiproSpec(const std::string& mimPath);
-  AutoCorrectDictionary& Dictionary() noexcept { return dict_; }
-  const AutoCorrectDictionary& Dictionary() const noexcept { return dict_; }
-  bool IsKhiproLoaded() const noexcept { return khipro_.IsLoaded(); }
+  bool LoadAutoCorrectDictionary(const std::string &path);
+  bool LoadKhiproSpec(const std::string &mimPath);
+  AutoCorrectDictionary &Dictionary() noexcept {
+    return dict_;
+  }
+  const AutoCorrectDictionary &Dictionary() const noexcept {
+    return dict_;
+  }
+  bool IsKhiproLoaded() const noexcept {
+    return khipro_.IsLoaded();
+  }
 
-  void SetSettings(const SettingsState& settings);
-  const SettingsState& GetSettings() const noexcept { return settings_; }
+  void SetSettings(const SettingsState &settings);
+  const SettingsState &GetSettings() const noexcept {
+    return settings_;
+  }
 
   // Safe layout/IME switching: commits active composition before switching so no text is lost.
   CompositionUpdate ToggleImeEnabled();
@@ -39,29 +47,35 @@ class ImeEngine {
   // Key processing during active session
   CompositionUpdate ProcessChar(char asciiChar);
   CompositionUpdate ProcessBackspace();
-  CompositionUpdate ProcessCancel();       // Ctrl+Backspace or Esc: discards composition
-  CompositionUpdate ProcessCommit();         // Enter/Space/Focus loss: commits composition
+  CompositionUpdate ProcessCancel(); // Ctrl+Backspace or Esc: discards composition
+  CompositionUpdate ProcessCommit(); // Enter/Space/Focus loss: commits composition
   CompositionUpdate SelectCandidate(size_t index);
 
   // Candidate choice & next-word prediction learning
   void RecordCandidateChoice(std::string_view rawKeys, std::string_view chosenUtf8);
   void SetLearntChoices(std::unordered_map<std::string, std::string> choices);
-  const std::unordered_map<std::string, std::string>& LearntChoices() const noexcept {
+  const std::unordered_map<std::string, std::string> &LearntChoices() const noexcept {
     return learntChoices_;
   }
   void ClearLearntWords();
   void ClearCandidateChoices();
   std::vector<std::string> PredictNextWords(std::string_view previousWordUtf8) const;
-  const std::string& LastCommittedWord() const noexcept { return lastCommittedWord_; }
+  const std::string &LastCommittedWord() const noexcept {
+    return lastCommittedWord_;
+  }
 
   // Direct conversion helpers
   std::string ConvertString(std::string_view input, bool withAutoCorrect = true) const;
   std::vector<std::string> BuildCandidates() const;
 
-  bool IsComposing() const noexcept { return !rawKeys_.empty(); }
-  const std::string& RawKeys() const noexcept { return rawKeys_; }
+  bool IsComposing() const noexcept {
+    return !rawKeys_.empty();
+  }
+  const std::string &RawKeys() const noexcept {
+    return rawKeys_;
+  }
 
- private:
+private:
   CompositionUpdate BuildUpdate(bool handled) const;
 
   SettingsState settings_;
@@ -75,4 +89,4 @@ class ImeEngine {
   std::unordered_map<std::string, std::vector<std::string>> learntNextWords_;
 };
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

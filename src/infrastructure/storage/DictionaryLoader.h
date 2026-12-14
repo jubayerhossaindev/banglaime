@@ -5,8 +5,8 @@
 
 namespace suborno::infrastructure {
 class DictionaryLoader {
- public:
-  static bool LoadJsonMap(const std::string& path,
-                          std::unordered_map<std::string, std::string>& result);
+public:
+  static bool LoadJsonMap(const std::string &path,
+                          std::unordered_map<std::string, std::string> &result);
 };
-}
+} // namespace suborno::infrastructure

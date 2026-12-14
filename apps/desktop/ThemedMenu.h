@@ -48,16 +48,12 @@ struct ThemedMenuItem {
 };
 
 class ThemedMenu {
- public:
+public:
   // Displays a custom dark/themed cascading popup menu at anchor without stealing foreground focus.
   // Returns the chosen command ID or 0 if dismissed.
-  static UINT Track(HINSTANCE hInst,
-                    HWND owner,
-                    POINT anchor,
-                    const std::vector<ThemedMenuItem>& items,
-                    const suborno::tsf::ThemePalette& pal,
-                    bool alignBottom = false,
-                    int minWidthPx = 0);
+  static UINT Track(HINSTANCE hInst, HWND owner, POINT anchor,
+                    const std::vector<ThemedMenuItem> &items, const suborno::tsf::ThemePalette &pal,
+                    bool alignBottom = false, int minWidthPx = 0);
 };
 
-}  // namespace suborno::app
+} // namespace suborno::app

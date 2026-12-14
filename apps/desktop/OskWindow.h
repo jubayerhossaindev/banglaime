@@ -20,23 +20,25 @@
 namespace suborno::app {
 
 class OskWindow {
- public:
-  OskWindow(HINSTANCE hInst, IAppController* controller);
+public:
+  OskWindow(HINSTANCE hInst, IAppController *controller);
   ~OskWindow();
 
   void Show();
   void Hide();
   void Destroy();
-  void UpdateFromSettings(const suborno::engine::SettingsState& st);
-  HWND Hwnd() const noexcept { return hwnd_; }
+  void UpdateFromSettings(const suborno::engine::SettingsState &st);
+  HWND Hwnd() const noexcept {
+    return hwnd_;
+  }
 
- private:
+private:
   struct KeyDef {
     WORD vk = 0;
     char lowerChar = 0;
     char upperChar = 0;
-    const wchar_t* specialLabel = nullptr;
-    int widthUnitsTimes100 = 100;  // 100 = 1.0u
+    const wchar_t *specialLabel = nullptr;
+    int widthUnitsTimes100 = 100; // 100 = 1.0u
     bool isModifier = false;
   };
 
@@ -52,11 +54,11 @@ class OskWindow {
   static std::vector<std::vector<KeyDef>> BuildKeyRows();
   void RebuildLayout();
   void RebuildFonts();
-  void SendVirtualKeyClick(const KeyDef& kd);
-  std::wstring ComputeKeyLegend(const KeyDef& kd) const;
+  void SendVirtualKeyClick(const KeyDef &kd);
+  std::wstring ComputeKeyLegend(const KeyDef &kd) const;
 
   HINSTANCE hInst_ = nullptr;
-  IAppController* controller_ = nullptr;
+  IAppController *controller_ = nullptr;
   HWND hwnd_ = nullptr;
   UINT dpi_ = 96;
   int scalePercent_ = 100;
@@ -83,11 +85,11 @@ class OskWindow {
 
   std::vector<std::vector<KeyDef>> rows_;
   std::vector<KeyBox> keyBoxes_;
-  int hoverButtonId_ = 0;  // -1 minus, -2 plus, -3 close, -4 eng, -5 bn, >= 100 keyBox index
+  int hoverButtonId_ = 0; // -1 minus, -2 plus, -3 close, -4 eng, -5 bn, >= 100 keyBox index
   int pressedKeyBox_ = -1;
   bool dragging_ = false;
   POINT dragStartCursor_{};
   POINT dragStartWin_{};
 };
 
-}  // namespace suborno::app
+} // namespace suborno::app

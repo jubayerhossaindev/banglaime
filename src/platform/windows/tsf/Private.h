@@ -10,14 +10,14 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
+#include <cassert>
+#include <combaseapi.h>
+#include <ctffunc.h>
+#include <intsafe.h>
+#include <msctf.h>
+#include <new>
 #include <ole2.h>
 #include <olectl.h>
-#include <combaseapi.h>
-#include <msctf.h>
-#include <ctffunc.h>
-#include <strsafe.h>
-#include <intsafe.h>
 #include <sal.h>
-#include <cassert>
-#include <new>
+#include <strsafe.h>
+#include <windows.h>

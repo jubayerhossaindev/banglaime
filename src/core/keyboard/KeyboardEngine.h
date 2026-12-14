@@ -7,13 +7,17 @@
 namespace suborno::engine {
 
 class KeyboardEngine {
- public:
-  void SetEnabled(bool enabled) noexcept { enabled_ = enabled; }
-  bool IsEnabled() const noexcept { return enabled_; }
+public:
+  void SetEnabled(bool enabled) noexcept {
+    enabled_ = enabled;
+  }
+  bool IsEnabled() const noexcept {
+    return enabled_;
+  }
   std::string Process(std::string_view input) const;
 
- private:
+private:
   bool enabled_ = true;
 };
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

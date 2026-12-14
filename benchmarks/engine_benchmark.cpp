@@ -13,8 +13,7 @@ namespace {
 constexpr std::uint64_t kWarmupIterations = 5'000;
 constexpr std::uint64_t kMeasuredIterations = 100'000;
 
-template <typename Operation>
-void Measure(std::string_view name, Operation&& operation) {
+template <typename Operation> void Measure(std::string_view name, Operation &&operation) {
   std::uint64_t checksum = 0;
   for (std::uint64_t i = 0; i < kWarmupIterations; ++i) {
     checksum += operation().size();
@@ -28,11 +27,11 @@ void Measure(std::string_view name, Operation&& operation) {
   const auto seconds = std::chrono::duration<double>(elapsed).count();
 
   std::cout << name << ": " << (kMeasuredIterations / seconds) << " ops/s, "
-            << (seconds * 1'000'000'000.0 / kMeasuredIterations)
-            << " ns/op (checksum " << checksum << ")\n";
+            << (seconds * 1'000'000'000.0 / kMeasuredIterations) << " ns/op (checksum " << checksum
+            << ")\n";
 }
 
-}  // namespace
+} // namespace
 
 int main() {
   suborno::engine::ImeEngine engine;
@@ -40,13 +39,9 @@ int main() {
 
   settings.currentLayout = suborno::engine::LayoutId::BornoPhonetic;
   engine.SetSettings(settings);
-  Measure("Borno phonetic conversion", [&engine] {
-    return engine.ConvertString("bangladesh");
-  });
+  Measure("Borno phonetic conversion", [&engine] { return engine.ConvertString("bangladesh"); });
 
   settings.currentLayout = suborno::engine::LayoutId::AvroPhonetic;
   engine.SetSettings(settings);
-  Measure("Avro phonetic conversion", [&engine] {
-    return engine.ConvertString("bangladesh");
-  });
+  Measure("Avro phonetic conversion", [&engine] { return engine.ConvertString("bangladesh"); });
 }

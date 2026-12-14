@@ -2,10 +2,10 @@
 // Copyright (C) 2026 Suborno IME Authors
 
 #include "AboutWindow.h"
+#include "Theme.h"
 #include "ThemeDraw.h"
 #include "tsf/Define.h"
 #include "tsf/Globals.h"
-#include "Theme.h"
 
 #include <filesystem>
 #include <fstream>
@@ -16,16 +16,22 @@ namespace suborno::app {
 namespace {
 constexpr wchar_t kAboutClassName[] = L"SubornoModernAboutWindow";
 constexpr wchar_t kViewerClassName[] = L"SubornoLicenseViewerWindow";
-}  // namespace
+} // namespace
 
 AboutWindow::AboutWindow(HINSTANCE hInst) : hInst_(hInst) {}
-AboutWindow::~AboutWindow() { Destroy(); }
+AboutWindow::~AboutWindow() {
+  Destroy();
+}
 
 void AboutWindow::RebuildFonts() {
-  if (fontTitle_) DeleteObject(fontTitle_);
-  if (fontBig_) DeleteObject(fontBig_);
-  if (fontBody_) DeleteObject(fontBody_);
-  if (fontSmall_) DeleteObject(fontSmall_);
+  if (fontTitle_)
+    DeleteObject(fontTitle_);
+  if (fontBig_)
+    DeleteObject(fontBig_);
+  if (fontBody_)
+    DeleteObject(fontBody_);
+  if (fontSmall_)
+    DeleteObject(fontSmall_);
   fontTitle_ = draw::CreateUiFont(dpi_, 10, FW_SEMIBOLD, L"Segoe UI");
   fontBig_ = draw::CreateUiFont(dpi_, 20, FW_BOLD, L"Segoe UI");
   fontBody_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
@@ -51,17 +57,14 @@ void AboutWindow::Show(suborno::engine::ThemeId theme, bool openLicenseDirectly)
     wc.lpszClassName = kAboutClassName;
     RegisterClassExW(&wc);
 
-    hwnd_ = CreateWindowExW(
-        WS_EX_APPWINDOW,
-        kAboutClassName,
-        L"About Suborno",
-        WS_POPUP,
-        0, 0, width_, height_,
-        nullptr, nullptr, hInst_, this);
-    if (!hwnd_) return;
+    hwnd_ = CreateWindowExW(WS_EX_APPWINDOW, kAboutClassName, L"About Suborno", WS_POPUP, 0, 0,
+                            width_, height_, nullptr, nullptr, hInst_, this);
+    if (!hwnd_)
+      return;
 
     dpi_ = GetDpiForWindow(hwnd_);
-    if (dpi_ == 0) dpi_ = 96;
+    if (dpi_ == 0)
+      dpi_ = 96;
     width_ = draw::DpiScale(480, dpi_);
     height_ = draw::DpiScale(400, dpi_);
     RebuildFonts();
@@ -105,10 +108,22 @@ void AboutWindow::Destroy() {
     DestroyWindow(hwnd_);
     hwnd_ = nullptr;
   }
-  if (fontTitle_) { DeleteObject(fontTitle_); fontTitle_ = nullptr; }
-  if (fontBig_) { DeleteObject(fontBig_); fontBig_ = nullptr; }
-  if (fontBody_) { DeleteObject(fontBody_); fontBody_ = nullptr; }
-  if (fontSmall_) { DeleteObject(fontSmall_); fontSmall_ = nullptr; }
+  if (fontTitle_) {
+    DeleteObject(fontTitle_);
+    fontTitle_ = nullptr;
+  }
+  if (fontBig_) {
+    DeleteObject(fontBig_);
+    fontBig_ = nullptr;
+  }
+  if (fontBody_) {
+    DeleteObject(fontBody_);
+    fontBody_ = nullptr;
+  }
+  if (fontSmall_) {
+    DeleteObject(fontSmall_);
+    fontSmall_ = nullptr;
+  }
 }
 
 void AboutWindow::RefreshTheme(suborno::engine::ThemeId theme) {
@@ -120,13 +135,13 @@ void AboutWindow::RefreshTheme(suborno::engine::ThemeId theme) {
 
 std::wstring AboutWindow::LoadLicenseFileText(bool openSourceNotice) const {
   const std::wstring modDir = suborno::tsf::GetModuleDirectory(hInst_);
-  const wchar_t* rel = openSourceNotice ? L"docs\\LICENSE_COMPLIANCE.md" : L"LICENSE.md";
+  const wchar_t *rel = openSourceNotice ? L"docs\\LICENSE_COMPLIANCE.md" : L"LICENSE.md";
   std::wstring paths[3] = {
       modDir + L"\\" + rel,
       modDir + L"\\..\\..\\" + rel,
       modDir + L"\\LICENSE.md",
   };
-  for (const auto& p : paths) {
+  for (const auto &p : paths) {
     std::ifstream in(std::filesystem::path(p), std::ios::binary);
     if (in.is_open()) {
       std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -170,9 +185,10 @@ std::wstring AboutWindow::LoadLicenseFileText(bool openSourceNotice) const {
          L"FITNESS FOR A PARTICULAR PURPOSE. See LICENSE.md for the complete text.\r\n";
 }
 
-void AboutWindow::OpenTextViewer(const wchar_t* title, const std::wstring& body) {
-  const auto& pal = suborno::tsf::GetThemePalette(theme_);
-  if (viewerBgBrush_) DeleteObject(viewerBgBrush_);
+void AboutWindow::OpenTextViewer(const wchar_t *title, const std::wstring &body) {
+  const auto &pal = suborno::tsf::GetThemePalette(theme_);
+  if (viewerBgBrush_)
+    DeleteObject(viewerBgBrush_);
   viewerBgBrush_ = CreateSolidBrush(pal.cardBg);
 
   if (!hwndViewer_) {
@@ -191,24 +207,18 @@ void AboutWindow::OpenTextViewer(const wchar_t* title, const std::wstring& body)
     const int x = wa.left + ((wa.right - wa.left - vw) / 2);
     const int y = wa.top + ((wa.bottom - wa.top - vh) / 2);
 
-    hwndViewer_ = CreateWindowExW(
-        WS_EX_APPWINDOW,
-        kViewerClassName,
-        title,
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_SIZEBOX,
-        x, y, vw, vh,
-        hwnd_, nullptr, hInst_, this);
-    if (!hwndViewer_) return;
+    hwndViewer_ = CreateWindowExW(WS_EX_APPWINDOW, kViewerClassName, title,
+                                  WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_SIZEBOX, x, y, vw,
+                                  vh, hwnd_, nullptr, hInst_, this);
+    if (!hwndViewer_)
+      return;
 
     RECT crc{};
     GetClientRect(hwndViewer_, &crc);
     hwndViewerEdit_ = CreateWindowExW(
-        0,
-        L"EDIT",
-        L"",
-        WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
-        8, 8, crc.right - 16, crc.bottom - 16,
-        hwndViewer_, nullptr, hInst_, nullptr);
+        0, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 8, 8,
+        crc.right - 16, crc.bottom - 16, hwndViewer_, nullptr, hInst_, nullptr);
     SendMessageW(hwndViewerEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(fontSmall_), TRUE);
   } else {
     SetWindowTextW(hwndViewer_, title);
@@ -229,7 +239,7 @@ void AboutWindow::OnPaint(HWND hwnd) {
   {
     draw::BufferedPaint bp(hwnd, screenDc, rc);
     HDC hdc = bp.Dc();
-    const auto& pal = suborno::tsf::GetThemePalette(theme_);
+    const auto &pal = suborno::tsf::GetThemePalette(theme_);
     auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
 
     draw::FillRoundRect(hdc, rc, s(10), pal.windowBg, pal.border, 1);
@@ -243,9 +253,9 @@ void AboutWindow::OnPaint(HWND hwnd) {
 
     SelectObject(hdc, fontSmall_);
     draw::FillRoundRect(hdc, rcCheckUpdate_, s(14),
-                        (hoverId_ == 2) ? pal.surfaceHover : pal.surfaceBg,
-                        pal.border, 1);
-    DrawTextW(hdc, L"Check for Updates", -1, &rcCheckUpdate_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                        (hoverId_ == 2) ? pal.surfaceHover : pal.surfaceBg, pal.border, 1);
+    DrawTextW(hdc, L"Check for Updates", -1, &rcCheckUpdate_,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     if (hoverId_ == 1) {
       draw::FillRoundRect(hdc, rcClose_, s(6), pal.surfaceHover, pal.surfaceHover, 0);
@@ -265,8 +275,7 @@ void AboutWindow::OnPaint(HWND hwnd) {
 
     SelectObject(hdc, fontBody_);
     RECT infoRc{s(124), s(114), width_ - s(24), s(184)};
-    DrawTextW(hdc,
-              L"A FREE Bangla IME\nVersion " SUBORNO_VERSION_SHORT L"\nFREE (GNU GPL v3.0+)",
+    DrawTextW(hdc, L"A FREE Bangla IME\nVersion " SUBORNO_VERSION_SHORT L"\nFREE (GNU GPL v3.0+)",
               -1, &infoRc, DT_LEFT | DT_NOPREFIX);
 
     // Clean infinity emblem + Open-source attribution matching Screenshot 19
@@ -294,7 +303,9 @@ void AboutWindow::OnPaint(HWND hwnd) {
       DrawTextW(hdc, L"Up to date — Suborno IME v" SUBORNO_VERSION_SHORT L" (Offline local build)",
                 -1, &copyRc, DT_CENTER | DT_SINGLELINE);
     } else {
-      DrawTextW(hdc, L"GNU GPL v3.0 or later  •  Open Source Software\nDerived from BornoTSF, cppAvroPhonetic & Khipro",
+      DrawTextW(hdc,
+                L"GNU GPL v3.0 or later  •  Open Source Software\nDerived from BornoTSF, "
+                L"cppAvroPhonetic & Khipro",
                 -1, &copyRc, DT_CENTER | DT_NOPREFIX);
     }
 
@@ -305,8 +316,8 @@ void AboutWindow::OnPaint(HWND hwnd) {
                         (hoverId_ == 3) ? pal.surfaceHover : pal.surfaceBg, pal.border, 1);
     DrawTextW(hdc, L"License (GPLv3)", -1, &rcLicenseBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-    draw::FillRoundRect(hdc, rcOssBtn_, s(6),
-                        (hoverId_ == 4) ? pal.surfaceHover : pal.surfaceBg, pal.border, 1);
+    draw::FillRoundRect(hdc, rcOssBtn_, s(6), (hoverId_ == 4) ? pal.surfaceHover : pal.surfaceBg,
+                        pal.border, 1);
     DrawTextW(hdc, L"Open Source Licenses", -1, &rcOssBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdc, oldF);
@@ -315,134 +326,139 @@ void AboutWindow::OnPaint(HWND hwnd) {
 }
 
 LRESULT CALLBACK AboutWindow::ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-  AboutWindow* self = nullptr;
+  AboutWindow *self = nullptr;
   if (msg == WM_NCCREATE) {
-    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
-    self = static_cast<AboutWindow*>(cs->lpCreateParams);
+    auto *cs = reinterpret_cast<CREATESTRUCTW *>(lParam);
+    self = static_cast<AboutWindow *>(cs->lpCreateParams);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
   } else {
-    self = reinterpret_cast<AboutWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    self = reinterpret_cast<AboutWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   }
-  if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
+  if (!self)
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
 
   switch (msg) {
-    case WM_SIZE:
-      if (self->hwndViewerEdit_) {
-        SetWindowPos(self->hwndViewerEdit_, nullptr, 8, 8,
-                     LOWORD(lParam) - 16, HIWORD(lParam) - 16, SWP_NOZORDER);
-      }
-      return 0;
-    case WM_CTLCOLORSTATIC:
-    case WM_CTLCOLOREDIT: {
-      HDC hdc = reinterpret_cast<HDC>(wParam);
-      const auto& pal = suborno::tsf::GetThemePalette(self->theme_);
-      SetTextColor(hdc, pal.textPrimary);
-      SetBkColor(hdc, pal.cardBg);
-      return reinterpret_cast<LRESULT>(self->viewerBgBrush_);
+  case WM_SIZE:
+    if (self->hwndViewerEdit_) {
+      SetWindowPos(self->hwndViewerEdit_, nullptr, 8, 8, LOWORD(lParam) - 16, HIWORD(lParam) - 16,
+                   SWP_NOZORDER);
     }
-    case WM_CLOSE:
-      ShowWindow(hwnd, SW_HIDE);
-      return 0;
-    default:
-      return DefWindowProcW(hwnd, msg, wParam, lParam);
+    return 0;
+  case WM_CTLCOLORSTATIC:
+  case WM_CTLCOLOREDIT: {
+    HDC hdc = reinterpret_cast<HDC>(wParam);
+    const auto &pal = suborno::tsf::GetThemePalette(self->theme_);
+    SetTextColor(hdc, pal.textPrimary);
+    SetBkColor(hdc, pal.cardBg);
+    return reinterpret_cast<LRESULT>(self->viewerBgBrush_);
+  }
+  case WM_CLOSE:
+    ShowWindow(hwnd, SW_HIDE);
+    return 0;
+  default:
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
   }
 }
 
 LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-  AboutWindow* self = nullptr;
+  AboutWindow *self = nullptr;
   if (msg == WM_NCCREATE) {
-    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
-    self = static_cast<AboutWindow*>(cs->lpCreateParams);
+    auto *cs = reinterpret_cast<CREATESTRUCTW *>(lParam);
+    self = static_cast<AboutWindow *>(cs->lpCreateParams);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
   } else {
-    self = reinterpret_cast<AboutWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    self = reinterpret_cast<AboutWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   }
-  if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
+  if (!self)
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
 
   switch (msg) {
-    case WM_ERASEBKGND:
-      return 1;
-    case WM_MOUSEMOVE: {
-      if (self->dragging_) {
-        POINT cur{};
-        GetCursorPos(&cur);
-        SetWindowPos(hwnd, nullptr,
-                     self->dragStartWin_.x + (cur.x - self->dragStartCursor_.x),
-                     self->dragStartWin_.y + (cur.y - self->dragStartCursor_.y),
-                     0, 0, SWP_NOSIZE | SWP_NOZORDER);
-        return 0;
-      }
-      POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
-      int nh = 0;
-      if (PtInRect(&self->rcClose_, pt)) nh = 1;
-      else if (PtInRect(&self->rcCheckUpdate_, pt)) nh = 2;
-      else if (PtInRect(&self->rcLicenseBtn_, pt)) nh = 3;
-      else if (PtInRect(&self->rcOssBtn_, pt)) nh = 4;
-      if (nh != self->hoverId_) {
-        self->hoverId_ = nh;
-        InvalidateRect(hwnd, nullptr, FALSE);
-      }
-      TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
-      TrackMouseEvent(&tme);
+  case WM_ERASEBKGND:
+    return 1;
+  case WM_MOUSEMOVE: {
+    if (self->dragging_) {
+      POINT cur{};
+      GetCursorPos(&cur);
+      SetWindowPos(hwnd, nullptr, self->dragStartWin_.x + (cur.x - self->dragStartCursor_.x),
+                   self->dragStartWin_.y + (cur.y - self->dragStartCursor_.y), 0, 0,
+                   SWP_NOSIZE | SWP_NOZORDER);
       return 0;
     }
-    case WM_MOUSELEAVE:
-      if (self->hoverId_ != 0) {
-        self->hoverId_ = 0;
-        InvalidateRect(hwnd, nullptr, FALSE);
-      }
-      return 0;
-    case WM_LBUTTONDOWN: {
-      POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
-      if (PtInRect(&self->rcClose_, pt)) {
-        ShowWindow(hwnd, SW_HIDE);
-        return 0;
-      }
-      if (PtInRect(&self->rcCheckUpdate_, pt)) {
-        self->checkedUpdates_ = true;
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return 0;
-      }
-      if (PtInRect(&self->rcLicenseBtn_, pt)) {
-        self->OpenTextViewer(L"GNU General Public License v3.0", self->LoadLicenseFileText(false));
-        return 0;
-      }
-      if (PtInRect(&self->rcOssBtn_, pt)) {
-        self->OpenTextViewer(L"Open Source Licenses & Attribution", self->LoadLicenseFileText(true));
-        return 0;
-      }
-      if (pt.y <= draw::DpiScale(44, self->dpi_)) {
-        self->dragging_ = true;
-        GetCursorPos(&self->dragStartCursor_);
-        RECT wr{};
-        GetWindowRect(hwnd, &wr);
-        self->dragStartWin_ = {wr.left, wr.top};
-        SetCapture(hwnd);
-      }
-      return 0;
+    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    int nh = 0;
+    if (PtInRect(&self->rcClose_, pt))
+      nh = 1;
+    else if (PtInRect(&self->rcCheckUpdate_, pt))
+      nh = 2;
+    else if (PtInRect(&self->rcLicenseBtn_, pt))
+      nh = 3;
+    else if (PtInRect(&self->rcOssBtn_, pt))
+      nh = 4;
+    if (nh != self->hoverId_) {
+      self->hoverId_ = nh;
+      InvalidateRect(hwnd, nullptr, FALSE);
     }
-    case WM_LBUTTONUP:
-      if (self->dragging_) {
-        ReleaseCapture();
-        self->dragging_ = false;
-      }
-      return 0;
-    case WM_KEYDOWN:
-      if (wParam == VK_ESCAPE) {
-        ShowWindow(hwnd, SW_HIDE);
-        return 0;
-      }
-      break;
-    case WM_CLOSE:
+    TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+    TrackMouseEvent(&tme);
+    return 0;
+  }
+  case WM_MOUSELEAVE:
+    if (self->hoverId_ != 0) {
+      self->hoverId_ = 0;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  case WM_LBUTTONDOWN: {
+    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    if (PtInRect(&self->rcClose_, pt)) {
       ShowWindow(hwnd, SW_HIDE);
       return 0;
-    case WM_PAINT:
-      self->OnPaint(hwnd);
+    }
+    if (PtInRect(&self->rcCheckUpdate_, pt)) {
+      self->checkedUpdates_ = true;
+      InvalidateRect(hwnd, nullptr, FALSE);
       return 0;
-    default:
-      break;
+    }
+    if (PtInRect(&self->rcLicenseBtn_, pt)) {
+      self->OpenTextViewer(L"GNU General Public License v3.0", self->LoadLicenseFileText(false));
+      return 0;
+    }
+    if (PtInRect(&self->rcOssBtn_, pt)) {
+      self->OpenTextViewer(L"Open Source Licenses & Attribution", self->LoadLicenseFileText(true));
+      return 0;
+    }
+    if (pt.y <= draw::DpiScale(44, self->dpi_)) {
+      self->dragging_ = true;
+      GetCursorPos(&self->dragStartCursor_);
+      RECT wr{};
+      GetWindowRect(hwnd, &wr);
+      self->dragStartWin_ = {wr.left, wr.top};
+      SetCapture(hwnd);
+    }
+    return 0;
+  }
+  case WM_LBUTTONUP:
+    if (self->dragging_) {
+      ReleaseCapture();
+      self->dragging_ = false;
+    }
+    return 0;
+  case WM_KEYDOWN:
+    if (wParam == VK_ESCAPE) {
+      ShowWindow(hwnd, SW_HIDE);
+      return 0;
+    }
+    break;
+  case WM_CLOSE:
+    ShowWindow(hwnd, SW_HIDE);
+    return 0;
+  case WM_PAINT:
+    self->OnPaint(hwnd);
+    return 0;
+  default:
+    break;
   }
   return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-}  // namespace suborno::app
+} // namespace suborno::app

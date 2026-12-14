@@ -4,11 +4,13 @@
 
 namespace suborno::infrastructure {
 class Logger {
- public:
+public:
   void Add(std::string message);
-  const std::string& Contents() const noexcept { return contents_; }
+  const std::string &Contents() const noexcept {
+    return contents_;
+  }
 
- private:
+private:
   std::string contents_;
 };
-}
+} // namespace suborno::infrastructure

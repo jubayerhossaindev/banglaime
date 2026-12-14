@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "test_framework.h"
 #include "FixedLayouts.h"
+#include "test_framework.h"
 
 using suborno::engine::FixedLayouts;
 using suborno::engine::TypingStyle;
 
 SUBORNO_TEST(FixedLayouts, NationalNormalAndTraditional) {
-  // Normal (Unicode order): ক + া + ম + র -> "কামর" ("jfmv"), "বাংলা" -> h + f + Q + V + f -> "বাংলা"
+  // Normal (Unicode order): ক + া + ম + র -> "কামর" ("jfmv"), "বাংলা" -> h + f + Q + V + f ->
+  // "বাংলা"
   EXPECT_EQ(FixedLayouts::ConvertNational("hfQVf", TypingStyle::Normal), "বাংলা");
   EXPECT_EQ(FixedLayouts::ConvertNational("jdWc", TypingStyle::Normal), "কিয়ে");
   EXPECT_EQ(FixedLayouts::ConvertNational("jcf", TypingStyle::Normal), "কো");

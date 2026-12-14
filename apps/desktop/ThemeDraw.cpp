@@ -11,16 +11,15 @@ namespace suborno::app::draw {
 
 std::wstring Utf8ToWide(std::string_view utf8) {
   const std::u16string u16 = suborno::engine::unicode::Utf8ToUtf16(utf8);
-  return std::wstring(reinterpret_cast<const wchar_t*>(u16.data()), u16.size());
+  return std::wstring(reinterpret_cast<const wchar_t *>(u16.data()), u16.size());
 }
 
 std::string WideToUtf8(std::wstring_view wide) {
-  const std::u16string_view u16(reinterpret_cast<const char16_t*>(wide.data()), wide.size());
+  const std::u16string_view u16(reinterpret_cast<const char16_t *>(wide.data()), wide.size());
   return suborno::engine::unicode::Utf16ToUtf8(u16);
 }
 
-BufferedPaint::BufferedPaint(HWND, HDC targetDc, const RECT& rc)
-    : targetDc_(targetDc), rc_(rc) {
+BufferedPaint::BufferedPaint(HWND, HDC targetDc, const RECT &rc) : targetDc_(targetDc), rc_(rc) {
   const int w = std::max(1L, rc.right - rc.left);
   const int h = std::max(1L, rc.bottom - rc.top);
   memDc_ = CreateCompatibleDC(targetDc);
@@ -38,17 +37,19 @@ BufferedPaint::~BufferedPaint() {
 }
 
 void ApplyRoundedWindowRegion(HWND hwnd, int radiusPx) {
-  if (!hwnd) return;
+  if (!hwnd)
+    return;
   RECT rc{};
   GetWindowRect(hwnd, &rc);
   const int w = rc.right - rc.left;
   const int h = rc.bottom - rc.top;
-  if (w <= 0 || h <= 0) return;
+  if (w <= 0 || h <= 0)
+    return;
   HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radiusPx, radiusPx);
   SetWindowRgn(hwnd, rgn, TRUE);
 }
 
-void ClampRectToMonitorWorkArea(RECT& rc) {
+void ClampRectToMonitorWorkArea(RECT &rc) {
   HMONITOR hMon = MonitorFromRect(&rc, MONITOR_DEFAULTTONEAREST);
   MONITORINFO mi{};
   mi.cbSize = sizeof(MONITORINFO);
@@ -76,22 +77,22 @@ void ClampRectToMonitorWorkArea(RECT& rc) {
   }
 }
 
-void FillRoundRect(HDC hdc, const RECT& rc, int radiusPx, COLORREF fillCol,
-                   COLORREF borderCol, int borderWidth) {
+void FillRoundRect(HDC hdc, const RECT &rc, int radiusPx, COLORREF fillCol, COLORREF borderCol,
+                   int borderWidth) {
   HBRUSH br = CreateSolidBrush(fillCol);
   HBRUSH oldBr = static_cast<HBRUSH>(SelectObject(hdc, br));
-  HPEN pen = (borderWidth > 0)
-                 ? CreatePen(PS_SOLID, borderWidth, borderCol)
-                 : static_cast<HPEN>(GetStockObject(NULL_PEN));
+  HPEN pen = (borderWidth > 0) ? CreatePen(PS_SOLID, borderWidth, borderCol)
+                               : static_cast<HPEN>(GetStockObject(NULL_PEN));
   HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, pen));
   RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, radiusPx, radiusPx);
   SelectObject(hdc, oldBr);
   SelectObject(hdc, oldPen);
   DeleteObject(br);
-  if (borderWidth > 0) DeleteObject(pen);
+  if (borderWidth > 0)
+    DeleteObject(pen);
 }
 
-void DrawShieldBornoBadge(HDC hdc, const RECT& rc, COLORREF badgeCol, bool activeState) {
+void DrawShieldBornoBadge(HDC hdc, const RECT &rc, COLORREF badgeCol, bool activeState) {
   const int w = rc.right - rc.left;
   const int h = rc.bottom - rc.top;
   const int s = std::min(w, h);
@@ -126,9 +127,9 @@ void DrawShieldBornoBadge(HDC hdc, const RECT& rc, COLORREF badgeCol, bool activ
   // Draw 'ব' inside when badge is large enough; subtle inner dot/glyph when tiny
   if (s >= 18) {
     const int fontPx = std::max(10, (s * 62) / 100);
-    HFONT f = CreateFontW(-fontPx, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-                          DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                          CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Nirmala UI");
+    HFONT f = CreateFontW(-fontPx, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                          DEFAULT_PITCH | FF_DONTCARE, L"Nirmala UI");
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, f));
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, RGB(255, 255, 255));
@@ -139,7 +140,7 @@ void DrawShieldBornoBadge(HDC hdc, const RECT& rc, COLORREF badgeCol, bool activ
   }
 }
 
-void DrawWrenchIcon(HDC hdc, const RECT& rc, COLORREF col) {
+void DrawWrenchIcon(HDC hdc, const RECT &rc, COLORREF col) {
   const int cx = (rc.left + rc.right) / 2;
   const int cy = (rc.top + rc.bottom) / 2;
   const int s = std::min(rc.right - rc.left, rc.bottom - rc.top);
@@ -164,7 +165,7 @@ void DrawWrenchIcon(HDC hdc, const RECT& rc, COLORREF col) {
   DeleteObject(br);
 }
 
-void DrawCrossIcon(HDC hdc, const RECT& rc, COLORREF col) {
+void DrawCrossIcon(HDC hdc, const RECT &rc, COLORREF col) {
   const int cx = (rc.left + rc.right) / 2;
   const int cy = (rc.top + rc.bottom) / 2;
   const int r = std::max(4, static_cast<int>(std::min(rc.right - rc.left, rc.bottom - rc.top) / 4));
@@ -178,7 +179,7 @@ void DrawCrossIcon(HDC hdc, const RECT& rc, COLORREF col) {
   DeleteObject(pen);
 }
 
-void DrawMinusIcon(HDC hdc, const RECT& rc, COLORREF col) {
+void DrawMinusIcon(HDC hdc, const RECT &rc, COLORREF col) {
   const int cx = (rc.left + rc.right) / 2;
   const int cy = (rc.top + rc.bottom) / 2;
   const int r = std::max(4, static_cast<int>(std::min(rc.right - rc.left, rc.bottom - rc.top) / 4));
@@ -190,7 +191,7 @@ void DrawMinusIcon(HDC hdc, const RECT& rc, COLORREF col) {
   DeleteObject(pen);
 }
 
-void DrawPlusIcon(HDC hdc, const RECT& rc, COLORREF col) {
+void DrawPlusIcon(HDC hdc, const RECT &rc, COLORREF col) {
   const int cx = (rc.left + rc.right) / 2;
   const int cy = (rc.top + rc.bottom) / 2;
   const int r = std::max(4, static_cast<int>(std::min(rc.right - rc.left, rc.bottom - rc.top) / 4));
@@ -204,7 +205,7 @@ void DrawPlusIcon(HDC hdc, const RECT& rc, COLORREF col) {
   DeleteObject(pen);
 }
 
-void DrawChevronDown(HDC hdc, const RECT& rc, COLORREF col) {
+void DrawChevronDown(HDC hdc, const RECT &rc, COLORREF col) {
   const int cx = (rc.left + rc.right) / 2;
   const int cy = (rc.top + rc.bottom) / 2;
   HPEN pen = CreatePen(PS_SOLID, 1, col);
@@ -216,7 +217,7 @@ void DrawChevronDown(HDC hdc, const RECT& rc, COLORREF col) {
   DeleteObject(pen);
 }
 
-void DrawChevronRight(HDC hdc, const RECT& rc, COLORREF col) {
+void DrawChevronRight(HDC hdc, const RECT &rc, COLORREF col) {
   const int cx = (rc.left + rc.right) / 2;
   const int cy = (rc.top + rc.bottom) / 2;
   HPEN pen = CreatePen(PS_SOLID, 1, col);
@@ -228,7 +229,7 @@ void DrawChevronRight(HDC hdc, const RECT& rc, COLORREF col) {
   DeleteObject(pen);
 }
 
-void DrawCheckmark(HDC hdc, const RECT& rc, COLORREF col) {
+void DrawCheckmark(HDC hdc, const RECT &rc, COLORREF col) {
   const int cx = (rc.left + rc.right) / 2;
   const int cy = (rc.top + rc.bottom) / 2;
   HPEN pen = CreatePen(PS_SOLID, 2, col);
@@ -240,8 +241,8 @@ void DrawCheckmark(HDC hdc, const RECT& rc, COLORREF col) {
   DeleteObject(pen);
 }
 
-void DrawCheckBox(HDC hdc, const RECT& boxRc, bool checked, bool hovered,
-                  const suborno::tsf::ThemePalette& pal) {
+void DrawCheckBox(HDC hdc, const RECT &boxRc, bool checked, bool hovered,
+                  const suborno::tsf::ThemePalette &pal) {
   const COLORREF bg = hovered ? pal.surfaceHover : pal.checkBoxBg;
   const COLORREF bd = checked ? pal.textSecondary : pal.checkBoxBorder;
   FillRoundRect(hdc, boxRc, 4, bg, bd, 1);
@@ -250,8 +251,8 @@ void DrawCheckBox(HDC hdc, const RECT& boxRc, bool checked, bool hovered,
   }
 }
 
-void DrawDropdown(HDC hdc, const RECT& rc, const wchar_t* text, bool hovered, bool open,
-                  HFONT font, UINT dpi, const suborno::tsf::ThemePalette& pal) {
+void DrawDropdown(HDC hdc, const RECT &rc, const wchar_t *text, bool hovered, bool open, HFONT font,
+                  UINT dpi, const suborno::tsf::ThemePalette &pal) {
   const COLORREF bg = (hovered || open) ? pal.surfaceHover : pal.surfaceBg;
   const COLORREF bd = open ? pal.textSecondary : pal.border;
   FillRoundRect(hdc, rc, DpiScale(6, dpi), bg, bd, 1);
@@ -268,9 +269,8 @@ void DrawDropdown(HDC hdc, const RECT& rc, const wchar_t* text, bool hovered, bo
   DrawChevronDown(hdc, chevRc, pal.textPrimary);
 }
 
-void DrawSlider(HDC hdc, const RECT& trackRc, int minVal, int maxVal, int val,
-                bool hovered, bool dragging, UINT dpi,
-                const suborno::tsf::ThemePalette& pal) {
+void DrawSlider(HDC hdc, const RECT &trackRc, int minVal, int maxVal, int val, bool hovered,
+                bool dragging, UINT dpi, const suborno::tsf::ThemePalette &pal) {
   const int cy = (trackRc.top + trackRc.bottom) / 2;
   const int trackH = DpiScale(4, dpi);
   RECT bar{trackRc.left, cy - trackH / 2, trackRc.right, cy + trackH / 2};
@@ -293,4 +293,4 @@ void DrawSlider(HDC hdc, const RECT& trackRc, int minVal, int maxVal, int val,
   DeleteObject(pen);
 }
 
-}  // namespace suborno::app::draw
+} // namespace suborno::app::draw

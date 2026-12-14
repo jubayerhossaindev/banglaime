@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Suborno IME Authors
 // Derived from BornoTSF Server.cpp (Copyright (C) 2026 Jayed Ahsan Saad)
 
-#include "Private.h"
 #include "Globals.h"
+#include "Private.h"
 #include "SubornoTSF.h"
 
 #include <new>
@@ -15,21 +15,22 @@ HRESULT RegisterProfiles();
 HRESULT UnregisterProfiles();
 HRESULT RegisterCategories();
 HRESULT UnregisterCategories();
-}  // namespace suborno::tsf
+} // namespace suborno::tsf
 
 void DllAddRef() {
   suborno::tsf::g_dllRefCount.fetch_add(1, std::memory_order_relaxed);
 }
 
 class CClassFactory final : public IClassFactory {
- public:
-  CClassFactory(REFCLSID rclsid, HRESULT (*pfnCreate)(IUnknown*, REFIID, void**))
+public:
+  CClassFactory(REFCLSID rclsid, HRESULT (*pfnCreate)(IUnknown *, REFIID, void **))
       : rclsid_(rclsid), pfnCreate_(pfnCreate) {}
 
-  STDMETHODIMP QueryInterface(REFIID riid, _Outptr_ void** ppvObj) override {
-    if (!ppvObj) return E_INVALIDARG;
+  STDMETHODIMP QueryInterface(REFIID riid, _Outptr_ void **ppvObj) override {
+    if (!ppvObj)
+      return E_INVALIDARG;
     if (IsEqualIID(riid, IID_IClassFactory) || IsEqualIID(riid, IID_IUnknown)) {
-      *ppvObj = static_cast<IClassFactory*>(this);
+      *ppvObj = static_cast<IClassFactory *>(this);
       DllAddRef();
       return S_OK;
     }
@@ -47,9 +48,8 @@ class CClassFactory final : public IClassFactory {
     return static_cast<ULONG>(suborno::tsf::g_dllRefCount.load() + 1);
   }
 
-  STDMETHODIMP CreateInstance(_In_opt_ IUnknown* pUnkOuter,
-                              _In_ REFIID riid,
-                              _COM_Outptr_ void** ppvObj) override {
+  STDMETHODIMP CreateInstance(_In_opt_ IUnknown *pUnkOuter, _In_ REFIID riid,
+                              _COM_Outptr_ void **ppvObj) override {
     return pfnCreate_(pUnkOuter, riid, ppvObj);
   }
 
@@ -63,10 +63,10 @@ class CClassFactory final : public IClassFactory {
   }
 
   CLSID rclsid_;
-  HRESULT (*pfnCreate_)(IUnknown*, REFIID, void**);
+  HRESULT (*pfnCreate_)(IUnknown *, REFIID, void **);
 };
 
-static CClassFactory* g_classFactory = nullptr;
+static CClassFactory *g_classFactory = nullptr;
 
 void DllRelease() {
   if (suborno::tsf::g_dllRefCount.fetch_sub(1, std::memory_order_acq_rel) - 1 < 0) {
@@ -79,10 +79,10 @@ void DllRelease() {
   }
 }
 
-_Check_return_ STDAPI DllGetClassObject(_In_ REFCLSID rclsid,
-                                         _In_ REFIID riid,
-                                         _Outptr_ void** ppv) {
-  if (!ppv) return E_INVALIDARG;
+_Check_return_ STDAPI DllGetClassObject(_In_ REFCLSID rclsid, _In_ REFIID riid,
+                                        _Outptr_ void **ppv) {
+  if (!ppv)
+    return E_INVALIDARG;
   *ppv = nullptr;
 
   if (!IsEqualGUID(rclsid, suborno::tsf::SubornoTSFCLSID)) {
@@ -114,10 +114,12 @@ STDAPI DllUnregisterServer() {
   // Keep the COM registration intact when any TSF profile/category remains.
   // This allows a later uninstall retry instead of orphaning registered TSF data.
   HRESULT hr = suborno::tsf::UnregisterProfiles();
-  if (FAILED(hr)) return hr;
+  if (FAILED(hr))
+    return hr;
 
   hr = suborno::tsf::UnregisterCategories();
-  if (FAILED(hr)) return hr;
+  if (FAILED(hr))
+    return hr;
 
   return suborno::tsf::UnregisterServer();
 }

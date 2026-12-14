@@ -3,8 +3,8 @@
 // Derived from BornoTSF CandidateWindow (Copyright (C) 2026 Jayed Ahsan Saad)
 
 #include "CandidateWindow.h"
-#include "Globals.h"
 #include "../../../../presentation/windows/Theme.h"
+#include "Globals.h"
 
 #include <algorithm>
 
@@ -13,14 +13,14 @@ namespace suborno::tsf {
 namespace {
 constexpr wchar_t kCandidateClassName[] = L"SubornoIMECandidateWindow";
 constexpr int kMaxVisibleCandidates = 9;
-}  // namespace
+} // namespace
 
-CandidateWindow& CandidateWindow::GetInstance() {
+CandidateWindow &CandidateWindow::GetInstance() {
   static CandidateWindow instance;
   return instance;
 }
 
-void CandidateWindow::ApplySettings(const suborno::engine::SettingsState& settings) {
+void CandidateWindow::ApplySettings(const suborno::engine::SettingsState &settings) {
   const bool fontChanged = (useOsDefaultFont_ != settings.useOsDefaultBanglaFont);
   theme_ = settings.theme;
   orientation_ = settings.orientation;
@@ -43,7 +43,8 @@ void CandidateWindow::ApplySettings(const suborno::engine::SettingsState& settin
 }
 
 BOOL CandidateWindow::Create(HWND parent) {
-  if (hwnd_ != nullptr) return TRUE;
+  if (hwnd_ != nullptr)
+    return TRUE;
 
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(WNDCLASSEXW);
@@ -55,17 +56,15 @@ BOOL CandidateWindow::Create(HWND parent) {
   wc.lpszClassName = kCandidateClassName;
   RegisterClassExW(&wc);
 
-  hwnd_ = CreateWindowExW(
-      WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-      kCandidateClassName,
-      L"Suborno Candidate List",
-      WS_POPUP,
-      0, 0, width_, height_,
-      parent, nullptr, g_dllInstance, this);
-  if (!hwnd_) return FALSE;
+  hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, kCandidateClassName,
+                          L"Suborno Candidate List", WS_POPUP, 0, 0, width_, height_, parent,
+                          nullptr, g_dllInstance, this);
+  if (!hwnd_)
+    return FALSE;
 
   currentDpi_ = GetDpiForWindow(hwnd_);
-  if (currentDpi_ == 0) currentDpi_ = 96;
+  if (currentDpi_ == 0)
+    currentDpi_ = 96;
   EnsureFontForDpi(currentDpi_);
   return TRUE;
 }
@@ -88,10 +87,10 @@ void CandidateWindow::EnsureFontForDpi(UINT dpi) {
     font_ = nullptr;
   }
   const int lfHeight = -MulDiv(11, static_cast<int>(dpi), 72);
-  const wchar_t* face = useOsDefaultFont_ ? L"Nirmala UI" : L"Segoe UI";
-  font_ = CreateFontW(lfHeight, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                      CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face);
+  const wchar_t *face = useOsDefaultFont_ ? L"Nirmala UI" : L"Segoe UI";
+  font_ = CreateFontW(lfHeight, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                      DEFAULT_PITCH | FF_DONTCARE, face);
 }
 
 int CandidateWindow::ItemHeightForDpi(UINT dpi) const noexcept {
@@ -99,7 +98,8 @@ int CandidateWindow::ItemHeightForDpi(UINT dpi) const noexcept {
 }
 
 void CandidateWindow::OnDpiChanged(UINT newDpi) {
-  if (newDpi == 0 || newDpi == currentDpi_) return;
+  if (newDpi == 0 || newDpi == currentDpi_)
+    return;
   currentDpi_ = newDpi;
   EnsureFontForDpi(currentDpi_);
   if (visible_) {
@@ -113,7 +113,8 @@ void CandidateWindow::Show() {
     Hide();
     return;
   }
-  if (!hwnd_ && !Create()) return;
+  if (!hwnd_ && !Create())
+    return;
 
   const UINT dpi = GetDpiForWindow(hwnd_);
   if (dpi != 0 && dpi != currentDpi_) {
@@ -121,8 +122,7 @@ void CandidateWindow::Show() {
   }
   RecalculateSize();
   ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
-  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
-               SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   InvalidateRect(hwnd_, nullptr, FALSE);
   visible_ = true;
   NotifyWinEvent(EVENT_OBJECT_SHOW, hwnd_, OBJID_CLIENT, CHILDID_SELF);
@@ -138,7 +138,7 @@ void CandidateWindow::Hide() {
   }
 }
 
-void CandidateWindow::SetCandidates(const std::vector<std::wstring>& candidates) {
+void CandidateWindow::SetCandidates(const std::vector<std::wstring> &candidates) {
   candidates_ = candidates;
   selectedIndex_ = 0;
   hoveredIndex_ = -1;
@@ -172,7 +172,8 @@ std::wstring CandidateWindow::GetCandidate(size_t index) const {
 }
 
 void CandidateWindow::SelectNext() {
-  if (candidates_.empty()) return;
+  if (candidates_.empty())
+    return;
   selectedIndex_ = (selectedIndex_ + 1) % static_cast<int>(candidates_.size());
   if (hwnd_ && visible_) {
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -181,7 +182,8 @@ void CandidateWindow::SelectNext() {
 }
 
 void CandidateWindow::SelectPrev() {
-  if (candidates_.empty()) return;
+  if (candidates_.empty())
+    return;
   const int n = static_cast<int>(candidates_.size());
   selectedIndex_ = (selectedIndex_ - 1 + n) % n;
   if (hwnd_ && visible_) {
@@ -190,18 +192,18 @@ void CandidateWindow::SelectPrev() {
   }
 }
 
-void CandidateWindow::MoveToComposition(TfEditCookie ec,
-                                        ITfContext* pContext,
-                                        ITfComposition* pComposition) {
-  if (!hwnd_) return;
+void CandidateWindow::MoveToComposition(TfEditCookie ec, ITfContext *pContext,
+                                        ITfComposition *pComposition) {
+  if (!hwnd_)
+    return;
 
   RECT rcRange{};
   BOOL foundPos = FALSE;
 
   if (pContext && pComposition) {
-    ITfRange* pRangeComp = nullptr;
+    ITfRange *pRangeComp = nullptr;
     if (SUCCEEDED(pComposition->GetRange(&pRangeComp)) && pRangeComp) {
-      ITfContextView* pView = nullptr;
+      ITfContextView *pView = nullptr;
       if (SUCCEEDED(pContext->GetActiveView(&pView)) && pView) {
         BOOL clipped = FALSE;
         if (SUCCEEDED(pView->GetTextExt(ec, pRangeComp, &rcRange, &clipped)) &&
@@ -215,7 +217,7 @@ void CandidateWindow::MoveToComposition(TfEditCookie ec,
   }
 
   if (!foundPos && pContext) {
-    ITfContextView* pView = nullptr;
+    ITfContextView *pView = nullptr;
     if (SUCCEEDED(pContext->GetActiveView(&pView)) && pView) {
       TF_SELECTION sel{};
       ULONG fetched = 0;
@@ -280,7 +282,8 @@ void CandidateWindow::MoveToComposition(TfEditCookie ec,
 }
 
 void CandidateWindow::RecalculateSize() {
-  if (!hwnd_ || candidates_.empty()) return;
+  if (!hwnd_ || candidates_.empty())
+    return;
   HDC hdc = GetDC(hwnd_);
   HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, font_));
 
@@ -294,7 +297,8 @@ void CandidateWindow::RecalculateSize() {
     int x = margin;
     const int gap = MulDiv(4, static_cast<int>(currentDpi_), 96);
     for (int i = 0; i < count; ++i) {
-      const std::wstring label = std::to_wstring(i + 1) + L". " + candidates_[static_cast<size_t>(i)];
+      const std::wstring label =
+          std::to_wstring(i + 1) + L". " + candidates_[static_cast<size_t>(i)];
       SIZE sz{};
       GetTextExtentPoint32W(hdc, label.c_str(), static_cast<int>(label.length()), &sz);
       const int itemW = static_cast<int>(sz.cx) + textPad * 2;
@@ -307,7 +311,8 @@ void CandidateWindow::RecalculateSize() {
     const int minWidth = MulDiv(168, static_cast<int>(currentDpi_), 96);
     int maxTextWidth = minWidth - textPad * 2 - margin * 2;
     for (int i = 0; i < count; ++i) {
-      const std::wstring label = std::to_wstring(i + 1) + L". " + candidates_[static_cast<size_t>(i)];
+      const std::wstring label =
+          std::to_wstring(i + 1) + L". " + candidates_[static_cast<size_t>(i)];
       SIZE sz{};
       GetTextExtentPoint32W(hdc, label.c_str(), static_cast<int>(label.length()), &sz);
       maxTextWidth = std::max(maxTextWidth, static_cast<int>(sz.cx));
@@ -355,7 +360,7 @@ void CandidateWindow::OnPaint(HWND hwnd) {
   HBITMAP bmp = CreateCompatibleBitmap(hdcScreen, std::max(1, w), std::max(1, h));
   HBITMAP oldBmp = static_cast<HBITMAP>(SelectObject(hdc, bmp));
 
-  const ThemePalette& pal = GetThemePalette(theme_);
+  const ThemePalette &pal = GetThemePalette(theme_);
 
   HBRUSH bgBrush = CreateSolidBrush(pal.windowBg);
   FillRect(hdc, &rcClient, bgBrush);
@@ -365,7 +370,8 @@ void CandidateWindow::OnPaint(HWND hwnd) {
   HPEN borderPen = CreatePen(PS_SOLID, 1, pal.border);
   HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, borderPen));
   HBRUSH oldBrush = static_cast<HBRUSH>(SelectObject(hdc, GetStockObject(NULL_BRUSH)));
-  RoundRect(hdc, rcClient.left, rcClient.top, rcClient.right, rcClient.bottom, outerRadius, outerRadius);
+  RoundRect(hdc, rcClient.left, rcClient.top, rcClient.right, rcClient.bottom, outerRadius,
+            outerRadius);
   SelectObject(hdc, oldPen);
   SelectObject(hdc, oldBrush);
   DeleteObject(borderPen);
@@ -375,10 +381,10 @@ void CandidateWindow::OnPaint(HWND hwnd) {
   SetBkMode(hdc, TRANSPARENT);
   HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, font_));
 
-  const int count = std::min(static_cast<int>(candidates_.size()),
-                             static_cast<int>(itemRects_.size()));
+  const int count =
+      std::min(static_cast<int>(candidates_.size()), static_cast<int>(itemRects_.size()));
   for (int i = 0; i < count; ++i) {
-    const RECT& rcItem = itemRects_[static_cast<size_t>(i)];
+    const RECT &rcItem = itemRects_[static_cast<size_t>(i)];
     const bool isSelected = (i == selectedIndex_);
     const bool isHovered = (i == hoveredIndex_);
     if (isSelected || isHovered) {
@@ -387,7 +393,8 @@ void CandidateWindow::OnPaint(HWND hwnd) {
       HPEN noPen = static_cast<HPEN>(GetStockObject(NULL_PEN));
       HPEN pOld = static_cast<HPEN>(SelectObject(hdc, noPen));
       HBRUSH bOld = static_cast<HBRUSH>(SelectObject(hdc, hlBrush));
-      RoundRect(hdc, rcItem.left, rcItem.top, rcItem.right + 1, rcItem.bottom + 1, itemRadius, itemRadius);
+      RoundRect(hdc, rcItem.left, rcItem.top, rcItem.right + 1, rcItem.bottom + 1, itemRadius,
+                itemRadius);
       SelectObject(hdc, pOld);
       SelectObject(hdc, bOld);
       DeleteObject(hlBrush);
@@ -408,58 +415,60 @@ void CandidateWindow::OnPaint(HWND hwnd) {
 }
 
 LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
-  CandidateWindow* pThis = nullptr;
+  CandidateWindow *pThis = nullptr;
   if (uMsg == WM_NCCREATE) {
-    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
-    pThis = static_cast<CandidateWindow*>(cs->lpCreateParams);
+    auto *cs = reinterpret_cast<CREATESTRUCTW *>(lParam);
+    pThis = static_cast<CandidateWindow *>(cs->lpCreateParams);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(pThis));
   } else {
-    pThis = reinterpret_cast<CandidateWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    pThis = reinterpret_cast<CandidateWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   }
 
   switch (uMsg) {
-    case WM_PAINT:
-      if (pThis) pThis->OnPaint(hwnd);
-      return 0;
-    case WM_ERASEBKGND:
-      return 1;
-    case WM_MOUSEACTIVATE:
-      return MA_NOACTIVATE;
-    case WM_DPICHANGED:
-      if (pThis) pThis->OnDpiChanged(HIWORD(wParam));
-      return 0;
-    case WM_MOUSEMOVE:
-      if (pThis) {
-        const int xPos = static_cast<short>(LOWORD(lParam));
-        const int yPos = static_cast<short>(HIWORD(lParam));
-        const int idx = pThis->HitTest(xPos, yPos);
-        if (idx != pThis->hoveredIndex_) {
-          pThis->hoveredIndex_ = idx;
-          InvalidateRect(hwnd, nullptr, FALSE);
-        }
-        TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
-        TrackMouseEvent(&tme);
-      }
-      return 0;
-    case WM_MOUSELEAVE:
-      if (pThis && pThis->hoveredIndex_ != -1) {
-        pThis->hoveredIndex_ = -1;
+  case WM_PAINT:
+    if (pThis)
+      pThis->OnPaint(hwnd);
+    return 0;
+  case WM_ERASEBKGND:
+    return 1;
+  case WM_MOUSEACTIVATE:
+    return MA_NOACTIVATE;
+  case WM_DPICHANGED:
+    if (pThis)
+      pThis->OnDpiChanged(HIWORD(wParam));
+    return 0;
+  case WM_MOUSEMOVE:
+    if (pThis) {
+      const int xPos = static_cast<short>(LOWORD(lParam));
+      const int yPos = static_cast<short>(HIWORD(lParam));
+      const int idx = pThis->HitTest(xPos, yPos);
+      if (idx != pThis->hoveredIndex_) {
+        pThis->hoveredIndex_ = idx;
         InvalidateRect(hwnd, nullptr, FALSE);
       }
-      return 0;
-    case WM_LBUTTONUP:
-      if (pThis && pThis->onSelect_) {
-        const int xPos = static_cast<short>(LOWORD(lParam));
-        const int yPos = static_cast<short>(HIWORD(lParam));
-        const int idx = pThis->HitTest(xPos, yPos);
-        if (idx >= 0 && idx < static_cast<int>(pThis->candidates_.size())) {
-          pThis->onSelect_(static_cast<size_t>(idx));
-        }
+      TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+      TrackMouseEvent(&tme);
+    }
+    return 0;
+  case WM_MOUSELEAVE:
+    if (pThis && pThis->hoveredIndex_ != -1) {
+      pThis->hoveredIndex_ = -1;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  case WM_LBUTTONUP:
+    if (pThis && pThis->onSelect_) {
+      const int xPos = static_cast<short>(LOWORD(lParam));
+      const int yPos = static_cast<short>(HIWORD(lParam));
+      const int idx = pThis->HitTest(xPos, yPos);
+      if (idx >= 0 && idx < static_cast<int>(pThis->candidates_.size())) {
+        pThis->onSelect_(static_cast<size_t>(idx));
       }
-      return 0;
-    default:
-      return DefWindowProcW(hwnd, uMsg, wParam, lParam);
+    }
+    return 0;
+  default:
+    return DefWindowProcW(hwnd, uMsg, wParam, lParam);
   }
 }
 
-}  // namespace suborno::tsf
+} // namespace suborno::tsf

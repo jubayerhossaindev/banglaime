@@ -21,16 +21,18 @@
 namespace suborno::app {
 
 class LayoutEditorWindow {
- public:
-  LayoutEditorWindow(HINSTANCE hInst, IAppController* controller);
+public:
+  LayoutEditorWindow(HINSTANCE hInst, IAppController *controller);
   ~LayoutEditorWindow();
 
-  void Show(const suborno::engine::SettingsState& st);
+  void Show(const suborno::engine::SettingsState &st);
   void Destroy();
   void RefreshTheme(suborno::engine::ThemeId theme);
-  HWND Hwnd() const noexcept { return hwnd_; }
+  HWND Hwnd() const noexcept {
+    return hwnd_;
+  }
 
- private:
+private:
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
   void OnPaint(HWND hwnd);
   void RebuildFonts();
@@ -39,7 +41,7 @@ class LayoutEditorWindow {
   void UpdateLivePreview();
 
   HINSTANCE hInst_ = nullptr;
-  IAppController* controller_ = nullptr;
+  IAppController *controller_ = nullptr;
   HWND hwnd_ = nullptr;
   HWND edtInput_ = nullptr;
   HWND edtRuleKey_ = nullptr;
@@ -63,10 +65,10 @@ class LayoutEditorWindow {
   RECT rcLayoutPills_[5]{};
   RECT rcAddRuleBtn_{};
   RECT rcUseLayoutBtn_{};
-  int hoverId_ = 0;  // 1 close, 10..14 pills, 20 add rule, 21 set active
+  int hoverId_ = 0; // 1 close, 10..14 pills, 20 add rule, 21 set active
   bool dragging_ = false;
   POINT dragStartCursor_{};
   POINT dragStartWin_{};
 };
 
-}  // namespace suborno::app
+} // namespace suborno::app

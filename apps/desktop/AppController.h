@@ -8,11 +8,10 @@
 namespace suborno::app {
 
 class IAppController {
- public:
+public:
   virtual ~IAppController() = default;
 
-  virtual void ApplySettings(const suborno::engine::SettingsState& newState,
-                             bool updateAutoStart,
+  virtual void ApplySettings(const suborno::engine::SettingsState &newState, bool updateAutoStart,
                              bool autoStartEnabled) = 0;
   virtual bool IsAutoStartEnabled() const = 0;
 
@@ -36,4 +35,4 @@ class IAppController {
   virtual void ExitApp() = 0;
 };
 
-}  // namespace suborno::app
+} // namespace suborno::app

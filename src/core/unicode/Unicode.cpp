@@ -7,7 +7,7 @@ namespace suborno::engine::unicode {
 
 namespace {
 
-void AppendUtf8(std::string& out, char32_t cp) {
+void AppendUtf8(std::string &out, char32_t cp) {
   if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
     cp = 0xFFFD;
   }
@@ -28,7 +28,7 @@ void AppendUtf8(std::string& out, char32_t cp) {
   }
 }
 
-}  // namespace
+} // namespace
 
 std::u32string Utf8ToUtf32(std::string_view utf8) {
   std::u32string out;
@@ -69,8 +69,7 @@ std::u32string Utf8ToUtf32(std::string_view utf8) {
       const unsigned char b2 = static_cast<unsigned char>(utf8[i + 2]);
       const unsigned char b3 = static_cast<unsigned char>(utf8[i + 3]);
       if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
-        char32_t cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) |
-                      ((b2 & 0x3F) << 6) | (b3 & 0x3F);
+        char32_t cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F);
         if (cp < 0x10000 || cp > 0x10FFFF) {
           cp = 0xFFFD;
         }
@@ -213,7 +212,7 @@ size_t CountGraphemeClustersUtf8(std::string_view utf8) {
   return SplitGraphemeClustersUtf8(utf8).size();
 }
 
-bool PopLastGraphemeClusterUtf8(std::string& utf8) {
+bool PopLastGraphemeClusterUtf8(std::string &utf8) {
   if (utf8.empty()) {
     return false;
   }
@@ -227,7 +226,7 @@ bool PopLastGraphemeClusterUtf8(std::string& utf8) {
   return true;
 }
 
-bool PopLastCodePointUtf8(std::string& utf8) {
+bool PopLastCodePointUtf8(std::string &utf8) {
   if (utf8.empty()) {
     return false;
   }
@@ -239,4 +238,4 @@ bool PopLastCodePointUtf8(std::string& utf8) {
   return true;
 }
 
-}  // namespace suborno::engine::unicode
+} // namespace suborno::engine::unicode

@@ -5,6 +5,10 @@
 #endif
 
 namespace suborno::com {
-inline long AddRefCount(long& count) noexcept { return ++count; }
-inline long ReleaseCount(long& count) noexcept { return --count; }
+inline long AddRefCount(long &count) noexcept {
+  return ++count;
 }
+inline long ReleaseCount(long &count) noexcept {
+  return --count;
+}
+} // namespace suborno::com

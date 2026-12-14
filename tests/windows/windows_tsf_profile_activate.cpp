@@ -2,32 +2,36 @@
 // Copyright (C) 2026 Suborno IME Authors
 // CI diagnostic using the same profile activation API as the Top Bar.
 #include "../../src/platform/windows/tsf/Globals.h"
-#include <msctf.h>
 #include <array>
 #include <cwchar>
 #include <iostream>
+#include <msctf.h>
 
 namespace {
 struct Entry {
-  const GUID* guid;
+  const GUID *guid;
   suborno::engine::LayoutId layout;
-  const wchar_t* name;
+  const wchar_t *name;
 };
 
 constexpr std::array<Entry, 5> profiles = {{
-    {&suborno::tsf::GuidProfileSuborno, suborno::engine::LayoutId::BornoPhonetic, L"Borno Phonetic"},
-    {&suborno::tsf::GuidProfileAvroPhonetic, suborno::engine::LayoutId::AvroPhonetic, L"Avro Phonetic"},
+    {&suborno::tsf::GuidProfileSuborno, suborno::engine::LayoutId::BornoPhonetic,
+     L"Borno Phonetic"},
+    {&suborno::tsf::GuidProfileAvroPhonetic, suborno::engine::LayoutId::AvroPhonetic,
+     L"Avro Phonetic"},
     {&suborno::tsf::GuidProfileKhipro, suborno::engine::LayoutId::Khipro, L"Khipro"},
     {&suborno::tsf::GuidProfileNational, suborno::engine::LayoutId::National, L"National (Jatiyo)"},
     {&suborno::tsf::GuidProfileProbhat, suborno::engine::LayoutId::Probhat, L"Probhat"},
 }};
 
-bool ParseHoldDuration(int argc, wchar_t** argv, DWORD* holdMilliseconds) noexcept {
+bool ParseHoldDuration(int argc, wchar_t **argv, DWORD *holdMilliseconds) noexcept {
   *holdMilliseconds = 0;
-  if (argc == 2) return true;
-  if (argc != 4 || std::wcscmp(argv[2], L"--hold-ms") != 0) return false;
+  if (argc == 2)
+    return true;
+  if (argc != 4 || std::wcscmp(argv[2], L"--hold-ms") != 0)
+    return false;
 
-  wchar_t* end = nullptr;
+  wchar_t *end = nullptr;
   const unsigned long parsed = std::wcstoul(argv[3], &end, 10);
   if (end == argv[3] || *end != L'\0' || parsed < 1000UL || parsed > 300000UL) {
     return false;
@@ -41,13 +45,12 @@ void PumpStaMessagesFor(DWORD durationMilliseconds) noexcept {
   bool keepRunning = true;
   while (keepRunning) {
     const ULONGLONG now = GetTickCount64();
-    if (now >= deadline) break;
+    if (now >= deadline)
+      break;
     const ULONGLONG remaining = deadline - now;
-    const DWORD waitMilliseconds =
-        static_cast<DWORD>(remaining > 250ULL ? 250ULL : remaining);
+    const DWORD waitMilliseconds = static_cast<DWORD>(remaining > 250ULL ? 250ULL : remaining);
 
-    MsgWaitForMultipleObjectsEx(0, nullptr, waitMilliseconds, QS_ALLINPUT,
-                                MWMO_INPUTAVAILABLE);
+    MsgWaitForMultipleObjectsEx(0, nullptr, waitMilliseconds, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     MSG message{};
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
       if (message.message == WM_QUIT) {
@@ -59,11 +62,10 @@ void PumpStaMessagesFor(DWORD durationMilliseconds) noexcept {
     }
   }
 }
-}  // namespace
+} // namespace
 
-int wmain(int argc, wchar_t** argv) {
-  const bool verifyActiveProfile =
-      argc == 3 && std::wcscmp(argv[1], L"--verify-active") == 0;
+int wmain(int argc, wchar_t **argv) {
+  const bool verifyActiveProfile = argc == 3 && std::wcscmp(argv[1], L"--verify-active") == 0;
   DWORD holdMilliseconds = 0;
   if (!verifyActiveProfile && !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
     std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\n"
@@ -79,7 +81,7 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   GUID guid{};
-  const wchar_t* guidArgument = verifyActiveProfile ? argv[2] : argv[1];
+  const wchar_t *guidArgument = verifyActiveProfile ? argv[2] : argv[1];
   HRESULT hr = CLSIDFromString(guidArgument, &guid);
   if (FAILED(hr)) {
     std::wcerr << L"FAIL: invalid profile GUID.\n";
@@ -87,8 +89,8 @@ int wmain(int argc, wchar_t** argv) {
     return 2;
   }
 
-  const Entry* selected = nullptr;
-  for (const auto& entry : profiles) {
+  const Entry *selected = nullptr;
+  for (const auto &entry : profiles) {
     if (IsEqualGUID(*entry.guid, guid)) {
       selected = &entry;
       break;
@@ -101,15 +103,16 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   if (verifyActiveProfile) {
-    ITfInputProcessorProfiles* profileManager = nullptr;
-    hr = CoCreateInstance(
-        CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-        IID_ITfInputProcessorProfiles,
-        reinterpret_cast<void**>(&profileManager));
+    ITfInputProcessorProfiles *profileManager = nullptr;
+    hr =
+        CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                         IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&profileManager));
     if (FAILED(hr) || !profileManager) {
-      std::wcerr << L"FAIL: could not create ITfInputProcessorProfiles for read-only verification; HRESULT=0x"
+      std::wcerr << L"FAIL: could not create ITfInputProcessorProfiles for read-only verification; "
+                    L"HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr) << L"\n";
-      if (profileManager) profileManager->Release();
+      if (profileManager)
+        profileManager->Release();
       CoUninitialize();
       return 1;
     }
@@ -120,35 +123,32 @@ int wmain(int argc, wchar_t** argv) {
         suborno::tsf::SubornoTSFCLSID, &activeLanguageId, &activeProfileGuid);
     profileManager->Release();
 
-    const bool expectedProfileIsActive =
-        queryResult == S_OK &&
-        activeLanguageId == TEXTSERVICE_LANGID &&
-        IsEqualGUID(activeProfileGuid, *selected->guid);
+    const bool expectedProfileIsActive = queryResult == S_OK &&
+                                         activeLanguageId == TEXTSERVICE_LANGID &&
+                                         IsEqualGUID(activeProfileGuid, *selected->guid);
     if (!expectedProfileIsActive) {
       std::wcerr << L"FAIL: requested profile is not the active Suborno language profile. Expected "
                  << selected->name << L"; query HRESULT=0x" << std::hex
-                 << static_cast<unsigned long>(queryResult) << L"; LANGID=0x"
-                 << activeLanguageId << L"\n";
+                 << static_cast<unsigned long>(queryResult) << L"; LANGID=0x" << activeLanguageId
+                 << L"\n";
       CoUninitialize();
       return 1;
     }
 
-    std::wcout << L"[PASS] Active profile verified: " << selected->name
-               << L"; LANGID=0x0409\n";
+    std::wcout << L"[PASS] Active profile verified: " << selected->name << L"; LANGID=0x0409\n";
     CoUninitialize();
     return 0;
   }
 
   hr = suborno::tsf::ActivateLayoutProfile(selected->layout);
   if (hr != S_OK) {
-    std::wcerr << L"FAIL: activation HRESULT=0x" << std::hex
-               << static_cast<unsigned long>(hr) << L"\n";
+    std::wcerr << L"FAIL: activation HRESULT=0x" << std::hex << static_cast<unsigned long>(hr)
+               << L"\n";
     CoUninitialize();
     return 1;
   }
 
-  std::wcout << L"PASS: " << selected->name
-             << L" activated session-wide; LANGID=0x0409\n";
+  std::wcout << L"PASS: " << selected->name << L" activated session-wide; LANGID=0x0409\n";
   if (holdMilliseconds != 0) {
     PumpStaMessagesFor(holdMilliseconds);
   }

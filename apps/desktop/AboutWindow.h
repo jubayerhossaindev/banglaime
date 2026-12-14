@@ -17,22 +17,24 @@
 namespace suborno::app {
 
 class AboutWindow {
- public:
+public:
   explicit AboutWindow(HINSTANCE hInst);
   ~AboutWindow();
 
   void Show(suborno::engine::ThemeId theme, bool openLicenseDirectly = false);
   void Destroy();
   void RefreshTheme(suborno::engine::ThemeId theme);
-  HWND Hwnd() const noexcept { return hwnd_; }
+  HWND Hwnd() const noexcept {
+    return hwnd_;
+  }
 
- private:
+private:
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
   static LRESULT CALLBACK ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
   void OnPaint(HWND hwnd);
   void RebuildFonts();
-  void OpenTextViewer(const wchar_t* title, const std::wstring& body);
+  void OpenTextViewer(const wchar_t *title, const std::wstring &body);
   std::wstring LoadLicenseFileText(bool openSourceNotice) const;
 
   HINSTANCE hInst_ = nullptr;
@@ -55,10 +57,10 @@ class AboutWindow {
   RECT rcCheckUpdate_{};
   RECT rcLicenseBtn_{};
   RECT rcOssBtn_{};
-  int hoverId_ = 0;  // 1 close, 2 check updates, 3 license, 4 oss
+  int hoverId_ = 0; // 1 close, 2 check updates, 3 license, 4 oss
   bool dragging_ = false;
   POINT dragStartCursor_{};
   POINT dragStartWin_{};
 };
 
-}  // namespace suborno::app
+} // namespace suborno::app

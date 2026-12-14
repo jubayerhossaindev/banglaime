@@ -2,10 +2,10 @@
 // Copyright (C) 2026 Suborno IME Authors
 
 #include "SettingsWindow.h"
+#include "Theme.h"
 #include "ThemeDraw.h"
 #include "ThemedMenu.h"
 #include "tsf/SettingsStore.h"
-#include "Theme.h"
 
 #include <algorithm>
 #include <string>
@@ -56,17 +56,22 @@ enum ZoneId : int {
   Z_CHK_NUM_SELECT = 405,
 };
 
-}  // namespace
+} // namespace
 
-SettingsWindow::SettingsWindow(HINSTANCE hInst, IAppController* controller)
+SettingsWindow::SettingsWindow(HINSTANCE hInst, IAppController *controller)
     : hInst_(hInst), controller_(controller) {}
 
-SettingsWindow::~SettingsWindow() { Destroy(); }
+SettingsWindow::~SettingsWindow() {
+  Destroy();
+}
 
 void SettingsWindow::RebuildFonts() {
-  if (fontUi_) DeleteObject(fontUi_);
-  if (fontTitle_) DeleteObject(fontTitle_);
-  if (fontSmall_) DeleteObject(fontSmall_);
+  if (fontUi_)
+    DeleteObject(fontUi_);
+  if (fontTitle_)
+    DeleteObject(fontTitle_);
+  if (fontSmall_)
+    DeleteObject(fontSmall_);
   fontUi_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
   fontTitle_ = draw::CreateUiFont(dpi_, 10, FW_SEMIBOLD, L"Segoe UI");
   fontSmall_ = draw::CreateUiFont(dpi_, 9, FW_NORMAL, L"Segoe UI");
@@ -86,17 +91,14 @@ void SettingsWindow::Show(HWND /*parent*/) {
     wc.lpszClassName = kSettingsClassName;
     RegisterClassExW(&wc);
 
-    hwnd_ = CreateWindowExW(
-        WS_EX_APPWINDOW,
-        kSettingsClassName,
-        L"Suborno Settings",
-        WS_POPUP,
-        0, 0, width_, height_,
-        nullptr, nullptr, hInst_, this);
-    if (!hwnd_) return;
+    hwnd_ = CreateWindowExW(WS_EX_APPWINDOW, kSettingsClassName, L"Suborno Settings", WS_POPUP, 0,
+                            0, width_, height_, nullptr, nullptr, hInst_, this);
+    if (!hwnd_)
+      return;
 
     dpi_ = GetDpiForWindow(hwnd_);
-    if (dpi_ == 0) dpi_ = 96;
+    if (dpi_ == 0)
+      dpi_ = 96;
     width_ = draw::DpiScale(660, dpi_);
     height_ = draw::DpiScale(510, dpi_);
     RebuildFonts();
@@ -120,9 +122,18 @@ void SettingsWindow::Destroy() {
     DestroyWindow(hwnd_);
     hwnd_ = nullptr;
   }
-  if (fontUi_) { DeleteObject(fontUi_); fontUi_ = nullptr; }
-  if (fontTitle_) { DeleteObject(fontTitle_); fontTitle_ = nullptr; }
-  if (fontSmall_) { DeleteObject(fontSmall_); fontSmall_ = nullptr; }
+  if (fontUi_) {
+    DeleteObject(fontUi_);
+    fontUi_ = nullptr;
+  }
+  if (fontTitle_) {
+    DeleteObject(fontTitle_);
+    fontTitle_ = nullptr;
+  }
+  if (fontSmall_) {
+    DeleteObject(fontSmall_);
+    fontSmall_ = nullptr;
+  }
 }
 
 void SettingsWindow::RefreshTheme(suborno::engine::ThemeId theme) {
@@ -133,7 +144,8 @@ void SettingsWindow::RefreshTheme(suborno::engine::ThemeId theme) {
 }
 
 void SettingsWindow::OnDpiChanged(UINT newDpi) {
-  if (newDpi == 0 || newDpi == dpi_) return;
+  if (newDpi == 0 || newDpi == dpi_)
+    return;
   dpi_ = newDpi;
   width_ = draw::DpiScale(660, dpi_);
   height_ = draw::DpiScale(510, dpi_);
@@ -165,8 +177,9 @@ void SettingsWindow::BuildHitZones() {
   const int btnW = s(86);
   const int btnH = s(32);
   const int btnY = height_ - s(44);
-  zones_.push_back({{width_ - s(24) - btnW * 2 - s(10), btnY,
-                     width_ - s(24) - btnW - s(10), btnY + btnH}, Z_BTN_SAVE});
+  zones_.push_back(
+      {{width_ - s(24) - btnW * 2 - s(10), btnY, width_ - s(24) - btnW - s(10), btnY + btnH},
+       Z_BTN_SAVE});
   zones_.push_back({{width_ - s(24) - btnW, btnY, width_ - s(24), btnY + btnH}, Z_BTN_CANCEL});
 
   // Card content coordinates
@@ -206,8 +219,9 @@ void SettingsWindow::BuildHitZones() {
 }
 
 void SettingsWindow::UpdateSliderFromPoint(int zoneId, POINT pt) {
-  for (const auto& z : zones_) {
-    if (z.id != zoneId) continue;
+  for (const auto &z : zones_) {
+    if (z.id != zoneId)
+      continue;
     const int minVal = (zoneId == Z_SLIDER_OPACITY) ? 10 : 1;
     const int maxVal = (zoneId == Z_SLIDER_OPACITY) ? 100 : 60;
     const int w = std::max(1L, z.rc.right - z.rc.left);
@@ -223,12 +237,12 @@ void SettingsWindow::UpdateSliderFromPoint(int zoneId, POINT pt) {
   }
 }
 
-void SettingsWindow::OpenDropdown(int dropdownId, const RECT& boxRc) {
+void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
   RECT screenRc = boxRc;
-  MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&screenRc), 2);
+  MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT *>(&screenRc), 2);
   POINT anchor{screenRc.left, screenRc.bottom + draw::DpiScale(2, dpi_)};
   const int boxW = screenRc.right - screenRc.left;
-  const auto& pal = suborno::tsf::GetThemePalette(draft_.theme);
+  const auto &pal = suborno::tsf::GetThemePalette(draft_.theme);
 
   std::vector<ThemedMenuItem> items;
   if (dropdownId == Z_DD_START_AS) {
@@ -287,7 +301,7 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT& boxRc) {
 void SettingsWindow::OnLButtonDown(POINT pt) {
   int hitId = 0;
   RECT hitRc{};
-  for (const auto& z : zones_) {
+  for (const auto &z : zones_) {
     if (PtInRect(&z.rc, pt)) {
       hitId = z.id;
       hitRc = z.rc;
@@ -313,47 +327,77 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
   }
 
   switch (hitId) {
-    case Z_CLOSE:
-    case Z_BTN_CANCEL:
-      ShowWindow(hwnd_, SW_HIDE);
-      return;
-    case Z_BTN_SAVE:
-      if (controller_) {
-        controller_->ApplySettings(draft_, true, draftAutoStart_);
-      }
-      ShowWindow(hwnd_, SW_HIDE);
-      return;
-    case Z_TAB_GENERAL:
-    case Z_TAB_INTERFACE:
-    case Z_TAB_TOPBAR:
-    case Z_TAB_INPUT:
-      activeTab_ = static_cast<Tab>(hitId - Z_TAB_GENERAL);
-      BuildHitZones();
-      break;
-    case Z_CHK_REMEMBER_LAYOUT: draft_.rememberLastLayout = !draft_.rememberLastLayout; break;
-    case Z_CHK_START_WITH_WIN:  draftAutoStart_ = !draftAutoStart_; break;
-    case Z_CHK_SHOW_CAND:       draft_.showCandidateWindow = !draft_.showCandidateWindow; break;
-    case Z_CHK_NEXT_WORD:       draft_.nextWordPrediction = !draft_.nextWordPrediction; break;
-    case Z_CHK_FIXED_HEIGHT:    draft_.fixedHeight = !draft_.fixedHeight; break;
-    case Z_CHK_OS_BANGLA_FONT:  draft_.useOsDefaultBanglaFont = !draft_.useOsDefaultBanglaFont; break;
-    case Z_CHK_SLIDING_EFFECT:  draft_.enableSlidingEffect = !draft_.enableSlidingEffect; break;
-    case Z_CHK_FOLLOW_MOUSE:    draft_.followMousePointer = !draft_.followMousePointer; break;
-    case Z_CHK_REMEMBER_TOPBAR: draft_.rememberTopbarPosition = !draft_.rememberTopbarPosition; break;
-    case Z_CHK_IDLE_DIM:        draft_.enableIdleDimming = !draft_.enableIdleDimming; break;
-    case Z_CHK_DISABLE_ENC_SC:  draft_.disableEncodingShortcut = !draft_.disableEncodingShortcut; break;
-    case Z_CHK_NUMPAD_BN:       draft_.mapNumpadToBanglaNumbers = !draft_.mapNumpadToBanglaNumbers; break;
-    case Z_CHK_LOCALE_BNBD:     draft_.changeLocaleToBnBD = !draft_.changeLocaleToBnBD; break;
-    case Z_CHK_IGNORE_CAPS:     draft_.ignoreCapsLock = !draft_.ignoreCapsLock; break;
-    case Z_CHK_NUM_SELECT:      draft_.selectCandidateWithNumbers = !draft_.selectCandidateWithNumbers; break;
-    case Z_DD_START_AS:
-    case Z_DD_SWITCH_MODE:
-    case Z_DD_THEME:
-    case Z_DD_ORIENTATION:
-    case Z_DD_SHORTCUT:
-      OpenDropdown(hitId, hitRc);
-      return;
-    default:
-      break;
+  case Z_CLOSE:
+  case Z_BTN_CANCEL:
+    ShowWindow(hwnd_, SW_HIDE);
+    return;
+  case Z_BTN_SAVE:
+    if (controller_) {
+      controller_->ApplySettings(draft_, true, draftAutoStart_);
+    }
+    ShowWindow(hwnd_, SW_HIDE);
+    return;
+  case Z_TAB_GENERAL:
+  case Z_TAB_INTERFACE:
+  case Z_TAB_TOPBAR:
+  case Z_TAB_INPUT:
+    activeTab_ = static_cast<Tab>(hitId - Z_TAB_GENERAL);
+    BuildHitZones();
+    break;
+  case Z_CHK_REMEMBER_LAYOUT:
+    draft_.rememberLastLayout = !draft_.rememberLastLayout;
+    break;
+  case Z_CHK_START_WITH_WIN:
+    draftAutoStart_ = !draftAutoStart_;
+    break;
+  case Z_CHK_SHOW_CAND:
+    draft_.showCandidateWindow = !draft_.showCandidateWindow;
+    break;
+  case Z_CHK_NEXT_WORD:
+    draft_.nextWordPrediction = !draft_.nextWordPrediction;
+    break;
+  case Z_CHK_FIXED_HEIGHT:
+    draft_.fixedHeight = !draft_.fixedHeight;
+    break;
+  case Z_CHK_OS_BANGLA_FONT:
+    draft_.useOsDefaultBanglaFont = !draft_.useOsDefaultBanglaFont;
+    break;
+  case Z_CHK_SLIDING_EFFECT:
+    draft_.enableSlidingEffect = !draft_.enableSlidingEffect;
+    break;
+  case Z_CHK_FOLLOW_MOUSE:
+    draft_.followMousePointer = !draft_.followMousePointer;
+    break;
+  case Z_CHK_REMEMBER_TOPBAR:
+    draft_.rememberTopbarPosition = !draft_.rememberTopbarPosition;
+    break;
+  case Z_CHK_IDLE_DIM:
+    draft_.enableIdleDimming = !draft_.enableIdleDimming;
+    break;
+  case Z_CHK_DISABLE_ENC_SC:
+    draft_.disableEncodingShortcut = !draft_.disableEncodingShortcut;
+    break;
+  case Z_CHK_NUMPAD_BN:
+    draft_.mapNumpadToBanglaNumbers = !draft_.mapNumpadToBanglaNumbers;
+    break;
+  case Z_CHK_LOCALE_BNBD:
+    draft_.changeLocaleToBnBD = !draft_.changeLocaleToBnBD;
+    break;
+  case Z_CHK_IGNORE_CAPS:
+    draft_.ignoreCapsLock = !draft_.ignoreCapsLock;
+    break;
+  case Z_CHK_NUM_SELECT:
+    draft_.selectCandidateWithNumbers = !draft_.selectCandidateWithNumbers;
+    break;
+  case Z_DD_START_AS:
+  case Z_DD_SWITCH_MODE:
+  case Z_DD_THEME:
+  case Z_DD_ORIENTATION:
+  case Z_DD_SHORTCUT:
+    OpenDropdown(hitId, hitRc);
+    return;
+  default:
+    break;
   }
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -373,7 +417,7 @@ void SettingsWindow::OnMouseMove(POINT pt) {
     return;
   }
   int newHover = 0;
-  for (const auto& z : zones_) {
+  for (const auto &z : zones_) {
     if (PtInRect(&z.rc, pt)) {
       newHover = z.id;
       break;
@@ -408,7 +452,7 @@ void SettingsWindow::OnPaint(HWND hwnd) {
   {
     draw::BufferedPaint bp(hwnd, screenDc, rc);
     HDC hdc = bp.Dc();
-    const auto& pal = suborno::tsf::GetThemePalette(draft_.theme);
+    const auto &pal = suborno::tsf::GetThemePalette(draft_.theme);
     auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
 
     draw::FillRoundRect(hdc, rc, s(10), pal.windowBg, pal.border, 1);
@@ -430,17 +474,17 @@ void SettingsWindow::OnPaint(HWND hwnd) {
 
     // Sidebar Tabs
     SelectObject(hdc, fontUi_);
-    const wchar_t* tabNames[4] = {L"General", L"Interface", L"Topbar", L"Input"};
+    const wchar_t *tabNames[4] = {L"General", L"Interface", L"Topbar", L"Input"};
     for (int i = 0; i < 4; ++i) {
       const int id = Z_TAB_GENERAL + i;
       const auto it = std::find_if(zones_.begin(), zones_.end(),
-                                   [id](const ClickZone& z) { return z.id == id; });
-      if (it == zones_.end()) continue;
+                                   [id](const ClickZone &z) { return z.id == id; });
+      if (it == zones_.end())
+        continue;
       const bool active = (static_cast<int>(activeTab_) == i);
       const bool hover = (hoverZoneId_ == id);
       if (active || hover) {
-        draw::FillRoundRect(hdc, it->rc, s(6),
-                            active ? pal.surfaceBg : pal.surfaceHover,
+        draw::FillRoundRect(hdc, it->rc, s(6), active ? pal.surfaceBg : pal.surfaceHover,
                             active ? pal.surfaceBg : pal.surfaceHover, 0);
       }
       RECT tr = it->rc;
@@ -453,17 +497,18 @@ void SettingsWindow::OnPaint(HWND hwnd) {
     RECT cardRc{s(146), s(48), width_ - s(24), height_ - s(58)};
     draw::FillRoundRect(hdc, cardRc, s(8), pal.cardBg, pal.subtleBorder, 1);
 
-    auto drawLabel = [&](int x, int y, int w, const wchar_t* txt, bool secondary = false) {
+    auto drawLabel = [&](int x, int y, int w, const wchar_t *txt, bool secondary = false) {
       RECT lr{x, y, x + w, y + s(22)};
       SetTextColor(hdc, secondary ? pal.textSecondary : pal.textPrimary);
       DrawTextW(hdc, txt, -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     };
 
-    auto drawCheckItem = [&](int zoneId, const wchar_t* label, bool checked) {
+    auto drawCheckItem = [&](int zoneId, const wchar_t *label, bool checked) {
       const auto it = std::find_if(zones_.begin(), zones_.end(),
-                                   [zoneId](const ClickZone& z) { return z.id == zoneId; });
-      if (it == zones_.end()) return;
-      const RECT& r = it->rc;
+                                   [zoneId](const ClickZone &z) { return z.id == zoneId; });
+      if (it == zones_.end())
+        return;
+      const RECT &r = it->rc;
       const int boxSz = s(17);
       const int boxTop = (r.top + r.bottom - boxSz) / 2;
       RECT boxRc{r.left, boxTop, r.left + boxSz, boxTop + boxSz};
@@ -474,10 +519,11 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       DrawTextW(hdc, label, -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     };
 
-    auto drawDdItem = [&](int zoneId, const wchar_t* label) {
+    auto drawDdItem = [&](int zoneId, const wchar_t *label) {
       const auto it = std::find_if(zones_.begin(), zones_.end(),
-                                   [zoneId](const ClickZone& z) { return z.id == zoneId; });
-      if (it == zones_.end()) return;
+                                   [zoneId](const ClickZone &z) { return z.id == zoneId; });
+      if (it == zones_.end())
+        return;
       draw::DrawDropdown(hdc, it->rc, label, hoverZoneId_ == zoneId, openDropdownId_ == zoneId,
                          fontUi_, dpi_, pal);
     };
@@ -485,19 +531,23 @@ void SettingsWindow::OnPaint(HWND hwnd) {
     const int col1 = s(166);
     if (activeTab_ == Tab::General) {
       drawLabel(col1, s(66), s(200), L"Behavior");
-      drawCheckItem(Z_CHK_REMEMBER_LAYOUT, L"Remember Last Input Layout", draft_.rememberLastLayout);
+      drawCheckItem(Z_CHK_REMEMBER_LAYOUT, L"Remember Last Input Layout",
+                    draft_.rememberLastLayout);
       drawCheckItem(Z_CHK_START_WITH_WIN, L"Start with Windows", draftAutoStart_);
 
       drawLabel(col1, s(146), s(200), L"Start as:");
-      const std::wstring startAsTxt = draw::Utf8ToWide(suborno::engine::StartAsDisplayName(draft_.startAs));
+      const std::wstring startAsTxt =
+          draw::Utf8ToWide(suborno::engine::StartAsDisplayName(draft_.startAs));
       drawDdItem(Z_DD_START_AS, startAsTxt.c_str());
 
       drawLabel(col1, s(224), s(200), L"Switching Mode:");
-      const std::wstring swTxt = draw::Utf8ToWide(suborno::engine::SwitchingModeDisplayName(draft_.switchingMode));
+      const std::wstring swTxt =
+          draw::Utf8ToWide(suborno::engine::SwitchingModeDisplayName(draft_.switchingMode));
       drawDdItem(Z_DD_SWITCH_MODE, swTxt.c_str());
     } else if (activeTab_ == Tab::Interface) {
       drawLabel(col1, s(68), s(200), L"App Theme:");
-      const std::wstring themeTxt = draw::Utf8ToWide(suborno::engine::ThemeDisplayName(draft_.theme));
+      const std::wstring themeTxt =
+          draw::Utf8ToWide(suborno::engine::ThemeDisplayName(draft_.theme));
       drawDdItem(Z_DD_THEME, themeTxt.c_str());
 
       drawLabel(col1, s(148), s(200), L"Candidate Window");
@@ -505,21 +555,25 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       drawCheckItem(Z_CHK_NEXT_WORD, L"Enable Next Word Prediction", draft_.nextWordPrediction);
 
       drawLabel(col1, s(226), s(200), L"Orientation:");
-      const std::wstring oriTxt = draw::Utf8ToWide(suborno::engine::OrientationDisplayName(draft_.orientation));
+      const std::wstring oriTxt =
+          draw::Utf8ToWide(suborno::engine::OrientationDisplayName(draft_.orientation));
       drawDdItem(Z_DD_ORIENTATION, oriTxt.c_str());
 
       drawCheckItem(Z_CHK_FIXED_HEIGHT, L"Fixed Height", draft_.fixedHeight);
-      drawCheckItem(Z_CHK_OS_BANGLA_FONT, L"Use OS Default Bangla Font", draft_.useOsDefaultBanglaFont);
+      drawCheckItem(Z_CHK_OS_BANGLA_FONT, L"Use OS Default Bangla Font",
+                    draft_.useOsDefaultBanglaFont);
       drawCheckItem(Z_CHK_SLIDING_EFFECT, L"Enable Sliding Effect", draft_.enableSlidingEffect);
-      drawCheckItem(Z_CHK_FOLLOW_MOUSE, L"Follow Mouse Pointer (If Caret Tracking Fails)", draft_.followMousePointer);
-      drawCheckItem(Z_CHK_REMEMBER_TOPBAR, L"Remember Topbar Position", draft_.rememberTopbarPosition);
+      drawCheckItem(Z_CHK_FOLLOW_MOUSE, L"Follow Mouse Pointer (If Caret Tracking Fails)",
+                    draft_.followMousePointer);
+      drawCheckItem(Z_CHK_REMEMBER_TOPBAR, L"Remember Topbar Position",
+                    draft_.rememberTopbarPosition);
     } else if (activeTab_ == Tab::Topbar) {
       drawLabel(col1, s(68), s(220), L"Topbar Visibility");
       drawCheckItem(Z_CHK_IDLE_DIM, L"Enable Idle Dimming", draft_.enableIdleDimming);
 
       drawLabel(col1, s(152), s(132), L"Idle Opacity (%)");
       if (const auto it = std::find_if(zones_.begin(), zones_.end(),
-                                       [](const ClickZone& z) { return z.id == Z_SLIDER_OPACITY; });
+                                       [](const ClickZone &z) { return z.id == Z_SLIDER_OPACITY; });
           it != zones_.end()) {
         draw::DrawSlider(hdc, it->rc, 10, 100, draft_.idleOpacityPercent,
                          hoverZoneId_ == Z_SLIDER_OPACITY, draggingSliderId_ == Z_SLIDER_OPACITY,
@@ -530,33 +584,39 @@ void SettingsWindow::OnPaint(HWND hwnd) {
 
       drawLabel(col1, s(194), s(132), L"Idle Time (Seconds)");
       if (const auto it = std::find_if(zones_.begin(), zones_.end(),
-                                       [](const ClickZone& z) { return z.id == Z_SLIDER_TIME; });
+                                       [](const ClickZone &z) { return z.id == Z_SLIDER_TIME; });
           it != zones_.end()) {
-        draw::DrawSlider(hdc, it->rc, 1, 60, draft_.idleTimeSeconds,
-                         hoverZoneId_ == Z_SLIDER_TIME, draggingSliderId_ == Z_SLIDER_TIME,
-                         dpi_, pal);
+        draw::DrawSlider(hdc, it->rc, 1, 60, draft_.idleTimeSeconds, hoverZoneId_ == Z_SLIDER_TIME,
+                         draggingSliderId_ == Z_SLIDER_TIME, dpi_, pal);
         const std::wstring valStr = std::to_wstring(draft_.idleTimeSeconds);
         drawLabel(s(428), s(194), s(40), valStr.c_str());
       }
     } else if (activeTab_ == Tab::Input) {
       drawLabel(col1, s(68), s(240), L"Layout Switching Shortcut:");
-      const std::wstring scTxt = draw::Utf8ToWide(suborno::engine::ShortcutDisplayName(draft_.layoutShortcut));
+      const std::wstring scTxt =
+          draw::Utf8ToWide(suborno::engine::ShortcutDisplayName(draft_.layoutShortcut));
       drawDdItem(Z_DD_SHORTCUT, scTxt.c_str());
 
-      drawCheckItem(Z_CHK_DISABLE_ENC_SC, L"Disable Encoding Shortcut", draft_.disableEncodingShortcut);
-      drawCheckItem(Z_CHK_NUMPAD_BN, L"Map Numpad to Bangla Numbers", draft_.mapNumpadToBanglaNumbers);
-      drawCheckItem(Z_CHK_LOCALE_BNBD, L"Change locale to dummy bn_BD when layout is not English", draft_.changeLocaleToBnBD);
-      drawCheckItem(Z_CHK_IGNORE_CAPS, L"Ignore Caps Lock state in Bangla layouts", draft_.ignoreCapsLock);
+      drawCheckItem(Z_CHK_DISABLE_ENC_SC, L"Disable Encoding Shortcut",
+                    draft_.disableEncodingShortcut);
+      drawCheckItem(Z_CHK_NUMPAD_BN, L"Map Numpad to Bangla Numbers",
+                    draft_.mapNumpadToBanglaNumbers);
+      drawCheckItem(Z_CHK_LOCALE_BNBD, L"Change locale to dummy bn_BD when layout is not English",
+                    draft_.changeLocaleToBnBD);
+      drawCheckItem(Z_CHK_IGNORE_CAPS, L"Ignore Caps Lock state in Bangla layouts",
+                    draft_.ignoreCapsLock);
 
       drawLabel(col1, s(274), s(200), L"Candidate Selection");
-      drawCheckItem(Z_CHK_NUM_SELECT, L"Select candidate using number keys", draft_.selectCandidateWithNumbers);
+      drawCheckItem(Z_CHK_NUM_SELECT, L"Select candidate using number keys",
+                    draft_.selectCandidateWithNumbers);
     }
 
     // Bottom Save / Cancel buttons
-    auto drawBtn = [&](int zoneId, const wchar_t* label) {
+    auto drawBtn = [&](int zoneId, const wchar_t *label) {
       const auto it = std::find_if(zones_.begin(), zones_.end(),
-                                   [zoneId](const ClickZone& z) { return z.id == zoneId; });
-      if (it == zones_.end()) return;
+                                   [zoneId](const ClickZone &z) { return z.id == zoneId; });
+      if (it == zones_.end())
+        return;
       const COLORREF bg = (hoverZoneId_ == zoneId) ? pal.surfaceHover : pal.surfaceBg;
       draw::FillRoundRect(hdc, it->rc, s(6), bg, pal.border, 1);
       SetTextColor(hdc, pal.textPrimary);
@@ -572,53 +632,54 @@ void SettingsWindow::OnPaint(HWND hwnd) {
 }
 
 LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-  SettingsWindow* self = nullptr;
+  SettingsWindow *self = nullptr;
   if (msg == WM_NCCREATE) {
-    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
-    self = static_cast<SettingsWindow*>(cs->lpCreateParams);
+    auto *cs = reinterpret_cast<CREATESTRUCTW *>(lParam);
+    self = static_cast<SettingsWindow *>(cs->lpCreateParams);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
   } else {
-    self = reinterpret_cast<SettingsWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    self = reinterpret_cast<SettingsWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   }
-  if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
+  if (!self)
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
 
   switch (msg) {
-    case WM_ERASEBKGND:
-      return 1;
-    case WM_DPICHANGED:
-      self->OnDpiChanged(HIWORD(wParam));
-      return 0;
-    case WM_MOUSEMOVE:
-      self->OnMouseMove({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
-      return 0;
-    case WM_MOUSELEAVE:
-      if (self->hoverZoneId_ != 0) {
-        self->hoverZoneId_ = 0;
-        InvalidateRect(hwnd, nullptr, FALSE);
-      }
-      return 0;
-    case WM_LBUTTONDOWN:
-      self->OnLButtonDown({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
-      return 0;
-    case WM_LBUTTONUP:
-      self->OnLButtonUp({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
-      return 0;
-    case WM_KEYDOWN:
-      if (wParam == VK_ESCAPE) {
-        ShowWindow(hwnd, SW_HIDE);
-        return 0;
-      }
-      break;
-    case WM_CLOSE:
+  case WM_ERASEBKGND:
+    return 1;
+  case WM_DPICHANGED:
+    self->OnDpiChanged(HIWORD(wParam));
+    return 0;
+  case WM_MOUSEMOVE:
+    self->OnMouseMove({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
+    return 0;
+  case WM_MOUSELEAVE:
+    if (self->hoverZoneId_ != 0) {
+      self->hoverZoneId_ = 0;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  case WM_LBUTTONDOWN:
+    self->OnLButtonDown({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
+    return 0;
+  case WM_LBUTTONUP:
+    self->OnLButtonUp({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
+    return 0;
+  case WM_KEYDOWN:
+    if (wParam == VK_ESCAPE) {
       ShowWindow(hwnd, SW_HIDE);
       return 0;
-    case WM_PAINT:
-      self->OnPaint(hwnd);
-      return 0;
-    default:
-      break;
+    }
+    break;
+  case WM_CLOSE:
+    ShowWindow(hwnd, SW_HIDE);
+    return 0;
+  case WM_PAINT:
+    self->OnPaint(hwnd);
+    return 0;
+  default:
+    break;
   }
   return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-}  // namespace suborno::app
+} // namespace suborno::app

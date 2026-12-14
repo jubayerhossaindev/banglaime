@@ -4,4 +4,4 @@
 
 namespace suborno::tsf {
 class KeyHandlerEditSession : public EditSession {};
-}
+} // namespace suborno::tsf

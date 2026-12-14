@@ -6,9 +6,9 @@
 namespace suborno::engine {
 
 class BengaliProcessor {
- public:
+public:
   static bool IsBengaliText(std::string_view text);
   static std::string Normalize(std::string_view text);
 };
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

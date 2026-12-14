@@ -7,11 +7,11 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
 #include <commctrl.h>
 #include <msctf.h>
 #include <objbase.h>
 #include <shellapi.h>
+#include <windows.h>
 
 #include <algorithm>
 #include <memory>
@@ -19,21 +19,21 @@
 #include <vector>
 
 #include "../../src/core/common/Types.h"
-#include "tsf/Define.h"
-#include "tsf/Globals.h"
-#include "registry/RegKey.h"
-#include "tsf/SettingsStore.h"
-#include "Theme.h"
 #include "AboutWindow.h"
 #include "AppController.h"
 #include "LayoutEditorWindow.h"
 #include "OskWindow.h"
 #include "SettingsWindow.h"
 #include "SyncTypeWindow.h"
+#include "Theme.h"
 #include "ThemeDraw.h"
 #include "ThemedMenu.h"
 #include "TopbarWindow.h"
 #include "app_resource.h"
+#include "registry/RegKey.h"
+#include "tsf/Define.h"
+#include "tsf/Globals.h"
+#include "tsf/SettingsStore.h"
 
 namespace {
 
@@ -50,7 +50,8 @@ constexpr DWORD kApplicationShutdownTimeoutMs = 5000;
 
 int RequestApplicationShutdown() {
   HWND existingWindow = FindWindowW(kTrayClassName, nullptr);
-  if (!existingWindow) return 0;
+  if (!existingWindow)
+    return 0;
 
   DWORD processId = 0;
   if (GetWindowThreadProcessId(existingWindow, &processId) == 0 || processId == 0) {
@@ -59,7 +60,8 @@ int RequestApplicationShutdown() {
 
   HANDLE processHandle = OpenProcess(SYNCHRONIZE, FALSE, processId);
   if (!PostMessageW(existingWindow, WM_CLOSE, 0, 0)) {
-    if (processHandle) CloseHandle(processHandle);
+    if (processHandle)
+      CloseHandle(processHandle);
     return IsWindow(existingWindow) ? 1 : 0;
   }
 
@@ -79,7 +81,7 @@ constexpr wchar_t kRunRegPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion
 constexpr wchar_t kRunValueName[] = L"SubornoIME";
 
 class AppHost final : public suborno::app::IAppController {
- public:
+public:
   explicit AppHost(HINSTANCE hInst) : hInst_(hInst) {}
 
   bool Create() {
@@ -92,9 +94,10 @@ class AppHost final : public suborno::app::IAppController {
     wc.lpszClassName = kTrayClassName;
     RegisterClassExW(&wc);
 
-    hwndHost_ = CreateWindowExW(0, kTrayClassName, L"Suborno IME Host", WS_OVERLAPPEDWINDOW,
-                                0, 0, 0, 0, nullptr, nullptr, hInst_, this);
-    if (!hwndHost_) return false;
+    hwndHost_ = CreateWindowExW(0, kTrayClassName, L"Suborno IME Host", WS_OVERLAPPEDWINDOW, 0, 0,
+                                0, 0, nullptr, nullptr, hInst_, this);
+    if (!hwndHost_)
+      return false;
 
     wmSettingsChanged_ = RegisterWindowMessageW(SUBORNO_SYNC_MSG_NAME);
 
@@ -124,12 +127,18 @@ class AppHost final : public suborno::app::IAppController {
   }
 
   void Shutdown() {
-    if (topbar_) topbar_->Destroy();
-    if (settingsWin_) settingsWin_->Destroy();
-    if (oskWin_) oskWin_->Destroy();
-    if (layoutWin_) layoutWin_->Destroy();
-    if (syncTypeWin_) syncTypeWin_->Destroy();
-    if (aboutWin_) aboutWin_->Destroy();
+    if (topbar_)
+      topbar_->Destroy();
+    if (settingsWin_)
+      settingsWin_->Destroy();
+    if (oskWin_)
+      oskWin_->Destroy();
+    if (layoutWin_)
+      layoutWin_->Destroy();
+    if (syncTypeWin_)
+      syncTypeWin_->Destroy();
+    if (aboutWin_)
+      aboutWin_->Destroy();
     Shell_NotifyIconW(NIM_DELETE, &nid_);
     // Destroy the hidden tray host as well. This makes the window-based
     // shutdown fallback observable when PROCESS_SYNCHRONIZE access is denied.
@@ -139,7 +148,7 @@ class AppHost final : public suborno::app::IAppController {
     }
   }
 
-  void ApplyStartupCommand(const std::wstring& cmdLine) {
+  void ApplyStartupCommand(const std::wstring &cmdLine) {
     if (cmdLine.find(L"--settings") != std::wstring::npos) {
       ShowSettings();
     } else if (cmdLine.find(L"--osk") != std::wstring::npos) {
@@ -151,20 +160,21 @@ class AppHost final : public suborno::app::IAppController {
     } else {
       settings_.topbarVisible = true;
       SettingsStore::Save(settings_);
-      if (topbar_) topbar_->Show(true);
+      if (topbar_)
+        topbar_->Show(true);
     }
   }
 
   // IAppController
-  void ApplySettings(const SettingsState& newState,
-                     bool updateAutoStart,
+  void ApplySettings(const SettingsState &newState, bool updateAutoStart,
                      bool autoStartEnabled) override {
     settings_ = newState;
     suborno::engine::ClampSettings(settings_);
     SettingsStore::Save(settings_);
     if (updateAutoStart && !SetAutoStartEnabled(autoStartEnabled)) {
       MessageBoxW(hwndHost_,
-                  L"Windows could not update Suborno startup settings. Check your user account permissions and try again.",
+                  L"Windows could not update Suborno startup settings. Check your user account "
+                  L"permissions and try again.",
                   L"Suborno - Startup Settings", MB_OK | MB_ICONERROR);
     }
     SettingsStore::NotifySettingsChanged();
@@ -173,7 +183,8 @@ class AppHost final : public suborno::app::IAppController {
 
   bool IsAutoStartEnabled() const override {
     RegKey key;
-    if (key.Open(HKEY_CURRENT_USER, kRunRegPath, KEY_READ) != ERROR_SUCCESS) return false;
+    if (key.Open(HKEY_CURRENT_USER, kRunRegPath, KEY_READ) != ERROR_SUCCESS)
+      return false;
     std::wstring val;
     return key.QueryString(kRunValueName, val) == ERROR_SUCCESS && !val.empty();
   }
@@ -188,9 +199,11 @@ class AppHost final : public suborno::app::IAppController {
     if (activationResult != S_OK) {
       const std::wstring message =
           std::wstring(L"Windows could not activate the selected Suborno keyboard layout.\n\n") +
-          L"Make sure Suborno is installed correctly and English (United States) is available.\n\nHRESULT (decimal): " +
+          L"Make sure Suborno is installed correctly and English (United States) is "
+          L"available.\n\nHRESULT (decimal): " +
           std::to_wstring(static_cast<long>(activationResult));
-      MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Activation Failed", MB_OK | MB_ICONERROR);
+      MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Activation Failed",
+                  MB_OK | MB_ICONERROR);
       return;
     }
     settings_.currentLayout = layout;
@@ -224,27 +237,33 @@ class AppHost final : public suborno::app::IAppController {
   }
 
   void ShowSettings() override {
-    if (settingsWin_) settingsWin_->Show(hwndHost_);
+    if (settingsWin_)
+      settingsWin_->Show(hwndHost_);
   }
 
   void ShowOsk() override {
-    if (oskWin_) oskWin_->Show();
+    if (oskWin_)
+      oskWin_->Show();
   }
 
   void ShowLayoutEditor() override {
-    if (layoutWin_) layoutWin_->Show(settings_);
+    if (layoutWin_)
+      layoutWin_->Show(settings_);
   }
 
   void ShowSyncType() override {
-    if (syncTypeWin_) syncTypeWin_->Show(settings_.theme);
+    if (syncTypeWin_)
+      syncTypeWin_->Show(settings_.theme);
   }
 
   void ShowAbout() override {
-    if (aboutWin_) aboutWin_->Show(settings_.theme, false);
+    if (aboutWin_)
+      aboutWin_->Show(settings_.theme, false);
   }
 
   void ShowLicenseViewer() override {
-    if (aboutWin_) aboutWin_->Show(settings_.theme, true);
+    if (aboutWin_)
+      aboutWin_->Show(settings_.theme, true);
   }
 
   void OpenDocumentation() override {
@@ -253,7 +272,7 @@ class AppHost final : public suborno::app::IAppController {
         modDir + L"\\docs\\KEYBOARD_LAYOUTS.md",
         modDir + L"\\..\\..\\docs\\KEYBOARD_LAYOUTS.md",
     };
-    for (const auto& p : docPaths) {
+    for (const auto &p : docPaths) {
       if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) {
         ShellExecuteW(nullptr, L"open", p.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         return;
@@ -271,14 +290,16 @@ class AppHost final : public suborno::app::IAppController {
     PostQuitMessage(0);
   }
 
- private:
+private:
   bool WriteAutoStartRegistration(bool enable) {
     RegKey runKey;
-    if (runKey.Create(HKEY_CURRENT_USER, kRunRegPath, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) return false;
+    if (runKey.Create(HKEY_CURRENT_USER, kRunRegPath, KEY_READ | KEY_WRITE) != ERROR_SUCCESS)
+      return false;
     if (enable) {
       wchar_t exePath[MAX_PATH] = {};
       const DWORD length = GetModuleFileNameW(nullptr, exePath, ARRAYSIZE(exePath));
-      if (length == 0 || length >= ARRAYSIZE(exePath)) return false;
+      if (length == 0 || length >= ARRAYSIZE(exePath))
+        return false;
       const std::wstring command = std::wstring(L"\"") + exePath + L"\" --tray";
       return runKey.SetString(kRunValueName, command) == ERROR_SUCCESS;
     }
@@ -287,15 +308,19 @@ class AppHost final : public suborno::app::IAppController {
   }
 
   bool SetAutoStartEnabled(bool enable) {
-    if (!WriteAutoStartRegistration(enable)) return false;
+    if (!WriteAutoStartRegistration(enable))
+      return false;
     RegKey settingsKey;
-    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) return false;
+    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) !=
+        ERROR_SUCCESS)
+      return false;
     return settingsKey.SetDword(L"AutoStartConfigured", 1) == ERROR_SUCCESS;
   }
 
   void EnsureAutoStartConfigured() {
     RegKey settingsKey;
-    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
+    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) !=
+        ERROR_SUCCESS) {
       OutputDebugStringW(L"Suborno: cannot open per-user settings to configure startup.\n");
       return;
     }
@@ -330,20 +355,26 @@ class AppHost final : public suborno::app::IAppController {
 
   void BroadcastRefreshToWindows() {
     UpdateTrayTooltip();
-    if (topbar_) topbar_->UpdateFromSettings(settings_);
-    if (oskWin_) oskWin_->UpdateFromSettings(settings_);
-    if (settingsWin_) settingsWin_->RefreshTheme(settings_.theme);
-    if (layoutWin_) layoutWin_->RefreshTheme(settings_.theme);
-    if (syncTypeWin_) syncTypeWin_->RefreshTheme(settings_.theme);
-    if (aboutWin_) aboutWin_->RefreshTheme(settings_.theme);
+    if (topbar_)
+      topbar_->UpdateFromSettings(settings_);
+    if (oskWin_)
+      oskWin_->UpdateFromSettings(settings_);
+    if (settingsWin_)
+      settingsWin_->RefreshTheme(settings_.theme);
+    if (layoutWin_)
+      layoutWin_->RefreshTheme(settings_.theme);
+    if (syncTypeWin_)
+      syncTypeWin_->RefreshTheme(settings_.theme);
+    if (aboutWin_)
+      aboutWin_->RefreshTheme(settings_.theme);
   }
 
   void UpdateTrayTooltip() {
     const std::wstring layoutName =
         suborno::app::draw::Utf8ToWide(suborno::engine::LayoutDisplayName(settings_.currentLayout));
     const std::wstring tip = std::wstring(L"Suborno IME - ") +
-                             (settings_.imeEnabled ? L"Bangla" : L"English") +
-                             L" (" + layoutName + L")";
+                             (settings_.imeEnabled ? L"Bangla" : L"English") + L" (" + layoutName +
+                             L")";
     wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &nid_);
   }
@@ -374,35 +405,50 @@ class AppHost final : public suborno::app::IAppController {
     const bool isTrad = (settings_.typingStyle == TypingStyle::Traditional);
 
     std::vector<suborno::app::ThemedMenuItem> items{
-        suborno::app::ThemedMenuItem::Action(T_SHOW_TOPBAR, L"Show Topbar", settings_.topbarVisible),
+        suborno::app::ThemedMenuItem::Action(T_SHOW_TOPBAR, L"Show Topbar",
+                                             settings_.topbarVisible),
         suborno::app::ThemedMenuItem::Action(T_SYNCTYPE, L"SyncType"),
-        suborno::app::ThemedMenuItem::Submenu(L"Keyboard Layout", {
-            suborno::app::ThemedMenuItem::Action(T_BORNO, L"Borno", false,
-                                                 settings_.currentLayout == LayoutId::BornoPhonetic),
-            suborno::app::ThemedMenuItem::Action(T_AVRO, L"Avro", false,
-                                                 settings_.currentLayout == LayoutId::AvroPhonetic),
-            suborno::app::ThemedMenuItem::Action(T_KHIPRO, L"Khipro", false,
-                                                 settings_.currentLayout == LayoutId::Khipro),
-            suborno::app::ThemedMenuItem::Submenu(L"National", {
-                suborno::app::ThemedMenuItem::Action(T_NAT_NORM, L"Normal", false, isNat && !isTrad),
-                suborno::app::ThemedMenuItem::Action(T_NAT_TRAD, L"Traditional", false, isNat && isTrad),
+        suborno::app::ThemedMenuItem::Submenu(
+            L"Keyboard Layout",
+            {
+                suborno::app::ThemedMenuItem::Action(
+                    T_BORNO, L"Borno", false, settings_.currentLayout == LayoutId::BornoPhonetic),
+                suborno::app::ThemedMenuItem::Action(
+                    T_AVRO, L"Avro", false, settings_.currentLayout == LayoutId::AvroPhonetic),
+                suborno::app::ThemedMenuItem::Action(T_KHIPRO, L"Khipro", false,
+                                                     settings_.currentLayout == LayoutId::Khipro),
+                suborno::app::ThemedMenuItem::Submenu(
+                    L"National",
+                    {
+                        suborno::app::ThemedMenuItem::Action(T_NAT_NORM, L"Normal", false,
+                                                             isNat && !isTrad),
+                        suborno::app::ThemedMenuItem::Action(T_NAT_TRAD, L"Traditional", false,
+                                                             isNat && isTrad),
+                    }),
+                suborno::app::ThemedMenuItem::Submenu(
+                    L"Probhat",
+                    {
+                        suborno::app::ThemedMenuItem::Action(T_PROB_NORM, L"Normal", false,
+                                                             isProb && !isTrad),
+                        suborno::app::ThemedMenuItem::Action(T_PROB_TRAD, L"Traditional", false,
+                                                             isProb && isTrad),
+                    }),
             }),
-            suborno::app::ThemedMenuItem::Submenu(L"Probhat", {
-                suborno::app::ThemedMenuItem::Action(T_PROB_NORM, L"Normal", false, isProb && !isTrad),
-                suborno::app::ThemedMenuItem::Action(T_PROB_TRAD, L"Traditional", false, isProb && isTrad),
+        suborno::app::ThemedMenuItem::Submenu(
+            L"Encoding",
+            {
+                suborno::app::ThemedMenuItem::Action(T_ENC_UNI, L"Unicode", false, true),
             }),
-        }),
-        suborno::app::ThemedMenuItem::Submenu(L"Encoding", {
-            suborno::app::ThemedMenuItem::Action(T_ENC_UNI, L"Unicode", false, true),
-        }),
         suborno::app::ThemedMenuItem::Action(T_LAYOUT_EDITOR, L"Keyboard Layout Editor"),
         suborno::app::ThemedMenuItem::Separator(),
-        suborno::app::ThemedMenuItem::Submenu(L"Suggestion Bar", {
-            suborno::app::ThemedMenuItem::Action(T_SUGG_BAR, L"Show Suggestion Bar",
-                                                 settings_.showCandidateWindow),
-            suborno::app::ThemedMenuItem::Action(T_NEXT_WORD, L"Next Word Prediction",
-                                                 settings_.nextWordPrediction),
-        }),
+        suborno::app::ThemedMenuItem::Submenu(
+            L"Suggestion Bar",
+            {
+                suborno::app::ThemedMenuItem::Action(T_SUGG_BAR, L"Show Suggestion Bar",
+                                                     settings_.showCandidateWindow),
+                suborno::app::ThemedMenuItem::Action(T_NEXT_WORD, L"Next Word Prediction",
+                                                     settings_.nextWordPrediction),
+            }),
         suborno::app::ThemedMenuItem::Action(T_SETTINGS, L"Settings..."),
         suborno::app::ThemedMenuItem::Action(T_OSK, L"On-Screen Keyboard"),
         suborno::app::ThemedMenuItem::Action(T_LICENSE, L"License & Credits..."),
@@ -412,43 +458,75 @@ class AppHost final : public suborno::app::IAppController {
 
     POINT pt{};
     GetCursorPos(&pt);
-    const auto& pal = suborno::tsf::GetThemePalette(settings_.theme);
+    const auto &pal = suborno::tsf::GetThemePalette(settings_.theme);
     const UINT cmd = suborno::app::ThemedMenu::Track(hInst_, hwndHost_, pt, items, pal, true, 210);
 
     switch (cmd) {
-      case T_SHOW_TOPBAR:
-        settings_.topbarVisible = !settings_.topbarVisible;
-        PersistAndSync();
-        break;
-      case T_SYNCTYPE:      ShowSyncType(); break;
-      case T_BORNO:         SetLayoutAndStyle(LayoutId::BornoPhonetic, TypingStyle::Normal); break;
-      case T_AVRO:          SetLayoutAndStyle(LayoutId::AvroPhonetic, TypingStyle::Normal); break;
-      case T_KHIPRO:        SetLayoutAndStyle(LayoutId::Khipro, TypingStyle::Normal); break;
-      case T_NAT_NORM:      SetLayoutAndStyle(LayoutId::National, TypingStyle::Normal); break;
-      case T_NAT_TRAD:      SetLayoutAndStyle(LayoutId::National, TypingStyle::Traditional); break;
-      case T_PROB_NORM:     SetLayoutAndStyle(LayoutId::Probhat, TypingStyle::Normal); break;
-      case T_PROB_TRAD:     SetLayoutAndStyle(LayoutId::Probhat, TypingStyle::Traditional); break;
-      case T_LAYOUT_EDITOR: ShowLayoutEditor(); break;
-      case T_SUGG_BAR:      ToggleShowCandidateWindow(); break;
-      case T_NEXT_WORD:     ToggleNextWordPrediction(); break;
-      case T_SETTINGS:      ShowSettings(); break;
-      case T_OSK:           ShowOsk(); break;
-      case T_LICENSE:       ShowAbout(); break;
-      case T_EXIT:          ExitApp(); break;
-      default: break;
+    case T_SHOW_TOPBAR:
+      settings_.topbarVisible = !settings_.topbarVisible;
+      PersistAndSync();
+      break;
+    case T_SYNCTYPE:
+      ShowSyncType();
+      break;
+    case T_BORNO:
+      SetLayoutAndStyle(LayoutId::BornoPhonetic, TypingStyle::Normal);
+      break;
+    case T_AVRO:
+      SetLayoutAndStyle(LayoutId::AvroPhonetic, TypingStyle::Normal);
+      break;
+    case T_KHIPRO:
+      SetLayoutAndStyle(LayoutId::Khipro, TypingStyle::Normal);
+      break;
+    case T_NAT_NORM:
+      SetLayoutAndStyle(LayoutId::National, TypingStyle::Normal);
+      break;
+    case T_NAT_TRAD:
+      SetLayoutAndStyle(LayoutId::National, TypingStyle::Traditional);
+      break;
+    case T_PROB_NORM:
+      SetLayoutAndStyle(LayoutId::Probhat, TypingStyle::Normal);
+      break;
+    case T_PROB_TRAD:
+      SetLayoutAndStyle(LayoutId::Probhat, TypingStyle::Traditional);
+      break;
+    case T_LAYOUT_EDITOR:
+      ShowLayoutEditor();
+      break;
+    case T_SUGG_BAR:
+      ToggleShowCandidateWindow();
+      break;
+    case T_NEXT_WORD:
+      ToggleNextWordPrediction();
+      break;
+    case T_SETTINGS:
+      ShowSettings();
+      break;
+    case T_OSK:
+      ShowOsk();
+      break;
+    case T_LICENSE:
+      ShowAbout();
+      break;
+    case T_EXIT:
+      ExitApp();
+      break;
+    default:
+      break;
     }
   }
 
   static LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    AppHost* self = nullptr;
+    AppHost *self = nullptr;
     if (msg == WM_NCCREATE) {
-      auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
-      self = static_cast<AppHost*>(cs->lpCreateParams);
+      auto *cs = reinterpret_cast<CREATESTRUCTW *>(lParam);
+      self = static_cast<AppHost *>(cs->lpCreateParams);
       SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
     } else {
-      self = reinterpret_cast<AppHost*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+      self = reinterpret_cast<AppHost *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     }
-    if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
+    if (!self)
+      return DefWindowProcW(hwnd, msg, wParam, lParam);
 
     if (self->wmSettingsChanged_ != 0 && msg == self->wmSettingsChanged_) {
       self->settings_ = SettingsStore::Load();
@@ -457,28 +535,28 @@ class AppHost final : public suborno::app::IAppController {
     }
 
     switch (msg) {
-      case WM_TRAY_ICON:
-        if (lParam == WM_LBUTTONUP) {
-          self->settings_.topbarVisible = true;
-          self->PersistAndSync();
-        } else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
-          self->ShowTrayMenu();
-        }
+    case WM_TRAY_ICON:
+      if (lParam == WM_LBUTTONUP) {
+        self->settings_.topbarVisible = true;
+        self->PersistAndSync();
+      } else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
+        self->ShowTrayMenu();
+      }
+      return 0;
+    case WM_COMMAND:
+      if (LOWORD(wParam) == IDM_TRAY_OPEN) {
+        self->settings_.topbarVisible = true;
+        self->PersistAndSync();
+        self->ShowSettings();
         return 0;
-      case WM_COMMAND:
-        if (LOWORD(wParam) == IDM_TRAY_OPEN) {
-          self->settings_.topbarVisible = true;
-          self->PersistAndSync();
-          self->ShowSettings();
-          return 0;
-        }
-        break;
-      case WM_CLOSE:
-      case WM_DESTROY:
-        PostQuitMessage(0);
-        return 0;
-      default:
-        break;
+      }
+      break;
+    case WM_CLOSE:
+    case WM_DESTROY:
+      PostQuitMessage(0);
+      return 0;
+    default:
+      break;
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
   }
@@ -497,7 +575,7 @@ class AppHost final : public suborno::app::IAppController {
   std::unique_ptr<suborno::app::AboutWindow> aboutWin_;
 };
 
-}  // namespace
+} // namespace
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, int /*nCmdShow*/) {
   const std::wstring cmdLine = lpCmdLine ? lpCmdLine : L"";
@@ -507,7 +585,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
   }
 
   HANDLE hMutex = CreateMutexW(nullptr, TRUE, SUBORNO_SINGLE_MUTEX);
-  if (!hMutex) return 1;
+  if (!hMutex)
+    return 1;
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
     HWND existing = FindWindowW(kTrayClassName, nullptr);
     if (existing) {
@@ -517,11 +596,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     return 0;
   }
 
-  const HRESULT comInitializationResult =
-      CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  const HRESULT comInitializationResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   if (FAILED(comInitializationResult)) {
-    MessageBoxW(nullptr,
-                L"Suborno could not initialize its Windows Text Services COM apartment.",
+    MessageBoxW(nullptr, L"Suborno could not initialize its Windows Text Services COM apartment.",
                 L"Suborno", MB_OK | MB_ICONERROR);
     CloseHandle(hMutex);
     return 1;

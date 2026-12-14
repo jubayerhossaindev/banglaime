@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "test_framework.h"
 #include "KhiproEngine.h"
+#include "test_framework.h"
 
 using suborno::engine::KhiproEngine;
 

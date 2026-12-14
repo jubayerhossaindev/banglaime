@@ -6,4 +6,4 @@ std::string LayoutEngine::Convert(std::string_view input) const {
   ime.SwitchToLayout(layout_);
   return ime.ConvertString(input);
 }
-}
+} // namespace suborno::engine

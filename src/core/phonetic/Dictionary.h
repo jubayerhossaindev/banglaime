@@ -12,30 +12,31 @@
 namespace suborno::engine {
 
 class AutoCorrectDictionary {
- public:
+public:
   AutoCorrectDictionary() = default;
 
-  bool LoadFromFile(const std::string& path);
+  bool LoadFromFile(const std::string &path);
   bool LoadFromJsonString(std::string_view jsonContent);
   void Clear();
 
   // Returns true if entry exists. Sets output to mapped string.
-  bool Lookup(std::string_view key, std::string& output) const;
+  bool Lookup(std::string_view key, std::string &output) const;
 
   // Compatibility semantics with ac.json:
   // - If entry exists and input == mapped (e.g. "xD":"xD"), returns true (literal passthrough).
-  // - If entry exists and input != mapped (e.g. "wifi":"waifai"), sets output="waifai" and returns false.
+  // - If entry exists and input != mapped (e.g. "wifi":"waifai"), sets output="waifai" and returns
+  // false.
   // - If not found, sets output=input and returns false.
-  bool ResolveAutoCorrect(std::string_view input, std::string& output, bool enabled) const;
+  bool ResolveAutoCorrect(std::string_view input, std::string &output, bool enabled) const;
 
   void SetEntry(std::string key, std::string value);
   size_t Size() const;
   bool IsLoaded() const;
 
- private:
+private:
   mutable std::shared_mutex mutex_;
   std::unordered_map<std::string, std::string> entries_;
   bool loaded_ = false;
 };
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

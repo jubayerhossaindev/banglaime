@@ -8,19 +8,19 @@
 #include <string>
 
 namespace {
-bool ExpectEqual(const std::string& input,
-                 const std::string& expected,
-                 suborno::engine::KhiproEngine& engine) {
+bool ExpectEqual(const std::string &input, const std::string &expected,
+                 suborno::engine::KhiproEngine &engine) {
   const std::string actual = engine.Convert(input);
-  if (actual == expected) return true;
+  if (actual == expected)
+    return true;
 
-  std::cerr << "Khipro input '" << input << "': expected '" << expected
-            << "', got '" << actual << "'.\n";
+  std::cerr << "Khipro input '" << input << "': expected '" << expected << "', got '" << actual
+            << "'.\n";
   return false;
 }
-}  // namespace
+} // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
   if (argc != 2) {
     std::cerr << "Usage: khipro_port_tests <path-to-bn-khipro.mim>\n";
     return 2;
@@ -28,8 +28,7 @@ int main(int argc, char** argv) {
 
   std::ifstream specFile(argv[1], std::ios::binary);
   if (!specFile) {
-    std::cerr << "Could not open Khipro MIM specification: " << argv[1]
-              << '\n';
+    std::cerr << "Could not open Khipro MIM specification: " << argv[1] << '\n';
     return 2;
   }
 

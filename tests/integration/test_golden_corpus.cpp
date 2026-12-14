@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "test_framework.h"
 #include "ImeEngine.h"
+#include "test_framework.h"
 
 #include <sstream>
 #include <string>
@@ -9,7 +9,7 @@
 using namespace suborno::engine;
 
 namespace {
-std::string ConvertSentenceWordByWord(ImeEngine& ime, const std::string& input) {
+std::string ConvertSentenceWordByWord(ImeEngine &ime, const std::string &input) {
   std::string out;
   std::string token;
   for (char c : input) {
@@ -28,7 +28,7 @@ std::string ConvertSentenceWordByWord(ImeEngine& ime, const std::string& input) 
   }
   return out;
 }
-}  // namespace
+} // namespace
 
 SUBORNO_TEST(GoldenCorpus, BanglaSentencesAndProperNouns) {
   ImeEngine ime;

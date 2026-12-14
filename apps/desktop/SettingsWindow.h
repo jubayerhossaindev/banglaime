@@ -19,16 +19,18 @@
 namespace suborno::app {
 
 class SettingsWindow {
- public:
-  SettingsWindow(HINSTANCE hInst, IAppController* controller);
+public:
+  SettingsWindow(HINSTANCE hInst, IAppController *controller);
   ~SettingsWindow();
 
   void Show(HWND parent);
   void Destroy();
   void RefreshTheme(suborno::engine::ThemeId theme);
-  HWND Hwnd() const noexcept { return hwnd_; }
+  HWND Hwnd() const noexcept {
+    return hwnd_;
+  }
 
- private:
+private:
   enum class Tab { General = 0, Interface = 1, Topbar = 2, Input = 3 };
 
   struct ClickZone {
@@ -45,10 +47,10 @@ class SettingsWindow {
   void OnMouseMove(POINT pt);
   void OnLButtonUp(POINT pt);
   void UpdateSliderFromPoint(int zoneId, POINT pt);
-  void OpenDropdown(int dropdownId, const RECT& boxRc);
+  void OpenDropdown(int dropdownId, const RECT &boxRc);
 
   HINSTANCE hInst_ = nullptr;
-  IAppController* controller_ = nullptr;
+  IAppController *controller_ = nullptr;
   HWND hwnd_ = nullptr;
   UINT dpi_ = 96;
   int width_ = 660;
@@ -71,4 +73,4 @@ class SettingsWindow {
   std::vector<ClickZone> zones_;
 };
 
-}  // namespace suborno::app
+} // namespace suborno::app

@@ -6,9 +6,9 @@
 namespace suborno::engine {
 
 class KeyboardMapper {
- public:
+public:
   static char32_t MapAscii(char ascii);
   static std::string MapLatinText(std::string_view text);
 };
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

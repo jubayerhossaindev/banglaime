@@ -4,35 +4,41 @@
 
 #pragma once
 
-#include <windows.h>
 #include <string>
+#include <windows.h>
 
 namespace suborno::tsf {
 
 class RegKey {
- public:
+public:
   RegKey() = default;
-  ~RegKey() { Close(); }
+  ~RegKey() {
+    Close();
+  }
 
-  RegKey(const RegKey&) = delete;
-  RegKey& operator=(const RegKey&) = delete;
+  RegKey(const RegKey &) = delete;
+  RegKey &operator=(const RegKey &) = delete;
 
-  HKEY Get() const noexcept { return key_; }
-  bool IsOpen() const noexcept { return key_ != nullptr; }
+  HKEY Get() const noexcept {
+    return key_;
+  }
+  bool IsOpen() const noexcept {
+    return key_ != nullptr;
+  }
 
-  LONG Create(HKEY parent, const wchar_t* subKey, REGSAM samDesired = KEY_READ | KEY_WRITE);
-  LONG Open(HKEY parent, const wchar_t* subKey, REGSAM samDesired = KEY_READ);
+  LONG Create(HKEY parent, const wchar_t *subKey, REGSAM samDesired = KEY_READ | KEY_WRITE);
+  LONG Open(HKEY parent, const wchar_t *subKey, REGSAM samDesired = KEY_READ);
   LONG Close();
 
-  LONG QueryString(const wchar_t* valueName, std::wstring& outValue) const;
-  LONG SetString(const wchar_t* valueName, const std::wstring& value, DWORD type = REG_SZ) const;
-  LONG QueryDword(const wchar_t* valueName, DWORD& outValue) const;
-  LONG SetDword(const wchar_t* valueName, DWORD value) const;
+  LONG QueryString(const wchar_t *valueName, std::wstring &outValue) const;
+  LONG SetString(const wchar_t *valueName, const std::wstring &value, DWORD type = REG_SZ) const;
+  LONG QueryDword(const wchar_t *valueName, DWORD &outValue) const;
+  LONG SetDword(const wchar_t *valueName, DWORD value) const;
 
-  static LONG RecurseDeleteKey(HKEY parent, const wchar_t* subKey);
+  static LONG RecurseDeleteKey(HKEY parent, const wchar_t *subKey);
 
- private:
+private:
   HKEY key_ = nullptr;
 };
 
-}  // namespace suborno::tsf
+} // namespace suborno::tsf

@@ -4,8 +4,8 @@
 
 #pragma once
 
-#include "Private.h"
 #include "../../../../core/common/Types.h"
+#include "Private.h"
 
 #include <functional>
 #include <string>
@@ -14,35 +14,45 @@
 namespace suborno::tsf {
 
 class CandidateWindow {
- public:
+public:
   using SelectCallback = std::function<void(size_t index)>;
 
-  static CandidateWindow& GetInstance();
+  static CandidateWindow &GetInstance();
 
   BOOL Create(HWND parent = nullptr);
   void Destroy();
   void Show();
   void Hide();
-  bool IsVisible() const noexcept { return visible_; }
+  bool IsVisible() const noexcept {
+    return visible_;
+  }
 
-  void ApplySettings(const suborno::engine::SettingsState& settings);
-  void SetOnSelect(SelectCallback cb) { onSelect_ = std::move(cb); }
-  void SetCandidates(const std::vector<std::wstring>& candidates);
+  void ApplySettings(const suborno::engine::SettingsState &settings);
+  void SetOnSelect(SelectCallback cb) {
+    onSelect_ = std::move(cb);
+  }
+  void SetCandidates(const std::vector<std::wstring> &candidates);
   void ClearCandidates();
 
   void SetSelectedIndex(int index);
-  int GetSelectedIndex() const noexcept { return selectedIndex_; }
-  size_t GetCandidateCount() const noexcept { return candidates_.size(); }
+  int GetSelectedIndex() const noexcept {
+    return selectedIndex_;
+  }
+  size_t GetCandidateCount() const noexcept {
+    return candidates_.size();
+  }
   std::wstring GetCandidate(size_t index) const;
 
   void SelectNext();
   void SelectPrev();
 
-  void MoveToComposition(TfEditCookie ec, ITfContext* pContext, ITfComposition* pComposition);
+  void MoveToComposition(TfEditCookie ec, ITfContext *pContext, ITfComposition *pComposition);
 
- private:
+private:
   CandidateWindow() = default;
-  ~CandidateWindow() { Destroy(); }
+  ~CandidateWindow() {
+    Destroy();
+  }
 
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
   void OnPaint(HWND hwnd);
@@ -64,7 +74,8 @@ class CandidateWindow {
   int height_ = 64;
 
   suborno::engine::ThemeId theme_ = suborno::engine::ThemeId::Default;
-  suborno::engine::CandidateOrientation orientation_ = suborno::engine::CandidateOrientation::Vertical;
+  suborno::engine::CandidateOrientation orientation_ =
+      suborno::engine::CandidateOrientation::Vertical;
   bool fixedHeight_ = true;
   bool useOsDefaultFont_ = true;
   bool followMousePointer_ = true;
@@ -72,4 +83,4 @@ class CandidateWindow {
   SelectCallback onSelect_;
 };
 
-}  // namespace suborno::tsf
+} // namespace suborno::tsf

@@ -13,15 +13,17 @@
 namespace suborno::engine {
 
 class KhiproEngine {
- public:
+public:
   KhiproEngine() = default;
-  bool LoadFromFile(const std::string& mimPath);
+  bool LoadFromFile(const std::string &mimPath);
   bool LoadFromSpec(std::string_view specText);
-  bool IsLoaded() const noexcept { return loaded_; }
+  bool IsLoaded() const noexcept {
+    return loaded_;
+  }
 
   std::string Convert(std::string_view input) const;
 
- private:
+private:
   enum class ConditionType { Always, Equals, And, Or };
 
   struct Condition {
@@ -79,11 +81,11 @@ class KhiproEngine {
   };
 
   class Parser {
-   public:
+  public:
     explicit Parser(std::string_view text) : text_(text) {}
     std::vector<Sexp> ParseAll();
 
-   private:
+  private:
     bool SkipWs();
     Sexp ReadExpr();
     std::string ReadString();
@@ -93,25 +95,22 @@ class KhiproEngine {
     size_t idx_ = 0;
   };
 
-  void Build(const std::vector<Sexp>& root);
-  void ParseMaps(const std::vector<Sexp>& nodes);
-  void ParseStates(const std::vector<Sexp>& nodes);
-  Action ParseAction(const Sexp& node, bool* ok) const;
-  std::shared_ptr<Condition> ParseCondition(const Sexp& node) const;
+  void Build(const std::vector<Sexp> &root);
+  void ParseMaps(const std::vector<Sexp> &nodes);
+  void ParseStates(const std::vector<Sexp> &nodes);
+  Action ParseAction(const Sexp &node, bool *ok) const;
+  std::shared_ptr<Condition> ParseCondition(const Sexp &node) const;
 
-  std::pair<const MapEntry*, const StateRule*> FindMatch(const StateDef& state,
-                                                         std::string_view input,
-                                                         size_t index) const;
-  void ApplyEntryActions(EvalState& st) const;
-  void ExecuteActions(const std::vector<Action>& actions,
-                      EvalState& st,
-                      std::u32string& out,
-                      size_t& cursor) const;
-  bool EvalCond(const Condition& cond, const EvalState& st) const;
+  std::pair<const MapEntry *, const StateRule *>
+  FindMatch(const StateDef &state, std::string_view input, size_t index) const;
+  void ApplyEntryActions(EvalState &st) const;
+  void ExecuteActions(const std::vector<Action> &actions, EvalState &st, std::u32string &out,
+                      size_t &cursor) const;
+  bool EvalCond(const Condition &cond, const EvalState &st) const;
 
   std::unordered_map<std::string, std::vector<MapEntry>> maps_;
   std::unordered_map<std::string, StateDef> states_;
   bool loaded_ = false;
 };
 
-}  // namespace suborno::engine
+} // namespace suborno::engine

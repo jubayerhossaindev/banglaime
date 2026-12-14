@@ -1,11 +1,33 @@
 name: Static Analysis
+
 on:
   push:
   pull_request:
+
 jobs:
   analyze:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: cmake -S . -B build/tests -G "Unix Makefiles"
-      - run: cmake --build build/tests -j2
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-tools cmake ninja-build
+
+      - name: Configure CMake (portable build for compile commands)
+        run: |
+          cmake -S . -B build/tests -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+      - name: Build
+        run: cmake --build build/tests -j2
+
+      - name: Clang format check
+        run: |
+          find src tests apps benchmarks -name '*.cpp' -o -name '*.h' | xargs clang-format --dry-run --Werror
+
+      - name: Clang tidy (portable code)
+        run: |
+          clang-tidy -p build/tests \
+            $(find src/core tests -name '*.cpp' ! -path '*windows*') \
+            --header-filter='(^|/)(engine|apps|platform)/' 2>&1 | grep -E 'error:|warning:' || true

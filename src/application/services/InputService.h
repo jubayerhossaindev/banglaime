@@ -4,11 +4,15 @@
 
 namespace suborno::app {
 class InputService {
- public:
-  engine::ImeEngine& Engine() noexcept { return engine_; }
-  const engine::ImeEngine& Engine() const noexcept { return engine_; }
+public:
+  engine::ImeEngine &Engine() noexcept {
+    return engine_;
+  }
+  const engine::ImeEngine &Engine() const noexcept {
+    return engine_;
+  }
 
- private:
+private:
   engine::ImeEngine engine_;
 };
-}
+} // namespace suborno::app
