@@ -96,6 +96,60 @@ HRESULT QueryActiveInputProfileFresh(
   return result;
 }
 
+bool IsExpectedActiveSubornoProfile(
+    const TF_INPUTPROCESSORPROFILE& profile,
+    REFGUID expectedProfile) noexcept {
+  return profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+      profile.langid == TEXTSERVICE_LANGID &&
+      IsEqualCLSID(profile.clsid, SubornoTSFCLSID) &&
+      IsEqualGUID(profile.guidProfile, expectedProfile) &&
+      (profile.dwFlags & TF_IPP_FLAG_ACTIVE) != 0 &&
+      (profile.dwFlags & TF_IPP_FLAG_ENABLED) != 0;
+}
+
+bool WaitForActiveSubornoProfile(
+    REFGUID expectedProfile, DWORD timeoutMilliseconds = 10000) noexcept {
+  // Do not verify activation with GetActiveLanguageProfile from the caller's
+  // own text-service context. Observe the actual active keyboard profile
+  // through a fresh profile-manager instance, matching the independent
+  // observer check used by Windows TSF clients.
+  const ULONGLONG deadline = GetTickCount64() + timeoutMilliseconds;
+  ULONGLONG firstMatchAt = 0;
+  unsigned consecutiveMatches = 0;
+  do {
+    TF_INPUTPROCESSORPROFILE active{};
+    const HRESULT queryResult = QueryActiveInputProfileFresh(active);
+    const ULONGLONG now = GetTickCount64();
+    if (queryResult == S_OK &&
+        IsExpectedActiveSubornoProfile(active, expectedProfile)) {
+      if (consecutiveMatches == 0) firstMatchAt = now;
+      ++consecutiveMatches;
+      if (consecutiveMatches >= 3 && now - firstMatchAt >= 1000ULL) {
+        return true;
+      }
+    } else {
+      consecutiveMatches = 0;
+      firstMatchAt = 0;
+    }
+
+    if (now >= deadline) break;
+    const DWORD remaining = static_cast<DWORD>(
+        (deadline - now) > 100ULL ? 100ULL : (deadline - now));
+    MsgWaitForMultipleObjectsEx(0, nullptr, remaining, QS_ALLINPUT,
+                                MWMO_INPUTAVAILABLE);
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+      if (message.message == WM_QUIT) {
+        PostQuitMessage(static_cast<int>(message.wParam));
+        return false;
+      }
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+  } while (GetTickCount64() <= deadline);
+  return false;
+}
+
 bool WaitForActiveInputProfile(
     const TF_INPUTPROCESSORPROFILE& expected,
     DWORD timeoutMilliseconds = 3000) noexcept {
@@ -360,10 +414,10 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
   LANGID activationLanguageId = 0;
   if (SUCCEEDED(result)) {
     result = GetCurrentInputLanguage(&activationLanguageId);
-    if (result != S_OK) {
-      result = FAILED(result) ? result : HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
-    } else if (activationLanguageId != TEXTSERVICE_LANGID &&
-               activationLanguageId != ENGLISH_COMPAT_TEXTSERVICE_LANGID) {
+    if (result == S_OK && activationLanguageId != TEXTSERVICE_LANGID) {
+      // BornoTSF owns a Bengali (Bangladesh) profile. TSF cannot immediately
+      // activate it while an unrelated input language (for example en-US)
+      // is current. Do not synthesize a 0x0409 profile alias.
       result = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     }
   }
@@ -376,14 +430,16 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
     if (FAILED(captureResult) && captureResult != S_FALSE) {
       result = captureResult;
     } else {
+      TF_INPUTPROCESSORPROFILE activeSubornoProfile{};
+      const HRESULT activeSubornoResult =
+          QueryActiveInputProfileFresh(activeSubornoProfile);
       const bool isAlreadyActive =
-          hadPreviousProfile &&
-          previousProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
-          previousProfile.langid == activationLanguageId &&
-          IsEqualCLSID(previousProfile.clsid, SubornoTSFCLSID) &&
-          IsEqualGUID(previousProfile.guidProfile, *guid);
+          activeSubornoResult == S_OK &&
+          IsExpectedActiveSubornoProfile(activeSubornoProfile, *guid);
 
-      if (isAlreadyActive) {
+      if (FAILED(activeSubornoResult) && activeSubornoResult != S_FALSE) {
+        result = activeSubornoResult;
+      } else if (isAlreadyActive) {
         result = manager->DeactivateProfile(
             TF_PROFILETYPE_INPUTPROCESSOR, activationLanguageId,
             SubornoTSFCLSID, *guid, nullptr, TF_IPPMF_FORSESSION);
@@ -397,7 +453,14 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
           // DeactivateProfile has already succeeded).
           result = E_FAIL;
         } else {
-          constexpr DWORD flags = TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION;
+          // GetCurrentInputLanguage above has already required LANGID 0x0845.
+          // The caller requests/establishes that input language before this
+          // activation. Do not defer the profile for other desktop threads:
+          // TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE would mark it for a later
+          // language switch instead of selecting it for the current session.
+          // The US HKL remains the registered substitute for physical keys.
+          constexpr DWORD flags =
+              TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION;
           result = manager->ActivateProfile(
               TF_PROFILETYPE_INPUTPROCESSOR, activationLanguageId,
               SubornoTSFCLSID, *guid, nullptr, flags);
@@ -409,15 +472,9 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
         }
       }
 
-      if (result == S_OK && injectionMode != 2) {
-        TF_INPUTPROCESSORPROFILE expectedProfile{};
-        expectedProfile.dwProfileType = TF_PROFILETYPE_INPUTPROCESSOR;
-        expectedProfile.langid = activationLanguageId;
-        expectedProfile.clsid = SubornoTSFCLSID;
-        expectedProfile.guidProfile = *guid;
-        if (!WaitForActiveInputProfile(expectedProfile)) {
-          result = HRESULT_FROM_WIN32(ERROR_RETRY);
-        }
+      if (result == S_OK && injectionMode != 2 &&
+          !WaitForActiveSubornoProfile(*guid)) {
+        result = HRESULT_FROM_WIN32(ERROR_RETRY);
       }
 
       // Restore the exact previous profile after any real activation failure,

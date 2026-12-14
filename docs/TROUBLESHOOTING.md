@@ -2,18 +2,19 @@
 
 ## 1. Suborno Does Not Appear in Windows Language Bar (`Win + Space`)
 
-Suborno is registered under **English (United States)** (`0x0409`); a Bengali Windows language pack is not required. Check the English (United States) input methods in Windows Language & region settings.
+Suborno is registered under **Bangla (Bangladesh)** (`0x0845`) and uses the built-in English (US) keyboard (`00000409`) only as its substitute layout. A hidden English TSF alias is not created. Select the registered Bangla (Bangladesh) → Suborno profile in the Windows input selector. An English-current (`0x0409`) session cannot immediately activate the Bengali `0x0845` profile.
 
 1. Verify `SubornoTSF.dll` is registered for 64-bit COM/TSF in an **Elevated Command Prompt**:
    ```bat
    reg query "HKCR\CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\InProcServer32"
-   reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\LanguageProfile\0x00000409" /s
+   reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\LanguageProfile\0x00000845" /s
    ```
 2. If keys are missing, re-register cleanly from the installation folder (Administrator prompt):
    ```bat
    regsvr32 "C:\Program Files\Suborno\SubornoTSF.dll"
    ```
-3. Restart `ctfmon.exe` or sign out and back in if Windows TSF cache is stale.
+3. Confirm the active Windows input language is Bangla (Bangladesh) (`0x0845`), not English (US) (`0x0409`). The US keyboard is the substitute physical layout; it does not change the Bengali profile LANGID.
+4. Restart `ctfmon.exe` or sign out and back in if Windows TSF cache is stale.
 
 ## 2. Bangla Text Appears Garbled or Missing Conjuncts in Specific Fonts
 

@@ -44,9 +44,11 @@ Suborno IME separates **pure Bangla Unicode text processing** from **Windows TSF
 ## 3. TSF Registration Model
 
 - **CLSID (`SubornoTSFCLSID`)**: `{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}`
-- **Language ID**: `TEXTSERVICE_LANGID` resolves to English (United States), `0x0409`. All five Suborno TSF profiles are registered only under this existing Windows language.
-- **Keyboard mapping**: The built-in English (US) keyboard HKL is used for physical-key translation. It does not install or register any additional Windows language.
-- **Registration scope**: Registration, profile-state inspection, and unregistration operate only on the five Suborno profiles under `0x0409`; no cross-language migration or legacy-language cleanup is performed.
+- **Language ID**: `TEXTSERVICE_LANGID` is `MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH)`, which is `0x0845`. All five Suborno TSF profiles register only under Bangla (Bangladesh), matching BornoTSF.
+- **Substitute keyboard**: Each Bengali profile uses the built-in English (US) keyboard HKL `00000409` through the TSF substitute-layout field. This does not register an English TSF alias or install a language pack.
+- **Registration scope**: Registration, enablement, profile-state inspection, and unregistration operate only on the five Bengali `0x0845` profiles. The Windows input selector must select this Bengali language profile before TSF activates it; Suborno does not force an unrelated `0x0409` session into Bengali.
+- **Language Bar**: A native `ITfLangBarItemButton` (`GUID_LBI_INPUTMODE`) is added with `ITfLangBarItemMgr::AddItem`, `TF_LBI_STYLE_SHOWNINTRAY`, keyboard-open/conversion compartment subscriptions, and the Suborno layout menu.
+- **Installer behavior**: The installer does not add or remove user-language-list entries and does not install a Bengali language pack.
 - **Profile GUIDs** (five independent TSF profiles, same model as BornoTSF):
   - Borno Phonetic: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`
   - Avro Phonetic: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}`

@@ -3,6 +3,7 @@
 // Derived from BornoTSF (Copyright (C) 2026 Jayed Ahsan Saad)
 
 #include "SubornoTSF.h"
+#include "LanguageBar.h"
 #include "DisplayAttribute.h"
 #include "CandidateWindow.h"
 #include "Compartment.h"
@@ -20,7 +21,8 @@ namespace suborno::tsf {
 
 namespace {
 
-void TraceTsfActivation(const char* phase, HRESULT result = S_OK, WPARAM key = 0) {
+void TraceTsfActivation(const char* phase, HRESULT result = S_OK,
+                        WPARAM key = 0, const GUID* profile = nullptr) {
   // Resolve the opt-in diagnostic destination once. In normal installations
   // this leaves the hot keyboard path with only a cached empty-string check.
   static const std::wstring diagnosticPath = [] {
@@ -32,10 +34,31 @@ void TraceTsfActivation(const char* phase, HRESULT result = S_OK, WPARAM key = 0
   }();
   if (diagnosticPath.empty()) return;
 
-  char line[256]{};
+  char executablePath[MAX_PATH]{};
+  (void)GetModuleFileNameA(nullptr, executablePath, ARRAYSIZE(executablePath));
+  DWORD sessionId = 0;
+  (void)ProcessIdToSessionId(GetCurrentProcessId(), &sessionId);
+
+  char profileText[40]{};
+  if (profile) {
+    wchar_t wideProfileText[40]{};
+    if (StringFromGUID2(*profile, wideProfileText,
+                        static_cast<int>(ARRAYSIZE(wideProfileText))) > 0) {
+      (void)WideCharToMultiByte(CP_UTF8, 0, wideProfileText, -1,
+                                profileText, static_cast<int>(ARRAYSIZE(profileText)),
+                                nullptr, nullptr);
+    }
+  }
+
+  char line[640]{};
   const int lineLength = std::snprintf(
-      line, sizeof(line), "%s hr=0x%08lX key=0x%08llX\n", phase,
-      static_cast<unsigned long>(result), static_cast<unsigned long long>(key));
+      line, sizeof(line),
+      "pid=%lu tid=%lu session=%lu exe=%s %s hr=0x%08lX key=0x%08llX%s%s\n",
+      static_cast<unsigned long>(GetCurrentProcessId()),
+      static_cast<unsigned long>(GetCurrentThreadId()),
+      static_cast<unsigned long>(sessionId), executablePath, phase,
+      static_cast<unsigned long>(result), static_cast<unsigned long long>(key),
+      profile ? " profile=" : "", profile ? profileText : "");
   if (lineLength <= 0 || static_cast<size_t>(lineLength) >= sizeof(line)) return;
 
   HANDLE file = CreateFileW(diagnosticPath.c_str(), FILE_APPEND_DATA,
@@ -284,6 +307,13 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClien
   }
   TraceTsfActivation("InitFunctionProvider succeeded");
 
+  if (!InitLanguageBarItem()) {
+    TraceTsfActivation("InitLanguageBarItem failed", E_FAIL);
+    Deactivate();
+    return E_FAIL;
+  }
+  TraceTsfActivation("InitLanguageBarItem succeeded");
+
   ITfDocumentMgr* pDocMgrFocus = nullptr;
   if (SUCCEEDED(pThreadMgr_->GetFocus(&pDocMgrFocus)) && pDocMgrFocus) {
     InitTextEditSink(pDocMgrFocus);
@@ -330,6 +360,7 @@ STDMETHODIMP SubornoTSF::Deactivate() {
   CandidateWindow::GetInstance().Destroy();
 
   UninitFunctionProvider();
+  UninitLanguageBarItem();
   InitTextEditSink(nullptr);
   UninitThreadFocusSink();
   UninitActiveLanguageProfileNotifySink();
@@ -349,23 +380,40 @@ STDMETHODIMP SubornoTSF::Deactivate() {
     pThreadMgr_->Release();
     pThreadMgr_ = nullptr;
   }
+  if (pDocMgrLastFocused_) {
+    pDocMgrLastFocused_->Release();
+    pDocMgrLastFocused_ = nullptr;
+  }
   tfClientId_ = TF_CLIENTID_NULL;
   return S_OK;
 }
 
-STDMETHODIMP SubornoTSF::OnInitDocumentMgr(_In_ ITfDocumentMgr* /*pDocMgr*/) { return S_OK; }
-STDMETHODIMP SubornoTSF::OnUninitDocumentMgr(_In_ ITfDocumentMgr* /*pDocMgr*/) { return S_OK; }
+STDMETHODIMP SubornoTSF::OnInitDocumentMgr(_In_ ITfDocumentMgr* /*pDocMgr*/) { return E_NOTIMPL; }
+STDMETHODIMP SubornoTSF::OnUninitDocumentMgr(_In_ ITfDocumentMgr* /*pDocMgr*/) { return E_NOTIMPL; }
 
 STDMETHODIMP SubornoTSF::OnSetFocus(_In_ ITfDocumentMgr* pDocMgrFocus,
                                     _In_ ITfDocumentMgr* /*pDocMgrPrevFocus*/) {
   TraceTsfActivation(pDocMgrFocus ? "OnSetFocus document manager" :
                                      "OnSetFocus null document manager");
   InitTextEditSink(pDocMgrFocus);
+  UpdateLanguageBarOnSetFocus(pDocMgrFocus);
+  if (pDocMgrFocus && pThreadMgr_) {
+    Compartment keyboardOpen(
+        pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
+    (void)keyboardOpen.SetBool(TRUE);
+  }
+
+  if (pDocMgrLastFocused_) {
+    pDocMgrLastFocused_->Release();
+    pDocMgrLastFocused_ = nullptr;
+  }
+  pDocMgrLastFocused_ = pDocMgrFocus;
+  if (pDocMgrLastFocused_) pDocMgrLastFocused_->AddRef();
   return S_OK;
 }
 
-STDMETHODIMP SubornoTSF::OnPushContext(_In_ ITfContext* /*pContext*/) { return S_OK; }
-STDMETHODIMP SubornoTSF::OnPopContext(_In_ ITfContext* /*pContext*/) { return S_OK; }
+STDMETHODIMP SubornoTSF::OnPushContext(_In_ ITfContext* /*pContext*/) { return E_NOTIMPL; }
+STDMETHODIMP SubornoTSF::OnPopContext(_In_ ITfContext* /*pContext*/) { return E_NOTIMPL; }
 
 STDMETHODIMP SubornoTSF::OnEndEdit(_In_ ITfContext* /*pContext*/,
                                    TfEditCookie /*ecReadOnly*/,
@@ -731,7 +779,7 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid,
                                      _In_ BOOL isActivated) {
   TraceTsfActivation(isActivated ? "OnActivated profile enabled" :
                                    "OnActivated profile disabled",
-                     S_OK, guidProfile.Data1);
+                     S_OK, guidProfile.Data1, &guidProfile);
   if (!IsEqualCLSID(clsid, SubornoTSFCLSID)) return S_OK;
 
   using suborno::engine::LayoutId;
@@ -767,7 +815,11 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid,
     CandidateWindow::GetInstance().ApplySettings(settings);
     SyncGlobalSettings();
     SettingsStore::NotifySettingsChanged();
+  }
 
+  if (languageBarItem_) {
+    languageBarItem_->SetStatus(TF_LBI_STATUS_HIDDEN, isActivated ? FALSE : TRUE);
+    languageBarItem_->UpdateIcon();
   }
   return S_OK;
 }
@@ -843,6 +895,7 @@ void SubornoTSF::ToggleImeFromUi() {
     Compartment compOpen(pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
     compOpen.SetBool(engine_.GetSettings().imeEnabled ? TRUE : FALSE);
   }
+  if (languageBarItem_) languageBarItem_->UpdateIcon();
 }
 
 void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
@@ -861,6 +914,7 @@ void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
   }
   SyncGlobalSettings();
   SettingsStore::NotifySettingsChanged();
+  if (languageBarItem_) languageBarItem_->UpdateIcon();
 }
 
 HRESULT SubornoTSF::EnsureComposition(TfEditCookie ec, ITfContext* pContext) {
@@ -1378,6 +1432,86 @@ void SubornoTSF::UninitFunctionProvider() {
       pSourceSingle) {
     pSourceSingle->UnadviseSingleSink(tfClientId_, IID_ITfFunctionProvider);
     pSourceSingle->Release();
+  }
+}
+
+bool SubornoTSF::InitLanguageBarItem() {
+  if (languageBarItem_) return true;
+  if (!pThreadMgr_) return false;
+
+  auto* item = new (std::nothrow) LanguageBarItem(
+      [this] { return engine_.GetSettings(); },
+      [this](suborno::engine::LayoutId layout) { SwitchLayoutFromUi(layout); },
+      [this] { ToggleImeFromUi(); });
+  if (!item) return false;
+
+  const HRESULT hr = item->Initialize(pThreadMgr_, tfClientId_);
+  if (FAILED(hr)) {
+    item->CleanUp();
+    item->Release();
+    return false;
+  }
+
+  languageBarItem_ = item;
+
+  // Match BornoTSF's ActivateEx startup path exactly: OnActivated may have
+  // fired before the Language Bar item existed, so query the active profile
+  // for this text service by CLSID (not the caller's generic keyboard profile).
+  ITfInputProcessorProfiles* languageProfiles = nullptr;
+  const HRESULT profilesResult = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfiles,
+      reinterpret_cast<void**>(&languageProfiles));
+  if (SUCCEEDED(profilesResult) && languageProfiles) {
+    LANGID activeLanguage = 0;
+    GUID activeGuid = GUID_NULL;
+    const HRESULT activeResult = languageProfiles->GetActiveLanguageProfile(
+        SubornoTSFCLSID, &activeLanguage, &activeGuid);
+    languageProfiles->Release();
+
+    const bool isSubornoProfile =
+        activeResult == S_OK && activeLanguage == TEXTSERVICE_LANGID;
+
+    if (isSubornoProfile) {
+      (void)OnActivated(SubornoTSFCLSID, activeGuid, TRUE);
+    } else {
+      languageBarItem_->SetStatus(TF_LBI_STATUS_HIDDEN, TRUE);
+      languageBarItem_->UpdateIcon();
+    }
+  } else {
+    languageBarItem_->SetStatus(TF_LBI_STATUS_HIDDEN, TRUE);
+    languageBarItem_->UpdateIcon();
+  }
+  return true;
+}
+
+void SubornoTSF::UninitLanguageBarItem() noexcept {
+  if (!languageBarItem_) return;
+  languageBarItem_->SetStatus(TF_LBI_STATUS_HIDDEN, TRUE);
+  languageBarItem_->CleanUp();
+  languageBarItem_->Release();
+  languageBarItem_ = nullptr;
+}
+
+void SubornoTSF::UpdateLanguageBarOnSetFocus(
+    ITfDocumentMgr* documentManager) noexcept {
+  BOOL disableButtons = TRUE;
+  if (documentManager) {
+    IEnumTfContexts* contexts = nullptr;
+    const HRESULT enumResult = documentManager->EnumContexts(&contexts);
+    if (SUCCEEDED(enumResult) && contexts) {
+      ITfContext* context = nullptr;
+      ULONG fetched = 0;
+      const HRESULT nextResult = contexts->Next(1, &context, &fetched);
+      disableButtons = FAILED(nextResult) || fetched != 1 || !context;
+      if (context) context->Release();
+      contexts->Release();
+    }
+  }
+
+  if (languageBarItem_) {
+    languageBarItem_->SetStatus(
+        TF_LBI_STATUS_DISABLED, disableButtons ? TRUE : FALSE);
   }
 }
 

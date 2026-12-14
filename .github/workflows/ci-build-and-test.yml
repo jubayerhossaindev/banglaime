@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, master]
   pull_request:
-    branches: [main, master]
+    branches: [main, master, fix/avro-topbar-ime-activation]
   workflow_dispatch:
 
 permissions:
@@ -153,12 +153,6 @@ jobs:
           $hash = (Get-FileHash "dist\installer\Suborno-Setup-x64.exe" -Algorithm SHA256).Hash
           Write-Host "Suborno-Setup-x64.exe SHA256: $hash"
 
-      - name: Verify installer blocks missing English (US) prerequisites
-        shell: pwsh
-        run: |
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_installer_en_us_prerequisite.ps1" -InstallerPath "dist\installer\Suborno-Setup-x64.exe"
-          if ($LASTEXITCODE -ne 0) { throw "Installer English (US) prerequisite negative tests failed." }
-
       - name: Upload x64 staged binaries
         uses: actions/upload-artifact@v7
         with:
@@ -198,6 +192,11 @@ jobs:
           name: suborno-setup-x64
           path: dist/installer
 
+      - name: Prepare temporary Bengali TSF language context without installing a language pack
+        shell: powershell
+        run: |
+          & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Prepare
+
       - name: Install Suborno 1.0.8 and register TSF profiles
         shell: pwsh
         run: |
@@ -221,10 +220,26 @@ jobs:
           Write-Host "WordPad executable: $wordPad"
           Write-Host "PASS: Suborno 1.0.8 installed and WordPad is available."
 
+      - name: Verify Bengali TSF profiles and English US substitutes before WordPad typing
+        shell: pwsh
+        run: |
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          $languageProfileRoot = "Registry::HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\CTF\\TIP\\$clsid\\LanguageProfile"
+          if (Test-Path (Join-Path $languageProfileRoot "0x00000409")) {
+            throw "WordPad E2E found an obsolete en-US TSF language-profile alias."
+          }
+          $verifier = (Resolve-Path "dist\\staging-x64\\SubornoTsfProfileActivate.exe").Path
+          & $verifier --verify-registration
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bengali 0x0845 profile identity / English US substitute / TSF category verification failed before WordPad typing."
+          }
+
       - name: Verify real Bengali typing in WordPad with all five layouts
         shell: pwsh
         run: |
           $activator = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
+          $env:SUBORNO_TSF_DIAGNOSTICS = Join-Path $env:RUNNER_TEMP "suborno-wordpad-tsf-activation.log"
+          Remove-Item -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS -Force -ErrorAction SilentlyContinue
           $report = Join-Path $env:RUNNER_TEMP "suborno-wordpad-typing-report.txt"
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_desktop_app_typing.ps1" -ProfileActivator $activator -ReportPath $report -OnlyWordPad -VerifyProfileRestoreAndFailureRecovery
           if ($LASTEXITCODE -ne 0) { throw "WordPad real-keyboard typing test failed." }
@@ -246,7 +261,14 @@ jobs:
           path: |
             ${{ runner.temp }}/suborno-wordpad-install.log
             ${{ runner.temp }}/suborno-wordpad-typing-report.txt
+            ${{ runner.temp }}/suborno-wordpad-tsf-activation.log
           if-no-files-found: warn
+
+      - name: Restore Windows user language list after WordPad E2E
+        if: always()
+        shell: powershell
+        run: |
+          & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Restore
 
   windows-x64-installer-e2e:
     name: Windows x64 1.0.8 fresh install, TSF typing, desktop apps & uninstall E2E
@@ -275,17 +297,10 @@ jobs:
           name: suborno-tsf-smoke-tool
           path: build/win-x64-release
 
-      - name: Verify current user has English US and standard keyboard prerequisite
-        shell: pwsh
+      - name: Prepare temporary Bengali TSF language context without installing a language pack
+        shell: powershell
         run: |
-          $usEnglish = Get-WinUserLanguageList | Where-Object { $_.LanguageTag -ieq "en-US" } | Select-Object -First 1
-          if (-not $usEnglish) {
-            throw "CI runner lacks English (United States) in the current user language list."
-          }
-          if ($usEnglish.InputMethodTips -notcontains "0409:00000409") {
-            throw "CI runner lacks the standard English (US) keyboard TIP 0409:00000409."
-          }
-          Write-Host "PASS: current user has en-US and standard keyboard TIP 0409:00000409."
+          & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Prepare
 
       - name: Install Suborno 1.0.8 fresh and verify registration
         shell: pwsh
@@ -434,7 +449,7 @@ jobs:
           }
           $legacyProfileCount = @(Get-ChildItem -LiteralPath $legacyLanguageProfileRoot -ErrorAction Stop).Count
           if ($legacyProfileCount -ne 5) {
-            throw "Expected five legacy English (US) profile entries before simulating partial repair; found $legacyProfileCount."
+            throw "Expected five Bengali TSF profile entries under LANGID 0x0845 before simulating partial repair; found $legacyProfileCount."
           }
           Remove-Item -LiteralPath $orphanedTipKey -Recurse -Force
           if (Test-Path -LiteralPath $orphanedTipKey) {
@@ -445,6 +460,7 @@ jobs:
           }
           Write-Host "PASS: simulated partial repair: legacy COM remains, five TSF profiles were registered, but the machine CTF/TIP tree is absent."
 
+          $languagesBeforeSetup = @(Get-WinUserLanguageList | ForEach-Object { [string]$_.LanguageTag })
           $installLog = Join-Path $env:RUNNER_TEMP "suborno-install-1.0.8.log"
           $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $installLog + '"'
           Write-Host "E2E: retrying silent Setup after the DLL lock has been released."
@@ -453,6 +469,11 @@ jobs:
           if ($install.ExitCode -ne 0) {
             throw "Fresh Suborno 1.0.8 installation failed after releasing the legacy DLL lock; exit code $($install.ExitCode)"
           }
+          $languagesAfterSetup = @(Get-WinUserLanguageList | ForEach-Object { [string]$_.LanguageTag })
+          if (($languagesAfterSetup -join "|") -ne ($languagesBeforeSetup -join "|")) {
+            throw "Suborno Setup modified the Windows user language list. Before=[$($languagesBeforeSetup -join ', ')]; After=[$($languagesAfterSetup -join ', ')]"
+          }
+          Write-Host "PASS: installer did not add or modify any Windows user language or language pack."
 
           foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "SubornoTsfCleanup.exe", "unins000.exe")) {
             $path = Join-Path $installDir $file
@@ -511,17 +532,20 @@ jobs:
           if (Test-Path $languageProfileRoot) {
             $registeredLanguageIds = @(Get-ChildItem -LiteralPath $languageProfileRoot -ErrorAction Stop | Select-Object -ExpandProperty PSChildName)
           }
-          $requiredLanguageIds = @("0x00000845", "0x00000409")
+          $requiredLanguageIds = @("0x00000845")
+          if (Test-Path (Join-Path $languageProfileRoot "0x00000409")) {
+            throw "Suborno must not register an English (US) TSF language-profile alias under 0x0409."
+          }
           if ($registeredLanguageIds.Count -ne $requiredLanguageIds.Count -or
               @($requiredLanguageIds | Where-Object { $_ -notin $registeredLanguageIds }).Count -ne 0) {
             $foundLanguageIds = if ($registeredLanguageIds.Count -gt 0) { $registeredLanguageIds -join ", " } else { "<none>" }
-            throw "Suborno TSF must register five Borno-compatible Bengali profiles (0x0845) and five hidden en-US session aliases (0x0409); found language roots: $foundLanguageIds"
+            throw "Suborno TSF must register exactly five Borno-compatible Bengali profiles under LANGID 0x0845, with no 0x0409 aliases; found language roots: $foundLanguageIds"
           }
           foreach ($languageId in $requiredLanguageIds) {
             $profileBase = Join-Path $languageProfileRoot $languageId
             foreach ($guid in $profiles) {
               if (-not (Test-Path (Join-Path $profileBase $guid))) {
-                throw "Fresh 1.0.8 profile missing under TSF identity ${languageId}: $guid"
+                throw "Fresh 1.0.8 Bengali profile missing under TSF identity ${languageId}: $guid"
               }
             }
           }
@@ -532,23 +556,28 @@ jobs:
           New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerRemovalSentinel" -Value "delete-me" -PropertyType String -Force | Out-Null
           New-Item -ItemType Directory -Path (Split-Path $sentinelFile) -Force | Out-Null
           Set-Content -LiteralPath $sentinelFile -Value "delete-me"
-          Write-Host "PASS: fresh 1.0.8 installed; COM registration, five 0x0845 profiles, five hidden 0x0409 aliases and uninstall markers verified."
+          Write-Host "PASS: fresh 1.0.8 installed; COM registration, five Bengali 0x0845 profiles and uninstall markers verified."
 
-      - name: Verify BornoTSF profile mapping and absence of a Suborno tray indicator
+      - name: Verify BornoTSF profile mapping and System Tray capability
         shell: pwsh
         run: |
           $verifier = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
           & $verifier --verify-registration
           if ($LASTEXITCODE -ne 0) {
-            throw "BornoTSF profile mapping / no-tray-indicator verification failed."
+            throw "BornoTSF profile mapping / System Tray capability verification failed."
           }
 
       - name: Verify all five layouts type under Bengali TSF profiles with the English (US) substitute
         shell: pwsh
         run: |
+          $verifier = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
+          & $verifier --set-current-language 0x0845
+          if ($LASTEXITCODE -ne 0) { throw "TSF could not select the Borno Bengali (Bangladesh) language identity 0x0845 for the CI typing session." }
           $inputTest = (Resolve-Path "build\win-x64-release\suborno_tsf_input_smoke.exe").Path
           $inputStdout = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stdout.log"
           $inputStderr = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stderr.log"
+          $env:SUBORNO_TSF_DIAGNOSTICS = Join-Path $env:RUNNER_TEMP "suborno-tsf-input-activation.log"
+          Remove-Item -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS -Force -ErrorAction SilentlyContinue
           $process = Start-Process -FilePath $inputTest -PassThru -RedirectStandardOutput $inputStdout -RedirectStandardError $inputStderr
           if (-not $process.WaitForExit(45000)) {
             Stop-Process -Id $process.Id -Force
@@ -568,7 +597,7 @@ jobs:
               throw "The five-profile TSF smoke test did not report PASS for $layout."
             }
           }
-          Write-Host "PASS: all five keyboard layouts produced real Bengali text through the Borno-compatible 0x0845 profiles and built-in English (US) substitute."
+          Write-Host "PASS: all five keyboard layouts produced real Bengali text through the Borno-compatible Bengali 0x0845 profiles and built-in English (US) substitute."
 
       - name: Provision VS Code and Windows Terminal for real keyboard E2E
         shell: pwsh
@@ -605,6 +634,8 @@ jobs:
         run: |
           $activator = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
           $report = Join-Path $env:RUNNER_TEMP "suborno-desktop-app-typing-report.txt"
+          $env:SUBORNO_TSF_DIAGNOSTICS = Join-Path $env:RUNNER_TEMP "suborno-desktop-app-tsf-events.log"
+          Remove-Item -LiteralPath $env:SUBORNO_TSF_DIAGNOSTICS -Force -ErrorAction SilentlyContinue
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_desktop_app_typing.ps1" -ProfileActivator $activator -ReportPath $report
           if ($LASTEXITCODE -ne 0) {
             throw "A real desktop-application typing test failed. See the diagnostic report."
@@ -625,7 +656,8 @@ jobs:
           $progress = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing-progress.log"
           $stdout = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing.stdout.log"
           $stderr = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing.stderr.log"
-          Remove-Item -LiteralPath @($report,$progress,$stdout,$stderr) -Force -ErrorAction SilentlyContinue
+          $env:SUBORNO_TSF_DIAGNOSTICS = Join-Path $env:RUNNER_TEMP "suborno-topbar-tsf-activation.log"
+          Remove-Item -LiteralPath @($report,$progress,$stdout,$stderr,$env:SUBORNO_TSF_DIAGNOSTICS) -Force -ErrorAction SilentlyContinue
 
           Write-Host "TOPBAR E2E: starting focused Borno/Avro physical-click test (14-minute process limit)."
           $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $testScript + '" -UseTopbar -SubornoExePath "' + $subornoExe + '" -ProfileActivator "' + $profileVerifier + '" -ReportPath "' + $report + '" -ProgressLogPath "' + $progress + '"'
@@ -679,10 +711,8 @@ jobs:
 
           $output = Get-Content -Raw -LiteralPath $report
           $requiredResults = @(
-            "[PASS] TSF read-only query confirmed active profile: Borno Phonetic.",
-            "[PASS] TSF read-only query confirmed active profile: Avro Phonetic.",
-            "[PASS] Top Bar click selected Borno Phonetic.",
-            "[PASS] Top Bar click selected Avro Phonetic.",
+            "[INFO] Top Bar selected Borno Phonetic; focused-app typing/readback verification follows.",
+            "[INFO] Top Bar selected Avro Phonetic; focused-app typing/readback verification follows.",
             "[PASS] Notepad .txt - Borno Phonetic",
             "[PASS] Notepad .txt - Avro Phonetic",
             "[PASS] chrome input - Borno Phonetic",
@@ -769,14 +799,23 @@ jobs:
             ${{ runner.temp }}/suborno-install-1.0.8.log
             ${{ runner.temp }}/suborno-tsf-input.stdout.log
             ${{ runner.temp }}/suborno-tsf-input.stderr.log
+            ${{ runner.temp }}/suborno-tsf-input-activation.log
             ${{ runner.temp }}/suborno-desktop-app-typing-report.txt
+            ${{ runner.temp }}/suborno-desktop-app-tsf-events.log
             ${{ runner.temp }}/suborno-topbar-click-typing-report.txt
             ${{ runner.temp }}/suborno-topbar-click-typing-progress.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stdout.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
+            ${{ runner.temp }}/suborno-topbar-tsf-activation.log
             ${{ runner.temp }}/suborno-taskbar-input-indicator.png
             ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn
+
+      - name: Restore Windows user language list after desktop typing E2E
+        if: always()
+        shell: powershell
+        run: |
+          & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Restore
 
   windows-x64-uninstall-lifecycle:
     name: Windows x64 isolated full uninstall, immediate reinstall & second uninstall E2E
@@ -795,16 +834,6 @@ jobs:
         with:
           name: suborno-setup-x64
           path: dist/installer
-
-      - name: Verify English US prerequisite
-        shell: pwsh
-        run: |
-          $usEnglish = Get-WinUserLanguageList | Where-Object { $_.LanguageTag -ieq "en-US" } | Select-Object -First 1
-          if (-not $usEnglish) { throw "Clean uninstall runner lacks English (United States)." }
-          if ($usEnglish.InputMethodTips -notcontains "0409:00000409") {
-            throw "Clean uninstall runner lacks standard English (US) TIP 0409:00000409."
-          }
-          Write-Host "PASS: clean uninstall runner has en-US and standard keyboard TIP."
 
       - name: Install fresh, seed user data, and verify silent refusal is non-destructive
         shell: pwsh

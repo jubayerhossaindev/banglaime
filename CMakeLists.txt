@@ -111,6 +111,7 @@ if(WIN32)
     src/tsf/RegKey.cpp
     src/tsf/SettingsStore.cpp
     src/tsf/Compartment.cpp
+    src/tsf/LanguageBar.cpp
     src/tsf/DisplayAttribute.cpp
     src/tsf/CandidateWindow.cpp
     src/tsf/SubornoTSF.cpp
