@@ -423,7 +423,7 @@ int wmain() {
               << ", active=" << GetActiveWindow()
               << ", focus=" << GetFocus()
               << ", edit=" << editControl << '\n';
-    profileManager->Release();    profileManager->Release();
+    profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
     CoUninitialize();
@@ -432,7 +432,7 @@ int wmain() {
 
   const std::array<LayoutTestCase, 5> testCases = {{
       {&suborno::tsf::GuidProfileSuborno, "Borno Phonetic", "ami ", L"আমি "},
-      {&suborno::tsf::GuidProfileAvroPhonetic, "Avro Phonetic", "bangla ", L"বাংলা "},
+      {&suborno::tsf::GuidProfileAvroPhonetic, "Avro Phonetic", "amar ", L"আমার "},
       {&suborno::tsf::GuidProfileKhipro, "Khipro", "baxla ", L"বাংলা "},
       {&suborno::tsf::GuidProfileNational, "National (Jatiyo)", "hfQVf ", L"বাংলা "},
       {&suborno::tsf::GuidProfileProbhat, "Probhat", "baLla ", L"বাংলা "},
