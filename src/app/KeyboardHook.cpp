@@ -369,42 +369,45 @@ bool KeyboardHook::SendCompositionInput(
   const size_t inputUnitCount = backspaceCount + utf16.size();
   if (inputUnitCount == 0) return true;
 
-  const UINT backspaceScanCode =
-      backspaceCount == 0 ? 0 : MapVirtualKeyW(VK_BACK, MAPVK_VK_TO_VSC);
-  if (backspaceCount > 0 && backspaceScanCode == 0) return false;
+  if (backspaceCount > 0) {
+    std::vector<INPUT> backspaceInputs(backspaceCount * 2);
+    for (size_t i = 0; i < backspaceCount; ++i) {
+      INPUT& down = backspaceInputs[i * 2];
+      down.type = INPUT_KEYBOARD;
+      down.ki.wVk = VK_BACK;
+      down.ki.dwExtraInfo = kInjectedInputTag;
 
-  std::vector<INPUT> inputs(inputUnitCount * 2);
-  size_t inputIndex = 0;
-  for (size_t i = 0; i < backspaceCount; ++i) {
-    INPUT& down = inputs[inputIndex++];
-    down.type = INPUT_KEYBOARD;
-    down.ki.wScan = static_cast<WORD>(backspaceScanCode);
-    down.ki.dwFlags = KEYEVENTF_SCANCODE;
-    down.ki.dwExtraInfo = kInjectedInputTag;
-
-    INPUT& up = inputs[inputIndex++];
-    up.type = INPUT_KEYBOARD;
-    up.ki.wScan = static_cast<WORD>(backspaceScanCode);
-    up.ki.dwFlags = KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP;
-    up.ki.dwExtraInfo = kInjectedInputTag;
+      INPUT& up = backspaceInputs[i * 2 + 1];
+      up.type = INPUT_KEYBOARD;
+      up.ki.wVk = VK_BACK;
+      up.ki.dwFlags = KEYEVENTF_KEYUP;
+      up.ki.dwExtraInfo = kInjectedInputTag;
+    }
+    const UINT sent = SendInput(static_cast<UINT>(backspaceInputs.size()),
+                                backspaceInputs.data(), sizeof(INPUT));
+    if (static_cast<size_t>(sent) != backspaceInputs.size()) return false;
   }
-  for (const char16_t character : utf16) {
-    const WORD codeUnit = static_cast<WORD>(character);
-    INPUT& down = inputs[inputIndex++];
+
+  if (utf16.empty()) return true;
+
+  std::vector<INPUT> unicodeInputs(utf16.size() * 2);
+  for (size_t i = 0; i < utf16.size(); ++i) {
+    const WORD codeUnit = static_cast<WORD>(utf16[i]);
+    INPUT& down = unicodeInputs[i * 2];
     down.type = INPUT_KEYBOARD;
     down.ki.wScan = codeUnit;
     down.ki.dwFlags = KEYEVENTF_UNICODE;
     down.ki.dwExtraInfo = kInjectedInputTag;
 
-    INPUT& up = inputs[inputIndex++];
+    INPUT& up = unicodeInputs[i * 2 + 1];
     up.type = INPUT_KEYBOARD;
     up.ki.wScan = codeUnit;
     up.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
     up.ki.dwExtraInfo = kInjectedInputTag;
   }
-  const UINT sent = SendInput(static_cast<UINT>(inputs.size()), inputs.data(),
-                              sizeof(INPUT));
-  return static_cast<size_t>(sent) == inputs.size();
+  const UINT sent = SendInput(static_cast<UINT>(unicodeInputs.size()),
+                              unicodeInputs.data(), sizeof(INPUT));
+  return static_cast<size_t>(sent) == unicodeInputs.size();
 }
 
 void KeyboardHook::ResetCompositionForFocusChange() {
