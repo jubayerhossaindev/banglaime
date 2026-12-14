@@ -29,7 +29,7 @@ add_library(SubornoTSF SHARED
 )
 target_link_libraries(SubornoTSF PRIVATE
   suborno_engine
-  ole32 oleaut32 user32 gdi32 shell32 advapi32 comctl32 msctf
+  ole32 oleaut32 user32 gdi32 shell32 advapi32 comctl32 uuid
 )
 target_compile_definitions(SubornoTSF PRIVATE
   UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00

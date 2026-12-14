@@ -7,23 +7,33 @@
 
 namespace suborno::tsf {
 
-const TF_DISPLAYATTRIBUTE kInputDisplayAttr = {
-    {TF_CT_NONE, 0},
-    {TF_CT_NONE, 0},
-    TF_LS_DOT,
-    FALSE,
-    {TF_CT_NONE, 0},
-    TF_ATTR_INPUT,
-};
+const TF_DISPLAYATTRIBUTE kInputDisplayAttr = [] {
+  TF_DISPLAYATTRIBUTE attr{};
+  attr.crText.type = TF_CT_NONE;
+  attr.crText.cr = 0;
+  attr.crBk.type = TF_CT_NONE;
+  attr.crBk.cr = 0;
+  attr.lsStyle = TF_LS_DOT;
+  attr.fBoldLine = FALSE;
+  attr.crLine.type = TF_CT_NONE;
+  attr.crLine.cr = 0;
+  attr.bAttr = TF_ATTR_INPUT;
+  return attr;
+}();
 
-const TF_DISPLAYATTRIBUTE kConvertedDisplayAttr = {
-    {TF_CT_NONE, 0},
-    {TF_CT_NONE, 0},
-    TF_LS_SOLID,
-    FALSE,
-    {TF_CT_NONE, 0},
-    TF_ATTR_TARGET_CONVERTED,
-};
+const TF_DISPLAYATTRIBUTE kConvertedDisplayAttr = [] {
+  TF_DISPLAYATTRIBUTE attr{};
+  attr.crText.type = TF_CT_NONE;
+  attr.crText.cr = 0;
+  attr.crBk.type = TF_CT_NONE;
+  attr.crBk.cr = 0;
+  attr.lsStyle = TF_LS_SOLID;
+  attr.fBoldLine = FALSE;
+  attr.crLine.type = TF_CT_NONE;
+  attr.crLine.cr = 0;
+  attr.bAttr = TF_ATTR_TARGET_CONVERTED;
+  return attr;
+}();
 
 DisplayAttributeInfo::DisplayAttributeInfo(REFGUID guid,
                                            const wchar_t* desc,
