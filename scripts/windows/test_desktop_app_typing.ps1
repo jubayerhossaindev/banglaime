@@ -913,9 +913,20 @@ function Wait-ForTargetSubstituteLayout([IntPtr]$TargetWindow,[string]$Applicati
   return $matches
 }
 
-function Request-TargetBengaliInputLanguage([IntPtr]$TargetWindow,[string]$ApplicationName) {
-  $effectiveHkl = [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($TargetWindow,$hkl)
-  Write-Host ("[DIAG] {0}: posted WM_INPUTLANGCHANGEREQUEST for Bengali (Bangladesh) LANGID 0x0845 to the focused editor; effective thread HKL=0x{1:X}; registered US substitute HKL=0x{2:X}. Exact Bengali Unicode readback remains mandatory." -f $ApplicationName,$effectiveHkl.ToInt64(),$hkl.ToInt64())
+function Request-TargetBengaliInputLanguage([IntPtr]$TargetWindow,[string]$ApplicationName,$Profile) {
+  if($null -eq $Profile) { throw "$ApplicationName: target TSF activation requires the exact keyboard profile." }
+  $languageHkl = [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($TargetWindow,$hkl)
+  Write-Host ("[DIAG] {0}: target language request selected LANGID 0x0845; initial thread HKL=0x{1:X}. This can select the built-in Bangla keyboard profile before the TSF TIP is activated." -f $ApplicationName,$languageHkl.ToInt64())
+
+  # Apply the text-service profile after the target thread has switched to
+  # LANGID 0x0845. Activating it before the app exists only proves the helper's
+  # own TSF context; this second session activation must cause the target TSF
+  # client to load Suborno and adopt the registered US substitute HKL.
+  Activate-Profile $Profile
+  $substituteMatches = Wait-ForTargetSubstituteLayout $TargetWindow "$ApplicationName after target-thread TSF activation" 10
+  $effectiveHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
+  Write-Host ("[DIAG] {0}: post-activation target thread HKL=0x{1:X}; required registered US substitute HKL=0x{2:X}; adopted={3}." -f $ApplicationName,$effectiveHkl.ToInt64(),$hkl.ToInt64(),[int]$substituteMatches)
+  return $substituteMatches
 }
 
 function Activate-Profile($p) {
@@ -994,7 +1005,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       }
       Write-TopbarProgress "Notepad: $($p.Name) profile selected before app startup; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
-      Request-TargetBengaliInputLanguage $window.MainWindowHandle "Notepad"
+      $targetSubstituteMatches = Request-TargetBengaliInputLanguage $window.MainWindowHandle "Notepad" $p
       Start-Sleep -Milliseconds 200
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
@@ -1137,7 +1148,7 @@ function Test-Browser(
         # selection that a user makes from Windows' input selector. Activating
         # a session profile in the PowerShell helper alone does not switch the
         # browser renderer's focused input context.
-        Request-TargetBengaliInputLanguage $window.MainWindowHandle "$browser"
+        $null = Request-TargetBengaliInputLanguage $window.MainWindowHandle "$browser" $p
 
         $browserPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($window.MainWindowHandle)
         Assert-TargetApplicationSession $window.MainWindowHandle $browser | Out-Null
@@ -1236,7 +1247,7 @@ function Test-WordPad([string]$wordPadExe) {
       }
       Assert-TargetApplicationSession $editorHandle "WordPad" | Out-Null
       $targetSubstituteMatches = Wait-ForTargetSubstituteLayout $editorHandle "WordPad"
-      Request-TargetBengaliInputLanguage $editorHandle "WordPad"
+      $targetSubstituteMatches = Request-TargetBengaliInputLanguage $editorHandle "WordPad" $p
       Write-TsfActivationDiagnostics ([uint32]$targetPid) "WordPad" $p.Guid
       Write-Host "[DIAG] WordPad target editor PID=$targetPid; focused Rich Edit HWND=0x$($editorHandle.ToInt64().ToString('X'))."
       Type-Text $p.Input
@@ -1381,7 +1392,7 @@ function Test-VSCode(
       Write-Host ("[DIAG] VS Code top-level GUI-thread HKL=0x{0:X}; renderer input is certified by exact editor-file Unicode readback." -f $vscodeWindowHkl.ToInt64())
       Write-TopbarProgress "VS Code: $($p.Name) profile selected while the editor was foreground; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
-      Request-TargetBengaliInputLanguage $window.MainWindowHandle "VS Code"
+      $null = Request-TargetBengaliInputLanguage $window.MainWindowHandle "VS Code" $p
       Start-Sleep -Milliseconds 250
       if ($UseTopbar) {
         Write-TsfActivationDiagnostics ([uint32]$window.Id) "VS Code"
@@ -1536,7 +1547,7 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
       $terminalWindowHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($windowHandle)
       Write-Host ("[DIAG] Windows Terminal top-level GUI-thread HKL=0x{0:X}; console Unicode readback below is authoritative." -f $terminalWindowHkl.ToInt64())
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
-      Request-TargetBengaliInputLanguage $windowHandle "Windows Terminal"
+      $null = Request-TargetBengaliInputLanguage $windowHandle "Windows Terminal" $p
       $terminalPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
       if ($UseTopbar) {
         Write-TsfActivationDiagnostics $terminalPid "Windows Terminal"
@@ -1601,7 +1612,7 @@ function Test-Word([string]$wordExe) {
       Assert-TargetApplicationSession $wordWindow "Microsoft Word Desktop" | Out-Null
       Wait-ForTargetSubstituteLayout $wordWindow "Microsoft Word Desktop"
       [SubornoPhysicalKeyboard]::Foreground($wordWindow)
-      Request-TargetBengaliInputLanguage $wordWindow "Microsoft Word Desktop"
+      $targetSubstituteMatches = Request-TargetBengaliInputLanguage $wordWindow "Microsoft Word Desktop" $p
       $selection=$word.Selection
       $selection.SetRange(0,0)
       Start-Sleep -Milliseconds 200
@@ -1609,6 +1620,7 @@ function Test-Word([string]$wordExe) {
       Start-Sleep -Milliseconds 400
       $actual=([string]$doc.Content.Text).TrimEnd([char]13,[char]7)
       if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Word $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
+      if(-not $targetSubstituteMatches){throw "Word $($p.Name) produced the expected Unicode text but did not adopt the registered US substitute HKL after target TSF activation."}
       $docx=Join-Path $env:RUNNER_TEMP ("Suborno-Word-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".docx")
       $doc.SaveAs2($docx,16)
       if(!(Test-Path $docx)){throw "Word failed to save $docx"}
