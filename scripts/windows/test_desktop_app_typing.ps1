@@ -1024,9 +1024,9 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       Assert-TargetApplicationSession $window.MainWindowHandle "Notepad" | Out-Null
       $targetSubstituteMatches = Wait-ForTargetSubstituteLayout $window.MainWindowHandle "Notepad"
       if ($UseTopbar) {
-        Write-TsfActivationDiagnostics ([uint32]$window.Id) "Notepad"
+        $null = Write-TsfActivationDiagnostics ([uint32]$window.Id) "Notepad"
       } else {
-        Write-TsfActivationDiagnostics ([uint32]$window.Id) "Notepad" $p.Guid
+        $null = Write-TsfActivationDiagnostics ([uint32]$window.Id) "Notepad" $p.Guid
       }
       Write-TopbarProgress "Notepad: $($p.Name) profile selected before app startup; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle,$false)
@@ -1178,9 +1178,9 @@ function Test-Browser(
         $browserPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($window.MainWindowHandle)
         Assert-TargetApplicationSession $window.MainWindowHandle $browser | Out-Null
         if ($UseTopbar) {
-          Write-TsfActivationDiagnostics $browserPid $browser
+          $null = Write-TsfActivationDiagnostics $browserPid $browser
         } else {
-          Write-TsfActivationDiagnostics $browserPid $browser $p.Guid
+          $null = Write-TsfActivationDiagnostics $browserPid $browser $p.Guid
         }
 
         Type-Text $p.Input
@@ -1423,9 +1423,9 @@ function Test-VSCode(
       $null = Request-TargetBengaliInputLanguage $window.MainWindowHandle "VS Code" $p -KeepCurrentProfile:$KeepCurrentProfile
       Start-Sleep -Milliseconds 250
       if ($UseTopbar) {
-        Write-TsfActivationDiagnostics ([uint32]$window.Id) "VS Code"
+        $null = Write-TsfActivationDiagnostics ([uint32]$window.Id) "VS Code"
       } else {
-        Write-TsfActivationDiagnostics ([uint32]$window.Id) "VS Code" $p.Guid
+        $null = Write-TsfActivationDiagnostics ([uint32]$window.Id) "VS Code" $p.Guid
       }
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
@@ -1578,9 +1578,9 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
       $null = Request-TargetBengaliInputLanguage $windowHandle "Windows Terminal" $p -KeepCurrentProfile:$KeepCurrentProfile
       $terminalPid = [SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
       if ($UseTopbar) {
-        Write-TsfActivationDiagnostics $terminalPid "Windows Terminal"
+        $null = Write-TsfActivationDiagnostics $terminalPid "Windows Terminal"
       } else {
-        Write-TsfActivationDiagnostics $terminalPid "Windows Terminal" $p.Guid
+        $null = Write-TsfActivationDiagnostics $terminalPid "Windows Terminal" $p.Guid
       }
       Write-TopbarProgress "Windows Terminal: $($p.Name) profile active with the registered US substitute; sending real keys."
       Start-Sleep -Seconds 3
