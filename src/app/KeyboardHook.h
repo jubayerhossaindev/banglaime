@@ -44,8 +44,8 @@ class KeyboardHook {
   void ToggleIme();
   void CommitComposition();
   void ReplaceComposition(const std::string& textUtf8);
-  bool SendBackspaces(size_t count) const;
-  bool SendUnicodeText(const std::string& textUtf8) const;
+  bool SendCompositionInput(size_t backspaceCount,
+                            const std::string& textUtf8) const;
   void ResetCompositionForFocusChange();
 
   static KeyboardHook* activeInstance_;
