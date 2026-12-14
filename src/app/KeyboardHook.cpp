@@ -11,7 +11,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 namespace suborno::app {
 
@@ -360,54 +359,35 @@ bool KeyboardHook::SendCompositionInput(
     const std::string& textUtf8) const {
   const std::u16string utf16 =
       suborno::engine::unicode::Utf8ToUtf16(textUtf8);
-  const size_t maxInputUnits = static_cast<size_t>(UINT_MAX) / 2U;
-  if (backspaceCount > maxInputUnits ||
-      utf16.size() > maxInputUnits - backspaceCount) {
+  const size_t maxInputUnits = static_cast<size_t>(UINT_MAX);
+  if (backspaceCount > maxInputUnits / 2U ||
+      utf16.size() > maxInputUnits / 2U) {
     return false;
   }
 
-  const size_t inputUnitCount = backspaceCount + utf16.size();
-  if (inputUnitCount == 0) return true;
+  for (size_t i = 0; i < backspaceCount; ++i) {
+    INPUT input{};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wVk = VK_BACK;
+    input.ki.dwExtraInfo = kInjectedInputTag;
+    if (SendInput(1, &input, sizeof(input)) != 1) return false;
 
-  if (backspaceCount > 0) {
-    std::vector<INPUT> backspaceInputs(backspaceCount * 2);
-    for (size_t i = 0; i < backspaceCount; ++i) {
-      INPUT& down = backspaceInputs[i * 2];
-      down.type = INPUT_KEYBOARD;
-      down.ki.wVk = VK_BACK;
-      down.ki.dwExtraInfo = kInjectedInputTag;
-
-      INPUT& up = backspaceInputs[i * 2 + 1];
-      up.type = INPUT_KEYBOARD;
-      up.ki.wVk = VK_BACK;
-      up.ki.dwFlags = KEYEVENTF_KEYUP;
-      up.ki.dwExtraInfo = kInjectedInputTag;
-    }
-    const UINT sent = SendInput(static_cast<UINT>(backspaceInputs.size()),
-                                backspaceInputs.data(), sizeof(INPUT));
-    if (static_cast<size_t>(sent) != backspaceInputs.size()) return false;
+    input.ki.dwFlags = KEYEVENTF_KEYUP;
+    if (SendInput(1, &input, sizeof(input)) != 1) return false;
   }
 
-  if (utf16.empty()) return true;
+  for (const char16_t character : utf16) {
+    INPUT input{};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wScan = static_cast<WORD>(character);
+    input.ki.dwFlags = KEYEVENTF_UNICODE;
+    input.ki.dwExtraInfo = kInjectedInputTag;
+    if (SendInput(1, &input, sizeof(input)) != 1) return false;
 
-  std::vector<INPUT> unicodeInputs(utf16.size() * 2);
-  for (size_t i = 0; i < utf16.size(); ++i) {
-    const WORD codeUnit = static_cast<WORD>(utf16[i]);
-    INPUT& down = unicodeInputs[i * 2];
-    down.type = INPUT_KEYBOARD;
-    down.ki.wScan = codeUnit;
-    down.ki.dwFlags = KEYEVENTF_UNICODE;
-    down.ki.dwExtraInfo = kInjectedInputTag;
-
-    INPUT& up = unicodeInputs[i * 2 + 1];
-    up.type = INPUT_KEYBOARD;
-    up.ki.wScan = codeUnit;
-    up.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-    up.ki.dwExtraInfo = kInjectedInputTag;
+    input.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+    if (SendInput(1, &input, sizeof(input)) != 1) return false;
   }
-  const UINT sent = SendInput(static_cast<UINT>(unicodeInputs.size()),
-                              unicodeInputs.data(), sizeof(INPUT));
-  return static_cast<size_t>(sent) == unicodeInputs.size();
+  return true;
 }
 
 void KeyboardHook::ResetCompositionForFocusChange() {
