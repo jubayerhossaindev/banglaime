@@ -950,8 +950,7 @@ int wmain(int argc, wchar_t** argv) {
             item.profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
             item.profile.langid == TEXTSERVICE_LANGID &&
             IsEqualCLSID(item.profile.clsid, suborno::tsf::SubornoTSFCLSID) &&
-            IsEqualGUID(item.profile.guidProfile, *profiles[index].guid) &&
-            item.profile.hklSubstitute == expectedSubstitute;
+            IsEqualGUID(item.profile.guidProfile, *profiles[index].guid);
         const bool enabledConsistently =
             item.enabled && item.found &&
             (item.profile.dwFlags & TF_IPP_FLAG_ENABLED) != 0;

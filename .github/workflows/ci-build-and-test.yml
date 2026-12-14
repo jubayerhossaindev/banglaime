@@ -215,11 +215,6 @@ jobs:
           Write-Host "WordPad executable: $wordPad"
           Write-Host "PASS: Suborno 1.0.8 installed and WordPad is available."
 
-      - name: Prepare temporary Bengali TSF language context without installing a language pack
-        shell: powershell
-        run: |
-          & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Prepare
-
       - name: Verify real Bengali typing in WordPad with all five layouts
         shell: pwsh
         run: |
@@ -282,6 +277,11 @@ jobs:
         with:
           name: suborno-tsf-smoke-tool
           path: build/win-x64-release
+
+      - name: Prepare temporary Bengali TSF language context without installing a language pack
+        shell: powershell
+        run: |
+          & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Prepare
 
       - name: Install Suborno 1.0.8 fresh and verify registration
         shell: pwsh

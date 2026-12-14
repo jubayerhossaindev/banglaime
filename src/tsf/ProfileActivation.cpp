@@ -453,15 +453,14 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
           // DeactivateProfile has already succeeded).
           result = E_FAIL;
         } else {
-          // This profile belongs to Bengali (Bangladesh), while the
-          // registered substitute is the built-in English (US) keyboard.
-          // Allow TSF to defer activation for desktop threads whose current
-          // input language has not switched to 0x0845 yet. The focused target
-          // application receives WM_INPUTLANGCHANGEREQUEST when the user
-          // selects the Bengali input method; TSF then activates this profile
-          // there and keeps the registered US substitute HKL for physical keys.
-          constexpr DWORD flags = TF_IPPMF_ENABLEPROFILE |
-              TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+          // GetCurrentInputLanguage above has already required LANGID 0x0845.
+          // The caller requests/establishes that input language before this
+          // activation. Do not defer the profile for other desktop threads:
+          // TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE would mark it for a later
+          // language switch instead of selecting it for the current session.
+          // The US HKL remains the registered substitute for physical keys.
+          constexpr DWORD flags =
+              TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION;
           result = manager->ActivateProfile(
               TF_PROFILETYPE_INPUTPROCESSOR, activationLanguageId,
               SubornoTSFCLSID, *guid, nullptr, flags);
