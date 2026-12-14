@@ -333,3 +333,52 @@ end;
 
 { Per-user settings and dictionaries are intentionally preserved on uninstall.
   User-level cleanup is handled by the application while running as that user. }
+
+procedure UnregisterTsfDll();
+var
+  DllPath: String;
+  ResultCode: Integer;
+begin
+  DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
+  if FileExists(DllPath) then
+  begin
+    Exec(ExpandConstant('{sys}\regsvr32.exe'), '/u /s "' + DllPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Log('Unregistered SubornoTSF.dll (regsvr32 /u) exit code: ' + IntToStr(ResultCode));
+    if DeleteFile(DllPath) then
+      Log('Deleted SubornoTSF.dll during uninstall.')
+    else
+      Log('Failed to delete SubornoTSF.dll during uninstall; may be in use.');
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+  DllPath: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    if not VerifyTsfRegistration() then
+    begin
+      Log('Retrying explicit 64-bit regsvr32 registration for SubornoTSF.dll...');
+      DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
+      Exec(ExpandConstant('{sys}\regsvr32.exe'), '/s "' + DllPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      if (ResultCode <> 0) or (not VerifyTsfRegistration()) then
+      begin
+        RollbackRegistration();
+        if not WizardSilent() then
+        begin
+          MsgBox('Suborno IME failed to verify Windows TSF registration. Partial registration has been rolled back.', mbError, MB_OK);
+        end;
+        Abort();
+      end;
+    end;
+    Log('Verified COM CLSID and TSF LanguageProfile registration for SubornoTSF.dll.');
+  end;
+
+  if CurStep = ssPostUninstall then
+  begin
+    UnregisterTsfDll();
+    Log('Completed SubornoTSF.dll uninstall cleanup.');
+  end;
+end;
