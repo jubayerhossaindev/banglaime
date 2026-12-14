@@ -349,8 +349,11 @@ begin
     end;
     Log('Verified COM CLSID and TSF LanguageProfile registration for SubornoTSF.dll.');
   end;
+end;
 
-  if CurStep = ssUninstall then
+procedure CurUninstallStepChanged(CurStep: TUninstallStep);
+begin
+  if CurStep = usPostUninstall then
   begin
     UnregisterTsfDll();
     Log('Completed SubornoTSF.dll uninstall cleanup.');
