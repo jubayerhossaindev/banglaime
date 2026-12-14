@@ -59,9 +59,7 @@ copy /y "build\windows-msvc-release\Suborno.exe" "%STAGING%\Suborno.exe" >nul
 if errorlevel 1 exit /b 1
 copy /y "build\windows-msvc-release\SubornoTSF.dll" "%STAGING%\SubornoTSF.dll" >nul
 if errorlevel 1 exit /b 1
-copy /y "build\windows-msvc-release\suborno_tsf_profile_activate.exe" "%STAGING%\SubornoTsfProfileActivate.exe" >nul
-if errorlevel 1 exit /b 1
-copy /y "LICENSE.md" "%STAGING%\LICENSE.md" >nul
+copy /y "LICENSE" "%STAGING%\LICENSE" >nul
 if errorlevel 1 exit /b 1
 copy /y "docs\KEYBOARD_LAYOUTS.md" "%STAGING%\docs\KEYBOARD_LAYOUTS.md" >nul
 if errorlevel 1 exit /b 1
@@ -69,13 +67,13 @@ copy /y "docs\LICENSE_COMPLIANCE.md" "%STAGING%\docs\LICENSE_COMPLIANCE.md" >nul
 if errorlevel 1 exit /b 1
 copy /y "resources\dictionaries\ac.json" "%STAGING%\assets\dictionaries\ac.json" >nul
 if errorlevel 1 exit /b 1
-copy /y "resources\layouts\bn-khipro.mim" "%STAGING%\assets\layouts\bn-khipro.mim" >nul
+copy /y "resources\layouts\phonetic\bn-khipro.mim" "%STAGING%\assets\layouts\bn-khipro.mim" >nul
 if errorlevel 1 exit /b 1
 copy /y "resources\fonts\NotoSansBengali.ttf" "%STAGING%\assets\fonts\NotoSansBengali.ttf" >nul
 if errorlevel 1 exit /b 1
 copy /y "resources\fonts\OFL.txt" "%STAGING%\assets\fonts\OFL.txt" >nul
 if errorlevel 1 exit /b 1
-copy /y "resources\images\*.ico" "%STAGING%\assets\icons\" >nul
+copy /y "resources\icons\*.ico" "%STAGING%\assets\icons\" >nul
 if errorlevel 1 exit /b 1
 
 where dumpbin >nul 2>&1

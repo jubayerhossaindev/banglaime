@@ -7,6 +7,7 @@ project(SubornoIME VERSION 1.0.7 LANGUAGES CXX)
 
 include(CTest)
 include(cmake/ProjectOptions.cmake)
+include(cmake/InstallRules.cmake)
 
 option(SUBORNO_BUILD_BENCHMARKS "Build dependency-free engine microbenchmarks" OFF)
 

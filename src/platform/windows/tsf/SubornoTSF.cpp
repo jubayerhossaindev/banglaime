@@ -5,7 +5,6 @@
 #include "SubornoTSF.h"
 #include "DisplayAttribute.h"
 #include "CandidateWindow.h"
-#include "Compartment.h"
 #include "Define.h"
 #include "Globals.h"
 #include "LanguageBar.h"
@@ -20,6 +19,69 @@
 namespace suborno::tsf {
 
 namespace {
+
+class Compartment {
+ public:
+  Compartment(IUnknown* object, TfClientId clientId, REFGUID guid)
+      : object_(object), clientId_(clientId), guid_(guid) {
+    if (object_) object_->AddRef();
+  }
+
+  ~Compartment() {
+    if (object_) object_->Release();
+  }
+
+  HRESULT GetBool(BOOL& value) const {
+    value = FALSE;
+    ITfCompartment* compartment = nullptr;
+    const HRESULT acquireResult = Acquire(&compartment);
+    if (FAILED(acquireResult)) return acquireResult;
+
+    VARIANT variant{};
+    VariantInit(&variant);
+    const HRESULT result = compartment->GetValue(&variant);
+    if (result == S_OK && variant.vt == VT_I4) {
+      value = variant.lVal != 0 ? TRUE : FALSE;
+    }
+    VariantClear(&variant);
+    compartment->Release();
+    return result;
+  }
+
+  HRESULT SetBool(BOOL value) const {
+    ITfCompartment* compartment = nullptr;
+    const HRESULT acquireResult = Acquire(&compartment);
+    if (FAILED(acquireResult)) return acquireResult;
+
+    VARIANT variant{};
+    variant.vt = VT_I4;
+    variant.lVal = value != FALSE ? 1 : 0;
+    const HRESULT result = compartment->SetValue(clientId_, &variant);
+    compartment->Release();
+    return result;
+  }
+
+ private:
+  HRESULT Acquire(ITfCompartment** compartment) const {
+    if (!compartment) return E_POINTER;
+    *compartment = nullptr;
+    if (!object_) return E_FAIL;
+
+    ITfCompartmentMgr* manager = nullptr;
+    HRESULT result = object_->QueryInterface(
+        IID_ITfCompartmentMgr, reinterpret_cast<void**>(&manager));
+    if (FAILED(result)) return result;
+    if (!manager) return E_UNEXPECTED;
+    result = manager->GetCompartment(guid_, compartment);
+    manager->Release();
+    if (SUCCEEDED(result) && !*compartment) return E_UNEXPECTED;
+    return result;
+  }
+
+  IUnknown* object_ = nullptr;
+  TfClientId clientId_ = TF_CLIENTID_NULL;
+  GUID guid_{};
+};
 
 void TraceTsfActivation(const char* phase, HRESULT result = S_OK, WPARAM key = 0) {
   // Resolve the opt-in diagnostic destination once. In normal installations

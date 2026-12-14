@@ -15,3 +15,4 @@ jobs:
           version: 20.1.8
       - run: cmake --preset windows-clang-release
       - run: cmake --build --preset windows-clang-release
+      - run: ctest --test-dir build/windows-clang-release --output-on-failure

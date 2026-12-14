@@ -12,3 +12,4 @@ jobs:
           arch: amd64
       - run: cmake --preset windows-x64-release
       - run: cmake --build --preset windows-x64-release
+      - run: ctest --test-dir build/windows-msvc-release --output-on-failure
