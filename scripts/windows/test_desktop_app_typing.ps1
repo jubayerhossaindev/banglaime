@@ -914,7 +914,7 @@ function Wait-ForTargetSubstituteLayout([IntPtr]$TargetWindow,[string]$Applicati
 }
 
 function Request-TargetBengaliInputLanguage([IntPtr]$TargetWindow,[string]$ApplicationName,$TsfProfile) {
-  if($null -eq $TsfProfile) { throw "$ApplicationName: target TSF activation requires the exact keyboard profile." }
+  if($null -eq $TsfProfile) { throw "${ApplicationName}: target TSF activation requires the exact keyboard profile." }
   $languageHkl = [SubornoPhysicalKeyboard]::RequestBengaliInputLanguage($TargetWindow,$hkl)
   Write-Host ("[DIAG] {0}: target language request selected LANGID 0x0845; initial thread HKL=0x{1:X}. This can select the built-in Bangla keyboard profile before the TSF TIP is activated." -f $ApplicationName,$languageHkl.ToInt64())
 
@@ -922,8 +922,26 @@ function Request-TargetBengaliInputLanguage([IntPtr]$TargetWindow,[string]$Appli
   # LANGID 0x0845. Activating it before the app exists only proves the helper's
   # own TSF context; this second session activation must cause the target TSF
   # client to load Suborno and adopt the registered US substitute HKL.
-  Activate-Profile $TsfProfile
+  if($UseTopbar) {
+    # Load the TIP into the target app without preselecting the requested
+    # layout by GUID. The topbar click below must remain the only operation
+    # that selects the requested Borno/Avro layout in this E2E path.
+    Activate-Profile $profiles[0]
+  } else {
+    Activate-Profile $TsfProfile
+  }
+
   $substituteMatches = Wait-ForTargetSubstituteLayout $TargetWindow "$ApplicationName after target-thread TSF activation" 10
+
+  if($UseTopbar) {
+    # The first topbar click happened before the target's Bengali input
+    # context was initialized. Re-apply the requested choice through the
+    # visible Top Bar only after the TSF TIP and US substitute are present.
+    Select-Layout-From-Topbar $TsfProfile
+    Start-Sleep -Milliseconds 250
+    $substituteMatches = Wait-ForTargetSubstituteLayout $TargetWindow "$ApplicationName after Top Bar layout click" 10
+  }
+
   $effectiveHkl = [SubornoPhysicalKeyboard]::GetThreadKeyboardLayout($TargetWindow)
   Write-Host ("[DIAG] {0}: post-activation target thread HKL=0x{1:X}; required registered US substitute HKL=0x{2:X}; adopted={3}." -f $ApplicationName,$effectiveHkl.ToInt64(),$hkl.ToInt64(),[int]$substituteMatches)
   return $substituteMatches

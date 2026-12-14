@@ -539,6 +539,11 @@ jobs:
           Set-Content -LiteralPath $sentinelFile -Value "delete-me"
           Write-Host "PASS: fresh 1.0.8 installed; COM registration, five Bengali 0x0845 profiles and uninstall markers verified."
 
+      - name: Prepare temporary Bengali TSF language context without installing a language pack
+        shell: pwsh
+        run: |
+          & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Prepare
+
       - name: Verify BornoTSF profile mapping and System Tray capability
         shell: pwsh
         run: |
@@ -547,11 +552,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "BornoTSF profile mapping / System Tray capability verification failed."
           }
-
-      - name: Prepare temporary Bengali TSF language context without installing a language pack
-        shell: pwsh
-        run: |
-          & "scripts\windows\prepare_bengali_tsf_ci_language.ps1" -Mode Prepare
 
       - name: Verify all five layouts type under Bengali TSF profiles with the English (US) substitute
         shell: pwsh
