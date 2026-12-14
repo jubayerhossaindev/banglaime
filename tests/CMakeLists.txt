@@ -125,18 +125,24 @@ if(SUBORNO_BUILD_FUZZERS)
 endif()
 
 if(WIN32)
-  add_executable(suborno_tsf_input_smoke windows/windows_tsf_input_smoke.cpp)
+  add_executable(suborno_tsf_input_smoke
+    windows/windows_tsf_input_smoke.cpp
+    "${CMAKE_SOURCE_DIR}/src/platform/windows/tsf/Globals.cpp"
+  )
   target_include_directories(suborno_tsf_input_smoke PRIVATE
-    "${CMAKE_SOURCE_DIR}/platform/windows"
+    "${CMAKE_SOURCE_DIR}/src/platform/windows"
   )
   target_link_libraries(suborno_tsf_input_smoke PRIVATE
     suborno_tsf_support user32 gdi32 ole32 shell32 advapi32
   )
   suborno_configure_cpp_target(suborno_tsf_input_smoke)
 
-  add_executable(suborno_tsf_profile_activate windows/windows_tsf_profile_activate.cpp)
+  add_executable(suborno_tsf_profile_activate
+    windows/windows_tsf_profile_activate.cpp
+    "${CMAKE_SOURCE_DIR}/src/platform/windows/tsf/Globals.cpp"
+  )
   target_include_directories(suborno_tsf_profile_activate PRIVATE
-    "${CMAKE_SOURCE_DIR}/platform/windows"
+    "${CMAKE_SOURCE_DIR}/src/platform/windows"
   )
   target_link_libraries(suborno_tsf_profile_activate PRIVATE
     suborno_tsf_support ole32 oleaut32 shell32 advapi32

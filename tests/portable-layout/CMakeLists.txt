@@ -14,6 +14,7 @@ target_include_directories(khipro_port_tests PRIVATE
 
 add_executable(phonetic_layout_tests phonetic_layout_tests.cpp)
 target_compile_features(phonetic_layout_tests PRIVATE cxx_std_23)
+target_link_libraries(phonetic_layout_tests PRIVATE suborno_engine)
 target_include_directories(phonetic_layout_tests PRIVATE
   "${CMAKE_SOURCE_DIR}/resources/layouts/phonetic"
 )

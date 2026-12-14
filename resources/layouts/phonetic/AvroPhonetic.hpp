@@ -19,14 +19,15 @@
 #define AVRO_PHONETIC_HPP
 
 #include <algorithm>
+#include <cstddef>
 #include <string>
 bool getAutoCorrect(const std::string& input, std::string& output);
 
 class AvroPhonetic {
 private:
     std::string pEnglishText;
-    int ln; //Length of English string
-    int pos; //Position of processing at English string
+    std::size_t ln; //Length of English string
+    std::size_t pos; //Position of processing at English string
     std::string Rs; //Result string
 
     //Bangla Numbers
@@ -664,9 +665,9 @@ private:
 
     std::string CorrectCase(std::string inputT)
     {
-        int i = 0;
+        std::size_t i = 0;
         std::string s = "";
-        int l = 0;
+        std::size_t l = 0;
         std::string T = "";
 
         l = inputT.length();
@@ -1749,7 +1750,7 @@ private:
     {
         bool tempCnv = false;
 
-        int i = 0;
+        std::size_t i = 0;
         std::string tmp = "";
 
         i = Compare.length();

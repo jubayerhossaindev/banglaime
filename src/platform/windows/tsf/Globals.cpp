@@ -5,6 +5,8 @@
 #include <initguid.h>
 #include "Globals.h"
 
+#include <msctf.h>
+#include <objbase.h>
 #include <shlobj.h>
 
 namespace suborno::tsf {
@@ -58,6 +60,39 @@ const GUID GuidDisplayAttributeInput = {
 // {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E513}
 const GUID GuidDisplayAttributeConverted = {
     0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x13}};
+
+HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
+  const GUID* profile = nullptr;
+  using suborno::engine::LayoutId;
+  switch (layout) {
+    case LayoutId::BornoPhonetic: profile = &GuidProfileSuborno; break;
+    case LayoutId::AvroPhonetic: profile = &GuidProfileAvroPhonetic; break;
+    case LayoutId::Khipro: profile = &GuidProfileKhipro; break;
+    case LayoutId::National: profile = &GuidProfileNational; break;
+    case LayoutId::Probhat: profile = &GuidProfileProbhat; break;
+    default: return E_INVALIDARG;
+  }
+
+  const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  const bool ownsCom = comResult == S_OK || comResult == S_FALSE;
+  if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE) return comResult;
+
+  ITfInputProcessorProfileMgr* manager = nullptr;
+  HRESULT result = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&manager));
+  if (SUCCEEDED(result) && manager == nullptr) result = E_UNEXPECTED;
+  if (SUCCEEDED(result)) {
+    constexpr DWORD flags = TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION |
+                            TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+    result = manager->ActivateProfile(
+        TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
+        *profile, nullptr, flags);
+  }
+  if (manager != nullptr) manager->Release();
+  if (ownsCom) CoUninitialize();
+  return result;
+}
 
 bool CLSIDToString(REFGUID refGUID, wchar_t* pchA, size_t cchMax) {
   if (!pchA || cchMax < CLSID_STRLEN + 1) return false;

@@ -40,6 +40,8 @@ int main() {
   passed &= ExpectEqual("Borno", "ami", "আমি", borno.Convert("ami"));
   passed &= ExpectEqual("Borno", "k", "ক", borno.Convert("k"));
   passed &= ExpectEqual("Borno", "bangla", "বাংলা", borno.Convert("bangla"));
+  passed &= ExpectEqual("Borno UTF-8 kar replacement", "াি", "াই",
+                        RemoveConsecutiveKarSigns("াি"));
   passed &= ExpectEqual("Avro", "ami", "আমি", avro.Convert("ami"));
   passed &= ExpectEqual("Avro", "kh", "খ", avro.Convert("kh"));
   passed &= ExpectEqual("Avro", "amar", "আমার", avro.Convert("amar"));

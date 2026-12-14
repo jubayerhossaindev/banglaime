@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
 // CI diagnostic using the same profile activation API as the Top Bar.
-#include "../platform/windows/tsf/Globals.h"
-#include "../platform/windows/tsf/ProfileActivation.h"
+#include "../../src/platform/windows/tsf/Globals.h"
 #include <msctf.h>
 #include <array>
 #include <cwchar>

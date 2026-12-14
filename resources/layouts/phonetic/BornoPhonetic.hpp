@@ -10,6 +10,7 @@
 #include <vector>
 #include <unordered_map>
 #include <set>
+#include "../../../src/core/unicode/Unicode.h"
 bool getAutoCorrect(const std::string& input, std::string& output);
 
 
@@ -18,11 +19,11 @@ namespace {
     const std::string ZWJ = "\u200D";   
     const std::string ZWNJ = "\u200C";  
 
-    inline bool IsKarSign(wchar_t c) {
+    inline bool IsKarSign(char32_t c) {
         return (c >= 0x09BE && c <= 0x09C4) || (c >= 0x09C7 && c <= 0x09C8) || (c >= 0x09CB && c <= 0x09CC) || (c == 0x09D7);
     }
 
-    inline wchar_t GetCorrespondingVowel(wchar_t sign) {
+    inline char32_t GetCorrespondingVowel(char32_t sign) {
         switch (sign) {
             case 0x09BE: return 0x0986; 
             case 0x09BF: return 0x0987; 
@@ -40,14 +41,14 @@ namespace {
     }
 
     inline std::string RemoveConsecutiveKarSigns(const std::string& str) {
-        std::string result = str;
-        if (result.length() < 2) return result;
-        for (size_t i = 1; i < result.length(); ++i) {
-            if (IsKarSign(result[i - 1]) && IsKarSign(result[i])) {
-                result[i] = GetCorrespondingVowel(result[i]);
+        std::u32string codepoints =
+            suborno::engine::unicode::Utf8ToUtf32(str);
+        for (size_t i = 1; i < codepoints.size(); ++i) {
+            if (IsKarSign(codepoints[i - 1]) && IsKarSign(codepoints[i])) {
+                codepoints[i] = GetCorrespondingVowel(codepoints[i]);
             }
         }
-        return result;
+        return suborno::engine::unicode::Utf32ToUtf8(codepoints);
     }
 }
 // a bit messy, but works 20

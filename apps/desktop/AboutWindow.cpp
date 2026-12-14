@@ -5,7 +5,7 @@
 #include "ThemeDraw.h"
 #include "tsf/Define.h"
 #include "tsf/Globals.h"
-#include "tsf/Theme.h"
+#include "Theme.h"
 
 #include <filesystem>
 #include <fstream>

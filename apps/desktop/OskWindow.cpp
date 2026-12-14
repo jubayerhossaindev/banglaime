@@ -5,7 +5,7 @@
 #include "ThemeDraw.h"
 #include "tsf/Globals.h"
 #include "tsf/SettingsStore.h"
-#include "tsf/Theme.h"
+#include "Theme.h"
 
 #include <algorithm>
 #include <cctype>

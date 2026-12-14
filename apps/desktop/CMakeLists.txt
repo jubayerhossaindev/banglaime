@@ -1,5 +1,8 @@
 add_executable(Suborno WIN32
   main.cpp
+  "${CMAKE_SOURCE_DIR}/src/platform/windows/tsf/Globals.cpp"
+  "${CMAKE_SOURCE_DIR}/src/platform/windows/tsf/SettingsStore.cpp"
+  "${CMAKE_SOURCE_DIR}/src/platform/windows/registry/RegKey.cpp"
   ThemeDraw.cpp
   ThemedMenu.cpp
   TopbarWindow.cpp
@@ -16,13 +19,14 @@ target_include_directories(Suborno PRIVATE
   "${CMAKE_SOURCE_DIR}/src/core"
   "${CMAKE_SOURCE_DIR}/src/core/common"
   "${CMAKE_SOURCE_DIR}/src/core/phonetic"
+  "${CMAKE_SOURCE_DIR}/src/presentation/windows"
 )
 target_compile_definitions(Suborno PRIVATE
   UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00
 )
 target_link_libraries(Suborno PRIVATE
   suborno_engine suborno_tsf_support
-  user32 gdi32 shell32 advapi32 comctl32 ole32 ws2_32
+  user32 gdi32 shell32 advapi32 comctl32 ole32 oleaut32 ws2_32
 )
 suborno_configure_cpp_target(Suborno)
 

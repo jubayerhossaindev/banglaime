@@ -3,7 +3,7 @@
 // Requires an interactive Windows input desktop; returns 77 when none is available.
 
 #define _RICHEDIT_VER 0x0800
-#include "../platform/windows/tsf/Globals.h"
+#include "../../src/platform/windows/tsf/Globals.h"
 
 #include <richedit.h>
 

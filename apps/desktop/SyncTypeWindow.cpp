@@ -13,7 +13,7 @@
 
 #include "SyncTypeWindow.h"
 #include "ThemeDraw.h"
-#include "tsf/Theme.h"
+#include "Theme.h"
 
 #include <algorithm>
 #include <array>
