@@ -2,6 +2,13 @@
 
 All notable changes to **Suborno IME** are documented in this file.
 
+## [1.0.8] - 2026-12-14
+
+### Fixed
+- Preserve typed word spaces when committing TSF composition, including while the candidate window is active.
+- Remove the custom TSF language-bar taskbar item; Windows' own input-language indicator remains OS-managed.
+- Add real-keyboard desktop E2E coverage for the Avro phrase `amar sonar bangla`.
+
 ## [1.0.6] - 2026-12-12
 
 ### Fixed

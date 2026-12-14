@@ -11,8 +11,8 @@
 #endif
 
 #define MyAppName "Suborno"
-#define MyAppVersion "1.0.7"
-#define MyAppVersionFull "1.0.7.0"
+#define MyAppVersion "1.0.8"
+#define MyAppVersionFull "1.0.8.0"
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
 #define MyTsfDllName "SubornoTSF.dll"
@@ -209,7 +209,7 @@ begin
     end;
 
     MsgBox(
-      'Suborno 1.0.7 requires English (United States) with the standard US keyboard (0409:00000409) in the current Windows user language list.' + #13#10 + #13#10 +
+      'Suborno 1.0.8 requires English (United States) with the standard US keyboard (0409:00000409) in the current Windows user language list.' + #13#10 + #13#10 +
       'Open Settings > Time & language > Language & region, add English (United States), and ensure the US keyboard is present. Then run this installer again.' + #13#10 + #13#10 +
       'Suborno will not add a Bengali Windows language or change your Windows display language.',
       mbError,

@@ -2,9 +2,9 @@
 
 Suborno IME uses three separate verification levels: portable C++23 engine tests, Windows x64 native build/integration tests, and interactive desktop acceptance. A successful compile alone is not evidence that typing works in a real TSF text store.
 
-## Current verification target: version 1.0.6
+## Current verification target: version 1.0.8
 
-The 1.0.6 registration model uses only the user's existing English (United States) language:
+The 1.0.8 registration model uses only the user's existing English (United States) language:
 
 - All five Suborno TSF profiles are registered under English (United States), LANGID 0x0409.
 - The profiles map to Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat.
@@ -16,22 +16,22 @@ The 1.0.6 registration model uses only the user's existing English (United State
 
 ## Previous automated evidence
 
-GitHub Actions run #48871002446 passed for the earlier 1.0.5 source. It does not verify the corrected 1.0.6 English (US)-only registration model.
+GitHub Actions run [#49258317788](https://github.com/jubayerhossaindev/banglaime/actions/runs/49258317788) found a real Avro spacing regression in desktop E2E: spaces between committed words were missing. The TSF commit path was fixed in 1.0.8; a complete rerun is required to verify the fix.
 
 ## Current release gates
 
 | Gate | Required evidence | Status |
 |---|---|---|
-| Linux C++23 engine tests | CMake build, CTest, direct g++ -std=c++23 -Werror suite | Pending 1.0.6 workflow |
-| Windows x64 strict build | MSVC C++23 /W4 /WX for engine, TSF, host and smoke test | Pending 1.0.6 workflow |
-| Windows CTest | All configured native tests pass | Pending 1.0.6 workflow |
-| COM DLL exports | Four required exports verified by dumpbin | Pending 1.0.6 workflow |
-| Tray lifecycle | --tray starts and --quit exits | Pending 1.0.6 workflow |
-| Installer compilation | Suborno-Setup-x64.exe builds without warnings | Pending 1.0.6 workflow |
-| Profile registration | Five GUIDs exist under English (US) 0x0409 | Pending 1.0.6 workflow |
-| TSF typing smoke test | Each of five layouts types Bengali text under English (US) 0x0409 | Pending 1.0.6 workflow |
-| Upgrade E2E | Genuine 1.0.2 install upgrades to 1.0.6 and preserves its English (US) TSF registration | Pending 1.0.6 workflow |
-| Uninstall E2E | English (US) TSF profile registrations are removed; per-user data is preserved | Pending 1.0.6 workflow |
+| Linux C++23 engine tests | CMake build, CTest, direct g++ -std=c++23 -Werror suite | Pending 1.0.8 rerun |
+| Windows x64 strict build | MSVC C++23 /W4 /WX for engine, TSF, host and smoke test | Pending 1.0.8 rerun |
+| Windows CTest | All configured native tests pass | Pending 1.0.8 rerun |
+| COM DLL exports | Four required exports verified by dumpbin | Pending 1.0.8 rerun |
+| Tray lifecycle | --tray starts and --quit exits | Pending 1.0.8 rerun |
+| Installer compilation | Suborno-Setup-x64.exe builds without warnings | Pending 1.0.8 rerun |
+| Profile registration | Five GUIDs exist under English (US) 0x0409 | Pending 1.0.8 rerun |
+| TSF typing smoke test | Each of five layouts types Bengali text under English (US) 0x0409 | Pending 1.0.8 rerun |
+| Desktop-app typing | Top Bar selection and real key input in Notepad, Chrome, Edge, VS Code and Terminal, including Avro word spaces | Pending 1.0.8 rerun |
+| Uninstall E2E | English (US) TSF profile registrations are removed; per-user data is preserved | Pending 1.0.8 rerun |
 | Interactive editor acceptance | Notepad, Word, browsers and VS Code across all five layouts | Pending desktop acceptance |
 | Mixed-DPI and accessibility | Per-monitor DPI, UI Automation and keyboard-only checks | Pending desktop acceptance |
 | Authenticode signing | Trusted publisher signature and timestamp | Pending signing certificate |
