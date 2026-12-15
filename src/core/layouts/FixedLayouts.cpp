@@ -50,13 +50,11 @@ void NormalizeCompositeKars(std::u32string &u32) {
   out.reserve(u32.size());
   for (size_t i = 0; i < u32.size(); ++i) {
     if (i + 1 < u32.size() && u32[i] == U'\u09C7') {
-      const bool hasClusterBefore =
-          MatchConsonantClusterBackward(u32, i) < i;
+      const bool hasClusterBefore = MatchConsonantClusterBackward(u32, i) < i;
       const size_t clusterAfterEnd = MatchConsonantCluster(u32, i + 1);
       const bool hasClusterAfter =
           clusterAfterEnd > i + 1 && clusterAfterEnd < u32.size() &&
-          (u32[clusterAfterEnd] == U'\u09BE' ||
-           u32[clusterAfterEnd] == U'\u09D7');
+          (u32[clusterAfterEnd] == U'\u09BE' || u32[clusterAfterEnd] == U'\u09D7');
       if (hasClusterBefore || hasClusterAfter) {
         if (u32[i + 1] == U'\u09BE') {
           out.push_back(U'\u09CB'); // ো
@@ -227,19 +225,16 @@ void ApplyTraditionalPreBaseKarReordering(std::u32string &u32) {
 // Therefore a reph marker after a key mapped later (for example c -> চ) remains
 // a suffix, while a marker after an already-mapped consonant is moved before it.
 bool IsEarlyProbhatRephKey(char key) {
-  constexpr std::string_view kEarlyKeys =
-      "qQwWeErRtTyYuUIoOpPhHjJkKlLvVbBnNmMzZGg";
+  constexpr std::string_view kEarlyKeys = "qQwWeErRtTyYuUIoOpPhHjJkKlLvVbBnNmMzZGg";
   return kEarlyKeys.find(key) != std::string_view::npos;
 }
 
-void ApplyRephReordering(std::u32string &u32, std::string_view asciiInput,
-                         bool probhat) {
+void ApplyRephReordering(std::u32string &u32, std::string_view asciiInput, bool probhat) {
   std::vector<bool> markerShouldMove;
   if (probhat) {
     for (size_t i = 0; i < asciiInput.size(); ++i) {
       if (asciiInput[i] == '|') {
-        markerShouldMove.push_back(
-            i > 0 && IsEarlyProbhatRephKey(asciiInput[i - 1]));
+        markerShouldMove.push_back(i > 0 && IsEarlyProbhatRephKey(asciiInput[i - 1]));
       }
     }
   }
@@ -253,8 +248,7 @@ void ApplyRephReordering(std::u32string &u32, std::string_view asciiInput,
     // National's A rules move reph only when a consonant cluster exists.
     // Probhat's upstream order additionally requires an early-mapped key.
     const bool shouldMove =
-        !probhat ||
-        (markerIndex < markerShouldMove.size() && markerShouldMove[markerIndex]);
+        !probhat || (markerIndex < markerShouldMove.size() && markerShouldMove[markerIndex]);
     ++markerIndex;
     if (!shouldMove) {
       u32.replace(i, 1, U"র্");
