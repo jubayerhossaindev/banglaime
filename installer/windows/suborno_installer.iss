@@ -11,11 +11,12 @@
 #endif
 
 #define MyAppName "Suborno"
-#define MyAppVersion "1.0.7"
-#define MyAppVersionFull "1.0.7.0"
+#define MyAppVersion "1.0.8"
+#define MyAppVersionFull "1.0.8.0"
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
-#define MyTsfDllName "SubornoTSF.dll"
+#define MyTsfDllSourceName "SubornoTSF.dll"
+#define MyTsfDllName "SubornoTSF-1.0.8.dll"
 #define MyTsfClsid "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 
 [Setup]
@@ -46,10 +47,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 PrivilegesRequired=admin
-; Use Windows Restart Manager to close apps holding the installed executable or TSF DLL.
-; Do not auto-restart the tray host during an in-place upgrade.
-CloseApplications=yes
-CloseApplicationsFilter=Suborno.exe,SubornoTSF.dll
+; The native helper releases every Suborno TSF DLL user before unregistering or deleting it.
+; Automatic close/restart handling is disabled; no Suborno file is queued for reboot deletion.
+CloseApplications=no
 RestartApplications=no
 AlwaysRestart=no
 RestartIfNeededByRun=no
@@ -66,7 +66,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
 Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StagingDir}\{#MyTsfDllName}"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit
+Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#MyTsfDllName}"; Flags: ignoreversion 64bit
+Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestName: "SubornoTSFBootstrap.dll"; Flags: dontcopy
+Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestName: "SubornoTsfCleanupBootstrap.exe"; Flags: dontcopy
 Source: "{#StagingDir}\LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
@@ -89,9 +92,8 @@ Name: "{autodesktop}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; Tasks: des
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
 
-[UninstallRun]
-; Gracefully shut down running Suborno.exe before TSF DLL unregistration
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; RunOnceId: "SubornoQuitBeforeUninstall"; Flags: runhidden waituntilterminated
+[UninstallDelete]
+Type: dirifempty; Name: "{app}"
 
 [Code]
 function CompareVersions(const V1, V2: String): Integer;
@@ -198,7 +200,7 @@ var
 begin
   Result := True;
 
-  { TSF profiles are intentionally registered under the existing English (US) language only. }
+  { TSF profiles use Bengali (Bangladesh) identity with the built-in English (US) keyboard as substitute; no Bengali language pack is installed. }
   if not HasUsEnglishInputMethod() then
   begin
     Log('Blocked setup: configure English (United States) with the standard US keyboard before installing Suborno.');
@@ -209,9 +211,9 @@ begin
     end;
 
     MsgBox(
-      'Suborno 1.0.7 requires English (United States) with the standard US keyboard (0409:00000409) in the current Windows user language list.' + #13#10 + #13#10 +
+      'Suborno 1.0.8 requires English (United States) with the standard US keyboard (0409:00000409) in the current Windows user language list.' + #13#10 + #13#10 +
       'Open Settings > Time & language > Language & region, add English (United States), and ensure the US keyboard is present. Then run this installer again.' + #13#10 + #13#10 +
-      'Suborno will not add a Bengali Windows language or change your Windows display language.',
+      'Suborno will not install a Bengali Windows language pack or change your Windows display language. Its TSF profiles use the built-in US keyboard as their substitute layout.',
       mbError,
       MB_OK);
     Result := False;
@@ -248,45 +250,84 @@ begin
   Result := RegKeyExists(HKLM64, ProfileKey);
 end;
 
-function VerifyTsfRegistration(): Boolean;
+function IsLegacyBanglaProfileRegistered(const ProfileGuid: String): Boolean;
+var
+  ProfileKey: String;
+begin
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid;
+  Result := RegKeyExists(HKLM64, ProfileKey);
+end;
+
+function VerifyTsfRegistration(IsFinalVerification: Boolean): Boolean;
 var
   InprocVal: String;
 begin
   Result := False;
   if not RegQueryStringValue(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32', '', InprocVal) then
   begin
-    Log('ERROR: COM CLSID {#MyTsfClsid} InProcServer32 missing after registration.');
+    if IsFinalVerification then
+      Log('ERROR: COM CLSID {#MyTsfClsid} InProcServer32 missing after explicit registration.')
+    else
+      Log('INFO: COM CLSID is not registered yet; explicit 64-bit registration will be attempted.');
     Exit;
   end;
   if CompareText(InprocVal, ExpandConstant('{app}\{#MyTsfDllName}')) <> 0 then
   begin
-    Log('ERROR: COM InProcServer32 points to an unexpected DLL path: ' + InprocVal);
+    if IsFinalVerification then
+      Log('ERROR: COM InProcServer32 points to an unexpected DLL path: ' + InprocVal)
+    else
+      Log('INFO: COM InProcServer32 currently points to a different DLL; the installed TSF will be registered explicitly.');
     Exit;
   end;
 
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then
   begin
-    Log('ERROR: Borno Phonetic profile is missing under English (United States).');
+    if IsFinalVerification then
+      Log('ERROR: Borno Phonetic profile is missing after explicit registration.')
+    else
+      Log('INFO: Borno Phonetic profile is not registered yet; explicit registration will be attempted.');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then
   begin
-    Log('ERROR: Avro Phonetic profile is missing under English (United States).');
+    if IsFinalVerification then
+      Log('ERROR: Avro Phonetic profile is missing after explicit registration.')
+    else
+      Log('INFO: Avro Phonetic profile is not registered yet; explicit registration will be attempted.');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then
   begin
-    Log('ERROR: Khipro profile is missing under English (United States).');
+    if IsFinalVerification then
+      Log('ERROR: Khipro profile is missing after explicit registration.')
+    else
+      Log('INFO: Khipro profile is not registered yet; explicit registration will be attempted.');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then
   begin
-    Log('ERROR: National (Jatiyo) profile is missing under English (United States).');
+    if IsFinalVerification then
+      Log('ERROR: National (Jatiyo) profile is missing after explicit registration.')
+    else
+      Log('INFO: National (Jatiyo) profile is not registered yet; explicit registration will be attempted.');
     Exit;
   end;
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
   begin
-    Log('ERROR: Probhat profile is missing under English (United States).');
+    if IsFinalVerification then
+      Log('ERROR: Probhat profile is missing after explicit registration.')
+    else
+      Log('INFO: Probhat profile is not registered yet; explicit registration will be attempted.');
+    Exit;
+  end;
+
+  if IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
+  begin
+    Log('ERROR: Obsolete Suborno TSF profiles remain under Bengali 0x0845 after migration.');
     Exit;
   end;
 
@@ -305,6 +346,272 @@ begin
   end;
 end;
 
+function ResolveCleanupExecutable(AllowBootstrap: Boolean;
+  var CleanupExecutable: String): Boolean;
+begin
+  Result := False;
+  CleanupExecutable := ExpandConstant('{app}\SubornoTsfCleanup.exe');
+  if FileExists(CleanupExecutable) then
+  begin
+    Result := True;
+    Exit;
+  end;
+
+  if not AllowBootstrap then
+  begin
+    Log('ERROR: Installed native TSF cleanup helper is missing during uninstall: ' + CleanupExecutable);
+    Exit;
+  end;
+
+  { Old installations do not contain the newly installed helper yet. Setup
+    uses this embedded bootstrap only for the upgrade/fresh-install preflight.
+    The current helper is copied into the application folder before setup completes; the
+    uninstaller always runs that installed copy and never extracts a temp file. }
+  ExtractTemporaryFile('SubornoTsfCleanupBootstrap.exe');
+  CleanupExecutable := ExpandConstant('{tmp}\SubornoTsfCleanupBootstrap.exe');
+  if not FileExists(CleanupExecutable) then
+  begin
+    Log('ERROR: Embedded native TSF cleanup bootstrap could not be extracted.');
+    Exit;
+  end;
+  Result := True;
+end;
+
+function DeleteInstalledTsfDlls(AllowBootstrap: Boolean): Boolean;
+var
+  ResultCode: Integer;
+  CleanupExecutable: String;
+  CleanupArguments: String;
+begin
+  Result := False;
+  if not ResolveCleanupExecutable(AllowBootstrap, CleanupExecutable) then
+    Exit;
+  CleanupArguments := '"' + ExpandConstant('{app}') + '" --delete-dlls';
+
+  if not Exec(CleanupExecutable, CleanupArguments, '', SW_HIDE,
+              ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+  begin
+    Log('ERROR: Native helper could not immediately remove every Suborno TSF DLL. Exit code: ' + IntToStr(ResultCode));
+    Exit;
+  end;
+
+  Log('Removed Suborno TSF DLL immediately; native helper verified that no Suborno TSF DLL remains.');
+  Result := True;
+end;
+
+function CloseSubornoTsfUsers(var ErrorMessage: String; Silent: Boolean;
+  AllowBootstrap: Boolean): Boolean;
+var
+  ResultCode: Integer;
+  CleanupExecutable: String;
+  CleanupArguments: String;
+begin
+  Result := False;
+  if not ResolveCleanupExecutable(AllowBootstrap, CleanupExecutable) then
+  begin
+    ErrorMessage := 'Suborno native cleanup helper is missing. Repair or reinstall Suborno, then retry.';
+    Exit;
+  end;
+  CleanupArguments := '"' + ExpandConstant('{app}') + '"';
+  if Silent then
+    CleanupArguments := CleanupArguments + ' --silent';
+
+  if not Exec(CleanupExecutable, CleanupArguments, '', SW_HIDE,
+              ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+  begin
+    Log('Restart Manager could not release every Suborno TSF DLL. Exit code: ' + IntToStr(ResultCode));
+    ErrorMessage :=
+      'Suborno is still being used by one or more applications. Save your work and close those applications, then retry. ' +
+      'No Suborno files or registrations have been removed.';
+    Exit;
+  end;
+
+  Result := True;
+end;
+
+function UnregisterInstalledTsfServer(var ErrorMessage: String;
+  AllowBootstrap: Boolean): Boolean;
+var
+  ResultCode: Integer;
+  DllPath: String;
+  PreviousDllPath: String;
+begin
+  Result := False;
+
+  if AllowBootstrap then
+  begin
+    { Use the new TSF DLL's unregistration implementation during upgrades.
+      Older versions removed only 0x0409 profiles; this current bootstrap
+      also removes the five known legacy 0x0845 Suborno profile GUIDs. }
+    ExtractTemporaryFile('SubornoTSFBootstrap.dll');
+    DllPath := ExpandConstant('{tmp}\SubornoTSFBootstrap.dll');
+    if not FileExists(DllPath) then
+    begin
+      ErrorMessage := 'The embedded Suborno TSF migration bootstrap could not be extracted.';
+      Exit;
+    end;
+  end
+  else
+  begin
+    PreviousDllPath := '';
+    if RegQueryStringValue(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32',
+                           '', PreviousDllPath) then
+    begin
+      DllPath := PreviousDllPath;
+      if not FileExists(DllPath) then
+      begin
+        ErrorMessage := 'The Suborno TSF registration points to a missing DLL: ' + DllPath;
+        Exit;
+      end;
+    end
+    else
+      DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
+  end;
+
+  if FileExists(DllPath) then
+  begin
+    Log('Unregistering Suborno TSF server and legacy profiles: ' + DllPath);
+    if not Exec(ExpandConstant('{sys}\regsvr32.exe'),
+                '/u /s "' + DllPath + '"', '', SW_HIDE,
+                ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+    begin
+      ErrorMessage := 'Windows could not unregister the Suborno TSF component. No Suborno files were removed.';
+      Log('TSF unregistration failed. Exit code: ' + IntToStr(ResultCode));
+      Exit;
+    end;
+  end;
+
+  { The TSF manager may retain an empty per-CLSID container key after the
+    final profile/category has been removed. Verify actual COM registration
+    and all known Suborno language-profile keys instead of treating that
+    harmless empty container as an active TSF registration. }
+  if RegKeyExists(HKCR64, 'CLSID\{#MyTsfClsid}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
+  begin
+    ErrorMessage := 'A Suborno COM CLSID or language profile remains registered in Windows. Uninstall has stopped without deleting program files.';
+    Log('Suborno COM CLSID or a known TSF language profile remains after DllUnregisterServer.');
+    Exit;
+  end;
+
+  Result := True;
+end;
+
+function PrepareExistingSubornoInstallation(var ErrorMessage: String;
+  Silent: Boolean; AllowBootstrap: Boolean): Boolean;
+begin
+  Result := False;
+
+  { Restart Manager covers Suborno.exe and all SubornoTSF*.dll files. Silent
+    mode never sends shutdown messages and fails closed if a target is in use. }
+  if not CloseSubornoTsfUsers(ErrorMessage, Silent, AllowBootstrap) then
+  begin
+    Log(ErrorMessage);
+    Exit;
+  end;
+
+  if not UnregisterInstalledTsfServer(ErrorMessage, AllowBootstrap) then
+  begin
+    Log(ErrorMessage);
+    Exit;
+  end;
+
+  if not DeleteInstalledTsfDlls(AllowBootstrap) then
+  begin
+    ErrorMessage := 'Windows could not immediately delete every Suborno TSF DLL. Close text applications and retry. No DLL was scheduled for deletion at restart.';
+    Log(ErrorMessage);
+    Exit;
+  end;
+
+  Result := True;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ErrorMessage: String;
+begin
+  Result := '';
+  NeedsRestart := False;
+
+  { Setup may need the embedded bootstrap when upgrading an older version that
+    predates the installed helper. }
+  if not PrepareExistingSubornoInstallation(ErrorMessage, WizardSilent(), True) then
+  begin
+    Result := ErrorMessage;
+  end;
+end;
+
+function RemoveCurrentUserAutoStartEntry(): Boolean;
+var
+  ExistingCommand: String;
+  ExpectedCommand: String;
+begin
+  Result := True;
+  if not RegQueryStringValue(
+    HKCU64,
+    'Software\Microsoft\Windows\CurrentVersion\Run',
+    'SubornoIME',
+    ExistingCommand) then
+  begin
+    Log('No current-user Suborno auto-start Run entry exists.');
+    Exit;
+  end;
+
+  ExpectedCommand := '"' + ExpandConstant('{app}\{#MyAppExeName}') + '" --tray';
+  if CompareText(ExistingCommand, ExpectedCommand) <> 0 then
+  begin
+    { Never delete a value that points to a different installation or command. }
+    Log('Preserving SubornoIME Run value because it does not match the uninstall path: ' + ExistingCommand);
+    Exit;
+  end;
+
+  if RegDeleteValue(
+    HKCU64,
+    'Software\Microsoft\Windows\CurrentVersion\Run',
+    'SubornoIME') then
+  begin
+    Log('Removed current-user Suborno auto-start Run entry.');
+  end
+  else
+  begin
+    Log('WARNING: Could not remove current-user Suborno auto-start Run entry.');
+    Result := False;
+  end;
+end;
+
+function InitializeUninstall(): Boolean;
+var
+  ErrorMessage: String;
+begin
+  Result := False;
+
+  { The installed helper must already exist; ExtractTemporaryFile is not
+    available in the uninstall phase. }
+  if not PrepareExistingSubornoInstallation(ErrorMessage, UninstallSilent, False) then
+  begin
+    if not UninstallSilent then
+      MsgBox(ErrorMessage + ' Nothing was removed.', mbError, MB_OK);
+    Exit;
+  end;
+
+  if not RemoveCurrentUserAutoStartEntry() then
+  begin
+    { Startup cleanup is best-effort: it must not leave the TSF component
+      registered or block removal of the already-unregistered application. }
+    Log('WARNING: Suborno uninstallation will continue; remove the matching Run value manually if it remains.');
+  end;
+
+  Result := True;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
@@ -312,24 +619,23 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
-    if not VerifyTsfRegistration() then
+    DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
+    if not VerifyTsfRegistration(False) then
     begin
-      Log('Retrying explicit 64-bit regsvr32 registration for SubornoTSF.dll...');
-      DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
-      Exec(ExpandConstant('{sys}\regsvr32.exe'), '/s "' + DllPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-      if (ResultCode <> 0) or (not VerifyTsfRegistration()) then
+      Log('Running explicit 64-bit regsvr32 registration for {#MyTsfDllName}...');
+      if not Exec(ExpandConstant('{sys}\regsvr32.exe'),
+                  '/s "' + DllPath + '"', '', SW_HIDE,
+                  ewWaitUntilTerminated, ResultCode) or
+         (ResultCode <> 0) or (not VerifyTsfRegistration(True)) then
       begin
         RollbackRegistration();
         if not WizardSilent() then
-        begin
           MsgBox('Suborno IME failed to verify Windows TSF registration. Partial registration has been rolled back.', mbError, MB_OK);
-        end;
         Abort();
       end;
     end;
-    Log('Verified COM CLSID and TSF LanguageProfile registration for SubornoTSF.dll.');
+    Log('Verified COM CLSID and TSF LanguageProfile registration for {#MyTsfDllName}.');
   end;
 end;
 
-{ Per-user settings and dictionaries are intentionally preserved on uninstall.
-  User-level cleanup is handled by the application while running as that user. }
+{ A full uninstall removes Suborno application files, TSF registration, and user data. }

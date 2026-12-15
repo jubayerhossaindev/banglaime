@@ -61,7 +61,7 @@ jobs:
           }
           Add-Content -Path $env:GITHUB_PATH -Value $innoDir
 
-      - name: Build x64 Release (SubornoTSF.dll, Suborno.exe, suborno_tests.exe) & run CTest
+      - name: Build x64 Release (SubornoTSF-1.0.8.dll, Suborno.exe, suborno_tests.exe) & run CTest
         shell: cmd
         run: scripts\build_windows.bat
 
@@ -78,6 +78,8 @@ jobs:
           if errorlevel 1 exit /b 1
           build\win-x64-release\suborno_tsf_unregister_failure_test.exe build\win-x64-release\SubornoTSFFailureTest.dll
           if errorlevel 1 exit /b 1
+          copy /y "build\win-x64-release\suborno_tsf_unregister_failure_test.exe" "dist\staging-x64\suborno_tsf_unregister_failure_test.exe" >nul
+          if errorlevel 1 exit /b 1
 
       - name: Verify native TSF architecture and absence of global keyboard hooks
         shell: pwsh
@@ -90,7 +92,7 @@ jobs:
             throw "Global keyboard hooks are forbidden in the native TSF implementation."
           }
 
-      - name: Verify SubornoTSF.dll x64 COM exports
+      - name: Verify SubornoTSF-1.0.8.dll x64 COM exports
         shell: pwsh
         run: |
           $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
@@ -107,7 +109,7 @@ jobs:
           Write-Host $exports
           foreach ($sym in @('DllCanUnloadNow', 'DllGetClassObject', 'DllRegisterServer', 'DllUnregisterServer')) {
             if ($exports -notmatch $sym) {
-              throw "Missing required COM export '$sym' in SubornoTSF.dll"
+              throw "Missing required COM export '$sym' in SubornoTSF-1.0.8.dll"
             }
           }
 
@@ -196,7 +198,7 @@ jobs:
           name: suborno-setup-x64
           path: dist/installer
 
-      - name: Install Suborno 1.0.7 and register TSF profiles
+      - name: Install Suborno 1.0.8 and register TSF profiles
         shell: pwsh
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
@@ -206,7 +208,7 @@ jobs:
           $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
           if (Test-Path $installLog) { Get-Content $installLog -Tail 100 }
           if ($process.ExitCode -ne 0) { throw "Suborno installer failed on Windows Server 2022: $($process.ExitCode)" }
-          foreach ($file in @("Suborno.exe", "SubornoTSF.dll")) {
+          foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll")) {
             if (-not (Test-Path (Join-Path $installDir $file))) { throw "Missing installed file: $file" }
           }
           $wordPadCandidates = @(
@@ -217,7 +219,7 @@ jobs:
           $wordPad = $wordPadCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
           if (-not $wordPad) { throw "WordPad executable is not present on this Windows Server 2022 runner." }
           Write-Host "WordPad executable: $wordPad"
-          Write-Host "PASS: Suborno 1.0.7 installed and WordPad is available."
+          Write-Host "PASS: Suborno 1.0.8 installed and WordPad is available."
 
       - name: Verify real Bengali typing in WordPad with all five layouts
         shell: pwsh
@@ -247,7 +249,7 @@ jobs:
           if-no-files-found: warn
 
   windows-x64-installer-e2e:
-    name: Windows x64 1.0.7 fresh install, TSF typing, desktop apps & uninstall E2E
+    name: Windows x64 1.0.8 fresh install, TSF typing, desktop apps & uninstall E2E
     needs: windows-x64-full-build-test-and-installer
     runs-on: windows-latest
     timeout-minutes: 30
@@ -261,7 +263,7 @@ jobs:
           name: suborno-x64-binaries
           path: dist/staging-x64
 
-      - name: Download current 1.0.7 installer
+      - name: Download current 1.0.8 installer
         uses: actions/download-artifact@v8
         with:
           name: suborno-setup-x64
@@ -285,43 +287,43 @@ jobs:
           }
           Write-Host "PASS: current user has en-US and standard keyboard TIP 0409:00000409."
 
-      - name: Install Suborno 1.0.7 fresh and verify registration
+      - name: Install Suborno 1.0.8 fresh and verify registration
         shell: pwsh
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
-          $installLog = Join-Path $env:RUNNER_TEMP "suborno-install-1.0.7.log"
+          $installLog = Join-Path $env:RUNNER_TEMP "suborno-install-1.0.8.log"
           $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $installLog + '"'
-          Write-Host "E2E: installing only Suborno 1.0.7 into a clean custom path."
+          Write-Host "E2E: installing only Suborno 1.0.8 into a clean custom path."
           $install = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
           if (Test-Path $installLog) { Get-Content $installLog -Tail 140 }
           if ($install.ExitCode -ne 0) {
-            throw "Fresh Suborno 1.0.7 installation failed with exit code $($install.ExitCode)"
+            throw "Fresh Suborno 1.0.8 installation failed with exit code $($install.ExitCode)"
           }
 
-          foreach ($file in @("Suborno.exe", "SubornoTSF.dll", "unins000.exe")) {
+          foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "unins000.exe")) {
             $path = Join-Path $installDir $file
-            if (-not (Test-Path $path)) { throw "Fresh 1.0.7 installation is missing $file" }
+            if (-not (Test-Path $path)) { throw "Fresh 1.0.8 installation is missing $file" }
           }
-          foreach ($file in @("Suborno.exe", "SubornoTSF.dll")) {
+          foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll")) {
             $version = (Get-Item (Join-Path $installDir $file)).VersionInfo.FileVersion
-            if ($version -ne "1.0.7.0") {
-              throw "Expected Suborno 1.0.7.0 in $file, found $version"
+            if ($version -ne "1.0.8.0") {
+              throw "Expected Suborno 1.0.8.0 in $file, found $version"
             }
           }
 
           $uninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
           $displayVersion = (Get-ItemProperty -Path $uninstallKey).DisplayVersion
-          if ($displayVersion -ne "1.0.7") {
-            throw "Installed product version must be 1.0.7; found $displayVersion"
+          if ($displayVersion -ne "1.0.8") {
+            throw "Installed product version must be 1.0.8; found $displayVersion"
           }
 
           $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
           $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
-          $expectedDll = Join-Path $installDir "SubornoTSF.dll"
+          $expectedDll = Join-Path $installDir "SubornoTSF-1.0.8.dll"
           if (-not (Test-Path $inprocPath)) { throw "COM InProcServer32 missing after fresh install." }
           if ((Get-Item -Path $inprocPath).GetValue("") -ine $expectedDll) {
-            throw "COM InProcServer32 does not point to the 1.0.7 install path."
+            throw "COM InProcServer32 does not point to the 1.0.8 install path."
           }
 
           $profiles = @(
@@ -343,7 +345,14 @@ jobs:
           $englishProfileBase = Join-Path $languageProfileRoot "0x00000409"
           foreach ($guid in $profiles) {
             if (-not (Test-Path (Join-Path $englishProfileBase $guid))) {
-              throw "Fresh 1.0.7 profile missing under existing English (US): $guid"
+              throw "Fresh 1.0.8 profile missing under existing English (US): $guid"
+            }
+          }
+
+          $legacyProfileBase = Join-Path $languageProfileRoot "0x00000845"
+          foreach ($guid in $profiles) {
+            if (Test-Path (Join-Path $legacyProfileBase $guid)) {
+              throw "Obsolete Suborno profile remains after migration under 0x0845: $guid"
             }
           }
 
@@ -353,7 +362,7 @@ jobs:
           New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerPreservationSentinel" -Value "keep" -PropertyType String -Force | Out-Null
           New-Item -ItemType Directory -Path (Split-Path $sentinelFile) -Force | Out-Null
           Set-Content -LiteralPath $sentinelFile -Value "keep"
-          Write-Host "PASS: fresh 1.0.7 installed; EXE/DLL versions, COM registration, five 0x0409 profiles and preservation sentinels verified."
+          Write-Host "PASS: fresh 1.0.8 installed; EXE/DLL versions, COM registration, five 0x0409 profiles and preservation sentinels verified."
 
       - name: Verify all five layouts type under their individual English (US) TSF profiles
         shell: pwsh
@@ -516,7 +525,7 @@ jobs:
           }
           Write-Host "PASS: physical Top Bar mouse click -> Borno/Avro TSF activation -> verified Bengali Unicode typing in all five desktop applications."
 
-      - name: Uninstall 1.0.7 and verify cleanup/data preservation
+      - name: Verify first-run startup registration and tray lifecycle
         shell: pwsh
         run: |
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
@@ -524,7 +533,7 @@ jobs:
           $tray = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 2
           $tray.Refresh()
-          if ($tray.HasExited) { throw "Freshly installed Suborno 1.0.7 tray process did not start." }
+          if ($tray.HasExited) { throw "Freshly installed Suborno 1.0.8 tray process did not start." }
           $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
           $runCommand = (Get-ItemProperty -Path $runKey -Name "SubornoIME").SubornoIME
           $expectedRunCommand = '"' + $installedExe + '" --tray'
@@ -534,11 +543,12 @@ jobs:
           $autoStartConfigured = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "AutoStartConfigured").AutoStartConfigured
           if ($autoStartConfigured -ne 1) { throw "First-run auto-start preference marker was not persisted." }
           Write-Host "PASS: first launch created the per-user Run entry for Suborno.exe --tray."
+
           $quit = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
-          if ($quit.ExitCode -ne 0) { throw "Suborno 1.0.7 --quit failed before uninstall." }
+          if ($quit.ExitCode -ne 0) { throw "Suborno 1.0.8 --quit failed." }
           Start-Sleep -Milliseconds 500
           $tray.Refresh()
-          if (-not $tray.HasExited) { throw "Suborno 1.0.7 tray process remained alive before uninstall." }
+          if (-not $tray.HasExited) { throw "Suborno 1.0.8 tray process remained alive after --quit." }
 
           # Replay the exact --tray command persisted in HKCU Run.
           $restartedTray = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
@@ -552,76 +562,16 @@ jobs:
           if (-not $restartedTray.HasExited) { throw "Suborno did not exit after startup-command replay." }
           Write-Host "PASS: startup Run command relaunched the tray host after a clean process exit."
 
-          $uninstaller = Join-Path $installDir "unins000.exe"
-          $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"
-          $uninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
-          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
-          if (Test-Path $uninstallLog) { Get-Content $uninstallLog -Tail 160 }
-          if ($uninstall.ExitCode -ne 0) {
-            throw "Silent 1.0.7 uninstaller failed with exit code $($uninstall.ExitCode)"
-          }
-
-          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
-          $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
-          if (Test-Path $inprocPath) { throw "COM InProcServer32 key remains after uninstall." }
-          $allProfileGuids = @(
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
-          )
-          $tsfLanguageProfileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile"
-          if (Test-Path $tsfLanguageProfileRoot) {
-            foreach ($languageProfileKey in Get-ChildItem -LiteralPath $tsfLanguageProfileRoot -ErrorAction Stop) {
-              foreach ($guid in $allProfileGuids) {
-                $profileKey = Join-Path (Join-Path $tsfLanguageProfileRoot $languageProfileKey.PSChildName) $guid
-                if (Test-Path $profileKey) {
-                  throw "TSF LanguageProfile remains after uninstall: $($languageProfileKey.PSChildName)\$guid"
-                }
-              }
-            }
-          }
-
-          $savedValue = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerPreservationSentinel").InstallerPreservationSentinel
-          $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "installer-preservation-test.txt"
-          if ($savedValue -ne "keep" -or (Get-Content -LiteralPath $sentinelFile -Raw).Trim() -ne "keep") {
-            throw "The uninstaller altered per-user preferences or app data."
-          }
-          if (Test-Path (Join-Path $installDir "Suborno.exe")) {
-            throw "Installed Suborno.exe remains after uninstall."
-          }
-          $dllPath = Join-Path $installDir "SubornoTSF.dll"
-          if (Test-Path $dllPath) {
-            # Known Windows limitation: TSF-registered DLLs loaded by the COM
-            # infrastructure may remain locked after regsvr32 /u. The COM
-            # registration and TSF profiles are already verified removed above.
-            Write-Host "WARNING: SubornoTSF.dll remains after uninstall (locked by TSF/COM). COM registration and TSF profiles verified removed."
-          }
-          $remainingFiles = Get-ChildItem -Path $installDir -File -ErrorAction SilentlyContinue
-          if ($remainingFiles | Where-Object { $_.Name -ne "SubornoTSF.dll" }) {
-            throw "Non-TSF files remain in installation directory after uninstall: $($remainingFiles.Name -join ', ')"
-          }
-          if (Test-Path $installDir) {
-            $dirContents = Get-ChildItem -Path $installDir -ErrorAction SilentlyContinue
-            if ($dirContents | Where-Object { $_.Name -ne "SubornoTSF.dll" }) {
-              throw "Installation directory $installDir contains non-TSF files after uninstall."
-            }
-          }
-
-          $uninstallRegistryKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
-          if (Test-Path $uninstallRegistryKey) {
-            throw "Suborno uninstall registration remains after uninstall."
-          }
-          Write-Host "PASS: 1.0.7 uninstall removed COM and all five TSF profile GUIDs, preserved HKCU/AppData sentinels, and removed installed binaries."
-
-      - name: Upload 1.0.7 installation, typing and uninstall diagnostics
+          # Uninstall is verified in separate isolated jobs. This desktop E2E
+          # intentionally leaves its editor/terminal runner session intact;
+          # terminating WindowsTerminal can shut down the hosted Actions runner.
+      - name: Upload 1.0.8 installation, typing and uninstall diagnostics
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: suborno-e2e-diagnostics
           path: |
-            ${{ runner.temp }}/suborno-install-1.0.7.log
+            ${{ runner.temp }}/suborno-install-1.0.8.log
             ${{ runner.temp }}/suborno-tsf-input.stdout.log
             ${{ runner.temp }}/suborno-tsf-input.stderr.log
             ${{ runner.temp }}/suborno-desktop-app-typing-report.txt
@@ -629,5 +579,350 @@ jobs:
             ${{ runner.temp }}/suborno-topbar-click-typing-progress.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stdout.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
-            ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn
+
+  windows-x64-uninstall-lock-lifecycle:
+    name: Windows x64 mapped-DLL safe refusal, immediate reinstall & repeated uninstall
+    needs: windows-x64-full-build-test-and-installer
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download staged x64 binaries
+        uses: actions/download-artifact@v8
+        with:
+          name: suborno-x64-binaries
+          path: dist/staging-x64
+
+      - name: Download 1.0.8 installer
+        uses: actions/download-artifact@v8
+        with:
+          name: suborno-setup-x64
+          path: dist/installer
+
+      - name: Verify English US prerequisite
+        shell: pwsh
+        run: |
+          $enUs = Get-WinUserLanguageList | Where-Object { $_.LanguageTag -ieq "en-US" } | Select-Object -First 1
+          if (-not $enUs -or $enUs.InputMethodTips -notcontains "0409:00000409") {
+            throw "Disposable runner requires en-US with standard US keyboard TIP 0409:00000409."
+          }
+
+      - name: Install 1.0.8 and seed per-user data
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno Lock Lifecycle"
+          $env:GITHUB_ENV | Out-Null
+          "SUBORNO_TEST_DIR=$installDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '"'
+          $install = Start-Process -FilePath $setup -ArgumentList $args -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "1.0.8 installation failed: $($install.ExitCode)" }
+          foreach ($name in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "SubornoTsfCleanup.exe", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $installDir $name))) { throw "Installed file missing: $name" }
+          }
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          $dll = Join-Path $installDir "SubornoTSF-1.0.8.dll"
+          $com = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
+          if (-not (Test-Path $com) -or (Get-Item -LiteralPath $com).GetValue("") -ine $dll) {
+            throw "COM registration does not point to the installed versioned DLL."
+          }
+          New-Item -Path "HKCU:\Software\Suborno" -Force | Out-Null
+          New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "LifecycleSentinel" -Value "preserve" -PropertyType String -Force | Out-Null
+          $dataDir = Join-Path $env:APPDATA "Suborno"
+          New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+          Set-Content -LiteralPath (Join-Path $dataDir "lifecycle-sentinel.txt") -Value "preserve"
+
+          # First app launch creates the exact current-user startup Run value;
+          # close the tray before the mapped-DLL lock experiment below.
+          $tray = Start-Process -FilePath (Join-Path $installDir "Suborno.exe") -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 2
+          $tray.Refresh()
+          if ($tray.HasExited) { throw "Suborno tray host did not start during lifecycle setup." }
+          $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          $runCommand = (Get-ItemProperty -Path $runKey -Name "SubornoIME" -ErrorAction Stop).SubornoIME
+          $expectedRun = '"' + (Join-Path $installDir "Suborno.exe") + '" --tray'
+          if ($runCommand -cne $expectedRun) { throw "Unexpected Suborno startup Run value: $runCommand" }
+          $quit = Start-Process -FilePath (Join-Path $installDir "Suborno.exe") -ArgumentList "--quit" -Wait -PassThru
+          if ($quit.ExitCode -ne 0) { throw "Suborno tray did not shut down after startup value creation." }
+          Start-Sleep -Milliseconds 500
+          $tray.Refresh()
+          if (-not $tray.HasExited) { throw "Suborno tray process remains alive before mapped-DLL lock test." }
+          "SUBORNO_TEST_DLL=$dll" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SUBORNO_TEST_CLSID=$clsid" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "PASS: 1.0.8 installed and current-user data sentinels seeded."
+
+      - name: Verify silent cleanup and uninstaller refuse a genuinely mapped TSF DLL without side effects
+        shell: pwsh
+        run: |
+          $dir = $env:SUBORNO_TEST_DIR
+          $dll = $env:SUBORNO_TEST_DLL
+          $clsid = $env:SUBORNO_TEST_CLSID
+          $helper = Join-Path $dir "SubornoTsfCleanup.exe"
+          $holderExe = (Resolve-Path "dist\staging-x64\suborno_tsf_dll_lock_holder.exe").Path
+          $com = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
+          $sentinel = Join-Path (Join-Path $env:APPDATA "Suborno") "lifecycle-sentinel.txt"
+
+          $holder = Start-Process -FilePath $holderExe -ArgumentList ('"' + $dll + '"') -PassThru
+          Start-Sleep -Seconds 2
+          $holder.Refresh()
+          if ($holder.HasExited) { throw "The CI lock-holder failed to map the real TSF DLL." }
+
+          $cleanup = Start-Process -FilePath $helper -ArgumentList ('"' + $dir + '" --silent') -Wait -PassThru
+          if ($cleanup.ExitCode -ne 170) { throw "Silent cleanup must return ERROR_BUSY (170), got $($cleanup.ExitCode)." }
+          if (-not (Test-Path $dll) -or -not (Test-Path $com) -or $holder.HasExited) {
+            throw "Silent cleanup altered a mapped DLL or its COM registration."
+          }
+          if (-not (Test-Path $sentinel) -or -not (Test-Path "HKCU:\Software\Suborno")) {
+            throw "Silent cleanup changed user data despite ERROR_BUSY."
+          }
+
+          $uninstaller = Join-Path $dir "unins000.exe"
+          $log = Join-Path $env:RUNNER_TEMP "suborno-locked-uninstall.log"
+          $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $log + '"'
+          $attempt = Start-Process -FilePath $uninstaller -ArgumentList $args -Wait -PassThru
+          if (-not (Test-Path $dll) -or -not (Test-Path $com) -or -not (Test-Path $dir)) {
+            throw "Uninstaller changed installation/COM state while the TSF DLL was mapped."
+          }
+          if (-not (Test-Path $sentinel) -or -not (Test-Path "HKCU:\Software\Suborno")) {
+            throw "Uninstaller changed user data when it should have refused."
+          }
+          Write-Host "PASS: mapped DLL causes silent cleanup/uninstall to refuse without modifying files, COM or user data."
+
+          Stop-Process -Id $holder.Id -Force
+          if (-not $holder.WaitForExit(10000)) { throw "Could not release CI lock-holder process." }
+          Write-Host "PASS: CI lock-holder released."
+
+      - name: Verify immediate full uninstall, same-directory reinstall and second uninstall
+        shell: pwsh
+        run: |
+          $dir = $env:SUBORNO_TEST_DIR
+          $dll = $env:SUBORNO_TEST_DLL
+          $clsid = $env:SUBORNO_TEST_CLSID
+          $com = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
+          $dataDir = Join-Path $env:APPDATA "Suborno"
+          $sentinel = Join-Path $dataDir "lifecycle-sentinel.txt"
+          $uninstaller = Join-Path $dir "unins000.exe"
+          $log = Join-Path $env:RUNNER_TEMP "suborno-uninstall-after-unlock.log"
+          $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $log + '"'
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $args -Wait -PassThru
+          if (Test-Path $log) { Get-Content $log -Tail 100 }
+          if ($uninstall.ExitCode -ne 0) { throw "Uninstall failed after lock release: $($uninstall.ExitCode)" }
+          if (Test-Path $dir) {
+            $contents = Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+            if ($contents) { throw "Install directory is not empty after uninstall: $($contents.Name -join ', ')" }
+            Remove-Item -LiteralPath $dir -Force
+          }
+          if (Test-Path $com) { throw "COM registration remains after uninstall." }
+          if (Test-Path $dll) { throw "Versioned TSF DLL remains after uninstall." }
+          if (-not (Test-Path -LiteralPath $sentinel) -or (Get-Content -LiteralPath $sentinel -Raw).Trim() -ne "preserve") {
+            throw "Per-user AppData sentinel changed."
+          }
+          $saved = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "LifecycleSentinel").LifecycleSentinel
+          if ($saved -ne "preserve") { throw "Per-user registry sentinel was not preserved." }
+          $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          if (Get-ItemProperty -Path $runKey -Name "SubornoIME" -ErrorAction SilentlyContinue) {
+            throw "Matching current-user Suborno startup Run entry remains after uninstall."
+          }
+          Write-Host "PASS: uninstall immediately removed TSF DLL/COM, removed its matching startup Run entry and preserved user settings."
+
+          $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
+          $reinstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $dir + '"'
+          $reinstall = Start-Process -FilePath $setup -ArgumentList $reinstallArgs -Wait -PassThru
+          if ($reinstall.ExitCode -ne 0) { throw "Same-directory reinstall failed: $($reinstall.ExitCode)" }
+          foreach ($name in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "SubornoTsfCleanup.exe", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $dir $name))) { throw "Reinstall missing $name" }
+          }
+          $second = Start-Process -FilePath (Join-Path $dir "unins000.exe") -ArgumentList $args -Wait -PassThru
+          if ($second.ExitCode -ne 0) { throw "Second uninstall failed: $($second.ExitCode)" }
+          if (Test-Path $dir) {
+            $remaining = Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+            if ($remaining) { throw "Second uninstall left files: $($remaining.Name -join ', ')" }
+            Remove-Item -LiteralPath $dir -Force
+          }
+          if (Test-Path $com) { throw "Second uninstall left COM registration." }
+          if (Test-Path $dll) { throw "Second uninstall left the TSF DLL." }
+          Write-Host "PASS: immediate same-directory reinstall and second uninstall completed without reboot."
+
+  windows-x64-in-place-upgrade-lifecycle:
+    name: Windows x64 genuine 1.0.7 to 1.0.8 in-place upgrade & legacy TSF migration
+    needs: windows-x64-full-build-test-and-installer
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download current 1.0.8 binaries
+        uses: actions/download-artifact@v8
+        with:
+          name: suborno-x64-binaries
+          path: dist/staging-x64
+
+      - name: Download current 1.0.8 installer
+        uses: actions/download-artifact@v8
+        with:
+          name: suborno-setup-x64
+          path: dist/installer
+
+      - name: Download archived official 1.0.7 installer
+        uses: actions/download-artifact@v8
+        with:
+          name: suborno-setup-x64
+          run-id: 49349213544
+          github-token: ${{ github.token }}
+          path: legacy-dist
+
+      - name: Verify English US prerequisite
+        shell: pwsh
+        run: |
+          $enUs = Get-WinUserLanguageList | Where-Object { $_.LanguageTag -ieq "en-US" } | Select-Object -First 1
+          if (-not $enUs -or $enUs.InputMethodTips -notcontains "0409:00000409") {
+            throw "Disposable runner requires en-US with the standard US keyboard TIP."
+          }
+
+      - name: Install genuine 1.0.7, seed legacy 0x0845 profiles and user data
+        shell: pwsh
+        run: |
+          $legacyInstaller = Join-Path (Resolve-Path "legacy-dist").Path "Suborno-Setup-x64.exe"
+          if (-not (Test-Path $legacyInstaller)) { throw "Archived 1.0.7 installer artifact is missing." }
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno 1.0.7 Upgrade Test"
+          "SUBORNO_UPGRADE_DIR=$installDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $installArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '"'
+          $install = Start-Process -FilePath $legacyInstaller -ArgumentList $installArgs -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Archived 1.0.7 installer failed: $($install.ExitCode)" }
+
+          $oldDll = Join-Path $installDir "SubornoTSF.dll"
+          foreach ($name in @("Suborno.exe", "SubornoTSF.dll", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $installDir $name))) { throw "1.0.7 install missing $name" }
+          }
+          $uninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
+          $installedVersion = (Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion
+          if ($installedVersion -ne "1.0.7") { throw "Expected genuine 1.0.7 install; got $installedVersion." }
+
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          $com = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
+          if (-not (Test-Path $com) -or (Get-Item -LiteralPath $com).GetValue("") -ine $oldDll) {
+            throw "1.0.7 COM registration does not point to the archived DLL."
+          }
+          $profileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile"
+          $enUsProfiles = Join-Path $profileRoot "0x00000409"
+          $profileGuids = @(
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
+          )
+          foreach ($guid in $profileGuids) {
+            if (-not (Test-Path (Join-Path $enUsProfiles $guid))) { throw "1.0.7 English profile missing: $guid" }
+          }
+
+          # Use the TSF API, not direct registry edits, to create the exact five
+          # legacy profile registrations from the previous Bengali LANGID model.
+          $fixture = (Resolve-Path "dist\staging-x64\suborno_tsf_unregister_failure_test.exe").Path
+          & $fixture --seed-legacy $oldDll
+          if ($LASTEXITCODE -ne 0) { throw "Could not seed legacy 0x0845 profiles." }
+          $legacyProfiles = Join-Path $profileRoot "0x00000845"
+          foreach ($guid in $profileGuids) {
+            if (-not (Test-Path (Join-Path $legacyProfiles $guid))) { throw "Legacy 0x0845 profile fixture missing: $guid" }
+          }
+
+          New-Item -Path "HKCU:\Software\Suborno" -Force | Out-Null
+          New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "UpgradePreservationSentinel" -Value "keep" -PropertyType String -Force | Out-Null
+          $appData = Join-Path $env:APPDATA "Suborno"
+          New-Item -ItemType Directory -Path $appData -Force | Out-Null
+          Set-Content -LiteralPath (Join-Path $appData "upgrade-preservation-sentinel.txt") -Value "keep"
+          Write-Host "PASS: genuine 1.0.7 install, five 0x0409 profiles, five API-seeded legacy 0x0845 profiles and user data verified."
+
+      - name: Upgrade in place to 1.0.8 and verify migration
+        shell: pwsh
+        run: |
+          $installDir = $env:SUBORNO_UPGRADE_DIR
+          $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
+          $log = Join-Path $env:RUNNER_TEMP "suborno-1.0.7-to-1.0.8-upgrade.log"
+          $upgradeArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $log + '"'
+          $upgrade = Start-Process -FilePath $setup -ArgumentList $upgradeArgs -Wait -PassThru
+          if (Test-Path $log) { Get-Content $log -Tail 180 }
+          if ($upgrade.ExitCode -ne 0) { throw "In-place 1.0.7 to 1.0.8 upgrade failed: $($upgrade.ExitCode)" }
+
+          $uninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
+          $installedVersion = (Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion
+          if ($installedVersion -ne "1.0.8") { throw "Expected upgraded DisplayVersion 1.0.8, got $installedVersion." }
+
+          foreach ($name in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "SubornoTsfCleanup.exe", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $installDir $name))) { throw "Upgraded installation missing $name" }
+          }
+          if (Test-Path (Join-Path $installDir "SubornoTSF.dll")) {
+            throw "Old unversioned 1.0.7 TSF DLL remains after in-place upgrade."
+          }
+
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          $com = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
+          $newDll = Join-Path $installDir "SubornoTSF-1.0.8.dll"
+          if (-not (Test-Path $com) -or (Get-Item -LiteralPath $com).GetValue("") -ine $newDll) {
+            throw "COM registration does not point to the upgraded 1.0.8 DLL."
+          }
+
+          $profileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile"
+          $enUsProfiles = Join-Path $profileRoot "0x00000409"
+          $legacyProfiles = Join-Path $profileRoot "0x00000845"
+          $profileGuids = @(
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
+          )
+          foreach ($guid in $profileGuids) {
+            if (-not (Test-Path (Join-Path $enUsProfiles $guid))) { throw "Upgraded 0x0409 profile missing: $guid" }
+            if (Test-Path (Join-Path $legacyProfiles $guid)) { throw "Obsolete 0x0845 profile remains after upgrade: $guid" }
+          }
+
+          $saved = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "UpgradePreservationSentinel").UpgradePreservationSentinel
+          $data = Join-Path (Join-Path $env:APPDATA "Suborno") "upgrade-preservation-sentinel.txt"
+          if ($saved -ne "keep" -or (Get-Content -LiteralPath $data -Raw).Trim() -ne "keep") {
+            throw "In-place upgrade changed user preferences or custom AppData."
+          }
+
+          $pendingKey = "Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager"
+          $pending = @((Get-ItemProperty -LiteralPath $pendingKey -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue).PendingFileRenameOperations)
+          if (($pending -join "`n") -match [regex]::Escape($installDir)) {
+            throw "In-place upgrade deferred DLL removal/replacement until reboot."
+          }
+          Write-Host "PASS: genuine 1.0.7 -> 1.0.8 upgrade preserved data, removed old DLL and five legacy 0x0845 profiles, and registered the new 0x0409 TSF DLL without reboot."
+
+      - name: Uninstall upgraded 1.0.8 and verify final cleanup
+        shell: pwsh
+        run: |
+          $installDir = $env:SUBORNO_UPGRADE_DIR
+          $uninstaller = Join-Path $installDir "unins000.exe"
+          $log = Join-Path $env:RUNNER_TEMP "suborno-upgraded-uninstall.log"
+          $uninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $log + '"'
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
+          if (Test-Path $log) { Get-Content $log -Tail 160 }
+          if ($uninstall.ExitCode -ne 0) { throw "Post-upgrade silent uninstall failed: $($uninstall.ExitCode)" }
+
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          if (Test-Path "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32") { throw "COM registration remains after upgraded uninstall." }
+          $profileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile"
+          foreach ($language in @("0x00000409", "0x00000845")) {
+            foreach ($guid in @(
+              "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
+              "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
+              "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
+              "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
+              "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
+            )) {
+              if (Test-Path (Join-Path (Join-Path $profileRoot $language) $guid)) {
+                throw "TSF profile remains after upgraded uninstall: $language\$guid"
+              }
+            }
+          }
+          if (Test-Path $installDir) {
+            $remaining = Get-ChildItem -LiteralPath $installDir -Force -ErrorAction SilentlyContinue
+            if ($remaining) { throw "Files remain after upgraded uninstall: $($remaining.Name -join ', ')" }
+            Remove-Item -LiteralPath $installDir -Force
+          }
+          $saved = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "UpgradePreservationSentinel").UpgradePreservationSentinel
+          $data = Join-Path (Join-Path $env:APPDATA "Suborno") "upgrade-preservation-sentinel.txt"
+          if ($saved -ne "keep" -or (Get-Content -LiteralPath $data -Raw).Trim() -ne "keep") {
+            throw "Upgraded uninstall changed per-user settings or AppData."
+          }
+          Write-Host "PASS: upgraded 1.0.8 uninstall removed COM/TSF/files immediately and preserved user data."

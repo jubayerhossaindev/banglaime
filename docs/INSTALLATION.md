@@ -12,7 +12,7 @@ If either prerequisite is missing, interactive setup displays instructions and s
    ```bat
    certutil -hashfile Suborno-Setup-x64.exe SHA256
    ```
-2. Run `Suborno-Setup-x64.exe` (UAC will prompt for Administrator privileges so `SubornoTSF.dll` can be registered per-machine in COM/TSF).
+2. Run `Suborno-Setup-x64.exe` (UAC will prompt for Administrator privileges so `SubornoTSF-1.0.8.dll` can be registered per-machine in COM/TSF).
 3. Accept the **GNU GPL v3.0 or later** license.
 4. Optionally select **Create Desktop shortcut**.
 5. Complete installation. Suborno registers its native TSF component and verifies all five Suborno input profiles under the existing English (United States) language. No files are copied to `System32` or `SysWOW64`.
@@ -48,7 +48,7 @@ After installation:
 ## Upgrade and uninstall behavior
 
 - Uses a fixed `AppId` (`{{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}`) for in-place upgrades.
-- Uses Windows Restart Manager to close processes holding the installed `Suborno.exe` or `SubornoTSF.dll` before replacing files. This is based on the files in use, not a hard-coded default install path, so custom installation directories are supported.
+- Uses Windows Restart Manager for `Suborno.exe` and every installed `SubornoTSF*.dll` before upgrade or uninstall. Interactive mode requests graceful shutdown; force-close is offered only after a warning and confirmation. Silent mode never shuts down another process and returns `ERROR_BUSY` when a target file is in use.
 - The installer does not automatically restart the tray host after an upgrade; launch Suborno again after setup completes.
 - Blocks silent downgrades if a newer installed version is detected.
 - Preserves `%APPDATA%\Suborno` overrides and `HKCU\Software\Suborno` preferences across upgrades and uninstall.
