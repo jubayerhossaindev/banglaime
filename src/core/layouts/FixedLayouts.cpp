@@ -43,20 +43,31 @@ size_t MatchConsonantClusterBackward(const std::u32string &u32, size_t endIdx) {
 }
 
 // Synthesize composite kars: ে + া -> ো, ে + ৗ -> ৌ
+// Synthesize composite kars only when they belong to a Bengali consonant
+// cluster. The upstream rules preserve standalone ো and ৌ as separate signs.
 void NormalizeCompositeKars(std::u32string &u32) {
   std::u32string out;
   out.reserve(u32.size());
   for (size_t i = 0; i < u32.size(); ++i) {
     if (i + 1 < u32.size() && u32[i] == U'\u09C7') {
-      if (u32[i + 1] == U'\u09BE') {
-        out.push_back(U'\u09CB'); // ো
-        ++i;
-        continue;
-      }
-      if (u32[i + 1] == U'\u09D7') {
-        out.push_back(U'\u09CC'); // ৌ
-        ++i;
-        continue;
+      const bool hasClusterBefore =
+          MatchConsonantClusterBackward(u32, i) < i;
+      const size_t clusterAfterEnd = MatchConsonantCluster(u32, i + 1);
+      const bool hasClusterAfter =
+          clusterAfterEnd > i + 1 && clusterAfterEnd < u32.size() &&
+          (u32[clusterAfterEnd] == U'\u09BE' ||
+           u32[clusterAfterEnd] == U'\u09D7');
+      if (hasClusterBefore || hasClusterAfter) {
+        if (u32[i + 1] == U'\u09BE') {
+          out.push_back(U'\u09CB'); // ো
+          ++i;
+          continue;
+        }
+        if (u32[i + 1] == U'\u09D7') {
+          out.push_back(U'\u09CC'); // ৌ
+          ++i;
+          continue;
+        }
       }
     }
     out.push_back(u32[i]);
@@ -212,19 +223,59 @@ void ApplyTraditionalPreBaseKarReordering(std::u32string &u32) {
 }
 
 // Moves Reph sentinel (U+E001) placed after consonant cluster (and optional kar) to BEFORE cluster.
-void ApplyRephReordering(std::u32string &u32) {
+// Upstream Probhat processes the reph regex before some consonant mappings.
+// Therefore a reph marker after a key mapped later (for example c -> চ) remains
+// a suffix, while a marker after an already-mapped consonant is moved before it.
+bool IsEarlyProbhatRephKey(char key) {
+  constexpr std::string_view kEarlyKeys =
+      "qQwWeErRtTyYuUIoOpPhHjJkKlLvVbBnNmMzZGg";
+  return kEarlyKeys.find(key) != std::string_view::npos;
+}
+
+void ApplyRephReordering(std::u32string &u32, std::string_view asciiInput,
+                         bool probhat) {
+  std::vector<bool> markerShouldMove;
+  if (probhat) {
+    for (size_t i = 0; i < asciiInput.size(); ++i) {
+      if (asciiInput[i] == '|') {
+        markerShouldMove.push_back(
+            i > 0 && IsEarlyProbhatRephKey(asciiInput[i - 1]));
+      }
+    }
+  }
+
+  size_t markerIndex = 0;
   for (size_t i = 0; i < u32.size(); ++i) {
-    if (u32[i] != U'\uE001')
+    if (u32[i] != U'\uE001') {
       continue;
+    }
+
+    // National's A rules move reph only when a consonant cluster exists.
+    // Probhat's upstream order additionally requires an early-mapped key.
+    const bool shouldMove =
+        !probhat ||
+        (markerIndex < markerShouldMove.size() && markerShouldMove[markerIndex]);
+    ++markerIndex;
+    if (!shouldMove) {
+      u32.replace(i, 1, U"র্");
+      ++i;
+      continue;
+    }
+
     size_t anchor = i;
     if (anchor > 0 && IsBengaliKarSign(u32[anchor - 1])) {
       --anchor;
     }
     const size_t clusterStart = MatchConsonantClusterBackward(u32, anchor);
-    // Replace sentinel at i and insert র্ (র + ্) at clusterStart
+    if (clusterStart == anchor) {
+      u32.replace(i, 1, U"র্");
+      ++i;
+      continue;
+    }
+
     u32.erase(i, 1);
     u32.insert(clusterStart, U"র্");
-    ++i; // Account for 2 inserted code points minus 1 erased
+    ++i;
   }
 }
 
@@ -248,7 +299,7 @@ std::string FixedLayouts::ConvertNational(std::string_view asciiInput, TypingSty
   }
   NormalizeCompositeKars(u32);
   ReorderCandrabinduBeforeAakar(u32);
-  ApplyRephReordering(u32);
+  ApplyRephReordering(u32, asciiInput, false);
   ReorderPhalaAfterKar(u32);
   return unicode::Utf32ToUtf8(u32);
 }
@@ -261,7 +312,7 @@ std::string FixedLayouts::ConvertProbhat(std::string_view asciiInput, TypingStyl
     ApplyTraditionalPreBaseKarReordering(u32);
   }
   NormalizeCompositeKars(u32);
-  ApplyRephReordering(u32);
+  ApplyRephReordering(u32, asciiInput, true);
   ReorderPhalaAfterKar(u32);
   return unicode::Utf32ToUtf8(u32);
 }
