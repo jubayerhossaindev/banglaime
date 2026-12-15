@@ -1,26 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-mkdir -p build/tests
-g++ -std=c++23 -O2 -Wall -Wextra -Wpedantic -Werror \
-  -DSUBORNO_ASSETS_DIR=\"$(pwd)/resources\" \
-  -Iengine/include \
-  -Iengine/include/suborno/engine \
-  engine/src/Unicode.cpp \
-  engine/src/Dictionary.cpp \
-  engine/src/BornoPhonetic.cpp \
-  engine/src/AvroPhonetic.cpp \
-  engine/src/KhiproEngine.cpp \
-  engine/src/FixedLayouts.cpp \
-  engine/src/ImeEngine.cpp \
-  tests/test_main.cpp \
-  tests/test_unicode.cpp \
-  tests/test_borno_phonetic.cpp \
-  tests/test_avro_phonetic.cpp \
-  tests/test_khipro.cpp \
-  tests/test_fixed_layouts.cpp \
-  tests/test_ime_engine.cpp \
-  tests/test_golden_corpus.cpp \
-  -o build/tests/suborno_tests
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+build_dir="${SUBORNO_TEST_BUILD_DIR:-${repo_root}/build/linux-strict-gcc}"
+parallelism="${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
 
-./build/tests/suborno_tests
+command -v cmake >/dev/null 2>&1 || {
+  printf '%s\n' "[ERROR] CMake 3.25+ is required." >&2
+  exit 127
+}
+command -v ninja >/dev/null 2>&1 || {
+  printf '%s\n' "[ERROR] Ninja is required." >&2
+  exit 127
+}
+command -v g++ >/dev/null 2>&1 || {
+  printf '%s\n' "[ERROR] A C++23-capable GCC compiler (g++) is required." >&2
+  exit 127
+}
+
+printf '%s\n' "[INFO] Configuring the canonical CMake project with GCC and project -Werror settings."
+cmake --fresh -S "${repo_root}" -B "${build_dir}" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CXX_COMPILER=g++
+
+cmake --build "${build_dir}" --parallel "${parallelism}"
+ctest --test-dir "${build_dir}" --output-on-failure --verbose
+
+printf '%s\n' "[PASS] Strict GCC C++23 build and complete CTest suite."
