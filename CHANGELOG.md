@@ -2,6 +2,19 @@
 
 All notable changes to **Suborno IME** are documented in this file.
 
+## [Unreleased]
+
+### Improved
+- Moved the canonical portable engine, Windows TSF adapter, and native host to `engine/`, `platform/windows/tsf/`, and `apps/desktop/`; grouped legacy layout parsers under `layouts/`, runtime source files under `resources/`, and shared legacy support under `infrastructure/`.
+- Added CMake 3.25+ Ninja configure/build/test presets and integrated the portable layout regression suite into root CTest.
+- Added opt-in GCC/Clang AddressSanitizer, UndefinedBehaviorSanitizer, and gcov coverage configurations for the portable engine tests.
+- Added portable layout regressions and sanitizer/coverage runs to Linux CI.
+- Reworked the root README with canonical C++23 build/test instructions and clarified the separate legacy project status.
+
+### Fixed
+- Reject malformed JSON escapes, control characters, trailing commas, missing separators, and trailing data when loading autocorrect dictionaries; valid UTF-16 surrogate pairs remain supported.
+- Clamp invalid and duplicate enabled layouts without an intermediate allocation, and normalize an invalid current layout and typing style.
+
 ## [1.0.6] - 2026-12-12
 
 ### Fixed

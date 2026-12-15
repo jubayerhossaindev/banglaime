@@ -1,0 +1,10 @@
+include_guard(GLOBAL)
+
+function(suborno_check_portable_target target_name)
+  get_target_property(target_sources ${target_name} SOURCES)
+  foreach(source_file IN LISTS target_sources)
+    if(source_file MATCHES "platform|windows|win32")
+      message(WARNING "Target ${target_name} includes a platform-specific source: ${source_file}")
+    endif()
+  endforeach()
+endfunction()

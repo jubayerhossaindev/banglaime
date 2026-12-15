@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.25)
+project(SubornoPortableLayoutTests LANGUAGES CXX)
+
+include(CTest)
+
+add_executable(khipro_port_tests
+  khipro_port_tests.cpp
+)
+target_compile_features(khipro_port_tests PRIVATE cxx_std_23)
+target_link_libraries(khipro_port_tests PRIVATE suborno_engine)
+target_include_directories(khipro_port_tests PRIVATE
+  "${CMAKE_SOURCE_DIR}/resources/layouts/phonetic"
+)
+
+add_executable(phonetic_layout_tests phonetic_layout_tests.cpp)
+target_compile_features(phonetic_layout_tests PRIVATE cxx_std_23)
+target_link_libraries(phonetic_layout_tests PRIVATE suborno_engine)
+target_include_directories(phonetic_layout_tests PRIVATE
+  "${CMAKE_SOURCE_DIR}/resources/layouts/phonetic"
+)
+
+foreach(test_target IN ITEMS khipro_port_tests phonetic_layout_tests)
+  if(MSVC)
+    target_compile_options(${test_target} PRIVATE /W4 /WX /utf-8)
+  else()
+    target_compile_options(${test_target} PRIVATE
+      -Wall -Wextra -Wpedantic -Werror
+    )
+  endif()
+endforeach()
+
+add_test(
+  NAME khipro_port_regression
+  COMMAND khipro_port_tests
+  "${CMAKE_SOURCE_DIR}/resources/layouts/phonetic/bn-khipro.mim"
+)
+add_test(NAME phonetic_layout_regression COMMAND phonetic_layout_tests)

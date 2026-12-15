@@ -1,0 +1,15 @@
+include_guard(GLOBAL)
+
+function(suborno_set_cpp23 target_name)
+  target_compile_features(${target_name} PUBLIC cxx_std_23)
+  set_target_properties(${target_name} PROPERTIES CXX_EXTENSIONS OFF)
+endfunction()
+
+function(suborno_configure_cpp_target target_name)
+  target_compile_features(${target_name} PUBLIC cxx_std_23)
+  if(MSVC)
+    target_compile_options(${target_name} PRIVATE /W4 /WX /utf-8 /permissive-)
+  else()
+    target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+endfunction()

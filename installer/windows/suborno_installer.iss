@@ -33,10 +33,10 @@ VersionInfoCopyright=GNU GPL v3.0 or later (Derived from BornoTSF)
 DefaultDirName={autopf64}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
-LicenseFile=..\..\LICENSE.md
+LicenseFile=..\..\LICENSE
 OutputDir={#OutputDir}
 OutputBaseFilename=Suborno-Setup-x64
-SetupIconFile=..\..\assets\icons\BornoTSF.ico
+SetupIconFile=..\..\resources\icons\BornoTSF.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName=Suborno IME
 Compression=lzma2/ultra64
@@ -67,7 +67,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
 Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\{#MyTsfDllName}"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit
-Source: "{#StagingDir}\LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagingDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\assets\dictionaries\ac.json"; DestDir: "{app}\assets\dictionaries"; Flags: ignoreversion

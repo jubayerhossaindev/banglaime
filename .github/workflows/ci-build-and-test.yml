@@ -167,7 +167,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: suborno-tsf-smoke-tool
-          path: build/win-x64-release/suborno_tsf_input_smoke.exe
+          path: build/windows-msvc-release/tests/suborno_tsf_input_smoke.exe
 
       - name: Upload x64 Windows Installer
         uses: actions/upload-artifact@v7

@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-mkdir -p build/linux
+mkdir -p build/tests
 g++ -std=c++23 -O2 -Wall -Wextra -Wpedantic -Werror \
-  -DSUBORNO_ASSETS_DIR=\"$(pwd)/assets\" \
-  -Isrc \
-  src/engine/Unicode.cpp \
-  src/engine/Dictionary.cpp \
-  src/engine/BornoPhonetic.cpp \
-  src/engine/AvroPhonetic.cpp \
-  src/engine/KhiproEngine.cpp \
-  src/engine/FixedLayouts.cpp \
-  src/engine/ImeEngine.cpp \
+  -DSUBORNO_ASSETS_DIR=\"$(pwd)/resources\" \
+  -Iengine/include \
+  -Iengine/include/suborno/engine \
+  engine/src/Unicode.cpp \
+  engine/src/Dictionary.cpp \
+  engine/src/BornoPhonetic.cpp \
+  engine/src/AvroPhonetic.cpp \
+  engine/src/KhiproEngine.cpp \
+  engine/src/FixedLayouts.cpp \
+  engine/src/ImeEngine.cpp \
   tests/test_main.cpp \
   tests/test_unicode.cpp \
   tests/test_borno_phonetic.cpp \
@@ -20,6 +21,6 @@ g++ -std=c++23 -O2 -Wall -Wextra -Wpedantic -Werror \
   tests/test_fixed_layouts.cpp \
   tests/test_ime_engine.cpp \
   tests/test_golden_corpus.cpp \
-  -o build/linux/suborno_tests
+  -o build/tests/suborno_tests
 
-./build/linux/suborno_tests
+./build/tests/suborno_tests

@@ -1,0 +1,5 @@
+add_subdirectory(core)
+add_subdirectory(application)
+add_subdirectory(infrastructure)
+add_subdirectory(presentation/windows)
+add_subdirectory(platform/windows)

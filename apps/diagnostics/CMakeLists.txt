@@ -1,0 +1,2 @@
+add_executable(SubornoDiagnostics main.cpp)
+target_compile_features(SubornoDiagnostics PRIVATE cxx_std_23)
