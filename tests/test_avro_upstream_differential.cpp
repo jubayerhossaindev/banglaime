@@ -20,6 +20,12 @@
 
 #include "../src/engine/AvroPhonetic.h"
 
+#if defined(_MSC_VER)
+// The pinned upstream uses std::tolower(int) as a char transform callback.
+// Its original template instantiation triggers C4244 in this test-only TU.
+#pragma warning(disable: 4244)
+#endif
+
 #include <cstddef>
 #include <iostream>
 #include <iterator>
