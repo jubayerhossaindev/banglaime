@@ -214,8 +214,12 @@ void PrintResult(const wchar_t* label, HRESULT hr) {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
-  if (argc != 2) {
-    std::wcerr << L"Usage: suborno_tsf_unregister_failure_test.exe <failure-test-dll>\n";
+  const bool seedLegacyMode =
+      argc == 3 && _wcsicmp(argv[1], L"--seed-legacy") == 0;
+  if (!seedLegacyMode && argc != 2) {
+    std::wcerr << L"Usage:\n"
+                  L"  suborno_tsf_unregister_failure_test.exe <failure-test-dll>\n"
+                  L"  suborno_tsf_unregister_failure_test.exe --seed-legacy <installed-SubornoTSF.dll>\n";
     return 2;
   }
 
@@ -225,6 +229,32 @@ int wmain(int argc, wchar_t** argv) {
     std::wcerr << L"[FAIL] CoInitializeEx. HRESULT=0x" << std::hex
                << static_cast<unsigned long>(initializeResult) << L"\n";
     return 1;
+  }
+
+  if (seedLegacyMode) {
+    HMODULE legacyDll = LoadLibraryW(argv[2]);
+    if (!legacyDll) {
+      std::wcerr << L"[FAIL] Could not load installed legacy TSF DLL. Win32="
+                 << GetLastError() << L"\n";
+      CoUninitialize();
+      return 1;
+    }
+
+    bool success =
+        ComRegistrationMatches(true) &&
+        ProfilesMatch(kEnglishUsLanguageId,
+                      std::array<bool, 5>{true, true, true, true, true}) &&
+        ProfilesMatch(kLegacyBanglaLanguageId,
+                      std::array<bool, 5>{false, false, false, false, false}) &&
+        SeedLegacyBanglaProfiles(legacyDll) &&
+        ProfilesMatch(kLegacyBanglaLanguageId,
+                      std::array<bool, 5>{true, true, true, true, true});
+
+    FreeLibrary(legacyDll);
+    CoUninitialize();
+    if (!success) return 1;
+    std::wcout << L"[PASS] Seeded five legacy 0x0845 Suborno profiles beside the installed 0x0409 profiles.\n";
+    return 0;
   }
 
   int exitCode = 1;
