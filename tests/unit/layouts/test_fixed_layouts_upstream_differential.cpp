@@ -366,7 +366,7 @@ SUBORNO_TEST(FixedLayouts, CompositeKarAndProbhatRephMatchUpstreamOrder) {
       "ো");
   EXPECT_EQ(
       suborno::engine::FixedLayouts::ConvertNational("kcf", suborno::engine::TypingStyle::Normal),
-      "কো");
+      "তো");
   EXPECT_EQ(
       suborno::engine::FixedLayouts::ConvertProbhat("c|", suborno::engine::TypingStyle::Normal),
       "চর্");
