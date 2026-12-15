@@ -366,6 +366,17 @@ SUBORNO_TEST(FixedLayouts, RephWithoutConsonantClusterPreservesUpstreamOrder) {
   EXPECT_EQ(suborno::engine::FixedLayouts::ConvertProbhat("a|", suborno::engine::TypingStyle::Normal), "ার্");
 }
 
+SUBORNO_TEST(FixedLayouts, CompositeKarAndProbhatRephMatchUpstreamOrder) {
+  EXPECT_EQ(suborno::engine::FixedLayouts::ConvertNational(
+                "cf", suborno::engine::TypingStyle::Normal), "ো");
+  EXPECT_EQ(suborno::engine::FixedLayouts::ConvertNational(
+                "kcf", suborno::engine::TypingStyle::Normal), "কো");
+  EXPECT_EQ(suborno::engine::FixedLayouts::ConvertProbhat(
+                "c|", suborno::engine::TypingStyle::Normal), "চর্");
+  EXPECT_EQ(suborno::engine::FixedLayouts::ConvertProbhat(
+                "q|", suborno::engine::TypingStyle::Normal), "র্দ");
+}
+
 SUBORNO_TEST(FixedLayouts, NationalMatchesPinnedUpstreamRules) {
   for (const bool traditional : {false, true}) {
     const auto rules = GetNationalRules(traditional);
