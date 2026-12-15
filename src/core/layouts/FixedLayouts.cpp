@@ -211,7 +211,7 @@ const std::unordered_map<std::string_view, std::u32string_view> &GetProbhatMap()
 
 // Moves Traditional pre-base kars (ি, ে, ৈ) placed BEFORE a consonant cluster to AFTER it.
 bool IsEarlyNationalConsonantKey(std::string_view key) {
-  constexpr std::string_view kEarlyKeys = "qQwWeErRtTyUuiIoOpPhHjJkKlLvVbBnNmM";
+  constexpr std::string_view kEarlyKeys = "qQwWeErRtTyYuUiIoOpPhHjJkKlLvVbBnNmM";
   return key.size() == 1 && kEarlyKeys.find(key.front()) != std::string_view::npos;
 }
 
