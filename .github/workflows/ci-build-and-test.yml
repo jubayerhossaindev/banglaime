@@ -625,3 +625,146 @@ jobs:
             ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
             ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn
+
+  windows-x64-uninstall-lock-lifecycle:
+    name: Windows x64 mapped-DLL safe refusal, immediate reinstall & repeated uninstall
+    needs: windows-x64-full-build-test-and-installer
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download staged x64 binaries
+        uses: actions/download-artifact@v8
+        with:
+          name: suborno-x64-binaries
+          path: dist/staging-x64
+
+      - name: Download 1.0.8 installer
+        uses: actions/download-artifact@v8
+        with:
+          name: suborno-setup-x64
+          path: dist/installer
+
+      - name: Verify English US prerequisite
+        shell: pwsh
+        run: |
+          $enUs = Get-WinUserLanguageList | Where-Object { $_.LanguageTag -ieq "en-US" } | Select-Object -First 1
+          if (-not $enUs -or $enUs.InputMethodTips -notcontains "0409:00000409") {
+            throw "Disposable runner requires en-US with standard US keyboard TIP 0409:00000409."
+          }
+
+      - name: Install 1.0.8 and seed per-user data
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno Lock Lifecycle"
+          $env:GITHUB_ENV | Out-Null
+          "SUBORNO_TEST_DIR=$installDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '"'
+          $install = Start-Process -FilePath $setup -ArgumentList $args -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "1.0.8 installation failed: $($install.ExitCode)" }
+          foreach ($name in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "SubornoTsfCleanup.exe", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $installDir $name))) { throw "Installed file missing: $name" }
+          }
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          $dll = Join-Path $installDir "SubornoTSF-1.0.8.dll"
+          $com = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
+          if (-not (Test-Path $com) -or (Get-Item -LiteralPath $com).GetValue("") -ine $dll) {
+            throw "COM registration does not point to the installed versioned DLL."
+          }
+          New-Item -Path "HKCU:\Software\Suborno" -Force | Out-Null
+          New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "LifecycleSentinel" -Value "preserve" -PropertyType String -Force | Out-Null
+          $dataDir = Join-Path $env:APPDATA "Suborno"
+          New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+          Set-Content -LiteralPath (Join-Path $dataDir "lifecycle-sentinel.txt") -Value "preserve"
+          "SUBORNO_TEST_DLL=$dll" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SUBORNO_TEST_CLSID=$clsid" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "PASS: 1.0.8 installed and current-user data sentinels seeded."
+
+      - name: Verify silent cleanup and uninstaller refuse a genuinely mapped TSF DLL without side effects
+        shell: pwsh
+        run: |
+          $dir = $env:SUBORNO_TEST_DIR
+          $dll = $env:SUBORNO_TEST_DLL
+          $clsid = $env:SUBORNO_TEST_CLSID
+          $helper = Join-Path $dir "SubornoTsfCleanup.exe"
+          $holderExe = (Resolve-Path "dist\staging-x64\suborno_tsf_dll_lock_holder.exe").Path
+          $com = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
+          $sentinel = Join-Path (Join-Path $env:APPDATA "Suborno") "lifecycle-sentinel.txt"
+
+          $holder = Start-Process -FilePath $holderExe -ArgumentList ('"' + $dll + '"') -PassThru
+          Start-Sleep -Seconds 2
+          $holder.Refresh()
+          if ($holder.HasExited) { throw "The CI lock-holder failed to map the real TSF DLL." }
+
+          $cleanup = Start-Process -FilePath $helper -ArgumentList ('"' + $dir + '" --silent') -Wait -PassThru
+          if ($cleanup.ExitCode -ne 170) { throw "Silent cleanup must return ERROR_BUSY (170), got $($cleanup.ExitCode)." }
+          if (-not (Test-Path $dll) -or -not (Test-Path $com) -or $holder.HasExited) {
+            throw "Silent cleanup altered a mapped DLL or its COM registration."
+          }
+          if (-not (Test-Path $sentinel) -or -not (Test-Path "HKCU:\Software\Suborno")) {
+            throw "Silent cleanup changed user data despite ERROR_BUSY."
+          }
+
+          $uninstaller = Join-Path $dir "unins000.exe"
+          $log = Join-Path $env:RUNNER_TEMP "suborno-locked-uninstall.log"
+          $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $log + '"'
+          $attempt = Start-Process -FilePath $uninstaller -ArgumentList $args -Wait -PassThru
+          if (-not (Test-Path $dll) -or -not (Test-Path $com) -or -not (Test-Path $dir)) {
+            throw "Uninstaller changed installation/COM state while the TSF DLL was mapped."
+          }
+          if (-not (Test-Path $sentinel) -or -not (Test-Path "HKCU:\Software\Suborno")) {
+            throw "Uninstaller changed user data when it should have refused."
+          }
+          Write-Host "PASS: mapped DLL causes silent cleanup/uninstall to refuse without modifying files, COM or user data."
+
+          Stop-Process -Id $holder.Id -Force
+          if (-not $holder.WaitForExit(10000)) { throw "Could not release CI lock-holder process." }
+          Write-Host "PASS: CI lock-holder released."
+
+      - name: Verify immediate full uninstall, same-directory reinstall and second uninstall
+        shell: pwsh
+        run: |
+          $dir = $env:SUBORNO_TEST_DIR
+          $dll = $env:SUBORNO_TEST_DLL
+          $clsid = $env:SUBORNO_TEST_CLSID
+          $com = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
+          $dataDir = Join-Path $env:APPDATA "Suborno"
+          $sentinel = Join-Path $dataDir "lifecycle-sentinel.txt"
+          $uninstaller = Join-Path $dir "unins000.exe"
+          $log = Join-Path $env:RUNNER_TEMP "suborno-uninstall-after-unlock.log"
+          $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $log + '"'
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $args -Wait -PassThru
+          if (Test-Path $log) { Get-Content $log -Tail 100 }
+          if ($uninstall.ExitCode -ne 0) { throw "Uninstall failed after lock release: $($uninstall.ExitCode)" }
+          if (Test-Path $dir) {
+            $contents = Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+            if ($contents) { throw "Install directory is not empty after uninstall: $($contents.Name -join ', ')" }
+            Remove-Item -LiteralPath $dir -Force
+          }
+          if (Test-Path $com) { throw "COM registration remains after uninstall." }
+          if (Test-Path $dll) { throw "Versioned TSF DLL remains after uninstall." }
+          if (Test-Path $sentinel -and (Get-Content -LiteralPath $sentinel -Raw).Trim() -ne "preserve") {
+            throw "Per-user AppData sentinel changed."
+          }
+          $saved = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "LifecycleSentinel").LifecycleSentinel
+          if ($saved -ne "preserve") { throw "Per-user registry sentinel was not preserved." }
+          Write-Host "PASS: uninstall immediately removed TSF DLL/COM and preserved user settings."
+
+          $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
+          $reinstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $dir + '"'
+          $reinstall = Start-Process -FilePath $setup -ArgumentList $reinstallArgs -Wait -PassThru
+          if ($reinstall.ExitCode -ne 0) { throw "Same-directory reinstall failed: $($reinstall.ExitCode)" }
+          foreach ($name in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "SubornoTsfCleanup.exe", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $dir $name))) { throw "Reinstall missing $name" }
+          }
+          $second = Start-Process -FilePath (Join-Path $dir "unins000.exe") -ArgumentList $args -Wait -PassThru
+          if ($second.ExitCode -ne 0) { throw "Second uninstall failed: $($second.ExitCode)" }
+          if (Test-Path $dir) {
+            $remaining = Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+            if ($remaining) { throw "Second uninstall left files: $($remaining.Name -join ', ')" }
+            Remove-Item -LiteralPath $dir -Force
+          }
+          if (Test-Path $com) { throw "Second uninstall left COM registration." }
+          if (Test-Path $dll) { throw "Second uninstall left the TSF DLL." }
+          Write-Host "PASS: immediate same-directory reinstall and second uninstall completed without reboot."
+
