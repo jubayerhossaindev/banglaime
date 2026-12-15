@@ -522,6 +522,9 @@ jobs:
           if ($runCommand -cne $expectedRunCommand) {
             throw "First-run startup entry is missing or points to the wrong executable: $runCommand"
           }
+          $unrelatedRunName = "SubornoUnrelatedSentinel"
+          $unrelatedRunCommand = '"%SystemRoot%\System32\cmd.exe" /c exit 0'
+          Set-ItemProperty -Path $runKey -Name $unrelatedRunName -Value $unrelatedRunCommand -Type String
           $autoStartConfigured = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "AutoStartConfigured").AutoStartConfigured
           if ($autoStartConfigured -ne 1) { throw "First-run auto-start preference marker was not persisted." }
           Write-Host "PASS: first launch created the per-user Run entry for Suborno.exe --tray."
@@ -574,6 +577,16 @@ jobs:
             }
           }
 
+          $remainingSubornoRun = Get-ItemProperty -Path $runKey -Name "SubornoIME" -ErrorAction SilentlyContinue
+          if ($null -ne $remainingSubornoRun) {
+            throw "Matching SubornoIME Run entry remains after uninstall: $($remainingSubornoRun.SubornoIME)"
+          }
+          $unrelatedRun = Get-ItemProperty -Path $runKey -Name $unrelatedRunName -ErrorAction SilentlyContinue
+          if ($null -eq $unrelatedRun -or $unrelatedRun.$unrelatedRunName -cne $unrelatedRunCommand) {
+            throw "Uninstaller removed or modified an unrelated per-user Run value."
+          }
+          Remove-ItemProperty -Path $runKey -Name $unrelatedRunName -ErrorAction Stop
+
           $savedValue = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerPreservationSentinel").InstallerPreservationSentinel
           $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "installer-preservation-test.txt"
           if ($savedValue -ne "keep" -or (Get-Content -LiteralPath $sentinelFile -Raw).Trim() -ne "keep") {
@@ -604,7 +617,7 @@ jobs:
           if (Test-Path $uninstallRegistryKey) {
             throw "Suborno uninstall registration remains after uninstall."
           }
-          Write-Host "PASS: 1.0.8 uninstall removed COM and all five TSF profile GUIDs, preserved HKCU/AppData sentinels, and removed installed binaries."
+          Write-Host "PASS: 1.0.8 uninstall removed COM and all five TSF profile GUIDs, removed only its matching SubornoIME Run value, preserved unrelated Run values and HKCU/AppData sentinels, and removed installed binaries."
 
       - name: Upload 1.0.8 installation, typing and uninstall diagnostics
         if: always()
