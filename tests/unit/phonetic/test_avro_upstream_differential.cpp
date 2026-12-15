@@ -23,7 +23,7 @@
 #if defined(_MSC_VER)
 // The pinned upstream uses std::tolower(int) as a char transform callback.
 // Its original template instantiation triggers C4244 in this test-only TU.
-#pragma warning(disable: 4244)
+#pragma warning(disable : 4244)
 #endif
 
 #include <cstddef>
@@ -39,14 +39,12 @@ bool HasKnownUpstreamDecimalEightDefect(std::string_view input) {
   // differs for values such as "0.8". Suborno intentionally fixes this bug;
   // these sequences are asserted separately in test_avro_phonetic.cpp.
   const size_t decimal = input.find('.');
-  return decimal != std::string_view::npos &&
-         decimal + 1 < input.size() && input[decimal + 1] == '8';
+  return decimal != std::string_view::npos && decimal + 1 < input.size() &&
+         input[decimal + 1] == '8';
 }
 
-void CompareAvroInput(::AvroPhonetic& upstream,
-                      suborno::engine::AvroPhonetic& current,
-                      const std::string& input,
-                      size_t* compared) {
+void CompareAvroInput(::AvroPhonetic &upstream, suborno::engine::AvroPhonetic &current,
+                      const std::string &input, size_t *compared) {
   if (HasKnownUpstreamDecimalEightDefect(input)) {
     return;
   }
@@ -54,15 +52,14 @@ void CompareAvroInput(::AvroPhonetic& upstream,
   const std::string expected = upstream.Convert(input);
   const std::string actual = current.Convert(input, nullptr, false);
   if (actual != expected) {
-    std::cerr << "[AVRO PARITY] input='" << input
-              << "' upstream='" << expected
-              << "' current='" << actual << "'\n";
+    std::cerr << "[AVRO PARITY] input='" << input << "' upstream='" << expected << "' current='"
+              << actual << "'\n";
   }
   EXPECT_EQ(actual, expected);
   ++(*compared);
 }
 
-}  // namespace
+} // namespace
 
 SUBORNO_TEST(AvroPhonetic, DifferentialAgainstPinnedUpstreamKeySpace) {
   // Pinned source:
@@ -98,14 +95,12 @@ SUBORNO_TEST(AvroPhonetic, DifferentialCommonBanglaWordsAndNumbers) {
   ::AvroPhonetic upstream;
   suborno::engine::AvroPhonetic current;
   constexpr std::string_view corpus[] = {
-      "ami", "tumi", "bangla", "amar", "sOnar", "shadhinota",
-      "brriShTi", "kShoma", "jibon", "shikkha", "bhalobasha",
-      "Dhaka", "Bangladesh", "kothay", "shobdo", "protibad",
-      "0123456789", "123456", "2026", "3.14", "12.34",
-      "hello-world", "foo_bar", "AmiBanglayGaanGai",
-      "programming", "AvroPhonetic", "Zakat", "Allah",
-      "shubho", "projukti", "keyboard", "input-method"
-  };
+      "ami",         "tumi",         "bangla", "amar",        "sOnar",      "shadhinota",
+      "brriShTi",    "kShoma",       "jibon",  "shikkha",     "bhalobasha", "Dhaka",
+      "Bangladesh",  "kothay",       "shobdo", "protibad",    "0123456789", "123456",
+      "2026",        "3.14",         "12.34",  "hello-world", "foo_bar",    "AmiBanglayGaanGai",
+      "programming", "AvroPhonetic", "Zakat",  "Allah",       "shubho",     "projukti",
+      "keyboard",    "input-method"};
   size_t compared = 0;
   for (const auto input : corpus) {
     CompareAvroInput(upstream, current, std::string(input), &compared);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "test_framework.h"
 #include "BornoPhonetic.h"
 #include "Dictionary.h"
+#include "test_framework.h"
 
 #include <string>
 
@@ -70,7 +70,6 @@ SUBORNO_TEST(BornoPhonetic, OriginalUpstreamConjunctMappings) {
   EXPECT_EQ(bp.Convert("nkh"), "ঙ্খ");
   EXPECT_EQ(bp.Convert("ngo"), "ঙ্গ");
 }
-
 
 SUBORNO_TEST(BornoPhonetic, CompleteOriginalUpstreamConjunctTable) {
   // Exact 193 key/output pairs from JayedAhsan/BornoTSF at
