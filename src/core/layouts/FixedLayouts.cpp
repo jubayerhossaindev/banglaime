@@ -13,7 +13,6 @@ namespace suborno::engine {
 namespace {
 
 using unicode::IsBengaliConsonant;
-using unicode::IsBengaliKarSign;
 using unicode::kBengaliHasanta;
 
 // Match longest Bengali consonant cluster starting at idx: C (্ C)*
@@ -72,11 +71,31 @@ void NormalizeCompositeKars(std::u32string &u32) {
   u32.swap(out);
 }
 
+// Match the exact kar-sign class used by the pinned upstream phala regex.
+// U+09D7 (ৗ) is intentionally excluded by that source rule.
+bool IsPhalaReorderableKar(char32_t c) {
+  switch (c) {
+  case U'\u09BE':
+  case U'\u09BF':
+  case U'\u09C0':
+  case U'\u09C1':
+  case U'\u09C2':
+  case U'\u09C3':
+  case U'\u09C7':
+  case U'\u09C8':
+  case U'\u09CB':
+  case U'\u09CC':
+    return true;
+  default:
+    return false;
+  }
+}
+
 // Reorder kar before phala: [kar] + (্র | ্য) -> (্র | ্য) + [kar]
 void ReorderPhalaAfterKar(std::u32string &u32) {
   size_t i = 0;
   while (i + 2 < u32.size()) {
-    if (IsBengaliKarSign(u32[i]) && u32[i + 1] == kBengaliHasanta &&
+    if (IsPhalaReorderableKar(u32[i]) && u32[i + 1] == kBengaliHasanta &&
         (u32[i + 2] == unicode::kBengaliRa || u32[i + 2] == unicode::kBengaliYa)) {
       const char32_t kar = u32[i];
       u32[i] = kBengaliHasanta;
@@ -196,7 +215,7 @@ bool IsEarlyNationalConsonantKey(std::string_view key) {
 }
 
 bool IsEarlyProbhatConsonantKey(std::string_view key) {
-  constexpr std::string_view kEarlyKeys = "qQwWeErRtTyYuUIoOpPhHjJkKlLvVbBnNmMzZGg";
+  constexpr std::string_view kEarlyKeys = "qQwWeErRtTyYuUIoOpPhHjJkKlLvVbBnNmMzZGgf";
   return key.size() == 1 && kEarlyKeys.find(key.front()) != std::string_view::npos;
 }
 
