@@ -331,7 +331,9 @@ void CompareNational(std::string_view input, bool traditional, const std::vector
   const std::string actual = suborno::engine::FixedLayouts::ConvertNational(input, style);
   if (actual != expected) {
     std::cerr << "[NATIONAL PARITY] traditional=" << traditional << " input='" << input
-              << "' upstream='" << expected << "' current='" << actual << "'\n";
+              << "' upstream='" << expected << "' current='" << actual << "'"
+              << " upstream_bytes=" << HexBytes(expected)
+              << " current_bytes=" << HexBytes(actual) << '\n';
   }
   EXPECT_EQ(actual, expected);
 }
@@ -343,7 +345,9 @@ void CompareProbhat(std::string_view input, bool traditional, const std::vector<
   const std::string actual = suborno::engine::FixedLayouts::ConvertProbhat(input, style);
   if (actual != expected) {
     std::cerr << "[PROBHAT PARITY] traditional=" << traditional << " input='" << input
-              << "' upstream='" << expected << "' current='" << actual << "'\n";
+              << "' upstream='" << expected << "' current='" << actual << "'"
+              << " upstream_bytes=" << HexBytes(expected)
+              << " current_bytes=" << HexBytes(actual) << '\n';
   }
   EXPECT_EQ(actual, expected);
 }
