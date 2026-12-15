@@ -78,6 +78,8 @@ jobs:
           if errorlevel 1 exit /b 1
           build\win-x64-release\suborno_tsf_unregister_failure_test.exe build\win-x64-release\SubornoTSFFailureTest.dll
           if errorlevel 1 exit /b 1
+          copy /y "build\win-x64-release\suborno_tsf_unregister_failure_test.exe" "dist\staging-x64\suborno_tsf_unregister_failure_test.exe" >nul
+          if errorlevel 1 exit /b 1
 
       - name: Verify native TSF architecture and absence of global keyboard hooks
         shell: pwsh
@@ -559,16 +561,37 @@ jobs:
           if (-not $restartedTray.HasExited) { throw "Suborno did not exit after startup-command replay." }
           Write-Host "PASS: startup Run command relaunched the tray host after a clean process exit."
 
-          # The preceding desktop E2E intentionally opened text apps that may
-          # still map SubornoTSF.dll. Use Restart Manager's graceful-only mode
-          # on this disposable runner before testing the silent uninstaller.
-          # Silent product cleanup itself must never close applications.
-          $cleanupHelper = Join-Path $installDir "SubornoTsfCleanup.exe"
-          $gracefulCleanup = Start-Process -FilePath $cleanupHelper -ArgumentList ('"' + $installDir + '" --graceful-only') -Wait -PassThru
-          if ($gracefulCleanup.ExitCode -ne 0) {
-            throw "CI could not gracefully release all test applications using the Suborno TSF DLL: $($gracefulCleanup.ExitCode)"
+          # These are disposable GUI applications started by this E2E job.
+          # Close their processes explicitly; do not ask Restart Manager to
+          # shut down the Actions runner, PowerShell host, or its parent chain.
+          foreach ($processName in @("notepad", "chrome", "msedge", "Code", "WindowsTerminal", "Suborno")) {
+            $ownedProcesses = @(Get-Process -Name $processName -ErrorAction SilentlyContinue)
+            foreach ($ownedProcess in $ownedProcesses) {
+              try {
+                if ($ownedProcess.MainWindowHandle -ne 0) {
+                  [void]$ownedProcess.CloseMainWindow()
+                  if (-not $ownedProcess.WaitForExit(3000)) {
+                    Stop-Process -Id $ownedProcess.Id -Force -ErrorAction Stop
+                  }
+                } else {
+                  Stop-Process -Id $ownedProcess.Id -Force -ErrorAction Stop
+                }
+              } catch {
+                if (Get-Process -Id $ownedProcess.Id -ErrorAction SilentlyContinue) {
+                  throw "Could not close disposable E2E process $processName (PID $($ownedProcess.Id)): $_"
+                }
+              }
+            }
           }
-          Write-Host "PASS: Restart Manager gracefully closed test applications before silent uninstall."
+          Start-Sleep -Seconds 2
+
+          # Silent preflight must now succeed without terminating any process.
+          $cleanupHelper = Join-Path $installDir "SubornoTsfCleanup.exe"
+          $silentPreflight = Start-Process -FilePath $cleanupHelper -ArgumentList ('"' + $installDir + '" --silent') -Wait -PassThru
+          if ($silentPreflight.ExitCode -ne 0) {
+            throw "Disposable E2E apps still hold Suborno files after explicit cleanup: $($silentPreflight.ExitCode)"
+          }
+          Write-Host "PASS: E2E-owned desktop processes closed; silent cleanup preflight reports no active Suborno file users."
 
           $uninstaller = Join-Path $installDir "unins000.exe"
           $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"
