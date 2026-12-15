@@ -439,7 +439,7 @@ jobs:
           $stderr = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing.stderr.log"
           Remove-Item -LiteralPath @($report,$progress,$stdout,$stderr) -Force -ErrorAction SilentlyContinue
 
-          Write-Host "TOPBAR E2E: starting focused Borno/Avro physical-click test (14-minute process limit)."
+          Write-Host "TOPBAR E2E: starting all-five-layout physical-click test (14-minute process limit)."
           $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $testScript + '" -UseTopbar -SubornoExePath "' + $subornoExe + '" -ProfileActivator "' + $profileVerifier + '" -ReportPath "' + $report + '" -ProgressLogPath "' + $progress + '"'
           $child = Start-Process -FilePath "powershell.exe" -ArgumentList $argumentLine -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           $deadline = [DateTime]::UtcNow.AddMinutes(14)
@@ -490,31 +490,24 @@ jobs:
           if (-not (Test-Path $report)) { throw "Top Bar click-to-typing report was not generated." }
 
           $output = Get-Content -Raw -LiteralPath $report
-          $requiredResults = @(
-            "[PASS] TSF read-only query confirmed active profile: Borno Phonetic.",
-            "[PASS] TSF read-only query confirmed active profile: Avro Phonetic.",
-            "[PASS] Top Bar click selected Borno Phonetic.",
-            "[PASS] Top Bar click selected Avro Phonetic.",
-            "[PASS] Notepad .txt - Borno Phonetic",
-            "[PASS] Notepad .txt - Avro Phonetic",
-            "[PASS] chrome input - Borno Phonetic",
-            "[PASS] chrome input - Avro Phonetic",
-            "[PASS] chrome textarea - Borno Phonetic",
-            "[PASS] chrome textarea - Avro Phonetic",
-            "[PASS] MicrosoftEdge input - Borno Phonetic",
-            "[PASS] MicrosoftEdge input - Avro Phonetic",
-            "[PASS] MicrosoftEdge textarea - Borno Phonetic",
-            "[PASS] MicrosoftEdge textarea - Avro Phonetic",
-            "[PASS] VS Code .txt - Borno Phonetic",
-            "[PASS] VS Code .txt - Avro Phonetic",
-            "[PASS] Windows Terminal PowerShell input - Borno Phonetic",
-            "[PASS] Windows Terminal PowerShell input - Avro Phonetic",
-            "[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal."
-          )
+          $layouts = @("Borno Phonetic", "Avro Phonetic", "Khipro", "National (Jatiyo)", "Probhat")
+          $requiredResults = [System.Collections.Generic.List[string]]::new()
+          foreach ($layout in $layouts) {
+            $requiredResults.Add("[PASS] TSF read-only query confirmed active profile: $layout.")
+            $requiredResults.Add("[PASS] Top Bar click selected $layout.")
+            $requiredResults.Add("[PASS] Notepad .txt - $layout")
+            $requiredResults.Add("[PASS] chrome input - $layout")
+            $requiredResults.Add("[PASS] chrome textarea - $layout")
+            $requiredResults.Add("[PASS] MicrosoftEdge input - $layout")
+            $requiredResults.Add("[PASS] MicrosoftEdge textarea - $layout")
+            $requiredResults.Add("[PASS] VS Code .txt - $layout")
+            $requiredResults.Add("[PASS] Windows Terminal PowerShell input - $layout")
+          }
+          $requiredResults.Add("[PASS] Top Bar click-to-real-typing completed through all five layouts in Notepad, Chrome, Edge, VS Code and Windows Terminal.")
           foreach ($result in $requiredResults) {
             if ($output -notmatch [regex]::Escape($result)) { throw "Required physical Top Bar E2E result is missing: $result" }
           }
-          Write-Host "PASS: physical Top Bar mouse click -> Borno/Avro TSF activation -> verified Bengali Unicode typing in all five desktop applications."
+          Write-Host "PASS: physical Top Bar mouse click -> all five TSF layouts -> verified Bengali Unicode typing in all five desktop applications."
 
       - name: Uninstall 1.0.8 and verify cleanup/data preservation
         shell: pwsh
