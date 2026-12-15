@@ -220,7 +220,16 @@ void ApplyRephReordering(std::u32string& u32) {
       --anchor;
     }
     const size_t clusterStart = MatchConsonantClusterBackward(u32, anchor);
-    // Replace sentinel at i and insert র্ (র + ্) at clusterStart
+    if (clusterStart == anchor) {
+      // No Bengali consonant cluster precedes this marker (e.g. aA in
+      // National or a| in Probhat). Upstream keeps literal র্ after the
+      // vowel/kar in this case; only a marker anchored to an actual consonant
+      // cluster is a reph that moves before that cluster.
+      u32.replace(i, 1, U"র্");
+      ++i;  // Account for the extra code point replacing the sentinel
+      continue;
+    }
+    // Replace sentinel at i and insert র্ (র + ্) before the consonant cluster.
     u32.erase(i, 1);
     u32.insert(clusterStart, U"র্");
     ++i;  // Account for 2 inserted code points minus 1 erased
