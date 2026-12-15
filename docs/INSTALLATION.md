@@ -2,22 +2,22 @@
 
 ## Windows prerequisite
 
-Suborno registers its five TSF profiles under the existing **English (United States)** language only (\`en-US\`, LANGID \`0x0409\`). Before installation, Setup verifies that the current Windows user has the \`en-US\` language entry and the standard US keyboard input method (\`0409:00000409\`).
+Suborno registers its five TSF profiles under the existing **English (United States)** language only (`en-US`, LANGID `0x0409`). Before installation, Setup verifies that the current Windows user has the `en-US` language entry and the standard US keyboard input method (`0409:00000409`).
 
 If either prerequisite is missing, interactive Setup displays instructions and stops. Silent Setup also stops with a non-zero result. Setup does not add a language, install a Bengali language pack, or change the Windows display language. Add **English (United States)** and the **US keyboard** under **Settings → Time & language → Language & region**, then run Setup again.
 
 ## Standard installation
 
 1. Verify the SHA-256 checksum supplied with the release:
-   \`\`\`bat
+   ```bat
    certutil -hashfile Suborno-Setup-x64.exe SHA256
-   \`\`\`
-2. Run \`Suborno-Setup-x64.exe\`. UAC requests administrator privileges so the native 64-bit TSF/COM component can be registered machine-wide.
+   ```
+2. Run `Suborno-Setup-x64.exe`. UAC requests administrator privileges so the native 64-bit TSF/COM component can be registered machine-wide.
 3. Accept the **GNU GPL v3.0 or later** license.
 4. Optionally select **Create Desktop shortcut**.
-5. Complete Setup. It installs \`Suborno.exe\`, the versioned TSF server (currently \`SubornoTSF-1.0.8.dll\`), the native cleanup helper, required assets, and verifies all five TSF profiles under the existing English (US) language.
+5. Complete Setup. It installs `Suborno.exe`, the versioned TSF server (currently `SubornoTSF-1.0.8.dll`), the native cleanup helper, required assets, and verifies all five TSF profiles under the existing English (US) language.
 
-No files are copied to \`System32\` or \`SysWOW64\`. The MSVC runtime is statically linked; a separate Visual C++ Redistributable installer is not required.
+No files are copied to `System32` or `SysWOW64`. The MSVC runtime is statically linked; a separate Visual C++ Redistributable installer is not required.
 
 ## Select a keyboard layout and type
 
@@ -26,23 +26,23 @@ Suborno provides five layouts: **Borno Phonetic**, **Avro Phonetic**, **Khipro**
 - Select the layout directly from the Suborno **Top Bar**.
 - If the Top Bar is hidden, right-click the Suborno tray icon and use **Keyboard Layout**.
 - The Suborno Language Bar item also exposes the five layout choices when the Windows Language Bar is enabled.
-- Press **\`Ctrl + Alt + B\`** to toggle Bangla typing and English passthrough.
+- Press **`Ctrl + Alt + B`** to toggle Bangla typing and English passthrough.
 
-You do not need to use \`Win + Space\` to switch layouts. Layout selection is handled by Suborno's Top Bar, tray menu, or Suborno Language Bar item. All five TSF profiles remain under the existing English (US) language (\`0x0409\`); no Bengali Windows language pack is installed.
+You do not need to use `Win + Space` to switch layouts. Layout selection is handled by Suborno's Top Bar, tray menu, or Suborno Language Bar item. All five TSF profiles remain under the existing English (US) language (`0x0409`); no Bengali Windows language pack is installed.
 
 ## Silent installation
 
-\`\`\`bat
+```bat
 Suborno-Setup-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="C:\Temp\suborno-install.log"
-\`\`\`
+```
 
 Common Inno Setup switches:
 
-- \`/SILENT\` — Progress window only, no wizard prompts.
-- \`/VERYSILENT\` — Completely headless installation.
-- \`/TASKS="desktopicon"\` — Create the optional desktop shortcut.
-- \`/DIR="D:\Apps\Suborno"\` — Use a custom installation path.
-- \`/LOG="path\to\install.log"\` — Write a detailed installation log.
+- `/SILENT` — Progress window only, no wizard prompts.
+- `/VERYSILENT` — Completely headless installation.
+- `/TASKS="desktopicon"` — Create the optional desktop shortcut.
+- `/DIR="D:\Apps\Suborno"` — Use a custom installation path.
+- `/LOG="path\to\install.log"` — Write a detailed installation log.
 
 ## Upgrade and user-data behavior
 
@@ -50,7 +50,7 @@ Common Inno Setup switches:
 - The versioned TSF server filename prevents an older, mapped DLL from being overwritten in place.
 - The native cleanup helper uses Windows Restart Manager to release Suborno-owned processes and TSF DLLs before replacement or removal. Silent operations fail safely if a file remains in use; they do not force-close applications or schedule Suborno DLL deletion for reboot.
 - Setup verifies the registered COM server and all five TSF profiles after installation.
-- User preferences in \`HKCU\Software\Suborno\`, custom files in \`%APPDATA%\Suborno\`, and the per-user startup preference belong to the signed-in user session. The elevated installer does not write or delete those preferences.
+- User preferences in `HKCU\Software\Suborno`, custom files in `%APPDATA%\Suborno`, and the per-user startup preference belong to the signed-in user session. The elevated installer does not write or delete those preferences.
 - The installer reads the current user's language list only to verify the required English (US) prerequisite.
 
 See [Uninstallation](UNINSTALLATION.md) for removal and optional manual cleanup of user data.
