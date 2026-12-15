@@ -38,6 +38,8 @@ add_executable(suborno_tests
   tests/test_avro_phonetic.cpp
   tests/test_avro_upstream_differential.cpp
   tests/test_khipro.cpp
+  tests/test_khipro_upstream_differential.cpp
+  tests/upstream_reference/khipro/mim_engine.cpp
   tests/test_fixed_layouts.cpp
   tests/test_ime_engine.cpp
   tests/test_golden_corpus.cpp
