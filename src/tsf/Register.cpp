@@ -112,12 +112,18 @@ HRESULT IsProfileRegistered(LANGID languageId,
   return S_OK;
 }
 
-HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr* profileManager, LANGID languageId) {
+HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr* profileManager, LANGID languageId,
+                            bool* injectedFailureState = nullptr) {
   if (!profileManager) return E_POINTER;
 
   HRESULT firstFailure = S_OK;
 #ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
-  bool injectedProfileFailure = false;
+  bool localInjectedProfileFailure = false;
+  bool& injectedProfileFailure = injectedFailureState != nullptr
+                                     ? *injectedFailureState
+                                     : localInjectedProfileFailure;
+#else
+  (void)injectedFailureState;
 #endif
 
   for (const ProfileItem& item : kProfileItems) {
@@ -277,10 +283,20 @@ HRESULT UnregisterProfiles() {
   if (FAILED(hr)) return hr;
   if (!profileManager) return E_UNEXPECTED;
 
+#ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
+  bool injectedProfileFailure = false;
+  const HRESULT englishCleanupResult =
+      UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID,
+                           &injectedProfileFailure);
+  const HRESULT legacyBanglaCleanupResult =
+      UnregisterProfileSet(profileManager, kLegacyBanglaLanguageId,
+                           &injectedProfileFailure);
+#else
   const HRESULT englishCleanupResult =
       UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
   const HRESULT legacyBanglaCleanupResult =
       UnregisterProfileSet(profileManager, kLegacyBanglaLanguageId);
+#endif
   profileManager->Release();
   return FAILED(englishCleanupResult)
              ? englishCleanupResult
