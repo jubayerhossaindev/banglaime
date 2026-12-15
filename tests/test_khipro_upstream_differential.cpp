@@ -76,7 +76,7 @@ SUBORNO_TEST(Khipro, DifferentialAgainstPinnedUpstreamKeySpace) {
   }
 
   constexpr size_t alphabetSize = alphabet.size();
-  constexpr size_t curatedCases = 26;
+  constexpr size_t curatedCases = sizeof(corpus) / sizeof(corpus[0]);
   const size_t expectedCases = alphabetSize + alphabetSize * alphabetSize +
                                alphabetSize * alphabetSize * alphabetSize + curatedCases;
   EXPECT_EQ(compared, expectedCases);
