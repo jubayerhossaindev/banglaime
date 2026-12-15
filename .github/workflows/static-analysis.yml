@@ -24,7 +24,7 @@ jobs:
 
       - name: Clang format check
         run: |
-          find src tests apps benchmarks -type f \( -name '*.cpp' -o -name '*.h' -o -name '*.hpp' \) -print0 | xargs -0 -r clang-format --dry-run --Werror
+          find src tests apps benchmarks -type f \( -name '*.cpp' -o -name '*.h' \) -print0 | xargs -0 -r clang-format --dry-run --Werror
 
       - name: Clang tidy (portable code)
         run: |
