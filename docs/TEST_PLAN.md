@@ -44,7 +44,7 @@ The canonical test targets are declared by the root tests/CMakeLists.txt and tes
 - Verify that no Bengali Windows language or Bengali language pack is installed by Suborno.
 - Install, upgrade/reinstall and uninstall the application.
 - Verify Restart Manager behavior when a process holds the TSF DLL; installation must fail safely when a file cannot be released and must not force-close unrelated applications.
-- Verify COM/TSF cleanup, removal of application binaries, and preservation of user-owned preferences, dictionaries, AppData and per-user startup settings.
+- Verify COM/TSF cleanup and removal of application binaries; preserve HKCU preferences and AppData, remove only the matching SubornoIME Run command, and keep unrelated Run values and other-installation commands unchanged.
 - Verify the installed TSF DLL uses the current versioned filename (currently SubornoTSF-1.0.8.dll) while the staged build filename remains SubornoTSF.dll.
 
 ## 4. Real desktop typing matrix
@@ -74,6 +74,6 @@ On supported Windows 10 and Windows 11 x64 installations, manually verify:
 - Mixed-DPI positioning, high-DPI scaling and window focus.
 - Keyboard-only operation, UI Automation names/roles/states and screen-reader behavior.
 - Fresh install, upgrade, reinstall, uninstall and recovery after a failed DLL-unregister operation.
-- Preservation of user preferences and custom dictionaries.
+- Preservation of user preferences and custom dictionaries; remove only this installation's matching startup Run value without changing unrelated startup programs.
 
 A release candidate is not Production Ready while a required automated test fails, a required E2E check is skipped/unverified, or a critical/high-severity defect remains open.
