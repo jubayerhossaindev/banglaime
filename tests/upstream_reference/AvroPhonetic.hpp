@@ -685,7 +685,7 @@ private:
             }
             else
             {
-                std::transform(T.begin(), T.end(), T.begin(), ::tolower);
+                std::transform(T.begin(), T.end(), T.begin(), [](unsigned char ch) { return static_cast<char>(::tolower(ch)); });
                 s = s + T;
             }
         }
@@ -1829,7 +1829,7 @@ private:
     {
         bool tempVowel = false;
 
-        std::transform(T.begin(), T.end(), T.begin(), ::tolower);
+        std::transform(T.begin(), T.end(), T.begin(), [](unsigned char ch) { return static_cast<char>(::tolower(ch)); });
         if (T == "a" || T == "e" || T == "i" || T == "o" || T == "u")
         {
             tempVowel = true;
@@ -1846,7 +1846,7 @@ private:
     {
         bool tempConsonent = false;
 
-        std::transform(T.begin(), T.end(), T.begin(), ::tolower);
+        std::transform(T.begin(), T.end(), T.begin(), [](unsigned char ch) { return static_cast<char>(::tolower(ch)); });
 
         if ((T == "b") || (T == "c") || (T == "d") || (T == "f") || (T == "g") || (T == "h") || (T == "j") || (T == "k") || (T == "l") || (T == "m") || (T == "n") || (T == "p") || (T == "q") || (T == "r") || (T == "s") || (T == "t") || (T == "v") || (T == "w") || (T == "x") || (T == "y") || (T == "z"))
         {
