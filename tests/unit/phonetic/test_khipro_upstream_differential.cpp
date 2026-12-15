@@ -13,7 +13,8 @@
 namespace {
 
 std::string ReadKhiproSpec() {
-  std::ifstream file(suborno::test::AssetPath("layouts/bn-khipro.mim"), std::ios::binary);
+  std::ifstream file(suborno::test::AssetPath("layouts/phonetic/bn-khipro.mim"),
+                     std::ios::binary);
   EXPECT_TRUE(file.good());
   return std::string(std::istreambuf_iterator<char>(file),
                      std::istreambuf_iterator<char>());
@@ -66,10 +67,33 @@ SUBORNO_TEST(Khipro, DifferentialAgainstPinnedUpstreamKeySpace) {
   }
 
   constexpr std::string_view corpus[] = {
-      "ami", "baxla", "bangla", "kkh", "kkh/", "k;kh", "kqqnf",
-      "kr", "kz", "rrk", "rz", "desh", "12345", "t/", ".", " ",
-      "aami", "bhalobasha", "shikkha", "kShoma", "jibon", "protibad",
-      "inputmethod", "keyboard", "keyboard-layout", "ra/ka", "khipro"
+      "ami",
+      "baxla",
+      "bangla",
+      "kkh",
+      "kkh/",
+      "k;kh",
+      "kqqnf",
+      "kr",
+      "kz",
+      "rrk",
+      "rz",
+      "desh",
+      "12345",
+      "t/",
+      ".",
+      " ",
+      "aami",
+      "bhalobasha",
+      "shikkha",
+      "kShoma",
+      "jibon",
+      "protibad",
+      "inputmethod",
+      "keyboard",
+      "keyboard-layout",
+      "ra/ka",
+      "khipro",
   };
   for (const auto input : corpus) {
     CompareKhiproInput(upstream, current, std::string(input), &compared);
@@ -81,4 +105,3 @@ SUBORNO_TEST(Khipro, DifferentialAgainstPinnedUpstreamKeySpace) {
                                alphabetSize * alphabetSize * alphabetSize + curatedCases;
   EXPECT_EQ(compared, expectedCases);
 }
-
