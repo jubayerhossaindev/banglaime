@@ -4,7 +4,7 @@
 // CI-only integration test for TSF unregister failure propagation and retry.
 // The injected test DLL is never included in the release installer.
 
-#include "../platform/windows/tsf/Globals.h"
+#include "Globals.h"
 
 #include <array>
 #include <iostream>
