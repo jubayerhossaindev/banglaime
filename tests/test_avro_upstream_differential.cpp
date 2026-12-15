@@ -82,7 +82,9 @@ SUBORNO_TEST(AvroPhonetic, DifferentialCommonBanglaWordsAndNumbers) {
       "programming", "AvroPhonetic", "Zakat", "Allah",
       "shubho", "projukti", "keyboard", "input-method"
   };
+  size_t compared = 0;
   for (const auto input : corpus) {
-    CompareAvroInput(upstream, current, std::string(input), nullptr);
+    CompareAvroInput(upstream, current, std::string(input), &compared);
   }
+  EXPECT_EQ(compared, std::size(corpus));
 }
