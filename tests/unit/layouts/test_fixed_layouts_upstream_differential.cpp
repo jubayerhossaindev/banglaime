@@ -17,6 +17,20 @@ namespace {
 
 using Rule = std::pair<std::wregex, std::wstring>;
 
+std::string HexBytes(std::string_view bytes) {
+  constexpr char kDigits[] = "0123456789abcdef";
+  std::string result;
+  result.reserve(bytes.size() * 3);
+  for (const unsigned char byte : bytes) {
+    if (!result.empty()) {
+      result.push_back(' ');
+    }
+    result.push_back(kDigits[byte >> 4]);
+    result.push_back(kDigits[byte & 0x0F]);
+  }
+  return result;
+}
+
 std::vector<Rule> GetNationalRules(bool isTraditional) {
   std::vector<Rule> rules = {
       {std::wregex(L"\""), L"`"},
