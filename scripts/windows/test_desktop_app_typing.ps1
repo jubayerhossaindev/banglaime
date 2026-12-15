@@ -209,13 +209,12 @@ if($UseTopbar) {
   }
   $SubornoExePath = (Resolve-Path -LiteralPath $SubornoExePath).Path
   $profileVerifier = (Resolve-Path -LiteralPath $ProfileActivator).Path
-  $profiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic","Avro Phonetic") })
-  if($profiles.Count -ne 2) {
-    throw "Top Bar E2E must include exactly the Borno and Avro profiles."
+  if($profiles.Count -ne 5) {
+    throw "Top Bar E2E requires all five configured TSF profiles."
   }
   $report.Add("Activation path: physical Top Bar mouse clicks; read-only TSF profile verification.")
-  $report.Add("Layouts: Borno Phonetic, Avro Phonetic")
-  Write-TopbarProgress "Top Bar mode configured with exactly two profiles: Borno and Avro."
+  $report.Add("Layouts: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), Probhat")
+  Write-TopbarProgress "Top Bar mode configured for all five profiles, including National and Probhat Normal submenus."
 } else {
   if([string]::IsNullOrWhiteSpace($ProfileActivator)) {
     throw "-ProfileActivator is required unless -UseTopbar is specified."
@@ -280,8 +279,12 @@ function Get-TopbarWindow {
   return [IntPtr]::Zero
 }
 
+function Get-TopbarMenuWindows {
+  return @([SubornoPhysicalKeyboard]::GetVisibleWindowsForClass("SubornoThemedMenuPopup"))
+}
+
 function Get-TopbarMenuWindow {
-  $windows = [SubornoPhysicalKeyboard]::GetVisibleWindowsForClass("SubornoThemedMenuPopup")
+  $windows = @(Get-TopbarMenuWindows)
   if($windows.Count -gt 0){return [IntPtr]$windows[0]}
   return [IntPtr]::Zero
 }
@@ -347,7 +350,7 @@ function Select-Layout-FromTopbar($p) {
   Write-TopbarProgress "Selecting $($p.Name): locating visible Top Bar window."
   $topbar = Get-TopbarWindow
   if($topbar -eq [IntPtr]::Zero){throw "Visible SubornoFloatingTopbar window was not found."}
-  if((Get-TopbarMenuWindow) -ne [IntPtr]::Zero) {
+  if(@(Get-TopbarMenuWindows).Count -ne 0) {
     throw "A stale Suborno layout menu was already open before the click test."
   }
 
@@ -373,27 +376,62 @@ function Select-Layout-FromTopbar($p) {
   }
   Write-TopbarProgress "Layout popup opened for $($p.Name)."
 
-  # The actual menu source orders Borno first and Avro second. Read the
-  # popup's real screen rectangle rather than assuming a fixed screen origin.
+  # The Top Bar menu order is Borno, Avro, Khipro, National, Probhat,
+  # Encoding, and Keyboard Layout Editor. National and Probhat each open a
+  # child menu; this test selects their Normal mode through a second physical
+  # mouse click instead of bypassing the Top Bar with the TSF activator.
+  $rowIndex = switch($p.Name) {
+    "Borno Phonetic" { 0; break }
+    "Avro Phonetic" { 1; break }
+    "Khipro" { 2; break }
+    "National (Jatiyo)" { 3; break }
+    "Probhat" { 4; break }
+    default { throw "Unsupported Top Bar layout in E2E test: $($p.Name)" }
+  }
+
   $menuBounds = [SubornoPhysicalKeyboard]::GetWindowBounds($menu)
   $menuDpi = [SubornoPhysicalKeyboard]::GetDpi($menu)
-  $rowIndex = if($p.Name -eq "Borno Phonetic"){0} elseif($p.Name -eq "Avro Phonetic"){1} else {
-    throw "The Top Bar click test only maps Borno and Avro menu entries."
-  }
   $rowOffset = 19 + (30 * $rowIndex)
   $menuX = [int](($menuBounds[0] + $menuBounds[2]) / 2)
   $menuY = $menuBounds[1] + [int][Math]::Floor((($rowOffset * $menuDpi) + 48) / 96)
-  Write-TopbarProgress "Clicking $($p.Name) menu row at screen ($menuX,$menuY), menu DPI $menuDpi."
+  Write-TopbarProgress "Clicking $($p.Name) menu row $rowIndex at screen ($menuX,$menuY), menu DPI $menuDpi."
   [SubornoPhysicalKeyboard]::ClickScreen($menuX,$menuY)
+
+  if($p.Name -in @("National (Jatiyo)","Probhat")) {
+    $until = [DateTime]::UtcNow.AddSeconds(10)
+    $submenu = [IntPtr]::Zero
+    do {
+      $visibleMenus = @(Get-TopbarMenuWindows)
+      $childMenus = @($visibleMenus | Where-Object { $_ -ne $menu })
+      if($childMenus.Count -gt 0) {
+        $submenu = [IntPtr]$childMenus[0]
+      } else {
+        Start-Sleep -Milliseconds 100
+      }
+    } while($submenu -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+    if($submenu -eq [IntPtr]::Zero) {
+      throw "Top Bar did not open the $($p.Name) typing-style submenu."
+    }
+
+    $submenuBounds = [SubornoPhysicalKeyboard]::GetWindowBounds($submenu)
+    $submenuDpi = [SubornoPhysicalKeyboard]::GetDpi($submenu)
+    # Both submenus place Normal as their first row.
+    $normalRowOffset = 19
+    $submenuX = [int](($submenuBounds[0] + $submenuBounds[2]) / 2)
+    $submenuY = $submenuBounds[1] + [int][Math]::Floor((($normalRowOffset * $submenuDpi) + 48) / 96)
+    Write-TopbarProgress "Clicking Normal in $($p.Name) submenu at screen ($submenuX,$submenuY), menu DPI $submenuDpi."
+    [SubornoPhysicalKeyboard]::ClickScreen($submenuX,$submenuY)
+  }
 
   $until = [DateTime]::UtcNow.AddSeconds(10)
   do {
-    $menu = Get-TopbarMenuWindow
-    if($menu -ne [IntPtr]::Zero){Start-Sleep -Milliseconds 100}
-  } while($menu -ne [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
-  if($menu -ne [IntPtr]::Zero) {
+    $visibleMenus = @(Get-TopbarMenuWindows)
+    if($visibleMenus.Count -ne 0){Start-Sleep -Milliseconds 100}
+  } while($visibleMenus.Count -ne 0 -and [DateTime]::UtcNow -lt $until)
+  if($visibleMenus.Count -ne 0) {
     throw "The Top Bar layout menu remained open after selecting $($p.Name)."
   }
+
   Start-Sleep -Milliseconds 500
   Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
   Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
