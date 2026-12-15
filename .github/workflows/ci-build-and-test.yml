@@ -525,7 +525,7 @@ jobs:
           }
           Write-Host "PASS: physical Top Bar mouse click -> Borno/Avro TSF activation -> verified Bengali Unicode typing in all five desktop applications."
 
-      - name: Uninstall 1.0.8 and verify cleanup/data preservation
+      - name: Verify first-run startup registration and tray lifecycle
         shell: pwsh
         run: |
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
@@ -543,11 +543,12 @@ jobs:
           $autoStartConfigured = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "AutoStartConfigured").AutoStartConfigured
           if ($autoStartConfigured -ne 1) { throw "First-run auto-start preference marker was not persisted." }
           Write-Host "PASS: first launch created the per-user Run entry for Suborno.exe --tray."
+
           $quit = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
-          if ($quit.ExitCode -ne 0) { throw "Suborno 1.0.8 --quit failed before uninstall." }
+          if ($quit.ExitCode -ne 0) { throw "Suborno 1.0.8 --quit failed." }
           Start-Sleep -Milliseconds 500
           $tray.Refresh()
-          if (-not $tray.HasExited) { throw "Suborno 1.0.8 tray process remained alive before uninstall." }
+          if (-not $tray.HasExited) { throw "Suborno 1.0.8 tray process remained alive after --quit." }
 
           # Replay the exact --tray command persisted in HKCU Run.
           $restartedTray = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
@@ -561,113 +562,9 @@ jobs:
           if (-not $restartedTray.HasExited) { throw "Suborno did not exit after startup-command replay." }
           Write-Host "PASS: startup Run command relaunched the tray host after a clean process exit."
 
-          # Protect the Actions runner's complete parent chain. Hosted
-          # Windows agents may themselves run under WindowsTerminal; never stop
-          # a process that owns this PowerShell/runner process.
-          $protectedProcessIds = @{}
-          $ancestorId = $PID
-          for ($depth = 0; $depth -lt 64 -and $ancestorId -gt 0; $depth++) {
-            if ($protectedProcessIds.ContainsKey($ancestorId)) { break }
-            $protectedProcessIds[$ancestorId] = $true
-            $processInfo = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $ancestorId" -ErrorAction SilentlyContinue
-            if (-not $processInfo -or [int]$processInfo.ParentProcessId -le 0) { break }
-            $ancestorId = [int]$processInfo.ParentProcessId
-          }
-
-          # Close only disposable GUI processes started by this E2E job. If a
-          # process is in the runner ancestor chain, leave it alone. The silent
-          # preflight below reports any remaining file locks without shutdown.
-          foreach ($processName in @("notepad", "chrome", "msedge", "Code", "WindowsTerminal", "Suborno")) {
-            Write-Host "E2E cleanup: checking $processName."
-            foreach ($ownedProcess in @(Get-Process -Name $processName -ErrorAction SilentlyContinue)) {
-              if ($protectedProcessIds.ContainsKey([int]$ownedProcess.Id)) {
-                Write-Host "E2E cleanup: protecting runner ancestor $processName PID $($ownedProcess.Id)."
-                continue
-              }
-              Write-Host "E2E cleanup: closing disposable process $processName PID $($ownedProcess.Id)."
-              try {
-                if ($ownedProcess.MainWindowHandle -ne 0) {
-                  [void]$ownedProcess.CloseMainWindow()
-                  if (-not $ownedProcess.WaitForExit(3000)) {
-                    Stop-Process -Id $ownedProcess.Id -Force -ErrorAction Stop
-                  }
-                } else {
-                  Stop-Process -Id $ownedProcess.Id -Force -ErrorAction Stop
-                }
-              } catch {
-                if (Get-Process -Id $ownedProcess.Id -ErrorAction SilentlyContinue) {
-                  throw "Could not close disposable E2E process $processName (PID $($ownedProcess.Id)): $_"
-                }
-              }
-            }
-          }
-          Start-Sleep -Seconds 2
-
-          # Silent preflight must now succeed without terminating any process.
-          $cleanupHelper = Join-Path $installDir "SubornoTsfCleanup.exe"
-          $silentPreflight = Start-Process -FilePath $cleanupHelper -ArgumentList ('"' + $installDir + '" --silent') -Wait -PassThru
-          if ($silentPreflight.ExitCode -ne 0) {
-            throw "Disposable E2E apps still hold Suborno files after explicit cleanup: $($silentPreflight.ExitCode)"
-          }
-          Write-Host "PASS: E2E-owned desktop processes closed; silent cleanup preflight reports no active Suborno file users."
-
-          $uninstaller = Join-Path $installDir "unins000.exe"
-          $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"
-          $uninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
-          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
-          if (Test-Path $uninstallLog) { Get-Content $uninstallLog -Tail 160 }
-          if ($uninstall.ExitCode -ne 0) {
-            throw "Silent 1.0.8 uninstaller failed with exit code $($uninstall.ExitCode)"
-          }
-
-          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
-          $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
-          if (Test-Path $inprocPath) { throw "COM InProcServer32 key remains after uninstall." }
-          $allProfileGuids = @(
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
-            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
-          )
-          $tsfLanguageProfileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile"
-          if (Test-Path $tsfLanguageProfileRoot) {
-            foreach ($languageProfileKey in Get-ChildItem -LiteralPath $tsfLanguageProfileRoot -ErrorAction Stop) {
-              foreach ($guid in $allProfileGuids) {
-                $profileKey = Join-Path (Join-Path $tsfLanguageProfileRoot $languageProfileKey.PSChildName) $guid
-                if (Test-Path $profileKey) {
-                  throw "TSF LanguageProfile remains after uninstall: $($languageProfileKey.PSChildName)\$guid"
-                }
-              }
-            }
-          }
-
-          $savedValue = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerPreservationSentinel").InstallerPreservationSentinel
-          $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "installer-preservation-test.txt"
-          if ($savedValue -ne "keep" -or (Get-Content -LiteralPath $sentinelFile -Raw).Trim() -ne "keep") {
-            throw "The uninstaller altered per-user preferences or app data."
-          }
-          if (Test-Path (Join-Path $installDir "Suborno.exe")) {
-            throw "Installed Suborno.exe remains after uninstall."
-          }
-          $dllPath = Join-Path $installDir "SubornoTSF-1.0.8.dll"
-          if (Test-Path $dllPath) {
-            throw "SubornoTSF-1.0.8.dll remains after uninstall; immediate TSF DLL deletion is required."
-          }
-          if (Test-Path $installDir) {
-            $dirContents = Get-ChildItem -Path $installDir -Force -ErrorAction SilentlyContinue
-            if ($dirContents) {
-              throw "Installation directory $installDir is not empty after uninstall: $($dirContents.Name -join ', ')"
-            }
-            Remove-Item -LiteralPath $installDir -Force
-          }
-
-          $uninstallRegistryKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
-          if (Test-Path $uninstallRegistryKey) {
-            throw "Suborno uninstall registration remains after uninstall."
-          }
-          Write-Host "PASS: 1.0.8 uninstall removed COM and all five TSF profile GUIDs, preserved HKCU/AppData sentinels, and removed installed binaries."
-
+          # Uninstall is verified in separate isolated jobs. This desktop E2E
+          # intentionally leaves its editor/terminal runner session intact;
+          # terminating WindowsTerminal can shut down the hosted Actions runner.
       - name: Upload 1.0.8 installation, typing and uninstall diagnostics
         if: always()
         uses: actions/upload-artifact@v7
@@ -682,7 +579,6 @@ jobs:
             ${{ runner.temp }}/suborno-topbar-click-typing-progress.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stdout.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
-            ${{ runner.temp }}/suborno-uninstall.log
           if-no-files-found: warn
 
   windows-x64-uninstall-lock-lifecycle:
@@ -735,6 +631,22 @@ jobs:
           $dataDir = Join-Path $env:APPDATA "Suborno"
           New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
           Set-Content -LiteralPath (Join-Path $dataDir "lifecycle-sentinel.txt") -Value "preserve"
+
+          # First app launch creates the exact current-user startup Run value;
+          # close the tray before the mapped-DLL lock experiment below.
+          $tray = Start-Process -FilePath (Join-Path $installDir "Suborno.exe") -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 2
+          $tray.Refresh()
+          if ($tray.HasExited) { throw "Suborno tray host did not start during lifecycle setup." }
+          $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          $runCommand = (Get-ItemProperty -Path $runKey -Name "SubornoIME" -ErrorAction Stop).SubornoIME
+          $expectedRun = '"' + (Join-Path $installDir "Suborno.exe") + '" --tray'
+          if ($runCommand -cne $expectedRun) { throw "Unexpected Suborno startup Run value: $runCommand" }
+          $quit = Start-Process -FilePath (Join-Path $installDir "Suborno.exe") -ArgumentList "--quit" -Wait -PassThru
+          if ($quit.ExitCode -ne 0) { throw "Suborno tray did not shut down after startup value creation." }
+          Start-Sleep -Milliseconds 500
+          $tray.Refresh()
+          if (-not $tray.HasExited) { throw "Suborno tray process remains alive before mapped-DLL lock test." }
           "SUBORNO_TEST_DLL=$dll" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "SUBORNO_TEST_CLSID=$clsid" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "PASS: 1.0.8 installed and current-user data sentinels seeded."
@@ -807,7 +719,11 @@ jobs:
           }
           $saved = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "LifecycleSentinel").LifecycleSentinel
           if ($saved -ne "preserve") { throw "Per-user registry sentinel was not preserved." }
-          Write-Host "PASS: uninstall immediately removed TSF DLL/COM and preserved user settings."
+          $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          if (Get-ItemProperty -Path $runKey -Name "SubornoIME" -ErrorAction SilentlyContinue) {
+            throw "Matching current-user Suborno startup Run entry remains after uninstall."
+          }
+          Write-Host "PASS: uninstall immediately removed TSF DLL/COM, removed its matching startup Run entry and preserved user settings."
 
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
           $reinstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $dir + '"'
