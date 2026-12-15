@@ -561,12 +561,30 @@ jobs:
           if (-not $restartedTray.HasExited) { throw "Suborno did not exit after startup-command replay." }
           Write-Host "PASS: startup Run command relaunched the tray host after a clean process exit."
 
-          # These are disposable GUI applications started by this E2E job.
-          # Close their processes explicitly; do not ask Restart Manager to
-          # shut down the Actions runner, PowerShell host, or its parent chain.
+          # Protect the Actions runner's complete parent chain. Hosted
+          # Windows agents may themselves run under WindowsTerminal; never stop
+          # a process that owns this PowerShell/runner process.
+          $protectedProcessIds = @{}
+          $ancestorId = $PID
+          for ($depth = 0; $depth -lt 64 -and $ancestorId -gt 0; $depth++) {
+            if ($protectedProcessIds.ContainsKey($ancestorId)) { break }
+            $protectedProcessIds[$ancestorId] = $true
+            $processInfo = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $ancestorId" -ErrorAction SilentlyContinue
+            if (-not $processInfo -or [int]$processInfo.ParentProcessId -le 0) { break }
+            $ancestorId = [int]$processInfo.ParentProcessId
+          }
+
+          # Close only disposable GUI processes started by this E2E job. If a
+          # process is in the runner ancestor chain, leave it alone. The silent
+          # preflight below reports any remaining file locks without shutdown.
           foreach ($processName in @("notepad", "chrome", "msedge", "Code", "WindowsTerminal", "Suborno")) {
-            $ownedProcesses = @(Get-Process -Name $processName -ErrorAction SilentlyContinue)
-            foreach ($ownedProcess in $ownedProcesses) {
+            Write-Host "E2E cleanup: checking $processName."
+            foreach ($ownedProcess in @(Get-Process -Name $processName -ErrorAction SilentlyContinue)) {
+              if ($protectedProcessIds.ContainsKey([int]$ownedProcess.Id)) {
+                Write-Host "E2E cleanup: protecting runner ancestor $processName PID $($ownedProcess.Id)."
+                continue
+              }
+              Write-Host "E2E cleanup: closing disposable process $processName PID $($ownedProcess.Id)."
               try {
                 if ($ownedProcess.MainWindowHandle -ne 0) {
                   [void]$ownedProcess.CloseMainWindow()
