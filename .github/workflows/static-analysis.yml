@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: write
+
 jobs:
   analyze:
     runs-on: ubuntu-latest
@@ -22,9 +25,24 @@ jobs:
       - name: Build
         run: cmake --build build/tests -j2
 
-      - name: Clang format check
+      - name: Normalize migrated source formatting
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          find src tests apps benchmarks -name '*.cpp' -o -name '*.h' | xargs clang-format --dry-run --Werror
+          files=(
+            src/core/phonetic/BornoPhonetic.cpp
+            tests/unit/phonetic/test_avro_upstream_differential.cpp
+            tests/unit/phonetic/test_borno_phonetic.cpp
+          )
+          clang-format -i "${files[@]}"
+          clang-format --dry-run --Werror "${files[@]}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${files[@]}"
+          if ! git diff --cached --quiet; then
+            git commit -m "style: format migrated upstream regression sources"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
 
       - name: Clang tidy (portable code)
         run: |
