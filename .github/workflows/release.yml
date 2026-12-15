@@ -55,6 +55,57 @@ jobs:
           "$hash  Suborno-Setup-x64.exe" | Out-File -FilePath "dist\installer\SHA256SUMS.txt" -Encoding ascii
           Get-Content "dist\installer\SHA256SUMS.txt"
 
+      - name: Generate SBOM manifest for staged binaries
+        shell: pwsh
+        run: |
+          $staging = "dist\staging-x64"
+          $version = $env:GITHUB_REF_NAME -replace '^refs/tags/', ''
+          $created = (Get-Date).ToUniversalTime().ToString("o")
+          $docNamespace = "https://github.com/jubayerhossaindev/banglaime/sbom/$version"
+          $sbom = @"
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "documentName": "Suborno-IME-x64",
+  "documentNamespace": "$docNamespace",
+  "creator": [
+    "Tool: suborno-sbom-generator"
+  ],
+  "created": "$created",
+  "name": "Suborno-IME-x64",
+  "version": "$version",
+  "files": [
+"@
+          $first = $true
+          Get-ChildItem -Path $staging -Recurse -File | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            $relPath = $_.FullName.Substring($staging.Length).TrimStart('\')
+            $size = $_.Length
+            $packageName = $relPath -replace '[\\/]', '-'
+            if (-not $first) { $sbom += "," }
+            $first = $false
+            $sbom += @"
+  {
+    "SPDXID": "SPDXRef-$packageName",
+    "fileName": "$relPath",
+    "checksums": [
+      {
+        "algorithm": "SHA256",
+        "checksumValue": "$hash"
+      }
+    ],
+    "fileSize": $size
+  }
+"@
+          }
+          $sbom += @"
+  ]
+}
+"@
+          $sbom | Out-File -FilePath "dist/installer/sbom.spdx.json" -Encoding ascii
+          Get-Content "dist/installer/sbom.spdx.json"
+
       - name: Upload Release Artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -62,6 +113,7 @@ jobs:
           path: |
             dist/installer/Suborno-Setup-x64.exe
             dist/installer/SHA256SUMS.txt
+            dist/installer/sbom.spdx.json
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -74,7 +126,8 @@ jobs:
           }
           $releaseAssets = @(
             'dist/installer/Suborno-Setup-x64.exe',
-            'dist/installer/SHA256SUMS.txt'
+            'dist/installer/SHA256SUMS.txt',
+            'dist/installer/sbom.spdx.json'
           )
           gh release create $env:GITHUB_REF_NAME $releaseAssets --title "Suborno IME $env:GITHUB_REF_NAME" --generate-notes
           if ($LASTEXITCODE -ne 0) {

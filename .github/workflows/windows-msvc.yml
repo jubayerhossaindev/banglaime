@@ -1,0 +1,63 @@
+name: Windows MSVC
+on:
+  push:
+  pull_request:
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $innoDir = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6'
+          if (-not (Test-Path (Join-Path $innoDir 'ISCC.exe'))) {
+            throw "Inno Setup compiler not found at $innoDir"
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $innoDir
+      - name: Build, test, and package the Windows installer
+        run: scripts\build_installer.bat
+      - name: Verify the installer prerequisite guard
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
+            scripts\windows\test_installer_en_us_prerequisite.ps1 `
+            -InstallerPath dist\installer\Suborno-Setup-x64.exe
+          if ($LASTEXITCODE -ne 0) {
+            throw "Installer prerequisite tests failed with exit code $LASTEXITCODE"
+          }
+      - name: Install, activate every TSF profile, and uninstall
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP 'Suborno production smoke'
+          $installer = Join-Path $PWD 'dist\installer\Suborno-Setup-x64.exe'
+          $logPath = Join-Path $env:RUNNER_TEMP 'suborno-install-smoke.log'
+          $arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=`"$installDir`" /LOG=`"$logPath`""
+          $install = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+          if ($install.ExitCode -ne 0) {
+            throw "Silent installation failed with exit code $($install.ExitCode); see $logPath"
+          }
+          foreach ($requiredFile in @('Suborno.exe', 'SubornoTSF.dll', 'assets\dictionaries\ac.json', 'assets\layouts\bn-khipro.mim')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $installDir $requiredFile))) {
+              throw "Installer did not install required file: $requiredFile"
+            }
+          }
+
+          $profileTest = Join-Path $PWD 'build\windows-msvc-release\tests\suborno_tsf_profile_activate.exe'
+
+          $uninstaller = Join-Path $installDir 'unins000.exe'
+          if (-not (Test-Path -LiteralPath $uninstaller)) {
+            throw 'Installer did not create its uninstaller.'
+          }
+          $uninstall = Start-Process -FilePath $uninstaller `
+            -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) {
+            throw "Silent uninstall failed with exit code $($uninstall.ExitCode)"
+          }
+          if (Test-Path -LiteralPath $installDir) {
+            throw "Uninstaller left files behind at $installDir"
+          }

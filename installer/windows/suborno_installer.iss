@@ -34,10 +34,10 @@ VersionInfoCopyright=GNU GPL v3.0 or later (Derived from BornoTSF)
 DefaultDirName={autopf64}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
-LicenseFile=..\..\LICENSE.md
+LicenseFile=..\..\LICENSE
 OutputDir={#OutputDir}
 OutputBaseFilename=Suborno-Setup-x64
-SetupIconFile=..\..\assets\icons\BornoTSF.ico
+SetupIconFile=..\..\resources\icons\BornoTSF.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName=Suborno IME
 Compression=lzma2/ultra64
@@ -70,7 +70,7 @@ Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#My
 Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestName: "SubornoTSFBootstrap.dll"; Flags: dontcopy
 Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestName: "SubornoTsfCleanupBootstrap.exe"; Flags: dontcopy
-Source: "{#StagingDir}\LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagingDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\assets\dictionaries\ac.json"; DestDir: "{app}\assets\dictionaries"; Flags: ignoreversion
@@ -250,13 +250,6 @@ begin
   Result := RegKeyExists(HKLM64, ProfileKey);
 end;
 
-function IsLegacyBanglaProfileRegistered(const ProfileGuid: String): Boolean;
-var
-  ProfileKey: String;
-begin
-  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid;
-  Result := RegKeyExists(HKLM64, ProfileKey);
-end;
 
 function VerifyTsfRegistration(IsFinalVerification: Boolean): Boolean;
 var
@@ -321,15 +314,6 @@ begin
     Exit;
   end;
 
-  if IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') or
-     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
-     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
-     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
-     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
-  begin
-    Log('ERROR: Obsolete Suborno TSF profiles remain under Bengali 0x0845 after migration.');
-    Exit;
-  end;
 
   Result := True;
 end;
@@ -442,7 +426,7 @@ begin
   begin
     { Use the new TSF DLL's unregistration implementation during upgrades.
       Older versions removed only 0x0409 profiles; this current bootstrap
-      also removes the five known legacy 0x0845 Suborno profile GUIDs. }
+      unregisters only the installed Suborno TSF server profiles. }
     ExtractTemporaryFile('SubornoTSFBootstrap.dll');
     DllPath := ExpandConstant('{tmp}\SubornoTSFBootstrap.dll');
     if not FileExists(DllPath) then
@@ -490,12 +474,7 @@ begin
      IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
      IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
      IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
-     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') or
-     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') or
-     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
-     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
-     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
-     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
   begin
     ErrorMessage := 'A Suborno COM CLSID or language profile remains registered in Windows. Uninstall has stopped without deleting program files.';
     Log('Suborno COM CLSID or a known TSF language profile remains after DllUnregisterServer.');

@@ -1,19 +1,19 @@
 # Changelog
 
-## [1.0.8] - 2026-12-15
+All notable changes to **Suborno IME** are documented in this file.
+
+## [Unreleased]
+
+### Improved
+- Moved the canonical portable engine, Windows TSF adapter, and native host to `engine/`, `platform/windows/tsf/`, and `apps/desktop/`; grouped legacy layout parsers under `layouts/`, runtime source files under `resources/`, and shared legacy support under `infrastructure/`.
+- Added CMake 3.25+ Ninja configure/build/test presets and integrated the portable layout regression suite into root CTest.
+- Added opt-in GCC/Clang AddressSanitizer, UndefinedBehaviorSanitizer, and gcov coverage configurations for the portable engine tests.
+- Added portable layout regressions and sanitizer/coverage runs to Linux CI.
+- Reworked the root README with canonical C++23 build/test instructions and clarified the separate legacy project status.
 
 ### Fixed
-- Added native Restart Manager cleanup for Suborno.exe and versioned SubornoTSF DLLs.
-- Silent setup/uninstall now fails safely with ERROR_BUSY while target files are in use; it never shuts down applications.
-- Interactive cleanup asks Restart Manager for graceful shutdown and requires confirmation before forced close.
-- TSF/COM registration is verified removed before immediate TSF DLL deletion; reboot-deferred deletion is not used.
-- Preserved HKCU settings and %APPDATA% dictionaries during elevated machine-wide uninstall.
-
-### Verification
-- Release candidate requires real mapped-DLL lock-holder, non-destructive silent refusal, immediate reinstall and repeated-uninstall CI gates.
-
-
-All notable changes to **Suborno IME** are documented in this file.
+- Reject malformed JSON escapes, control characters, trailing commas, missing separators, and trailing data when loading autocorrect dictionaries; valid UTF-16 surrogate pairs remain supported.
+- Clamp invalid and duplicate enabled layouts without an intermediate allocation, and normalize an invalid current layout and typing style.
 
 ## [1.0.6] - 2026-12-12
 

@@ -6,8 +6,8 @@ This document defines the release checklist for publishing **Suborno IME** (`Sub
 
 1. Update version constants consistently in:
    - `CMakeLists.txt` (`project(SubornoIME VERSION x.y.z ...)`)
-   - `src/tsf/Define.h` (`SUBORNO_VERSION_*`)
-   - `src/tsf/SubornoTSF.rc` & `src/app/SubornoApp.rc` (`FILEVERSION`, `PRODUCTVERSION`, `StringFileInfo`)
+   - `platform/windows/tsf/Define.h` (`SUBORNO_VERSION_*`)
+   - `platform/windows/tsf/SubornoTSF.rc` & `apps/desktop/SubornoApp.rc` (`FILEVERSION`, `PRODUCTVERSION`, `StringFileInfo`)
    - `installer/windows/suborno_installer.iss` (`MyAppVersion`, `MyAppVersionFull`) — **never** change `AppId`!
    - `CHANGELOG.md`
 2. Confirm GPL-3.0-or-later compliance:

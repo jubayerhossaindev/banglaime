@@ -3,9 +3,9 @@
 ## 1. Windows x64 Production Build (Suborno.exe + SubornoTSF.dll + Installer)
 
 ### Prerequisites (Windows 10/11 x64)
-- **Visual Studio 2022** (or Build Tools) with **Desktop development with C++** (MSVC v143+, C++23 support)
-- **Windows 10/11 SDK** (10.0.17763.0 or newer, providing windows.h, msctf.h, ctffunc.h)
-- **CMake 3.24+** and **Ninja** (bundled with Visual Studio CMake Tools)
+- **Supported Visual Studio Stable Build Tools** with the C++ workload and a C++23-capable MSVC toolset (the legacy `.vcxproj` separately specifies v145).
+- **Windows SDK 10.0.28000** (or another validated supported SDK), providing Windows, TSF and COM headers/libraries.
+- **CMake 3.25+** and **Ninja**.
 - **Inno Setup 6.x** (ISCC.exe) for building Suborno-Setup-x64.exe
 
 ### MSVC Runtime Policy
@@ -34,26 +34,37 @@ scripts\build_installer.bat
 
 This runs build_windows.bat, compiles installer\windows\suborno_installer.iss with ISCC.exe, outputs dist\installer\Suborno-Setup-x64.exe, and prints its SHA-256 checksum via certutil -hashfile.
 
-### Direct CMake Commands (Manual Control)
+### CMake Presets
 
 ~~~bat
-cmake --fresh -S . -B build\win-x64-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
-cmake --build build\win-x64-release --parallel
-ctest --test-dir build\win-x64-release --output-on-failure
+cmake --preset windows-x64-release
+cmake --build --preset windows-x64-release --parallel
+ctest --preset windows-x64-release --output-on-failure
 ~~~
+
+Set `-DBUILD_TESTING=OFF` when configuring a runtime-only build without unit and TSF test targets. CI and developer verification use the default `BUILD_TESTING=ON`.
 
 ## 2. Linux Portable C++23 Engine & Test Build
 
-The portable C++23 typing engine (src/engine/) and automated test suite (tests/) build and run on Linux without Windows headers:
+The portable C++23 typing engine (`engine/`) and the full portable regression suite build and run on Linux without Windows headers:
 
 ~~~bash
 bash scripts/run_tests.sh
 ~~~
 
-Equivalent direct g++ command:
+The direct compiler command is maintained in `scripts/run_tests.sh`. Root CTest also includes the Khipro-port and phonetic-layout regressions from `tests/portable-layout/`; they can be built independently from that directory.
+
+The root CMake project also provides Linux GCC/Clang sanitizer and coverage configurations:
 
 ~~~bash
-mkdir -p build/linux && g++ -std=c++23 -O2 -Wall -Wextra -Wpedantic -Werror -D'SUBORNO_ASSETS_DIR="$(pwd)/assets"' -Isrc src/engine/Unicode.cpp src/engine/Dictionary.cpp src/engine/BornoPhonetic.cpp src/engine/AvroPhonetic.cpp src/engine/KhiproEngine.cpp src/engine/FixedLayouts.cpp src/engine/ImeEngine.cpp tests/test_main.cpp tests/test_unicode.cpp tests/test_borno_phonetic.cpp tests/test_avro_phonetic.cpp tests/test_khipro.cpp tests/test_fixed_layouts.cpp tests/test_ime_engine.cpp tests/test_golden_corpus.cpp -o build/linux/suborno_tests && ./build/linux/suborno_tests
+cmake -S . -B build/tests -DCMAKE_BUILD_TYPE=Debug -DSUBORNO_ENABLE_SANITIZERS=ON
+cmake --build build/tests --parallel
+ctest --test-dir build/tests --output-on-failure
+
+cmake -S . -B build/tests -DCMAKE_BUILD_TYPE=Debug -DSUBORNO_ENABLE_COVERAGE=ON
+cmake --build build/tests --parallel
+ctest --test-dir build/tests --output-on-failure
+gcovr --root . --filter 'engine/src/' --print-summary
 ~~~
 
 ## 3. Environment Status Note

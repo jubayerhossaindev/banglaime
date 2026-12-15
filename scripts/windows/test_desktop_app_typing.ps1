@@ -699,25 +699,13 @@ function Test-VSCode(
       Start-Sleep -Milliseconds 250
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
-      $until=[DateTime]::UtcNow.AddSeconds(12);$actual="";$lastReadError=$null
+      $until=[DateTime]::UtcNow.AddSeconds(10);$actual=""
       do {
-        if(Test-Path -LiteralPath $file){
-          try {
-            $actual=[IO.File]::ReadAllText($file)
-            $lastReadError=$null
-          } catch [System.IO.IOException] {
-            # VS Code can briefly retain an exclusive file handle immediately
-            # after Ctrl+S. Retry bounded reads instead of failing the TSF test
-            # on a transient editor save lock.
-            $lastReadError=$_.Exception.Message
-            $actual=""
-          }
-        }
+        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
         if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
       } while($actual.TrimEnd() -cne $p.Expected.TrimEnd() -and [DateTime]::UtcNow -lt $until)
       if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){
-        $readContext = if($lastReadError){ " Last file-read error: $lastReadError" } else { "" }
-        throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'.$readContext"
+        throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."
       }
       $report.Add("[PASS] VS Code .txt - $($p.Name) - $actual")
       Write-TopbarProgress "VS Code: PASS for $($p.Name)."

@@ -20,7 +20,7 @@ Suborno IME supports five Bangla keyboard layouts with a unified global toggle s
 - **Special Consonants & Signs**: `k`/`kh`/`g`/`gh`, `Ng` = ঙ, `NG` = ঞ, `ng` = ং, `T`/`Th`/`D`/`Dh`/`N`, `t`/`th`/`d`/`dh`/`n`, `R` = ড়, `Rh` = ঢ়, `S`/`sh` = শ, `Sh` = ষ, `TH`/`X`/`t`` ` = ৎ, `xx` = ঁ, `::` = ঃ.
 - **Conjuncts & Reph**: `kkh` -> ক্ষ, `jNG` -> জ্ঞ, `rr` -> Reph (`র্`), e.g., `korrmo` -> কর্ম, `suborrNo` -> সুবর্ণ.
 - **Escaping to English**: `\` after a token preserves literal backslash; `\\` outputs preceding text as literal ASCII (e.g., `english\\` -> `english`).
-- **Auto-Correct**: Uses `assets/dictionaries/ac.json` (can be toggled in Settings or Candidate Window).
+- **Auto-Correct**: Uses the bundled `resources/dictionaries/ac.json` (can be toggled in Settings or Candidate Window); the installer stages it under the runtime `assets/` directory.
 
 ## 2. Avro Phonetic
 
@@ -31,7 +31,7 @@ Suborno IME supports five Bangla keyboard layouts with a unified global toggle s
 
 ## 3. Khipro (`bn-khipro.mim`)
 
-- Shift-less compositional Bangla layout driven by M17N state machine (`assets/layouts/bn-khipro.mim`).
+- Shift-less compositional Bangla layout driven by M17N state machine (`resources/layouts/bn-khipro.mim`, staged under runtime `assets/`).
 - Common sequences:
   - Consonants: `k` -> ক, `kh` -> খ, `tf` -> ট, `tff` -> ঠ, `df` -> ড, `dff` -> ঢ, `nf` -> ণ, `sf` -> ষ, `sh` -> শ, `rf` -> ড়, `rff` -> ঢ়, `x` -> ং (`baxla` -> বাংলা).
   - Khondotta & Slicer: `t/` -> ৎ; `/` breaks conjuncts (`kkh` -> ক্ষ, `kkh/` -> কখ); `;` acts as separator (`k;kh` -> কখ).
