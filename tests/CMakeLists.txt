@@ -75,6 +75,7 @@ add_executable(suborno_tests
 target_link_libraries(suborno_tests PRIVATE suborno_engine)
 target_include_directories(suborno_tests PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 target_compile_definitions(suborno_tests PRIVATE
   SUBORNO_ASSETS_DIR="${CMAKE_SOURCE_DIR}/resources"
