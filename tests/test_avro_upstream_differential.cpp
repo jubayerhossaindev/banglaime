@@ -3,11 +3,26 @@
 // The reference header is test-only; production code does not depend on it.
 
 #include "test_framework.h"
+
+#if defined(_MSC_VER)
+#pragma warning(push, 0)
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wparentheses"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#endif
 #include "upstream_reference/AvroPhonetic.hpp"
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
 #include "../src/engine/AvroPhonetic.h"
 
 #include <cstddef>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -59,10 +74,13 @@ SUBORNO_TEST(AvroPhonetic, DifferentialAgainstPinnedUpstreamKeySpace) {
   for (const char first : alphabet) {
     CompareAvroInput(upstream, current, std::string(1, first), &compared);
     for (const char second : alphabet) {
-      std::string pair{first, second};
+      std::string pair;
+      pair.push_back(first);
+      pair.push_back(second);
       CompareAvroInput(upstream, current, pair, &compared);
       for (const char third : alphabet) {
-        std::string triple{first, second, third};
+        std::string triple = pair;
+        triple.push_back(third);
         CompareAvroInput(upstream, current, triple, &compared);
       }
     }
