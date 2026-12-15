@@ -67,6 +67,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
 Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#MyTsfDllName}"; Flags: ignoreversion 64bit
+Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestName: "SubornoTSFBootstrap.dll"; Flags: dontcopy
 Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestName: "SubornoTsfCleanupBootstrap.exe"; Flags: dontcopy
 Source: "{#StagingDir}\LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -428,30 +429,48 @@ begin
   Result := True;
 end;
 
-function UnregisterInstalledTsfServer(var ErrorMessage: String): Boolean;
+function UnregisterInstalledTsfServer(var ErrorMessage: String;
+  AllowBootstrap: Boolean): Boolean;
 var
   ResultCode: Integer;
   DllPath: String;
   PreviousDllPath: String;
 begin
   Result := False;
-  PreviousDllPath := '';
-  if RegQueryStringValue(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32',
-                         '', PreviousDllPath) then
+
+  if AllowBootstrap then
   begin
-    DllPath := PreviousDllPath;
+    { Use the new TSF DLL's unregistration implementation during upgrades.
+      Older versions removed only 0x0409 profiles; this current bootstrap
+      also removes the five known legacy 0x0845 Suborno profile GUIDs. }
+    ExtractTemporaryFile('SubornoTSFBootstrap.dll');
+    DllPath := ExpandConstant('{tmp}\SubornoTSFBootstrap.dll');
     if not FileExists(DllPath) then
     begin
-      ErrorMessage := 'The Suborno TSF registration points to a missing DLL: ' + DllPath;
+      ErrorMessage := 'The embedded Suborno TSF migration bootstrap could not be extracted.';
       Exit;
     end;
   end
   else
-    DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
+  begin
+    PreviousDllPath := '';
+    if RegQueryStringValue(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32',
+                           '', PreviousDllPath) then
+    begin
+      DllPath := PreviousDllPath;
+      if not FileExists(DllPath) then
+      begin
+        ErrorMessage := 'The Suborno TSF registration points to a missing DLL: ' + DllPath;
+        Exit;
+      end;
+    end
+    else
+      DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
+  end;
 
   if FileExists(DllPath) then
   begin
-    Log('Unregistering installed Suborno TSF server: ' + DllPath);
+    Log('Unregistering Suborno TSF server and legacy profiles: ' + DllPath);
     if not Exec(ExpandConstant('{sys}\regsvr32.exe'),
                 '/u /s "' + DllPath + '"', '', SW_HIDE,
                 ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
@@ -486,7 +505,7 @@ begin
     Exit;
   end;
 
-  if not UnregisterInstalledTsfServer(ErrorMessage) then
+  if not UnregisterInstalledTsfServer(ErrorMessage, AllowBootstrap) then
   begin
     Log(ErrorMessage);
     Exit;
