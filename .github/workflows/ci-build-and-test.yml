@@ -347,6 +347,13 @@ jobs:
             }
           }
 
+          $legacyProfileBase = Join-Path $languageProfileRoot "0x00000845"
+          foreach ($guid in $profiles) {
+            if (Test-Path (Join-Path $legacyProfileBase $guid)) {
+              throw "Obsolete Suborno profile remains after migration under 0x0845: $guid"
+            }
+          }
+
           # Seed user data before uninstall and verify that uninstall preserves it.
           $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "installer-preservation-test.txt"
           New-Item -Path "HKCU:\Software\Suborno" -Force | Out-Null
