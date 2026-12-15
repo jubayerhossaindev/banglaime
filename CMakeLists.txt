@@ -39,6 +39,7 @@ add_executable(suborno_tests
   tests/test_avro_upstream_differential.cpp
   tests/test_khipro.cpp
   tests/test_fixed_layouts.cpp
+  tests/test_fixed_layouts_upstream_differential.cpp
   tests/test_ime_engine.cpp
   tests/test_golden_corpus.cpp
 )
