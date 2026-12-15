@@ -36,6 +36,7 @@ add_executable(suborno_tests
   tests/test_unicode.cpp
   tests/test_borno_phonetic.cpp
   tests/test_avro_phonetic.cpp
+  tests/test_avro_upstream_differential.cpp
   tests/test_khipro.cpp
   tests/test_fixed_layouts.cpp
   tests/test_ime_engine.cpp
