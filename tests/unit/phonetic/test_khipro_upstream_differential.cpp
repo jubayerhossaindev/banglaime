@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Differential verification against pinned upstream BornoTSF Khipro MIM parser.
 
-#include "test_framework.h"
 #include "KhiproEngine.h"
 #include "upstream_reference/khipro/mim_engine.h"
+#include "test_framework.h"
 
 #include <fstream>
 #include <iterator>
@@ -13,18 +13,22 @@
 namespace {
 
 std::string ReadKhiproSpec() {
-  std::ifstream file(suborno::test::AssetPath("layouts/phonetic/bn-khipro.mim"), std::ios::binary);
+  std::ifstream file(
+      suborno::test::AssetPath("layouts/phonetic/bn-khipro.mim"),
+      std::ios::binary);
   EXPECT_TRUE(file.good());
-  return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+  return std::string(std::istreambuf_iterator<char>(file),
+                     std::istreambuf_iterator<char>());
 }
 
-void CompareKhiproInput(khipro::KhiproEngine &upstream, suborno::engine::KhiproEngine &current,
+void CompareKhiproInput(khipro::KhiproEngine &upstream,
+                        suborno::engine::KhiproEngine &current,
                         const std::string &input, size_t *compared) {
   const std::string expected = upstream.Convert(input);
   const std::string actual = current.Convert(input);
   if (actual != expected) {
-    std::cerr << "[KHIPRO PARITY] input='" << input << "' upstream='" << expected
-              << "' current='" << actual << "'\n";
+    std::cerr << "[KHIPRO PARITY] input='" << input << "' upstream='"
+              << expected << "' current='" << actual << "'\n";
   }
   EXPECT_EQ(actual, expected);
   ++(*compared);
@@ -62,9 +66,11 @@ SUBORNO_TEST(Khipro, DifferentialAgainstPinnedUpstreamKeySpace) {
   }
 
   constexpr std::string_view corpus[] = {
-      "ami", "baxla", "bangla", "kkh", "kkh/", "k;kh", "kqqnf", "kr", "kz", "rrk", "rz",
-      "desh", "12345", "t/", ".", " ", "aami", "bhalobasha", "shikkha", "kShoma", "jibon",
-      "protibad", "inputmethod", "keyboard", "keyboard-layout", "ra/ka", "khipro"};
+      "ami",          "baxla",      "bangla", "kkh",     "kkh/",     "k;kh",
+      "kqqnf",        "kr",         "kz",     "rrk",     "rz",       "desh",
+      "12345",        "t/",         ".",      " ",       "aami",     "bhalobasha",
+      "shikkha",      "kShoma",     "jibon",  "protibad", "inputmethod", "keyboard",
+      "keyboard-layout", "ra/ka",   "khipro"};
   for (const auto input : corpus) {
     CompareKhiproInput(upstream, current, std::string(input), &compared);
   }
