@@ -13,6 +13,7 @@ namespace suborno::engine {
 namespace {
 
 using unicode::IsBengaliConsonant;
+using unicode::IsBengaliKarSign;
 using unicode::kBengaliHasanta;
 
 // Match longest Bengali consonant cluster starting at idx: C (্ C)*
