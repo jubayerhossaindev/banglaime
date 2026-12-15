@@ -559,6 +559,17 @@ jobs:
           if (-not $restartedTray.HasExited) { throw "Suborno did not exit after startup-command replay." }
           Write-Host "PASS: startup Run command relaunched the tray host after a clean process exit."
 
+          # The preceding desktop E2E intentionally opened text apps that may
+          # still map SubornoTSF.dll. Use Restart Manager's graceful-only mode
+          # on this disposable runner before testing the silent uninstaller.
+          # Silent product cleanup itself must never close applications.
+          $cleanupHelper = Join-Path $installDir "SubornoTsfCleanup.exe"
+          $gracefulCleanup = Start-Process -FilePath $cleanupHelper -ArgumentList ('"' + $installDir + '" --graceful-only') -Wait -PassThru
+          if ($gracefulCleanup.ExitCode -ne 0) {
+            throw "CI could not gracefully release all test applications using the Suborno TSF DLL: $($gracefulCleanup.ExitCode)"
+          }
+          Write-Host "PASS: Restart Manager gracefully closed test applications before silent uninstall."
+
           $uninstaller = Join-Path $installDir "unins000.exe"
           $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"
           $uninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
@@ -750,7 +761,7 @@ jobs:
           }
           if (Test-Path $com) { throw "COM registration remains after uninstall." }
           if (Test-Path $dll) { throw "Versioned TSF DLL remains after uninstall." }
-          if (Test-Path $sentinel -and (Get-Content -LiteralPath $sentinel -Raw).Trim() -ne "preserve") {
+          if (-not (Test-Path -LiteralPath $sentinel) -or (Get-Content -LiteralPath $sentinel -Raw).Trim() -ne "preserve") {
             throw "Per-user AppData sentinel changed."
           }
           $saved = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "LifecycleSentinel").LifecycleSentinel
