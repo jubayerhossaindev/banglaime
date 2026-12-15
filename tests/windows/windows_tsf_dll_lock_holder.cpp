@@ -4,8 +4,12 @@
 // WM_QUERYENDSESSION / WM_ENDSESSION shutdown rather than classify this process
 // as an unknown or console application.
 
-#include <shellapi.h>
+// Shell API declarations depend on the Windows SDK base declarations.
+// Keep the Windows SDK header order stable across clang-format runs.
+// clang-format off
 #include <windows.h>
+#include <shellapi.h>
+// clang-format on
 
 namespace {
 
