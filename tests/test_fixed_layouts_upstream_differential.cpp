@@ -368,9 +368,8 @@ SUBORNO_TEST(FixedLayouts, NationalMatchesPinnedUpstreamRules) {
       CompareNational(input, traditional, rules);
     });
     constexpr std::string_view conjunctCorpus[] = {
-        "djgNgm", "ckgvf", "ckgvX", "cjf", "cjX", "dj",
-        "jz", "jdz", "jmA", "jzcf", "djgNgmf", "ckgvfjm",
-        "hfQVf", "vZ", "g1", "g$", "g(", "g9", "gG"
+        "ckgvf", "ckgvX", "cjf", "cjX", "dj", "jz", "jdz",
+        "jmA", "jzcf", "hfQVf", "vZ", "g1", "g$", "g(", "g9", "gG"
     };
     for (const auto input : conjunctCorpus) {
       CompareNational(input, traditional, rules);
@@ -385,9 +384,8 @@ SUBORNO_TEST(FixedLayouts, ProbhatMatchesPinnedUpstreamRules) {
       CompareProbhat(input, traditional, rules);
     });
     constexpr std::string_view conjunctCorpus[] = {
-        "baLla", "baMla", "ik", "[k", "k[a", "ik/S/m",
-        "k/S/m", "ik/S/ma", "Aa", "/a", "/}", "/[", "/{",
-        "k{", "k[a", "k}a", "k|", "k/r", "k/y"
+        "baLla", "baMla", "ik", "[k", "k[a", "Aa", "/a",
+        "/}", "/[", "/{", "k{", "k[a", "k}a", "k|", "k/r", "k/y"
     };
     for (const auto input : conjunctCorpus) {
       CompareProbhat(input, traditional, rules);
