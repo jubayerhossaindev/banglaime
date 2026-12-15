@@ -42,7 +42,6 @@ size_t MatchConsonantClusterBackward(const std::u32string &u32, size_t endIdx) {
   return start;
 }
 
-// Synthesize composite kars: ে + া -> ো, ে + ৗ -> ৌ
 // Synthesize composite kars only when they belong to a Bengali consonant
 // cluster. The upstream rules preserve standalone ো and ৌ as separate signs.
 void NormalizeCompositeKars(std::u32string &u32) {
@@ -228,17 +227,17 @@ void ApplyTraditionalPreBaseKarReordering(std::u32string &u32,
                                          IsTraditionalPreBaseKey(sourceKeys[i], probhat) &&
                                          (probhat ? IsEarlyProbhatConsonantKey(sourceKeys[i + 1])
                                                   : IsEarlyNationalConsonantKey(sourceKeys[i + 1]));
-    if ((c == U'\\u09BF' || c == U'\\u09C7' || c == U'\\u09C8') && i + 1 < u32.size() &&
+    if ((c == U'\u09BF' || c == U'\u09C7' || c == U'\u09C8') && i + 1 < u32.size() &&
         IsBengaliConsonant(u32[i + 1]) && preBaseRuleWasReachable) {
       const size_t clusterEnd = MatchConsonantCluster(u32, i + 1);
       out.append(u32, i + 1, clusterEnd - (i + 1));
-      if (c == U'\\u09C7' && clusterEnd < u32.size() && u32[clusterEnd] == U'\\u09BE') {
-        out.push_back(U'\\u09CB');
+      if (c == U'\u09C7' && clusterEnd < u32.size() && u32[clusterEnd] == U'\u09BE') {
+        out.push_back(U'\u09CB');
         i = clusterEnd + 1;
         continue;
       }
-      if (c == U'\\u09C7' && clusterEnd < u32.size() && u32[clusterEnd] == U'\\u09D7') {
-        out.push_back(U'\\u09CC');
+      if (c == U'\u09C7' && clusterEnd < u32.size() && u32[clusterEnd] == U'\u09D7') {
+        out.push_back(U'\u09CC');
         i = clusterEnd + 1;
         continue;
       }
