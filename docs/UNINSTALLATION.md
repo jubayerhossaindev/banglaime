@@ -24,6 +24,8 @@ The same fail-safe rule applies to silent upgrades.
 
 ## User data and shared assets
 
+The uninstaller removes the current user's `SubornoIME` Run startup value only when its command exactly points to the installation being removed (`Suborno.exe --tray`). A Run value pointing to a different installation is preserved.
+
 The elevated machine-wide installer deliberately preserves the current user's settings and custom dictionaries:
 
 - \`HKCU\\Software\\Suborno\`
