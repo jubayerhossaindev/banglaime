@@ -200,7 +200,7 @@ var
 begin
   Result := True;
 
-  { TSF profiles use Bengali (Bangladesh) identity with the built-in English (US) keyboard as substitute; no Bengali language pack is installed. }
+  { All TSF profiles use the existing English (United States) language identity (LANGID 0x0409) and the built-in US keyboard; no Bengali language pack is installed. }
   if not HasUsEnglishInputMethod() then
   begin
     Log('Blocked setup: configure English (United States) with the standard US keyboard before installing Suborno.');
