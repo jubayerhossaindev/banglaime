@@ -947,45 +947,45 @@ try {
     Write-TopbarProgress "Top Bar host is alive; beginning five-app physical click sequence."
   }
   if($UseTopbar) {
-    $topbarProfiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic", "Avro Phonetic") })
-    if($topbarProfiles.Count -ne 2 -or @($topbarProfiles | Where-Object { $_.Guid }).Count -ne 2) {
-      throw "Top Bar E2E requires exactly the Borno Phonetic and Avro Phonetic profiles."
+    $topbarProfiles = @($profiles)
+    if($topbarProfiles.Count -ne 5 -or @($topbarProfiles | Where-Object { $_.Guid }).Count -ne 5) {
+      throw "Top Bar E2E requires all five Suborno TSF profiles."
     }
 
-    Write-TopbarProgress "App sequence 1/5: Notepad."
+    Write-TopbarProgress "App sequence 1/5: Notepad across all five layouts."
     Write-Host "[TOPBAR E2E] 1/5: real Top Bar click -> Notepad typing."
     Test-Notepad -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
-    Write-TopbarProgress "App sequence 2/5: Chrome."
+    Write-TopbarProgress "App sequence 2/5: Chrome across all five layouts."
     Write-Host "[TOPBAR E2E] 2/5: real Top Bar click -> Chrome input/textarea typing."
     Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9525 -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
-    Write-TopbarProgress "App sequence 3/5: Edge."
+    Write-TopbarProgress "App sequence 3/5: Edge across all five layouts."
     Write-Host "[TOPBAR E2E] 3/5: real Top Bar click -> Edge input/textarea typing."
     Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9526 -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
-    Write-TopbarProgress "App sequence 4/5: VS Code."
+    Write-TopbarProgress "App sequence 4/5: VS Code across all five layouts."
     Write-Host "[TOPBAR E2E] 4/5: real Top Bar click -> VS Code TXT typing."
     $codeExe = Find-VSCodeExe
     if(-not $codeExe) { throw "VS Code Code.exe is unavailable for Top Bar E2E." }
     Test-VSCode -CodeExe $codeExe -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
-    Write-TopbarProgress "App sequence 5/5: Windows Terminal."
+    Write-TopbarProgress "App sequence 5/5: Windows Terminal across all five layouts."
     Write-Host "[TOPBAR E2E] 5/5: real Top Bar click -> Windows Terminal PowerShell input."
     $terminalExe = Find-WindowsTerminalExe
     if(-not $terminalExe) { throw "Windows Terminal wt.exe is unavailable for Top Bar E2E." }
     $terminalStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles $topbarProfiles
     if($terminalStatus -ne "PASS") { throw "Windows Terminal Top Bar typing returned $terminalStatus." }
-    $report.Add("[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal.")
+    $report.Add("[PASS] Top Bar click-to-real-typing completed through all five layouts in Notepad, Chrome, Edge, VS Code and Windows Terminal.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
-    Write-TopbarProgress "All five applications and both layouts passed. Stopping Top Bar host."
+    Write-TopbarProgress "All five applications and all five layouts passed. Stopping Top Bar host."
     Stop-SubornoTopbarHost
     Write-TopbarProgress "Top Bar host cleanup completed."
-    Write-Host "PASS: physical Top Bar click -> Borno/Avro -> verified Bengali Unicode typing in all five desktop applications."
+    Write-Host "PASS: physical Top Bar click -> all five TSF profiles -> verified Bengali Unicode typing in all five desktop applications."
     exit 0
   }
 
