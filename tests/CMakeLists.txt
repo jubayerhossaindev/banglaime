@@ -62,6 +62,7 @@ int main() {
 add_executable(suborno_tests
   "${CMAKE_CURRENT_BINARY_DIR}/test_main.cpp"
   unit/phonetic/test_avro_phonetic.cpp
+  unit/phonetic/test_avro_upstream_differential.cpp
   unit/phonetic/test_borno_phonetic.cpp
   unit/phonetic/test_khipro.cpp
   unit/unicode/test_unicode.cpp
