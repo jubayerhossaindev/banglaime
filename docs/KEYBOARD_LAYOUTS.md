@@ -2,12 +2,13 @@
 
 Suborno IME supports five Bangla keyboard layouts with a unified global toggle shortcut (`Ctrl+Alt+B`).
 
+Select the active layout from the Suborno Top Bar. When the Top Bar is hidden, right-click the Suborno tray icon and choose a layout from **Keyboard Layout**. The Suborno Language Bar item also exposes the same five layout choices. You do not need to use `Win + Space` to switch between Suborno layouts; all profiles remain under the existing English (US) TSF language (`0x0409`).
+
 ## Global Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl + Alt + B` | Toggle Bangla typing vs. English passthrough (commits active composition safely) |
-| `Win + Space` | Switch Windows input language / TSF profile |
 | `Up` / `Down` / `Tab` | Navigate candidate popup (when multiple candidates are visible) |
 | `Space` / `Enter` | Commit selected candidate and insert space/newline |
 | `Esc` / `Ctrl + Backspace` | Cancel active composition buffer |
