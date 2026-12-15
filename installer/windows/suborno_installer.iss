@@ -528,44 +528,6 @@ begin
   end;
 end;
 
-function RemoveCurrentUserAutoStartEntry(): Boolean;
-var
-  ExistingCommand: String;
-  ExpectedCommand: String;
-begin
-  Result := True;
-  if not RegQueryStringValue(
-    HKCU64,
-    'Software\Microsoft\Windows\CurrentVersion\Run',
-    'SubornoIME',
-    ExistingCommand) then
-  begin
-    Log('No current-user Suborno auto-start Run entry exists.');
-    Exit;
-  end;
-
-  ExpectedCommand := '"' + ExpandConstant('{app}\{#MyAppExeName}') + '" --tray';
-  if CompareText(ExistingCommand, ExpectedCommand) <> 0 then
-  begin
-    { Never delete a value that points to a different installation or command. }
-    Log('Preserving SubornoIME Run value because it does not match the uninstall path: ' + ExistingCommand);
-    Exit;
-  end;
-
-  if RegDeleteValue(
-    HKCU64,
-    'Software\Microsoft\Windows\CurrentVersion\Run',
-    'SubornoIME') then
-  begin
-    Log('Removed current-user Suborno auto-start Run entry.');
-  end
-  else
-  begin
-    Log('WARNING: Could not remove current-user Suborno auto-start Run entry.');
-    Result := False;
-  end;
-end;
-
 function InitializeUninstall(): Boolean;
 var
   ErrorMessage: String;
@@ -581,12 +543,6 @@ begin
     Exit;
   end;
 
-  if not RemoveCurrentUserAutoStartEntry() then
-  begin
-    { Startup cleanup is best-effort: it must not leave the TSF component
-      registered or block removal of the already-unregistered application. }
-    Log('WARNING: Suborno uninstallation will continue; remove the matching Run value manually if it remains.');
-  end;
 
   Result := True;
 end;
@@ -617,4 +573,4 @@ begin
   end;
 end;
 
-{ A full uninstall removes Suborno application files, TSF registration, and user data. }
+{ User preferences, dictionaries, AppData, and per-user startup settings are not modified by the machine-wide uninstaller. }
