@@ -75,6 +75,10 @@ SUBORNO_TEST(Khipro, DifferentialAgainstPinnedUpstreamKeySpace) {
     CompareKhiproInput(upstream, current, std::string(input), &compared);
   }
 
-  EXPECT_TRUE(compared >= 380000);
+  constexpr size_t alphabetSize = alphabet.size();
+  constexpr size_t curatedCases = 26;
+  const size_t expectedCases = alphabetSize + alphabetSize * alphabetSize +
+                               alphabetSize * alphabetSize * alphabetSize + curatedCases;
+  EXPECT_EQ(compared, expectedCases);
 }
 
