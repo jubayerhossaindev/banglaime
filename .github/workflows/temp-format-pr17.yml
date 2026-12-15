@@ -1,0 +1,36 @@
+name: Temporary PR 17 formatter
+on:
+  push:
+    branches:
+      - fix/main-ci-khipro-differential
+permissions:
+  contents: write
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install repository formatter
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format
+          clang-format --version
+      - name: Apply root .clang-format
+        run: |
+          clang-format -i src/installer/SubornoTsfCleanup.cpp
+          clang-format -i tests/windows/windows_tsf_dll_lock_holder.cpp
+          clang-format -i tests/unit/phonetic/test_khipro_upstream_differential.cpp
+      - name: Commit formatting-only changes
+        run: |
+          if git diff --quiet; then
+            echo "No formatting changes required."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/installer/SubornoTsfCleanup.cpp tests/windows/windows_tsf_dll_lock_holder.cpp tests/unit/phonetic/test_khipro_upstream_differential.cpp
+          git commit -m "style: apply repository clang-format to TSF cleanup and tests"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
