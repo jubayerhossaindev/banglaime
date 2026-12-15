@@ -1,0 +1,35 @@
+name: Temporary layout formatter
+on:
+  push:
+    branches:
+      - fix/main-ci-khipro-differential
+permissions:
+  contents: write
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install the CI formatter
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format
+          clang-format --version
+      - name: Format the National and Probhat parity changes
+        run: |
+          clang-format -i src/core/layouts/FixedLayouts.cpp
+          clang-format -i tests/unit/layouts/test_fixed_layouts_upstream_differential.cpp
+      - name: Commit formatting changes
+        run: |
+          if git diff --quiet; then
+            echo "No formatting changes required."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/core/layouts/FixedLayouts.cpp tests/unit/layouts/test_fixed_layouts_upstream_differential.cpp
+          git commit -m "style: format National and Probhat differential test"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
