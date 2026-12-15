@@ -42,6 +42,11 @@ constexpr std::array<ProfileItem, 5> kProfileItems = {{
     {&GuidProfileProbhat, L"Suborno - Probhat", suborno::engine::LayoutId::Probhat},
 }};
 
+// Older Suborno releases registered these same TSF profiles under Bengali (Bangladesh).
+// Keep the legacy LANGID only as a migration/unregistration target; new profiles use en-US.
+constexpr LANGID kLegacyBanglaLanguageId =
+    MAKELANGID(LANG_BANGLA, SUBLANG_BANGLA_BANGLADESH);
+
 bool IsLayoutEnabled(const suborno::engine::SettingsState& settings,
                      suborno::engine::LayoutId layout) {
   if (settings.enabledLayouts.empty()) {
@@ -66,7 +71,8 @@ HRESULT IsProfileRegistered(LANGID languageId,
                             bool* isRegistered) {
   if (!isRegistered) return E_POINTER;
   *isRegistered = false;
-  if (languageId != TEXTSERVICE_LANGID) {
+  if (languageId != TEXTSERVICE_LANGID &&
+      languageId != kLegacyBanglaLanguageId) {
     return E_INVALIDARG;
   }
 
@@ -246,6 +252,16 @@ HRESULT RegisterProfiles() {
     if (FAILED(rollbackResult)) {
       hr = rollbackResult;
     }
+  } else {
+    // Migrate old releases: remove the five legacy Bengali (Bangladesh) profiles.
+    // This removes only Suborno TSF registrations, never a Windows language pack.
+    const HRESULT legacyCleanupResult =
+        UnregisterProfileSet(profileManager, kLegacyBanglaLanguageId);
+    if (FAILED(legacyCleanupResult)) {
+      const HRESULT rollbackResult =
+          UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+      hr = FAILED(rollbackResult) ? rollbackResult : legacyCleanupResult;
+    }
   }
 
   profiles->Release();
@@ -261,10 +277,14 @@ HRESULT UnregisterProfiles() {
   if (FAILED(hr)) return hr;
   if (!profileManager) return E_UNEXPECTED;
 
-  const HRESULT profileCleanupResult =
+  const HRESULT englishCleanupResult =
       UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+  const HRESULT legacyBanglaCleanupResult =
+      UnregisterProfileSet(profileManager, kLegacyBanglaLanguageId);
   profileManager->Release();
-  return profileCleanupResult;
+  return FAILED(englishCleanupResult)
+             ? englishCleanupResult
+             : legacyBanglaCleanupResult;
 }
 
 BOOL UpdateProfileRegistration(REFGUID guidProfile, BOOL enable) {
