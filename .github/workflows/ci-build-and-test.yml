@@ -65,19 +65,10 @@ jobs:
         shell: cmd
         run: scripts\build_windows.bat
 
-      - name: Verify TSF unregister failures propagate and can be retried
+      - name: Verify native TSF DLL lock-holder helper was built
         shell: cmd
         run: |
-          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-          if not exist "%VSWHERE%" exit /b 1
-          for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_INSTALL=%%i"
-          if not defined VS_INSTALL exit /b 1
-          call "%VS_INSTALL%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
-          if errorlevel 1 exit /b 1
-          cmake --build build\windows-msvc-release --target SubornoTSFFailureTest suborno_tsf_unregister_failure_test --parallel
-          if errorlevel 1 exit /b 1
-          build\windows-msvc-release\suborno_tsf_unregister_failure_test.exe build\windows-msvc-release\SubornoTSFFailureTest.dll
-          if errorlevel 1 exit /b 1
+          if not exist "build\windows-msvc-release\tests\suborno_tsf_dll_lock_holder.exe" exit /b 1
 
       - name: Verify native TSF architecture and absence of global keyboard hooks
         shell: pwsh
@@ -508,6 +499,13 @@ jobs:
             if ($output -notmatch [regex]::Escape($result)) { throw "Required physical Top Bar E2E result is missing: $result" }
           }
           Write-Host "PASS: physical Top Bar mouse click -> all five TSF layouts -> verified Bengali Unicode typing in all five desktop applications."
+
+      - name: Verify silent uninstall fails safely while TSF DLL is locked
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
+          $lockHolder = (Resolve-Path -LiteralPath "dist\staging-x64\SubornoTsfDllLockHolder.exe").Path
+          & scripts\windows\test_uninstaller_locked_tsf_dll.ps1 -InstallDir $installDir -LockHolderPath $lockHolder
 
       - name: Uninstall 1.0.8 and verify cleanup/data preservation
         shell: pwsh
