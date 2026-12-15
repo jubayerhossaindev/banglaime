@@ -63,6 +63,8 @@ copy /y "build\windows-msvc-release\SubornoTsfCleanup.exe" "%STAGING%\SubornoTsf
 if errorlevel 1 exit /b 1
 copy /y "build\windows-msvc-release\tests\suborno_tsf_profile_activate.exe" "%STAGING%\SubornoTsfProfileActivate.exe" >nul
 if errorlevel 1 exit /b 1
+copy /y "build\windows-msvc-release\tests\suborno_tsf_dll_lock_holder.exe" "%STAGING%\SubornoTsfDllLockHolder.exe" >nul
+if errorlevel 1 exit /b 1
 copy /y "LICENSE" "%STAGING%\LICENSE" >nul
 if errorlevel 1 exit /b 1
 copy /y "docs\KEYBOARD_LAYOUTS.md" "%STAGING%\docs\KEYBOARD_LAYOUTS.md" >nul
