@@ -4,15 +4,14 @@
 // WM_QUERYENDSESSION / WM_ENDSESSION shutdown rather than classify this process
 // as an unknown or console application.
 
-#include <windows.h>
 #include <shellapi.h>
+#include <windows.h>
 
 namespace {
 
 bool g_refuseShutdown = false;
 
-LRESULT CALLBACK LockHolderWindowProc(HWND window, UINT message, WPARAM wParam,
-                                      LPARAM lParam) {
+LRESULT CALLBACK LockHolderWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
   switch (message) {
   case WM_QUERYENDSESSION:
     // The refusing mode verifies that silent setup never force-closes an app.
@@ -66,9 +65,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     return static_cast<int>(error);
   }
 
-  HWND window = CreateWindowExW(0, kWindowClassName, L"Suborno TSF DLL Lock Holder",
-                                WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 320, 180,
-                                nullptr, nullptr, instance, nullptr);
+  HWND window =
+      CreateWindowExW(0, kWindowClassName, L"Suborno TSF DLL Lock Holder", WS_OVERLAPPEDWINDOW,
+                      CW_USEDEFAULT, CW_USEDEFAULT, 320, 180, nullptr, nullptr, instance, nullptr);
   if (window == nullptr) {
     const DWORD error = GetLastError();
     UnregisterClassW(kWindowClassName, instance);
