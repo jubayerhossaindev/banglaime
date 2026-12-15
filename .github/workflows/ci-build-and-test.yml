@@ -74,9 +74,9 @@ jobs:
           if not defined VS_INSTALL exit /b 1
           call "%VS_INSTALL%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
           if errorlevel 1 exit /b 1
-          cmake --build build\windows-msvc-release --target SubornoTSFFailureTest suborno_tsf_unregister_failure_test --parallel
+          cmake --build build\win-x64-release --target SubornoTSFFailureTest suborno_tsf_unregister_failure_test --parallel
           if errorlevel 1 exit /b 1
-          build\windows-msvc-release\suborno_tsf_unregister_failure_test.exe build\windows-msvc-release\SubornoTSFFailureTest.dll
+          build\win-x64-release\suborno_tsf_unregister_failure_test.exe build\win-x64-release\SubornoTSFFailureTest.dll
           if errorlevel 1 exit /b 1
 
       - name: Verify native TSF architecture and absence of global keyboard hooks
