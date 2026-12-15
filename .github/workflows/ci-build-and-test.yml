@@ -809,3 +809,186 @@ jobs:
           if (Test-Path $dll) { throw "Second uninstall left the TSF DLL." }
           Write-Host "PASS: immediate same-directory reinstall and second uninstall completed without reboot."
 
+  windows-x64-in-place-upgrade-lifecycle:
+    name: Windows x64 genuine 1.0.7 to 1.0.8 in-place upgrade & legacy TSF migration
+    needs: windows-x64-full-build-test-and-installer
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download current 1.0.8 binaries
+        uses: actions/download-artifact@v8
+        with:
+          name: suborno-x64-binaries
+          path: dist/staging-x64
+
+      - name: Download current 1.0.8 installer
+        uses: actions/download-artifact@v8
+        with:
+          name: suborno-setup-x64
+          path: dist/installer
+
+      - name: Download archived official 1.0.7 installer
+        uses: actions/download-artifact@v8
+        with:
+          name: suborno-setup-x64
+          run-id: 49349213544
+          github-token: ${{ github.token }}
+          path: legacy-dist
+
+      - name: Verify English US prerequisite
+        shell: pwsh
+        run: |
+          $enUs = Get-WinUserLanguageList | Where-Object { $_.LanguageTag -ieq "en-US" } | Select-Object -First 1
+          if (-not $enUs -or $enUs.InputMethodTips -notcontains "0409:00000409") {
+            throw "Disposable runner requires en-US with the standard US keyboard TIP."
+          }
+
+      - name: Install genuine 1.0.7, seed legacy 0x0845 profiles and user data
+        shell: pwsh
+        run: |
+          $legacyInstaller = Join-Path (Resolve-Path "legacy-dist").Path "Suborno-Setup-x64.exe"
+          if (-not (Test-Path $legacyInstaller)) { throw "Archived 1.0.7 installer artifact is missing." }
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno 1.0.7 Upgrade Test"
+          "SUBORNO_UPGRADE_DIR=$installDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $installArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '"'
+          $install = Start-Process -FilePath $legacyInstaller -ArgumentList $installArgs -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Archived 1.0.7 installer failed: $($install.ExitCode)" }
+
+          $oldDll = Join-Path $installDir "SubornoTSF.dll"
+          foreach ($name in @("Suborno.exe", "SubornoTSF.dll", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $installDir $name))) { throw "1.0.7 install missing $name" }
+          }
+          $uninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
+          $installedVersion = (Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion
+          if ($installedVersion -ne "1.0.7") { throw "Expected genuine 1.0.7 install; got $installedVersion." }
+
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          $com = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
+          if (-not (Test-Path $com) -or (Get-Item -LiteralPath $com).GetValue("") -ine $oldDll) {
+            throw "1.0.7 COM registration does not point to the archived DLL."
+          }
+          $profileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile"
+          $enUsProfiles = Join-Path $profileRoot "0x00000409"
+          $profileGuids = @(
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
+          )
+          foreach ($guid in $profileGuids) {
+            if (-not (Test-Path (Join-Path $enUsProfiles $guid))) { throw "1.0.7 English profile missing: $guid" }
+          }
+
+          # Use the TSF API, not direct registry edits, to create the exact five
+          # legacy profile registrations from the previous Bengali LANGID model.
+          $fixture = (Resolve-Path "dist\staging-x64\suborno_tsf_unregister_failure_test.exe").Path
+          & $fixture --seed-legacy $oldDll
+          if ($LASTEXITCODE -ne 0) { throw "Could not seed legacy 0x0845 profiles." }
+          $legacyProfiles = Join-Path $profileRoot "0x00000845"
+          foreach ($guid in $profileGuids) {
+            if (-not (Test-Path (Join-Path $legacyProfiles $guid))) { throw "Legacy 0x0845 profile fixture missing: $guid" }
+          }
+
+          New-Item -Path "HKCU:\Software\Suborno" -Force | Out-Null
+          New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "UpgradePreservationSentinel" -Value "keep" -PropertyType String -Force | Out-Null
+          $appData = Join-Path $env:APPDATA "Suborno"
+          New-Item -ItemType Directory -Path $appData -Force | Out-Null
+          Set-Content -LiteralPath (Join-Path $appData "upgrade-preservation-sentinel.txt") -Value "keep"
+          Write-Host "PASS: genuine 1.0.7 install, five 0x0409 profiles, five API-seeded legacy 0x0845 profiles and user data verified."
+
+      - name: Upgrade in place to 1.0.8 and verify migration
+        shell: pwsh
+        run: |
+          $installDir = $env:SUBORNO_UPGRADE_DIR
+          $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
+          $log = Join-Path $env:RUNNER_TEMP "suborno-1.0.7-to-1.0.8-upgrade.log"
+          $upgradeArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $log + '"'
+          $upgrade = Start-Process -FilePath $setup -ArgumentList $upgradeArgs -Wait -PassThru
+          if (Test-Path $log) { Get-Content $log -Tail 180 }
+          if ($upgrade.ExitCode -ne 0) { throw "In-place 1.0.7 to 1.0.8 upgrade failed: $($upgrade.ExitCode)" }
+
+          $uninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
+          $installedVersion = (Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion
+          if ($installedVersion -ne "1.0.8") { throw "Expected upgraded DisplayVersion 1.0.8, got $installedVersion." }
+
+          foreach ($name in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "SubornoTsfCleanup.exe", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $installDir $name))) { throw "Upgraded installation missing $name" }
+          }
+          if (Test-Path (Join-Path $installDir "SubornoTSF.dll")) {
+            throw "Old unversioned 1.0.7 TSF DLL remains after in-place upgrade."
+          }
+
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          $com = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
+          $newDll = Join-Path $installDir "SubornoTSF-1.0.8.dll"
+          if (-not (Test-Path $com) -or (Get-Item -LiteralPath $com).GetValue("") -ine $newDll) {
+            throw "COM registration does not point to the upgraded 1.0.8 DLL."
+          }
+
+          $profileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile"
+          $enUsProfiles = Join-Path $profileRoot "0x00000409"
+          $legacyProfiles = Join-Path $profileRoot "0x00000845"
+          $profileGuids = @(
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
+            "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
+          )
+          foreach ($guid in $profileGuids) {
+            if (-not (Test-Path (Join-Path $enUsProfiles $guid))) { throw "Upgraded 0x0409 profile missing: $guid" }
+            if (Test-Path (Join-Path $legacyProfiles $guid)) { throw "Obsolete 0x0845 profile remains after upgrade: $guid" }
+          }
+
+          $saved = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "UpgradePreservationSentinel").UpgradePreservationSentinel
+          $data = Join-Path (Join-Path $env:APPDATA "Suborno") "upgrade-preservation-sentinel.txt"
+          if ($saved -ne "keep" -or (Get-Content -LiteralPath $data -Raw).Trim() -ne "keep") {
+            throw "In-place upgrade changed user preferences or custom AppData."
+          }
+
+          $pendingKey = "Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager"
+          $pending = @((Get-ItemProperty -LiteralPath $pendingKey -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue).PendingFileRenameOperations)
+          if (($pending -join "`n") -match [regex]::Escape($installDir)) {
+            throw "In-place upgrade deferred DLL removal/replacement until reboot."
+          }
+          Write-Host "PASS: genuine 1.0.7 -> 1.0.8 upgrade preserved data, removed old DLL and five legacy 0x0845 profiles, and registered the new 0x0409 TSF DLL without reboot."
+
+      - name: Uninstall upgraded 1.0.8 and verify final cleanup
+        shell: pwsh
+        run: |
+          $installDir = $env:SUBORNO_UPGRADE_DIR
+          $uninstaller = Join-Path $installDir "unins000.exe"
+          $log = Join-Path $env:RUNNER_TEMP "suborno-upgraded-uninstall.log"
+          $uninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $log + '"'
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
+          if (Test-Path $log) { Get-Content $log -Tail 160 }
+          if ($uninstall.ExitCode -ne 0) { throw "Post-upgrade silent uninstall failed: $($uninstall.ExitCode)" }
+
+          $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+          if (Test-Path "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32") { throw "COM registration remains after upgraded uninstall." }
+          $profileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile"
+          foreach ($language in @("0x00000409", "0x00000845")) {
+            foreach ($guid in @(
+              "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
+              "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
+              "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
+              "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
+              "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
+            )) {
+              if (Test-Path (Join-Path (Join-Path $profileRoot $language) $guid)) {
+                throw "TSF profile remains after upgraded uninstall: $language\$guid"
+              }
+            }
+          }
+          if (Test-Path $installDir) {
+            $remaining = Get-ChildItem -LiteralPath $installDir -Force -ErrorAction SilentlyContinue
+            if ($remaining) { throw "Files remain after upgraded uninstall: $($remaining.Name -join ', ')" }
+            Remove-Item -LiteralPath $installDir -Force
+          }
+          $saved = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "UpgradePreservationSentinel").UpgradePreservationSentinel
+          $data = Join-Path (Join-Path $env:APPDATA "Suborno") "upgrade-preservation-sentinel.txt"
+          if ($saved -ne "keep" -or (Get-Content -LiteralPath $data -Raw).Trim() -ne "keep") {
+            throw "Upgraded uninstall changed per-user settings or AppData."
+          }
+          Write-Host "PASS: upgraded 1.0.8 uninstall removed COM/TSF/files immediately and preserved user data."
