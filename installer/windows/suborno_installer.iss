@@ -249,6 +249,14 @@ begin
   Result := RegKeyExists(HKLM64, ProfileKey);
 end;
 
+function IsLegacyBanglaProfileRegistered(const ProfileGuid: String): Boolean;
+var
+  ProfileKey: String;
+begin
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid;
+  Result := RegKeyExists(HKLM64, ProfileKey);
+end;
+
 function VerifyTsfRegistration(IsFinalVerification: Boolean): Boolean;
 var
   InprocVal: String;
@@ -309,6 +317,16 @@ begin
       Log('ERROR: Probhat profile is missing after explicit registration.')
     else
       Log('INFO: Probhat profile is not registered yet; explicit registration will be attempted.');
+    Exit;
+  end;
+
+  if IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
+  begin
+    Log('ERROR: Obsolete Suborno TSF profiles remain under Bengali 0x0845 after migration.');
     Exit;
   end;
 
