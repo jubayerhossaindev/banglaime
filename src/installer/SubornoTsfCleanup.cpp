@@ -3,8 +3,12 @@
 // It closes applications that map Suborno TSF DLLs so the uninstaller can
 // remove every installed file immediately, without scheduling reboot deletion.
 
-#include <restartmanager.h>
+// The Restart Manager SDK header depends on declarations from windows.h.
+// Keep this Windows SDK include order stable across clang-format runs.
+// clang-format off
 #include <windows.h>
+#include <restartmanager.h>
+// clang-format on
 
 #include <algorithm>
 #include <cstdint>
