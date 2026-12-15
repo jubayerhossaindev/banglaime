@@ -41,7 +41,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
   if (argv == nullptr) {
     return static_cast<int>(GetLastError());
   }
-  if ((argc != 2 && argc != 3) || argv[1] == nullptr || argv[1][0] == L'\\0' ||
+  if ((argc != 2 && argc != 3) || argv[1] == nullptr || argv[1][0] == L'\0' ||
       (argc == 3 && lstrcmpiW(argv[2], L"--refuse-shutdown") != 0)) {
     LocalFree(argv);
     return ERROR_INVALID_PARAMETER;
@@ -80,7 +80,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
   // messages. No application-restart registration is added.
   ShowWindow(window, showCommand == SW_HIDE ? SW_SHOWNOACTIVATE : showCommand);
   UpdateWindow(window);
-  OutputDebugStringW(L"Suborno TSF GUI lock holder ready.\\n");
+  OutputDebugStringW(L"Suborno TSF GUI lock holder ready.\n");
 
   MSG message{};
   int messageResult = 0;
