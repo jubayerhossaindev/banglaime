@@ -481,11 +481,24 @@ begin
     end;
   end;
 
+  { The TSF manager may retain an empty per-CLSID container key after the
+    final profile/category has been removed. Verify actual COM registration
+    and all known Suborno language-profile keys instead of treating that
+    harmless empty container as an active TSF registration. }
   if RegKeyExists(HKCR64, 'CLSID\{#MyTsfClsid}') or
-     RegKeyExists(HKLM64, 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}') then
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
+     IsLegacyBanglaProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
   begin
-    ErrorMessage := 'Suborno TSF/COM registrations remain in Windows. Uninstall has stopped without deleting program files.';
-    Log('Suborno TSF/COM registry entries remain after DllUnregisterServer.');
+    ErrorMessage := 'A Suborno COM CLSID or language profile remains registered in Windows. Uninstall has stopped without deleting program files.';
+    Log('Suborno COM CLSID or a known TSF language profile remains after DllUnregisterServer.');
     Exit;
   end;
 
