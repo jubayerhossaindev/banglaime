@@ -96,19 +96,30 @@ struct RulePair {
 };
 
 std::u32string
-ApplyLongestMatchRules(std::string_view asciiInput,
-                       const std::unordered_map<std::string_view, std::u32string_view> &rules,
-                       size_t maxKeyLen) {
+ApplyLongestMatchRules(
+    std::string_view asciiInput,
+    const std::unordered_map<std::string_view, std::u32string_view> &rules,
+    size_t maxKeyLen,
+    std::vector<std::string_view> *sourceKeys = nullptr) {
   std::u32string out;
   out.reserve(asciiInput.size());
+  if (sourceKeys != nullptr) {
+    sourceKeys->clear();
+    sourceKeys->reserve(asciiInput.size());
+  }
+
   size_t i = 0;
   while (i < asciiInput.size()) {
     bool matched = false;
     const size_t limit = std::min(maxKeyLen, asciiInput.size() - i);
     for (size_t len = limit; len > 0; --len) {
-      auto it = rules.find(asciiInput.substr(i, len));
+      const std::string_view key = asciiInput.substr(i, len);
+      const auto it = rules.find(key);
       if (it != rules.end()) {
         out.append(it->second);
+        if (sourceKeys != nullptr) {
+          sourceKeys->insert(sourceKeys->end(), it->second.size(), key);
+        }
         i += len;
         matched = true;
         break;
@@ -116,6 +127,9 @@ ApplyLongestMatchRules(std::string_view asciiInput,
     }
     if (!matched) {
       out.push_back(static_cast<unsigned char>(asciiInput[i]));
+      if (sourceKeys != nullptr) {
+        sourceKeys->push_back(asciiInput.substr(i, 1));
+      }
       ++i;
     }
   }
@@ -130,13 +144,13 @@ const std::unordered_map<std::string_view, std::u32string_view> &GetNationalMap(
       {"6", U"৬"},         {"7", U"৭"},        {"8", U"৮"},
       {"9", U"৯"},         {"0", U"০"},        {"\\", U"ৎ"},
       {"|", U"ঃ"},         {"g~", U"~\u200C"}, {"gg", U"্\u200C"},
-      {"vZ", U"র\u200D্য"}, {"g1", U"৴"},       {"g!", U"ঀ"},
-      {"g2", U"৵"},        {"g3", U"৶"},       {"g#", U"ঽ"},
-      {"g4", U"৷"},        {"g$", U"৲"},       {"g5", U"৸"},
-      {"g%", U"ৄ"},         {"g6", U"ৠ"},       {"g^", U"ৠ"},
-      {"g7", U"৺"},        {"g&", U"ৼ"},       {"g8", U"ৡ"},
-      {"g*", U"ৣ"},         {"g9", U"ঌ"},       {"g(", U"ৢ"},
-      {"g0", U"৹"},        {"g)", U"৽"},       {"g-", U"×"},
+      {"vZ", U"র\u200D্য"},        {"g!", U"ঀ"},
+                     {"g#", U"ঽ"},
+                     
+      {"g%", U"ৄ"},                {"g^", U"ৠ"},
+                     
+      {"g*", U"ৣ"},                {"g(", U"ৢ"},
+              {"g)", U"৽"},       {"g-", U"×"},
       {"g_", U"÷"},        {"gG", U"॥"},       {"g,", U"ৰ"},
       {"g.", U"ৱ"},        {"gf", U"আ"},       {"gs", U"উ"},
       {"gx", U"ো"},        {"gX", U"ঔ"},       {"gc", U"এ"},
@@ -188,25 +202,59 @@ const std::unordered_map<std::string_view, std::u32string_view> &GetProbhatMap()
 }
 
 // Moves Traditional pre-base kars (ি, ে, ৈ) placed BEFORE a consonant cluster to AFTER it.
-void ApplyTraditionalPreBaseKarReordering(std::u32string &u32) {
+bool IsEarlyNationalConsonantKey(std::string_view key) {
+  constexpr std::string_view kEarlyKeys =
+      "qQwWeErRtTyYuUIoOpPhHjJkKlLvVbBnNmM";
+  return key.size() == 1 && kEarlyKeys.find(key.front()) != std::string_view::npos;
+}
+
+bool IsEarlyProbhatConsonantKey(std::string_view key) {
+  constexpr std::string_view kEarlyKeys =
+      "qQwWeErRtTyYuUIoOpPhHjJkKlLvVbBnNmMzZGg";
+  return key.size() == 1 && kEarlyKeys.find(key.front()) != std::string_view::npos;
+}
+
+bool IsTraditionalPreBaseKey(std::string_view key, bool probhat) {
+  if (key.size() != 1) {
+    return false;
+  }
+  constexpr std::string_view kNationalKeys = "cCd";
+  constexpr std::string_view kProbhatKeys = "i[{";
+  const std::string_view allowed = probhat ? kProbhatKeys : kNationalKeys;
+  return allowed.find(key.front()) != std::string_view::npos;
+}
+
+// The upstream regex engine applies traditional pre-base rules at a specific
+// point in its ordered rule list. Preserve the source key for each emitted
+// code point so a later-mapped key (for example Probhat c -> চ) is not
+// incorrectly treated as a consonant when an earlier regex ran.
+void ApplyTraditionalPreBaseKarReordering(
+    std::u32string &u32, const std::vector<std::string_view> &sourceKeys,
+    bool probhat) {
   std::u32string out;
   out.reserve(u32.size());
   size_t i = 0;
   while (i < u32.size()) {
     const char32_t c = u32[i];
-    if ((c == U'\u09BF' || c == U'\u09C7' || c == U'\u09C8') && i + 1 < u32.size() &&
-        IsBengaliConsonant(u32[i + 1])) {
+    const bool hasSourcePair = i + 1 < sourceKeys.size();
+    const bool preBaseRuleWasReachable =
+        hasSourcePair && IsTraditionalPreBaseKey(sourceKeys[i], probhat) &&
+        (probhat ? IsEarlyProbhatConsonantKey(sourceKeys[i + 1])
+                 : IsEarlyNationalConsonantKey(sourceKeys[i + 1]));
+    if ((c == U'\\u09BF' || c == U'\\u09C7' || c == U'\\u09C8') &&
+        i + 1 < u32.size() && IsBengaliConsonant(u32[i + 1]) &&
+        preBaseRuleWasReachable) {
       const size_t clusterEnd = MatchConsonantCluster(u32, i + 1);
-      // Append consonant cluster
       out.append(u32, i + 1, clusterEnd - (i + 1));
-      // Check if Traditional composite ো (ে + cluster + া) or ৌ (ে + cluster + ৗ)
-      if (c == U'\u09C7' && clusterEnd < u32.size() && u32[clusterEnd] == U'\u09BE') {
-        out.push_back(U'\u09CB'); // ো
+      if (c == U'\\u09C7' && clusterEnd < u32.size() &&
+          u32[clusterEnd] == U'\\u09BE') {
+        out.push_back(U'\\u09CB');
         i = clusterEnd + 1;
         continue;
       }
-      if (c == U'\u09C7' && clusterEnd < u32.size() && u32[clusterEnd] == U'\u09D7') {
-        out.push_back(U'\u09CC'); // ৌ
+      if (c == U'\\u09C7' && clusterEnd < u32.size() &&
+          u32[clusterEnd] == U'\\u09D7') {
+        out.push_back(U'\\u09CC');
         i = clusterEnd + 1;
         continue;
       }
@@ -287,9 +335,11 @@ void ReorderCandrabinduBeforeAakar(std::u32string &u32) {
 std::string FixedLayouts::ConvertNational(std::string_view asciiInput, TypingStyle style) {
   if (asciiInput.empty())
     return "";
-  std::u32string u32 = ApplyLongestMatchRules(asciiInput, GetNationalMap(), 2);
+  std::vector<std::string_view> sourceKeys;
+  std::u32string u32 =
+      ApplyLongestMatchRules(asciiInput, GetNationalMap(), 2, &sourceKeys);
   if (style == TypingStyle::Traditional) {
-    ApplyTraditionalPreBaseKarReordering(u32);
+    ApplyTraditionalPreBaseKarReordering(u32, sourceKeys, false);
   }
   NormalizeCompositeKars(u32);
   ReorderCandrabinduBeforeAakar(u32);
@@ -301,9 +351,11 @@ std::string FixedLayouts::ConvertNational(std::string_view asciiInput, TypingSty
 std::string FixedLayouts::ConvertProbhat(std::string_view asciiInput, TypingStyle style) {
   if (asciiInput.empty())
     return "";
-  std::u32string u32 = ApplyLongestMatchRules(asciiInput, GetProbhatMap(), 2);
+  std::vector<std::string_view> sourceKeys;
+  std::u32string u32 =
+      ApplyLongestMatchRules(asciiInput, GetProbhatMap(), 2, &sourceKeys);
   if (style == TypingStyle::Traditional) {
-    ApplyTraditionalPreBaseKarReordering(u32);
+    ApplyTraditionalPreBaseKarReordering(u32, sourceKeys, true);
   }
   NormalizeCompositeKars(u32);
   ApplyRephReordering(u32, asciiInput, true);
