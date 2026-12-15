@@ -4,17 +4,24 @@
 
 #include "test_framework.h"
 
-#if defined(_MSC_VER)
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wbitwise-instead-of-logical"
+#pragma clang diagnostic ignored "-Wsign-compare"
+#pragma clang diagnostic ignored "-Wunused-private-field"
+#elif defined(_MSC_VER)
 #pragma warning(push, 0)
-#elif defined(__GNUC__) || defined(__clang__)
+#elif defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wparentheses"
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #endif
 #include "upstream_reference/AvroPhonetic.hpp"
-#if defined(_MSC_VER)
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#elif defined(_MSC_VER)
 #pragma warning(pop)
-#elif defined(__GNUC__) || defined(__clang__)
+#elif defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
 
