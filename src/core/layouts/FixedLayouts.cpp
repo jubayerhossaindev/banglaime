@@ -243,10 +243,27 @@ void ApplyTraditionalPreBaseKarReordering(std::u32string &u32,
   while (i < u32.size()) {
     const char32_t c = u32[i];
     const bool hasSourcePair = i + 1 < sourceKeys.size();
-    const bool preBaseRuleWasReachable = hasSourcePair &&
-                                         IsTraditionalPreBaseKey(sourceKeys[i], probhat) &&
-                                         (probhat ? IsEarlyProbhatConsonantKey(sourceKeys[i + 1])
-                                                  : IsEarlyNationalConsonantKey(sourceKeys[i + 1]));
+    const bool preBaseKey =
+        hasSourcePair && IsTraditionalPreBaseKey(sourceKeys[i], probhat);
+    const bool preBaseRuleWasReachable =
+        preBaseKey &&
+        (probhat ? IsEarlyProbhatConsonantKey(sourceKeys[i + 1])
+                 : IsEarlyNationalConsonantKey(sourceKeys[i + 1]));
+    const bool followedByRephMarker =
+        hasSourcePair && i + 1 < u32.size() && u32[i + 1] == U'\uE001' &&
+        ((probhat && sourceKeys[i + 1] == "|") ||
+         (!probhat && sourceKeys[i + 1] == "A"));
+    if ((c == U'\u09BF' || c == U'\u09C7' || c == U'\u09C8') &&
+        followedByRephMarker && preBaseKey) {
+      // Upstream converts A / | to RA+virama before running the traditional
+      // pre-base regex. Model that generated consonant here, then preserve the
+      // trailing virama after moving the kar.
+      out.push_back(U'\u09B0');
+      out.push_back(c);
+      out.push_back(kBengaliHasanta);
+      i += 2;
+      continue;
+    }
     if ((c == U'\u09BF' || c == U'\u09C7' || c == U'\u09C8') && i + 1 < u32.size() &&
         IsBengaliConsonant(u32[i + 1]) && preBaseRuleWasReachable) {
       const size_t clusterEnd = MatchConsonantCluster(u32, i + 1);
