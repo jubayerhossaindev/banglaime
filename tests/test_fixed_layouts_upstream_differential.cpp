@@ -362,8 +362,8 @@ void CompareSingleAndDoubleKeySpace(Compare&& compare) {
 }  // namespace
 
 SUBORNO_TEST(FixedLayouts, RephWithoutConsonantClusterPreservesUpstreamOrder) {
-  EXPECT_EQ(FixedLayouts::ConvertNational("aA", TypingStyle::Normal), "ৃর্");
-  EXPECT_EQ(FixedLayouts::ConvertProbhat("a|", TypingStyle::Normal), "ার্");
+  EXPECT_EQ(suborno::engine::FixedLayouts::ConvertNational("aA", suborno::engine::TypingStyle::Normal), "ৃর্");
+  EXPECT_EQ(suborno::engine::FixedLayouts::ConvertProbhat("a|", suborno::engine::TypingStyle::Normal), "ার্");
 }
 
 SUBORNO_TEST(FixedLayouts, NationalMatchesPinnedUpstreamRules) {
