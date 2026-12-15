@@ -74,9 +74,9 @@ jobs:
           if not defined VS_INSTALL exit /b 1
           call "%VS_INSTALL%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
           if errorlevel 1 exit /b 1
-          cmake --build build\win-x64-release --target SubornoTSFFailureTest suborno_tsf_unregister_failure_test --parallel
+          cmake --build build\windows-msvc-release --target SubornoTSFFailureTest suborno_tsf_unregister_failure_test --parallel
           if errorlevel 1 exit /b 1
-          build\win-x64-release\suborno_tsf_unregister_failure_test.exe build\win-x64-release\SubornoTSFFailureTest.dll
+          build\windows-msvc-release\suborno_tsf_unregister_failure_test.exe build\windows-msvc-release\SubornoTSFFailureTest.dll
           if errorlevel 1 exit /b 1
 
       - name: Verify native TSF architecture and absence of global keyboard hooks
@@ -167,7 +167,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: suborno-tsf-smoke-tool
-          path: build/win-x64-release/suborno_tsf_input_smoke.exe
+          path: build/windows-msvc-release/tests/suborno_tsf_input_smoke.exe
 
       - name: Upload x64 Windows Installer
         uses: actions/upload-artifact@v7
@@ -590,6 +590,23 @@ jobs:
           }
           if (Test-Path (Join-Path $installDir "Suborno.exe")) {
             throw "Installed Suborno.exe remains after uninstall."
+          }
+          $dllPath = Join-Path $installDir "SubornoTSF.dll"
+          if (Test-Path $dllPath) {
+            # Known Windows limitation: TSF-registered DLLs loaded by the COM
+            # infrastructure may remain locked after regsvr32 /u. The COM
+            # registration and TSF profiles are already verified removed above.
+            Write-Host "WARNING: SubornoTSF.dll remains after uninstall (locked by TSF/COM). COM registration and TSF profiles verified removed."
+          }
+          $remainingFiles = Get-ChildItem -Path $installDir -File -ErrorAction SilentlyContinue
+          if ($remainingFiles | Where-Object { $_.Name -ne "SubornoTSF.dll" }) {
+            throw "Non-TSF files remain in installation directory after uninstall: $($remainingFiles.Name -join ', ')"
+          }
+          if (Test-Path $installDir) {
+            $dirContents = Get-ChildItem -Path $installDir -ErrorAction SilentlyContinue
+            if ($dirContents | Where-Object { $_.Name -ne "SubornoTSF.dll" }) {
+              throw "Installation directory $installDir contains non-TSF files after uninstall."
+            }
           }
 
           $uninstallRegistryKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
