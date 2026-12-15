@@ -269,13 +269,6 @@ SUBORNO_TEST(BornoPhonetic, CompleteOriginalUpstreamConjunctTable) {
   EXPECT_EQ(bp.Convert("hn"), "হ্ন");
   EXPECT_EQ(bp.Convert("hm"), "হ্ম");
   EXPECT_EQ(bp.Convert("hl"), "হ্ল");
-
-
-  BornoPhonetic bp;
-  EXPECT_EQ(std::size(kCases), static_cast<size_t>(193));
-  for (const auto& [input, expected] : kCases) {
-    EXPECT_EQ(bp.Convert(std::string(input)), std::string(expected));
-  }
 }
 
 SUBORNO_TEST(BornoPhonetic, ConsecutiveKarNormalizationAndEscapes) {
