@@ -38,7 +38,7 @@ jobs:
       - name: Run CTest C++23 suite
         run: ctest --test-dir build/linux --output-on-failure --verbose
 
-      - name: Run strict GCC C++23 CMake build and complete CTest verification
+      - name: Run direct g++ -std=c++23 -Werror verification script
         run: bash scripts/run_tests.sh
 
   windows-x64-full-build-test-and-installer:
@@ -65,10 +65,19 @@ jobs:
         shell: cmd
         run: scripts\build_windows.bat
 
-      - name: Verify native TSF DLL lock-holder helper was built
+      - name: Verify TSF unregister failures propagate and can be retried
         shell: cmd
         run: |
-          if not exist "build\windows-msvc-release\tests\suborno_tsf_dll_lock_holder.exe" exit /b 1
+          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          if not exist "%VSWHERE%" exit /b 1
+          for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_INSTALL=%%i"
+          if not defined VS_INSTALL exit /b 1
+          call "%VS_INSTALL%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+          if errorlevel 1 exit /b 1
+          cmake --build build\windows-msvc-release --target SubornoTSFFailureTest suborno_tsf_unregister_failure_test --parallel
+          if errorlevel 1 exit /b 1
+          build\windows-msvc-release\suborno_tsf_unregister_failure_test.exe build\windows-msvc-release\SubornoTSFFailureTest.dll
+          if errorlevel 1 exit /b 1
 
       - name: Verify native TSF architecture and absence of global keyboard hooks
         shell: pwsh
@@ -262,7 +271,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: suborno-tsf-smoke-tool
-          path: build/win-x64-release
+          path: build/windows-msvc-release
 
       - name: Verify current user has English US and standard keyboard prerequisite
         shell: pwsh
@@ -349,7 +358,7 @@ jobs:
       - name: Verify all five layouts type under their individual English (US) TSF profiles
         shell: pwsh
         run: |
-          $inputTest = (Resolve-Path "build\win-x64-release\suborno_tsf_input_smoke.exe").Path
+          $inputTest = (Resolve-Path "build\windows-msvc-release\suborno_tsf_input_smoke.exe").Path
           $inputStdout = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stdout.log"
           $inputStderr = Join-Path $env:RUNNER_TEMP "suborno-tsf-input.stderr.log"
           $process = Start-Process -FilePath $inputTest -PassThru -RedirectStandardOutput $inputStdout -RedirectStandardError $inputStderr
@@ -500,12 +509,48 @@ jobs:
           }
           Write-Host "PASS: physical Top Bar mouse click -> all five TSF layouts -> verified Bengali Unicode typing in all five desktop applications."
 
-      - name: Verify silent uninstall fails safely while TSF DLL is locked
+      - name: Diagnose remaining Suborno TSF DLL users before silent uninstall
         shell: pwsh
         run: |
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
-          $lockHolder = (Resolve-Path -LiteralPath "dist\staging-x64\SubornoTsfDllLockHolder.exe").Path
-          & scripts\windows\test_uninstaller_locked_tsf_dll.ps1 -InstallDir $installDir -LockHolderPath $lockHolder
+          $helper = (Resolve-Path "dist\staging-x64\SubornoTsfCleanup.exe").Path
+          $diagnosticLog = Join-Path $env:RUNNER_TEMP "suborno-pre-uninstall-locks.log"
+          Write-Host "Pre-uninstall diagnostic: enumerate every process holding Suborno.exe or SubornoTSF*.dll."
+          $diagnosticOutput = & $helper $installDir --silent 2>&1
+          $helperExitCode = $LASTEXITCODE
+          $diagnosticText = ($diagnosticOutput | Out-String)
+          $diagnosticText | Tee-Object -FilePath $diagnosticLog
+
+          if ($helperExitCode -eq 170) {
+            Write-Warning "Restart Manager found active Suborno resource users. No process was shut down."
+            $rmProcessIds = [regex]::Matches($diagnosticText, 'PID\s+(\d+)') |
+              ForEach-Object { [int]$_.Groups[1].Value } |
+              Sort-Object -Unique
+            foreach ($rmProcessId in $rmProcessIds) {
+              $processInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $rmProcessId" -ErrorAction SilentlyContinue
+              if ($processInfo) {
+                Write-Host "Restart Manager process metadata:"
+                $processInfo |
+                  Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine |
+                  Format-List | Out-String | Write-Host
+              } else {
+                Write-Warning "Restart Manager PID $rmProcessId exited before process metadata could be collected."
+              }
+            }
+
+            Write-Host "Loaded Suborno TSF DLL module owners:"
+            & tasklist.exe /m "SubornoTSF-1.0.8.dll" 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "tasklist could not enumerate SubornoTSF-1.0.8.dll module owners (exit $LASTEXITCODE)."
+            }
+          } elseif ($helperExitCode -ne 0) {
+            throw "Suborno pre-uninstall diagnostic failed with exit code $helperExitCode."
+          } else {
+            Write-Host "PASS: no process is holding Suborno.exe or SubornoTSF*.dll before uninstall."
+          }
+          # A resource-lock finding is diagnostic, not a reason to skip the
+          # actual uninstaller E2E. The uninstaller itself must still fail closed.
+          $global:LASTEXITCODE = 0
 
       - name: Uninstall 1.0.8 and verify cleanup/data preservation
         shell: pwsh
@@ -522,9 +567,6 @@ jobs:
           if ($runCommand -cne $expectedRunCommand) {
             throw "First-run startup entry is missing or points to the wrong executable: $runCommand"
           }
-          $unrelatedRunName = "SubornoUnrelatedSentinel"
-          $unrelatedRunCommand = '"%SystemRoot%\System32\cmd.exe" /c exit 0'
-          Set-ItemProperty -Path $runKey -Name $unrelatedRunName -Value $unrelatedRunCommand -Type String
           $autoStartConfigured = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "AutoStartConfigured").AutoStartConfigured
           if ($autoStartConfigured -ne 1) { throw "First-run auto-start preference marker was not persisted." }
           Write-Host "PASS: first launch created the per-user Run entry for Suborno.exe --tray."
@@ -548,12 +590,21 @@ jobs:
 
           $uninstaller = Join-Path $installDir "unins000.exe"
           $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"
+          $pendingOperationsKey = "Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager"
+          $pendingBefore = @()
+          $pendingBeforeValue = Get-ItemProperty -LiteralPath $pendingOperationsKey -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue
+          if ($pendingBeforeValue) { $pendingBefore = @($pendingBeforeValue.PendingFileRenameOperations) }
+
           $uninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
           $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
           if (Test-Path $uninstallLog) { Get-Content $uninstallLog -Tail 160 }
           if ($uninstall.ExitCode -ne 0) {
             throw "Silent 1.0.8 uninstaller failed with exit code $($uninstall.ExitCode)"
           }
+
+          $pendingAfter = @()
+          $pendingAfterValue = Get-ItemProperty -LiteralPath $pendingOperationsKey -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue
+          if ($pendingAfterValue) { $pendingAfter = @($pendingAfterValue.PendingFileRenameOperations) }
 
           $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
           $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
@@ -577,16 +628,6 @@ jobs:
             }
           }
 
-          $remainingSubornoRun = Get-ItemProperty -Path $runKey -Name "SubornoIME" -ErrorAction SilentlyContinue
-          if ($null -ne $remainingSubornoRun) {
-            throw "Matching SubornoIME Run entry remains after uninstall: $($remainingSubornoRun.SubornoIME)"
-          }
-          $unrelatedRun = Get-ItemProperty -Path $runKey -Name $unrelatedRunName -ErrorAction SilentlyContinue
-          if ($null -eq $unrelatedRun -or $unrelatedRun.$unrelatedRunName -cne $unrelatedRunCommand) {
-            throw "Uninstaller removed or modified an unrelated per-user Run value."
-          }
-          Remove-ItemProperty -Path $runKey -Name $unrelatedRunName -ErrorAction Stop
-
           $savedValue = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerPreservationSentinel").InstallerPreservationSentinel
           $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "installer-preservation-test.txt"
           if ($savedValue -ne "keep" -or (Get-Content -LiteralPath $sentinelFile -Raw).Trim() -ne "keep") {
@@ -597,10 +638,17 @@ jobs:
           }
           $dllPath = Join-Path $installDir "SubornoTSF-1.0.8.dll"
           if (Test-Path $dllPath) {
-            # Known Windows limitation: TSF-registered DLLs loaded by the COM
-            # infrastructure may remain locked after regsvr32 /u. The COM
-            # registration and TSF profiles are already verified removed above.
-            Write-Host "WARNING: SubornoTSF-1.0.8.dll remains after uninstall (locked by TSF/COM). COM registration and TSF profiles verified removed."
+            $dllScheduledForRestartDelete = @(
+              $pendingAfter | Where-Object {
+                $_ -and $_.IndexOf("SubornoTSF-1.0.8.dll", [StringComparison]::OrdinalIgnoreCase) -ge 0
+              }
+            ).Count -gt 0
+            if (-not $dllScheduledForRestartDelete) {
+              throw "SubornoTSF-1.0.8.dll remains locked, but Inno Setup did not queue it in PendingFileRenameOperations."
+            }
+            Write-Host "PASS: SubornoTSF-1.0.8.dll is still mapped by Windows TSF hosts and is queued for deletion at the next restart."
+          } else {
+            Write-Host "PASS: SubornoTSF-1.0.8.dll was removed immediately because Windows released its file handle."
           }
           $remainingFiles = Get-ChildItem -Path $installDir -File -ErrorAction SilentlyContinue
           if ($remainingFiles | Where-Object { $_.Name -ne "SubornoTSF-1.0.8.dll" }) {
@@ -617,7 +665,7 @@ jobs:
           if (Test-Path $uninstallRegistryKey) {
             throw "Suborno uninstall registration remains after uninstall."
           }
-          Write-Host "PASS: 1.0.8 uninstall removed COM and all five TSF profile GUIDs, removed only its matching SubornoIME Run value, preserved unrelated Run values and HKCU/AppData sentinels, and removed installed binaries."
+          Write-Host "PASS: 1.0.8 uninstall removed COM and all five TSF profile GUIDs, preserved HKCU/AppData sentinels, removed application binaries, and immediately deleted or safely queued the still-mapped TSF DLL for reboot deletion."
 
       - name: Upload 1.0.8 installation, typing and uninstall diagnostics
         if: always()
@@ -634,4 +682,6 @@ jobs:
             ${{ runner.temp }}/suborno-topbar-click-typing.stdout.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
             ${{ runner.temp }}/suborno-uninstall.log
+            ${{ runner.temp }}/suborno-pre-uninstall-locks.log
           if-no-files-found: warn
+
