@@ -530,18 +530,18 @@ jobs:
 
           if ($helperExitCode -eq 170) {
             Write-Warning "Restart Manager found active Suborno resource users. No process was shut down."
-            $processIds = [regex]::Matches($diagnosticText, 'PID\s+(\d+)') |
+            $rmProcessIds = [regex]::Matches($diagnosticText, 'PID\s+(\d+)') |
               ForEach-Object { [int]$_.Groups[1].Value } |
               Sort-Object -Unique
-            foreach ($processId in $processIds) {
-              $processInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $processId" -ErrorAction SilentlyContinue
+            foreach ($rmProcessId in $rmProcessIds) {
+              $processInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $rmProcessId" -ErrorAction SilentlyContinue
               if ($processInfo) {
                 Write-Host "Restart Manager process metadata:"
                 $processInfo |
                   Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine |
                   Format-List | Out-String | Write-Host
               } else {
-                Write-Warning "Restart Manager PID $processId exited before process metadata could be collected."
+                Write-Warning "Restart Manager PID $rmProcessId exited before process metadata could be collected."
               }
             }
 
