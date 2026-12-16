@@ -519,6 +519,7 @@ jobs:
       - name: Diagnose remaining Suborno TSF DLL users before silent uninstall
         shell: pwsh
         run: |
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
           $helper = (Resolve-Path "dist\staging-x64\SubornoTsfCleanup.exe").Path
           $diagnosticLog = Join-Path $env:RUNNER_TEMP "suborno-pre-uninstall-locks.log"
           Write-Host "Pre-uninstall diagnostic: enumerate every process holding Suborno.exe or SubornoTSF*.dll."
