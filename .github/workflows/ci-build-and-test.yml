@@ -516,6 +516,23 @@ jobs:
           }
           Write-Host "PASS: physical Top Bar mouse click -> Borno/Avro TSF activation -> verified Bengali Unicode typing in all five desktop applications."
 
+      - name: Diagnose remaining Suborno TSF DLL users before silent uninstall
+        shell: pwsh
+        run: |
+          $helper = (Resolve-Path "dist\staging-x64\SubornoTsfCleanup.exe").Path
+          $diagnosticLog = Join-Path $env:RUNNER_TEMP "suborno-pre-uninstall-locks.log"
+          Write-Host "Pre-uninstall diagnostic: enumerate every process holding Suborno.exe or SubornoTSF*.dll."
+          $diagnosticOutput = & $helper $installDir --silent 2>&1
+          $helperExitCode = $LASTEXITCODE
+          $diagnosticOutput | Tee-Object -FilePath $diagnosticLog
+          if ($helperExitCode -eq 170) {
+            Write-Warning "Restart Manager found one or more active Suborno file users. No process was shut down; the following uninstall step must fail closed until test-owned applications are released."
+          } elseif ($helperExitCode -ne 0) {
+            throw "Suborno pre-uninstall diagnostic failed with exit code $helperExitCode."
+          } else {
+            Write-Host "PASS: no process is holding Suborno.exe or SubornoTSF*.dll before uninstall."
+          }
+
       - name: Uninstall 1.0.8 and verify cleanup/data preservation
         shell: pwsh
         run: |
@@ -630,4 +647,5 @@ jobs:
             ${{ runner.temp }}/suborno-topbar-click-typing.stdout.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
             ${{ runner.temp }}/suborno-uninstall.log
+            ${{ runner.temp }}/suborno-pre-uninstall-locks.log
           if-no-files-found: warn
