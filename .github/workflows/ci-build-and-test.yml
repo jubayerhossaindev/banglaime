@@ -43,7 +43,7 @@ jobs:
 
   windows-x64-full-build-test-and-installer:
     name: Windows x64 C++23 Build, COM/TSF, GUI & Installer Tests
-    runs-on: windows-11
+    runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -178,7 +178,7 @@ jobs:
   windows-x64-wordpad-typing:
     name: Windows 11 WordPad real-keyboard typing E2E
     needs: windows-x64-full-build-test-and-installer
-    runs-on: windows-11
+    runs-on: windows-latest
     timeout-minutes: 10
     steps:
       - name: Checkout repository
@@ -249,7 +249,7 @@ jobs:
   windows-x64-installer-e2e:
     name: Windows x64 fresh install, TSF typing, desktop apps & uninstall E2E
     needs: windows-x64-full-build-test-and-installer
-    runs-on: windows-11
+    runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - name: Checkout repository for desktop application test scripts
