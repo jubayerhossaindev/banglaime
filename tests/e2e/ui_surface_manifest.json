@@ -52,7 +52,8 @@
         "escape-dismissal",
         "focus-and-hit-targets",
         "no-offscreen-menu"
-      ]
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
     },
     {
       "id": "settings",
@@ -110,7 +111,8 @@
         "keyboard-focus-order",
         "accessible-name",
         "no-clipped-content"
-      ]
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
     },
     {
       "id": "osk",
@@ -147,7 +149,8 @@
         "repeat-and-modifier-behavior",
         "window-lifecycle",
         "keyboard-accessibility"
-      ]
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
     },
     {
       "id": "layout-editor",
@@ -183,7 +186,8 @@
         "layout-persistence",
         "focus-order",
         "error-feedback"
-      ]
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
     },
     {
       "id": "synctype",
@@ -210,7 +214,8 @@
         "safe-network-error",
         "accessible-copy-feedback",
         "no-secret-or-private-data-leak"
-      ]
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
     },
     {
       "id": "about-license",
@@ -240,7 +245,8 @@
         "third-party-notices-complete",
         "links-valid",
         "offline-status-honest"
-      ]
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
     },
     {
       "id": "themed-menu",
@@ -273,7 +279,8 @@
         "dismissal",
         "no-screen-edge-overflow",
         "menu-item-accessibility"
-      ]
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
     },
     {
       "id": "theme-rendering",
@@ -304,14 +311,16 @@
         "rounded-corners",
         "gdi-resource-lifetime",
         "screenshot-baseline-diff"
-      ]
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
     },
     {
       "id": "app-lifecycle",
       "source": [
         "apps/desktop/main.cpp",
         "apps/desktop/AppController.cpp",
-        "apps/desktop/AppController.h"
+        "apps/desktop/AppController.h",
+        "apps/desktop/app_resource.h"
       ],
       "states": [
         "first-launch",
@@ -338,7 +347,8 @@
         "startup-state",
         "settings-state-persistence",
         "tray-icon-lifecycle"
-      ]
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
     }
   ],
   "global_gates": [
@@ -352,5 +362,76 @@
     "Attach raw logs and machine-readable results",
     "Every assertion has evidence pointer",
     "BLOCKED/NOT RUN never converted to PASS"
-  ]
+  ],
+  "audit_driver": {
+    "entrypoint": "tests/e2e/scripts/run_e2e.ps1",
+    "runtime_driver": "tests/e2e/scripts/audit_native_surfaces.ps1",
+    "workflow": ".github/workflows/ci-build-and-test.yml / windows-x64-installer-e2e / Run native UI audit for every desktop surface",
+    "contract_note": "Manifest entries define required audit scope. PARTIAL_AUTOMATION means that only a named subset is exercised by the current runner; it is never a claim that every listed state or interaction passed.",
+    "executed_subsets": {
+      "topbar": [
+        "window launch and screenshot",
+        "shield toggle reversible click",
+        "layout/tools/close popup open and Escape dismissal",
+        "existing physical Top Bar click-to-typing report ingested for five layouts and five desktop targets"
+      ],
+      "settings": [
+        "four tab selection and screenshots",
+        "interface/general/input reversible checkbox hit-zone clicks",
+        "ten theme draft selections with screenshots",
+        "start-as/switching-mode/orientation/shortcut popup Escape",
+        "topbar slider endpoint clicks",
+        "Cancel dismissal"
+      ],
+      "osk": [
+        "window screenshot",
+        "minus/plus controls",
+        "ENG/Bangla mode pills",
+        "source-derived hover sweep across all visible key hit targets",
+        "representative key sequence in test-owned Notepad with Bengali Unicode clipboard readback",
+        "Shift/Caps/Ctrl paired modifier clicks",
+        "close dismissal"
+      ],
+      "layout-editor": [
+        "standard edit controls located by resource ID",
+        "live test input set/readback and screenshot",
+        "five layout pills clicked and captured",
+        "empty/partial auto-correct rule validation views",
+        "Escape dismissal"
+      ],
+      "synctype": [
+        "window screenshot",
+        "Copy IP click with IPv4 clipboard readback",
+        "Escape dismissal"
+      ],
+      "about-license": [
+        "About screenshot and offline update control",
+        "GPL and third-party viewer edit text readback",
+        "Escape dismissal"
+      ],
+      "theme-rendering": [
+        "ten Settings draft theme selections and screenshots",
+        "current runner DPI recorded; no multi-scale baseline comparison"
+      ],
+      "app-lifecycle": [
+        "seven app-surface launches with process ownership and --quit shutdown assertion"
+      ],
+      "themed-menu": [
+        "Top Bar layout/tools/close menu open, capture and Escape dismissal"
+      ]
+    },
+    "not_yet_executed": [
+      "Every single Settings, OSK, Top Bar and menu interaction listed in this manifest",
+      "OSK per-key output assertion for every physical key; current runner has full hover matrix and representative real-output sequence",
+      "Topbar quick-theme selection of all ten themes and theme propagation across every window",
+      "All supported custom Layout Editor persistence and successful CRUD paths",
+      "SyncType network failure/offline variants and copy failure paths",
+      "All menu keyboard combinations, submenu edge placements and all hit-target error paths",
+      "Manual screenshot review and approved visual regression baselines",
+      "125%, 150%, 200% DPI matrix and multi-monitor placement",
+      "Control-by-control accessibility names, UIA patterns and full keyboard-only focus order",
+      "Installer lifecycle is covered by separate workflow steps, not this UI driver"
+    ],
+    "result_policy": "PASS requires a runtime assertion and evidence from the exact commit. BLOCKED/NOT RUN are not PASS. This runner may report PARTIALLY VERIFIED."
+  }
 }
