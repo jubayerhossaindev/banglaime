@@ -243,18 +243,15 @@ void ApplyTraditionalPreBaseKarReordering(std::u32string &u32,
   while (i < u32.size()) {
     const char32_t c = u32[i];
     const bool hasSourcePair = i + 1 < sourceKeys.size();
-    const bool preBaseKey =
-        hasSourcePair && IsTraditionalPreBaseKey(sourceKeys[i], probhat);
+    const bool preBaseKey = hasSourcePair && IsTraditionalPreBaseKey(sourceKeys[i], probhat);
     const bool preBaseRuleWasReachable =
-        preBaseKey &&
-        (probhat ? IsEarlyProbhatConsonantKey(sourceKeys[i + 1])
-                 : IsEarlyNationalConsonantKey(sourceKeys[i + 1]));
+        preBaseKey && (probhat ? IsEarlyProbhatConsonantKey(sourceKeys[i + 1])
+                               : IsEarlyNationalConsonantKey(sourceKeys[i + 1]));
     const bool followedByRephMarker =
         hasSourcePair && i + 1 < u32.size() && u32[i + 1] == U'\uE001' &&
-        ((probhat && sourceKeys[i + 1] == "|") ||
-         (!probhat && sourceKeys[i + 1] == "A"));
-    if ((c == U'\u09BF' || c == U'\u09C7' || c == U'\u09C8') &&
-        followedByRephMarker && preBaseKey) {
+        ((probhat && sourceKeys[i + 1] == "|") || (!probhat && sourceKeys[i + 1] == "A"));
+    if ((c == U'\u09BF' || c == U'\u09C7' || c == U'\u09C8') && followedByRephMarker &&
+        preBaseKey) {
       // Upstream converts A / | to RA+virama before running the traditional
       // pre-base regex. Model that generated consonant here, then preserve the
       // trailing virama after moving the kar.
