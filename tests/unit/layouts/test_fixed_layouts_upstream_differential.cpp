@@ -324,18 +324,42 @@ std::string WideBengaliToUtf8(const std::wstring &input) {
   return suborno::engine::unicode::Utf32ToUtf8(codepoints);
 }
 
+// Canonical Unicode allows these Bengali composite vowels in either form:
+// U+09CB = U+09C7 U+09BE (ো = ে + া)
+// U+09CC = U+09C7 U+09D7 (ৌ = ে + ৗ)
+// Keep this comparison-only normalization local to the differential oracle.
+std::u32string CanonicalizeBengaliCompositeVowels(std::string_view input) {
+  const std::u32string codepoints = suborno::engine::unicode::Utf8ToUtf32(input);
+  std::u32string canonical;
+  canonical.reserve(codepoints.size() + 2);
+  for (const char32_t codepoint : codepoints) {
+    if (codepoint == U'\u09CB') {
+      canonical.push_back(U'\u09C7');
+      canonical.push_back(U'\u09BE');
+    } else if (codepoint == U'\u09CC') {
+      canonical.push_back(U'\u09C7');
+      canonical.push_back(U'\u09D7');
+    } else {
+      canonical.push_back(codepoint);
+    }
+  }
+  return canonical;
+}
+
 void CompareNational(std::string_view input, bool traditional, const std::vector<Rule> &rules) {
   const auto style = traditional ? suborno::engine::TypingStyle::Traditional
                                  : suborno::engine::TypingStyle::Normal;
   const std::string expected = WideBengaliToUtf8(ApplyUpstreamRules(input, rules));
   const std::string actual = suborno::engine::FixedLayouts::ConvertNational(input, style);
-  if (actual != expected) {
+  const std::u32string canonicalExpected = CanonicalizeBengaliCompositeVowels(expected);
+  const std::u32string canonicalActual = CanonicalizeBengaliCompositeVowels(actual);
+  if (canonicalActual != canonicalExpected) {
     std::cerr << "[NATIONAL PARITY] traditional=" << traditional << " input='" << input
               << "' upstream='" << expected << "' current='" << actual << "'"
               << " upstream_bytes=" << HexBytes(expected)
               << " current_bytes=" << HexBytes(actual) << '\n';
   }
-  EXPECT_EQ(actual, expected);
+  EXPECT_EQ(canonicalActual, canonicalExpected);
 }
 
 void CompareProbhat(std::string_view input, bool traditional, const std::vector<Rule> &rules) {
@@ -343,13 +367,15 @@ void CompareProbhat(std::string_view input, bool traditional, const std::vector<
                                  : suborno::engine::TypingStyle::Normal;
   const std::string expected = WideBengaliToUtf8(ApplyUpstreamRules(input, rules));
   const std::string actual = suborno::engine::FixedLayouts::ConvertProbhat(input, style);
-  if (actual != expected) {
+  const std::u32string canonicalExpected = CanonicalizeBengaliCompositeVowels(expected);
+  const std::u32string canonicalActual = CanonicalizeBengaliCompositeVowels(actual);
+  if (canonicalActual != canonicalExpected) {
     std::cerr << "[PROBHAT PARITY] traditional=" << traditional << " input='" << input
               << "' upstream='" << expected << "' current='" << actual << "'"
               << " upstream_bytes=" << HexBytes(expected)
               << " current_bytes=" << HexBytes(actual) << '\n';
   }
-  EXPECT_EQ(actual, expected);
+  EXPECT_EQ(canonicalActual, canonicalExpected);
 }
 
 template <typename Compare> void CompareSingleAndDoubleKeySpace(Compare &&compare) {
