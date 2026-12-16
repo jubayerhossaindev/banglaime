@@ -4,16 +4,21 @@ All notable changes to **Suborno IME** are documented in this file.
 
 ## [Unreleased]
 
-### Improved
-- Moved the canonical portable engine, Windows TSF adapter, and native host to `engine/`, `platform/windows/tsf/`, and `apps/desktop/`; grouped legacy layout parsers under `layouts/`, runtime source files under `resources/`, and shared legacy support under `infrastructure/`.
-- Added CMake 3.25+ Ninja configure/build/test presets and integrated the portable layout regression suite into root CTest.
-- Added opt-in GCC/Clang AddressSanitizer, UndefinedBehaviorSanitizer, and gcov coverage configurations for the portable engine tests.
-- Added portable layout regressions and sanitizer/coverage runs to Linux CI.
-- Reworked the root README with canonical C++23 build/test instructions and clarified the separate legacy project status.
+### Changed
+- Consolidated the native application around the C++23 modular-monolith source tree: portable engine, application services, infrastructure, Windows presentation, native Windows integration, desktop host and diagnostics app.
+- Made the root CMake project consume the canonical version definition in cmake/Version.cmake.
+- Updated Linux, Windows MSVC and Windows Clang verification to use the current C++23 build and test structure.
+
+### Added
+- Added pinned upstream differential tests for Avro Phonetic and Khipro, including a broad Khipro one-, two- and three-key input space.
+- Added native Windows verification for all five TSF profile GUIDs under the existing English (US) language identity (LANGID 0x0409).
+- Added physical Top Bar click-to-typing coverage for Borno, Avro, Khipro, National and Probhat across the desktop application matrix.
 
 ### Fixed
-- Reject malformed JSON escapes, control characters, trailing commas, missing separators, and trailing data when loading autocorrect dictionaries; valid UTF-16 surrogate pairs remain supported.
-- Clamp invalid and duplicate enabled layouts without an intermediate allocation, and normalize an invalid current layout and typing style.
+- Corrected the Khipro differential test asset path to the checked-in resources/layouts/phonetic/bn-khipro.mim file.
+- Aligned installer and Windows E2E checks with the 1.0.8 versioned TSF DLL filename.
+- Replaced obsolete direct-compiler test instructions with the canonical CMake/CTest verification path.
+- Preserved per-user preferences, dictionaries, AppData and startup settings during elevated machine-wide uninstall.
 
 ## [1.0.6] - 2026-12-12
 

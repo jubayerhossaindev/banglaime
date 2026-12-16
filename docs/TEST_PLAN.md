@@ -1,31 +1,79 @@
-# Test Plan — Suborno IME
+# Suborno IME Test Plan
 
-## 1. Automated C++23 Test Suites (Runnable in Linux & Windows)
+## 1. Portable C++23 engine and regression tests
 
-1. **Unicode & Grapheme Cluster Suite (`tests/test_unicode.cpp`)**:
-   - UTF-8 <-> UTF-16 <-> UTF-32 roundtrips, surrogate pairs, invalid sequences.
-   - Bengali consonant, vowel, kar, hasanta, nukta, ZWJ/ZWNJ classification.
-   - Grapheme cluster boundary detection and cluster-aware backspace.
-   - Consecutive kar sign normalization (`RemoveConsecutiveKarSigns` UTF-32 fix).
-2. **Borno Phonetic Suite (`tests/test_borno_phonetic.cpp`)**:
-   - Consonants, vowels, vowel signs, conjuncts, reph, rakar, phala, aspirated pairs.
-   - Backslash escape handling (`\`, `\\`, `\\\`), autocorrect integration, consecutive kar fix.
-3. **Avro Phonetic Suite (`tests/test_avro_phonetic.cpp`)**:
-   - Standard Avro transliteration rules, `o` contextual behavior, conjuncts (`ksh`, `ng`, `gy`, `rri`), English passthrough (`ac.json`), autocorrect.
-4. **Khipro Suite (`tests/test_khipro.cpp`)**:
-   - `bn-khipro.mim` S-expression parsing, state transitions, compositional conjuncts, diacritics.
-5. **National (Jatiyo) & Probhat Suite (`tests/test_fixed_layouts.cpp`)**:
-   - BCC National/Jatiyo keymap verification, Probhat keymap verification.
-   - Normal vs Traditional typing styles (pre-base `ি/ে/ৈ` before 1, 2, and 3+ consonant conjuncts, `ো/ৌ` synthesis, reph, `্র`/`্য` reordering).
-6. **IME Session & Performance Suite (`tests/test_ime_engine.cpp`)**:
-   - Composition start/update/commit/cancel, backspace, Ctrl+Backspace, candidate generation, `Ctrl+Alt+B` switching without text loss, throughput/latency microbenchmarks.
-7. **Golden Regression Corpus (`tests/test_golden_corpus.cpp`)**:
-   - Common words, conjunct-heavy words, proper nouns, full sentences, Bangla/English mixed text, punctuation, digits, edge cases.
+The canonical test targets are declared by the root tests/CMakeLists.txt and tests/portable-layout/CMakeLists.txt. Avoid adding a second manually maintained list of production source files to a test runner.
 
-## 2. Windows Runtime & Installer Verification Matrix (Requires Windows 10/11 x64 + MSVC + ISCC)
+### Unit tests
 
-- Live `SubornoTSF.dll` COM + TSF registration & cleanup (`regsvr32`, `ITfInputProcessorProfileMgr`).
-- Typing in Notepad, Word, VS Code, Chrome, Edge.
-- Per-Monitor DPI CandidateWindow positioning and UI Automation accessibility.
-- `Suborno-Setup-x64.exe` fresh install, upgrade, reinstall, silent install (`/VERYSILENT`), uninstall, user data preservation, failure rollback.
-- Marked `BLOCKED` in this Linux container with exact reproduction commands for Windows verification.
+- Borno Phonetic — vowel/consonant mappings, conjuncts, upstream mapping parity, escapes, and regression cases.
+- Avro Phonetic — standard transliteration rules, contextual behavior, autocorrect integration, pinned upstream differential tests, and explicitly documented upstream defects.
+- Khipro — bn-khipro.mim loading, MIM parsing, state transitions, common input sequences, and exhaustive one-, two-, and three-key differential comparison against the pinned test-only upstream parser.
+- Unicode — UTF conversion, malformed sequences, Bengali code points, normalization, and grapheme processing.
+- Fixed layouts — National (Jatiyo) and Probhat key mapping and typing-style behavior.
+- Composition — composition lifecycle, commit/cancel, backspace and composition-state regressions.
+
+### Integration and corpus tests
+
+- IME engine integration — composition flow, layout switching, English passthrough and state preservation.
+- Golden corpus — common words, conjunct-heavy sequences, proper nouns, sentences, mixed Bengali/English content, punctuation, digits and edge cases.
+
+### Portable layout and architecture tests
+
+- khipro_port_regression — compare the portable Khipro implementation against the upstream MIM reference.
+- phonetic_layout_regression — validate National and Probhat layout mappings.
+- engine_platform_independence — reject prohibited dependencies from the portable src/core layer.
+- Optional fuzz smoke — build and run the libFuzzer target only with Clang on a supported non-Windows host and SUBORNO_BUILD_FUZZERS=ON.
+
+## 2. Static analysis and build matrix
+
+- Pinned clang-format dry-run check for C++ source, headers and tests.
+- clang-tidy on the portable core and tests with the actual CMake compilation database.
+- Linux GCC/C++23 configure, build and complete CTest suite.
+- Windows x64 MSVC/C++23 configure, build and complete CTest suite.
+- Windows x64 Clang configure, build and complete CTest suite.
+- Security workflow and CodeQL for the exact candidate commit.
+- Optional ASan/UBSan and coverage builds are reported as separate evidence; they do not replace the default suite.
+
+## 3. Windows TSF/COM and installer matrix
+
+- Verify x64 COM exports in the staged TSF server.
+- Verify that the registered COM server path points to the installed versioned DLL.
+- Verify all five Suborno profile GUIDs are registered under the existing English (US) LANGID 0x0409.
+- Verify that the installer checks for the existing en-US language and standard US keyboard input method 0409:00000409, and refuses installation when either prerequisite is absent.
+- Verify that no Bengali Windows language or Bengali language pack is installed by Suborno.
+- Install, upgrade/reinstall and uninstall the application.
+- Verify Restart Manager behavior when a process holds the TSF DLL; installation must fail safely when a file cannot be released and must not force-close unrelated applications.
+- Verify COM/TSF cleanup and removal of application binaries; preserve HKCU preferences and AppData, remove only the matching SubornoIME Run command, and keep unrelated Run values and other-installation commands unchanged.
+- Verify the installed TSF DLL uses the current versioned filename (currently SubornoTSF-1.0.8.dll) while the staged build filename remains SubornoTSF.dll.
+
+## 4. Real desktop typing matrix
+
+Use actual physical keyboard input into a real text control. For each layout, verify the expected Bengali Unicode string and preserve the complete diagnostic report.
+
+| Application/control | Layouts |
+|---|---|
+| Notepad text files | Borno, Avro, Khipro, National, Probhat |
+| Chrome input and textarea | Borno, Avro, Khipro, National, Probhat |
+| Microsoft Edge input and textarea | Borno, Avro, Khipro, National, Probhat |
+| VS Code text files | Borno, Avro, Khipro, National, Probhat |
+| Windows Terminal PowerShell input | Borno, Avro, Khipro, National, Probhat |
+| WordPad rich-text editor | Borno, Avro, Khipro, National, Probhat |
+
+A separate Top Bar E2E must click the actual Top Bar layout zone, choose each layout (including National/Probhat Normal submenus), verify the active TSF profile, and then type Bengali text into the application matrix. Do not use a test-only profile activation call as a substitute for verifying the Top Bar selection path.
+
+Microsoft Word Desktop is included only when the runner has a licensed/installed Word executable. When unavailable, report BLOCKED and retain the missing-environment evidence. Do not mark it PASS.
+
+## 5. Manual acceptance and release criteria
+
+On supported Windows 10 and Windows 11 x64 installations, manually verify:
+
+- Top Bar, tray menu and Suborno Language Bar layout selection.
+- Session-wide selected-layout persistence when switching applications.
+- Toggle shortcut Ctrl + Alt + B and English passthrough.
+- Mixed-DPI positioning, high-DPI scaling and window focus.
+- Keyboard-only operation, UI Automation names/roles/states and screen-reader behavior.
+- Fresh install, upgrade, reinstall, uninstall and recovery after a failed DLL-unregister operation.
+- Preservation of user preferences and custom dictionaries; remove only this installation's matching startup Run value without changing unrelated startup programs.
+
+A release candidate is not Production Ready while a required automated test fails, a required E2E check is skipped/unverified, or a critical/high-severity defect remains open.

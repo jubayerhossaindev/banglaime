@@ -224,13 +224,12 @@ if($UseTopbar) {
   }
   $SubornoExePath = (Resolve-Path -LiteralPath $SubornoExePath).Path
   $profileVerifier = (Resolve-Path -LiteralPath $ProfileActivator).Path
-  $profiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic","Avro Phonetic") })
-  if($profiles.Count -ne 2) {
-    throw "Top Bar E2E must include exactly the Borno and Avro profiles."
+  if($profiles.Count -ne 5) {
+    throw "Top Bar E2E requires all five configured TSF profiles."
   }
   $report.Add("Activation path: physical Top Bar mouse clicks; read-only TSF profile verification.")
-  $report.Add("Layouts: Borno Phonetic, Avro Phonetic")
-  Write-TopbarProgress "Top Bar mode configured with exactly two profiles: Borno and Avro."
+  $report.Add("Layouts: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), Probhat")
+  Write-TopbarProgress "Top Bar mode configured for all five profiles, including National and Probhat Normal submenus."
 } else {
   if([string]::IsNullOrWhiteSpace($ProfileActivator)) {
     throw "-ProfileActivator is required unless -UseTopbar is specified."
@@ -295,8 +294,12 @@ function Get-TopbarWindow {
   return [IntPtr]::Zero
 }
 
+function Get-TopbarMenuWindows {
+  return @([SubornoPhysicalKeyboard]::GetVisibleWindowsForClass("SubornoThemedMenuPopup"))
+}
+
 function Get-TopbarMenuWindow {
-  $windows = [SubornoPhysicalKeyboard]::GetVisibleWindowsForClass("SubornoThemedMenuPopup")
+  $windows = @(Get-TopbarMenuWindows)
   if($windows.Count -gt 0){return [IntPtr]$windows[0]}
   return [IntPtr]::Zero
 }
@@ -362,7 +365,7 @@ function Select-Layout-FromTopbar($p) {
   Write-TopbarProgress "Selecting $($p.Name): locating visible Top Bar window."
   $topbar = Get-TopbarWindow
   if($topbar -eq [IntPtr]::Zero){throw "Visible SubornoFloatingTopbar window was not found."}
-  if((Get-TopbarMenuWindow) -ne [IntPtr]::Zero) {
+  if(@(Get-TopbarMenuWindows).Count -ne 0) {
     throw "A stale Suborno layout menu was already open before the click test."
   }
 
@@ -388,27 +391,62 @@ function Select-Layout-FromTopbar($p) {
   }
   Write-TopbarProgress "Layout popup opened for $($p.Name)."
 
-  # The actual menu source orders Borno first and Avro second. Read the
-  # popup's real screen rectangle rather than assuming a fixed screen origin.
+  # The Top Bar menu order is Borno, Avro, Khipro, National, Probhat,
+  # Encoding, and Keyboard Layout Editor. National and Probhat each open a
+  # child menu; this test selects their Normal mode through a second physical
+  # mouse click instead of bypassing the Top Bar with the TSF activator.
+  $rowIndex = switch($p.Name) {
+    "Borno Phonetic" { 0; break }
+    "Avro Phonetic" { 1; break }
+    "Khipro" { 2; break }
+    "National (Jatiyo)" { 3; break }
+    "Probhat" { 4; break }
+    default { throw "Unsupported Top Bar layout in E2E test: $($p.Name)" }
+  }
+
   $menuBounds = [SubornoPhysicalKeyboard]::GetWindowBounds($menu)
   $menuDpi = [SubornoPhysicalKeyboard]::GetDpi($menu)
-  $rowIndex = if($p.Name -eq "Borno Phonetic"){0} elseif($p.Name -eq "Avro Phonetic"){1} else {
-    throw "The Top Bar click test only maps Borno and Avro menu entries."
-  }
   $rowOffset = 19 + (30 * $rowIndex)
   $menuX = [int](($menuBounds[0] + $menuBounds[2]) / 2)
   $menuY = $menuBounds[1] + [int][Math]::Floor((($rowOffset * $menuDpi) + 48) / 96)
-  Write-TopbarProgress "Clicking $($p.Name) menu row at screen ($menuX,$menuY), menu DPI $menuDpi."
+  Write-TopbarProgress "Clicking $($p.Name) menu row $rowIndex at screen ($menuX,$menuY), menu DPI $menuDpi."
   [SubornoPhysicalKeyboard]::ClickScreen($menuX,$menuY)
+
+  if($p.Name -in @("National (Jatiyo)","Probhat")) {
+    $until = [DateTime]::UtcNow.AddSeconds(10)
+    $submenu = [IntPtr]::Zero
+    do {
+      $visibleMenus = @(Get-TopbarMenuWindows)
+      $childMenus = @($visibleMenus | Where-Object { $_ -ne $menu })
+      if($childMenus.Count -gt 0) {
+        $submenu = [IntPtr]$childMenus[0]
+      } else {
+        Start-Sleep -Milliseconds 100
+      }
+    } while($submenu -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+    if($submenu -eq [IntPtr]::Zero) {
+      throw "Top Bar did not open the $($p.Name) typing-style submenu."
+    }
+
+    $submenuBounds = [SubornoPhysicalKeyboard]::GetWindowBounds($submenu)
+    $submenuDpi = [SubornoPhysicalKeyboard]::GetDpi($submenu)
+    # Both submenus place Normal as their first row.
+    $normalRowOffset = 19
+    $submenuX = [int](($submenuBounds[0] + $submenuBounds[2]) / 2)
+    $submenuY = $submenuBounds[1] + [int][Math]::Floor((($normalRowOffset * $submenuDpi) + 48) / 96)
+    Write-TopbarProgress "Clicking Normal in $($p.Name) submenu at screen ($submenuX,$submenuY), menu DPI $submenuDpi."
+    [SubornoPhysicalKeyboard]::ClickScreen($submenuX,$submenuY)
+  }
 
   $until = [DateTime]::UtcNow.AddSeconds(10)
   do {
-    $menu = Get-TopbarMenuWindow
-    if($menu -ne [IntPtr]::Zero){Start-Sleep -Milliseconds 100}
-  } while($menu -ne [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
-  if($menu -ne [IntPtr]::Zero) {
+    $visibleMenus = @(Get-TopbarMenuWindows)
+    if($visibleMenus.Count -ne 0){Start-Sleep -Milliseconds 100}
+  } while($visibleMenus.Count -ne 0 -and [DateTime]::UtcNow -lt $until)
+  if($visibleMenus.Count -ne 0) {
     throw "The Top Bar layout menu remained open after selecting $($p.Name)."
   }
+
   Start-Sleep -Milliseconds 500
   Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
   Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
@@ -686,6 +724,7 @@ function Test-WordPad([string]$wordPadExe) {
 }
 
 
+
 function Find-VSCodeExe {
   $programFilesX86=[Environment]::GetFolderPath("ProgramFilesX86")
   $paths=@(
@@ -938,6 +977,7 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
   return "PASS"
 }
 
+
 function Find-WordExe {
   $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
   $paths=@(
@@ -995,45 +1035,45 @@ try {
     Write-TopbarProgress "Top Bar host is alive; beginning five-app physical click sequence."
   }
   if($UseTopbar) {
-    $topbarProfiles = @($profiles | Where-Object { $_.Name -in @("Borno Phonetic", "Avro Phonetic") })
-    if($topbarProfiles.Count -ne 2 -or @($topbarProfiles | Where-Object { $_.Guid }).Count -ne 2) {
-      throw "Top Bar E2E requires exactly the Borno Phonetic and Avro Phonetic profiles."
+    $topbarProfiles = @($profiles)
+    if($topbarProfiles.Count -ne 5 -or @($topbarProfiles | Where-Object { $_.Guid }).Count -ne 5) {
+      throw "Top Bar E2E requires all five Suborno TSF profiles."
     }
 
-    Write-TopbarProgress "App sequence 1/5: Notepad."
+    Write-TopbarProgress "App sequence 1/5: Notepad across all five layouts."
     Write-Host "[TOPBAR E2E] 1/5: real Top Bar click -> Notepad typing."
     Test-Notepad -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
-    Write-TopbarProgress "App sequence 2/5: Chrome."
+    Write-TopbarProgress "App sequence 2/5: Chrome across all five layouts."
     Write-Host "[TOPBAR E2E] 2/5: real Top Bar click -> Chrome input/textarea typing."
     Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9525 -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
-    Write-TopbarProgress "App sequence 3/5: Edge."
+    Write-TopbarProgress "App sequence 3/5: Edge across all five layouts."
     Write-Host "[TOPBAR E2E] 3/5: real Top Bar click -> Edge input/textarea typing."
     Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9526 -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
-    Write-TopbarProgress "App sequence 4/5: VS Code."
+    Write-TopbarProgress "App sequence 4/5: VS Code across all five layouts."
     Write-Host "[TOPBAR E2E] 4/5: real Top Bar click -> VS Code TXT typing."
     $codeExe = Find-VSCodeExe
     if(-not $codeExe) { throw "VS Code Code.exe is unavailable for Top Bar E2E." }
     Test-VSCode -CodeExe $codeExe -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
-    Write-TopbarProgress "App sequence 5/5: Windows Terminal."
+    Write-TopbarProgress "App sequence 5/5: Windows Terminal across all five layouts."
     Write-Host "[TOPBAR E2E] 5/5: real Top Bar click -> Windows Terminal PowerShell input."
     $terminalExe = Find-WindowsTerminalExe
     if(-not $terminalExe) { throw "Windows Terminal wt.exe is unavailable for Top Bar E2E." }
     $terminalStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles $topbarProfiles
     if($terminalStatus -ne "PASS") { throw "Windows Terminal Top Bar typing returned $terminalStatus." }
-    $report.Add("[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal.")
+    $report.Add("[PASS] Top Bar click-to-real-typing completed through all five layouts in Notepad, Chrome, Edge, VS Code and Windows Terminal.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
-    Write-TopbarProgress "All five applications and both layouts passed. Stopping Top Bar host."
+    Write-TopbarProgress "All five applications and all five layouts passed. Stopping Top Bar host."
     Stop-SubornoTopbarHost
     Write-TopbarProgress "Top Bar host cleanup completed."
-    Write-Host "PASS: physical Top Bar click -> Borno/Avro -> verified Bengali Unicode typing in all five desktop applications."
+    Write-Host "PASS: physical Top Bar click -> all five TSF profiles -> verified Bengali Unicode typing in all five desktop applications."
     exit 0
   }
 

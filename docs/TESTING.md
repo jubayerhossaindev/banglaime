@@ -1,41 +1,83 @@
-# Testing & Verification
+# Testing and Verification
 
-Suborno IME uses three separate verification levels: portable C++23 engine tests, Windows x64 native build/integration tests, and interactive desktop acceptance. A successful compile alone is not evidence that typing works in a real TSF text store.
+Suborno IME uses a layered verification model: portable C++23 engine tests, Windows x64 native TSF/COM and installer tests, and interactive desktop typing acceptance. A successful compile is not evidence that text is entered correctly through a real TSF text store.
 
-## Current verification target: version 1.0.7
+## Current build target: 1.0.8
 
-The 1.0.7 registration model uses only the user's existing English (United States) language:
+The root CMake project is the canonical build and test entry point. It uses C++23 and the current source tree under src/core, src/application, src/infrastructure, src/presentation, and src/platform.
 
-- All five Suborno TSF profiles are registered under English (United States), LANGID 0x0409.
-- The profiles map to Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat.
-- No other TSF language ID is used by the current registration, enablement, or unregistration paths.
-- Suborno does not install a Bengali language pack or add a separate Bengali Windows language.
-- The built-in US keyboard table is used for physical-key translation.
-- Installer deploys Noto Sans Bengali as an application font asset; a font is not a Windows language pack.
-- The Rich Edit smoke test activates each of the five TSF profiles under LANGID 0x0409 and verifies real Bengali output.
+The Windows installer registers five Suborno TSF profiles under the user's existing English (United States) language identity (LANGID 0x0409): Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat. It does not install a Bengali language pack or add a Bengali Windows language. The user must already have English (United States) and the standard US keyboard input method (0409:00000409) configured.
 
-## Commit-specific automated evidence
+## Portable C++23 verification
 
-Use the latest GitHub Actions run for the commit being reviewed. A passing run for an earlier commit does not validate subsequent source changes.
+The root CTest suite contains:
 
-## Current release gates
+- SubornoUnitAndRegression — phonetic engines, pinned upstream differential checks, Unicode, fixed layouts, composition, IME integration, and golden corpus.
+- khipro_port_regression — portable Khipro parser/port regression.
+- phonetic_layout_regression — National and Probhat layout regressions.
+- engine_platform_independence — CMake architecture-boundary check.
 
-| Gate | Required evidence | Status |
-|---|---|---|
-| Linux C++23 engine tests | CMake build, CTest, direct g++ -std=c++23 -Werror suite | Verify on reviewed commit |
-| Linux ASan/UBSan tests | Debug CMake build with AddressSanitizer and UndefinedBehaviorSanitizer | Verify on reviewed commit |
-| Linux coverage | gcovr line coverage report for `engine/src/` | Verify on reviewed commit |
-| Portable layout regressions | Khipro port and phonetic layout tests included in root CTest | Verify on reviewed commit |
-| Windows x64 strict build | MSVC C++23 /W4 /WX for engine, TSF, host and smoke test | Verify on reviewed commit |
-| Windows CTest | All configured native tests pass | Verify on reviewed commit |
-| COM DLL exports | Four required exports verified by dumpbin | Verify on reviewed commit |
-| Tray lifecycle | --tray starts and --quit exits | Verify on reviewed commit |
-| Installer compilation | Suborno-Setup-x64.exe builds without warnings | Verify on reviewed commit |
-| Profile registration | Five GUIDs exist under English (US) 0x0409 | Verify on reviewed commit |
-| TSF typing smoke test | Each of five layouts types Bengali text under English (US) 0x0409 | Verify on reviewed commit |
-| Upgrade and uninstall E2E | Install/upgrade/uninstall preserve user data and clean TSF registrations | Verify on reviewed commit |
-| Interactive editor acceptance | Notepad, Word, browsers and VS Code across all five layouts | Pending desktop acceptance |
-| Mixed-DPI and accessibility | Per-monitor DPI, UI Automation and keyboard-only checks | Pending desktop acceptance |
-| Authenticode signing | Trusted publisher signature and timestamp | Pending signing certificate |
+The optional fuzz target is available only when SUBORNO_BUILD_FUZZERS=ON with Clang on a non-Windows host. AddressSanitizer/UndefinedBehaviorSanitizer and GCC-compatible coverage instrumentation are opt-in CMake options; their results must be reported separately from the default suite.
 
-Hosted-runner Rich Edit tests validate the TSF text-store path. They do not replace acceptance in every editor, browser, mixed-DPI setup, or accessibility workflow.
+Run the default Linux suite:
+
+    cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+    cmake --build build/linux --parallel
+    ctest --test-dir build/linux --output-on-failure --verbose
+
+Run the additional strict GCC C++23 build and CTest suite:
+
+    bash scripts/run_tests.sh
+
+The script uses the canonical root CMake project and a separate clean build directory. It does not maintain a second manually curated source-file list.
+
+## Windows x64 verification
+
+The Windows MSVC pipeline builds the x64 TSF server, desktop host, native test tools, and Inno Setup installer. Its gates include:
+
+- MSVC C++23 build with warnings treated as errors and CTest.
+- English (US) prerequisite negative tests.
+- Required COM export checks for the staged TSF DLL.
+- Native TSF profile activation verification for all five profile GUIDs under LANGID 0x0409.
+- Installer compile and package verification.
+- Fresh install and uninstall, including user-data preservation and TSF cleanup checks.
+
+The Windows Clang pipeline independently configures, builds, and runs CTest with the pinned Clang toolchain.
+
+## Desktop typing acceptance
+
+The interactive Windows E2E script exercises real keyboard input, not calls to the transliteration engine. The current automated matrix targets all five layouts in:
+
+- Notepad text files.
+- Chrome input and textarea controls.
+- Microsoft Edge input and textarea controls.
+- VS Code text files.
+- Windows Terminal PowerShell input.
+- WordPad rich-text typing in its dedicated Windows Server job.
+
+A separate Top Bar path physically clicks the Top Bar layout menu, chooses a layout, verifies the active TSF profile, and checks resulting Bengali Unicode text in the desktop-app matrix. National and Probhat are selected through their Normal submenu entries.
+
+Microsoft Word Desktop is tested only when Word is installed on the runner. Hosted-runner availability is not assumed. A blocked or unavailable application must be reported as BLOCKED, not silently counted as PASS.
+
+## Commit-specific evidence and release gates
+
+Use the GitHub Actions runs for the exact commit proposed for release. A passing run from an earlier commit does not validate later changes.
+
+| Gate | Required evidence |
+|---|---|
+| Formatting | Pinned clang-format check passes for all C++ source and test files. |
+| Static analysis | Clang-tidy completes without reported errors or warnings. |
+| Linux | Canonical C++23 build and all configured CTest tests pass. |
+| Windows MSVC | x64 TSF/COM, desktop host, native tools and CTest pass. |
+| Windows Clang | Independent x64 configure, build and CTest pass. |
+| Security | Security workflow passes on the reviewed commit. |
+| CodeQL | CodeQL workflow passes on the reviewed commit. |
+| Installer | Inno Setup compiles without warnings and the expected x64 installer exists. |
+| Language prerequisite | Setup refuses installation when existing en-US/US keyboard prerequisites are missing. |
+| TSF profiles | All five profile GUIDs register and activate under existing en-US 0x0409. |
+| Real typing | All required interactive E2E tests report verified Bengali Unicode output. |
+| Upgrade/uninstall | Install, upgrade/reinstall, uninstall, COM/TSF cleanup and preservation of user data pass. |
+| Manual desktop acceptance | Windows 10/11 checks cover supported editors, browsers, terminal, DPI and accessibility behavior. |
+| Signing | Authenticode signing is verified only when a trusted publisher certificate and timestamp are available. |
+
+The GitHub-hosted tests do not prove behavior on every end-user Windows installation, display scale, keyboard configuration, accessibility tool, or editor version. Keep those limitations explicit in the release record.

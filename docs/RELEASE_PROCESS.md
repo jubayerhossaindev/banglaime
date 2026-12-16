@@ -1,37 +1,77 @@
-# Release Process
+# Suborno IME Release Process
 
-This document defines the release checklist for publishing **Suborno IME** (`Suborno-Setup-x64.exe`).
+This document defines the release procedure for the x64 Windows package Suborno-Setup-x64.exe. The current project target is 1.0.8. A version number in the source tree does not mean a release has been published.
 
-## Pre-Release Checklist
+## 1. Version consistency
 
-1. Update version constants consistently in:
-   - `CMakeLists.txt` (`project(SubornoIME VERSION x.y.z ...)`)
-   - `platform/windows/tsf/Define.h` (`SUBORNO_VERSION_*`)
-   - `platform/windows/tsf/SubornoTSF.rc` & `apps/desktop/SubornoApp.rc` (`FILEVERSION`, `PRODUCTVERSION`, `StringFileInfo`)
-   - `installer/windows/suborno_installer.iss` (`MyAppVersion`, `MyAppVersionFull`) — **never** change `AppId`!
-   - `CHANGELOG.md`
-2. Confirm GPL-3.0-or-later compliance:
-   - `LICENSE.md` present and accurate
-   - Third-party attributions (`BornoTSF`, `cppAvroPhonetic`, `bn-khipro.mim`, `ac.json`) intact
+Before preparing a release, verify that these sources agree:
 
-## Build & Verification (Windows 10/11 x64)
+- Root CMakeLists.txt project version.
+- cmake/Version.cmake version variables.
+- src/platform/windows/tsf/Define.h version macros.
+- src/platform/windows/tsf/SubornoTSF.rc and apps/desktop/SubornoApp.rc file/product version resources.
+- installer/windows/suborno_installer.iss application and file version definitions.
+- CHANGELOG.md release notes.
 
-1. Run full x64 Release compile, CTest suite, and staging:
-   ```bat
-   scripts\build_windows.bat
-   ```
-2. Build and hash the Inno Setup installer:
-   ```bat
-   scripts\build_installer.bat
-   ```
-3. Record the real SHA-256 checksum output by `certutil -hashfile dist\installer\Suborno-Setup-x64.exe SHA256` (never fabricate checksums).
-4. Optional code signing (if Authenticode certificate is configured):
-   - Sign `dist\staging-x64\Suborno.exe`, `dist\staging-x64\SubornoTSF.dll` prior to `ISCC.exe`, then sign `dist\installer\Suborno-Setup-x64.exe` with `signtool.exe`.
-5. Run clean VM smoke tests on Windows 10 and Windows 11 x64:
-   - Install the archived 1.0.2 package into a custom path, verify all five old TSF profile GUIDs, then upgrade that exact installation to 1.0.4 with Windows Restart Manager
-   - Verify 1.0.4 binaries, one canonical TSF profile, absence of four legacy profiles, COM path migration and no requested OS restart
-   - Uninstall 1.0.4; verify COM/TSF cleanup, removal of installed binaries and preservation of HKCU/AppData user data
-   - Exactly one English (United States) Suborno TSF profile; verify all four legacy per-layout profile GUIDs are absent
-   - Real typing for all five internal layouts through that single profile, and `Ctrl+Alt+B`
-   - Uninstall with COM/TSF cleanup and per-user data preservation
-6. Tag release (`v1.0.4`) and publish `Suborno-Setup-x64.exe` + `SHA256SUMS.txt`.
+The installed TSF DLL is versioned (currently SubornoTSF-1.0.8.dll); the staged build input remains SubornoTSF.dll. Keep the installer AppId stable across upgrades. Do not change the AppId to resolve an upgrade problem.
+
+## 2. Source, license and packaging review
+
+- Review the exact merge commit on main; do not publish from an unmerged feature branch.
+- Confirm GPL-3.0-or-later licensing and the third-party notices in LICENSES/THIRD_PARTY_NOTICES.md and LICENSES/FONT_LICENSES.md.
+- Check that pinned upstream parsers are test-only and are not linked into production targets.
+- Check that the staged package contains only required x64 binaries, runtime assets, documentation and license files.
+- Confirm that the MSVC runtime is statically linked and that no separate Visual C++ Redistributable is required.
+- Confirm that no Bengali Windows language pack or extra Bengali Windows language is installed by the package.
+
+## 3. Required CI evidence
+
+The release candidate must pass the required checks for the exact candidate commit:
+
+1. Formatting and static analysis.
+2. Linux C++23 build and all configured CTest tests.
+3. Windows x64 MSVC build and CTest.
+4. Windows x64 Clang build and CTest.
+5. Security workflow and CodeQL.
+6. English (US) prerequisite negative tests.
+7. x64 COM export and all-five-profile registration/activation checks.
+8. Installer compilation without warnings.
+9. Fresh-install, upgrade/reinstall and uninstall tests.
+10. Real Bengali typing E2E for all five layouts, including the actual Top Bar selection path.
+11. User-data preservation and TSF/COM cleanup verification.
+
+Any required FAIL, BLOCKED, SKIPPED, or UNVERIFIED gate must be resolved or explicitly reviewed before release approval. A passing run for an earlier commit is not evidence for the current candidate.
+
+## 4. Local Windows verification
+
+On a Windows 10/11 x64 build machine with Visual Studio Build Tools, Windows SDK, CMake, Ninja and Inno Setup 6:
+
+    scripts\build_windows.bat
+    scripts\build_installer.bat
+    certutil -hashfile dist\installer\Suborno-Setup-x64.exe SHA256
+
+Record the actual compiler/toolchain versions, CTest results, installer build output, and SHA-256 hash. Never invent or reuse a checksum from a different installer build.
+
+## 5. TSF language and layout acceptance
+
+Suborno registers five TSF profiles under the user's existing English (United States) language identity (LANGID 0x0409). Before release, verify:
+
+- The existing en-US language and standard US keyboard input method 0409:00000409 are present.
+- All five profile GUIDs register and can be activated under 0x0409.
+- The Top Bar, tray menu and Suborno Language Bar can select Borno, Avro, Khipro, National and Probhat.
+- No Bengali Windows language or language pack is installed.
+- Switching the active layout and typing into the supported applications works as documented.
+
+Do not introduce the old 0x0845 profile identity or require Win + Space for Suborno layout switching.
+
+## 6. Installer lifecycle and user-data protection
+
+Use clean Windows test accounts/VMs to verify fresh installation, in-place upgrade, reinstall, silent operation, and uninstall. Verify Restart Manager behavior when a Suborno DLL is locked. The installer must never force-close unrelated programs. In-place upgrades must fail closed when the TSF DLL cannot be released. Uninstall may queue the already-unregistered versioned TSF DLL for deletion at the next restart when Windows TSF hosts still hold it; CI must verify the `PendingFileRenameOperations` entry and successful COM/profile removal.
+
+The elevated machine-wide uninstaller must preserve per-user preferences, custom dictionaries and AppData. It removes only the `SubornoIME` Run value when it exactly matches this installation's `Suborno.exe --tray` command; values for other installations and unrelated startup programs must remain unchanged. Verify COM/TSF registrations are removed and application files are cleaned up.
+
+## 7. Release publication
+
+The GitHub Actions workflow .github/workflows/release.yml runs on tags matching v* or manual dispatch. It builds and tests the Windows package, compiles the Inno Setup installer without warnings, generates SHA256SUMS.txt and an SPDX SBOM, uploads the release artifact, and publishes a GitHub Release for a v* tag.
+
+Only create the release tag after all required evidence has been reviewed. The published release must include the x64 installer, checksum file, SBOM, release notes, and links to the exact source commit. Authenticode signing must be reported as pending unless a trusted publisher certificate and timestamp have actually been applied and verified.

@@ -4,7 +4,6 @@ on:
   push:
   pull_request:
 
-
 jobs:
   analyze:
     runs-on: ubuntu-latest
@@ -25,14 +24,14 @@ jobs:
 
       - name: Clang format check
         run: |
-          find src tests apps benchmarks -name '*.cpp' -o -name '*.h' | xargs clang-format --dry-run --Werror
+          find src tests apps benchmarks -type f \( -name '*.cpp' -o -name '*.h' \) ! -path 'tests/upstream_reference/*' -print0 | xargs -0 -r clang-format --dry-run --Werror
 
       - name: Clang tidy (portable code)
         run: |
           clang-tidy -p build/tests \
-            $(find src/core tests -name '*.cpp' ! -path '*windows*') \
-            --header-filter='(^|/)(engine|apps|platform)/' 2>&1 | tee /tmp/tidy-output.txt
+            $(find src/core src/application src/infrastructure apps/diagnostics tests -name '*.cpp' ! -path '*windows*') \
+            --header-filter='(^|/)(src|apps|tests)/' 2>&1 | tee /tmp/tidy-output.txt
           if grep -qE 'error:|warning:' /tmp/tidy-output.txt; then
-            echo "::error::Clang-tidy findings detected"
+            echo '::error::Clang-tidy findings detected'
             exit 1
           fi

@@ -42,21 +42,29 @@ size_t MatchConsonantClusterBackward(const std::u32string &u32, size_t endIdx) {
   return start;
 }
 
-// Synthesize composite kars: ে + া -> ো, ে + ৗ -> ৌ
+// Synthesize composite kars only when they belong to a Bengali consonant
+// cluster. The upstream rules preserve standalone ো and ৌ as separate signs.
 void NormalizeCompositeKars(std::u32string &u32) {
   std::u32string out;
   out.reserve(u32.size());
   for (size_t i = 0; i < u32.size(); ++i) {
     if (i + 1 < u32.size() && u32[i] == U'\u09C7') {
-      if (u32[i + 1] == U'\u09BE') {
-        out.push_back(U'\u09CB'); // ো
-        ++i;
-        continue;
-      }
-      if (u32[i + 1] == U'\u09D7') {
-        out.push_back(U'\u09CC'); // ৌ
-        ++i;
-        continue;
+      const bool hasClusterBefore = MatchConsonantClusterBackward(u32, i) < i;
+      const size_t clusterAfterEnd = MatchConsonantCluster(u32, i + 1);
+      const bool hasClusterAfter =
+          clusterAfterEnd > i + 1 && clusterAfterEnd < u32.size() &&
+          (u32[clusterAfterEnd] == U'\u09BE' || u32[clusterAfterEnd] == U'\u09D7');
+      if (hasClusterBefore || hasClusterAfter) {
+        if (u32[i + 1] == U'\u09BE') {
+          out.push_back(U'\u09CB'); // ো
+          ++i;
+          continue;
+        }
+        if (u32[i + 1] == U'\u09D7') {
+          out.push_back(U'\u09CC'); // ৌ
+          ++i;
+          continue;
+        }
       }
     }
     out.push_back(u32[i]);
@@ -64,11 +72,31 @@ void NormalizeCompositeKars(std::u32string &u32) {
   u32.swap(out);
 }
 
+// Match the exact kar-sign class used by the pinned upstream phala regex.
+// U+09D7 (ৗ) is intentionally excluded by that source rule.
+bool IsPhalaReorderableKar(char32_t c) {
+  switch (c) {
+  case U'\u09BE':
+  case U'\u09BF':
+  case U'\u09C0':
+  case U'\u09C1':
+  case U'\u09C2':
+  case U'\u09C3':
+  case U'\u09C7':
+  case U'\u09C8':
+  case U'\u09CB':
+  case U'\u09CC':
+    return true;
+  default:
+    return false;
+  }
+}
+
 // Reorder kar before phala: [kar] + (্র | ্য) -> (্র | ্য) + [kar]
 void ReorderPhalaAfterKar(std::u32string &u32) {
   size_t i = 0;
   while (i + 2 < u32.size()) {
-    if (IsBengaliKarSign(u32[i]) && u32[i + 1] == kBengaliHasanta &&
+    if (IsPhalaReorderableKar(u32[i]) && u32[i + 1] == kBengaliHasanta &&
         (u32[i + 2] == unicode::kBengaliRa || u32[i + 2] == unicode::kBengaliYa)) {
       const char32_t kar = u32[i];
       u32[i] = kBengaliHasanta;
@@ -89,17 +117,26 @@ struct RulePair {
 std::u32string
 ApplyLongestMatchRules(std::string_view asciiInput,
                        const std::unordered_map<std::string_view, std::u32string_view> &rules,
-                       size_t maxKeyLen) {
+                       size_t maxKeyLen, std::vector<std::string_view> *sourceKeys = nullptr) {
   std::u32string out;
   out.reserve(asciiInput.size());
+  if (sourceKeys != nullptr) {
+    sourceKeys->clear();
+    sourceKeys->reserve(asciiInput.size());
+  }
+
   size_t i = 0;
   while (i < asciiInput.size()) {
     bool matched = false;
     const size_t limit = std::min(maxKeyLen, asciiInput.size() - i);
     for (size_t len = limit; len > 0; --len) {
-      auto it = rules.find(asciiInput.substr(i, len));
+      const std::string_view key = asciiInput.substr(i, len);
+      const auto it = rules.find(key);
       if (it != rules.end()) {
         out.append(it->second);
+        if (sourceKeys != nullptr) {
+          sourceKeys->insert(sourceKeys->end(), it->second.size(), key);
+        }
         i += len;
         matched = true;
         break;
@@ -107,6 +144,9 @@ ApplyLongestMatchRules(std::string_view asciiInput,
     }
     if (!matched) {
       out.push_back(static_cast<unsigned char>(asciiInput[i]));
+      if (sourceKeys != nullptr) {
+        sourceKeys->push_back(asciiInput.substr(i, 1));
+      }
       ++i;
     }
   }
@@ -115,44 +155,35 @@ ApplyLongestMatchRules(std::string_view asciiInput,
 
 const std::unordered_map<std::string_view, std::u32string_view> &GetNationalMap() {
   static const std::unordered_map<std::string_view, std::u32string_view> kMap = {
-      {"\"", U"`"},        {"~", U"“"},        {"$", U"৳"},
-      {"&", U"ঁ"},          {"1", U"১"},        {"2", U"২"},
-      {"3", U"৩"},         {"4", U"৪"},        {"5", U"৫"},
-      {"6", U"৬"},         {"7", U"৭"},        {"8", U"৮"},
-      {"9", U"৯"},         {"0", U"০"},        {"\\", U"ৎ"},
-      {"|", U"ঃ"},         {"g~", U"~\u200C"}, {"gg", U"্\u200C"},
-      {"vZ", U"র\u200D্য"}, {"g1", U"৴"},       {"g!", U"ঀ"},
-      {"g2", U"৵"},        {"g3", U"৶"},       {"g#", U"ঽ"},
-      {"g4", U"৷"},        {"g$", U"৲"},       {"g5", U"৸"},
-      {"g%", U"ৄ"},         {"g6", U"ৠ"},       {"g^", U"ৠ"},
-      {"g7", U"৺"},        {"g&", U"ৼ"},       {"g8", U"ৡ"},
-      {"g*", U"ৣ"},         {"g9", U"ঌ"},       {"g(", U"ৢ"},
-      {"g0", U"৹"},        {"g)", U"৽"},       {"g-", U"×"},
-      {"g_", U"÷"},        {"gG", U"॥"},       {"g,", U"ৰ"},
-      {"g.", U"ৱ"},        {"gf", U"আ"},       {"gs", U"উ"},
-      {"gx", U"ো"},        {"gX", U"ঔ"},       {"gc", U"এ"},
-      {"gC", U"ঐ"},        {"ga", U"ঋ"},       {"gS", U"ঊ"},
-      {"gd", U"ই"},        {"gD", U"ঈ"},       {"Ff", U"আ"},
-      {"F", U"অ"},         {"q", U"ঙ"},        {"Q", U"ং"},
-      {"w", U"য"},         {"W", U"য়"},        {"e", U"ড"},
-      {"E", U"ঢ"},         {"r", U"প"},        {"R", U"ফ"},
-      {"t", U"ট"},         {"T", U"ঠ"},        {"y", U"চ"},
-      {"Y", U"ছ"},         {"u", U"জ"},        {"U", U"ঝ"},
-      {"i", U"হ"},         {"I", U"ঞ"},        {"o", U"গ"},
-      {"O", U"ঘ"},         {"p", U"ড়"},        {"P", U"ঢ়"},
-      {"h", U"ব"},         {"H", U"ভ"},        {"j", U"ক"},
-      {"J", U"খ"},         {"k", U"ত"},        {"K", U"থ"},
-      {"l", U"দ"},         {"L", U"ধ"},        {"v", U"র"},
-      {"V", U"ল"},         {"b", U"ন"},        {"B", U"ণ"},
-      {"n", U"স"},         {"N", U"ষ"},        {"m", U"ম"},
-      {"M", U"শ"},         {"sz", U"্রু"},       {"Sz", U"্রূ"},
-      {"z", U"্র"},         {"SZ", U"্যূ"},       {"sZ", U"্যু"},
-      {"Z", U"্য"},         {"G", U"।"},        {"g", U"্"},
+      {"\"", U"`"},       {"~", U"“"},       {"$", U"৳"},         {"&", U"ঁ"},
+      {"1", U"১"},        {"2", U"২"},       {"3", U"৩"},         {"4", U"৪"},
+      {"5", U"৫"},        {"6", U"৬"},       {"7", U"৭"},         {"8", U"৮"},
+      {"9", U"৯"},        {"0", U"০"},       {"\\", U"ৎ"},        {"|", U"ঃ"},
+      {"g~", U"~\u200C"}, {"gg", U"্\u200C"}, {"vZ", U"র\u200D্য"}, {"g!", U"ঀ"},
+      {"g#", U"ঽ"},
+
+      {"g%", U"ৄ"},        {"g^", U"ৠ"},
+
+      {"g*", U"ৣ"},        {"g(", U"ৢ"},       {"g)", U"৽"},        {"g-", U"×"},
+      {"g_", U"÷"},       {"gG", U"॥"},      {"g,", U"ৰ"},        {"g.", U"ৱ"},
+      {"gf", U"আ"},       {"gs", U"উ"},      {"gx", U"ো"},        {"gX", U"ঔ"},
+      {"gc", U"এ"},       {"gC", U"ঐ"},      {"ga", U"ঋ"},        {"gS", U"ঊ"},
+      {"gd", U"ই"},       {"gD", U"ঈ"},      {"Ff", U"আ"},        {"F", U"অ"},
+      {"q", U"ঙ"},        {"Q", U"ং"},       {"w", U"য"},         {"W", U"য়"},
+      {"e", U"ড"},        {"E", U"ঢ"},       {"r", U"প"},         {"R", U"ফ"},
+      {"t", U"ট"},        {"T", U"ঠ"},       {"y", U"চ"},         {"Y", U"ছ"},
+      {"u", U"জ"},        {"U", U"ঝ"},       {"i", U"হ"},         {"I", U"ঞ"},
+      {"o", U"গ"},        {"O", U"ঘ"},       {"p", U"ড়"},         {"P", U"ঢ়"},
+      {"h", U"ব"},        {"H", U"ভ"},       {"j", U"ক"},         {"J", U"খ"},
+      {"k", U"ত"},        {"K", U"থ"},       {"l", U"দ"},         {"L", U"ধ"},
+      {"v", U"র"},        {"V", U"ল"},       {"b", U"ন"},         {"B", U"ণ"},
+      {"n", U"স"},        {"N", U"ষ"},       {"m", U"ম"},         {"M", U"শ"},
+      {"sz", U"্রু"},       {"Sz", U"্রূ"},      {"z", U"্র"},         {"SZ", U"্যূ"},
+      {"sZ", U"্যু"},       {"Z", U"্য"},       {"G", U"।"},         {"g", U"্"},
       {"A", U"\uE001"}, // Sentinel for post-base Reph marker (moved before cluster)
-      {"a", U"ৃ"},          {"s", U"ু"},         {"S", U"ূ"},
-      {"D", U"ী"},         {"x", U"ও"},        {"X", U"ৗ"},
-      {"f", U"া"},         {"c", U"ে"},        {"C", U"ৈ"},
-      {"d", U"ি"},
+      {"a", U"ৃ"},         {"s", U"ু"},        {"S", U"ূ"},          {"D", U"ী"},
+      {"x", U"ও"},        {"X", U"ৗ"},       {"f", U"া"},         {"c", U"ে"},
+      {"C", U"ৈ"},        {"d", U"ি"},
   };
   return kMap;
 }
@@ -179,25 +210,68 @@ const std::unordered_map<std::string_view, std::u32string_view> &GetProbhatMap()
 }
 
 // Moves Traditional pre-base kars (ি, ে, ৈ) placed BEFORE a consonant cluster to AFTER it.
-void ApplyTraditionalPreBaseKarReordering(std::u32string &u32) {
+bool IsEarlyNationalConsonantKey(std::string_view key) {
+  constexpr std::string_view kEarlyKeys = "qQwWeErRtTyYuUiIoOpPhHjJkKlLvVbBnNmM";
+  return key.size() == 1 && kEarlyKeys.find(key.front()) != std::string_view::npos;
+}
+
+bool IsEarlyProbhatConsonantKey(std::string_view key) {
+  constexpr std::string_view kEarlyKeys = "qQwWeErRtTyYuUIoOpPhHjJkKlLvVbBnNmMzZGgf|";
+  return key.size() == 1 && kEarlyKeys.find(key.front()) != std::string_view::npos;
+}
+
+bool IsTraditionalPreBaseKey(std::string_view key, bool probhat) {
+  if (key.size() != 1) {
+    return false;
+  }
+  constexpr std::string_view kNationalKeys = "cCd";
+  constexpr std::string_view kProbhatKeys = "i[{";
+  const std::string_view allowed = probhat ? kProbhatKeys : kNationalKeys;
+  return allowed.find(key.front()) != std::string_view::npos;
+}
+
+// The upstream regex engine applies traditional pre-base rules at a specific
+// point in its ordered rule list. Preserve the source key for each emitted
+// code point so a later-mapped key (for example Probhat c -> চ) is not
+// incorrectly treated as a consonant when an earlier regex ran.
+void ApplyTraditionalPreBaseKarReordering(std::u32string &u32,
+                                          const std::vector<std::string_view> &sourceKeys,
+                                          bool probhat) {
   std::u32string out;
   out.reserve(u32.size());
   size_t i = 0;
   while (i < u32.size()) {
     const char32_t c = u32[i];
+    const bool hasSourcePair = i + 1 < sourceKeys.size();
+    const bool preBaseKey = hasSourcePair && IsTraditionalPreBaseKey(sourceKeys[i], probhat);
+    const bool preBaseRuleWasReachable =
+        preBaseKey && (probhat ? IsEarlyProbhatConsonantKey(sourceKeys[i + 1])
+                               : IsEarlyNationalConsonantKey(sourceKeys[i + 1]));
+    const bool followedByRephMarker =
+        hasSourcePair && i + 1 < u32.size() && u32[i + 1] == U'\uE001' &&
+        ((probhat && sourceKeys[i + 1] == "|") || (!probhat && sourceKeys[i + 1] == "A"));
+    if ((c == U'\u09BF' || c == U'\u09C7' || c == U'\u09C8') && followedByRephMarker &&
+        preBaseKey) {
+      // Upstream converts A / | to RA+virama before running the traditional
+      // pre-base regex. Model that generated consonant here, then preserve the
+      // trailing virama after moving the kar.
+      out.push_back(U'\u09B0');
+      out.push_back(c);
+      out.push_back(kBengaliHasanta);
+      i += 2;
+      continue;
+    }
     if ((c == U'\u09BF' || c == U'\u09C7' || c == U'\u09C8') && i + 1 < u32.size() &&
-        IsBengaliConsonant(u32[i + 1])) {
+        IsBengaliConsonant(u32[i + 1]) && preBaseRuleWasReachable) {
       const size_t clusterEnd = MatchConsonantCluster(u32, i + 1);
-      // Append consonant cluster
       out.append(u32, i + 1, clusterEnd - (i + 1));
-      // Check if Traditional composite ো (ে + cluster + া) or ৌ (ে + cluster + ৗ)
       if (c == U'\u09C7' && clusterEnd < u32.size() && u32[clusterEnd] == U'\u09BE') {
-        out.push_back(U'\u09CB'); // ো
+        out.push_back(U'\u09CB');
         i = clusterEnd + 1;
         continue;
       }
       if (c == U'\u09C7' && clusterEnd < u32.size() && u32[clusterEnd] == U'\u09D7') {
-        out.push_back(U'\u09CC'); // ৌ
+        out.push_back(U'\u09CC');
         i = clusterEnd + 1;
         continue;
       }
@@ -212,19 +286,55 @@ void ApplyTraditionalPreBaseKarReordering(std::u32string &u32) {
 }
 
 // Moves Reph sentinel (U+E001) placed after consonant cluster (and optional kar) to BEFORE cluster.
-void ApplyRephReordering(std::u32string &u32) {
+// Upstream Probhat processes the reph regex before some consonant mappings.
+// Therefore a reph marker after a key mapped later (for example c -> চ) remains
+// a suffix, while a marker after an already-mapped consonant is moved before it.
+bool IsEarlyProbhatRephKey(char key) {
+  constexpr std::string_view kEarlyKeys = "qQwWeErRtTyYuUIoOpPhHjJkKlLvVbBnNmMzZGg";
+  return kEarlyKeys.find(key) != std::string_view::npos;
+}
+
+void ApplyRephReordering(std::u32string &u32, std::string_view asciiInput, bool probhat) {
+  std::vector<bool> markerShouldMove;
+  if (probhat) {
+    for (size_t i = 0; i < asciiInput.size(); ++i) {
+      if (asciiInput[i] == '|') {
+        markerShouldMove.push_back(i > 0 && IsEarlyProbhatRephKey(asciiInput[i - 1]));
+      }
+    }
+  }
+
+  size_t markerIndex = 0;
   for (size_t i = 0; i < u32.size(); ++i) {
-    if (u32[i] != U'\uE001')
+    if (u32[i] != U'\uE001') {
       continue;
+    }
+
+    // National's A rules move reph only when a consonant cluster exists.
+    // Probhat's upstream order additionally requires an early-mapped key.
+    const bool shouldMove =
+        !probhat || (markerIndex < markerShouldMove.size() && markerShouldMove[markerIndex]);
+    ++markerIndex;
+    if (!shouldMove) {
+      u32.replace(i, 1, U"র্");
+      ++i;
+      continue;
+    }
+
     size_t anchor = i;
     if (anchor > 0 && IsBengaliKarSign(u32[anchor - 1])) {
       --anchor;
     }
     const size_t clusterStart = MatchConsonantClusterBackward(u32, anchor);
-    // Replace sentinel at i and insert র্ (র + ্) at clusterStart
+    if (clusterStart == anchor) {
+      u32.replace(i, 1, U"র্");
+      ++i;
+      continue;
+    }
+
     u32.erase(i, 1);
     u32.insert(clusterStart, U"র্");
-    ++i; // Account for 2 inserted code points minus 1 erased
+    ++i;
   }
 }
 
@@ -242,13 +352,14 @@ void ReorderCandrabinduBeforeAakar(std::u32string &u32) {
 std::string FixedLayouts::ConvertNational(std::string_view asciiInput, TypingStyle style) {
   if (asciiInput.empty())
     return "";
-  std::u32string u32 = ApplyLongestMatchRules(asciiInput, GetNationalMap(), 2);
+  std::vector<std::string_view> sourceKeys;
+  std::u32string u32 = ApplyLongestMatchRules(asciiInput, GetNationalMap(), 2, &sourceKeys);
   if (style == TypingStyle::Traditional) {
-    ApplyTraditionalPreBaseKarReordering(u32);
+    ApplyTraditionalPreBaseKarReordering(u32, sourceKeys, false);
   }
   NormalizeCompositeKars(u32);
   ReorderCandrabinduBeforeAakar(u32);
-  ApplyRephReordering(u32);
+  ApplyRephReordering(u32, asciiInput, false);
   ReorderPhalaAfterKar(u32);
   return unicode::Utf32ToUtf8(u32);
 }
@@ -256,12 +367,13 @@ std::string FixedLayouts::ConvertNational(std::string_view asciiInput, TypingSty
 std::string FixedLayouts::ConvertProbhat(std::string_view asciiInput, TypingStyle style) {
   if (asciiInput.empty())
     return "";
-  std::u32string u32 = ApplyLongestMatchRules(asciiInput, GetProbhatMap(), 2);
+  std::vector<std::string_view> sourceKeys;
+  std::u32string u32 = ApplyLongestMatchRules(asciiInput, GetProbhatMap(), 2, &sourceKeys);
   if (style == TypingStyle::Traditional) {
-    ApplyTraditionalPreBaseKarReordering(u32);
+    ApplyTraditionalPreBaseKarReordering(u32, sourceKeys, true);
   }
   NormalizeCompositeKars(u32);
-  ApplyRephReordering(u32);
+  ApplyRephReordering(u32, asciiInput, true);
   ReorderPhalaAfterKar(u32);
   return unicode::Utf32ToUtf8(u32);
 }

@@ -1,0 +1,114 @@
+#requires -Version 5.1
+[CmdletBinding()]
+param(
+  [Parameter(Mandatory = $true)]
+  [string]$InstallDir,
+
+  [Parameter(Mandatory = $true)]
+  [string]$LockHolderPath
+)
+
+$ErrorActionPreference = "Stop"
+$installDir = (Resolve-Path -LiteralPath $InstallDir).Path
+$lockHolder = (Resolve-Path -LiteralPath $LockHolderPath).Path
+$uninstaller = Join-Path $installDir "unins000.exe"
+$dllPath = Join-Path $installDir "SubornoTSF-1.0.8.dll"
+$appPath = Join-Path $installDir "Suborno.exe"
+$clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+$profileGuids = @(
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
+)
+$inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
+$profileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409"
+$pendingOperationsKey = "Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager"
+$uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall-locked-dll.log"
+$lockProcess = $null
+
+try {
+  foreach ($requiredPath in @($uninstaller, $dllPath, $appPath, $lockHolder)) {
+    if (-not (Test-Path -LiteralPath $requiredPath)) {
+      throw "Required locked-uninstall test file is missing: $requiredPath"
+    }
+  }
+
+  # Hold a real LoadLibrary reference to the installed TSF DLL. The lock-holder
+  # refuses shutdown so this test proves the uninstaller does not kill clients.
+  $lockArguments = '"' + $dllPath + '" --refuse-shutdown'
+  $lockProcess = Start-Process -FilePath $lockHolder -ArgumentList $lockArguments -PassThru
+  $startupDeadline = [DateTime]::UtcNow.AddSeconds(15)
+  do {
+    Start-Sleep -Milliseconds 100
+    $lockProcess.Refresh()
+  } while (-not $lockProcess.HasExited -and
+           $lockProcess.MainWindowHandle -eq [IntPtr]::Zero -and
+           [DateTime]::UtcNow -lt $startupDeadline)
+
+  if ($lockProcess.HasExited -or $lockProcess.MainWindowHandle -eq [IntPtr]::Zero) {
+    throw "The TSF DLL GUI lock-holder did not create a live top-level window."
+  }
+  Write-Host "[INFO] TSF DLL is held by GUI lock-holder PID $($lockProcess.Id)."
+
+  $uninstallArguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
+  $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArguments -Wait -PassThru
+  if (Test-Path -LiteralPath $uninstallLog) {
+    Get-Content -LiteralPath $uninstallLog -Tail 120
+  }
+  if ($uninstall.ExitCode -ne 0) {
+    throw "Silent uninstall failed while the TSF DLL was held (exit $($uninstall.ExitCode))."
+  }
+
+  $lockProcess.Refresh()
+  if ($lockProcess.HasExited) {
+    throw "Uninstall terminated the TSF DLL lock-holder; unrelated TSF clients must remain open."
+  }
+
+  if (Test-Path -LiteralPath $appPath) {
+    throw "Suborno.exe remains after successful uninstall: $appPath"
+  }
+  if (Test-Path -LiteralPath $inprocPath) {
+    throw "Uninstall left the Suborno COM InProcServer32 registration."
+  }
+  foreach ($guid in $profileGuids) {
+    if (Test-Path -LiteralPath (Join-Path $profileRoot $guid)) {
+      throw "Uninstall left TSF profile registration $guid."
+    }
+  }
+
+  if (-not (Test-Path -LiteralPath $dllPath)) {
+    throw "The held TSF DLL disappeared while the lock-holder still owned its LoadLibrary reference."
+  }
+  $pending = Get-ItemProperty -LiteralPath $pendingOperationsKey -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue
+  $pendingEntries = if ($pending) { @($pending.PendingFileRenameOperations) } else { @() }
+  $dllQueued = @($pendingEntries | Where-Object {
+    $_ -and $_.IndexOf("SubornoTSF-1.0.8.dll", [StringComparison]::OrdinalIgnoreCase) -ge 0
+  }).Count -gt 0
+  if (-not $dllQueued) {
+    throw "The locked TSF DLL remains on disk but is not queued in PendingFileRenameOperations."
+  }
+
+  Write-Host "[PASS] Silent uninstall completed while the TSF DLL was still mapped."
+  Write-Host "[PASS] Lock-holder remained alive; no unrelated process was terminated."
+  Write-Host "[PASS] COM registration and all five 0x0409 profiles were removed."
+  Write-Host "[PASS] Locked SubornoTSF-1.0.8.dll is queued for deletion at the next Windows restart."
+}
+catch {
+  Write-Error $_
+  exit 1
+}
+finally {
+  if ($null -ne $lockProcess) {
+    $lockProcess.Refresh()
+    if (-not $lockProcess.HasExited) {
+      [void]$lockProcess.CloseMainWindow()
+      if (-not $lockProcess.WaitForExit(10000)) {
+        Stop-Process -Id $lockProcess.Id -Force -ErrorAction SilentlyContinue
+        [void]$lockProcess.WaitForExit(5000)
+      }
+    }
+    $lockProcess.Dispose()
+  }
+}
