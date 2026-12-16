@@ -43,7 +43,7 @@ jobs:
 
   windows-x64-full-build-test-and-installer:
     name: Windows x64 C++23 Build, COM/TSF, GUI & Installer Tests
-    runs-on: windows-latest
+    runs-on: windows-11
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -176,9 +176,9 @@ jobs:
           path: dist/installer/Suborno-Setup-x64.exe
 
   windows-x64-wordpad-typing:
-    name: Windows Server 2022 WordPad real-keyboard typing E2E
+    name: Windows 11 WordPad real-keyboard typing E2E
     needs: windows-x64-full-build-test-and-installer
-    runs-on: windows-2022
+    runs-on: windows-11
     timeout-minutes: 10
     steps:
       - name: Checkout repository
@@ -247,9 +247,9 @@ jobs:
           if-no-files-found: warn
 
   windows-x64-installer-e2e:
-    name: Windows x64 1.0.7 fresh install, TSF typing, desktop apps & uninstall E2E
+    name: Windows x64 fresh install, TSF typing, desktop apps & uninstall E2E
     needs: windows-x64-full-build-test-and-installer
-    runs-on: windows-latest
+    runs-on: windows-11
     timeout-minutes: 30
     steps:
       - name: Checkout repository for desktop application test scripts

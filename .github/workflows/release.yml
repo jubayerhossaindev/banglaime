@@ -12,7 +12,7 @@ permissions:
 jobs:
   release-windows-x64:
     name: Build, Verify & Release Suborno-Setup-x64.exe
-    runs-on: windows-latest
+    runs-on: windows-11
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
