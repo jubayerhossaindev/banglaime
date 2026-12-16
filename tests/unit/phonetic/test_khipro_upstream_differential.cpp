@@ -13,7 +13,7 @@
 namespace {
 
 std::string ReadKhiproSpec() {
-  std::ifstream file(suborno::test::AssetPath("layouts/bn-khipro.mim"), std::ios::binary);
+  std::ifstream file(suborno::test::AssetPath("layouts/phonetic/bn-khipro.mim"), std::ios::binary);
   EXPECT_TRUE(file.good());
   return std::string(std::istreambuf_iterator<char>(file),
                      std::istreambuf_iterator<char>());
