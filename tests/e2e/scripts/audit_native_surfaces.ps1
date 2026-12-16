@@ -39,6 +39,7 @@ public static class BanglaAuditNative {
  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
  [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
  [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll")] private static extern IntPtr SetFocus(IntPtr h);
  [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] private static extern void mouse_event(uint f,uint x,uint y,uint d,UIntPtr e);
@@ -63,6 +64,7 @@ public static class BanglaAuditNative {
  public static void PressKey(byte k){keybd_event(k,0,0,UIntPtr.Zero);Thread.Sleep(30);keybd_event(k,0,2,UIntPtr.Zero);Thread.Sleep(80);}
  public static int ForegroundPid(){uint p=0;IntPtr h=GetForegroundWindow();if(h!=IntPtr.Zero)GetWindowThreadProcessId(h,out p);return (int)p;}
  public static bool Focus(long h){return SetForegroundWindow(new IntPtr(h));}
+ public static void FocusControl(long h){SetFocus(new IntPtr(h));}
  public static IntPtr FirstEdit(long h){return FindWindowEx(new IntPtr(h),IntPtr.Zero,"EDIT",null);}
  public static IntPtr DialogItem(long h,int id){return GetDlgItem(new IntPtr(h),id);}
  public static bool SetText(long h,string t){return SetWindowText(new IntPtr(h),t);}
@@ -158,6 +160,7 @@ function Stop-AppScenario{
 function Invoke-SettingsAudit($w){
  $tabs=@(@{n="General";x=74;y=70},@{n="Interface";x=74;y=114},@{n="Topbar";x=74;y=158},@{n="Input";x=74;y=202})
  foreach($t in $tabs){Click-Dip $w $t.x $t.y;Start-Sleep -Milliseconds 120;$s=Save-WindowShot $w ("settings-"+$t.n.ToLowerInvariant()+".png");Add-Result ("SETTINGS-TAB-"+$t.n.ToUpperInvariant()) ("Settings "+$t.n+" tab") "PASS" "Tab selected by physical click and captured." 0 @($s)}
+ Click-Dip $w 74 114
  foreach($p in @(@(250,194),@(500,194),@(220,316),@(450,316),@(260,356),@(440,356),@(250,396))){
   Click-Dip $w $p[0] $p[1];Click-Dip $w $p[0] $p[1]
  }
@@ -243,7 +246,7 @@ function Invoke-LayoutEditorAudit($w){
  [BanglaAuditNative]::SetText($key.ToInt64(),"")|Out-Null;[BanglaAuditNative]::SetText($value.ToInt64(),"")|Out-Null
  Click-Dip $w 499 311;$s=Save-WindowShot $w "layout-editor-empty-rule.png";Add-Result "LAYOUT-EDITOR-EMPTY-RULE" "Layout Editor empty rule validation" "PASS" "Add Rule clicked with empty inputs; validation feedback captured." 0 @($s)
  [BanglaAuditNative]::SetText($key.ToInt64(),"audit-only")|Out-Null;Click-Dip $w 499 311;$s=Save-WindowShot $w "layout-editor-partial-rule.png";Add-Result "LAYOUT-EDITOR-PARTIAL-RULE" "Layout Editor partial rule validation" "PASS" "Add Rule clicked with one field missing; validation state captured." 0 @($s)
- [BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 120
+ [BanglaAuditNative]::Focus([long]$w.Hwnd)|Out-Null;[BanglaAuditNative]::FocusControl([long]$w.Hwnd);[BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 120
  $n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoLayoutEditorWindow" -and $_.Visible}).Count;if($n){throw "Escape did not dismiss Layout Editor."}
  Add-Result "LAYOUT-EDITOR-ESCAPE" "Layout Editor Escape dismissal" "PASS" "Escape hid the editor."
 }
@@ -252,7 +255,7 @@ function Invoke-SyncTypeAudit($w){
  Set-Clipboard -Value "SUBORNO_AUDIT_SENTINEL";Click-Dip $w 180 379;Start-Sleep -Milliseconds 200;$value=Get-Clipboard -Raw -ErrorAction Stop
  if($value -notmatch '^(?:\d{1,3}\.){3}\d{1,3}$'){throw "Copy IP clipboard did not return IPv4: '$value'."}
  $s=Save-WindowShot $w "synctype-copy-feedback.png";Add-Result "SYNCTYPE-COPY-IP" "SyncType IP clipboard readback" "PASS" "Clipboard returned $value." 0 @($s)
- [BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 100;$n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoSyncTypeWindow" -and $_.Visible}).Count;if($n){throw "Escape did not hide SyncType."}
+ [BanglaAuditNative]::Focus([long]$w.Hwnd)|Out-Null;[BanglaAuditNative]::FocusControl([long]$w.Hwnd);[BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 100;$n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoSyncTypeWindow" -and $_.Visible}).Count;if($n){throw "Escape did not hide SyncType."}
  Add-Result "SYNCTYPE-ESCAPE" "SyncType Escape dismissal" "PASS" "Escape hid SyncType."
 }
 function Invoke-AboutAudit($w){
@@ -268,15 +271,15 @@ function Invoke-AboutAudit($w){
  $txt=[BanglaAuditNative]::GetText($edit.ToInt64());if($txt.Length -lt 100){throw "Third-party notices text too short."}
  Add-Result "ABOUT-THIRD-PARTY-CONTENT" "Third-party notices viewer content" "PASS" "Read $($txt.Length) characters from its edit control." 0 @($s)
  [BanglaAuditNative]::Close([long]$oss.Hwnd);Start-Sleep -Milliseconds 120
- [BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 100;$n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoModernAboutWindow" -and $_.Visible}).Count;if($n){throw "Escape did not hide About."}
+ [BanglaAuditNative]::Focus([long]$w.Hwnd)|Out-Null;[BanglaAuditNative]::FocusControl([long]$w.Hwnd);[BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 100;$n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoModernAboutWindow" -and $_.Visible}).Count;if($n){throw "Escape did not hide About."}
  Add-Result "ABOUT-ESCAPE" "About Escape dismissal" "PASS" "Escape hid About."
 }
 function Invoke-TopbarAudit($w){
  $s=Save-WindowShot $w "topbar-default.png";Add-Result "TOPBAR-DEFAULT" "Top Bar initial state" "PASS" "Visible Top Bar captured." 0 @($s)
  Click-Dip $w 22 19;Click-Dip $w 22 19;Add-Result "TOPBAR-SHIELD" "Top Bar shield toggle" "PASS" "Shield was clicked twice to restore initial state."
- Click-Dip $w 90 19;$m=Wait-Menu $script:CurrentProcess.Id;$s=Save-WindowShot $m "topbar-layout-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-LAYOUT-MENU" "Top Bar layout menu" "PASS" "Menu opened, screenshot captured and Escape dismissed it." 0 @($s)
- Click-Dip $w 156 19;$m=Wait-Menu $script:CurrentProcess.Id;$s=Save-WindowShot $m "topbar-tools-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-TOOLS-MENU" "Top Bar tools menu" "PASS" "Tools menu opened, captured and dismissed." 0 @($s)
- Click-Dip $w 196 19;$m=Wait-Menu $script:CurrentProcess.Id;$s=Save-WindowShot $m "topbar-close-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-CLOSE-MENU" "Top Bar close menu" "PASS" "Close menu opened, captured and dismissed." 0 @($s)
+ Click-Dip $w 90 19;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-layout-menu-uia.json";$s=Save-WindowShot $m "topbar-layout-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-LAYOUT-MENU" "Top Bar layout menu" "PASS" "Menu opened, screenshot captured and Escape dismissed it." 0 @($s)
+ Click-Dip $w 156 19;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-tools-menu-uia.json";$s=Save-WindowShot $m "topbar-tools-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-TOOLS-MENU" "Top Bar tools menu" "PASS" "Tools menu opened, captured and dismissed." 0 @($s)
+ Click-Dip $w 196 19;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-close-menu-uia.json";$s=Save-WindowShot $m "topbar-close-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-CLOSE-MENU" "Top Bar close menu" "PASS" "Close menu opened, captured and dismissed." 0 @($s)
 }
 function Invoke-Scenario([string]$id,[string]$arg,[string]$title,[scriptblock]$audit){
  $timer=[Diagnostics.Stopwatch]::StartNew()
