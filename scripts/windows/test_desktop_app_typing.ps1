@@ -822,11 +822,13 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
     $windowHandle=[IntPtr]::Zero
     if(!$KeepCurrentProfile){Activate-Profile $p}
     $null=Start-Process -FilePath $TerminalExe -ArgumentList $arguments
+    $windowProcessId = 0
     $until=[DateTime]::UtcNow.AddSeconds(30)
     do {
       foreach($candidateHandle in [SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal")){
         if(-not $existingWindowHandles.ContainsKey([string]$candidateHandle.ToInt64())){
           $windowHandle=$candidateHandle
+          $windowProcessId=[SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
           break
         }
       }
@@ -835,6 +837,9 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
     if($windowHandle -eq [IntPtr]::Zero){
       $visibleCount=([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal")).Count
       throw "Windows Terminal did not create a new top-level window for $($p.Name) within 30 seconds (visible Terminal windows: $visibleCount)."
+    }
+    if($windowProcessId -le 0) {
+      throw "Windows Terminal HWND $($windowHandle.ToInt64()) had no valid owning PID at discovery time; refusing to claim process cleanup."
     }
 
     try {
@@ -858,8 +863,8 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
       Write-TopbarProgress "Windows Terminal: PASS for $($p.Name)."
       Write-Host "[PASS] Windows Terminal - $($p.Name)"
     } finally {
-      $terminalWindowProcessId = [SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
-      $terminalProcessIsTestOwned = $terminalWindowProcessId -gt 0 -and
+      $terminalWindowProcessId = $windowProcessId
+      $terminalProcessIsTestOwned =
         $script:InitialWindowsTerminalProcessIds -notcontains $terminalWindowProcessId
       Write-Host "[TERMINAL CLEANUP] Requesting close for test window HWND $($windowHandle.ToInt64()), PID $terminalWindowProcessId."
       [SubornoPhysicalKeyboard]::CloseWindow($windowHandle)
