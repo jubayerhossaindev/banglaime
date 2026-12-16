@@ -92,21 +92,21 @@ function Add-Result{
  Add-Event "result" ($Id+" "+$Status+": "+$Details)
 }
 function Scale-Dip([int]$v,[int]$dpi){return [int][Math]::Floor((($v*$dpi)+48)/96)}
-function Get-AppWindows([int]$pid){return @([BanglaAuditNative]::WindowsForPid($pid))}
-function Wait-AppWindow([int]$pid,[string]$title,[int]$seconds=25){
+function Get-AppWindows([int]$processId){return @([BanglaAuditNative]::WindowsForPid($processId))}
+function Wait-AppWindow([int]$processId,[string]$title,[int]$seconds=25){
  $end=[DateTime]::UtcNow.AddSeconds($seconds)
- do{$w=@(Get-AppWindows $pid|Where-Object{$_.Visible -and $_.Title -like ("*"+$title+"*")}|Select-Object -First 1);if($w.Count){return $w[0]};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $end)
- $seen=@(Get-AppWindows $pid|ForEach-Object{"$($_.Title) [$($_.ClassName)]"}) -join "; "
+ do{$w=@(Get-AppWindows $processId|Where-Object{$_.Visible -and $_.Title -like ("*"+$title+"*")}|Select-Object -First 1);if($w.Count){return $w[0]};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $end)
+ $seen=@(Get-AppWindows $processId|ForEach-Object{"$($_.Title) [$($_.ClassName)]"}) -join "; "
  throw "Window '$title' not found. Seen: $seen"
 }
-function Wait-Menu([int]$pid){
+function Wait-Menu([int]$processId){
  $end=[DateTime]::UtcNow.AddSeconds(6)
- do{$m=@([BanglaAuditNative]::WindowsForClass("SubornoThemedMenuPopup")|Where-Object{$_.Visible -and $_.Pid -eq $pid});if($m.Count){return $m[0]};Start-Sleep -Milliseconds 80}while([DateTime]::UtcNow -lt $end)
+ do{$m=@([BanglaAuditNative]::WindowsForClass("SubornoThemedMenuPopup")|Where-Object{$_.Visible -and $_.Pid -eq $processId});if($m.Count){return $m[0]};Start-Sleep -Milliseconds 80}while([DateTime]::UtcNow -lt $end)
  throw "SubornoThemedMenuPopup did not appear."
 }
-function Wait-NoMenu([int]$pid){
+function Wait-NoMenu([int]$processId){
  $end=[DateTime]::UtcNow.AddSeconds(5)
- do{$m=@([BanglaAuditNative]::WindowsForClass("SubornoThemedMenuPopup")|Where-Object{$_.Visible -and $_.Pid -eq $pid});if(-not $m.Count){return};Start-Sleep -Milliseconds 80}while([DateTime]::UtcNow -lt $end)
+ do{$m=@([BanglaAuditNative]::WindowsForClass("SubornoThemedMenuPopup")|Where-Object{$_.Visible -and $_.Pid -eq $processId});if(-not $m.Count){return};Start-Sleep -Milliseconds 80}while([DateTime]::UtcNow -lt $end)
  throw "Themed menu did not dismiss."
 }
 function Click-Screen([int]$x,[int]$y){[BanglaAuditNative]::Click($x,$y);Add-Event "mouse-click" "screen=$x,$y"}
@@ -243,10 +243,10 @@ function Invoke-OskAudit($w){
 }
 function Invoke-LayoutEditorAudit($w){
  $s=Save-WindowShot $w "layout-editor-default.png";Add-Result "LAYOUT-EDITOR-DEFAULT" "Layout Editor initial state" "PASS" "Initial editor captured." 0 @($s)
- $input=[BanglaAuditNative]::DialogItem([long]$w.Hwnd,6001);$key=[BanglaAuditNative]::DialogItem([long]$w.Hwnd,6002);$value=[BanglaAuditNative]::DialogItem([long]$w.Hwnd,6003)
- if($input -eq [IntPtr]::Zero -or $key -eq [IntPtr]::Zero -or $value -eq [IntPtr]::Zero){throw "Expected Layout Editor EDIT controls 6001/6002/6003 were not found."}
- [BanglaAuditNative]::SetText($input.ToInt64(),"ami bangla likhchi")|Out-Null
- if([BanglaAuditNative]::GetText($input.ToInt64()) -ne "ami bangla likhchi"){throw "Layout Editor test input did not retain text."}
+ $testInputEdit=[BanglaAuditNative]::DialogItem([long]$w.Hwnd,6001);$key=[BanglaAuditNative]::DialogItem([long]$w.Hwnd,6002);$value=[BanglaAuditNative]::DialogItem([long]$w.Hwnd,6003)
+ if($testInputEdit -eq [IntPtr]::Zero -or $key -eq [IntPtr]::Zero -or $value -eq [IntPtr]::Zero){throw "Expected Layout Editor EDIT controls 6001/6002/6003 were not found."}
+ [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"ami bangla likhchi")|Out-Null
+ if([BanglaAuditNative]::GetText($testInputEdit.ToInt64()) -ne "ami bangla likhchi"){throw "Layout Editor test input did not retain text."}
  $s=Save-WindowShot $w "layout-editor-preview-input.png";Add-Result "LAYOUT-EDITOR-LIVE-INPUT" "Layout Editor live test input" "PASS" "Native edit control accepted input and preview screenshot was captured." 0 @($s)
  foreach($p in @(@(70,"borno"),@(174,"avro"),@(278,"khipro"),@(382,"national"),@(486,"probhat"))){Click-Dip $w $p[0] 71;$s=Save-WindowShot $w ("layout-editor-"+$p[1]+".png");Add-Result ("LAYOUT-EDITOR-"+$p[1].ToUpperInvariant()) ("Layout Editor "+$p[1]+" pill") "PASS" "Layout pill clicked and resulting state captured." 0 @($s)}
  [BanglaAuditNative]::SetText($key.ToInt64(),"")|Out-Null;[BanglaAuditNative]::SetText($value.ToInt64(),"")|Out-Null
