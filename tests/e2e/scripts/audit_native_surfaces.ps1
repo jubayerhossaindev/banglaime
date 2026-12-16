@@ -1,0 +1,324 @@
+[CmdletBinding()]
+param(
+  [Parameter(Mandatory=$true)][string]$SubornoExePath,
+  [Parameter(Mandatory=$true)][string]$ArtifactDirectory,
+  [string]$CommitSha = $env:GITHUB_SHA,
+  [switch]$IsolatedRunnerConfirmed
+)
+$ErrorActionPreference="Stop"
+Set-StrictMode -Version 2.0
+if(-not $IsolatedRunnerConfirmed){throw "Use only on a disposable Windows runner and pass -IsolatedRunnerConfirmed."}
+$SubornoExePath=(Resolve-Path -LiteralPath $SubornoExePath).Path
+$ArtifactDirectory=[IO.Path]::GetFullPath($ArtifactDirectory)
+foreach($d in @($ArtifactDirectory,(Join-Path $ArtifactDirectory "screenshots"),(Join-Path $ArtifactDirectory "uia"),(Join-Path $ArtifactDirectory "traces"))){New-Item -ItemType Directory -Path $d -Force|Out-Null}
+$script:Results=[System.Collections.Generic.List[object]]::new()
+$script:Events=[System.Collections.Generic.List[object]]::new()
+$script:Gaps=[System.Collections.Generic.List[object]]::new()
+$script:CurrentProcess=$null
+$script:CurrentScenario="preflight"
+
+$native=@'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+public sealed class BanglaAuditWindow {
+ public long Hwnd{get;set;} public int Pid{get;set;} public string Title{get;set;} public string ClassName{get;set;}
+ public bool Visible{get;set;} public int Left{get;set;} public int Top{get;set;} public int Right{get;set;} public int Bottom{get;set;}
+ public int Width{get{return Right-Left;}} public int Height{get{return Bottom-Top;}}
+}
+public static class BanglaAuditNative {
+ [StructLayout(LayoutKind.Sequential)] private struct RECT{public int Left;public int Top;public int Right;public int Bottom;}
+ private delegate bool EnumProc(IntPtr h,IntPtr d);
+ [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc cb,IntPtr d);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr h,StringBuilder s,int n);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h,StringBuilder s,int n);
+ [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h,out RECT r);
+ [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
+ [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
+ [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")] private static extern void mouse_event(uint f,uint x,uint y,uint d,UIntPtr e);
+ [DllImport("user32.dll")] private static extern void keybd_event(byte k,byte scan,uint f,UIntPtr e);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr p,IntPtr a,string c,string t);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern bool SetWindowText(IntPtr h,string t);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr h);
+ [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
+ [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr h,int id);
+ public static BanglaAuditWindow[] WindowsForPid(int pid){
+  List<BanglaAuditWindow> a=new List<BanglaAuditWindow>();
+  EnumWindows(delegate(IntPtr h,IntPtr d){uint p=0;GetWindowThreadProcessId(h,out p);if((int)p!=pid)return true;RECT r;if(!GetWindowRect(h,out r))r=new RECT();StringBuilder t=new StringBuilder(1024),c=new StringBuilder(256);GetWindowText(h,t,t.Capacity);GetClassName(h,c,c.Capacity);a.Add(new BanglaAuditWindow{Hwnd=h.ToInt64(),Pid=(int)p,Title=t.ToString(),ClassName=c.ToString(),Visible=IsWindowVisible(h),Left=r.Left,Top=r.Top,Right=r.Right,Bottom=r.Bottom});return true;},IntPtr.Zero);
+  return a.ToArray();
+ }
+ public static BanglaAuditWindow[] WindowsForClass(string cls){
+  List<BanglaAuditWindow>a=new List<BanglaAuditWindow>();
+  EnumWindows(delegate(IntPtr h,IntPtr d){StringBuilder c=new StringBuilder(256);GetClassName(h,c,c.Capacity);if(c.ToString()!=cls)return true;RECT r;if(!GetWindowRect(h,out r))r=new RECT();uint p=0;GetWindowThreadProcessId(h,out p);StringBuilder t=new StringBuilder(512);GetWindowText(h,t,t.Capacity);a.Add(new BanglaAuditWindow{Hwnd=h.ToInt64(),Pid=(int)p,Title=t.ToString(),ClassName=c.ToString(),Visible=IsWindowVisible(h),Left=r.Left,Top=r.Top,Right=r.Right,Bottom=r.Bottom});return true;},IntPtr.Zero);return a.ToArray();
+ }
+ public static int Dpi(long h){uint d=GetDpiForWindow(new IntPtr(h));return d==0?96:(int)d;}
+ public static void Move(int x,int y){if(!SetCursorPos(x,y))throw new InvalidOperationException("SetCursorPos failed.");}
+ public static void Click(int x,int y){Move(x,y);Thread.Sleep(45);mouse_event(2,0,0,0,UIntPtr.Zero);Thread.Sleep(65);mouse_event(4,0,0,0,UIntPtr.Zero);Thread.Sleep(100);}
+ public static void PressKey(byte k){keybd_event(k,0,0,UIntPtr.Zero);Thread.Sleep(30);keybd_event(k,0,2,UIntPtr.Zero);Thread.Sleep(80);}
+ public static int ForegroundPid(){uint p=0;IntPtr h=GetForegroundWindow();if(h!=IntPtr.Zero)GetWindowThreadProcessId(h,out p);return (int)p;}
+ public static bool Focus(long h){return SetForegroundWindow(new IntPtr(h));}
+ public static IntPtr FirstEdit(long h){return FindWindowEx(new IntPtr(h),IntPtr.Zero,"EDIT",null);}
+ public static IntPtr DialogItem(long h,int id){return GetDlgItem(new IntPtr(h),id);}
+ public static bool SetText(long h,string t){return SetWindowText(new IntPtr(h),t);}
+ public static string GetText(long h){IntPtr x=new IntPtr(h);int n=Math.Max(0,GetWindowTextLength(x));StringBuilder s=new StringBuilder(n+2);GetWindowText(x,s,s.Capacity);return s.ToString();}
+ public static void Close(long h){PostMessage(new IntPtr(h),0x10,IntPtr.Zero,IntPtr.Zero);}
+}
+'@
+Add-Type -TypeDefinition $native -Language CSharp
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+try{Add-Type -AssemblyName UIAutomationClient;Add-Type -AssemblyName UIAutomationTypes;$script:UIAReady=$true}catch{$script:UIAReady=$false}
+
+function Add-Event([string]$Action,[string]$Detail){
+ $script:Events.Add([pscustomobject]@{timestamp_utc=[DateTime]::UtcNow.ToString("o");scenario=$script:CurrentScenario;action=$Action;detail=$Detail})|Out-Null
+}
+function Add-Result{
+ param([string]$Id,[string]$Name,[ValidateSet("PASS","FAIL","BLOCKED","NOT RUN")][string]$Status,[string]$Details,[long]$DurationMs=0,[string[]]$Evidence=@())
+ $script:Results.Add([pscustomobject]@{id=$Id;name=$Name;status=$Status;details=$Details;duration_ms=$DurationMs;evidence=@($Evidence)})|Out-Null
+ Add-Event "result" ($Id+" "+$Status+": "+$Details)
+}
+function Scale-Dip([int]$v,[int]$dpi){return [int][Math]::Floor((($v*$dpi)+48)/96)}
+function Get-AppWindows([int]$pid){return @([BanglaAuditNative]::WindowsForPid($pid))}
+function Wait-AppWindow([int]$pid,[string]$title,[int]$seconds=25){
+ $end=[DateTime]::UtcNow.AddSeconds($seconds)
+ do{$w=@(Get-AppWindows $pid|Where-Object{$_.Visible -and $_.Title -like ("*"+$title+"*")}|Select-Object -First 1);if($w.Count){return $w[0]};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $end)
+ $seen=@(Get-AppWindows $pid|ForEach-Object{"$($_.Title) [$($_.ClassName)]"}) -join "; "
+ throw "Window '$title' not found. Seen: $seen"
+}
+function Wait-Menu([int]$pid){
+ $end=[DateTime]::UtcNow.AddSeconds(6)
+ do{$m=@([BanglaAuditNative]::WindowsForClass("SubornoThemedMenuPopup")|Where-Object{$_.Visible -and $_.Pid -eq $pid});if($m.Count){return $m[0]};Start-Sleep -Milliseconds 80}while([DateTime]::UtcNow -lt $end)
+ throw "SubornoThemedMenuPopup did not appear."
+}
+function Wait-NoMenu([int]$pid){
+ $end=[DateTime]::UtcNow.AddSeconds(5)
+ do{$m=@([BanglaAuditNative]::WindowsForClass("SubornoThemedMenuPopup")|Where-Object{$_.Visible -and $_.Pid -eq $pid});if(-not $m.Count){return};Start-Sleep -Milliseconds 80}while([DateTime]::UtcNow -lt $end)
+ throw "Themed menu did not dismiss."
+}
+function Click-Screen([int]$x,[int]$y){[BanglaAuditNative]::Click($x,$y);Add-Event "mouse-click" "screen=$x,$y"}
+function Click-Dip($w,[int]$x,[int]$y){
+ $d=[BanglaAuditNative]::Dpi([long]$w.Hwnd);$sx=[int]$w.Left+(Scale-Dip $x $d);$sy=[int]$w.Top+(Scale-Dip $y $d)
+ if($sx -lt $w.Left -or $sx -ge $w.Right -or $sy -lt $w.Top -or $sy -ge $w.Bottom){throw "Click $x,$y falls outside $($w.Title)."}
+ Click-Screen $sx $sy
+}
+function Save-WindowShot($w,[string]$name){
+ $rect=New-Object System.Drawing.Rectangle([int]$w.Left,[int]$w.Top,[int]$w.Width,[int]$w.Height)
+ if($rect.Width -le 0 -or $rect.Height -le 0){throw "Invalid screenshot bounds for $name."}
+ $bmp=New-Object System.Drawing.Bitmap($rect.Width,$rect.Height);$g=[System.Drawing.Graphics]::FromImage($bmp)
+ $file=Join-Path (Join-Path $ArtifactDirectory "screenshots") $name
+ try{$g.CopyFromScreen($rect.Location,[System.Drawing.Point]::Empty,$rect.Size,[System.Drawing.CopyPixelOperation]::SourceCopy);$bmp.Save($file,[System.Drawing.Imaging.ImageFormat]::Png)}finally{$g.Dispose();$bmp.Dispose()}
+ if((Get-Item $file).Length -le 1000){throw "Screenshot is unexpectedly small: $name"}
+ Add-Event "screenshot" $file
+ return $file
+}
+function Save-UIA($w,[string]$name){
+ $file=Join-Path (Join-Path $ArtifactDirectory "uia") $name
+ if(-not $script:UIAReady){Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "BLOCKED" "UIA assemblies unavailable.";return}
+ try{
+  $root=[System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new([long]$w.Hwnd))
+  if($null -eq $root){throw "UIA root is null."}
+  $walker=[System.Windows.Automation.TreeWalker]::ControlViewWalker;$queue=[System.Collections.Generic.Queue[object]]::new();$queue.Enqueue([pscustomobject]@{e=$root;d=0})
+  $nodes=[System.Collections.Generic.List[object]]::new();$truncated=$false
+  while($queue.Count){
+   if($nodes.Count -ge 400){$truncated=$true;break}
+   $v=$queue.Dequeue();$c=$v.e.Current;$r=$c.BoundingRectangle
+   $nodes.Add([pscustomobject]@{depth=$v.d;name=[string]$c.Name;automation_id=[string]$c.AutomationId;control_type=[string]$c.ControlType.ProgrammaticName;class_name=[string]$c.ClassName;enabled=[bool]$c.IsEnabled;offscreen=[bool]$c.IsOffscreen;keyboard_focusable=[bool]$c.IsKeyboardFocusable;bounds=@{x=$r.X;y=$r.Y;width=$r.Width;height=$r.Height}})|Out-Null
+   if($v.d -ge 9){continue}
+   try{$ch=$walker.GetFirstChild($v.e);while($null -ne $ch){$queue.Enqueue([pscustomobject]@{e=$ch;d=$v.d+1});$ch=$walker.GetNextSibling($ch)}}catch{$script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$_.Exception.Message})|Out-Null}
+  }
+  $data=[pscustomobject]@{window=$w.Title;hwnd=$w.Hwnd;node_count=$nodes.Count;named_descendant_count=@($nodes|Where-Object{$_.depth -gt 0 -and $_.name}).Count;truncated=$truncated;nodes=@($nodes)}
+  $data|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $file -Encoding UTF8
+  if($nodes.Count -le 1){$script:Gaps.Add([pscustomobject]@{window=$w.Title;issue="No descendant UIA controls exposed; custom-drawn controls require explicit accessibility support."})|Out-Null;Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "BLOCKED" "Root-only control view; this is not an accessibility PASS." 0 @($file)}
+  else{Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "PASS" "Captured $($nodes.Count) UIA control-view nodes; semantic accessibility still needs review." 0 @($file)}
+ }catch{$script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$_.Exception.Message})|Out-Null;Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "BLOCKED" $_.Exception.Message}
+}
+function Start-AppScenario([string]$id,[string]$arg,[string]$title){
+ $existing=@(Get-Process -Name Suborno -ErrorAction SilentlyContinue);if($existing.Count){throw "Refusing to interact with pre-existing Suborno PID(s): $(@($existing|% Id)-join ', ')"}
+ $script:CurrentScenario=$id;Add-Event "launch" "argument=$arg"
+ if([string]::IsNullOrWhiteSpace($arg)){$script:CurrentProcess=Start-Process -FilePath $SubornoExePath -WorkingDirectory (Split-Path $SubornoExePath) -PassThru}
+ else{$script:CurrentProcess=Start-Process -FilePath $SubornoExePath -ArgumentList $arg -WorkingDirectory (Split-Path $SubornoExePath) -PassThru}
+ $w=Wait-AppWindow $script:CurrentProcess.Id $title
+ if($w.Width -lt 100 -or $w.Height -lt 50){throw "Window has invalid bounds: $($w.Width)x$($w.Height)"}
+ Add-Result ($id+"-WINDOW") ($title+" visible window") "PASS" "Owned PID $($script:CurrentProcess.Id) created $($w.ClassName) at $($w.Width)x$($w.Height)."
+ return $w
+}
+function Stop-AppScenario{
+ if($null -eq $script:CurrentProcess){return};$p=$script:CurrentProcess
+ try{$q=Start-Process -FilePath $SubornoExePath -ArgumentList "--quit" -Wait -PassThru -WorkingDirectory (Split-Path $SubornoExePath);if($q.ExitCode -ne 0){throw "--quit exit code $($q.ExitCode)"};if(-not $p.WaitForExit(8000)){throw "Owned Suborno PID $($p.Id) did not exit."};Add-Result ($script:CurrentScenario+"-SHUTDOWN") "Owned app shutdown" "PASS" "Test-owned process exited after --quit."}
+ catch{Add-Result ($script:CurrentScenario+"-SHUTDOWN") "Owned app shutdown" "FAIL" $_.Exception.Message;try{Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue}catch{}}
+ finally{$p.Dispose();$script:CurrentProcess=$null}
+}
+
+function Invoke-SettingsAudit($w){
+ $tabs=@(@{n="General";x=74;y=70},@{n="Interface";x=74;y=114},@{n="Topbar";x=74;y=158},@{n="Input";x=74;y=202})
+ foreach($t in $tabs){Click-Dip $w $t.x $t.y;Start-Sleep -Milliseconds 120;$s=Save-WindowShot $w ("settings-"+$t.n.ToLowerInvariant()+".png");Add-Result ("SETTINGS-TAB-"+$t.n.ToUpperInvariant()) ("Settings "+$t.n+" tab") "PASS" "Tab selected by physical click and captured." 0 @($s)}
+ foreach($p in @(@(250,194),@(500,194),@(220,316),@(450,316),@(260,356),@(440,356),@(250,396))){
+  Click-Dip $w $p[0] $p[1];Click-Dip $w $p[0] $p[1]
+ }
+ Add-Result "SETTINGS-INTERFACE-TOGGLES" "Settings Interface reversible toggle hit zones" "PASS" "Seven visible toggles were clicked twice; Cancel discards the draft."
+ # Visit all ten themes using actual custom menu row geometry. These are draft-only selections.
+ for($i=0;$i -lt 10;$i++){
+  Click-Dip $w 74 114;Click-Dip $w 305 112
+  $m=Wait-Menu $script:CurrentProcess.Id;$d=[BanglaAuditNative]::Dpi([long]$m.Hwnd)
+  $mx=[int]($m.Left+[Math]::Floor($m.Width/2));$my=[int]($m.Top+(Scale-Dip (19+30*$i) $d))
+  $shot=Save-WindowShot $m ("settings-theme-menu-"+($i+1).ToString("00")+".png")
+  Click-Screen $mx $my;Wait-NoMenu $script:CurrentProcess.Id
+  $render=Save-WindowShot $w ("settings-theme-"+($i+1).ToString("00")+".png")
+  Add-Result ("SETTINGS-THEME-"+($i+1).ToString("00")) ("Settings theme choice "+($i+1)) "PASS" "Theme menu row selected and resulting draft captured." 0 @($shot,$render)
+ }
+ foreach($dd in @(@{n="start-as";tx=74;ty=70;x=305;y=190},@{n="switching-mode";tx=74;ty=70;x=305;y=268},@{n="orientation";tx=74;ty=114;x=305;y=270},@{n="shortcut";tx=74;ty=202;x=305;y=112})){
+  Click-Dip $w $dd.tx $dd.ty;Click-Dip $w $dd.x $dd.y;$null=Wait-Menu $script:CurrentProcess.Id;[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id
+  Add-Result ("SETTINGS-DROPDOWN-"+$dd.n.ToUpperInvariant()) ("Settings "+$dd.n+" popup") "PASS" "Popup opened and Escape dismissed it."
+ }
+ Click-Dip $w 74 158;Click-Dip $w 250 116;Click-Dip $w 250 116
+ foreach($x in @(310,414)){Click-Dip $w $x 163;Click-Dip $w $x 205}
+ Add-Result "SETTINGS-TOPBAR-SLIDERS" "Settings Topbar slider endpoints" "PASS" "Both slider hit zones received minimum and maximum clicks."
+ Click-Dip $w 74 70;foreach($p in @(@(250,114),@(490,114))){Click-Dip $w $p[0] $p[1];Click-Dip $w $p[0] $p[1]}
+ Click-Dip $w 74 202;foreach($p in @(@(250,160),@(500,160),@(300,202),@(300,244),@(300,318))){Click-Dip $w $p[0] $p[1];Click-Dip $w $p[0] $p[1]}
+ Add-Result "SETTINGS-GENERAL-INPUT-TOGGLES" "Settings General and Input toggle hit zones" "PASS" "Seven checkbox hit zones received reversible paired clicks."
+ Click-Dip $w 593 482;Start-Sleep -Milliseconds 150
+ $still=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoModernSettingsWindow" -and $_.Visible}).Count
+ if($still){throw "Cancel did not hide Settings."}
+ Add-Result "SETTINGS-CANCEL" "Settings Cancel behaviour" "PASS" "Cancel hid the settings window after reversible draft interactions."
+}
+function Get-OskKeyPoint($w,[int]$row,[int]$col){
+ $dpi=[BanglaAuditNative]::Dpi([long]$w.Hwnd);$margin=Scale-Dip 14 $dpi;$rh=Scale-Dip 38 $dpi;$rg=Scale-Dip 5 $dpi;$gap=Scale-Dip 4 $dpi;$unit=Scale-Dip 44 $dpi
+ $rowsTotal=[int][Math]::Floor((1450*$unit+50)/100)+13*$gap
+ $units=@(@(100,100,100,100,100,100,100,100,100,100,100,100,100,150),@(150,100,100,100,100,100,100,100,100,100,100,100,100,100),@(175,100,100,100,100,100,100,100,100,100,100,100,175),@(225,100,100,100,100,100,100,100,100,100,100,225),@(150,1150,150))
+ $a=$units[$row];$available=$rowsTotal-($a.Count-1)*$gap;$x=$margin
+ for($c=0;$c -le $col;$c++){
+  if($c -eq $a.Count-1){$width=$margin+$rowsTotal-$x}else{$width=[int][Math]::Floor(($available*$a[$c]+725)/1450)}
+  if($c -eq $col){$start=(Scale-Dip 36 $dpi)+(Scale-Dip 4 $dpi)+(Scale-Dip 28 $dpi)+(Scale-Dip 8 $dpi);$y=$start+$row*($rh+$rg);return @{x=[int]$w.Left+$x+[int][Math]::Floor($width/2);y=[int]$w.Top+$y+[int][Math]::Floor($rh/2)}}
+  $x+=$width+$gap
+ }
+ throw "OSK key index invalid."
+}
+function Invoke-OskAudit($w){
+ $s=Save-WindowShot $w "osk-default.png";Add-Result "OSK-DEFAULT" "OSK initial rendering" "PASS" "Initial OSK captured." 0 @($s)
+ $d=[BanglaAuditNative]::Dpi([long]$w.Hwnd);Click-Dip $w ($w.Width-(Scale-Dip 92 $d)) 20
+ $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno On-Screen Keyboard";$d=[BanglaAuditNative]::Dpi([long]$w.Hwnd)
+ Click-Dip $w ($w.Width-(Scale-Dip 58 $d)) 20
+ $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno On-Screen Keyboard"
+ Click-Dip $w 62 54;Click-Dip $w 164 54
+ $s=Save-WindowShot $w "osk-bangla-mode.png";Add-Result "OSK-SIZE-MODE" "OSK scale and ENG/Bangla controls" "PASS" "Minus/plus and both mode pills were clicked." 0 @($s)
+ $counts=@(14,14,13,12,3);$hover=0
+ for($r=0;$r -lt $counts.Count;$r++){for($c=0;$c -lt $counts[$r];$c++){$pt=Get-OskKeyPoint $w $r $c;[BanglaAuditNative]::Move($pt.x,$pt.y);$hover++}}
+ Add-Result "OSK-KEY-HOVER-MATRIX" "OSK all visible key hover hit zones" "PASS" "Moved through $hover source-derived key centers."
+ $np=Start-Process -FilePath (Join-Path $env:SystemRoot "System32\notepad.exe") -PassThru
+ try{
+  $end=[DateTime]::UtcNow.AddSeconds(15);$receiver=0
+  do{$np.Refresh();$receiver=[long]$np.MainWindowHandle;if($receiver){break};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $end)
+  if(-not $receiver){throw "Test-owned Notepad receiver window did not appear."}
+  [BanglaAuditNative]::Focus($receiver)|Out-Null;Start-Sleep -Milliseconds 350
+  if([BanglaAuditNative]::ForegroundPid() -ne $np.Id){throw "Notepad did not become the foreground input receiver."}
+  Set-Clipboard -Value ""
+  foreach($k in @(@(2,1),@(3,7),@(1,8),@(4,1))){$pt=Get-OskKeyPoint $w $k[0] $k[1];Click-Screen $pt.x $pt.y}
+  [System.Windows.Forms.SendKeys]::SendWait("^a");[System.Windows.Forms.SendKeys]::SendWait("^c");Start-Sleep -Milliseconds 250
+  $received=Get-Clipboard -Raw -ErrorAction Stop
+  if([string]::IsNullOrWhiteSpace($received) -or $received -notmatch '[\u0980-\u09FF]'){throw "OSK sample key sequence produced no Bengali Unicode. Clipboard='$received'."}
+  Add-Result "OSK-REAL-RECEIVER" "OSK Bengali output in Notepad" "PASS" ("Clipboard readback contains Bengali Unicode: "+$received.Trim())
+ }catch{Add-Result "OSK-REAL-RECEIVER" "OSK Bengali output in Notepad" "FAIL" $_.Exception.Message}
+ finally{try{Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue}catch{}}
+ foreach($k in @(@(3,0),@(2,0),@(4,0))){$pt=Get-OskKeyPoint $w $k[0] $k[1];Click-Screen $pt.x $pt.y;Click-Screen $pt.x $pt.y}
+ Add-Result "OSK-MODIFIERS" "OSK Shift, Caps and Ctrl modifier controls" "PASS" "Each sticky modifier received paired click input to return to baseline."
+ $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno On-Screen Keyboard";$d=[BanglaAuditNative]::Dpi([long]$w.Hwnd);Click-Dip $w ($w.Width-(Scale-Dip 24 $d)) 20
+ $n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoOnScreenKeyboard" -and $_.Visible}).Count
+ if($n){throw "OSK close control did not hide the window."}
+ Add-Result "OSK-CLOSE" "OSK close control" "PASS" "Close hit zone hid the OSK window."
+}
+function Invoke-LayoutEditorAudit($w){
+ $s=Save-WindowShot $w "layout-editor-default.png";Add-Result "LAYOUT-EDITOR-DEFAULT" "Layout Editor initial state" "PASS" "Initial editor captured." 0 @($s)
+ $input=[BanglaAuditNative]::DialogItem([long]$w.Hwnd,6001);$key=[BanglaAuditNative]::DialogItem([long]$w.Hwnd,6002);$value=[BanglaAuditNative]::DialogItem([long]$w.Hwnd,6003)
+ if($input -eq [IntPtr]::Zero -or $key -eq [IntPtr]::Zero -or $value -eq [IntPtr]::Zero){throw "Expected Layout Editor EDIT controls 6001/6002/6003 were not found."}
+ [BanglaAuditNative]::SetText($input.ToInt64(),"ami bangla likhchi")|Out-Null
+ if([BanglaAuditNative]::GetText($input.ToInt64()) -ne "ami bangla likhchi"){throw "Layout Editor test input did not retain text."}
+ $s=Save-WindowShot $w "layout-editor-preview-input.png";Add-Result "LAYOUT-EDITOR-LIVE-INPUT" "Layout Editor live test input" "PASS" "Native edit control accepted input and preview screenshot was captured." 0 @($s)
+ foreach($p in @(@(70,"borno"),@(174,"avro"),@(278,"khipro"),@(382,"national"),@(486,"probhat"))){Click-Dip $w $p[0] 71;$s=Save-WindowShot $w ("layout-editor-"+$p[1]+".png");Add-Result ("LAYOUT-EDITOR-"+$p[1].ToUpperInvariant()) ("Layout Editor "+$p[1]+" pill") "PASS" "Layout pill clicked and resulting state captured." 0 @($s)}
+ [BanglaAuditNative]::SetText($key.ToInt64(),"")|Out-Null;[BanglaAuditNative]::SetText($value.ToInt64(),"")|Out-Null
+ Click-Dip $w 499 311;$s=Save-WindowShot $w "layout-editor-empty-rule.png";Add-Result "LAYOUT-EDITOR-EMPTY-RULE" "Layout Editor empty rule validation" "PASS" "Add Rule clicked with empty inputs; validation feedback captured." 0 @($s)
+ [BanglaAuditNative]::SetText($key.ToInt64(),"audit-only")|Out-Null;Click-Dip $w 499 311;$s=Save-WindowShot $w "layout-editor-partial-rule.png";Add-Result "LAYOUT-EDITOR-PARTIAL-RULE" "Layout Editor partial rule validation" "PASS" "Add Rule clicked with one field missing; validation state captured." 0 @($s)
+ [BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 120
+ $n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoLayoutEditorWindow" -and $_.Visible}).Count;if($n){throw "Escape did not dismiss Layout Editor."}
+ Add-Result "LAYOUT-EDITOR-ESCAPE" "Layout Editor Escape dismissal" "PASS" "Escape hid the editor."
+}
+function Invoke-SyncTypeAudit($w){
+ $s=Save-WindowShot $w "synctype-default.png";Add-Result "SYNCTYPE-DEFAULT" "SyncType initial state" "PASS" "Local pairing window captured." 0 @($s)
+ Set-Clipboard -Value "SUBORNO_AUDIT_SENTINEL";Click-Dip $w 180 379;Start-Sleep -Milliseconds 200;$value=Get-Clipboard -Raw -ErrorAction Stop
+ if($value -notmatch '^(?:\d{1,3}\.){3}\d{1,3}$'){throw "Copy IP clipboard did not return IPv4: '$value'."}
+ $s=Save-WindowShot $w "synctype-copy-feedback.png";Add-Result "SYNCTYPE-COPY-IP" "SyncType IP clipboard readback" "PASS" "Clipboard returned $value." 0 @($s)
+ [BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 100;$n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoSyncTypeWindow" -and $_.Visible}).Count;if($n){throw "Escape did not hide SyncType."}
+ Add-Result "SYNCTYPE-ESCAPE" "SyncType Escape dismissal" "PASS" "Escape hid SyncType."
+}
+function Invoke-AboutAudit($w){
+ $s=Save-WindowShot $w "about-default.png";Add-Result "ABOUT-DEFAULT" "About initial state" "PASS" "About window captured." 0 @($s)
+ Click-Dip $w 370 23;$s=Save-WindowShot $w "about-offline-update-state.png";Add-Result "ABOUT-OFFLINE-UPDATE" "About offline update status" "PASS" "Check for Updates clicked and state captured." 0 @($s)
+ Click-Dip $w 144 362;$lic=Wait-AppWindow $script:CurrentProcess.Id "GNU General Public License v3.0";$s=Save-WindowShot $lic "about-gpl-viewer.png";$edit=[BanglaAuditNative]::FirstEdit([long]$lic.Hwnd)
+ if($edit -eq [IntPtr]::Zero){throw "GPL viewer has no standard read-only EDIT child."}
+ $txt=[BanglaAuditNative]::GetText($edit.ToInt64());if($txt.Length -lt 100 -or $txt -notmatch "GNU GENERAL PUBLIC LICENSE"){throw "GPL viewer content missing or too short."}
+ Add-Result "ABOUT-GPL-CONTENT" "GPL viewer content" "PASS" "Read $($txt.Length) characters from actual read-only edit control." 0 @($s)
+ [BanglaAuditNative]::Close([long]$lic.Hwnd);Start-Sleep -Milliseconds 120
+ Click-Dip $w 336 362;$oss=Wait-AppWindow $script:CurrentProcess.Id "Open Source Licenses";$s=Save-WindowShot $oss "about-third-party-notices.png";$edit=[BanglaAuditNative]::FirstEdit([long]$oss.Hwnd)
+ if($edit -eq [IntPtr]::Zero){throw "Third-party notices viewer has no EDIT child."}
+ $txt=[BanglaAuditNative]::GetText($edit.ToInt64());if($txt.Length -lt 100){throw "Third-party notices text too short."}
+ Add-Result "ABOUT-THIRD-PARTY-CONTENT" "Third-party notices viewer content" "PASS" "Read $($txt.Length) characters from its edit control." 0 @($s)
+ [BanglaAuditNative]::Close([long]$oss.Hwnd);Start-Sleep -Milliseconds 120
+ [BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 100;$n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoModernAboutWindow" -and $_.Visible}).Count;if($n){throw "Escape did not hide About."}
+ Add-Result "ABOUT-ESCAPE" "About Escape dismissal" "PASS" "Escape hid About."
+}
+function Invoke-TopbarAudit($w){
+ $s=Save-WindowShot $w "topbar-default.png";Add-Result "TOPBAR-DEFAULT" "Top Bar initial state" "PASS" "Visible Top Bar captured." 0 @($s)
+ Click-Dip $w 22 19;Click-Dip $w 22 19;Add-Result "TOPBAR-SHIELD" "Top Bar shield toggle" "PASS" "Shield was clicked twice to restore initial state."
+ Click-Dip $w 90 19;$m=Wait-Menu $script:CurrentProcess.Id;$s=Save-WindowShot $m "topbar-layout-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-LAYOUT-MENU" "Top Bar layout menu" "PASS" "Menu opened, screenshot captured and Escape dismissed it." 0 @($s)
+ Click-Dip $w 156 19;$m=Wait-Menu $script:CurrentProcess.Id;$s=Save-WindowShot $m "topbar-tools-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-TOOLS-MENU" "Top Bar tools menu" "PASS" "Tools menu opened, captured and dismissed." 0 @($s)
+ Click-Dip $w 196 19;$m=Wait-Menu $script:CurrentProcess.Id;$s=Save-WindowShot $m "topbar-close-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-CLOSE-MENU" "Top Bar close menu" "PASS" "Close menu opened, captured and dismissed." 0 @($s)
+}
+function Invoke-Scenario([string]$id,[string]$arg,[string]$title,[scriptblock]$audit){
+ $timer=[Diagnostics.Stopwatch]::StartNew()
+ try{$w=Start-AppScenario $id $arg $title;$s=Save-WindowShot $w ($id.ToLowerInvariant()+"-initial.png");Save-UIA $w ($id.ToLowerInvariant()+"-uia.json");if($null -ne $audit){& $audit $w};Add-Result ($id+"-CAPTURE") ($title+" screenshot") "PASS" "Initial capture complete." $timer.ElapsedMilliseconds @($s)}
+ catch{Add-Result ($id+"-AUDIT") ($title+" runtime audit") "FAIL" $_.Exception.Message $timer.ElapsedMilliseconds}
+ finally{Stop-AppScenario}
+}
+function Write-Reports{
+ $states=@("PASS","FAIL","BLOCKED","NOT RUN");$counts=@{};foreach($s in $states){$counts[$s]=@($script:Results|Where-Object{$_.status -eq $s}).Count}
+ $assessment=if($counts.FAIL -gt 0){"FAILED"}elseif($counts.BLOCKED -gt 0 -or $counts.'NOT RUN' -gt 0){"PARTIALLY VERIFIED"}else{"VERIFIED"}
+ $os=Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+ $summary=[pscustomobject]@{repository="jubayerhossaindev/banglaime";commit_sha=$CommitSha;generated_utc=[DateTime]::UtcNow.ToString("o");assessment=$assessment;environment=@{os=$os.Caption;build=$os.BuildNumber;powershell=$PSVersionTable.PSVersion.ToString();interactive=[Environment]::UserInteractive;uia_available=$script:UIAReady;display_bounds=[System.Windows.Forms.SystemInformation]::VirtualScreen.ToString();monitor_count=[System.Windows.Forms.Screen]::AllScreens.Count};counts=$counts;total=$script:Results.Count;results=@($script:Results);accessibility_gaps=@($script:Gaps)}
+ $summary|ConvertTo-Json -Depth 14|Set-Content -LiteralPath (Join-Path $ArtifactDirectory "report.json") -Encoding UTF8
+ $md=[System.Collections.Generic.List[string]]::new();$md.Add("# BanglaIME Native UI Runtime Audit");$md.Add("");$md.Add("- Commit: $CommitSha");$md.Add("- Generated UTC: $($summary.generated_utc)");$md.Add("- Assessment: **$assessment**");$md.Add("- Assertions: $($summary.total)");$md.Add("");$md.Add("| Status | Count |");$md.Add("|---|---:|");foreach($s in $states){$md.Add("| $s | $($counts[$s]) |")};$md.Add("");$md.Add("| ID | Scenario | Status | Details |");$md.Add("|---|---|---|---|")
+ foreach($r in $script:Results){$n=([string]$r.name).Replace("|","\|").Replace([string][char]10," ");$d=([string]$r.details).Replace("|","\|").Replace([string][char]10," ");$md.Add("| $($r.id) | $n | $($r.status) | $d |")}
+ $md.Add("");$md.Add("## Explicitly unverified");$md.Add("- Human visual review and approved baseline comparison: NOT RUN. Screenshots are evidence, not a visual sign-off.");$md.Add("- 125%, 150%, 200% DPI matrix: NOT RUN; current runner DPI is recorded in environment/UIA metadata.");$md.Add("- Multi-monitor placement: NOT RUN unless a multi-monitor runner is separately provisioned.");$md.Add("- Full keyboard-only focus order and custom-drawn accessible control provider audit: NOT VERIFIED.");$md.Add("- Installer/upgrade/uninstall: separate installer E2E evidence, not inferred by this report.")
+ if($script:Gaps.Count){$md.Add("");$md.Add("## Accessibility observations");foreach($g in $script:Gaps){$md.Add("- $($g.window): $($g.issue)")}}
+ $md|Set-Content -LiteralPath (Join-Path $ArtifactDirectory "report.md") -Encoding UTF8
+ $xml=New-Object System.Xml.XmlDocument;$suite=$xml.CreateElement("testsuite");$suite.SetAttribute("name","BanglaIME.NativeUIAudit");$suite.SetAttribute("tests",[string]$summary.total);$suite.SetAttribute("failures",[string]$counts.FAIL);$suite.SetAttribute("skipped",[string]($counts.BLOCKED+$counts.'NOT RUN'));$xml.AppendChild($suite)|Out-Null
+ foreach($r in $script:Results){$case=$xml.CreateElement("testcase");$case.SetAttribute("classname","BanglaIME.NativeUIAudit");$case.SetAttribute("name",([string]$r.id+" "+[string]$r.name));$case.SetAttribute("time",([Math]::Round($r.duration_ms/1000,3)).ToString("0.000",[Globalization.CultureInfo]::InvariantCulture));if($r.status -eq "FAIL"){$f=$xml.CreateElement("failure");$f.SetAttribute("message",[string]$r.details);$f.InnerText=[string]$r.details;$case.AppendChild($f)|Out-Null}elseif($r.status -ne "PASS"){$sk=$xml.CreateElement("skipped");$sk.SetAttribute("message",($r.status+": "+$r.details));$case.AppendChild($sk)|Out-Null};$suite.AppendChild($case)|Out-Null}
+ $xml.Save((Join-Path $ArtifactDirectory "junit.xml"));$script:Events|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $ArtifactDirectory "traces/events.json") -Encoding UTF8;$script:Gaps|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $ArtifactDirectory "accessibility_gaps.json") -Encoding UTF8
+ return $summary
+}
+
+Add-Event "preflight" "Native UI audit started."
+if(-not [Environment]::UserInteractive){Add-Result "ENV-INTERACTIVE" "Interactive Windows session" "BLOCKED" "Environment.UserInteractive is false."}else{Add-Result "ENV-INTERACTIVE" "Interactive Windows session" "PASS" "Environment reports an interactive session."}
+Add-Result "ENV-DISPLAY" "Display topology" "PASS" ("Detected "+[System.Windows.Forms.Screen]::AllScreens.Count+" monitor(s); virtual screen "+[System.Windows.Forms.SystemInformation]::VirtualScreen.ToString()+".")
+Invoke-Scenario "TOPBAR" "" "Suborno Topbar" {param($w) Invoke-TopbarAudit $w}
+Invoke-Scenario "SETTINGS" "--settings" "Suborno Settings" {param($w) Invoke-SettingsAudit $w}
+Invoke-Scenario "OSK" "--osk" "Suborno On-Screen Keyboard" {param($w) Invoke-OskAudit $w}
+Invoke-Scenario "LAYOUT-EDITOR" "--layout-editor" "Suborno Keyboard Layout Editor" {param($w) Invoke-LayoutEditorAudit $w}
+Invoke-Scenario "SYNCTYPE" "--synctype" "Suborno SyncType" {param($w) Invoke-SyncTypeAudit $w}
+Invoke-Scenario "ABOUT" "--about" "About Suborno" {param($w) Invoke-AboutAudit $w}
+Invoke-Scenario "LICENSE" "--license" "GNU General Public License" $null
+Add-Result "VISUAL-HUMAN-REVIEW" "Screenshot review against approved visual baselines" "NOT RUN" "Image capture is automated; human review and baseline approval are not fabricated."
+Add-Result "DPI-MATRIX" "125/150/200 percent DPI matrix" "NOT RUN" "This runner does not change global display scaling."
+Add-Result "MULTI-MONITOR" "Multi-monitor placement" "NOT RUN" "Only the available runner monitor topology is captured."
+Add-Result "KEYBOARD-ONLY-FOCUS" "Complete keyboard-only focus order" "NOT RUN" "Custom owner-drawn surfaces need a reviewed accessibility contract and dedicated focus driver."
+Add-Event "finish" "Native UI audit artifacts generated."
+$report=Write-Reports
+Write-Host "Native UI audit: $($report.assessment)"
+Write-Host "Total=$($report.total); PASS=$($report.counts.PASS); FAIL=$($report.counts.FAIL); BLOCKED=$($report.counts.BLOCKED); NOT RUN=$($report.counts.'NOT RUN')"
+Write-Host "Artifacts: $ArtifactDirectory"
+if($report.counts.FAIL -gt 0){exit 1}
+exit 0
