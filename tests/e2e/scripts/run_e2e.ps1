@@ -295,8 +295,8 @@ $preflightMessage=if($script:DesktopReady){"Interactive input desktop available;
 Add-Result "E2E-ENV-001" "Interactive disposable Windows runner preflight" $preflight $preflightMessage
 Export-Inventory
 if($script:DesktopReady){
- Invoke-AppWindowScenario "E2E-APP-SETTINGS-001" "Suborno Settings" "--settings" "Suborno Settings" "settings-window.png"
- Invoke-AppWindowScenario "E2E-APP-OSK-001" "Suborno On-Screen Keyboard" "--osk" "Suborno On-Screen Keyboard" "osk-window.png"
+ Invoke-AppWindowScenario "E2E-APP-SETTINGS-001" "Suborno Settings" "--settings" "settings-window.png"
+ Invoke-AppWindowScenario "E2E-APP-OSK-001" "Suborno On-Screen Keyboard" "--osk" "osk-window.png"
 }else{
  foreach($item in @(@("E2E-APP-SETTINGS-001","Settings window lifecycle"),@("E2E-APP-OSK-001","OSK window lifecycle"),@("E2E-APP-SETTINGS-UIA","Settings UIA tree"),@("E2E-APP-OSK-UIA","OSK UIA tree"),@("E2E-APP-SETTINGS-VISUAL","Settings screenshot"),@("E2E-APP-OSK-VISUAL","OSK screenshot"))){Add-Result $item[0] $item[1] "BLOCKED" "No interactive Windows input desktop."}
 }
