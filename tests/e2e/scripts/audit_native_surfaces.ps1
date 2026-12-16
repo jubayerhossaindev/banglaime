@@ -16,6 +16,7 @@ $script:Events=[System.Collections.Generic.List[object]]::new()
 $script:Gaps=[System.Collections.Generic.List[object]]::new()
 $script:CurrentProcess=$null
 $script:CurrentScenario="preflight"
+$script:DesktopReady=$false
 
 $native=@'
 using System;
@@ -42,6 +43,8 @@ public static class BanglaAuditNative {
  [DllImport("user32.dll")] private static extern IntPtr SetFocus(IntPtr h);
  [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint a,uint b,bool attach);
  [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+ [DllImport("user32.dll",SetLastError=true)] private static extern IntPtr OpenInputDesktop(uint flags,bool inherit,uint access);
+ [DllImport("user32.dll",SetLastError=true)] private static extern bool CloseDesktop(IntPtr desktop);
  [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] private static extern void mouse_event(uint f,uint x,uint y,uint d,UIntPtr e);
@@ -60,6 +63,7 @@ public static class BanglaAuditNative {
   List<BanglaAuditWindow>a=new List<BanglaAuditWindow>();
   EnumWindows(delegate(IntPtr h,IntPtr d){StringBuilder c=new StringBuilder(256);GetClassName(h,c,c.Capacity);if(c.ToString()!=cls)return true;RECT r;if(!GetWindowRect(h,out r))r=new RECT();uint p=0;GetWindowThreadProcessId(h,out p);StringBuilder t=new StringBuilder(512);GetWindowText(h,t,t.Capacity);a.Add(new BanglaAuditWindow{Hwnd=h.ToInt64(),Pid=(int)p,Title=t.ToString(),ClassName=c.ToString(),Visible=IsWindowVisible(h),Left=r.Left,Top=r.Top,Right=r.Right,Bottom=r.Bottom});return true;},IntPtr.Zero);return a.ToArray();
  }
+ public static bool HasInputDesktop(){IntPtr desktop=OpenInputDesktop(0,false,1);if(desktop==IntPtr.Zero)return false;CloseDesktop(desktop);return true;}
  public static int Dpi(long h){uint d=GetDpiForWindow(new IntPtr(h));return d==0?96:(int)d;}
  public static void Move(int x,int y){if(!SetCursorPos(x,y))throw new InvalidOperationException("SetCursorPos failed.");}
  public static void Click(int x,int y){Move(x,y);Thread.Sleep(45);mouse_event(2,0,0,0,UIntPtr.Zero);Thread.Sleep(65);mouse_event(4,0,0,0,UIntPtr.Zero);Thread.Sleep(100);}
@@ -293,7 +297,7 @@ function Write-Reports{
  $states=@("PASS","FAIL","BLOCKED","NOT RUN");$counts=@{};foreach($s in $states){$counts[$s]=@($script:Results|Where-Object{$_.status -eq $s}).Count}
  $assessment=if($counts.FAIL -gt 0){"FAILED"}elseif($counts.BLOCKED -gt 0 -or $counts.'NOT RUN' -gt 0){"PARTIALLY VERIFIED"}else{"VERIFIED"}
  $os=Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
- $summary=[pscustomobject]@{repository="jubayerhossaindev/banglaime";commit_sha=$CommitSha;generated_utc=[DateTime]::UtcNow.ToString("o");assessment=$assessment;environment=@{os=$os.Caption;build=$os.BuildNumber;powershell=$PSVersionTable.PSVersion.ToString();interactive=[Environment]::UserInteractive;uia_available=$script:UIAReady;display_bounds=[System.Windows.Forms.SystemInformation]::VirtualScreen.ToString();monitor_count=[System.Windows.Forms.Screen]::AllScreens.Count};counts=$counts;total=$script:Results.Count;results=@($script:Results);accessibility_gaps=@($script:Gaps)}
+ $summary=[pscustomobject]@{repository="jubayerhossaindev/banglaime";commit_sha=$CommitSha;generated_utc=[DateTime]::UtcNow.ToString("o");assessment=$assessment;environment=@{os=$os.Caption;build=$os.BuildNumber;powershell=$PSVersionTable.PSVersion.ToString();interactive=[Environment]::UserInteractive;input_desktop_available=$script:DesktopReady;uia_available=$script:UIAReady;display_bounds=[System.Windows.Forms.SystemInformation]::VirtualScreen.ToString();monitor_count=[System.Windows.Forms.Screen]::AllScreens.Count};counts=$counts;total=$script:Results.Count;results=@($script:Results);accessibility_gaps=@($script:Gaps)}
  $summary|ConvertTo-Json -Depth 14|Set-Content -LiteralPath (Join-Path $ArtifactDirectory "report.json") -Encoding UTF8
  $md=[System.Collections.Generic.List[string]]::new();$md.Add("# BanglaIME Native UI Runtime Audit");$md.Add("");$md.Add("- Commit: $CommitSha");$md.Add("- Generated UTC: $($summary.generated_utc)");$md.Add("- Assessment: **$assessment**");$md.Add("- Assertions: $($summary.total)");$md.Add("");$md.Add("| Status | Count |");$md.Add("|---|---:|");foreach($s in $states){$md.Add("| $s | $($counts[$s]) |")};$md.Add("");$md.Add("| ID | Scenario | Status | Details |");$md.Add("|---|---|---|---|")
  foreach($r in $script:Results){$n=([string]$r.name).Replace("|","\|").Replace([string][char]10," ");$d=([string]$r.details).Replace("|","\|").Replace([string][char]10," ");$md.Add("| $($r.id) | $n | $($r.status) | $d |")}
@@ -307,15 +311,25 @@ function Write-Reports{
 }
 
 Add-Event "preflight" "Native UI audit started."
-if(-not [Environment]::UserInteractive){Add-Result "ENV-INTERACTIVE" "Interactive Windows session" "BLOCKED" "Environment.UserInteractive is false."}else{Add-Result "ENV-INTERACTIVE" "Interactive Windows session" "PASS" "Environment reports an interactive session."}
+$interactive=[Environment]::UserInteractive
+try{$inputDesktop=[BanglaAuditNative]::HasInputDesktop()}catch{$inputDesktop=$false;Add-Event "preflight-error" $_.Exception.Message}
+$script:DesktopReady=($interactive -and $inputDesktop)
+if(-not $interactive){Add-Result "ENV-INTERACTIVE" "Interactive Windows session" "BLOCKED" "Environment.UserInteractive is false."}else{Add-Result "ENV-INTERACTIVE" "Interactive Windows session" "PASS" "Environment reports an interactive session."}
+if(-not $inputDesktop){Add-Result "ENV-INPUT-DESKTOP" "Windows input desktop available" "BLOCKED" "OpenInputDesktop failed; physical input and screenshot automation are unsafe/unavailable."}else{Add-Result "ENV-INPUT-DESKTOP" "Windows input desktop available" "PASS" "OpenInputDesktop succeeded."}
 Add-Result "ENV-DISPLAY" "Display topology" "PASS" ("Detected "+[System.Windows.Forms.Screen]::AllScreens.Count+" monitor(s); virtual screen "+[System.Windows.Forms.SystemInformation]::VirtualScreen.ToString()+".")
-Invoke-Scenario "TOPBAR" "" "Suborno Topbar" {param($w) Invoke-TopbarAudit $w}
-Invoke-Scenario "SETTINGS" "--settings" "Suborno Settings" {param($w) Invoke-SettingsAudit $w}
-Invoke-Scenario "OSK" "--osk" "Suborno On-Screen Keyboard" {param($w) Invoke-OskAudit $w}
-Invoke-Scenario "LAYOUT-EDITOR" "--layout-editor" "Suborno Keyboard Layout Editor" {param($w) Invoke-LayoutEditorAudit $w}
-Invoke-Scenario "SYNCTYPE" "--synctype" "Suborno SyncType" {param($w) Invoke-SyncTypeAudit $w}
-Invoke-Scenario "ABOUT" "--about" "About Suborno" {param($w) Invoke-AboutAudit $w}
-Invoke-Scenario "LICENSE" "--license" "GNU General Public License" $null
+if($script:DesktopReady){
+ Invoke-Scenario "TOPBAR" "" "Suborno Topbar" {param($w) Invoke-TopbarAudit $w}
+ Invoke-Scenario "SETTINGS" "--settings" "Suborno Settings" {param($w) Invoke-SettingsAudit $w}
+ Invoke-Scenario "OSK" "--osk" "Suborno On-Screen Keyboard" {param($w) Invoke-OskAudit $w}
+ Invoke-Scenario "LAYOUT-EDITOR" "--layout-editor" "Suborno Keyboard Layout Editor" {param($w) Invoke-LayoutEditorAudit $w}
+ Invoke-Scenario "SYNCTYPE" "--synctype" "Suborno SyncType" {param($w) Invoke-SyncTypeAudit $w}
+ Invoke-Scenario "ABOUT" "--about" "About Suborno" {param($w) Invoke-AboutAudit $w}
+ Invoke-Scenario "LICENSE" "--license" "GNU General Public License" $null
+}else{
+ foreach($surface in @("TOPBAR","SETTINGS","OSK","LAYOUT-EDITOR","SYNCTYPE","ABOUT","LICENSE")){
+  Add-Result ("$surface-RUNTIME") ("$surface native runtime scenario") "BLOCKED" "No interactive input desktop; no UI was launched or simulated."
+ }
+}
 Add-Result "VISUAL-HUMAN-REVIEW" "Screenshot review against approved visual baselines" "NOT RUN" "Image capture is automated; human review and baseline approval are not fabricated."
 Add-Result "DPI-MATRIX" "125/150/200 percent DPI matrix" "NOT RUN" "This runner does not change global display scaling."
 Add-Result "MULTI-MONITOR" "Multi-monitor placement" "NOT RUN" "Only the available runner monitor topology is captured."
