@@ -21,6 +21,13 @@ if ($UseTopbar) {
   Write-TopbarProgress "Script entered; initializing native mouse and keyboard interop."
 }
 Add-Type -AssemblyName System.Windows.Forms
+$script:InitialWindowsTerminalProcessIds = @()
+if (-not $OnlyWordPad) {
+  $script:InitialWindowsTerminalProcessIds = @(
+    Get-Process -Name "WindowsTerminal" -ErrorAction SilentlyContinue |
+      Select-Object -ExpandProperty Id
+  )
+}
 Write-TopbarProgress "Windows Forms assembly loaded."
 
 $code = @'
@@ -62,6 +69,14 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extra);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+  public static int GetWindowProcessId(IntPtr hwnd) {
+    if(hwnd==IntPtr.Zero) return 0;
+    uint processId;
+    GetWindowThreadProcessId(hwnd,out processId);
+    return (int)processId;
+  }
+  public static bool WindowExists(IntPtr hwnd) { return hwnd!=IntPtr.Zero && IsWindow(hwnd); }
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
   public static IntPtr[] GetVisibleWindowsForClass(string expectedClassName) {
     List<IntPtr> windows=new List<IntPtr>();
@@ -665,8 +680,30 @@ function Test-WordPad([string]$wordPadExe) {
     }
     try {
       Activate-Profile $p
+
+      # Do not send physical keys until Windows confirms that the requested
+      # Suborno profile is the active profile. This distinguishes a real
+      # WordPad typing failure from an activation/focus race.
+      $profileIsActive = $false
+      $verificationDeadline = [DateTime]::UtcNow.AddSeconds(10)
+      do {
+        $verification = Start-Process -FilePath $activator -ArgumentList ('--verify-active "' + $p.Guid + '"') -Wait -PassThru -NoNewWindow
+        if ($verification.ExitCode -eq 0) {
+          $profileIsActive = $true
+          break
+        }
+        Start-Sleep -Milliseconds 250
+      } while ([DateTime]::UtcNow -lt $verificationDeadline)
+
+      if (-not $profileIsActive) {
+        throw "WordPad $($p.Name): TSF profile was not confirmed active within 10 seconds; physical keys were not sent."
+      }
+      Write-Host "[PASS] WordPad active TSF profile verified: $($p.Name)."
+
+      # Re-focus WordPad after activation so the real keyboard input is sent
+      # to the intended document window, not to the activation helper.
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      Start-Sleep -Milliseconds 200
+      Start-Sleep -Milliseconds 250
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
@@ -685,6 +722,7 @@ function Test-WordPad([string]$wordPadExe) {
   }
   return "PASS"
 }
+
 
 
 function Find-VSCodeExe {
@@ -848,11 +886,13 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
     $windowHandle=[IntPtr]::Zero
     if(!$KeepCurrentProfile){Activate-Profile $p}
     $null=Start-Process -FilePath $TerminalExe -ArgumentList $arguments
+    $windowProcessId = 0
     $until=[DateTime]::UtcNow.AddSeconds(30)
     do {
       foreach($candidateHandle in [SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal")){
         if(-not $existingWindowHandles.ContainsKey([string]$candidateHandle.ToInt64())){
           $windowHandle=$candidateHandle
+          $windowProcessId=[SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
           break
         }
       }
@@ -861,6 +901,9 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
     if($windowHandle -eq [IntPtr]::Zero){
       $visibleCount=([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal")).Count
       throw "Windows Terminal did not create a new top-level window for $($p.Name) within 30 seconds (visible Terminal windows: $visibleCount)."
+    }
+    if($windowProcessId -le 0) {
+      throw "Windows Terminal HWND $($windowHandle.ToInt64()) had no valid owning PID at discovery time; refusing to claim process cleanup."
     }
 
     try {
@@ -884,11 +927,56 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
       Write-TopbarProgress "Windows Terminal: PASS for $($p.Name)."
       Write-Host "[PASS] Windows Terminal - $($p.Name)"
     } finally {
+      $terminalWindowProcessId = $windowProcessId
+      $terminalProcessIsTestOwned =
+        $script:InitialWindowsTerminalProcessIds -notcontains $terminalWindowProcessId
+      Write-Host "[TERMINAL CLEANUP] Requesting close for test window HWND $($windowHandle.ToInt64()), PID $terminalWindowProcessId."
       [SubornoPhysicalKeyboard]::CloseWindow($windowHandle)
+
+      $windowCloseDeadline = [DateTime]::UtcNow.AddSeconds(10)
+      while ([SubornoPhysicalKeyboard]::WindowExists($windowHandle) -and
+             [DateTime]::UtcNow -lt $windowCloseDeadline) {
+        Start-Sleep -Milliseconds 100
+      }
+      if ([SubornoPhysicalKeyboard]::WindowExists($windowHandle)) {
+        throw "The test-created Windows Terminal window did not close within 10 seconds (HWND $($windowHandle.ToInt64()), PID $terminalWindowProcessId)."
+      }
+      Write-Host "[TERMINAL CLEANUP] Test window HWND $($windowHandle.ToInt64()) has closed."
+
+      if ($terminalProcessIsTestOwned) {
+        $terminalProcess = Get-Process -Id $terminalWindowProcessId -ErrorAction SilentlyContinue
+        if ($terminalProcess -and -not $terminalProcess.WaitForExit(5000)) {
+          $otherWindowsForProcess = @(
+            [SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal") |
+              Where-Object {
+                [SubornoPhysicalKeyboard]::GetWindowProcessId($_) -eq $terminalWindowProcessId
+              }
+          )
+          if ($otherWindowsForProcess.Count -eq 0) {
+            Write-Warning "[TERMINAL CLEANUP] Test-owned WindowsTerminal.exe PID $terminalWindowProcessId remained alive without any visible windows; stopping only this process created after the test-start baseline."
+            Stop-Process -Id $terminalWindowProcessId -Force -ErrorAction Stop
+            $terminalProcess = Get-Process -Id $terminalWindowProcessId -ErrorAction SilentlyContinue
+            if ($terminalProcess) {
+              if (-not $terminalProcess.WaitForExit(5000)) {
+                throw "Test-owned WindowsTerminal.exe PID $terminalWindowProcessId did not exit after bounded cleanup."
+              }
+            }
+          } else {
+            throw "Test-owned WindowsTerminal.exe PID $terminalWindowProcessId still owns $($otherWindowsForProcess.Count) visible window(s); refusing to terminate a process with another window."
+          }
+        }
+        if (Get-Process -Id $terminalWindowProcessId -ErrorAction SilentlyContinue) {
+          throw "Test-owned WindowsTerminal.exe PID $terminalWindowProcessId remained alive after window cleanup."
+        }
+        Write-Host "[TERMINAL CLEANUP] Test-owned WindowsTerminal.exe PID $terminalWindowProcessId exited."
+      } else {
+        Write-Host "[TERMINAL CLEANUP] Preserved pre-existing Windows Terminal process PID $terminalWindowProcessId; only the test-created window was closed."
+      }
     }
   }
   return "PASS"
 }
+
 
 function Find-WordExe {
   $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
