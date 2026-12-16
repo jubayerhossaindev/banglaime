@@ -615,7 +615,7 @@ jobs:
             throw "Installed Suborno.exe remains after uninstall."
           }
           $dllPath = Join-Path $installDir $expectedTsfDllName
-          $remainingTsfDllPattern = '^SubornoTSF(?:-[0-9]+(?:\.[0-9]+){2})?\.dll
+          $remainingTsfDllPattern = '^SubornoTSF(?:-[0-9]+(?:[.][0-9]+){2})?[.]dll$'
 
           $uninstallRegistryKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
           if (Test-Path $uninstallRegistryKey) {
@@ -629,7 +629,7 @@ jobs:
         with:
           name: suborno-e2e-diagnostics
           path: |
-            ${{ runner.temp }}/suborno-install-current version.log
+            ${{ runner.temp }}/suborno-install-*.log
             ${{ runner.temp }}/suborno-tsf-input.stdout.log
             ${{ runner.temp }}/suborno-tsf-input.stderr.log
             ${{ runner.temp }}/suborno-desktop-app-typing-report.txt
@@ -669,7 +669,7 @@ jobs:
         with:
           name: suborno-e2e-diagnostics
           path: |
-            ${{ runner.temp }}/suborno-install-current version.log
+            ${{ runner.temp }}/suborno-install-*.log
             ${{ runner.temp }}/suborno-tsf-input.stdout.log
             ${{ runner.temp }}/suborno-tsf-input.stderr.log
             ${{ runner.temp }}/suborno-desktop-app-typing-report.txt
