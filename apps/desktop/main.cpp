@@ -150,10 +150,21 @@ public:
   }
 
   void ApplyStartupCommand(const std::wstring &cmdLine) {
+    // Dedicated launch switches let the isolated Windows UI audit open every
+    // existing native surface without relying on tray coordinates or changing
+    // application settings. These switches expose existing windows only.
     if (cmdLine.find(L"--settings") != std::wstring::npos) {
       ShowSettings();
     } else if (cmdLine.find(L"--osk") != std::wstring::npos) {
       ShowOsk();
+    } else if (cmdLine.find(L"--layout-editor") != std::wstring::npos) {
+      ShowLayoutEditor();
+    } else if (cmdLine.find(L"--synctype") != std::wstring::npos) {
+      ShowSyncType();
+    } else if (cmdLine.find(L"--license") != std::wstring::npos) {
+      ShowLicenseViewer();
+    } else if (cmdLine.find(L"--about") != std::wstring::npos) {
+      ShowAbout();
     } else if (cmdLine.find(L"--tray") != std::wstring::npos) {
       if (topbar_ && settings_.topbarVisible) {
         topbar_->Show(true);
