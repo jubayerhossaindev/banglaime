@@ -48,7 +48,7 @@ Common Inno Setup switches:
 
 - The installer uses a stable AppId for in-place upgrades.
 - The versioned TSF server filename prevents an older, mapped DLL from being overwritten in place.
-- The native cleanup helper uses Windows Restart Manager to release Suborno-owned processes and TSF DLLs before replacement or removal. Silent operations fail safely if a file remains in use; they do not force-close applications or schedule Suborno DLL deletion for reboot.
+- During an in-place upgrade, the native cleanup helper uses Windows Restart Manager and fails closed if a Suborno TSF DLL is still in use; close the text applications and retry. It never force-closes unrelated applications. During uninstall, COM/TSF registrations are removed first; if a Windows TSF host still maps the versioned DLL, Inno Setup safely schedules that DLL for deletion at the next Windows restart.
 - Setup verifies the registered COM server and all five TSF profiles after installation.
 - User preferences in `HKCU\Software\Suborno` and custom files in `%APPDATA%\Suborno` are preserved. On uninstall, the uninstaller removes the `SubornoIME` Run value only when it exactly matches this installation's `Suborno.exe --tray` command; a value for another installation or unrelated startup program is preserved.
 - The installer reads the current user's language list only to verify the required English (US) prerequisite.
