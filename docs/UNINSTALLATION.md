@@ -4,8 +4,8 @@
 
 1. Open **Windows Settings → Apps → Installed apps** or select **Uninstall Suborno** from the Start menu.
 2. Confirm removal.
-3. The uninstaller uses the native cleanup helper and Windows Restart Manager to release Suborno-owned processes and TSF DLLs, unregisters the Suborno COM server and all five TSF profiles under English (US) `0x0409`, and removes the application files and shortcuts.
-4. If Windows cannot release a Suborno DLL, uninstallation stops safely. Close text applications that are using Suborno and retry. The uninstaller does not schedule the TSF DLL for deletion at reboot.
+3. The uninstaller closes only Suborno's own tray host by running `Suborno.exe --quit`, unregisters the Suborno COM server and all five TSF profiles under English (US) `0x0409`, removes the matching startup entry, and removes the application files and shortcuts. It does not force-close Explorer, Windows Terminal, or other text applications.
+4. Windows TSF hosts can keep an already-loaded versioned DLL mapped after COM/profile unregistration. In that case Inno Setup queues `SubornoTSF-1.0.8.dll` for deletion at the next Windows restart. This is expected: the uninstaller completes successfully, application binaries and registrations are removed, and the DLL is deleted when Windows processes the pending rename/delete operation. `/NORESTART` prevents an automatic reboot; it does not cancel the queued deletion.
 
 ## Silent uninstall
 
