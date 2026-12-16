@@ -509,6 +509,40 @@ jobs:
           }
           Write-Host "PASS: physical Top Bar mouse click -> all five TSF layouts -> verified Bengali Unicode typing in all five desktop applications."
 
+      - name: Run native UI audit for every desktop surface
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
+          $subornoExe = Join-Path $installDir "Suborno.exe"
+          $typingReport = Join-Path $env:RUNNER_TEMP "suborno-desktop-app-typing-report.txt"
+          $topbarReport = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing-report.txt"
+          $artifactDir = Join-Path $env:RUNNER_TEMP "suborno-native-ui-audit"
+
+          foreach ($required in @($subornoExe, $typingReport, $topbarReport)) {
+            if (-not (Test-Path -LiteralPath $required)) {
+              throw "Required native UI audit input is missing: $required"
+            }
+          }
+
+          Write-Host "Starting isolated native audit: Top Bar, Settings, OSK, Layout Editor, SyncType, About and License."
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "tests\e2e\scripts\run_e2e.ps1" -SubornoExePath $subornoExe -ArtifactDirectory $artifactDir -TypingReportPath $typingReport -TopbarTypingReportPath $topbarReport -CommitSha $env:GITHUB_SHA -IsolatedRunnerConfirmed
+
+          if ($LASTEXITCODE -ne 0) {
+            if (Test-Path (Join-Path $artifactDir "report.md")) {
+              Get-Content -LiteralPath (Join-Path $artifactDir "report.md") -Tail 160
+            }
+            throw "Native UI runtime audit failed with exit code $LASTEXITCODE."
+          }
+          if (Test-Path (Join-Path $artifactDir "report.md")) {
+            Get-Content -LiteralPath (Join-Path $artifactDir "report.md") -Tail 160
+          }
+          if (-not (Test-Path (Join-Path $artifactDir "entrypoint_summary.json"))) {
+            throw "Native UI audit summary was not generated."
+          }
+          Write-Host "PASS: native UI audit entrypoint executed and machine-readable evidence was generated."
+
       - name: Diagnose remaining Suborno TSF DLL users before silent uninstall
         shell: pwsh
         run: |
@@ -683,5 +717,6 @@ jobs:
             ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
             ${{ runner.temp }}/suborno-uninstall.log
             ${{ runner.temp }}/suborno-pre-uninstall-locks.log
+            ${{ runner.temp }}/suborno-native-ui-audit/**
           if-no-files-found: warn
 
