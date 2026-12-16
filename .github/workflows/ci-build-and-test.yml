@@ -38,7 +38,7 @@ jobs:
       - name: Run CTest C++23 suite
         run: ctest --test-dir build/linux --output-on-failure --verbose
 
-      - name: Run direct g++ -std=c++23 -Werror verification script
+      - name: Run strict GCC C++23 CMake build and complete CTest verification
         run: bash scripts/run_tests.sh
 
   windows-x64-full-build-test-and-installer:
