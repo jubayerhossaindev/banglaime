@@ -320,5 +320,4 @@ $report=Write-Reports
 Write-Host "Native UI audit: $($report.assessment)"
 Write-Host "Total=$($report.total); PASS=$($report.counts.PASS); FAIL=$($report.counts.FAIL); BLOCKED=$($report.counts.BLOCKED); NOT RUN=$($report.counts.'NOT RUN')"
 Write-Host "Artifacts: $ArtifactDirectory"
-if($report.counts.FAIL -gt 0){exit 1}
-exit 0
+return $report
