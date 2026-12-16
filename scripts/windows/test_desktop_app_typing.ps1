@@ -649,7 +649,7 @@ function Test-WordPad([string]$wordPadExe) {
       $profileIsActive = $false
       $verificationDeadline = [DateTime]::UtcNow.AddSeconds(10)
       do {
-        $verification = Start-Process -FilePath $activator -ArgumentList ('--verify-active "' + $p.Guid + '"\') -Wait -PassThru -NoNewWindow
+        $verification = Start-Process -FilePath $activator -ArgumentList ('--verify-active "' + $p.Guid + '"') -Wait -PassThru -NoNewWindow
         if ($verification.ExitCode -eq 0) {
           $profileIsActive = $true
           break
