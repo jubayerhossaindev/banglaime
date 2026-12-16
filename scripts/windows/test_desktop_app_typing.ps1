@@ -21,6 +21,10 @@ if ($UseTopbar) {
   Write-TopbarProgress "Script entered; initializing native mouse and keyboard interop."
 }
 Add-Type -AssemblyName System.Windows.Forms
+$script:InitialWindowsTerminalProcessIds = @(
+  Get-Process -Name "WindowsTerminal" -ErrorAction SilentlyContinue |
+    Select-Object -ExpandProperty Id
+)
 Write-TopbarProgress "Windows Forms assembly loaded."
 
 $code = @'
@@ -62,6 +66,14 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extra);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+  public static int GetWindowProcessId(IntPtr hwnd) {
+    if(hwnd==IntPtr.Zero) return 0;
+    uint processId;
+    GetWindowThreadProcessId(hwnd,out processId);
+    return (int)processId;
+  }
+  public static bool WindowExists(IntPtr hwnd) { return hwnd!=IntPtr.Zero && IsWindow(hwnd); }
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
   public static IntPtr[] GetVisibleWindowsForClass(string expectedClassName) {
     List<IntPtr> windows=new List<IntPtr>();
@@ -846,7 +858,51 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
       Write-TopbarProgress "Windows Terminal: PASS for $($p.Name)."
       Write-Host "[PASS] Windows Terminal - $($p.Name)"
     } finally {
+      $terminalWindowProcessId = [SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
+      $terminalProcessIsTestOwned = $terminalWindowProcessId -gt 0 -and
+        $script:InitialWindowsTerminalProcessIds -notcontains $terminalWindowProcessId
+      Write-Host "[TERMINAL CLEANUP] Requesting close for test window HWND $($windowHandle.ToInt64()), PID $terminalWindowProcessId."
       [SubornoPhysicalKeyboard]::CloseWindow($windowHandle)
+
+      $windowCloseDeadline = [DateTime]::UtcNow.AddSeconds(10)
+      while ([SubornoPhysicalKeyboard]::WindowExists($windowHandle) -and
+             [DateTime]::UtcNow -lt $windowCloseDeadline) {
+        Start-Sleep -Milliseconds 100
+      }
+      if ([SubornoPhysicalKeyboard]::WindowExists($windowHandle)) {
+        throw "The test-created Windows Terminal window did not close within 10 seconds (HWND $($windowHandle.ToInt64()), PID $terminalWindowProcessId)."
+      }
+      Write-Host "[TERMINAL CLEANUP] Test window HWND $($windowHandle.ToInt64()) has closed."
+
+      if ($terminalProcessIsTestOwned) {
+        $terminalProcess = Get-Process -Id $terminalWindowProcessId -ErrorAction SilentlyContinue
+        if ($terminalProcess -and -not $terminalProcess.WaitForExit(5000)) {
+          $otherWindowsForProcess = @(
+            [SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal") |
+              Where-Object {
+                [SubornoPhysicalKeyboard]::GetWindowProcessId($_) -eq $terminalWindowProcessId
+              }
+          )
+          if ($otherWindowsForProcess.Count -eq 0) {
+            Write-Warning "[TERMINAL CLEANUP] Test-owned WindowsTerminal.exe PID $terminalWindowProcessId remained alive without any visible windows; stopping only this process created after the test-start baseline."
+            Stop-Process -Id $terminalWindowProcessId -Force -ErrorAction Stop
+            $terminalProcess = Get-Process -Id $terminalWindowProcessId -ErrorAction SilentlyContinue
+            if ($terminalProcess) {
+              if (-not $terminalProcess.WaitForExit(5000)) {
+                throw "Test-owned WindowsTerminal.exe PID $terminalWindowProcessId did not exit after bounded cleanup."
+              }
+            }
+          } else {
+            throw "Test-owned WindowsTerminal.exe PID $terminalWindowProcessId still owns $($otherWindowsForProcess.Count) visible window(s); refusing to terminate a process with another window."
+          }
+        }
+        if (Get-Process -Id $terminalWindowProcessId -ErrorAction SilentlyContinue) {
+          throw "Test-owned WindowsTerminal.exe PID $terminalWindowProcessId remained alive after window cleanup."
+        }
+        Write-Host "[TERMINAL CLEANUP] Test-owned WindowsTerminal.exe PID $terminalWindowProcessId exited."
+      } else {
+        Write-Host "[TERMINAL CLEANUP] Preserved pre-existing Windows Terminal process PID $terminalWindowProcessId; only the test-created window was closed."
+      }
     }
   }
   return "PASS"
