@@ -525,14 +525,39 @@ jobs:
           Write-Host "Pre-uninstall diagnostic: enumerate every process holding Suborno.exe or SubornoTSF*.dll."
           $diagnosticOutput = & $helper $installDir --silent 2>&1
           $helperExitCode = $LASTEXITCODE
-          $diagnosticOutput | Tee-Object -FilePath $diagnosticLog
+          $diagnosticText = ($diagnosticOutput | Out-String)
+          $diagnosticText | Tee-Object -FilePath $diagnosticLog
+
           if ($helperExitCode -eq 170) {
-            Write-Warning "Restart Manager found one or more active Suborno file users. No process was shut down; the following uninstall step must fail closed until test-owned applications are released."
+            Write-Warning "Restart Manager found active Suborno resource users. No process was shut down."
+            $processIds = [regex]::Matches($diagnosticText, 'PID\s+(\d+)') |
+              ForEach-Object { [int]$_.Groups[1].Value } |
+              Sort-Object -Unique
+            foreach ($processId in $processIds) {
+              $processInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $processId" -ErrorAction SilentlyContinue
+              if ($processInfo) {
+                Write-Host "Restart Manager process metadata:"
+                $processInfo |
+                  Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine |
+                  Format-List | Out-String | Write-Host
+              } else {
+                Write-Warning "Restart Manager PID $processId exited before process metadata could be collected."
+              }
+            }
+
+            Write-Host "Loaded Suborno TSF DLL module owners:"
+            & tasklist.exe /m "SubornoTSF-1.0.8.dll" 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "tasklist could not enumerate SubornoTSF-1.0.8.dll module owners (exit $LASTEXITCODE)."
+            }
           } elseif ($helperExitCode -ne 0) {
             throw "Suborno pre-uninstall diagnostic failed with exit code $helperExitCode."
           } else {
             Write-Host "PASS: no process is holding Suborno.exe or SubornoTSF*.dll before uninstall."
           }
+          # A resource-lock finding is diagnostic, not a reason to skip the
+          # actual uninstaller E2E. The uninstaller itself must still fail closed.
+          $global:LASTEXITCODE = 0
 
       - name: Uninstall 1.0.8 and verify cleanup/data preservation
         shell: pwsh
