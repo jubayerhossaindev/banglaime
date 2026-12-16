@@ -9,6 +9,9 @@ SUBORNO_TEST(Composition, AppendBackspaceAndCommit) {
   composition.Append('m');
   EXPECT_TRUE(composition.State().composing);
   EXPECT_TRUE(composition.Backspace());
+  composition.SetComposed("ক");
   std::string committed = composition.Commit();
-  EXPECT_EQ(committed, "");
+  EXPECT_EQ(committed, "ক");
+  // Commit must clear the composition: a second commit yields nothing.
+  EXPECT_EQ(composition.Commit(), "");
 }

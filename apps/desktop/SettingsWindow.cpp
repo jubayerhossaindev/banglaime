@@ -51,7 +51,6 @@ enum ZoneId : int {
   Z_DD_SHORTCUT = 400,
   Z_CHK_DISABLE_ENC_SC = 401,
   Z_CHK_NUMPAD_BN = 402,
-  Z_CHK_LOCALE_BNBD = 403,
   Z_CHK_IGNORE_CAPS = 404,
   Z_CHK_NUM_SELECT = 405,
 };
@@ -212,7 +211,7 @@ void SettingsWindow::BuildHitZones() {
     zones_.push_back({{col1, s(96), col1 + ddW, s(96) + ddH}, Z_DD_SHORTCUT});
     zones_.push_back({{col1, s(148), col2 - s(10), s(148) + rowH}, Z_CHK_DISABLE_ENC_SC});
     zones_.push_back({{col2 - s(6), s(148), width_ - s(30), s(148) + rowH}, Z_CHK_NUMPAD_BN});
-    zones_.push_back({{col1, s(190), width_ - s(40), s(190) + rowH}, Z_CHK_LOCALE_BNBD});
+
     zones_.push_back({{col1, s(232), width_ - s(40), s(232) + rowH}, Z_CHK_IGNORE_CAPS});
     zones_.push_back({{col1, s(306), width_ - s(40), s(306) + rowH}, Z_CHK_NUM_SELECT});
   }
@@ -379,9 +378,6 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
     break;
   case Z_CHK_NUMPAD_BN:
     draft_.mapNumpadToBanglaNumbers = !draft_.mapNumpadToBanglaNumbers;
-    break;
-  case Z_CHK_LOCALE_BNBD:
-    draft_.changeLocaleToBnBD = !draft_.changeLocaleToBnBD;
     break;
   case Z_CHK_IGNORE_CAPS:
     draft_.ignoreCapsLock = !draft_.ignoreCapsLock;
@@ -601,8 +597,6 @@ void SettingsWindow::OnPaint(HWND hwnd) {
                     draft_.disableEncodingShortcut);
       drawCheckItem(Z_CHK_NUMPAD_BN, L"Map Numpad to Bangla Numbers",
                     draft_.mapNumpadToBanglaNumbers);
-      drawCheckItem(Z_CHK_LOCALE_BNBD, L"Change locale to dummy bn_BD when layout is not English",
-                    draft_.changeLocaleToBnBD);
       drawCheckItem(Z_CHK_IGNORE_CAPS, L"Ignore Caps Lock state in Bangla layouts",
                     draft_.ignoreCapsLock);
 

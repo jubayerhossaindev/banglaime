@@ -31,3 +31,15 @@ SUBORNO_TEST(Khipro, ConjunctsAndDiacritics) {
   EXPECT_EQ(khipro.Convert("rz"), "র‍্য");
   EXPECT_EQ(khipro.Convert("desh"), "দেশ");
 }
+
+SUBORNO_TEST(Khipro, InvalidByteDoesNotSwallowFollowingAscii) {
+  KhiproEngine khipro;
+  EXPECT_TRUE(khipro.LoadFromFile(suborno::test::AssetPath("layouts/phonetic/bn-khipro.mim")));
+
+  // "\xC3" starts a 2-byte sequence but 'a' is not a continuation byte.
+  // The invalid byte becomes U+FFFD and the 'a' must still be converted,
+  // not consumed as part of the bogus sequence.
+  const std::string input = std::string("\xC3", 1) + "a";
+  const std::string expected = std::string("\xEF\xBF\xBD") + khipro.Convert("a");
+  EXPECT_EQ(khipro.Convert(input), expected);
+}

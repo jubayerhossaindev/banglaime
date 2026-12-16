@@ -388,12 +388,16 @@ std::string KhiproEngine::Convert(std::string_view input) const {
     auto [entry, rule] = FindMatch(state_it->second, input, i);
     if (!entry || !rule) {
       const unsigned char b0 = static_cast<unsigned char>(input[i]);
+      const auto isContinuation = [&input, i](size_t offset) {
+        return i + offset < input.size() &&
+               (static_cast<unsigned char>(input[i + offset]) & 0xC0) == 0x80;
+      };
       size_t len = 1;
-      if ((b0 & 0xE0) == 0xC0 && i + 1 < input.size())
+      if ((b0 & 0xE0) == 0xC0 && isContinuation(1))
         len = 2;
-      else if ((b0 & 0xF0) == 0xE0 && i + 2 < input.size())
+      else if ((b0 & 0xF0) == 0xE0 && isContinuation(1) && isContinuation(2))
         len = 3;
-      else if ((b0 & 0xF8) == 0xF0 && i + 3 < input.size())
+      else if ((b0 & 0xF8) == 0xF0 && isContinuation(1) && isContinuation(2) && isContinuation(3))
         len = 4;
       std::u32string cp = unicode::Utf8ToUtf32(input.substr(i, len));
       if (!cp.empty()) {

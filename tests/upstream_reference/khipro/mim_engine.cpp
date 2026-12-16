@@ -7,7 +7,7 @@
 namespace khipro {
 
 namespace {
-int ParseIntOrDefault(const std::string& s, int fallback) {
+int ParseIntOrDefault(const std::string &s, int fallback) {
   try {
     size_t consumed = 0;
     int v = std::stoi(s, &consumed);
@@ -20,7 +20,7 @@ int ParseIntOrDefault(const std::string& s, int fallback) {
   }
 }
 
-}  // namespace
+} // namespace
 
 KhiproEngine::Parser::Parser(std::string text) : text_(std::move(text)) {}
 
@@ -88,8 +88,8 @@ std::string KhiproEngine::Parser::ReadString() {
 
 std::string KhiproEngine::Parser::ReadAtom() {
   const size_t start = idx_;
-  while (idx_ < text_.size() && !std::isspace(static_cast<unsigned char>(text_[idx_])) && text_[idx_] != '(' &&
-         text_[idx_] != ')') {
+  while (idx_ < text_.size() && !std::isspace(static_cast<unsigned char>(text_[idx_])) &&
+         text_[idx_] != '(' && text_[idx_] != ')') {
     ++idx_;
   }
   return text_.substr(start, idx_ - start);
@@ -101,12 +101,12 @@ KhiproEngine::KhiproEngine(std::string spec_text) {
   Reset();
 }
 
-void KhiproEngine::Build(const std::vector<Sexp>& root) {
-  for (const auto& node : root) {
+void KhiproEngine::Build(const std::vector<Sexp> &root) {
+  for (const auto &node : root) {
     if (node.is_atom || node.list.empty() || !node.list[0].is_atom) {
       continue;
     }
-    const std::string& head = node.list[0].atom;
+    const std::string &head = node.list[0].atom;
     if (head == "map") {
       ParseMaps(std::vector<Sexp>(node.list.begin() + 1, node.list.end()));
     } else if (head == "state") {
@@ -115,22 +115,22 @@ void KhiproEngine::Build(const std::vector<Sexp>& root) {
   }
 }
 
-void KhiproEngine::ParseMaps(const std::vector<Sexp>& nodes) {
-  for (const auto& map_node : nodes) {
+void KhiproEngine::ParseMaps(const std::vector<Sexp> &nodes) {
+  for (const auto &map_node : nodes) {
     if (map_node.is_atom || map_node.list.empty() || !map_node.list[0].is_atom) {
       continue;
     }
     const std::string map_name = map_node.list[0].atom;
-    auto& out_entries = maps_[map_name];
+    auto &out_entries = maps_[map_name];
 
     for (size_t i = 1; i < map_node.list.size(); ++i) {
-      const auto& entry = map_node.list[i];
+      const auto &entry = map_node.list[i];
       if (entry.is_atom || entry.list.empty()) {
         continue;
       }
 
       std::string key;
-      const auto& key_node = entry.list[0];
+      const auto &key_node = entry.list[0];
       if (key_node.is_atom) {
         key = key_node.atom;
       } else if (!key_node.list.empty() && key_node.list[0].is_atom) {
@@ -144,7 +144,7 @@ void KhiproEngine::ParseMaps(const std::vector<Sexp>& nodes) {
       e.key = key;
       std::string output;
       for (size_t j = 1; j < entry.list.size(); ++j) {
-        const auto& item = entry.list[j];
+        const auto &item = entry.list[j];
         if (item.is_atom) {
           output = item.atom;
           continue;
@@ -164,14 +164,13 @@ void KhiproEngine::ParseMaps(const std::vector<Sexp>& nodes) {
       out_entries.push_back(std::move(e));
     }
 
-    std::sort(out_entries.begin(), out_entries.end(), [](const MapEntry& a, const MapEntry& b) {
-      return a.key.size() > b.key.size();
-    });
+    std::sort(out_entries.begin(), out_entries.end(),
+              [](const MapEntry &a, const MapEntry &b) { return a.key.size() > b.key.size(); });
   }
 }
 
-void KhiproEngine::ParseStates(const std::vector<Sexp>& nodes) {
-  for (const auto& state_node : nodes) {
+void KhiproEngine::ParseStates(const std::vector<Sexp> &nodes) {
+  for (const auto &state_node : nodes) {
     if (state_node.is_atom || state_node.list.empty() || !state_node.list[0].is_atom) {
       continue;
     }
@@ -179,7 +178,7 @@ void KhiproEngine::ParseStates(const std::vector<Sexp>& nodes) {
     StateDef def;
     def.name = state_node.list[0].atom;
     for (size_t i = 1; i < state_node.list.size(); ++i) {
-      const auto& entry = state_node.list[i];
+      const auto &entry = state_node.list[i];
       if (entry.is_atom || entry.list.empty() || !entry.list[0].is_atom) {
         continue;
       }
@@ -209,14 +208,14 @@ void KhiproEngine::ParseStates(const std::vector<Sexp>& nodes) {
   }
 }
 
-Action KhiproEngine::ParseAction(const Sexp& node, bool* ok) const {
+Action KhiproEngine::ParseAction(const Sexp &node, bool *ok) const {
   *ok = false;
   Action out;
   if (node.is_atom || node.list.empty() || !node.list[0].is_atom) {
     return out;
   }
 
-  const std::string& head = node.list[0].atom;
+  const std::string &head = node.list[0].atom;
   if (head == "set") {
     if (node.list.size() >= 3 && node.list[1].is_atom && node.list[2].is_atom) {
       out.type = ActionType::Set;
@@ -290,7 +289,7 @@ Action KhiproEngine::ParseAction(const Sexp& node, bool* ok) const {
     cond_action.type = ActionType::CondBranch;
 
     for (size_t i = 1; i < node.list.size(); ++i) {
-      const auto& branch = node.list[i];
+      const auto &branch = node.list[i];
       if (branch.is_atom || branch.list.empty()) {
         continue;
       }
@@ -324,12 +323,12 @@ Action KhiproEngine::ParseAction(const Sexp& node, bool* ok) const {
   return out;
 }
 
-std::shared_ptr<Condition> KhiproEngine::ParseCondition(const Sexp& node) const {
+std::shared_ptr<Condition> KhiproEngine::ParseCondition(const Sexp &node) const {
   if (node.is_atom || node.list.empty() || !node.list[0].is_atom) {
     return nullptr;
   }
   auto out = std::make_shared<Condition>();
-  const std::string& head = node.list[0].atom;
+  const std::string &head = node.list[0].atom;
 
   if (head == "1") {
     out->type = ConditionType::Always;
@@ -367,22 +366,23 @@ void KhiproEngine::Reset() {
   ApplyEntryActions();
 }
 
-std::pair<const MapEntry*, const StateRule*> KhiproEngine::FindMatch(const StateDef& state, const std::string& input,
-                                                                      size_t index) const {
-  const MapEntry* best_entry = nullptr;
-  const StateRule* best_rule = nullptr;
+std::pair<const MapEntry *, const StateRule *>
+KhiproEngine::FindMatch(const StateDef &state, const std::string &input, size_t index) const {
+  const MapEntry *best_entry = nullptr;
+  const StateRule *best_rule = nullptr;
   size_t best_len = 0;
 
-  for (const auto& rule : state.rules) {
+  for (const auto &rule : state.rules) {
     auto it = maps_.find(rule.map_name);
     if (it == maps_.end()) {
       continue;
     }
-    for (const auto& entry : it->second) {
+    for (const auto &entry : it->second) {
       if (entry.key.size() <= best_len) {
         continue;
       }
-      if (index + entry.key.size() <= input.size() && input.compare(index, entry.key.size(), entry.key) == 0) {
+      if (index + entry.key.size() <= input.size() &&
+          input.compare(index, entry.key.size(), entry.key) == 0) {
         best_entry = &entry;
         best_rule = &rule;
         best_len = entry.key.size();
@@ -392,7 +392,7 @@ std::pair<const MapEntry*, const StateRule*> KhiproEngine::FindMatch(const State
   return {best_entry, best_rule};
 }
 
-std::string KhiproEngine::Convert(const std::string& input) {
+std::string KhiproEngine::Convert(const std::string &input) {
   Reset();
 
   std::u32string out;
@@ -448,98 +448,99 @@ void KhiproEngine::ApplyEntryActions() {
   ExecuteActions(it->second.entry_actions, &dummy_out, &dummy_cursor);
 }
 
-void KhiproEngine::ExecuteActions(const std::vector<Action>& actions, std::u32string* out, size_t* cursor) {
-  for (const auto& action : actions) {
+void KhiproEngine::ExecuteActions(const std::vector<Action> &actions, std::u32string *out,
+                                  size_t *cursor) {
+  for (const auto &action : actions) {
     switch (action.type) {
-      case ActionType::Set: {
-        int value = ParseIntOrDefault(action.s2, 0);
-        auto it = vars_.find(action.s2);
-        if (it != vars_.end()) {
-          value = it->second;
-        }
-        vars_[action.s1] = value;
+    case ActionType::Set: {
+      int value = ParseIntOrDefault(action.s2, 0);
+      auto it = vars_.find(action.s2);
+      if (it != vars_.end()) {
+        value = it->second;
+      }
+      vars_[action.s1] = value;
+      break;
+    }
+    case ActionType::Insert: {
+      std::u32string text = Utf8ToU32(action.s1);
+      out->insert(out->begin() + static_cast<std::ptrdiff_t>(*cursor), text.begin(), text.end());
+      *cursor += text.size();
+      break;
+    }
+    case ActionType::Delete: {
+      if (*cursor == 0 || action.n <= 0) {
         break;
       }
-      case ActionType::Insert: {
-        std::u32string text = Utf8ToU32(action.s1);
-        out->insert(out->begin() + static_cast<std::ptrdiff_t>(*cursor), text.begin(), text.end());
-        *cursor += text.size();
-        break;
+      size_t n = static_cast<size_t>(action.n);
+      size_t start = (*cursor > n) ? (*cursor - n) : 0;
+      if (start < *cursor && start < out->size()) {
+        size_t end = std::min(*cursor, out->size());
+        out->erase(out->begin() + static_cast<std::ptrdiff_t>(start),
+                   out->begin() + static_cast<std::ptrdiff_t>(end));
+        *cursor = start;
       }
-      case ActionType::Delete: {
-        if (*cursor == 0 || action.n <= 0) {
+      break;
+    }
+    case ActionType::Move: {
+      if (action.flag) {
+        *cursor = out->size();
+      } else {
+        const int next = static_cast<int>(*cursor) + action.n;
+        *cursor = static_cast<size_t>(std::clamp(next, 0, static_cast<int>(out->size())));
+      }
+      break;
+    }
+    case ActionType::Shift: {
+      current_state_ = action.s1;
+      ApplyEntryActions();
+      break;
+    }
+    case ActionType::Commit:
+      break;
+    case ActionType::Undo: {
+      if (*cursor > 0 && !out->empty()) {
+        const size_t at = *cursor - 1;
+        out->erase(out->begin() + static_cast<std::ptrdiff_t>(at));
+        *cursor = at;
+      }
+      break;
+    }
+    case ActionType::Cond: {
+      if (EvalCond(action.condition)) {
+        ExecuteActions(action.actions, out, cursor);
+      }
+      break;
+    }
+    case ActionType::CondBranch: {
+      for (const auto &branch : action.branches) {
+        if (EvalCond(branch.condition)) {
+          ExecuteActions(branch.actions, out, cursor);
           break;
         }
-        size_t n = static_cast<size_t>(action.n);
-        size_t start = (*cursor > n) ? (*cursor - n) : 0;
-        if (start < *cursor && start < out->size()) {
-          size_t end = std::min(*cursor, out->size());
-          out->erase(out->begin() + static_cast<std::ptrdiff_t>(start),
-                     out->begin() + static_cast<std::ptrdiff_t>(end));
-          *cursor = start;
-        }
-        break;
       }
-      case ActionType::Move: {
-        if (action.flag) {
-          *cursor = out->size();
-        } else {
-          const int next = static_cast<int>(*cursor) + action.n;
-          *cursor = static_cast<size_t>(std::clamp(next, 0, static_cast<int>(out->size())));
-        }
-        break;
-      }
-      case ActionType::Shift: {
-        current_state_ = action.s1;
-        ApplyEntryActions();
-        break;
-      }
-      case ActionType::Commit:
-        break;
-      case ActionType::Undo: {
-        if (*cursor > 0 && !out->empty()) {
-          const size_t at = *cursor - 1;
-          out->erase(out->begin() + static_cast<std::ptrdiff_t>(at));
-          *cursor = at;
-        }
-        break;
-      }
-      case ActionType::Cond: {
-        if (EvalCond(action.condition)) {
-          ExecuteActions(action.actions, out, cursor);
-        }
-        break;
-      }
-      case ActionType::CondBranch: {
-        for (const auto& branch : action.branches) {
-          if (EvalCond(branch.condition)) {
-            ExecuteActions(branch.actions, out, cursor);
-            break;
-          }
-        }
-        break;
-      }
+      break;
+    }
     }
   }
 }
 
-bool KhiproEngine::EvalCond(const Condition& cond) const {
+bool KhiproEngine::EvalCond(const Condition &cond) const {
   switch (cond.type) {
-    case ConditionType::Always:
-      return true;
-    case ConditionType::Equals: {
-      auto it = vars_.find(cond.variable);
-      return (it != vars_.end() ? it->second : 0) == cond.value;
-    }
-    case ConditionType::And:
-      return cond.left && cond.right && EvalCond(*cond.left) && EvalCond(*cond.right);
-    case ConditionType::Or:
-      return cond.left && cond.right && (EvalCond(*cond.left) || EvalCond(*cond.right));
+  case ConditionType::Always:
+    return true;
+  case ConditionType::Equals: {
+    auto it = vars_.find(cond.variable);
+    return (it != vars_.end() ? it->second : 0) == cond.value;
+  }
+  case ConditionType::And:
+    return cond.left && cond.right && EvalCond(*cond.left) && EvalCond(*cond.right);
+  case ConditionType::Or:
+    return cond.left && cond.right && (EvalCond(*cond.left) || EvalCond(*cond.right));
   }
   return false;
 }
 
-std::u32string KhiproEngine::Utf8ToU32(const std::string& s) {
+std::u32string KhiproEngine::Utf8ToU32(const std::string &s) {
   std::u32string out;
   size_t i = 0;
   while (i < s.size()) {
@@ -571,7 +572,7 @@ std::u32string KhiproEngine::Utf8ToU32(const std::string& s) {
   return out;
 }
 
-std::string KhiproEngine::U32ToUtf8(const std::u32string& s) {
+std::string KhiproEngine::U32ToUtf8(const std::u32string &s) {
   std::string out;
   for (char32_t cp : s) {
     if (cp < 0x80) {
@@ -593,7 +594,7 @@ std::string KhiproEngine::U32ToUtf8(const std::u32string& s) {
   return out;
 }
 
-bool PopLastUtf8Codepoint(std::string* s) {
+bool PopLastUtf8Codepoint(std::string *s) {
   if (!s || s->empty()) {
     return false;
   }
@@ -605,4 +606,4 @@ bool PopLastUtf8Codepoint(std::string* s) {
   return true;
 }
 
-}  // namespace khipro
+} // namespace khipro

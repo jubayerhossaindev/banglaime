@@ -169,7 +169,6 @@ SettingsState SettingsStore::Load() {
   }
   readBool(L"DisableEncodingShortcut", st.disableEncodingShortcut);
   readBool(L"MapNumpadToBanglaNumbers", st.mapNumpadToBanglaNumbers);
-  readBool(L"ChangeLocaleToBnBD", st.changeLocaleToBnBD);
   readBool(L"IgnoreCapsLock", st.ignoreCapsLock);
   readBool(L"SelectCandidateWithNumbers", st.selectCandidateWithNumbers);
 
@@ -228,7 +227,6 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
   writeDword(L"LayoutShortcut", static_cast<DWORD>(state.layoutShortcut));
   writeBool(L"DisableEncodingShortcut", state.disableEncodingShortcut);
   writeBool(L"MapNumpadToBanglaNumbers", state.mapNumpadToBanglaNumbers);
-  writeBool(L"ChangeLocaleToBnBD", state.changeLocaleToBnBD);
   writeBool(L"IgnoreCapsLock", state.ignoreCapsLock);
   writeBool(L"SelectCandidateWithNumbers", state.selectCandidateWithNumbers);
 

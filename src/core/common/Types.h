@@ -106,7 +106,6 @@ struct SettingsState {
   LayoutShortcut layoutShortcut = LayoutShortcut::F10;
   bool disableEncodingShortcut = false;
   bool mapNumpadToBanglaNumbers = true;
-  bool changeLocaleToBnBD = true;
   bool ignoreCapsLock = false;
   bool selectCandidateWithNumbers = true;
 };

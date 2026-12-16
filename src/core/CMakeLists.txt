@@ -14,6 +14,7 @@ add_library(suborno_engine STATIC
   keyboard/KeyboardMapper.cpp
   bengali/BengaliProcessor.cpp
   layouts/LayoutEngine.cpp
+  layouts/LayoutLoader.cpp
   conversion/TextConverter.cpp
   conversion/EncodingConverter.cpp
 )

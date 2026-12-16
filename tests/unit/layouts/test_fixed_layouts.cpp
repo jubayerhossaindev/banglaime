@@ -42,3 +42,12 @@ SUBORNO_TEST(FixedLayouts, ProbhatNormalAndTraditional) {
   EXPECT_EQ(FixedLayouts::ConvertProbhat("[k", TypingStyle::Traditional), "কে");
   EXPECT_EQ(FixedLayouts::ConvertProbhat("k[a", TypingStyle::Normal), "কো");
 }
+
+SUBORNO_TEST(FixedLayouts, NonAsciiInputPassesThrough) {
+  // Regression: non-ASCII bytes were reinterpreted as U+00xx (mojibake).
+  // They must pass through as the decoded code points.
+  EXPECT_EQ(FixedLayouts::ConvertNational("ক", TypingStyle::Normal), "ক");
+  EXPECT_EQ(FixedLayouts::ConvertProbhat("ক", TypingStyle::Normal), "ক");
+  // National 'j' is ক: Bengali input followed by a mapped key.
+  EXPECT_EQ(FixedLayouts::ConvertNational("কj", TypingStyle::Normal), "কক");
+}

@@ -69,13 +69,13 @@ struct StateDef {
 };
 
 class KhiproEngine {
- public:
+public:
   explicit KhiproEngine(std::string spec_text);
 
   void Reset();
-  std::string Convert(const std::string& input);
+  std::string Convert(const std::string &input);
 
- private:
+private:
   using Vars = std::unordered_map<std::string, int>;
 
   struct Sexp {
@@ -85,11 +85,11 @@ class KhiproEngine {
   };
 
   class Parser {
-   public:
+  public:
     explicit Parser(std::string text);
     std::vector<Sexp> ParseAll();
 
-   private:
+  private:
     bool SkipWs();
     Sexp ReadExpr();
     std::string ReadString();
@@ -99,22 +99,22 @@ class KhiproEngine {
     size_t idx_ = 0;
   };
 
-  void Build(const std::vector<Sexp>& root);
-  void ParseMaps(const std::vector<Sexp>& nodes);
-  void ParseStates(const std::vector<Sexp>& nodes);
+  void Build(const std::vector<Sexp> &root);
+  void ParseMaps(const std::vector<Sexp> &nodes);
+  void ParseStates(const std::vector<Sexp> &nodes);
 
-  Action ParseAction(const Sexp& node, bool* ok) const;
-  std::shared_ptr<Condition> ParseCondition(const Sexp& node) const;
+  Action ParseAction(const Sexp &node, bool *ok) const;
+  std::shared_ptr<Condition> ParseCondition(const Sexp &node) const;
 
   void ApplyEntryActions();
-  std::pair<const MapEntry*, const StateRule*> FindMatch(const StateDef& state, const std::string& input,
-                                                         size_t index) const;
+  std::pair<const MapEntry *, const StateRule *>
+  FindMatch(const StateDef &state, const std::string &input, size_t index) const;
 
-  void ExecuteActions(const std::vector<Action>& actions, std::u32string* out, size_t* cursor);
-  bool EvalCond(const Condition& cond) const;
+  void ExecuteActions(const std::vector<Action> &actions, std::u32string *out, size_t *cursor);
+  bool EvalCond(const Condition &cond) const;
 
-  static std::u32string Utf8ToU32(const std::string& s);
-  static std::string U32ToUtf8(const std::u32string& s);
+  static std::u32string Utf8ToU32(const std::string &s);
+  static std::string U32ToUtf8(const std::u32string &s);
 
   std::unordered_map<std::string, std::vector<MapEntry>> maps_;
   std::unordered_map<std::string, StateDef> states_;
@@ -122,6 +122,6 @@ class KhiproEngine {
   Vars vars_;
 };
 
-bool PopLastUtf8Codepoint(std::string* s);
+bool PopLastUtf8Codepoint(std::string *s);
 
-}  // namespace khipro
+} // namespace khipro

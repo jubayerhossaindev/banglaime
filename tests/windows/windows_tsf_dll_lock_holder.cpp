@@ -4,40 +4,39 @@
 // WM_QUERYENDSESSION / WM_ENDSESSION shutdown rather than classify this process
 // as an unknown or console application.
 
-#include <windows.h>
 #include <shellapi.h>
+#include <windows.h>
 
 namespace {
 
 bool g_refuseShutdown = false;
 
-LRESULT CALLBACK LockHolderWindowProc(HWND window, UINT message,
-                                      WPARAM wParam, LPARAM lParam) {
+LRESULT CALLBACK LockHolderWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
   switch (message) {
-    case WM_QUERYENDSESSION:
-      // The refusing mode verifies that silent setup never force-closes an app.
-      return g_refuseShutdown ? FALSE : TRUE;
-    case WM_ENDSESSION:
-      if (wParam != FALSE) {
-        DestroyWindow(window);
-      }
-      return 0;
-    case WM_CLOSE:
+  case WM_QUERYENDSESSION:
+    // The refusing mode verifies that silent setup never force-closes an app.
+    return g_refuseShutdown ? FALSE : TRUE;
+  case WM_ENDSESSION:
+    if (wParam != FALSE) {
       DestroyWindow(window);
-      return 0;
-    case WM_DESTROY:
-      PostQuitMessage(0);
-      return 0;
-    default:
-      return DefWindowProcW(window, message, wParam, lParam);
+    }
+    return 0;
+  case WM_CLOSE:
+    DestroyWindow(window);
+    return 0;
+  case WM_DESTROY:
+    PostQuitMessage(0);
+    return 0;
+  default:
+    return DefWindowProcW(window, message, wParam, lParam);
   }
 }
 
-}  // namespace
+} // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
   int argc = 0;
-  LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (argv == nullptr) {
     return static_cast<int>(GetLastError());
   }
@@ -66,10 +65,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     return static_cast<int>(error);
   }
 
-  HWND window = CreateWindowExW(
-      0, kWindowClassName, L"Suborno TSF DLL Lock Holder",
-      WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 320, 180,
-      nullptr, nullptr, instance, nullptr);
+  HWND window =
+      CreateWindowExW(0, kWindowClassName, L"Suborno TSF DLL Lock Holder", WS_OVERLAPPEDWINDOW,
+                      CW_USEDEFAULT, CW_USEDEFAULT, 320, 180, nullptr, nullptr, instance, nullptr);
   if (window == nullptr) {
     const DWORD error = GetLastError();
     UnregisterClassW(kWindowClassName, instance);

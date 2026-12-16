@@ -222,6 +222,18 @@ bool PopLastGraphemeClusterUtf8(std::string &utf8) {
     return false;
   }
   const size_t removeBytes = clusters.back().size();
+  if (removeBytes > utf8.size()) {
+    // Re-encoded cluster can be longer than the original bytes when the
+    // input contains invalid UTF-8 (replaced by U+FFFD). Fall back to
+    // removing the last byte sequence present in the original string
+    // instead of underflowing size_t.
+    size_t i = utf8.size() - 1;
+    while (i > 0 && (static_cast<unsigned char>(utf8[i]) & 0xC0) == 0x80) {
+      --i;
+    }
+    utf8.resize(i);
+    return true;
+  }
   utf8.resize(utf8.size() - removeBytes);
   return true;
 }

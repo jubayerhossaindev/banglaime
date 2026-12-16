@@ -48,3 +48,15 @@ SUBORNO_TEST(Unicode, GraphemeClustersAndConjuncts) {
   const std::string ryab = "র\u200D্যাব";
   EXPECT_EQ(u::CountGraphemeClustersUtf8(ryab), size_t(2));
 }
+
+SUBORNO_TEST(Unicode, PopLastGraphemeClusterInvalidUtf8) {
+  // Invalid bytes re-encode to 3-byte U+FFFD; popping must not underflow
+  // size_t or throw. It removes the last byte sequence actually present.
+  std::string invalid = "\xFF";
+  EXPECT_TRUE(u::PopLastGraphemeClusterUtf8(invalid));
+  EXPECT_EQ(invalid, "");
+
+  std::string mixed = std::string("a") + "\xFF";
+  EXPECT_TRUE(u::PopLastGraphemeClusterUtf8(mixed));
+  EXPECT_EQ(mixed, "a");
+}

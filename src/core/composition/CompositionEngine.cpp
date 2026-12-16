@@ -24,9 +24,9 @@ void CompositionEngine::Cancel() {
 }
 
 std::string CompositionEngine::Commit() {
-  state_.committedUtf8 = state_.composedUtf8;
+  std::string committed = state_.composedUtf8;
   state_.Clear();
-  return state_.committedUtf8;
+  return committed;
 }
 
 void CompositionEngine::SetComposed(std::string composed) {

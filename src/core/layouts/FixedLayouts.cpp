@@ -106,8 +106,29 @@ ApplyLongestMatchRules(std::string_view asciiInput,
       }
     }
     if (!matched) {
-      out.push_back(static_cast<unsigned char>(asciiInput[i]));
-      ++i;
+      const auto b0 = static_cast<unsigned char>(asciiInput[i]);
+      if (b0 < 0x80) {
+        out.push_back(static_cast<char32_t>(b0));
+        ++i;
+      } else {
+        // Non-ASCII input is outside the key-map contract, but must pass
+        // through as its decoded code point instead of being byte-wise
+        // reinterpreted as U+00xx (mojibake).
+        const auto isContinuation = [&asciiInput, i](size_t offset) {
+          return i + offset < asciiInput.size() &&
+                 (static_cast<unsigned char>(asciiInput[i + offset]) & 0xC0) == 0x80;
+        };
+        size_t len = 1;
+        if ((b0 & 0xE0) == 0xC0 && isContinuation(1))
+          len = 2;
+        else if ((b0 & 0xF0) == 0xE0 && isContinuation(1) && isContinuation(2))
+          len = 3;
+        else if ((b0 & 0xF8) == 0xF0 && isContinuation(1) && isContinuation(2) && isContinuation(3))
+          len = 4;
+        const std::u32string cp = unicode::Utf8ToUtf32(asciiInput.substr(i, len));
+        out.push_back(cp.empty() ? char32_t{0xFFFD} : cp[0]);
+        i += len;
+      }
     }
   }
   return out;
