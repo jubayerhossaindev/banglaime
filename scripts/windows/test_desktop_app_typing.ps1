@@ -21,10 +21,13 @@ if ($UseTopbar) {
   Write-TopbarProgress "Script entered; initializing native mouse and keyboard interop."
 }
 Add-Type -AssemblyName System.Windows.Forms
-$script:InitialWindowsTerminalProcessIds = @(
-  Get-Process -Name "WindowsTerminal" -ErrorAction SilentlyContinue |
-    Select-Object -ExpandProperty Id
-)
+$script:InitialWindowsTerminalProcessIds = @()
+if (-not $OnlyWordPad) {
+  $script:InitialWindowsTerminalProcessIds = @(
+    Get-Process -Name "WindowsTerminal" -ErrorAction SilentlyContinue |
+      Select-Object -ExpandProperty Id
+  )
+}
 Write-TopbarProgress "Windows Forms assembly loaded."
 
 $code = @'
@@ -639,8 +642,30 @@ function Test-WordPad([string]$wordPadExe) {
     }
     try {
       Activate-Profile $p
+
+      # Do not send physical keys until Windows confirms that the requested
+      # Suborno profile is the active profile. This distinguishes a real
+      # WordPad typing failure from an activation/focus race.
+      $profileIsActive = $false
+      $verificationDeadline = [DateTime]::UtcNow.AddSeconds(10)
+      do {
+        $verification = Start-Process -FilePath $activator -ArgumentList ('--verify-active "' + $p.Guid + '"\') -Wait -PassThru -NoNewWindow
+        if ($verification.ExitCode -eq 0) {
+          $profileIsActive = $true
+          break
+        }
+        Start-Sleep -Milliseconds 250
+      } while ([DateTime]::UtcNow -lt $verificationDeadline)
+
+      if (-not $profileIsActive) {
+        throw "WordPad $($p.Name): TSF profile was not confirmed active within 10 seconds; physical keys were not sent."
+      }
+      Write-Host "[PASS] WordPad active TSF profile verified: $($p.Name)."
+
+      # Re-focus WordPad after activation so the real keyboard input is sent
+      # to the intended document window, not to the activation helper.
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      Start-Sleep -Milliseconds 200
+      Start-Sleep -Milliseconds 250
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
