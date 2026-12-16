@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Native Restart Manager helper used by the Suborno uninstaller.
-// It closes applications that map Suborno TSF DLLs so the uninstaller can
-// remove every installed file immediately, without scheduling reboot deletion.
+// Native Restart Manager helper used for in-place Suborno upgrades/replacements.
+// It fails closed when an active process still maps a Suborno TSF DLL; the
+// uninstaller uses Inno Setup's uninsrestartdelete policy after unregistering TSF.
 
 // The Restart Manager SDK header depends on declarations from windows.h.
 // Keep this Windows SDK include order stable across clang-format runs.
