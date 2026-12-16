@@ -66,7 +66,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
 Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#MyTsfDllName}"; Flags: ignoreversion 64bit
+Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#MyTsfDllName}"; Flags: ignoreversion 64bit uninsrestartdelete
 Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestName: "SubornoTSFBootstrap.dll"; Flags: dontcopy
 Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestName: "SubornoTsfCleanupBootstrap.exe"; Flags: dontcopy
@@ -200,7 +200,7 @@ var
 begin
   Result := True;
 
-  { All TSF profiles use the existing English (United States) language identity (LANGID 0x0409) and the built-in US keyboard; no Bengali language pack is installed. }
+  { TSF profiles use the built-in English (United States) identity (0x0409) with the standard US keyboard; no Bengali language pack is installed. }
   if not HasUsEnglishInputMethod() then
   begin
     Log('Blocked setup: configure English (United States) with the standard US keyboard before installing Suborno.');
@@ -566,26 +566,72 @@ begin
   end;
 end;
 
+function StopInstalledSubornoApplication(var ErrorMessage: String): Boolean;
+var
+  ResultCode: Integer;
+  AppExecutable: String;
+begin
+  Result := False;
+  AppExecutable := ExpandConstant('{app}\{#MyAppExeName}');
+  if not FileExists(AppExecutable) then
+  begin
+    Log('Suborno.exe is already absent; no application shutdown is needed.');
+    Result := True;
+    Exit;
+  end;
+
+  { --quit asks only Suborno's own tray host to close and waits up to the
+    application's bounded shutdown timeout. It never shuts down Explorer,
+    Terminal, or another TSF client. }
+  if not Exec(AppExecutable, '--quit', '', SW_HIDE,
+              ewWaitUntilTerminated, ResultCode) then
+  begin
+    ErrorMessage := 'Windows could not start Suborno.exe --quit. Close Suborno manually and retry.';
+    Log('ERROR: Could not launch Suborno.exe --quit before uninstall.');
+    Exit;
+  end;
+
+  if ResultCode <> 0 then
+  begin
+    ErrorMessage := 'Suborno is still running and could not close cleanly. Save your work, close Suborno, then retry.';
+    Log('ERROR: Suborno.exe --quit did not confirm a clean application shutdown. Exit code: ' + IntToStr(ResultCode));
+    Exit;
+  end;
+
+  Log('Suborno application host closed cleanly through --quit.');
+  Result := True;
+end;
+
 function InitializeUninstall(): Boolean;
 var
   ErrorMessage: String;
 begin
   Result := False;
 
-  { The installed helper must already exist; ExtractTemporaryFile is not
-    available in the uninstall phase. }
-  if not PrepareExistingSubornoInstallation(ErrorMessage, UninstallSilent, False) then
+  { Unregister the TSF service before the installer removes files. The DLL
+    can remain mapped in Windows shell/text clients until those processes
+    exit; the [Files] uninsrestartdelete flag handles that OS-owned lifetime.
+    Do not force-close Explorer, Terminal, or other applications. }
+  if not StopInstalledSubornoApplication(ErrorMessage) then
   begin
     if not UninstallSilent then
-      MsgBox(ErrorMessage + ' Nothing was removed.', mbError, MB_OK);
+      MsgBox(ErrorMessage + ' No Suborno files or registrations were removed.', mbError, MB_OK);
     Exit;
   end;
 
-  { Remove only this installation's matching per-user startup command. User
-    preferences and AppData remain untouched; unrelated Run values are kept. }
+  if not UnregisterInstalledTsfServer(ErrorMessage, False) then
+  begin
+    Log(ErrorMessage);
+    if not UninstallSilent then
+      MsgBox(ErrorMessage + ' No Suborno program files were removed.', mbError, MB_OK);
+    Exit;
+  end;
+
   if not RemoveCurrentUserAutoStartEntry() then
   begin
-    Log('WARNING: Could not remove the matching SubornoIME Run value. User data remains untouched.');
+    { Startup cleanup is best-effort: it must not leave the TSF component
+      registered or block removal of the already-unregistered application. }
+    Log('WARNING: Suborno uninstallation will continue; remove the matching Run value manually if it remains.');
   end;
 
   Result := True;
@@ -617,4 +663,4 @@ begin
   end;
 end;
 
-{ User preferences, dictionaries and AppData are preserved. Only the matching SubornoIME Run entry for this installation is removed. }
+{ A full uninstall removes Suborno application files, TSF registration, and user data. }
