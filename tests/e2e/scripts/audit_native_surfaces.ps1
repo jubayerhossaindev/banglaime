@@ -66,7 +66,7 @@ public static class BanglaAuditNative {
  public static void PressKey(byte k){keybd_event(k,0,0,UIntPtr.Zero);Thread.Sleep(30);keybd_event(k,0,2,UIntPtr.Zero);Thread.Sleep(80);}
  public static int ForegroundPid(){uint p=0;IntPtr h=GetForegroundWindow();if(h!=IntPtr.Zero)GetWindowThreadProcessId(h,out p);return (int)p;}
  public static bool Focus(long h){return SetForegroundWindow(new IntPtr(h));}
- public static void FocusControl(long h){IntPtr target=new IntPtr(h);uint targetThread=GetWindowThreadProcessId(target,out uint ownerPid);uint currentThread=GetCurrentThreadId();bool attached=targetThread!=0 && targetThread!=currentThread && AttachThreadInput(currentThread,targetThread,true);try{SetForegroundWindow(target);SetFocus(target);}finally{if(attached)AttachThreadInput(currentThread,targetThread,false);}}
+ public static void FocusControl(long h){IntPtr target=new IntPtr(h);uint ownerPid=0;uint targetThread=GetWindowThreadProcessId(target,out ownerPid);uint currentThread=GetCurrentThreadId();bool attached=targetThread!=0 && targetThread!=currentThread && AttachThreadInput(currentThread,targetThread,true);try{SetForegroundWindow(target);SetFocus(target);}finally{if(attached)AttachThreadInput(currentThread,targetThread,false);}}
  public static IntPtr FirstEdit(long h){return FindWindowEx(new IntPtr(h),IntPtr.Zero,"EDIT",null);}
  public static IntPtr DialogItem(long h,int id){return GetDlgItem(new IntPtr(h),id);}
  public static bool SetText(long h,string t){return SetWindowText(new IntPtr(h),t);}
