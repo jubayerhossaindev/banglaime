@@ -597,12 +597,21 @@ jobs:
 
           $uninstaller = Join-Path $installDir "unins000.exe"
           $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"
+          $pendingOperationsKey = "Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager"
+          $pendingBefore = @()
+          $pendingBeforeValue = Get-ItemProperty -LiteralPath $pendingOperationsKey -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue
+          if ($pendingBeforeValue) { $pendingBefore = @($pendingBeforeValue.PendingFileRenameOperations) }
+
           $uninstallArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
           $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
           if (Test-Path $uninstallLog) { Get-Content $uninstallLog -Tail 160 }
           if ($uninstall.ExitCode -ne 0) {
             throw "Silent 1.0.8 uninstaller failed with exit code $($uninstall.ExitCode)"
           }
+
+          $pendingAfter = @()
+          $pendingAfterValue = Get-ItemProperty -LiteralPath $pendingOperationsKey -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue
+          if ($pendingAfterValue) { $pendingAfter = @($pendingAfterValue.PendingFileRenameOperations) }
 
           $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
           $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
@@ -636,10 +645,17 @@ jobs:
           }
           $dllPath = Join-Path $installDir "SubornoTSF-1.0.8.dll"
           if (Test-Path $dllPath) {
-            # Known Windows limitation: TSF-registered DLLs loaded by the COM
-            # infrastructure may remain locked after regsvr32 /u. The COM
-            # registration and TSF profiles are already verified removed above.
-            Write-Host "WARNING: SubornoTSF-1.0.8.dll remains after uninstall (locked by TSF/COM). COM registration and TSF profiles verified removed."
+            $dllScheduledForRestartDelete = @(
+              $pendingAfter | Where-Object {
+                $_ -and $_.IndexOf("SubornoTSF-1.0.8.dll", [StringComparison]::OrdinalIgnoreCase) -ge 0
+              }
+            ).Count -gt 0
+            if (-not $dllScheduledForRestartDelete) {
+              throw "SubornoTSF-1.0.8.dll remains locked, but Inno Setup did not queue it in PendingFileRenameOperations."
+            }
+            Write-Host "PASS: SubornoTSF-1.0.8.dll is still mapped by Windows TSF hosts and is queued for deletion at the next restart."
+          } else {
+            Write-Host "PASS: SubornoTSF-1.0.8.dll was removed immediately because Windows released its file handle."
           }
           $remainingFiles = Get-ChildItem -Path $installDir -File -ErrorAction SilentlyContinue
           if ($remainingFiles | Where-Object { $_.Name -ne "SubornoTSF-1.0.8.dll" }) {
@@ -656,7 +672,7 @@ jobs:
           if (Test-Path $uninstallRegistryKey) {
             throw "Suborno uninstall registration remains after uninstall."
           }
-          Write-Host "PASS: 1.0.8 uninstall removed COM and all five TSF profile GUIDs, preserved HKCU/AppData sentinels, and removed installed binaries."
+          Write-Host "PASS: 1.0.8 uninstall removed COM and all five TSF profile GUIDs, preserved HKCU/AppData sentinels, removed application binaries, and immediately deleted or safely queued the still-mapped TSF DLL for reboot deletion."
 
       - name: Upload 1.0.8 installation, typing and uninstall diagnostics
         if: always()
