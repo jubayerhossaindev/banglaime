@@ -355,8 +355,8 @@ void CompareNational(std::string_view input, bool traditional, const std::vector
   const std::u32string canonicalActual = CanonicalizeBengaliCompositeVowels(actual);
   if (canonicalActual != canonicalExpected) {
     std::cerr << "[NATIONAL PARITY] traditional=" << traditional << " input='" << input
-              << "' upstream='" << expected << "' current='" << actual << "'"
-              << " upstream_bytes=" << HexBytes(expected)
+              << "' upstream='" << expected << "' current='" << actual
+              << "' upstream_bytes=" << HexBytes(expected)
               << " current_bytes=" << HexBytes(actual) << '\n';
   }
   EXPECT_EQ(canonicalActual, canonicalExpected);
@@ -371,8 +371,8 @@ void CompareProbhat(std::string_view input, bool traditional, const std::vector<
   const std::u32string canonicalActual = CanonicalizeBengaliCompositeVowels(actual);
   if (canonicalActual != canonicalExpected) {
     std::cerr << "[PROBHAT PARITY] traditional=" << traditional << " input='" << input
-              << "' upstream='" << expected << "' current='" << actual << "'"
-              << " upstream_bytes=" << HexBytes(expected)
+              << "' upstream='" << expected << "' current='" << actual
+              << "' upstream_bytes=" << HexBytes(expected)
               << " current_bytes=" << HexBytes(actual) << '\n';
   }
   EXPECT_EQ(canonicalActual, canonicalExpected);
