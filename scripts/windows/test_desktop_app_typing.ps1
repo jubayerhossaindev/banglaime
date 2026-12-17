@@ -11,10 +11,11 @@ $ErrorActionPreference = "Stop"
 if ([string]::IsNullOrWhiteSpace($ProgressLogPath)) { $ProgressLogPath = ($ReportPath + ".progress.log") }
 $script:TopbarProgressLogPath = $ProgressLogPath
 function Write-TopbarProgress([string]$Message) {
-  if (-not $UseTopbar) { return }
-  $entry = "{0:o} {1}{2}" -f [DateTime]::UtcNow, $Message, [Environment]::NewLine
-  [IO.File]::AppendAllText($script:TopbarProgressLogPath, $entry, [Text.UTF8Encoding]::new($false))
-  Write-Host "[TOPBAR] $Message"
+  if ($UseTopbar) {
+    $entry = "{0:o} {1}{2}" -f [DateTime]::UtcNow, $Message, [Environment]::NewLine
+    [IO.File]::AppendAllText($script:TopbarProgressLogPath, $entry, [Text.UTF8Encoding]::new($false))
+  }
+  Write-Host "[E2E] $Message"
 }
 if ($UseTopbar) {
   [IO.File]::WriteAllText($script:TopbarProgressLogPath, "", [Text.UTF8Encoding]::new($false))
@@ -550,10 +551,20 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
   }
 }
 
-function WD([string]$base,[string]$method,[string]$path,$body=$null) {
-  $params=@{Uri="$base$path";Method=$method;TimeoutSec=20;UseBasicParsing=$true}
+function WD(
+  [string]$base,
+  [string]$method,
+  [string]$path,
+  $body=$null,
+  [int]$TimeoutSeconds=45
+) {
+  $params=@{Uri="$base$path";Method=$method;TimeoutSec=$TimeoutSeconds;UseBasicParsing=$true}
   if($null -ne $body){$params.ContentType="application/json";$params.Body=($body|ConvertTo-Json -Depth 10 -Compress)}
-  Invoke-RestMethod @params
+  try {
+    Invoke-RestMethod @params
+  } catch {
+    throw "WebDriver request $method $path failed (timeout $($TimeoutSeconds)s): $($_.Exception.Message)"
+  }
 }
 function Test-Browser(
   [string]$browser,
@@ -581,13 +592,16 @@ function Test-Browser(
   $base="http://127.0.0.1:$port";$session=$null
   try {
     $until=[DateTime]::UtcNow.AddSeconds(25);$ready=$false
-    do {try{$null=WD $base "GET" "/status";$ready=$true}catch{Start-Sleep -Milliseconds 250}}while(!$ready -and [DateTime]::UtcNow -lt $until)
-    if(!$ready){throw "$browser WebDriver did not start."}
+    do {try{$null=WD $base "GET" "/status" $null 5;$ready=$true}catch{Start-Sleep -Milliseconds 250}}while(!$ready -and [DateTime]::UtcNow -lt $until)
+    if(!$ready){throw "$browser WebDriver did not start within 25 seconds; inspect the driver process and port $port."}
+    Write-TopbarProgress "$browser WebDriver is ready; creating a fresh browser session (up to 60 seconds)."
     $options=@{browserName=$browser}
     $options[$optionName]=@{args=@("--no-first-run","--no-default-browser-check","--disable-popup-blocking","--user-data-dir=$userData")}
-    $created=WD $base "POST" "/session" @{capabilities=@{alwaysMatch=$options}}
+    $created=WD $base "POST" "/session" @{capabilities=@{alwaysMatch=$options}} 60
     $session=$created.value.sessionId
-    if(!$session){throw "$browser WebDriver did not create a session."}
+    if(!$session){throw "$browser WebDriver did not create a session within 60 seconds."}
+    Write-TopbarProgress "$browser WebDriver session created: $session."
+    Write-TopbarProgress "${browser}: loading the isolated typing page."
     $null=WD $base "POST" "/session/$session/url" @{url=([Uri]::new($htmlPath)).AbsoluteUri}
     Start-Sleep -Seconds 2
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
