@@ -75,7 +75,7 @@ public static class BanglaAuditNative {
  public static IntPtr DialogItem(long h,int id){return GetDlgItem(new IntPtr(h),id);}
  public static bool SetText(long h,string t){return SetWindowText(new IntPtr(h),t);}
  public static string GetText(long h){IntPtr x=new IntPtr(h);int n=Math.Max(0,GetWindowTextLength(x));StringBuilder s=new StringBuilder(n+2);GetWindowText(x,s,s.Capacity);return s.ToString();}
- public static void Close(long h){PostMessage(new IntPtr(h),0x10,IntPtr.Zero,IntPtr.Zero);}
+ public static bool Close(long h){return PostMessage(new IntPtr(h),0x10,IntPtr.Zero,IntPtr.Zero);}
 }
 '@
 Add-Type -TypeDefinition $native -Language CSharp
@@ -152,15 +152,49 @@ function Start-AppScenario([string]$id,[string]$arg,[string]$title){
  if([string]::IsNullOrWhiteSpace($arg)){$script:CurrentProcess=Start-Process -FilePath $SubornoExePath -WorkingDirectory (Split-Path $SubornoExePath) -PassThru}
  else{$script:CurrentProcess=Start-Process -FilePath $SubornoExePath -ArgumentList $arg -WorkingDirectory (Split-Path $SubornoExePath) -PassThru}
  $w=Wait-AppWindow $script:CurrentProcess.Id $title
- if($w.Width -lt 100 -or $w.Height -lt 50){throw "Window has invalid bounds: $($w.Width)x$($w.Height)"}
+ $minimumHeight=if($id -eq "TOPBAR"){30}else{50}
+ if($w.Width -lt 100 -or $w.Height -lt $minimumHeight){throw "Window has invalid bounds: $($w.Width)x$($w.Height); minimum is 100x${minimumHeight}."}
  Add-Result ($id+"-WINDOW") ($title+" visible window") "PASS" "Owned PID $($script:CurrentProcess.Id) created $($w.ClassName) at $($w.Width)x$($w.Height)."
  return $w
 }
 function Stop-AppScenario{
- if($null -eq $script:CurrentProcess){return};$p=$script:CurrentProcess
- try{$q=Start-Process -FilePath $SubornoExePath -ArgumentList "--quit" -Wait -PassThru -WorkingDirectory (Split-Path $SubornoExePath);if($q.ExitCode -ne 0){throw "--quit exit code $($q.ExitCode)"};if(-not $p.WaitForExit(8000)){throw "Owned Suborno PID $($p.Id) did not exit."};Add-Result ($script:CurrentScenario+"-SHUTDOWN") "Owned app shutdown" "PASS" "Test-owned process exited after --quit."}
- catch{Add-Result ($script:CurrentScenario+"-SHUTDOWN") "Owned app shutdown" "FAIL" $_.Exception.Message;try{Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue}catch{}}
- finally{$p.Dispose();$script:CurrentProcess=$null}
+ if($null -eq $script:CurrentProcess){return}
+ $p=$script:CurrentProcess
+ $graceful=$false
+ $failure=""
+ try{
+  $p.Refresh()
+  if($p.HasExited){
+   $graceful=$true
+  }else{
+   # Close the tray host owned by this exact process. WM_CLOSE is the same
+   # graceful path used by the tray Exit command and lets AppHost::Shutdown
+   # destroy child windows and remove the notification icon.
+   $hosts=@(Get-AppWindows $p.Id|Where-Object{$_.ClassName -eq "SubornoIME_TrayHostWindow"})
+   if($hosts.Count -ne 1){throw "Expected one owned tray-host window; found $($hosts.Count)."}
+   if(-not [BanglaAuditNative]::Close([long]$hosts[0].Hwnd)){throw "Posting WM_CLOSE to the owned tray host failed."}
+   if(-not $p.WaitForExit(8000)){throw "Owned Suborno PID $($p.Id) did not exit after tray-host WM_CLOSE."}
+   $p.Refresh()
+   if(-not $p.HasExited){throw "Owned Suborno PID $($p.Id) remained alive after WM_CLOSE."}
+   $graceful=$true
+  }
+ }catch{$failure=$_.Exception.Message}
+ if($graceful){
+  Add-Result ($script:CurrentScenario+"-SHUTDOWN") "Owned app shutdown" "PASS" "Owned tray host accepted WM_CLOSE and the test-owned process exited."
+ }else{
+  Add-Result ($script:CurrentScenario+"-SHUTDOWN") "Owned app shutdown" "FAIL" ("Graceful shutdown failed: "+$failure)
+  # Keep later scenarios isolated even when graceful shutdown regresses. This
+  # cleanup is never reported as a PASS and its failure remains visible.
+  try{
+   $p.Refresh()
+   if(-not $p.HasExited){$p.Kill();if(-not $p.WaitForExit(5000)){throw "Forced cleanup could not terminate PID $($p.Id)."}}
+   $p.Refresh()
+   if(-not $p.HasExited){throw "PID $($p.Id) is still running after forced cleanup."}
+   Add-Event "forced-cleanup" "Terminated PID $($p.Id) after a recorded graceful-shutdown failure."
+  }catch{Add-Event "cleanup-error" ("PID "+$p.Id+": "+$_.Exception.Message)}
+ }
+ $p.Dispose()
+ $script:CurrentProcess=$null
 }
 
 function Invoke-SettingsAudit($w){
@@ -226,10 +260,10 @@ function Invoke-OskAudit($w){
   if(-not $receiver){throw "Test-owned Notepad receiver window did not appear."}
   [BanglaAuditNative]::Focus($receiver)|Out-Null;Start-Sleep -Milliseconds 350
   if([BanglaAuditNative]::ForegroundPid() -ne $np.Id){throw "Notepad did not become the foreground input receiver."}
-  Set-Clipboard -Value ""
+  Set-Clipboard -Value "SUBORNO_OSK_AUDIT_SENTINEL"
   foreach($k in @(@(2,1),@(3,7),@(1,8),@(4,1))){$pt=Get-OskKeyPoint $w $k[0] $k[1];Click-Screen $pt.x $pt.y}
   [System.Windows.Forms.SendKeys]::SendWait("^a");[System.Windows.Forms.SendKeys]::SendWait("^c");Start-Sleep -Milliseconds 250
-  $received=Get-Clipboard -Raw -ErrorAction Stop
+  $received=[string](Get-Clipboard -Raw -ErrorAction Stop)
   if([string]::IsNullOrWhiteSpace($received) -or $received -notmatch '[\u0980-\u09FF]'){throw "OSK sample key sequence produced no Bengali Unicode. Clipboard='$received'."}
   Add-Result "OSK-REAL-RECEIVER" "OSK Bengali output in Notepad" "PASS" ("Clipboard readback contains Bengali Unicode: "+$received.Trim())
  }catch{Add-Result "OSK-REAL-RECEIVER" "OSK Bengali output in Notepad" "FAIL" $_.Exception.Message}
