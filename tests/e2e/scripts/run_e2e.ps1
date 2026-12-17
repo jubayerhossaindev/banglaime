@@ -64,8 +64,13 @@ $required=@(
 )
 if(-not (Test-Path -LiteralPath $TypingReportPath)){throw "Required desktop typing report missing: $TypingReportPath"}
 if(-not (Test-Path -LiteralPath $TopbarTypingReportPath)){throw "Required physical Top Bar typing report missing: $TopbarTypingReportPath"}
-$typingText=Get-Content -Raw -LiteralPath $TypingReportPath
-$topbarText=Get-Content -Raw -LiteralPath $TopbarTypingReportPath
+# Reports are produced by Windows PowerShell with UTF-8 BOM and CRLF line endings.
+# Normalize both before multiline regex validation so end-of-line anchors behave
+# identically for Windows and Unix-generated evidence.
+$typingText=[IO.File]::ReadAllText($TypingReportPath).TrimStart([char]0xFEFF)
+$topbarText=[IO.File]::ReadAllText($TopbarTypingReportPath).TrimStart([char]0xFEFF)
+$typingText=$typingText.Replace("`r`n","`n").Replace("`r","`n")
+$topbarText=$topbarText.Replace("`r`n","`n").Replace("`r","`n")
 foreach($layout in $layouts){
   $profileLine='^\[PASS\]\s+TSF read-only query confirmed active profile:\s+'+[regex]::Escape($layout)+'\.$'
   $topbarLine='^\[PASS\]\s+Top Bar click selected\s+'+[regex]::Escape($layout)+'\.$'
