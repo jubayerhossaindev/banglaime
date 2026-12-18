@@ -186,7 +186,10 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
     if (!ParseJsonString(jsonContent, pos, val)) {
       return false;
     }
-    parsed[std::move(key)] = std::move(val);
+    if (parsed.find(key) != parsed.end()) {
+      return false;
+    }
+    parsed.emplace(std::move(key), std::move(val));
     SkipWhitespace(jsonContent, pos);
     if (pos >= jsonContent.size())
       return false;
@@ -230,6 +233,11 @@ void AutoCorrectDictionary::SetEntry(std::string key, std::string value) {
   std::unique_lock lock(mutex_);
   entries_[std::move(key)] = std::move(value);
   loaded_ = true;
+}
+
+std::unordered_map<std::string, std::string> AutoCorrectDictionary::SnapshotEntries() const {
+  std::shared_lock lock(mutex_);
+  return entries_;
 }
 
 size_t AutoCorrectDictionary::Size() const {
