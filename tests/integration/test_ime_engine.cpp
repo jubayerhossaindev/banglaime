@@ -188,7 +188,12 @@ SUBORNO_TEST(AutoCorrectDictionary, StrictJsonEscapingAndValidation) {
 
   EXPECT_FALSE(dictionary.LoadFromJsonString(R"json({"broken":"bad\q"})json"));
   EXPECT_FALSE(dictionary.LoadFromJsonString(R"json({"valid":"value"} trailing)json"));
+  EXPECT_FALSE(dictionary.LoadFromJsonString(R"json({"duplicate":"one","duplicate":"two"})json"));
+
   // A rejected reload must leave the last successfully loaded dictionary intact.
   EXPECT_TRUE(dictionary.Lookup("bangla", value));
   EXPECT_EQ(value, "বাংলা");
+  const auto snapshot = dictionary.SnapshotEntries();
+  EXPECT_EQ(snapshot.size(), 4u);
+  EXPECT_EQ(snapshot.at("quote"), "a\\"b");
 }
