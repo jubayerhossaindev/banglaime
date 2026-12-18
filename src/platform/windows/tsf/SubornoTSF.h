@@ -134,6 +134,7 @@ private:
                                const std::string &committedWordUtf8);
 
   void InitEngineResources();
+  void ReloadAutoCorrectDictionaryIfChanged();
   void SyncGlobalSettings();
   HRESULT SyncKeyboardOpenCloseCompartment();
 
@@ -177,6 +178,10 @@ private:
   bool showingNextWordPredictions_ = false;
 
   suborno::engine::ImeEngine engine_;
+  std::wstring autoCorrectDictionaryPath_;
+  ULONGLONG autoCorrectDictionaryWriteTime_ = 0;
+  ULONGLONG autoCorrectDictionarySize_ = 0;
+  bool autoCorrectDictionaryFingerprintValid_ = false;
   LONG refCount_ = 1;
 };
 
