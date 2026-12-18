@@ -451,6 +451,11 @@ function Select-Layout-FromTopbar($p) {
   Start-Sleep -Milliseconds 500
   Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
   Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
+  $imeSettings=Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name ImeEnabled -ErrorAction Stop
+  if([int]$imeSettings.ImeEnabled -ne 1){
+    throw "Top Bar selected $($p.Name), but ImeEnabled was not persisted to 1 before typing. English-to-Bangla mode activation failed."
+  }
+  $report.Add("[PASS] English-to-Bangla activation persisted ImeEnabled=1 after selecting $($p.Name).")
   $report.Add("[PASS] TSF read-only query confirmed active profile: $($p.Name).")
   $report.Add("[PASS] Top Bar click selected $($p.Name).")
   Write-Host "[PASS] TSF read-only query confirmed active profile: $($p.Name)."
@@ -1043,6 +1048,19 @@ function Test-Word([string]$wordExe) {
 
 try {
   if($UseTopbar) {
+    # Reproduce the real regression precondition: an English-startup user with
+    # the TSF keyboard closed must be able to choose a layout and type Bangla
+    # through the physical Top Bar without toggling IME separately.
+    $settingsRegistryPath="HKCU:\Software\Suborno"
+    New-Item -Path $settingsRegistryPath -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
+    $disabledSettings=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs,ImeEnabled -ErrorAction Stop
+    if([int]$disabledSettings.StartAs -ne 1 -or [int]$disabledSettings.ImeEnabled -ne 0){
+      throw "Unable to establish the English-startup / IME-disabled regression precondition."
+    }
+    $report.Add("[PASS] Regression precondition established: StartAs=English and ImeEnabled=0.")
+    Write-TopbarProgress "Confirmed English startup with IME disabled; selecting a layout must enable Bangla before first key."
     Write-TopbarProgress "Starting the fresh installed Top Bar application host."
     Start-SubornoTopbarHost
     Assert-ActivationHostAlive
