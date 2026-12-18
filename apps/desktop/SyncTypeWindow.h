@@ -49,6 +49,7 @@ private:
   suborno::engine::ThemeId theme_ = suborno::engine::ThemeId::Default;
   std::wstring localIp_ = L"127.0.0.1";
   bool copiedFeedback_ = false;
+  bool copyFailedFeedback_ = false;
   RECT rcClose_{};
   RECT rcCopyBtn_{};
   int hoverId_ = 0; // 1 close, 2 copy
