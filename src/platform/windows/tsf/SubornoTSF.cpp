@@ -284,6 +284,7 @@ void SubornoTSF::InitEngineResources() {
 }
 
 void SubornoTSF::ReloadSettings(bool isInitialActivation) {
+  const bool previousImeEnabled = engine_.GetSettings().imeEnabled;
   auto st = SettingsStore::Load();
   if (isInitialActivation) {
     if (st.startAs == suborno::engine::StartAsMode::English) {
@@ -298,6 +299,13 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   engine_.SetSettings(st);
   CandidateWindow::GetInstance().ApplySettings(st);
   SyncGlobalSettings();
+  if (pThreadMgr_ && previousImeEnabled != st.imeEnabled) {
+    const HRESULT compartmentResult = SyncKeyboardOpenCloseCompartment();
+    if (FAILED(compartmentResult)) {
+      TraceTsfActivation("ReloadSettings keyboard mode synchronization failed",
+                         compartmentResult);
+    }
+  }
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
   }
@@ -309,6 +317,22 @@ void SubornoTSF::SyncGlobalSettings() {
   g_phoneticCorrection.store(st.phoneticAutoCorrect);
   g_typingStyle.store(static_cast<DWORD>(st.typingStyle));
   g_currentLayout.store(static_cast<DWORD>(st.currentLayout));
+}
+
+HRESULT SubornoTSF::SyncKeyboardOpenCloseCompartment() {
+  if (!pThreadMgr_) {
+    return E_UNEXPECTED;
+  }
+
+  const bool shouldBeOpen = engine_.GetSettings().imeEnabled;
+  Compartment keyboardOpenClose(
+      pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
+  const HRESULT result = keyboardOpenClose.SetBool(shouldBeOpen ? TRUE : FALSE);
+  TraceTsfActivation(shouldBeOpen
+                         ? "Keyboard open/close compartment set open"
+                         : "Keyboard open/close compartment set closed",
+                     result);
+  return result;
 }
 
 STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClientId,
@@ -655,6 +679,12 @@ STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext *pContext, WPARAM wParam, LPAR
                                        BOOL *pIsEaten) {
   if (!pIsEaten)
     return E_INVALIDARG;
+
+  // TSF invokes OnTestKeyDown before OnKeyDown. Refresh persisted mode here,
+  // otherwise a newly enabled profile can reject the first key before the
+  // later OnKeyDown callback has a chance to observe the saved Bangla state.
+  ReloadSettings(false);
+
   char ch = '\0';
   size_t candIdx = 0;
   *pIsEaten = (ClassifyKeyDown(pContext, wParam, ch, candIdx) != KeyAction::None) ? TRUE : FALSE;
@@ -667,7 +697,6 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
                                    BOOL *pIsEaten) {
   if (!pIsEaten)
     return E_INVALIDARG;
-  ReloadSettings(false);
 
   char ch = '\0';
   size_t candIdx = 0;
@@ -867,6 +896,11 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     engine_.SetSettings(settings);
     CandidateWindow::GetInstance().ApplySettings(settings);
     SyncGlobalSettings();
+    const HRESULT keyboardModeResult = SyncKeyboardOpenCloseCompartment();
+    if (FAILED(keyboardModeResult)) {
+      TraceTsfActivation("OnActivated keyboard open/close synchronization failed",
+                         keyboardModeResult, guidProfile.Data1);
+    }
     SettingsStore::Save(settings);
     SettingsStore::NotifySettingsChanged();
 
@@ -940,13 +974,22 @@ void SubornoTSF::ToggleImeFromUi() {
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
+  const auto previousSettings = engine_.GetSettings();
   engine_.ToggleImeEnabled();
+  if (!SettingsStore::Save(engine_.GetSettings())) {
+    engine_.SetSettings(previousSettings);
+    SyncGlobalSettings();
+    const HRESULT recoveryResult = SyncKeyboardOpenCloseCompartment();
+    TraceTsfActivation("ToggleImeFromUi could not persist mode; restored prior mode",
+                       FAILED(recoveryResult) ? recoveryResult : E_FAIL);
+    return;
+  }
   SyncGlobalSettings();
-  SettingsStore::Save(engine_.GetSettings());
   SettingsStore::NotifySettingsChanged();
-  if (pThreadMgr_) {
-    Compartment compOpen(pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
-    compOpen.SetBool(engine_.GetSettings().imeEnabled ? TRUE : FALSE);
+  const HRESULT keyboardModeResult = SyncKeyboardOpenCloseCompartment();
+  if (FAILED(keyboardModeResult)) {
+    TraceTsfActivation("ToggleImeFromUi keyboard mode synchronization failed",
+                       keyboardModeResult);
   }
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
