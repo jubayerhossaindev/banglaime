@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="440" viewBox="0 0 1280 440" role="img" aria-labelledby="title desc">
+  <title id="title">Suborno IME — Type Bangla. Anywhere.</title>
+  <desc id="desc">A premium dark blue and teal illustration of the native Windows Bangla input method, with a Bangla character, layout selector and keyboard.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#081426"/>
+      <stop offset=".55" stop-color="#101d36"/>
+      <stop offset="1" stop-color="#071d27"/>
+    </linearGradient>
+    <linearGradient id="aqua" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#55f2d0"/>
+      <stop offset="1" stop-color="#18a6c8"/>
+    </linearGradient>
+    <linearGradient id="violet" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#b8a1ff"/>
+      <stop offset="1" stop-color="#7161ed"/>
+    </linearGradient>
+    <linearGradient id="key" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#233653"/>
+      <stop offset="1" stop-color="#14243c"/>
+    </linearGradient>
+    <radialGradient id="glowA">
+      <stop offset="0" stop-color="#20d9c1" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#20d9c1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB">
+      <stop offset="0" stop-color="#8f78ff" stop-opacity=".20"/>
+      <stop offset="1" stop-color="#8f78ff" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M28 0H0V28" fill="none" stroke="#9bb8d4" stroke-opacity=".07" stroke-width="1"/>
+    </pattern>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#020914" flood-opacity=".42"/>
+    </filter>
+    <filter id="softGlow" x="-100%" y="-100%" width="300%" height="300%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+
+  <rect width="1280" height="440" rx="28" fill="url(#bg)"/>
+  <rect width="1280" height="440" rx="28" fill="url(#grid)"/>
+  <ellipse cx="235" cy="235" rx="360" ry="290" fill="url(#glowA)"/>
+  <ellipse cx="1020" cy="205" rx="390" ry="310" fill="url(#glowB)"/>
+  <circle cx="1138" cy="44" r="90" fill="#46ddc7" opacity=".08"/>
+  <circle cx="1138" cy="44" r="52" fill="none" stroke="#64e8d7" stroke-opacity=".22"/>
+  <circle cx="84" cy="360" r="92" fill="#6f7cff" opacity=".06"/>
+
+  <g transform="translate(64 58)">
+    <rect width="274" height="34" rx="17" fill="#14364a" stroke="#3bdcc8" stroke-opacity=".42"/>
+    <circle cx="17" cy="17" r="5" fill="#55f2d0"/>
+    <text x="32" y="22" fill="#a9f7e9" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.4">NATIVE WINDOWS BANGLA IME</text>
+  </g>
+
+  <text x="64" y="178" fill="#f5fbff" font-family="Segoe UI, Arial, sans-serif" font-size="58" font-weight="800" letter-spacing="-2">Type Bangla.</text>
+  <text x="64" y="242" fill="url(#aqua)" font-family="Segoe UI, Arial, sans-serif" font-size="58" font-weight="800" letter-spacing="-2">Anywhere.</text>
+  <text x="67" y="282" fill="#b8c8dd" font-family="Segoe UI, Arial, sans-serif" font-size="18">A modern, native C++23 input experience</text>
+  <text x="67" y="308" fill="#b8c8dd" font-family="Segoe UI, Arial, sans-serif" font-size="18">for writing Bangla across Windows apps.</text>
+
+  <g transform="translate(66 344)">
+    <rect width="98" height="34" rx="17" fill="#172e46" stroke="#3f7185"/>
+    <text x="49" y="22" text-anchor="middle" fill="#c7f8ef" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700">C++23</text>
+    <rect x="110" width="126" height="34" rx="17" fill="#172e46" stroke="#3f7185"/>
+    <text x="173" y="22" text-anchor="middle" fill="#c7f8ef" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700">Windows TSF</text>
+    <rect x="248" width="112" height="34" rx="17" fill="#2a254b" stroke="#8d7df0"/>
+    <text x="304" y="22" text-anchor="middle" fill="#e2dcff" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700">5 layouts</text>
+  </g>
+
+  <g filter="url(#shadow)" transform="translate(705 64)">
+    <rect width="505" height="316" rx="20" fill="#101d31" stroke="#56728d" stroke-opacity=".66"/>
+    <path d="M20 0H485a20 20 0 0 1 20 20v38H0V20A20 20 0 0 1 20 0Z" fill="#1a2b43"/>
+    <circle cx="23" cy="29" r="5" fill="#ff7d8d"/>
+    <circle cx="42" cy="29" r="5" fill="#ffc96b"/>
+    <circle cx="61" cy="29" r="5" fill="#57dfb7"/>
+    <g transform="translate(88 14)">
+      <rect width="30" height="30" rx="9" fill="url(#aqua)"/>
+      <text x="15" y="22" text-anchor="middle" fill="#08202a" font-family="Noto Sans Bengali, sans-serif" font-size="20" font-weight="700">স</text>
+      <text x="42" y="20" fill="#f1f7ff" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700">Suborno</text>
+      <text x="42" y="34" fill="#91a9c3" font-family="Segoe UI, Arial, sans-serif" font-size="10">INPUT METHOD</text>
+    </g>
+    <g transform="translate(316 15)">
+      <rect width="72" height="28" rx="8" fill="#1c675f" stroke="#4de2c5"/>
+      <text x="36" y="18" text-anchor="middle" fill="#cafff4" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700">BORNO</text>
+      <rect x="80" width="72" height="28" rx="8" fill="#283653" stroke="#596d91"/>
+      <text x="116" y="18" text-anchor="middle" fill="#d9e3f4" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700">AVRO</text>
+    </g>
+    <rect x="22" y="78" width="461" height="84" rx="12" fill="#0a1527" stroke="#263d58"/>
+    <text x="43" y="107" fill="#8298b1" font-family="Segoe UI, Arial, sans-serif" font-size="11" letter-spacing="1">LIVE TYPING PREVIEW</text>
+    <text x="43" y="139" fill="#e8f2ff" font-family="Segoe UI, Arial, sans-serif" font-size="19">Ami Bangla likhi</text>
+    <path d="M43 148H190" stroke="#31d5c1" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M213 122H256" stroke="#7895b5" stroke-width="1.5" stroke-linecap="round"/>
+    <path d="M249 116L257 122L249 128" fill="none" stroke="#7895b5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="278" y="140" fill="url(#aqua)" font-family="Noto Sans Bengali, Segoe UI, sans-serif" font-size="25" font-weight="700">আমি বাংলা লিখি</text>
+    <g transform="translate(22 180)">
+      <g fill="url(#key)" stroke="#49627d" stroke-opacity=".75">
+        <rect x="0" y="0" width="48" height="36" rx="7"/><rect x="55" y="0" width="48" height="36" rx="7"/><rect x="110" y="0" width="48" height="36" rx="7"/><rect x="165" y="0" width="48" height="36" rx="7"/><rect x="220" y="0" width="48" height="36" rx="7"/><rect x="275" y="0" width="48" height="36" rx="7"/><rect x="330" y="0" width="48" height="36" rx="7"/><rect x="385" y="0" width="76" height="36" rx="7"/>
+        <rect x="0" y="44" width="65" height="36" rx="7"/><rect x="72" y="44" width="48" height="36" rx="7"/><rect x="127" y="44" width="48" height="36" rx="7"/><rect x="182" y="44" width="48" height="36" rx="7"/><rect x="237" y="44" width="48" height="36" rx="7"/><rect x="292" y="44" width="48" height="36" rx="7"/><rect x="347" y="44" width="114" height="36" rx="7"/>
+      </g>
+      <g fill="#dbeafa" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="middle">
+        <text x="24" y="23">Q</text><text x="79" y="23">W</text><text x="134" y="23">E</text><text x="189" y="23">R</text><text x="244" y="23">T</text><text x="299" y="23">Y</text><text x="354" y="23">U</text><text x="423" y="23">⌫</text>
+        <text x="32" y="67">Shift</text><text x="96" y="67">A</text><text x="151" y="67">S</text><text x="206" y="67">D</text><text x="261" y="67">F</text><text x="316" y="67">G</text><text x="404" y="67">Enter</text>
+      </g>
+    </g>
+  </g>
+
+  <g transform="translate(675 28)" filter="url(#shadow)">
+    <rect width="110" height="38" rx="11" fill="#172b45" stroke="#4de2c5" stroke-opacity=".65"/>
+    <circle cx="17" cy="19" r="5" fill="#51e6c5"/>
+    <text x="31" y="23" fill="#d6fff5" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700">NATIVE</text>
+  </g>
+  <g transform="translate(1120 362)" filter="url(#shadow)">
+    <rect width="112" height="38" rx="11" fill="#28234a" stroke="#a394ff" stroke-opacity=".7"/>
+    <text x="56" y="23" text-anchor="middle" fill="#e4ddff" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700">BUILT FOR BD</text>
+  </g>
+</svg>
