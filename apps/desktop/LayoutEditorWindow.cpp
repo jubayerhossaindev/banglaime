@@ -11,6 +11,8 @@
 #include <fstream>
 #include <shlobj.h>
 #include <sstream>
+#include <system_error>
+#include <utility>
 
 namespace suborno::app {
 
