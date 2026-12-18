@@ -195,7 +195,8 @@ SUBORNO_TEST(AutoCorrectDictionary, StrictJsonEscapingAndValidation) {
   // Older releases could persist duplicate custom-rule keys. Keep their
   // deterministic last-value-wins read behavior for user-data compatibility.
   AutoCorrectDictionary legacyDictionary;
-  EXPECT_TRUE(legacyDictionary.LoadFromJsonString(R"json({"duplicate":"one","duplicate":"two"})json"));
+  EXPECT_TRUE(
+      legacyDictionary.LoadFromJsonString(R"json({"duplicate":"one","duplicate":"two"})json"));
   EXPECT_TRUE(legacyDictionary.Lookup("duplicate", value));
   EXPECT_EQ(value, "two");
   const auto snapshot = dictionary.SnapshotEntries();
