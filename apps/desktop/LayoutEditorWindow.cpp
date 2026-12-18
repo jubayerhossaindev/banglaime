@@ -179,8 +179,8 @@ void LayoutEditorWindow::SaveCustomRule() {
   auto mergedEntries = baseDictionary.SnapshotEntries();
   mergedEntries[key] = val;
 
-  std::vector<std::pair<std::string, std::string>> orderedEntries(mergedEntries.begin(),
-                                                                 mergedEntries.end());
+  std::vector<std::pair<std::string, std::string>> orderedEntries(
+      mergedEntries.begin(), mergedEntries.end());
   std::sort(orderedEntries.begin(), orderedEntries.end(),
             [](const auto &left, const auto &right) { return left.first < right.first; });
 
