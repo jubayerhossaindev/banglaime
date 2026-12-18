@@ -239,7 +239,19 @@ public:
     settings_.currentLayout = layout;
     settings_.typingStyle = style;
     settings_.imeEnabled = true;
-    PersistAndSync();
+    if (!PersistAndSync()) {
+      // The TSF profile was activated before persistence. Restore the last
+      // successfully saved profile so runtime and persisted UI state agree.
+      const HRESULT rollbackResult =
+          suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
+      if (rollbackResult != S_OK) {
+        MessageBoxW(hwndHost_,
+                    L"Suborno could not save the selected layout and Windows also could not "
+                    L"restore the previously saved profile. Please select the saved layout "
+                    L"again from the Top Bar after checking your installation.",
+                    L"Suborno - Layout Recovery Required", MB_OK | MB_ICONERROR);
+      }
+    }
   }
 
   void SetTheme(ThemeId theme) override {
