@@ -391,17 +391,17 @@ function Invoke-SyncTypeAudit($w){
  try{
   Click-Dip $w 180 379
   Start-Sleep -Milliseconds 200
-  $busyValue=Get-Clipboard -Raw -ErrorAction Stop
-  if($busyValue -cne "SUBORNO_AUDIT_SENTINEL"){
-   throw "SyncType changed clipboard contents while another process owned the clipboard: '$busyValue'."
-  }
   $s=Save-WindowShot $w "synctype-copy-failed-clipboard-busy.png"
-  Add-Result "SYNCTYPE-CLIPBOARD-BUSY" "SyncType clipboard-busy failure handling" "PASS" "Copy request did not overwrite clipboard data while another process held ownership; failure-state screenshot captured." 0 @($s)
  }finally{
   if(-not [BanglaAuditNative]::CloseClipboard()){
    throw "Audit runner could not release the clipboard after the busy-clipboard test."
   }
  }
+ $busyValue=Get-Clipboard -Raw -ErrorAction Stop
+ if($busyValue -cne "SUBORNO_AUDIT_SENTINEL"){
+  throw "SyncType changed clipboard contents while another process owned the clipboard: '$busyValue'."
+ }
+ Add-Result "SYNCTYPE-CLIPBOARD-BUSY" "SyncType clipboard-busy failure handling" "PASS" "Copy request did not overwrite clipboard data while another process held ownership; failure-state screenshot captured." 0 @($s)
  Click-Dip $w 180 379;Start-Sleep -Milliseconds 200;$value=Get-Clipboard -Raw -ErrorAction Stop
  if($value -notmatch '^(?:\\d{1,3}\\.){3}\\d{1,3}
  [BanglaAuditNative]::Focus([long]$w.Hwnd)|Out-Null;[BanglaAuditNative]::FocusControl([long]$w.Hwnd);[BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 100;$n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoSyncTypeWindow" -and $_.Visible}).Count;if($n){throw "Escape did not hide SyncType."}
