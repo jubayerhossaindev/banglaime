@@ -332,8 +332,9 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
     ShowWindow(hwnd_, SW_HIDE);
     return;
   case Z_BTN_SAVE:
-    if (controller_) {
-      controller_->ApplySettings(draft_, true, draftAutoStart_);
+    // Keep the dialog open when persistence fails so the user can retry or cancel.
+    if (!controller_ || !controller_->ApplySettings(draft_, true, draftAutoStart_)) {
+      return;
     }
     ShowWindow(hwnd_, SW_HIDE);
     return;
