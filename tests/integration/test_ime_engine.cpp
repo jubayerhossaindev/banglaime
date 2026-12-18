@@ -188,16 +188,17 @@ SUBORNO_TEST(AutoCorrectDictionary, StrictJsonEscapingAndValidation) {
 
   EXPECT_FALSE(dictionary.LoadFromJsonString(R"json({"broken":"bad\q"})json"));
   EXPECT_FALSE(dictionary.LoadFromJsonString(R"json({"valid":"value"} trailing)json"));
-  // Older releases could persist duplicate custom-rule keys. Keep their
-  // deterministic last-value-wins read behavior for user-data compatibility.
-  EXPECT_TRUE(dictionary.LoadFromJsonString(R"json({"duplicate":"one","duplicate":"two"})json"));
-  EXPECT_TRUE(dictionary.Lookup("duplicate", value));
-  EXPECT_EQ(value, "two");
-  EXPECT_TRUE(dictionary.LoadFromJsonString(validJson));
-
-  // A rejected reload must leave the last successfully loaded dictionary intact.
+  // Invalid reloads must not discard the last valid dictionary.
   EXPECT_TRUE(dictionary.Lookup("bangla", value));
   EXPECT_EQ(value, "বাংলা");
+
+  // Older releases could persist duplicate custom-rule keys. Keep their
+  // deterministic last-value-wins read behavior for user-data compatibility.
+  AutoCorrectDictionary legacyDictionary;
+  EXPECT_TRUE(legacyDictionary.LoadFromJsonString(
+      R"json({"duplicate":"one","duplicate":"two"})json"));
+  EXPECT_TRUE(legacyDictionary.Lookup("duplicate", value));
+  EXPECT_EQ(value, "two");
   const auto snapshot = dictionary.SnapshotEntries();
   EXPECT_EQ(snapshot.size(), 4u);
   EXPECT_EQ(snapshot.at("quote"), "a\"b");
