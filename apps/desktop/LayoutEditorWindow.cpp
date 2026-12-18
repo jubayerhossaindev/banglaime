@@ -7,6 +7,7 @@
 #include "tsf/Globals.h"
 #include "tsf/SettingsStore.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <shlobj.h>
@@ -174,32 +175,29 @@ void LayoutEditorWindow::SaveCustomRule() {
     return;
   }
 
-  const size_t closeBrace = baseJson.rfind('}');
-  if (closeBrace == std::string::npos) {
-    fail(L"The existing auto-correct dictionary is malformed. No changes were saved.");
-    return;
-  }
+  auto mergedEntries = baseDictionary.SnapshotEntries();
+  mergedEntries[key] = val;
 
-  std::string prefix = baseJson.substr(0, closeBrace);
-  while (!prefix.empty() &&
-         (prefix.back() == ' ' || prefix.back() == '\t' || prefix.back() == '\r' ||
-          prefix.back() == '\n')) {
-    prefix.pop_back();
-  }
+  std::vector<std::pair<std::string, std::string>> orderedEntries(mergedEntries.begin(),
+                                                                 mergedEntries.end());
+  std::sort(orderedEntries.begin(), orderedEntries.end(),
+            [](const auto &left, const auto &right) { return left.first < right.first; });
 
-  std::string mergedJson = std::move(prefix);
-  if (baseDictionary.Size() > 0) {
-    mergedJson += ",\n";
-  } else {
-    mergedJson += "\n";
+  std::string mergedJson = "{\\n";
+  for (size_t i = 0; i < orderedEntries.size(); ++i) {
+    if (i > 0) {
+      mergedJson += ",\\n";
+    }
+    mergedJson += "  \\"" + EscapeJson(orderedEntries[i].first) + "\\": \\"" +
+                  EscapeJson(orderedEntries[i].second) + "\\"";
   }
-  mergedJson += "  \"" + EscapeJson(key) + "\": \"" + EscapeJson(val) + "\"\n}\n";
+  mergedJson += "\\n}\\n";
 
   suborno::engine::AutoCorrectDictionary verifiedDictionary;
   std::string persistedValue;
   if (!verifiedDictionary.LoadFromJsonString(mergedJson) ||
       !verifiedDictionary.Lookup(key, persistedValue) || persistedValue != val) {
-    fail(L"The custom rule could not be validated as JSON. No changes were saved.");
+    fail(L"The custom rule could not be validated as unique JSON. No changes were saved.");
     return;
   }
 
