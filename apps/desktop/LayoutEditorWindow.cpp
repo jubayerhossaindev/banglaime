@@ -31,7 +31,8 @@ std::string EscapeJson(std::string_view value) {
   constexpr char kHex[] = "0123456789abcdef";
   std::string out;
   out.reserve(value.size() + 8);
-  for (const unsigned char ch : value) {
+  for (const char rawChar : value) {
+    const auto ch = static_cast<unsigned char>(rawChar);
     switch (ch) {
     case '"':
       out += "\\\"";
