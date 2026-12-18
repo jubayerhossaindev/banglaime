@@ -169,3 +169,27 @@ SUBORNO_TEST(ImeEngine, UiSettingsClampingAndHelpers) {
   EXPECT_EQ(std::string(MapAsciiDigitToBanglaUtf8('5')), "৫");
   EXPECT_EQ(MapAsciiDigitToBanglaUtf8('x'), nullptr);
 }
+
+SUBORNO_TEST(AutoCorrectDictionary, StrictJsonEscapingAndValidation) {
+  AutoCorrectDictionary dictionary;
+  const std::string validJson =
+      R"({"quote":"a\\"b","backslash":"a\\\\b","controls":"line\\nbreak\\tend","
+      R"(bangla":"\\u09AC\\u09BE\\u0982\\u09B2\\u09BE"})";
+  EXPECT_TRUE(dictionary.LoadFromJsonString(validJson));
+
+  std::string value;
+  EXPECT_TRUE(dictionary.Lookup("quote", value));
+  EXPECT_EQ(value, "a\\"b");
+  EXPECT_TRUE(dictionary.Lookup("backslash", value));
+  EXPECT_EQ(value, "a\\b");
+  EXPECT_TRUE(dictionary.Lookup("controls", value));
+  EXPECT_EQ(value, "line\nbreak\tend");
+  EXPECT_TRUE(dictionary.Lookup("bangla", value));
+  EXPECT_EQ(value, "বাংলা");
+
+  EXPECT_FALSE(dictionary.LoadFromJsonString(R"({"broken":"bad\\q"})"));
+  EXPECT_FALSE(dictionary.LoadFromJsonString(R"({"valid":"value"} trailing)"));
+  // A rejected reload must leave the last successfully loaded dictionary intact.
+  EXPECT_TRUE(dictionary.Lookup("bangla", value));
+  EXPECT_EQ(value, "বাংলা");
+}
