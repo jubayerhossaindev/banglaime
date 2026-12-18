@@ -130,7 +130,7 @@ function Click-Dip($w,[int]$x,[int]$y){
  Click-Screen $sx $sy
 }
 function Normalize-AuditText([string]$Value){
- return [regex]::Replace($Value,"\\r\\n?","`n")
+ return [regex]::Replace($Value,"\r\n?","`n")
 }
 function Save-WindowShot($w,[string]$name){
  $rect=New-Object System.Drawing.Rectangle([int]$w.Left,[int]$w.Top,[int]$w.Width,[int]$w.Height)
@@ -328,7 +328,7 @@ function Invoke-AboutAudit($w){
  Click-Dip $w 144 362;$lic=Wait-AppWindow $script:CurrentProcess.Id "GNU General Public License v3.0";$s=Save-WindowShot $lic "about-gpl-viewer.png";$edit=[BanglaAuditNative]::FirstEdit([long]$lic.Hwnd)
  if($edit -eq [IntPtr]::Zero){throw "GPL viewer has no standard read-only EDIT child."}
  $txt=[BanglaAuditNative]::GetText($edit.ToInt64())
- $repositoryRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\\..\\.."))
+ $repositoryRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..\.."))
  $expectedLicensePath=Join-Path $repositoryRoot "LICENSE"
  if(-not (Test-Path -LiteralPath $expectedLicensePath)){throw "Repository GPL source file is missing: $expectedLicensePath"}
  $expectedLicense=[IO.File]::ReadAllText($expectedLicensePath)
