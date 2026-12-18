@@ -52,6 +52,8 @@ public static class BanglaAuditNative {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr p,IntPtr a,string c,string t);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern bool SetWindowText(IntPtr h,string t);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr h);
+ [DllImport("user32.dll",SetLastError=true)] private static extern IntPtr SendMessageTimeout(IntPtr h,uint m,IntPtr w,IntPtr l,uint flags,uint timeout,out IntPtr result);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] private static extern IntPtr SendMessageTimeout(IntPtr h,uint m,IntPtr w,StringBuilder l,uint flags,uint timeout,out IntPtr result);
  [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
  [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr h,int id);
  public static BanglaAuditWindow[] WindowsForPid(int pid){
@@ -74,7 +76,19 @@ public static class BanglaAuditNative {
  public static IntPtr FirstEdit(long h){return FindWindowEx(new IntPtr(h),IntPtr.Zero,"EDIT",null);}
  public static IntPtr DialogItem(long h,int id){return GetDlgItem(new IntPtr(h),id);}
  public static bool SetText(long h,string t){return SetWindowText(new IntPtr(h),t);}
- public static string GetText(long h){IntPtr x=new IntPtr(h);int n=Math.Max(0,GetWindowTextLength(x));StringBuilder s=new StringBuilder(n+2);GetWindowText(x,s,s.Capacity);return s.ToString();}
+ public static string GetText(long h){
+  IntPtr x=new IntPtr(h);IntPtr result=IntPtr.Zero;
+  // GetWindowTextLength/GetWindowText do not retrieve another process's edit
+  // control text. Send WM_GETTEXTLENGTH/WM_GETTEXT with bounded waits instead.
+  if(SendMessageTimeout(x,0x000E,IntPtr.Zero,IntPtr.Zero,0x0002,3000,out result)==IntPtr.Zero)
+   throw new InvalidOperationException("WM_GETTEXTLENGTH timed out or failed.");
+  long length=result.ToInt64();
+  if(length<0 || length>1048576)throw new InvalidOperationException("Edit control text length is outside the audit safety limit: "+length);
+  StringBuilder buffer=new StringBuilder((int)length+1);
+  if(SendMessageTimeout(x,0x000D,new IntPtr(buffer.Capacity),buffer,0x0002,5000,out result)==IntPtr.Zero)
+   throw new InvalidOperationException("WM_GETTEXT timed out or failed.");
+  return buffer.ToString();
+ }
  public static bool Close(long h){return PostMessage(new IntPtr(h),0x10,IntPtr.Zero,IntPtr.Zero);}
 }
 '@
@@ -115,13 +129,23 @@ function Click-Dip($w,[int]$x,[int]$y){
  if($sx -lt $w.Left -or $sx -ge $w.Right -or $sy -lt $w.Top -or $sy -ge $w.Bottom){throw "Click $x,$y falls outside $($w.Title)."}
  Click-Screen $sx $sy
 }
+function Normalize-AuditText([string]$Value){
+ return [regex]::Replace($Value,"\\r\\n?","`n")
+}
 function Save-WindowShot($w,[string]$name){
  $rect=New-Object System.Drawing.Rectangle([int]$w.Left,[int]$w.Top,[int]$w.Width,[int]$w.Height)
  if($rect.Width -le 0 -or $rect.Height -le 0){throw "Invalid screenshot bounds for $name."}
  $bmp=New-Object System.Drawing.Bitmap($rect.Width,$rect.Height);$g=[System.Drawing.Graphics]::FromImage($bmp)
  $file=Join-Path (Join-Path $ArtifactDirectory "screenshots") $name
  try{$g.CopyFromScreen($rect.Location,[System.Drawing.Point]::Empty,$rect.Size,[System.Drawing.CopyPixelOperation]::SourceCopy);$bmp.Save($file,[System.Drawing.Imaging.ImageFormat]::Png)}finally{$g.Dispose();$bmp.Dispose()}
- if((Get-Item $file).Length -le 1000){throw "Screenshot is unexpectedly small: $name"}
+ if(-not (Test-Path -LiteralPath $file)){throw "Screenshot file was not created: $name"}
+ $image=[System.Drawing.Image]::FromFile($file)
+ try{
+  if($image.Width -ne $rect.Width -or $image.Height -ne $rect.Height){
+   throw "Screenshot dimensions do not match the captured window for $name (image=$($image.Width)x$($image.Height), expected=$($rect.Width)x$($rect.Height))."
+  }
+  if($image.Width -le 0 -or $image.Height -le 0){throw "Screenshot has invalid decoded dimensions: $name"}
+ }finally{$image.Dispose()}
  Add-Event "screenshot" $file
  return $file
 }
@@ -303,13 +327,26 @@ function Invoke-AboutAudit($w){
  Click-Dip $w 370 23;$s=Save-WindowShot $w "about-offline-update-state.png";Add-Result "ABOUT-OFFLINE-UPDATE" "About offline update status" "PASS" "Check for Updates clicked and state captured." 0 @($s)
  Click-Dip $w 144 362;$lic=Wait-AppWindow $script:CurrentProcess.Id "GNU General Public License v3.0";$s=Save-WindowShot $lic "about-gpl-viewer.png";$edit=[BanglaAuditNative]::FirstEdit([long]$lic.Hwnd)
  if($edit -eq [IntPtr]::Zero){throw "GPL viewer has no standard read-only EDIT child."}
- $txt=[BanglaAuditNative]::GetText($edit.ToInt64());if($txt.Length -lt 100 -or $txt -notmatch "GNU GENERAL PUBLIC LICENSE"){throw "GPL viewer content missing or too short."}
- Add-Result "ABOUT-GPL-CONTENT" "GPL viewer content" "PASS" "Read $($txt.Length) characters from actual read-only edit control." 0 @($s)
+ $txt=[BanglaAuditNative]::GetText($edit.ToInt64())
+ $repositoryRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\\..\\.."))
+ $expectedLicensePath=Join-Path $repositoryRoot "LICENSE"
+ if(-not (Test-Path -LiteralPath $expectedLicensePath)){throw "Repository GPL source file is missing: $expectedLicensePath"}
+ $expectedLicense=[IO.File]::ReadAllText($expectedLicensePath)
+ if((Normalize-AuditText $txt) -cne (Normalize-AuditText $expectedLicense)){
+  throw "GPL viewer text does not exactly match the complete repository LICENSE (viewer=$($txt.Length) chars, expected=$($expectedLicense.Length) chars)."
+ }
+ Add-Result "ABOUT-GPL-CONTENT" "GPL viewer content" "PASS" "Exact full repository LICENSE read back from the real read-only edit control ($($txt.Length) characters)." 0 @($s)
  [BanglaAuditNative]::Close([long]$lic.Hwnd);Start-Sleep -Milliseconds 120
  Click-Dip $w 336 362;$oss=Wait-AppWindow $script:CurrentProcess.Id "Open Source Licenses";$s=Save-WindowShot $oss "about-third-party-notices.png";$edit=[BanglaAuditNative]::FirstEdit([long]$oss.Hwnd)
  if($edit -eq [IntPtr]::Zero){throw "Third-party notices viewer has no EDIT child."}
- $txt=[BanglaAuditNative]::GetText($edit.ToInt64());if($txt.Length -lt 100){throw "Third-party notices text too short."}
- Add-Result "ABOUT-THIRD-PARTY-CONTENT" "Third-party notices viewer content" "PASS" "Read $($txt.Length) characters from its edit control." 0 @($s)
+ $txt=[BanglaAuditNative]::GetText($edit.ToInt64())
+ $expectedNoticesPath=Join-Path $repositoryRoot "docs\\LICENSE_COMPLIANCE.md"
+ if(-not (Test-Path -LiteralPath $expectedNoticesPath)){throw "Repository third-party notice source file is missing: $expectedNoticesPath"}
+ $expectedNotices=[IO.File]::ReadAllText($expectedNoticesPath)
+ if((Normalize-AuditText $txt) -cne (Normalize-AuditText $expectedNotices)){
+  throw "Open-source notices viewer does not exactly match docs/LICENSE_COMPLIANCE.md (viewer=$($txt.Length) chars, expected=$($expectedNotices.Length) chars)."
+ }
+ Add-Result "ABOUT-THIRD-PARTY-CONTENT" "Third-party notices viewer content" "PASS" "Exact repository license-compliance text read back ($($txt.Length) characters)." 0 @($s)
  [BanglaAuditNative]::Close([long]$oss.Hwnd);Start-Sleep -Milliseconds 120
  [BanglaAuditNative]::Focus([long]$w.Hwnd)|Out-Null;[BanglaAuditNative]::FocusControl([long]$w.Hwnd);[BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 100;$n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoModernAboutWindow" -and $_.Visible}).Count;if($n){throw "Escape did not hide About."}
  Add-Result "ABOUT-ESCAPE" "About Escape dismissal" "PASS" "Escape hid About."
