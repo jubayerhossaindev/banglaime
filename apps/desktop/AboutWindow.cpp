@@ -178,10 +178,10 @@ std::wstring AboutWindow::LoadLicenseFileText(bool openSourceNotice) const {
   // Never substitute a short summary for the complete GPL text. The
   // packaged LICENSE file is the authoritative copy; show an explicit error
   // if packaging or installation omitted it so the failure is diagnosable.
-  return L"Unable to load the complete GNU General Public License v3.0 text.\\r\\n"
-         L"The installed LICENSE file could not be found or read.\\r\\n\\r\\n"
-         L"Please repair or reinstall Suborno IME. The full license must be\\r\\n"
-         L"available from the LICENSE file in the application installation folder.\\r\\n";
+  return L"Unable to load the complete GNU General Public License v3.0 text.\r\n"
+         L"The installed LICENSE file could not be found or read.\r\n\r\n"
+         L"Please repair or reinstall Suborno IME. The full license must be\r\n"
+         L"available from the LICENSE file in the application installation folder.\r\n";
 }
 
 void AboutWindow::OpenTextViewer(const wchar_t *title, const std::wstring &body) {
