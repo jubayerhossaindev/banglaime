@@ -447,7 +447,11 @@ function Invoke-SyncTypeAudit($w){
  }
  Add-Result "SYNCTYPE-CLIPBOARD-BUSY" "SyncType clipboard-busy failure handling" "PASS" "Copy request did not overwrite clipboard data while another process held ownership; failure-state screenshot captured." 0 @($s)
  Click-Dip $w 180 379;Start-Sleep -Milliseconds 200;$value=Get-Clipboard -Raw -ErrorAction Stop
- if($value -notmatch '^(?:\\d{1,3}\\.){3}\\d{1,3}
+ if($value -notmatch '^(?:\d{1,3}\.){3}\d{1,3}$'){
+  throw "Copy IP clipboard did not return IPv4 after the clipboard became available: '$value'."
+ }
+ $s=Save-WindowShot $w "synctype-copy-feedback.png"
+ Add-Result "SYNCTYPE-COPY-IP" "SyncType IP clipboard readback" "PASS" "Clipboard returned $value after a failed busy-clipboard attempt and retry." 0 @($s)
  [BanglaAuditNative]::Focus([long]$w.Hwnd)|Out-Null;[BanglaAuditNative]::FocusControl([long]$w.Hwnd);[BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 100;$n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoSyncTypeWindow" -and $_.Visible}).Count;if($n){throw "Escape did not hide SyncType."}
  Add-Result "SYNCTYPE-ESCAPE" "SyncType Escape dismissal" "PASS" "Escape hid SyncType."
 }
