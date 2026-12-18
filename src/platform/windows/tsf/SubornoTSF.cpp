@@ -283,8 +283,7 @@ void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
   // The Layout Editor atomically replaces the per-user auto-correct JSON.
   // Re-read only when its path, size, or last-write timestamp changes; this
   // metadata check is cheap enough to run before TSF's per-key classification.
-  const std::wstring dictionaryPath =
-      ResolveAssetPath(g_dllInstance, L"dictionaries\\ac.json");
+  const std::wstring dictionaryPath = ResolveAssetPath(g_dllInstance, L"dictionaries\\ac.json");
   if (dictionaryPath.empty()) {
     TraceTsfActivation("No auto-correct dictionary asset is currently available");
     return;
@@ -308,8 +307,8 @@ void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
     return;
   }
 
-  const std::u16string utf16Path(
-      reinterpret_cast<const char16_t *>(dictionaryPath.data()), dictionaryPath.size());
+  const std::u16string utf16Path(reinterpret_cast<const char16_t *>(dictionaryPath.data()),
+                                  dictionaryPath.size());
   const std::string utf8Path = suborno::engine::unicode::Utf16ToUtf8(utf16Path);
   if (!engine_.LoadAutoCorrectDictionary(utf8Path)) {
     // Do not cache failed attempts. The dictionary parser preserves the last
@@ -345,8 +344,8 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   if (pThreadMgr_ && previousImeEnabled != st.imeEnabled) {
     const HRESULT compartmentResult = SyncKeyboardOpenCloseCompartment();
     if (FAILED(compartmentResult)) {
-      TraceTsfActivation("ReloadSettings keyboard mode synchronization failed",
-                         compartmentResult);
+      TraceTsfActivation(
+          "ReloadSettings keyboard mode synchronization failed", compartmentResult);
     }
   }
   if (pLangBarButton_) {
@@ -368,13 +367,13 @@ HRESULT SubornoTSF::SyncKeyboardOpenCloseCompartment() {
   }
 
   const bool shouldBeOpen = engine_.GetSettings().imeEnabled;
-  Compartment keyboardOpenClose(
-      pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
+  Compartment keyboardOpenClose(pThreadMgr_, tfClientId_,
+                                 GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
   const HRESULT result = keyboardOpenClose.SetBool(shouldBeOpen ? TRUE : FALSE);
-  TraceTsfActivation(shouldBeOpen
-                         ? "Keyboard open/close compartment set open"
-                         : "Keyboard open/close compartment set closed",
-                     result);
+  TraceTsfActivation(
+      shouldBeOpen ? "Keyboard open/close compartment set open"
+                   : "Keyboard open/close compartment set closed",
+      result);
   return result;
 }
 
@@ -950,8 +949,8 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
       // Windows has already activated this profile. Keep the runtime layout
       // aligned with the active profile, but leave a diagnostic so a failed
       // multi-value HKCU write is not silently treated as persisted.
-      TraceTsfActivation("OnActivated could not persist the active layout to HKCU",
-                         E_FAIL, guidProfile.Data1);
+      TraceTsfActivation("OnActivated could not persist the active layout to HKCU", E_FAIL,
+                         guidProfile.Data1);
     }
 
     if (pLangBarButton_) {
