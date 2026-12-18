@@ -340,7 +340,7 @@ function Invoke-AboutAudit($w){
  Click-Dip $w 336 362;$oss=Wait-AppWindow $script:CurrentProcess.Id "Open Source Licenses";$s=Save-WindowShot $oss "about-third-party-notices.png";$edit=[BanglaAuditNative]::FirstEdit([long]$oss.Hwnd)
  if($edit -eq [IntPtr]::Zero){throw "Third-party notices viewer has no EDIT child."}
  $txt=[BanglaAuditNative]::GetText($edit.ToInt64())
- $expectedNoticesPath=Join-Path $repositoryRoot "docs\\LICENSE_COMPLIANCE.md"
+ $expectedNoticesPath=Join-Path $repositoryRoot "docs\LICENSE_COMPLIANCE.md"
  if(-not (Test-Path -LiteralPath $expectedNoticesPath)){throw "Repository third-party notice source file is missing: $expectedNoticesPath"}
  $expectedNotices=[IO.File]::ReadAllText($expectedNoticesPath)
  if((Normalize-AuditText $txt) -cne (Normalize-AuditText $expectedNotices)){
