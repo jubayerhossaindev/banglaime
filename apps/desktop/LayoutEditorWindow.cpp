@@ -14,6 +14,7 @@
 #include <sstream>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace suborno::app {
 
@@ -183,15 +184,15 @@ void LayoutEditorWindow::SaveCustomRule() {
   std::sort(orderedEntries.begin(), orderedEntries.end(),
             [](const auto &left, const auto &right) { return left.first < right.first; });
 
-  std::string mergedJson = "{\\n";
+  std::string mergedJson = "{\n";
   for (size_t i = 0; i < orderedEntries.size(); ++i) {
     if (i > 0) {
-      mergedJson += ",\\n";
+      mergedJson += ",\n";
     }
-    mergedJson += "  \\"" + EscapeJson(orderedEntries[i].first) + "\\": \\"" +
-                  EscapeJson(orderedEntries[i].second) + "\\"";
+    mergedJson += "  \"" + EscapeJson(orderedEntries[i].first) + "\": \"" +
+                  EscapeJson(orderedEntries[i].second) + "\"";
   }
-  mergedJson += "\\n}\\n";
+  mergedJson += "\n}\n";
 
   suborno::engine::AutoCorrectDictionary verifiedDictionary;
   std::string persistedValue;
