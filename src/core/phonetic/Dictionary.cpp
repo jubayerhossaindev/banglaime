@@ -101,8 +101,8 @@ bool ParseJsonString(std::string_view json, size_t &pos, std::string &out) {
         break;
       }
       default:
-        out.push_back(esc);
-        break;
+        // RFC 8259 permits only the standard JSON string escapes.
+        return false;
       }
     } else {
       out.push_back(ch);
@@ -156,6 +156,11 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
     if (pos >= jsonContent.size())
       return false;
     if (jsonContent[pos] == '}') {
+      ++pos;
+      SkipWhitespace(jsonContent, pos);
+      if (pos != jsonContent.size()) {
+        return false;
+      }
       std::unique_lock lock(mutex_);
       entries_ = std::move(parsed);
       loaded_ = true;
