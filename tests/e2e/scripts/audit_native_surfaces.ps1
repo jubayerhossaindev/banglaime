@@ -544,10 +544,6 @@ Write-Host "Native UI audit: $($report.assessment)"
 Write-Host "Total=$($report.total); PASS=$($report.counts.PASS); FAIL=$($report.counts.FAIL); BLOCKED=$($report.counts.BLOCKED); NOT RUN=$($report.counts.'NOT RUN')"
 Write-Host "Artifacts: $ArtifactDirectory"
 return $report
-){throw "Copy IP clipboard did not return IPv4 after the clipboard became available: '$value'."}
- $s=Save-WindowShot $w "synctype-copy-feedback.png";Add-Result "SYNCTYPE-COPY-IP" "SyncType IP clipboard readback" "PASS" "Clipboard returned $value after a failed busy-clipboard attempt and retry." 0 @($s)
- [BanglaAuditNative]::Focus([long]$w.Hwnd)|Out-Null;[BanglaAuditNative]::FocusControl([long]$w.Hwnd);[BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 100;$n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoSyncTypeWindow" -and $_.Visible}).Count;if($n){throw "Escape did not hide SyncType."}
- Add-Result "SYNCTYPE-ESCAPE" "SyncType Escape dismissal" "PASS" "Escape hid SyncType."
 }
 function Invoke-AboutAudit($w){
  $s=Save-WindowShot $w "about-default.png";Add-Result "ABOUT-DEFAULT" "About initial state" "PASS" "About window captured." 0 @($s)
