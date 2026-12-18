@@ -1,4 +1,5 @@
 name: Release Suborno IME (x64)
+run-name: Release build / ${{ github.ref_name }}
 
 on:
   push:
@@ -12,6 +13,9 @@ permissions:
 jobs:
   release-windows-x64:
     name: Build, Verify & Release Suborno-Setup-x64.exe
+    # Branch pushes may be observed as no-op workflow checks by external tooling.
+    # Never build or publish a release except for a version tag or an explicit dispatch.
+    if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -55,57 +59,94 @@ jobs:
           "$hash  Suborno-Setup-x64.exe" | Out-File -FilePath "dist\installer\SHA256SUMS.txt" -Encoding ascii
           Get-Content "dist\installer\SHA256SUMS.txt"
 
-      - name: Generate SBOM manifest for staged binaries
+      - name: Generate and validate SPDX 2.3 SBOM for staged binaries
         shell: pwsh
         run: |
-          $staging = "dist\staging-x64"
-          $version = $env:GITHUB_REF_NAME -replace '^refs/tags/', ''
-          $created = (Get-Date).ToUniversalTime().ToString("o")
-          $docNamespace = "https://github.com/jubayerhossaindev/banglaime/sbom/$version"
-          $sbom = @"
-{
-  "spdxVersion": "SPDX-2.3",
-  "dataLicense": "CC0-1.0",
-  "SPDXID": "SPDXRef-DOCUMENT",
-  "documentName": "Suborno-IME-x64",
-  "documentNamespace": "$docNamespace",
-  "creator": [
-    "Tool: suborno-sbom-generator"
-  ],
-  "created": "$created",
-  "name": "Suborno-IME-x64",
-  "version": "$version",
-  "files": [
-"@
-          $first = $true
-          Get-ChildItem -Path $staging -Recurse -File | ForEach-Object {
-            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            $relPath = $_.FullName.Substring($staging.Length).TrimStart('\')
-            $size = $_.Length
-            $packageName = $relPath -replace '[\\/]', '-'
-            if (-not $first) { $sbom += "," }
-            $first = $false
-            $sbom += @"
-  {
-    "SPDXID": "SPDXRef-$packageName",
-    "fileName": "$relPath",
-    "checksums": [
-      {
-        "algorithm": "SHA256",
-        "checksumValue": "$hash"
-      }
-    ],
-    "fileSize": $size
-  }
-"@
+          $ErrorActionPreference = 'Stop'
+          $staging = 'dist\staging-x64'
+          if (-not (Test-Path -LiteralPath $staging)) {
+            throw "Missing staged release directory: $staging"
           }
-          $sbom += @"
-  ]
-}
-"@
-          $sbom | Out-File -FilePath "dist/installer/sbom.spdx.json" -Encoding ascii
-          Get-Content "dist/installer/sbom.spdx.json"
 
+          $version = $env:GITHUB_REF_NAME
+          $created = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+          $docNamespace = "https://github.com/jubayerhossaindev/banglaime/sbom/$version/$($env:GITHUB_SHA)"
+          $files = @()
+          $index = 0
+
+          Get-ChildItem -LiteralPath $staging -Recurse -File | Sort-Object FullName | ForEach-Object {
+            $index++
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $relativePath = $_.FullName.Substring($staging.Length).TrimStart([char[]]@('\', '/')).Replace('\', '/')
+            $fileId = 'SPDXRef-File-{0:D4}' -f $index
+            $files += [ordered]@{
+              SPDXID = $fileId
+              fileName = $relativePath
+              checksums = @(
+                [ordered]@{
+                  algorithm = 'SHA256'
+                  checksumValue = $hash
+                }
+              )
+              licenseConcluded = 'NOASSERTION'
+              fileCopyrightText = 'NOASSERTION'
+            }
+          }
+
+          if ($files.Count -eq 0) {
+            throw 'The staged release directory contains no files; refusing to create an empty SBOM.'
+          }
+
+          $sbom = [ordered]@{
+            spdxVersion = 'SPDX-2.3'
+            dataLicense = 'CC0-1.0'
+            SPDXID = 'SPDXRef-DOCUMENT'
+            name = 'Suborno-IME-x64'
+            documentNamespace = $docNamespace
+            creationInfo = [ordered]@{
+              creators = @('Tool: suborno-sbom-generator')
+              created = $created
+            }
+            files = $files
+          }
+
+          $sbomPath = 'dist/installer/sbom.spdx.json'
+          $sbom | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $sbomPath -Encoding utf8
+
+          # Parse the emitted artifact and validate required SPDX 2.3 structure,
+          # stable unique SPDX identifiers, and every SHA-256 file checksum.
+          $validated = Get-Content -LiteralPath $sbomPath -Raw | ConvertFrom-Json
+          if ($validated.spdxVersion -ne 'SPDX-2.3' -or
+              $validated.dataLicense -ne 'CC0-1.0' -or
+              $validated.SPDXID -ne 'SPDXRef-DOCUMENT' -or
+              [string]::IsNullOrWhiteSpace($validated.documentNamespace) -or
+              $null -eq $validated.creationInfo -or
+              $validated.creationInfo.creators.Count -eq 0 -or
+              [string]::IsNullOrWhiteSpace($validated.creationInfo.created)) {
+            throw 'Generated SBOM is missing required SPDX 2.3 document metadata.'
+          }
+
+          $validatedFiles = @($validated.files)
+          if ($validatedFiles.Count -ne $files.Count) {
+            throw "SBOM file count mismatch: expected $($files.Count), received $($validatedFiles.Count)."
+          }
+          $ids = @($validatedFiles | ForEach-Object { $_.SPDXID })
+          if (@($ids | Select-Object -Unique).Count -ne $ids.Count) {
+            throw 'SBOM contains duplicate SPDX file identifiers.'
+          }
+          foreach ($file in $validatedFiles) {
+            if ($file.SPDXID -notmatch '^SPDXRef-[A-Za-z0-9.-]+$') {
+              throw "Invalid SPDX identifier: $($file.SPDXID)"
+            }
+            if ($file.checksums.Count -ne 1 -or
+                $file.checksums[0].algorithm -ne 'SHA256' -or
+                $file.checksums[0].checksumValue -notmatch '^[a-f0-9]{64}$') {
+              throw "Invalid SHA-256 checksum entry for SBOM file: $($file.fileName)"
+            }
+          }
+
+          Write-Host "PASS: SPDX 2.3 SBOM validated with $($validatedFiles.Count) staged files."
+          Get-Content -LiteralPath $sbomPath
       - name: Upload Release Artifacts
         uses: actions/upload-artifact@v7
         with:
