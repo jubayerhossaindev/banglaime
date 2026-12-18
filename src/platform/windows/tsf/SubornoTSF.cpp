@@ -901,8 +901,15 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
       TraceTsfActivation("OnActivated keyboard open/close synchronization failed",
                          keyboardModeResult, guidProfile.Data1);
     }
-    SettingsStore::Save(settings);
-    SettingsStore::NotifySettingsChanged();
+    if (SettingsStore::Save(settings)) {
+      SettingsStore::NotifySettingsChanged();
+    } else {
+      // Windows has already activated this profile. Keep the runtime layout
+      // aligned with the active profile, but leave a diagnostic so a failed
+      // multi-value HKCU write is not silently treated as persisted.
+      TraceTsfActivation("OnActivated could not persist the active layout to HKCU",
+                         E_FAIL, guidProfile.Data1);
+    }
 
     if (pLangBarButton_) {
       pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, FALSE);
@@ -977,11 +984,19 @@ void SubornoTSF::ToggleImeFromUi() {
   const auto previousSettings = engine_.GetSettings();
   engine_.ToggleImeEnabled();
   if (!SettingsStore::Save(engine_.GetSettings())) {
-    engine_.SetSettings(previousSettings);
+    const bool preferencesRestored = SettingsStore::Save(previousSettings);
+    engine_.SetSettings(preferencesRestored ? previousSettings : SettingsStore::Load());
     SyncGlobalSettings();
-    const HRESULT recoveryResult = SyncKeyboardOpenCloseCompartment();
-    TraceTsfActivation("ToggleImeFromUi could not persist mode; restored prior mode",
-                       FAILED(recoveryResult) ? recoveryResult : E_FAIL);
+    SettingsStore::NotifySettingsChanged();
+    const HRESULT compartmentResult = SyncKeyboardOpenCloseCompartment();
+    TraceTsfActivation(
+        preferencesRestored
+            ? "ToggleImeFromUi persistence failed; previous registry preferences restored"
+            : "ToggleImeFromUi persistence and registry rollback failed; reloaded saved settings",
+        FAILED(compartmentResult) ? compartmentResult : E_FAIL);
+    if (pLangBarButton_) {
+      pLangBarButton_->UpdateUI();
+    }
     return;
   }
   SyncGlobalSettings();
@@ -1000,9 +1015,26 @@ void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
+
+  const auto previousSettings = engine_.GetSettings();
   engine_.SwitchToLayout(layout);
+  if (!SettingsStore::Save(engine_.GetSettings())) {
+    const bool preferencesRestored = SettingsStore::Save(previousSettings);
+    engine_.SetSettings(preferencesRestored ? previousSettings : SettingsStore::Load());
+    SyncGlobalSettings();
+    SettingsStore::NotifySettingsChanged();
+    TraceTsfActivation(
+        preferencesRestored
+            ? "SwitchLayoutFromUi persistence failed; previous registry preferences restored"
+            : "SwitchLayoutFromUi persistence and registry rollback failed; reloaded saved settings",
+        E_FAIL);
+    if (pLangBarButton_) {
+      pLangBarButton_->UpdateUI();
+    }
+    return;
+  }
+
   SyncGlobalSettings();
-  SettingsStore::Save(engine_.GetSettings());
   SettingsStore::NotifySettingsChanged();
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
