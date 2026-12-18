@@ -289,8 +289,7 @@ public:
 
     const HRESULT profileRestoreResult =
         suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
-    std::wstring message =
-        L"Windows could not activate the selected Suborno keyboard layout. ";
+    std::wstring message = L"Windows could not activate the selected Suborno keyboard layout. ";
     message += settingsRestored
                    ? L"The previous saved preferences were restored. "
                    : L"Windows could not fully restore the previous saved preferences. ";
