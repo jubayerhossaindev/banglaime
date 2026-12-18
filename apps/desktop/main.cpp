@@ -186,10 +186,23 @@ public:
     SettingsState candidate = newState;
     suborno::engine::ClampSettings(candidate);
     if (!SettingsStore::Save(candidate)) {
-      MessageBoxW(hwndHost_,
-                  L"Suborno could not save your preferences to the current Windows user profile. "
-                  L"The Settings window will remain open so you can retry or cancel.",
-                  L"Suborno - Settings Not Saved", MB_OK | MB_ICONERROR);
+      const bool preferencesRestored = SettingsStore::Save(lastPersistedSettings_);
+      if (preferencesRestored) {
+        settings_ = lastPersistedSettings_;
+      } else {
+        settings_ = SettingsStore::Load();
+        lastPersistedSettings_ = settings_;
+      }
+      SettingsStore::NotifySettingsChanged();
+      BroadcastRefreshToWindows();
+      MessageBoxW(
+          hwndHost_,
+          preferencesRestored
+              ? L"Suborno could not save your preferences. The previous saved preferences were "
+                L"restored; the Settings window will remain open so you can retry or cancel."
+              : L"Suborno could not save your preferences or restore the previous registry values. "
+                L"The current Windows user profile has been reloaded; please review Settings.",
+          L"Suborno - Settings Not Saved", MB_OK | MB_ICONERROR);
       return false;
     }
 
@@ -431,13 +444,26 @@ private:
 
   bool PersistAndSync() {
     if (!SettingsStore::Save(settings_)) {
-      // Do not leave the UI displaying a state that Windows could not persist.
-      // Restore the last successfully committed in-memory preference snapshot.
-      settings_ = lastPersistedSettings_;
-      MessageBoxW(hwndHost_,
-                  L"Suborno could not save this preference to the current Windows user profile. "
-                  L"The previous saved preference has been restored.",
-                  L"Suborno - Preference Not Saved", MB_OK | MB_ICONERROR);
+      // Save writes multiple registry values. A failure may leave a partial
+      // snapshot, so restore the last known-good values in HKCU as well.
+      const bool preferencesRestored = SettingsStore::Save(lastPersistedSettings_);
+      if (preferencesRestored) {
+        settings_ = lastPersistedSettings_;
+      } else {
+        // The registry could not be restored completely; reload the actual
+        // persisted state instead of pretending the old snapshot still won.
+        settings_ = SettingsStore::Load();
+        lastPersistedSettings_ = settings_;
+      }
+      SettingsStore::NotifySettingsChanged();
+      MessageBoxW(
+          hwndHost_,
+          preferencesRestored
+              ? L"Suborno could not save this preference. The previous saved preferences were "
+                L"restored in the current Windows user profile."
+              : L"Suborno could not save this preference or restore the previous registry values. "
+                L"The current Windows user profile has been reloaded; please review Settings.",
+          L"Suborno - Preference Not Saved", MB_OK | MB_ICONERROR);
       BroadcastRefreshToWindows();
       return false;
     }
