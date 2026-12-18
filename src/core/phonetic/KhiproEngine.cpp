@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -133,7 +134,7 @@ bool KhiproEngine::LoadFromFile(const std::string &mimPath) {
   std::filesystem::path fsPath(reinterpret_cast<const char8_t *>(mimPath.data()),
                                reinterpret_cast<const char8_t *>(mimPath.data() + mimPath.size()));
   std::error_code sizeError;
-  const uintmax_t fileSize = std::filesystem::file_size(fsPath, sizeError);
+  const std::uintmax_t fileSize = std::filesystem::file_size(fsPath, sizeError);
   if (sizeError || fileSize == 0 || fileSize > kMaxMimSpecBytes) {
     return false;
   }
@@ -145,7 +146,7 @@ bool KhiproEngine::LoadFromFile(const std::string &mimPath) {
 
   std::string spec(static_cast<size_t>(fileSize), '\\0');
   in.read(spec.data(), static_cast<std::streamsize>(spec.size()));
-  if (in.gcount() != static_cast<std::streamsize>(spec.size()) || in.peek() != EOF) {
+  if (in.gcount() != static_cast<std::streamsize>(spec.size()) || in.peek() != std::char_traits<char>::eof()) {
     return false;
   }
   return LoadFromSpec(spec);
