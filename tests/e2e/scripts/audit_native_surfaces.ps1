@@ -40,6 +40,7 @@ public static class BanglaAuditNative {
  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
  [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
  [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll")] private static extern bool ShowWindowNative(IntPtr h,int command);
  [DllImport("user32.dll")] private static extern IntPtr SetFocus(IntPtr h);
  [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint a,uint b,bool attach);
  [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
@@ -74,6 +75,7 @@ public static class BanglaAuditNative {
  public static void PressKey(byte k){keybd_event(k,0,0,UIntPtr.Zero);Thread.Sleep(30);keybd_event(k,0,2,UIntPtr.Zero);Thread.Sleep(80);}
  public static int ForegroundPid(){uint p=0;IntPtr h=GetForegroundWindow();if(h!=IntPtr.Zero)GetWindowThreadProcessId(h,out p);return (int)p;}
  public static bool Focus(long h){return SetForegroundWindow(new IntPtr(h));}
+ public static void Show(long h){ShowWindowNative(new IntPtr(h),5);}
  public static void FocusControl(long h){IntPtr target=new IntPtr(h);uint ownerPid=0;uint targetThread=GetWindowThreadProcessId(target,out ownerPid);uint currentThread=GetCurrentThreadId();bool attached=targetThread!=0 && targetThread!=currentThread && AttachThreadInput(currentThread,targetThread,true);try{SetForegroundWindow(target);SetFocus(target);}finally{if(attached)AttachThreadInput(currentThread,targetThread,false);}}
  public static IntPtr FirstEdit(long h){return FindWindowEx(new IntPtr(h),IntPtr.Zero,"EDIT",null);}
  public static IntPtr DialogItem(long h,int id){return GetDlgItem(new IntPtr(h),id);}
@@ -363,13 +365,20 @@ function Invoke-LayoutEditorAudit($w){
    throw "New custom rule was not persisted exactly once with the requested Unicode value."
   }
   Add-Result "LAYOUT-EDITOR-RULE-ADD" "Layout Editor persists a valid custom rule" "PASS" "UTF-8 custom rule '$ruleKey' was written once and parsed back from the per-user dictionary."
-  # Verify the newly persisted rule is consumed by the real TSF engine in this
-  # already-running client process, not merely present on disk or in the editor's
-  # private preview engine.
+  # Selecting the pill changes only the editor's private preview engine.
+  # Use the actual "Set Active Layout" action so Windows activates Borno and
+  # the active TSF engine consumes the user dictionary.
   Click-Dip $w 70 71
+  Click-Dip $w 462 418
   Start-Sleep -Milliseconds 250
+  [BanglaAuditNative]::Show([long]$w.Hwnd)
+  $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno Keyboard Layout Editor"
+  [BanglaAuditNative]::Focus([long]$w.Hwnd)|Out-Null
   $modeState=Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name ImeEnabled -ErrorAction Stop
-  if([int]$modeState.ImeEnabled -ne 1){throw "Selecting Borno did not enable the TSF input mode for the runtime dictionary test."}
+  $layoutState=Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name CurrentLayout -ErrorAction Stop
+  if([int]$modeState.ImeEnabled -ne 1 -or [int]$layoutState.CurrentLayout -ne 1){
+   throw "Set Active Layout did not activate/persist Borno with Bangla mode enabled."
+  }
   [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")|Out-Null
   [BanglaAuditNative]::FocusControl($testInputEdit.ToInt64())
   foreach($character in $ruleKey.ToCharArray()){
