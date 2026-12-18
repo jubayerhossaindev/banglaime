@@ -195,5 +195,5 @@ SUBORNO_TEST(AutoCorrectDictionary, StrictJsonEscapingAndValidation) {
   EXPECT_EQ(value, "বাংলা");
   const auto snapshot = dictionary.SnapshotEntries();
   EXPECT_EQ(snapshot.size(), 4u);
-  EXPECT_EQ(snapshot.at("quote"), "a\\"b");
+  EXPECT_EQ(snapshot.at("quote"), "a\"b");
 }
