@@ -225,33 +225,73 @@ public:
   }
 
   void SetLayoutAndStyle(LayoutId layout, TypingStyle style) override {
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout);
-    if (activationResult != S_OK) {
-      const std::wstring message =
-          std::wstring(L"Windows could not activate the selected Suborno keyboard layout.\n\n") +
-          L"Make sure Suborno is installed correctly and English (United States) is "
-          L"available.\n\nHRESULT (decimal): " +
-          std::to_wstring(static_cast<long>(activationResult));
-      MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Activation Failed",
-                  MB_OK | MB_ICONERROR);
+    // Commit the requested layout and open Bangla mode before asking TSF to
+    // activate the profile. OnActivated and OnTestKeyDown both read HKCU; if
+    // activation happens first, they can observe the old English/disabled
+    // state and TSF may decline the very first keystroke.
+    const SettingsState previousSettings = settings_;
+    SettingsState candidateSettings = settings_;
+    candidateSettings.currentLayout = layout;
+    candidateSettings.typingStyle = style;
+    candidateSettings.imeEnabled = true;
+    suborno::engine::ClampSettings(candidateSettings);
+
+    if (!SettingsStore::Save(candidateSettings)) {
+      // Registry writes are a multi-value operation. Try to restore the full
+      // previous snapshot instead of leaving a partially written candidate.
+      const bool restored = SettingsStore::Save(previousSettings);
+      settings_ = restored ? previousSettings : SettingsStore::Load();
+      lastPersistedSettings_ = settings_;
+      SettingsStore::NotifySettingsChanged();
+      BroadcastRefreshToWindows();
+      MessageBoxW(
+          hwndHost_,
+          restored
+              ? L"Suborno could not save the selected layout. Your previous saved preferences "
+                L"were restored; no layout switch was attempted."
+              : L"Suborno could not save the selected layout or restore every previous setting. "
+                L"The current Windows user settings have been reloaded. Please review Settings "
+                L"before continuing.",
+          L"Suborno - Layout Not Saved", MB_OK | MB_ICONERROR);
       return;
     }
-    settings_.currentLayout = layout;
-    settings_.typingStyle = style;
-    settings_.imeEnabled = true;
-    if (!PersistAndSync()) {
-      // The TSF profile was activated before persistence. Restore the last
-      // successfully saved profile so runtime and persisted UI state agree.
-      const HRESULT rollbackResult =
-          suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
-      if (rollbackResult != S_OK) {
-        MessageBoxW(hwndHost_,
-                    L"Suborno could not save the selected layout and Windows also could not "
-                    L"restore the previously saved profile. Please select the saved layout "
-                    L"again from the Top Bar after checking your installation.",
-                    L"Suborno - Layout Recovery Required", MB_OK | MB_ICONERROR);
-      }
+
+    settings_ = candidateSettings;
+    lastPersistedSettings_ = candidateSettings;
+    SettingsStore::NotifySettingsChanged();
+    BroadcastRefreshToWindows();
+
+    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout);
+    if (activationResult == S_OK) {
+      return;
     }
+
+    // If TSF activation fails, restore both persisted preferences and the
+    // previous profile. Do not leave the UI claiming a layout that is inactive.
+    const bool settingsRestored = SettingsStore::Save(previousSettings);
+    settings_ = settingsRestored ? previousSettings : SettingsStore::Load();
+    lastPersistedSettings_ = settings_;
+    SettingsStore::NotifySettingsChanged();
+    BroadcastRefreshToWindows();
+
+    const HRESULT profileRestoreResult =
+        suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
+    std::wstring message =
+        L"Windows could not activate the selected Suborno keyboard layout. ";
+    message += settingsRestored
+                   ? L"The previous saved preferences were restored. "
+                   : L"Windows could not fully restore the previous saved preferences. ";
+    message += (profileRestoreResult == S_OK)
+                   ? L"The previously saved TSF profile is active again."
+                   : L"Windows also failed to reactivate the saved TSF profile.";
+    message += L"\n\nActivation HRESULT (decimal): ";
+    message += std::to_wstring(static_cast<long>(activationResult));
+    if (profileRestoreResult != S_OK) {
+      message += L"\nRecovery HRESULT (decimal): ";
+      message += std::to_wstring(static_cast<long>(profileRestoreResult));
+    }
+    MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Activation Failed",
+                MB_OK | MB_ICONERROR);
   }
 
   void SetTheme(ThemeId theme) override {
