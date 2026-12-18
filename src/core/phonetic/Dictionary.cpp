@@ -186,10 +186,9 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
     if (!ParseJsonString(jsonContent, pos, val)) {
       return false;
     }
-    if (parsed.find(key) != parsed.end()) {
-      return false;
-    }
-    parsed.emplace(std::move(key), std::move(val));
+    // Older releases appended custom-rule overrides as duplicate object keys.
+    // Preserve their last-value-wins behavior when loading existing user data.
+    parsed[std::move(key)] = std::move(val);
     SkipWhitespace(jsonContent, pos);
     if (pos >= jsonContent.size())
       return false;
