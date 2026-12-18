@@ -173,13 +173,12 @@ SUBORNO_TEST(ImeEngine, UiSettingsClampingAndHelpers) {
 SUBORNO_TEST(AutoCorrectDictionary, StrictJsonEscapingAndValidation) {
   AutoCorrectDictionary dictionary;
   const std::string validJson =
-      R"({"quote":"a\\"b","backslash":"a\\\\b","controls":"line\\nbreak\\tend","
-      R"(bangla":"\\u09AC\\u09BE\\u0982\\u09B2\\u09BE"})";
+      R"json({"quote":"a\"b","backslash":"a\\b","controls":"line\nbreak\tend","bangla":"\u09AC\u09BE\u0982\u09B2\u09BE"})json";
   EXPECT_TRUE(dictionary.LoadFromJsonString(validJson));
 
   std::string value;
   EXPECT_TRUE(dictionary.Lookup("quote", value));
-  EXPECT_EQ(value, "a\\"b");
+  EXPECT_EQ(value, "a\"b");
   EXPECT_TRUE(dictionary.Lookup("backslash", value));
   EXPECT_EQ(value, "a\\b");
   EXPECT_TRUE(dictionary.Lookup("controls", value));
@@ -187,8 +186,8 @@ SUBORNO_TEST(AutoCorrectDictionary, StrictJsonEscapingAndValidation) {
   EXPECT_TRUE(dictionary.Lookup("bangla", value));
   EXPECT_EQ(value, "বাংলা");
 
-  EXPECT_FALSE(dictionary.LoadFromJsonString(R"({"broken":"bad\\q"})"));
-  EXPECT_FALSE(dictionary.LoadFromJsonString(R"({"valid":"value"} trailing)"));
+  EXPECT_FALSE(dictionary.LoadFromJsonString(R"json({"broken":"bad\q"})json"));
+  EXPECT_FALSE(dictionary.LoadFromJsonString(R"json({"valid":"value"} trailing)json"));
   // A rejected reload must leave the last successfully loaded dictionary intact.
   EXPECT_TRUE(dictionary.Lookup("bangla", value));
   EXPECT_EQ(value, "বাংলা");
