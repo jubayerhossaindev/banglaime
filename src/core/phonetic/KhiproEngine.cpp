@@ -144,7 +144,7 @@ bool KhiproEngine::LoadFromFile(const std::string &mimPath) {
     return false;
   }
 
-  std::string spec(static_cast<size_t>(fileSize), '\\0');
+  std::string spec(static_cast<size_t>(fileSize), '\0');
   in.read(spec.data(), static_cast<std::streamsize>(spec.size()));
   if (in.gcount() != static_cast<std::streamsize>(spec.size()) || in.peek() != std::char_traits<char>::eof()) {
     return false;
