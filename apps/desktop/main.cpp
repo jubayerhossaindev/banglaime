@@ -178,19 +178,33 @@ public:
   }
 
   // IAppController
-  void ApplySettings(const SettingsState &newState, bool updateAutoStart,
+  bool ApplySettings(const SettingsState &newState, bool updateAutoStart,
                      bool autoStartEnabled) override {
-    settings_ = newState;
-    suborno::engine::ClampSettings(settings_);
-    SettingsStore::Save(settings_);
+    SettingsState candidate = newState;
+    suborno::engine::ClampSettings(candidate);
+    if (!SettingsStore::Save(candidate)) {
+      MessageBoxW(hwndHost_,
+                  L"Suborno could not save your preferences to the current Windows user profile. "
+                  L"The Settings window will remain open so you can retry or cancel.",
+                  L"Suborno - Settings Not Saved", MB_OK | MB_ICONERROR);
+      return false;
+    }
+
+    settings_ = candidate;
     if (updateAutoStart && !SetAutoStartEnabled(autoStartEnabled)) {
       MessageBoxW(hwndHost_,
-                  L"Windows could not update Suborno startup settings. Check your user account "
-                  L"permissions and try again.",
+                  L"Your other preferences were saved, but Windows could not update Suborno's "
+                  L"startup registration. The Settings window will remain open so you can retry "
+                  L"or cancel.",
                   L"Suborno - Startup Settings", MB_OK | MB_ICONERROR);
+      SettingsStore::NotifySettingsChanged();
+      BroadcastRefreshToWindows();
+      return false;
     }
+
     SettingsStore::NotifySettingsChanged();
     BroadcastRefreshToWindows();
+    return true;
   }
 
   bool IsAutoStartEnabled() const override {
