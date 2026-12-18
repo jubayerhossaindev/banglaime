@@ -232,6 +232,7 @@ void SyncTypeWindow::RebuildFonts() {
 void SyncTypeWindow::RefreshNetworkInfo() {
   localIp_ = DetectLocalIpv4();
   copiedFeedback_ = false;
+  copyFailedFeedback_ = false;
 }
 
 void SyncTypeWindow::CopyIpToClipboard() {
