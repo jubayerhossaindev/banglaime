@@ -253,6 +253,39 @@ function Invoke-SettingsAudit($w){
  $still=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoModernSettingsWindow" -and $_.Visible}).Count
  if($still){throw "Cancel did not hide Settings."}
  Add-Result "SETTINGS-CANCEL" "Settings Cancel behaviour" "PASS" "Cancel hid the settings window after reversible draft interactions."
+
+  # Exercise a real Save path and verify a changed preference in the current
+  # Windows user's registry instead of treating a button click as persistence.
+  $settingsRegistryPath="HKCU:\Software\Suborno"
+  $beforeRecord=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name RememberLastLayout -ErrorAction Stop
+  $beforeRemember=[int]$beforeRecord.RememberLastLayout
+  if($beforeRemember -notin @(0,1)){throw "RememberLastLayout has an invalid registry value: $beforeRemember"}
+  Start-Process -FilePath $SubornoExePath -ArgumentList "--settings" -WorkingDirectory (Split-Path $SubornoExePath)|Out-Null
+  $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno Settings"
+  Click-Dip $w 74 70
+  Click-Dip $w 250 114
+  Click-Dip $w 497 482
+  Start-Sleep -Milliseconds 300
+  $still=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoModernSettingsWindow" -and $_.Visible}).Count
+  if($still){throw "Settings Save did not close the dialog after a successful save."}
+  $afterRecord=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name RememberLastLayout -ErrorAction Stop
+  $expectedRemember=if($beforeRemember -eq 0){1}else{0}
+  $afterRemember=[int]$afterRecord.RememberLastLayout
+  if($afterRemember -ne $expectedRemember){
+    throw "Settings Save did not persist RememberLastLayout: before=$beforeRemember expected=$expectedRemember actual=$afterRemember."
+  }
+  Add-Result "SETTINGS-SAVE-REGISTRY" "Settings Save persists a changed preference" "PASS" "RememberLastLayout changed from $beforeRemember to $afterRemember in HKCU:\Software\Suborno."
+
+  # Restart the owned app process and verify that the saved setting remains.
+  Stop-AppScenario
+  $w=Start-AppScenario "SETTINGS-SAVE-RESTART" "--settings" "Suborno Settings"
+  $restartRecord=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name RememberLastLayout -ErrorAction Stop
+  if([int]$restartRecord.RememberLastLayout -ne $expectedRemember){
+    throw "RememberLastLayout did not survive application restart."
+  }
+  $s=Save-WindowShot $w "settings-persisted-after-restart.png"
+  Add-Result "SETTINGS-RESTART-PERSISTENCE" "Settings preference survives process restart" "PASS" "Fresh Suborno process opened Settings with the saved registry value $expectedRemember." 0 @($s)
+  Stop-AppScenario
 }
 function Get-OskKeyPoint($w,[int]$row,[int]$col){
  $dpi=[BanglaAuditNative]::Dpi([long]$w.Hwnd);$margin=Scale-Dip 14 $dpi;$rh=Scale-Dip 38 $dpi;$rg=Scale-Dip 5 $dpi;$gap=Scale-Dip 4 $dpi;$unit=Scale-Dip 44 $dpi
@@ -310,6 +343,39 @@ function Invoke-LayoutEditorAudit($w){
  [BanglaAuditNative]::SetText($key.ToInt64(),"")|Out-Null;[BanglaAuditNative]::SetText($value.ToInt64(),"")|Out-Null
  Click-Dip $w 499 311;$s=Save-WindowShot $w "layout-editor-empty-rule.png";Add-Result "LAYOUT-EDITOR-EMPTY-RULE" "Layout Editor empty rule validation" "PASS" "Add Rule clicked with empty inputs; validation feedback captured." 0 @($s)
  [BanglaAuditNative]::SetText($key.ToInt64(),"audit-only")|Out-Null;Click-Dip $w 499 311;$s=Save-WindowShot $w "layout-editor-partial-rule.png";Add-Result "LAYOUT-EDITOR-PARTIAL-RULE" "Layout Editor partial rule validation" "PASS" "Add Rule clicked with one field missing; validation state captured." 0 @($s)
+ 
+ # Verify a real custom-rule add and update by reading the user's persisted UTF-8 JSON.
+ try{
+  $runTag=if([string]::IsNullOrWhiteSpace($env:GITHUB_RUN_ID)){$PID}else{$env:GITHUB_RUN_ID}
+  $ruleKey="subornoaudit"+[string]$runTag
+  $customDictionaryPath=Join-Path $env:APPDATA "Suborno\dictionaries\ac.json"
+  if(-not [BanglaAuditNative]::SetText($key.ToInt64(),$ruleKey)){throw "Unable to set the custom Roman rule key."}
+  if(-not [BanglaAuditNative]::SetText($value.ToInt64(),"পরীক্ষা")){throw "Unable to set the custom Bangla replacement."}
+  Click-Dip $w 499 311;Start-Sleep -Milliseconds 350
+  if(-not (Test-Path -LiteralPath $customDictionaryPath)){throw "Custom dictionary file was not created: $customDictionaryPath"}
+  $jsonText=[IO.File]::ReadAllText($customDictionaryPath,[Text.Encoding]::UTF8)
+  $parsed=$jsonText|ConvertFrom-Json
+  $property=$parsed.PSObject.Properties[$ruleKey]
+  $occurrences=[regex]::Matches($jsonText,'"'+[regex]::Escape($ruleKey)+'"').Count
+  if($null -eq $property -or [string]$property.Value -cne "পরীক্ষা" -or $occurrences -ne 1){
+   throw "New custom rule was not persisted exactly once with the requested Unicode value."
+  }
+  Add-Result "LAYOUT-EDITOR-RULE-ADD" "Layout Editor persists a valid custom rule" "PASS" "UTF-8 custom rule '$ruleKey' was written once and parsed back from the per-user dictionary."
+
+  if(-not [BanglaAuditNative]::SetText($key.ToInt64(),$ruleKey)){throw "Unable to set the custom Roman rule key for update."}
+  if(-not [BanglaAuditNative]::SetText($value.ToInt64(),"পরীক্ষা-সংশোধিত")){throw "Unable to set the updated Bangla replacement."}
+  Click-Dip $w 499 311;Start-Sleep -Milliseconds 350
+  $jsonText=[IO.File]::ReadAllText($customDictionaryPath,[Text.Encoding]::UTF8)
+  $parsed=$jsonText|ConvertFrom-Json
+  $property=$parsed.PSObject.Properties[$ruleKey]
+  $occurrences=[regex]::Matches($jsonText,'"'+[regex]::Escape($ruleKey)+'"').Count
+  if($null -eq $property -or [string]$property.Value -cne "পরীক্ষা-সংশোধিত" -or $occurrences -ne 1){
+   throw "Updating an existing custom rule did not replace its value without duplicate JSON keys."
+  }
+  Add-Result "LAYOUT-EDITOR-RULE-UPDATE" "Layout Editor updates an existing custom rule safely" "PASS" "Existing rule value updated in place with exactly one JSON object key."
+ }catch{
+  Add-Result "LAYOUT-EDITOR-RULE-PERSISTENCE" "Layout Editor custom rule persistence" "FAIL" $_.Exception.Message
+ }
  [BanglaAuditNative]::Focus([long]$w.Hwnd)|Out-Null;[BanglaAuditNative]::FocusControl([long]$w.Hwnd);[BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 120
  $n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoLayoutEditorWindow" -and $_.Visible}).Count;if($n){throw "Escape did not dismiss Layout Editor."}
  Add-Result "LAYOUT-EDITOR-ESCAPE" "Layout Editor Escape dismissal" "PASS" "Escape hid the editor."
