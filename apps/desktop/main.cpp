@@ -87,6 +87,7 @@ public:
 
   bool Create() {
     settings_ = SettingsStore::Load();
+    lastPersistedSettings_ = settings_;
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(WNDCLASSEXW);
@@ -171,8 +172,10 @@ public:
       }
     } else {
       settings_.topbarVisible = true;
-      SettingsStore::Save(settings_);
-      if (topbar_)
+      if (!PersistAndSync()) {
+        // PersistAndSync restores the last-known-good state and informs the user.
+      }
+      if (topbar_ && settings_.topbarVisible)
         topbar_->Show(true);
     }
   }
@@ -191,6 +194,7 @@ public:
     }
 
     settings_ = candidate;
+    lastPersistedSettings_ = settings_;
     if (updateAutoStart && !SetAutoStartEnabled(autoStartEnabled)) {
       MessageBoxW(hwndHost_,
                   L"Your other preferences were saved, but Windows could not update Suborno's "
@@ -373,10 +377,23 @@ private:
     }
   }
 
-  void PersistAndSync() {
-    SettingsStore::Save(settings_);
+  bool PersistAndSync() {
+    if (!SettingsStore::Save(settings_)) {
+      // Do not leave the UI displaying a state that Windows could not persist.
+      // Restore the last successfully committed in-memory preference snapshot.
+      settings_ = lastPersistedSettings_;
+      MessageBoxW(hwndHost_,
+                  L"Suborno could not save this preference to the current Windows user profile. "
+                  L"The previous saved preference has been restored.",
+                  L"Suborno - Preference Not Saved", MB_OK | MB_ICONERROR);
+      BroadcastRefreshToWindows();
+      return false;
+    }
+
+    lastPersistedSettings_ = settings_;
     SettingsStore::NotifySettingsChanged();
     BroadcastRefreshToWindows();
+    return true;
   }
 
   void BroadcastRefreshToWindows() {
@@ -592,6 +609,7 @@ private:
   NOTIFYICONDATAW nid_{};
   UINT wmSettingsChanged_ = 0;
   SettingsState settings_;
+  SettingsState lastPersistedSettings_;
 
   std::unique_ptr<suborno::app::TopbarWindow> topbar_;
   std::unique_ptr<suborno::app::SettingsWindow> settingsWin_;
