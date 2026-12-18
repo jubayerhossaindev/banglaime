@@ -269,11 +269,7 @@ STDMETHODIMP_(ULONG) SubornoTSF::Release() {
 }
 
 void SubornoTSF::InitEngineResources() {
-  const std::wstring dictPath = ResolveAssetPath(g_dllInstance, L"dictionaries\\ac.json");
-  if (!dictPath.empty()) {
-    const std::u16string u16(reinterpret_cast<const char16_t *>(dictPath.data()), dictPath.size());
-    engine_.LoadAutoCorrectDictionary(suborno::engine::unicode::Utf16ToUtf8(u16));
-  }
+  ReloadAutoCorrectDictionaryIfChanged();
   const std::wstring khiproPath = ResolveAssetPath(g_dllInstance, L"layouts\\bn-khipro.mim");
   if (!khiproPath.empty()) {
     const std::u16string u16(reinterpret_cast<const char16_t *>(khiproPath.data()),
@@ -283,7 +279,54 @@ void SubornoTSF::InitEngineResources() {
   engine_.SetLearntChoices(SettingsStore::LoadLearntChoices());
 }
 
+void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
+  // The Layout Editor atomically replaces the per-user auto-correct JSON.
+  // Re-read only when its path, size, or last-write timestamp changes; this
+  // metadata check is cheap enough to run before TSF's per-key classification.
+  const std::wstring dictionaryPath =
+      ResolveAssetPath(g_dllInstance, L"dictionaries\\ac.json");
+  if (dictionaryPath.empty()) {
+    TraceTsfActivation("No auto-correct dictionary asset is currently available");
+    return;
+  }
+
+  WIN32_FILE_ATTRIBUTE_DATA attributes{};
+  if (!GetFileAttributesExW(dictionaryPath.c_str(), GetFileExInfoStandard, &attributes)) {
+    TraceTsfActivation("Unable to inspect auto-correct dictionary metadata",
+                       HRESULT_FROM_WIN32(GetLastError()));
+    return;
+  }
+
+  const ULONGLONG writeTime =
+      (static_cast<ULONGLONG>(attributes.ftLastWriteTime.dwHighDateTime) << 32U) |
+      attributes.ftLastWriteTime.dwLowDateTime;
+  const ULONGLONG fileSize =
+      (static_cast<ULONGLONG>(attributes.nFileSizeHigh) << 32U) | attributes.nFileSizeLow;
+
+  if (autoCorrectDictionaryFingerprintValid_ && dictionaryPath == autoCorrectDictionaryPath_ &&
+      writeTime == autoCorrectDictionaryWriteTime_ && fileSize == autoCorrectDictionarySize_) {
+    return;
+  }
+
+  const std::u16string utf16Path(
+      reinterpret_cast<const char16_t *>(dictionaryPath.data()), dictionaryPath.size());
+  const std::string utf8Path = suborno::engine::unicode::Utf16ToUtf8(utf16Path);
+  if (!engine_.LoadAutoCorrectDictionary(utf8Path)) {
+    // Do not cache failed attempts. The dictionary parser preserves the last
+    // valid in-memory entries, and a later key event retries the changed file.
+    TraceTsfActivation("Changed auto-correct dictionary could not be loaded", E_FAIL);
+    return;
+  }
+
+  autoCorrectDictionaryPath_ = dictionaryPath;
+  autoCorrectDictionaryWriteTime_ = writeTime;
+  autoCorrectDictionarySize_ = fileSize;
+  autoCorrectDictionaryFingerprintValid_ = true;
+  TraceTsfActivation("Reloaded changed per-user auto-correct dictionary");
+}
+
 void SubornoTSF::ReloadSettings(bool isInitialActivation) {
+  ReloadAutoCorrectDictionaryIfChanged();
   const bool previousImeEnabled = engine_.GetSettings().imeEnabled;
   auto st = SettingsStore::Load();
   if (isInitialActivation) {
