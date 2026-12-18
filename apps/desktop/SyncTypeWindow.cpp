@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace suborno::app {
@@ -234,23 +235,42 @@ void SyncTypeWindow::RefreshNetworkInfo() {
 }
 
 void SyncTypeWindow::CopyIpToClipboard() {
-  if (!OpenClipboard(hwnd_))
+  copiedFeedback_ = false;
+  copyFailedFeedback_ = false;
+
+  if (!OpenClipboard(hwnd_)) {
+    copyFailedFeedback_ = true;
+    InvalidateRect(hwnd_, nullptr, FALSE);
     return;
-  EmptyClipboard();
-  const size_t bytes = (localIp_.size() + 1) * sizeof(wchar_t);
-  HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-  if (hMem) {
-    void *dst = GlobalLock(hMem);
-    if (dst) {
-      memcpy(dst, localIp_.c_str(), bytes);
-      GlobalUnlock(hMem);
-      SetClipboardData(CF_UNICODETEXT, hMem);
-    } else {
-      GlobalFree(hMem);
+  }
+
+  bool transferredOwnership = false;
+  HGLOBAL clipboardMemory = nullptr;
+  if (EmptyClipboard()) {
+    const size_t bytes = (localIp_.size() + 1U) * sizeof(wchar_t);
+    clipboardMemory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (clipboardMemory) {
+      void *destination = GlobalLock(clipboardMemory);
+      if (destination) {
+        std::memcpy(destination, localIp_.c_str(), bytes);
+        // A zero return is the normal fully-unlocked state. The allocation
+        // remains ours until SetClipboardData successfully transfers ownership.
+        GlobalUnlock(clipboardMemory);
+        if (SetClipboardData(CF_UNICODETEXT, clipboardMemory)) {
+          transferredOwnership = true;
+          clipboardMemory = nullptr;
+        }
+      }
     }
   }
+
+  if (clipboardMemory) {
+    GlobalFree(clipboardMemory);
+  }
   CloseClipboard();
-  copiedFeedback_ = true;
+
+  copiedFeedback_ = transferredOwnership;
+  copyFailedFeedback_ = !transferredOwnership;
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -402,8 +422,9 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
     SelectObject(hdc, fontBody_);
     draw::FillRoundRect(hdc, rcCopyBtn_, s(6), (hoverId_ == 2) ? pal.surfaceHover : pal.surfaceBg,
                         pal.border, 1);
-    DrawTextW(hdc, copiedFeedback_ ? L"Copied!" : L"Copy IP", -1, &rcCopyBtn_,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    const wchar_t *copyLabel =
+        copiedFeedback_ ? L"Copied!" : (copyFailedFeedback_ ? L"Copy failed" : L"Copy IP");
+    DrawTextW(hdc, copyLabel, -1, &rcCopyBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdc, oldF);
   }
