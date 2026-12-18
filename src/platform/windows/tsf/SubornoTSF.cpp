@@ -307,8 +307,8 @@ void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
     return;
   }
 
-  const std::u16string utf16Path(reinterpret_cast<const char16_t *>(dictionaryPath.data()),
-                                  dictionaryPath.size());
+  const auto *pathData = reinterpret_cast<const char16_t *>(dictionaryPath.data());
+  const std::u16string utf16Path(pathData, dictionaryPath.size());
   const std::string utf8Path = suborno::engine::unicode::Utf16ToUtf8(utf16Path);
   if (!engine_.LoadAutoCorrectDictionary(utf8Path)) {
     // Do not cache failed attempts. The dictionary parser preserves the last
@@ -344,8 +344,7 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   if (pThreadMgr_ && previousImeEnabled != st.imeEnabled) {
     const HRESULT compartmentResult = SyncKeyboardOpenCloseCompartment();
     if (FAILED(compartmentResult)) {
-      TraceTsfActivation(
-          "ReloadSettings keyboard mode synchronization failed", compartmentResult);
+      TraceTsfActivation("ReloadSettings keyboard compartment sync failed", compartmentResult);
     }
   }
   if (pLangBarButton_) {
@@ -367,13 +366,11 @@ HRESULT SubornoTSF::SyncKeyboardOpenCloseCompartment() {
   }
 
   const bool shouldBeOpen = engine_.GetSettings().imeEnabled;
-  Compartment keyboardOpenClose(pThreadMgr_, tfClientId_,
-                                 GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
+  const GUID &keyboardCompartment = GUID_COMPARTMENT_KEYBOARD_OPENCLOSE;
+  Compartment keyboardOpenClose(pThreadMgr_, tfClientId_, keyboardCompartment);
   const HRESULT result = keyboardOpenClose.SetBool(shouldBeOpen ? TRUE : FALSE);
-  TraceTsfActivation(
-      shouldBeOpen ? "Keyboard open/close compartment set open"
-                   : "Keyboard open/close compartment set closed",
-      result);
+  const char *mode = shouldBeOpen ? "Keyboard mode open" : "Keyboard mode closed";
+  TraceTsfActivation(mode, result);
   return result;
 }
 
@@ -1045,8 +1042,7 @@ void SubornoTSF::ToggleImeFromUi() {
   SettingsStore::NotifySettingsChanged();
   const HRESULT keyboardModeResult = SyncKeyboardOpenCloseCompartment();
   if (FAILED(keyboardModeResult)) {
-    TraceTsfActivation("ToggleImeFromUi keyboard mode synchronization failed",
-                       keyboardModeResult);
+    TraceTsfActivation("ToggleImeFromUi keyboard compartment sync failed", keyboardModeResult);
   }
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
@@ -1065,11 +1061,12 @@ void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
     engine_.SetSettings(preferencesRestored ? previousSettings : SettingsStore::Load());
     SyncGlobalSettings();
     SettingsStore::NotifySettingsChanged();
-    TraceTsfActivation(
-        preferencesRestored
-            ? "SwitchLayoutFromUi persistence failed; previous registry preferences restored"
-            : "SwitchLayoutFromUi persistence and registry rollback failed; reloaded saved settings",
-        E_FAIL);
+    if (preferencesRestored) {
+      TraceTsfActivation("SwitchLayoutFromUi persist failed; previous settings restored", E_FAIL);
+    } else {
+      TraceTsfActivation("SwitchLayoutFromUi persist and rollback failed; settings reloaded",
+                         E_FAIL);
+    }
     if (pLangBarButton_) {
       pLangBarButton_->UpdateUI();
     }
