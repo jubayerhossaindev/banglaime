@@ -76,16 +76,21 @@ jobs:
 
           Get-ChildItem -LiteralPath $staging -Recurse -File | Sort-Object FullName | ForEach-Object {
             $index++
-            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $sha1 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA1).Hash.ToLowerInvariant()
+            $sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             $relativePath = $_.FullName.Substring($staging.Length).TrimStart([char[]]@('\', '/')).Replace('\', '/')
             $fileId = 'SPDXRef-File-{0:D4}' -f $index
             $files += [ordered]@{
               SPDXID = $fileId
-              fileName = $relativePath
+              fileName = "./$relativePath"
               checksums = @(
                 [ordered]@{
+                  algorithm = 'SHA1'
+                  checksumValue = $sha1
+                },
+                [ordered]@{
                   algorithm = 'SHA256'
-                  checksumValue = $hash
+                  checksumValue = $sha256
                 }
               )
               licenseConcluded = 'NOASSERTION'
@@ -97,6 +102,35 @@ jobs:
             throw 'The staged release directory contains no files; refusing to create an empty SBOM.'
           }
 
+          $packageId = 'SPDXRef-Package-SubornoIME'
+          $relationships = @(
+            [ordered]@{
+              spdxElementId = 'SPDXRef-DOCUMENT'
+              relationshipType = 'DESCRIBES'
+              relatedSpdxElement = $packageId
+            }
+          )
+          foreach ($file in $files) {
+            $relationships += [ordered]@{
+              spdxElementId = $packageId
+              relationshipType = 'CONTAINS'
+              relatedSpdxElement = $file.SPDXID
+            }
+          }
+
+          $package = [ordered]@{
+            name = 'Suborno IME'
+            SPDXID = $packageId
+            versionInfo = $version
+            downloadLocation = 'NOASSERTION'
+            filesAnalyzed = $true
+            licenseConcluded = 'NOASSERTION'
+            licenseDeclared = 'GPL-3.0-or-later'
+            copyrightText = 'NOASSERTION'
+            primaryPackagePurpose = 'APPLICATION'
+            hasFiles = @($files | ForEach-Object { $_.SPDXID })
+          }
+
           $sbom = [ordered]@{
             spdxVersion = 'SPDX-2.3'
             dataLicense = 'CC0-1.0'
@@ -104,17 +138,19 @@ jobs:
             name = 'Suborno-IME-x64'
             documentNamespace = $docNamespace
             creationInfo = [ordered]@{
-              creators = @('Tool: suborno-sbom-generator')
+              creators = @('Tool: suborno-sbom-generator-1.0')
               created = $created
             }
+            packages = @($package)
             files = $files
+            relationships = $relationships
           }
 
           $sbomPath = 'dist/installer/sbom.spdx.json'
-          $sbom | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $sbomPath -Encoding utf8
+          $sbom | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $sbomPath -Encoding utf8
 
-          # Parse the emitted artifact and validate required SPDX 2.3 structure,
-          # stable unique SPDX identifiers, and every SHA-256 file checksum.
+          # Reparse and validate SPDX 2.3 document metadata, package/file IDs,
+          # package-to-file relationships, and required SHA-1 plus SHA-256 checksums.
           $validated = Get-Content -LiteralPath $sbomPath -Raw | ConvertFrom-Json
           if ($validated.spdxVersion -ne 'SPDX-2.3' -or
               $validated.dataLicense -ne 'CC0-1.0' -or
@@ -125,27 +161,74 @@ jobs:
               [string]::IsNullOrWhiteSpace($validated.creationInfo.created)) {
             throw 'Generated SBOM is missing required SPDX 2.3 document metadata.'
           }
+          if ($validated.creationInfo.creators -notcontains 'Tool: suborno-sbom-generator-1.0') {
+            throw 'Generated SBOM does not identify its generating tool in creationInfo.'
+          }
+
+          $validatedPackages = @($validated.packages)
+          if ($validatedPackages.Count -ne 1 -or
+              $validatedPackages[0].SPDXID -ne $packageId -or
+              $validatedPackages[0].licenseDeclared -ne 'GPL-3.0-or-later' -or
+              $validatedPackages[0].filesAnalyzed -ne $true) {
+            throw 'Generated SBOM package metadata is incomplete or inconsistent.'
+          }
 
           $validatedFiles = @($validated.files)
           if ($validatedFiles.Count -ne $files.Count) {
             throw "SBOM file count mismatch: expected $($files.Count), received $($validatedFiles.Count)."
           }
-          $ids = @($validatedFiles | ForEach-Object { $_.SPDXID })
-          if (@($ids | Select-Object -Unique).Count -ne $ids.Count) {
-            throw 'SBOM contains duplicate SPDX file identifiers.'
+          $validatedIds = @($validatedPackages[0].SPDXID) + @($validatedFiles | ForEach-Object { $_.SPDXID })
+          if (@($validatedIds | Select-Object -Unique).Count -ne $validatedIds.Count) {
+            throw 'SBOM contains duplicate SPDX element identifiers.'
           }
+          $expectedRelationships = $validatedFiles.Count + 1
+          $validatedRelationships = @($validated.relationships)
+          if ($validatedRelationships.Count -ne $expectedRelationships) {
+            throw "SBOM relationship count mismatch: expected $expectedRelationships, received $($validatedRelationships.Count)."
+          }
+          if (-not (@($validatedRelationships | Where-Object {
+            $_.spdxElementId -eq 'SPDXRef-DOCUMENT' -and
+            $_.relationshipType -eq 'DESCRIBES' -and
+            $_.relatedSpdxElement -eq $packageId
+          }).Count -eq 1)) {
+            throw 'SBOM must contain exactly one document DESCRIBES package relationship.'
+          }
+
+          $seenFiles = @{}
           foreach ($file in $validatedFiles) {
-            if ($file.SPDXID -notmatch '^SPDXRef-[A-Za-z0-9.-]+$') {
-              throw "Invalid SPDX identifier: $($file.SPDXID)"
+            if ($file.SPDXID -notmatch '^SPDXRef-[A-Za-z0-9.-]+$' -or
+                -not $file.fileName.StartsWith('./')) {
+              throw "Invalid SPDX file identity or relative path: $($file.fileName)"
             }
-            if ($file.checksums.Count -ne 1 -or
-                $file.checksums[0].algorithm -ne 'SHA256' -or
-                $file.checksums[0].checksumValue -notmatch '^[a-f0-9]{64}$') {
-              throw "Invalid SHA-256 checksum entry for SBOM file: $($file.fileName)"
+            if ($seenFiles.ContainsKey($file.SPDXID)) {
+              throw "Duplicate SPDX file identifier: $($file.SPDXID)"
+            }
+            $seenFiles[$file.SPDXID] = $true
+
+            $sha1Checksums = @($file.checksums | Where-Object { $_.algorithm -eq 'SHA1' })
+            $sha256Checksums = @($file.checksums | Where-Object { $_.algorithm -eq 'SHA256' })
+            if ($sha1Checksums.Count -ne 1 -or
+                $sha1Checksums[0].checksumValue -notmatch '^[a-f0-9]{40}$' -or
+                $sha256Checksums.Count -ne 1 -or
+                $sha256Checksums[0].checksumValue -notmatch '^[a-f0-9]{64}$') {
+              throw "Invalid or missing required SHA-1 / SHA-256 checksums for: $($file.fileName)"
+            }
+            if (-not (@($validatedRelationships | Where-Object {
+              $_.spdxElementId -eq $packageId -and
+              $_.relationshipType -eq 'CONTAINS' -and
+              $_.relatedSpdxElement -eq $file.SPDXID
+            }).Count -eq 1)) {
+              throw "Missing package CONTAINS relationship for: $($file.fileName)"
             }
           }
 
-          Write-Host "PASS: SPDX 2.3 SBOM validated with $($validatedFiles.Count) staged files."
+          $packageFileIds = @($validatedPackages[0].hasFiles)
+          if ($packageFileIds.Count -ne $validatedFiles.Count -or
+              @($packageFileIds | Select-Object -Unique).Count -ne $packageFileIds.Count) {
+            throw 'SBOM package hasFiles does not match the complete unique file inventory.'
+          }
+
+          Write-Host "PASS: SPDX 2.3 package SBOM validated with $($validatedFiles.Count) staged files."
           Get-Content -LiteralPath $sbomPath
       - name: Upload Release Artifacts
         uses: actions/upload-artifact@v7
