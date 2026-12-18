@@ -32,11 +32,9 @@ SUBORNO_TEST(Khipro, ConjunctsAndDiacritics) {
   EXPECT_EQ(khipro.Convert("desh"), "দেশ");
 }
 
-
 SUBORNO_TEST(Khipro, RejectsMalformedSpecsWithoutLosingLastValidRules) {
   KhiproEngine khipro;
-  const std::string validSpec =
-      R"mim((map (base ("a" "আ"))) (state (init (base))))mim";
+  const std::string validSpec = R"mim((map (base ("a" "আ"))) (state (init (base))))mim";
 
   EXPECT_TRUE(khipro.LoadFromSpec(validSpec));
   EXPECT_EQ(khipro.Convert("a"), "আ");
@@ -44,7 +42,8 @@ SUBORNO_TEST(Khipro, RejectsMalformedSpecsWithoutLosingLastValidRules) {
   EXPECT_FALSE(khipro.LoadFromSpec(")"));
   EXPECT_EQ(khipro.Convert("a"), "আ");
 
-  EXPECT_FALSE(khipro.LoadFromSpec(R"mim((map (base ("a" "bad\q"))) (state (init (base))))mim"));
+  EXPECT_FALSE(
+      khipro.LoadFromSpec(R"mim((map (base ("a" "bad\q"))) (state (init (base))))mim"));
   EXPECT_EQ(khipro.Convert("a"), "আ");
 
   EXPECT_FALSE(khipro.LoadFromSpec("(map (base (\"a\" \"আ\"))"));
