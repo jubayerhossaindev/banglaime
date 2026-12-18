@@ -141,7 +141,7 @@ std::wstring AboutWindow::LoadLicenseFileText(bool openSourceNotice) const {
   std::wstring paths[3] = {
       modDir + L"\\" + rel,
       modDir + L"\\..\\..\\" + rel,
-      modDir + L"\\LICENSE.md",
+      modDir + L"\\..\\..\\..\\" + rel,
   };
   for (const auto &p : paths) {
     std::ifstream in(std::filesystem::path(p), std::ios::binary);
