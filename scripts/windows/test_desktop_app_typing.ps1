@@ -1055,11 +1055,15 @@ try {
     New-Item -Path $settingsRegistryPath -Force|Out-Null
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
-    $disabledSettings=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs,ImeEnabled -ErrorAction Stop
-    if([int]$disabledSettings.StartAs -ne 1 -or [int]$disabledSettings.ImeEnabled -ne 0){
-      throw "Unable to establish the English-startup / IME-disabled regression precondition."
+    # Start on Avro (3), then the first physical Top Bar selection is Borno (1).
+    # This guarantees a real profile transition while the persisted mode is closed.
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 3 -Force|Out-Null
+    $disabledSettings=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs,ImeEnabled,CurrentLayout -ErrorAction Stop
+    if([int]$disabledSettings.StartAs -ne 1 -or [int]$disabledSettings.ImeEnabled -ne 0 -or
+       [int]$disabledSettings.CurrentLayout -ne 3){
+      throw "Unable to establish the English-startup / IME-disabled / Avro-profile regression precondition."
     }
-    $report.Add("[PASS] Regression precondition established: StartAs=English and ImeEnabled=0.")
+    $report.Add("[PASS] Regression precondition established: StartAs=English, ImeEnabled=0, active starting layout=Avro.")
     Write-TopbarProgress "Confirmed English startup with IME disabled; selecting a layout must enable Bangla before first key."
     Write-TopbarProgress "Starting the fresh installed Top Bar application host."
     Start-SubornoTopbarHost
