@@ -349,7 +349,7 @@ function Invoke-LayoutEditorAudit($w){
  # Verify a real custom-rule add and update by reading the user's persisted UTF-8 JSON.
  try{
   $runTag=if([string]::IsNullOrWhiteSpace($env:GITHUB_RUN_ID)){$PID}else{$env:GITHUB_RUN_ID}
-  $ruleKey="subornoaudit"+[string]$runTag
+  $ruleKey="zqvsubornoaudit"
   $customDictionaryPath=Join-Path $env:APPDATA "Suborno\dictionaries\ac.json"
   if(-not [BanglaAuditNative]::SetText($key.ToInt64(),$ruleKey)){throw "Unable to set the custom Roman rule key."}
   if(-not [BanglaAuditNative]::SetText($value.ToInt64(),"পরীক্ষা")){throw "Unable to set the custom Bangla replacement."}
@@ -363,6 +363,27 @@ function Invoke-LayoutEditorAudit($w){
    throw "New custom rule was not persisted exactly once with the requested Unicode value."
   }
   Add-Result "LAYOUT-EDITOR-RULE-ADD" "Layout Editor persists a valid custom rule" "PASS" "UTF-8 custom rule '$ruleKey' was written once and parsed back from the per-user dictionary."
+  # Verify the newly persisted rule is consumed by the real TSF engine in this
+  # already-running client process, not merely present on disk or in the editor's
+  # private preview engine.
+  Click-Dip $w 70 71
+  Start-Sleep -Milliseconds 250
+  $modeState=Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name ImeEnabled -ErrorAction Stop
+  if([int]$modeState.ImeEnabled -ne 1){throw "Selecting Borno did not enable the TSF input mode for the runtime dictionary test."}
+  [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")|Out-Null
+  [BanglaAuditNative]::FocusControl($testInputEdit.ToInt64())
+  foreach($character in $ruleKey.ToCharArray()){
+   $virtualKey=[byte][char]([char]::ToUpperInvariant($character))
+   [BanglaAuditNative]::PressKey($virtualKey)
+  }
+  [BanglaAuditNative]::PressKey(0x20)
+  Start-Sleep -Milliseconds 350
+  $runtimeText=[BanglaAuditNative]::GetText($testInputEdit.ToInt64())
+  if($runtimeText -notmatch "পরীক্ষা"){
+   throw "The live TSF engine did not apply the newly saved custom rule after file replacement. Actual text: '$runtimeText'."
+  }
+  $s=Save-WindowShot $w "layout-editor-runtime-custom-rule.png"
+  Add-Result "LAYOUT-EDITOR-RULE-RUNTIME-RELOAD" "TSF reloads a saved custom rule without restart" "PASS" "Physical typing produced the user-defined Bengali replacement in the real native edit control." 0 @($s)
 
   if(-not [BanglaAuditNative]::SetText($key.ToInt64(),$ruleKey)){throw "Unable to set the custom Roman rule key for update."}
   if(-not [BanglaAuditNative]::SetText($value.ToInt64(),"পরীক্ষা-সংশোধিত")){throw "Unable to set the updated Bangla replacement."}
@@ -375,6 +396,20 @@ function Invoke-LayoutEditorAudit($w){
    throw "Updating an existing custom rule did not replace its value without duplicate JSON keys."
   }
   Add-Result "LAYOUT-EDITOR-RULE-UPDATE" "Layout Editor updates an existing custom rule safely" "PASS" "Existing rule value updated in place with exactly one JSON object key."
+  [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")|Out-Null
+  [BanglaAuditNative]::FocusControl($testInputEdit.ToInt64())
+  foreach($character in $ruleKey.ToCharArray()){
+   $virtualKey=[byte][char]([char]::ToUpperInvariant($character))
+   [BanglaAuditNative]::PressKey($virtualKey)
+  }
+  [BanglaAuditNative]::PressKey(0x20)
+  Start-Sleep -Milliseconds 350
+  $updatedRuntimeText=[BanglaAuditNative]::GetText($testInputEdit.ToInt64())
+  if($updatedRuntimeText -notmatch "পরীক্ষা-সংশোধিত"){
+   throw "The live TSF engine did not reload the updated custom rule. Actual text: '$updatedRuntimeText'."
+  }
+  $s=Save-WindowShot $w "layout-editor-runtime-updated-custom-rule.png"
+  Add-Result "LAYOUT-EDITOR-RULE-UPDATE-RUNTIME" "TSF applies an updated custom rule immediately" "PASS" "A second physical typing attempt produced the updated Unicode replacement without restarting the client." 0 @($s)
  }catch{
   Add-Result "LAYOUT-EDITOR-RULE-PERSISTENCE" "Layout Editor custom rule persistence" "FAIL" $_.Exception.Message
  }
