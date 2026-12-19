@@ -435,6 +435,8 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
     st.dpi = 96;
   st.font = draw::CreateUiFont(st.dpi, 10, FW_NORMAL, L"Segoe UI");
   st.previousForeground = GetForegroundWindow();
+  st.prevLeftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+  st.prevRightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
 
   MenuLevel *root = CreateMenuLevel(st, items, anchor, alignBottom, minWidthPx, nullptr);
   if (!root || !root->hwnd) {
