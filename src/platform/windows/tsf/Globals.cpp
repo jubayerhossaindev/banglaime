@@ -136,9 +136,13 @@ HRESULT RefreshActiveSubornoProfile() noexcept {
             TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
         constexpr DWORD deactivateFlags = TF_IPPMF_FORSESSION;
 
-        result = manager->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR,
-                                             activeProfile.langid, activeProfile.clsid,
-                                             activeProfile.guidProfile, nullptr, deactivateFlags);
+        result = manager->DeactivateProfile(
+            TF_PROFILETYPE_INPUTPROCESSOR,
+            activeProfile.langid,
+            activeProfile.clsid,
+            activeProfile.guidProfile,
+            nullptr,
+            deactivateFlags);
         if (SUCCEEDED(result)) {
           const HRESULT activationResult = manager->ActivateProfile(
               TF_PROFILETYPE_INPUTPROCESSOR, activeProfile.langid, activeProfile.clsid,
