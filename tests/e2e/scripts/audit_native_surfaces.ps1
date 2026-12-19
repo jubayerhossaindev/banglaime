@@ -103,6 +103,7 @@ public static class BanglaAuditNative {
 '@
 Add-Type -TypeDefinition $native -Language CSharp
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Text.Json
 Add-Type -AssemblyName System.Drawing
 try{Add-Type -AssemblyName UIAutomationClient;Add-Type -AssemblyName UIAutomationTypes;$script:UIAReady=$true}catch{$script:UIAReady=$false}
 
