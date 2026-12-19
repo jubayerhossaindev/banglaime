@@ -10,7 +10,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
 #include <ole2.h>
+
 #include <UIAutomation.h>
 
 #include <string>
