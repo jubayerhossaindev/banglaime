@@ -278,9 +278,8 @@ void LayoutEditorWindow::SaveCustomRule() {
   // immediately. The refresh helper leaves other input methods untouched.
   const HRESULT refreshResult = suborno::tsf::RefreshActiveSubornoProfile();
   if (!revisionPublished) {
-    statusText_ =
-        L"Saved custom rule, but Windows could not publish its reload revision. "
-        L"The active keyboard will retry using the file-change metadata.";
+    statusText_ = L"Saved custom rule, but Windows could not publish its reload revision. "
+                  L"The active keyboard will retry using the file-change metadata.";
   } else if (FAILED(refreshResult)) {
     statusText_ = L"Saved custom rule, but the active Suborno keyboard could not refresh. "
                   L"Re-select Suborno to apply the change. HRESULT: " +
