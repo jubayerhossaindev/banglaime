@@ -928,6 +928,12 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     showingNextWordPredictions_ = false;
     CandidateWindow::GetInstance().ClearCandidates();
 
+    // An existing TSF instance receives this callback when Windows activates
+    // its profile. Refresh the per-user dictionary before the next key event.
+    TraceTsfActivation("OnActivated refreshing auto-correct dictionary", S_OK,
+                       guidProfile.Data1);
+    ReloadAutoCorrectDictionaryIfChanged();
+
     // Each registered BornoTSF-style TSF profile selects its matching internal
     // C++23 layout. Preserve all other user preferences when Windows switches.
     auto settings = SettingsStore::Load();
