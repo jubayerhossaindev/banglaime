@@ -60,7 +60,7 @@ private:
   POINT dragStartWin_{};
   bool menuOpen_ = false;
   ULONGLONG lastActivityTick_ = 0;
-  int currentOpacityPct_ = 100;
+  int currentOpacityPct_ = -1; // Force initial SetLayeredWindowAttributes application.
 
   suborno::engine::SettingsState settings_;
 };
