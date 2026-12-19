@@ -100,8 +100,7 @@ public:
       value->vt = VT_BSTR;
       std::wstring id = L"Suborno.Window";
       if (!IsRoot()) {
-        id = L"Suborno.Control." +
-             std::to_wstring(element ? element->id : elementIndex_);
+        id = L"Suborno.Control." + std::to_wstring(element ? element->id : elementIndex_);
       }
       value->bstrVal = SysAllocStringLen(id.data(), static_cast<UINT>(id.size()));
       if (value->bstrVal == nullptr) {
@@ -163,12 +162,10 @@ public:
     }
 
     if (IsRoot()) {
-      if ((direction == NavigateDirection_FirstChild ||
-           direction == NavigateDirection_LastChild) &&
+      if ((direction == NavigateDirection_FirstChild || direction == NavigateDirection_LastChild) &&
           !elements_->empty()) {
         const int index =
-            direction == NavigateDirection_FirstChild ? 0
-                                                       : static_cast<int>(elements_->size() - 1);
+            direction == NavigateDirection_FirstChild ? 0 : static_cast<int>(elements_->size() - 1);
         return CreateElement(index, value);
       }
       return S_OK;
@@ -342,8 +339,7 @@ private:
   }
 
   HRESULT CreateRoot(IRawElementProviderFragmentRoot **value) noexcept {
-    auto *provider =
-        new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_, -1);
+    auto *provider = new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_, -1);
     if (provider == nullptr) {
       return E_OUTOFMEMORY;
     }
@@ -393,8 +389,8 @@ bool HandleAccessibilityGetObject(HWND hwnd, WPARAM wParam, LPARAM lParam,
       result = 0;
       return true;
     }
-    result = UiaReturnRawElementProvider(
-        hwnd, wParam, lParam, static_cast<IRawElementProviderSimple *>(provider));
+    result = UiaReturnRawElementProvider(hwnd, wParam, lParam,
+                                         static_cast<IRawElementProviderSimple *>(provider));
     provider->Release();
     return true;
   } catch (...) {
