@@ -26,6 +26,18 @@ jobs:
         run: |
           find src tests apps benchmarks -type f \( -name '*.cpp' -o -name '*.h' \) ! -path 'tests/upstream_reference/*' -print0 | xargs -0 -r clang-format --dry-run --Werror
 
+      - name: Dump exact formatter output for native source diagnostics
+        if: failure()
+        run: |
+          for file in apps/desktop/LayoutEditorWindow.cpp apps/desktop/ThemedMenu.cpp; do
+            formatted="$(mktemp)"
+            clang-format "$file" > "$formatted"
+            echo "::group::clang-format diff: $file"
+            diff -u "$file" "$formatted" || true
+            echo "::endgroup::"
+            rm -f "$formatted"
+          done
+
       - name: Clang tidy (portable code)
         run: |
           clang-tidy -p build/tests \
