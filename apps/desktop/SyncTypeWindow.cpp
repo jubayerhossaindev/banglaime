@@ -451,8 +451,7 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         {2, L"Copy local IP address", self->rcCopyBtn_, UIA_ButtonControlTypeId},
     };
     LRESULT result = 0;
-    if (HandleAccessibilityGetObject(
-            hwnd, wParam, lParam, L"Suborno SyncType", elements, result)) {
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno SyncType", elements, result)) {
       return result;
     }
   }
