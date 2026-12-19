@@ -382,12 +382,20 @@ function Invoke-LayoutEditorAudit($w){
    throw "Custom dictionary file was not created after Add Rule. Read-back inputs were valid (key='$actualRuleKey'; replacement='$actualRuleValue'). Check the Layout Editor status screenshot and native file-write diagnostics: $customDictionaryPath"
   }
   $jsonText=[IO.File]::ReadAllText($customDictionaryPath,[Text.Encoding]::UTF8)
-  $parsed=$jsonText|ConvertFrom-Json
-  $property=$parsed.PSObject.Properties[$ruleKey]
-  $occurrences=[regex]::Matches($jsonText,'"'+[regex]::Escape($ruleKey)+'"').Count
-  if($null -eq $property -or [string]$property.Value -cne "পরীক্ষা" -or $occurrences -ne 1){
-   throw "New custom rule was not persisted exactly once with the requested Unicode value."
-  }
+  $document=[System.Text.Json.JsonDocument]::Parse($jsonText)
+  try{
+   if($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object){
+    throw "The saved custom dictionary root is not a JSON object."
+   }
+   $matchingProperties=@($document.RootElement.EnumerateObject()|Where-Object{
+    [string]::Equals($_.Name,$ruleKey,[StringComparison]::Ordinal)
+   })
+   $occurrences=[regex]::Matches($jsonText,'"'+[regex]::Escape($ruleKey)+'"').Count
+   if($matchingProperties.Count -ne 1 -or $matchingProperties[0].Value.ValueKind -ne [System.Text.Json.JsonValueKind]::String -or
+      $matchingProperties[0].Value.GetString() -cne "পরীক্ষা" -or $occurrences -ne 1){
+    throw "New custom rule was not persisted exactly once with the requested Unicode value."
+   }
+  }finally{$document.Dispose()}
   Add-Result "LAYOUT-EDITOR-RULE-ADD" "Layout Editor persists a valid custom rule" "PASS" "UTF-8 custom rule '$ruleKey' was written once and parsed back from the per-user dictionary."
   # Selecting the pill changes only the editor's private preview engine.
   # Use the actual "Set Active Layout" action so Windows activates Borno and
@@ -428,12 +436,20 @@ function Invoke-LayoutEditorAudit($w){
   Click-Dip $w 499 311
   Start-Sleep -Milliseconds 350
   $jsonText=[IO.File]::ReadAllText($customDictionaryPath,[Text.Encoding]::UTF8)
-  $parsed=$jsonText|ConvertFrom-Json
-  $property=$parsed.PSObject.Properties[$ruleKey]
-  $occurrences=[regex]::Matches($jsonText,'"'+[regex]::Escape($ruleKey)+'"').Count
-  if($null -eq $property -or [string]$property.Value -cne "পরীক্ষা-সংশোধিত" -or $occurrences -ne 1){
-   throw "Updating an existing custom rule did not replace its value without duplicate JSON keys."
-  }
+  $document=[System.Text.Json.JsonDocument]::Parse($jsonText)
+  try{
+   if($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object){
+    throw "The updated custom dictionary root is not a JSON object."
+   }
+   $matchingProperties=@($document.RootElement.EnumerateObject()|Where-Object{
+    [string]::Equals($_.Name,$ruleKey,[StringComparison]::Ordinal)
+   })
+   $occurrences=[regex]::Matches($jsonText,'"'+[regex]::Escape($ruleKey)+'"').Count
+   if($matchingProperties.Count -ne 1 -or $matchingProperties[0].Value.ValueKind -ne [System.Text.Json.JsonValueKind]::String -or
+      $matchingProperties[0].Value.GetString() -cne "পরীক্ষা-সংশোধিত" -or $occurrences -ne 1){
+    throw "Updating an existing custom rule did not replace its value without duplicate exact JSON keys."
+   }
+  }finally{$document.Dispose()}
   Add-Result "LAYOUT-EDITOR-RULE-UPDATE" "Layout Editor updates an existing custom rule safely" "PASS" "Existing rule value updated in place with exactly one JSON object key."
   [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")|Out-Null
   [BanglaAuditNative]::FocusControl($testInputEdit.ToInt64())
