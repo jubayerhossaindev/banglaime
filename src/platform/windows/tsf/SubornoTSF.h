@@ -182,6 +182,8 @@ private:
   ULONGLONG autoCorrectDictionaryWriteTime_ = 0;
   ULONGLONG autoCorrectDictionarySize_ = 0;
   bool autoCorrectDictionaryFingerprintValid_ = false;
+  DWORD autoCorrectDictionaryRevision_ = 0;
+  bool autoCorrectDictionaryRevisionValid_ = false;
   LONG refCount_ = 1;
 };
 
