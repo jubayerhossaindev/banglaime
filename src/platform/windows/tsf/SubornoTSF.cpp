@@ -280,9 +280,19 @@ void SubornoTSF::InitEngineResources() {
 }
 
 void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
-  // The Layout Editor atomically replaces the per-user auto-correct JSON.
-  // Re-read only when its path, size, or last-write timestamp changes; this
-  // metadata check is cheap enough to run before TSF's per-key classification.
+  // Layout Editor publishes a monotonically increasing per-user revision after
+  // atomically replacing ac.json. Read this inexpensive DWORD before each key so
+  // a same-size/same-timestamp replacement cannot leave a stale TSF dictionary.
+  DWORD dictionaryRevision = 0;
+  DWORD revisionSize = sizeof(dictionaryRevision);
+  const LONG revisionResult =
+      RegGetValueW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, L"AutoCorrectDictionaryRevision",
+                   RRF_RT_REG_DWORD, nullptr, &dictionaryRevision, &revisionSize);
+  const bool hasRevision = revisionResult == ERROR_SUCCESS;
+  const bool revisionChanged =
+      hasRevision && (!autoCorrectDictionaryRevisionValid_ ||
+                      dictionaryRevision != autoCorrectDictionaryRevision_);
+
   const std::wstring dictionaryPath = ResolveAssetPath(g_dllInstance, L"dictionaries\\ac.json");
   if (dictionaryPath.empty()) {
     TraceTsfActivation("No auto-correct dictionary asset is currently available");
@@ -302,7 +312,8 @@ void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
   const ULONGLONG fileSize =
       (static_cast<ULONGLONG>(attributes.nFileSizeHigh) << 32U) | attributes.nFileSizeLow;
 
-  if (autoCorrectDictionaryFingerprintValid_ && dictionaryPath == autoCorrectDictionaryPath_ &&
+  if (!revisionChanged && autoCorrectDictionaryFingerprintValid_ &&
+      dictionaryPath == autoCorrectDictionaryPath_ &&
       writeTime == autoCorrectDictionaryWriteTime_ && fileSize == autoCorrectDictionarySize_) {
     return;
   }
@@ -321,7 +332,12 @@ void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
   autoCorrectDictionaryWriteTime_ = writeTime;
   autoCorrectDictionarySize_ = fileSize;
   autoCorrectDictionaryFingerprintValid_ = true;
-  TraceTsfActivation("Reloaded changed per-user auto-correct dictionary");
+  if (hasRevision) {
+    autoCorrectDictionaryRevision_ = dictionaryRevision;
+    autoCorrectDictionaryRevisionValid_ = true;
+  }
+  TraceTsfActivation("Reloaded changed per-user auto-correct dictionary", S_OK,
+                     hasRevision ? dictionaryRevision : 0);
 }
 
 void SubornoTSF::ReloadSettings(bool isInitialActivation) {
