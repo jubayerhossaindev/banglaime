@@ -267,7 +267,7 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     if (lvl->depth == 0 && HandleMenuKey(st, static_cast<UINT>(wParam))) {
       return 0;
     }
-    break;
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
   case WM_ERASEBKGND:
     return 1;
   case WM_MOUSEMOVE: {

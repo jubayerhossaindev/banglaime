@@ -529,6 +529,8 @@ void SettingsWindow::OnPaint(HWND hwnd) {
     };
 
     const int col1 = s(166);
+    const int ddW = s(278);
+    const int ddH = s(32);
     if (activeTab_ == Tab::General) {
       drawLabel(col1, s(66), s(200), L"Behavior");
       drawCheckItem(Z_CHK_REMEMBER_LAYOUT, L"Remember Last Input Layout",
