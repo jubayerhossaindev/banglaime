@@ -149,8 +149,9 @@ MenuLevel *CreateMenuLevel(MenuState &st, const std::vector<ThemedMenuItem> &ite
   RegisterMenuClass(st.hInst);
   const DWORD exStyle =
       WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (lvl->depth == 0 ? 0UL : WS_EX_NOACTIVATE);
-  lvl->hwnd = CreateWindowExW(exStyle, kMenuClassName, L"", WS_POPUP, rc.left, rc.top,
-                              lvl->width, lvl->height, nullptr, nullptr, st.hInst, lvl.get());
+  lvl->hwnd =
+      CreateWindowExW(exStyle, kMenuClassName, L"", WS_POPUP, rc.left, rc.top, lvl->width,
+                      lvl->height, nullptr, nullptr, st.hInst, lvl.get());
   if (!lvl->hwnd)
     return nullptr;
 
