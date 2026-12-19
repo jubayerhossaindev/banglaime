@@ -340,6 +340,46 @@ function Invoke-OskAudit($w){
   $received=[string](Get-Clipboard -Raw -ErrorAction Stop)
   if([string]::IsNullOrWhiteSpace($received) -or $received -notmatch '[\u0980-\u09FF]'){throw "OSK sample key sequence produced no Bengali Unicode. Clipboard='$received'."}
   Add-Result "OSK-REAL-RECEIVER" "OSK Bengali output in Notepad" "PASS" ("Clipboard readback contains Bengali Unicode: "+$received.Trim())
+  # Verify each printable key separately using the real Notepad input receiver.
+  # Keep this separate from the Bengali sample above: it proves per-key output
+  # rather than only confirming that the OSK window rendered or accepted hover.
+  try{
+   Click-Dip $w 62 54
+   Start-Sleep -Milliseconds 120
+   $imeState=Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name ImeEnabled -ErrorAction Stop
+   if([int]$imeState.ImeEnabled -ne 0){throw 'Unable to switch OSK to English mode for deterministic key-output verification.'}
+   $receiverEdit=[BanglaAuditNative]::FirstEdit($receiver)
+   if($receiverEdit -eq [IntPtr]::Zero){throw 'The Notepad receiver edit control was not found.'}
+   $keyRows=@('`1234567890-=','qwertyuiop[]\',"asdfghjkl;'",'zxcvbnm,./')
+   $firstColumns=@(0,1,1,1)
+   $expectedCounts=@(13,13,11,10)
+   $prefix='SUBORNO_OSK_KEY'
+   $verified=0
+   for($row=0;$row -lt $keyRows.Count;$row++){
+    for($offset=0;$offset -lt $expectedCounts[$row];$offset++){
+     $column=$firstColumns[$row]+$offset
+     $expectedCharacter=[string]$keyRows[$row][$offset]
+     if(-not [BanglaAuditNative]::SetText($receiverEdit.ToInt64(),$prefix)){throw "Could not reset Notepad before key row=$row col=$column."}
+     $point=Get-OskKeyPoint $w $row $column
+     Click-Screen $point.x $point.y
+     $actualText=[BanglaAuditNative]::GetText($receiverEdit.ToInt64())
+     if($actualText -cne ($prefix+$expectedCharacter)){throw "OSK key output mismatch at row=$row col=$column; expected '$($prefix+$expectedCharacter)', received '$actualText'."}
+     $verified++
+    }
+   }
+   if($verified -ne 47){throw "Expected 47 printable keys; verified $verified."}
+   [BanglaAuditNative]::SetText($receiverEdit.ToInt64(),($prefix+'X'))|Out-Null
+   $point=Get-OskKeyPoint $w 0 13
+   Click-Screen $point.x $point.y
+   if([BanglaAuditNative]::GetText($receiverEdit.ToInt64()) -cne $prefix){throw 'OSK Backspace did not remove the final character.'}
+   [BanglaAuditNative]::SetText($receiverEdit.ToInt64(),$prefix)|Out-Null
+   $point=Get-OskKeyPoint $w 4 1
+   Click-Screen $point.x $point.y
+   if([BanglaAuditNative]::GetText($receiverEdit.ToInt64()) -cne ($prefix+' ')){throw 'OSK Space did not append one space.'}
+   Add-Result 'OSK-PRINTABLE-KEY-OUTPUT' 'All 47 printable OSK keys produce expected output' 'PASS' 'Each printable key was clicked individually and compared with exact Notepad text readback; Backspace and Space were separately verified.'
+  }catch{
+   Add-Result 'OSK-PRINTABLE-KEY-OUTPUT' 'All 47 printable OSK keys produce expected output' 'FAIL' $_.Exception.Message
+  }
  }catch{Add-Result "OSK-REAL-RECEIVER" "OSK Bengali output in Notepad" "FAIL" $_.Exception.Message}
  finally{try{Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue}catch{}}
  foreach($k in @(@(3,0),@(2,0),@(4,0))){$pt=Get-OskKeyPoint $w $k[0] $k[1];Click-Screen $pt.x $pt.y;Click-Screen $pt.x $pt.y}
