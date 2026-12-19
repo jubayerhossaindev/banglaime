@@ -283,18 +283,18 @@ void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
     const DWORD editStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL;
 
     edtInput_ = CreateWindowExW(
-        0, L"EDIT", L"ami bangla likhchi", editStyle, s(24), s(124), width_ - s(48), s(30),
-        hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_TEST_INPUT)), hInst_, nullptr);
+        0, L"EDIT", L"ami bangla likhchi", editStyle, s(24), s(124), width_ - s(48), s(30), hwnd_,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_TEST_INPUT)), hInst_, nullptr);
     SendMessageW(edtInput_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
 
-    edtRuleKey_ = CreateWindowExW(
-        0, L"EDIT", L"", editStyle, s(24), s(296), s(190), s(30), hwnd_,
-        reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_KEY)), hInst_, nullptr);
+    edtRuleKey_ = CreateWindowExW(0, L"EDIT", L"", editStyle, s(24), s(296), s(190), s(30), hwnd_,
+                                  reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_KEY)),
+                                  hInst_, nullptr);
     SendMessageW(edtRuleKey_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
 
-    edtRuleVal_ = CreateWindowExW(
-        0, L"EDIT", L"", editStyle, s(226), s(296), s(200), s(30), hwnd_,
-        reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_VAL)), hInst_, nullptr);
+    edtRuleVal_ = CreateWindowExW(0, L"EDIT", L"", editStyle, s(226), s(296), s(200), s(30), hwnd_,
+                                  reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_VAL)),
+                                  hInst_, nullptr);
     SendMessageW(edtRuleVal_, WM_SETFONT, reinterpret_cast<WPARAM>(fontBangla_), TRUE);
 
     rcAddRuleBtn_ = {s(438), s(296), width_ - s(24), s(326)};
