@@ -40,7 +40,7 @@ public static class BanglaAuditNative {
  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
  [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
  [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
- [DllImport("user32.dll")] private static extern bool ShowWindowNative(IntPtr h,int command);
+ [DllImport("user32.dll", EntryPoint="ShowWindow")] private static extern bool ShowWindowNative(IntPtr h,int command);
  [DllImport("user32.dll")] private static extern IntPtr SetFocus(IntPtr h);
  [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint a,uint b,bool attach);
  [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
@@ -81,8 +81,14 @@ public static class BanglaAuditNative {
  public static IntPtr DialogItem(long h,int id){return GetDlgItem(new IntPtr(h),id);}
  public static bool SetText(long h,string t){
   if(h==0)return false;
+  IntPtr control=new IntPtr(h);
   IntPtr result=IntPtr.Zero;
-  if(SendMessageTimeout(new IntPtr(h),0x000C,IntPtr.Zero,t,0x0002,3000,out result)==IntPtr.Zero)return false;
+  if(SendMessageTimeout(control,0x000C,IntPtr.Zero,t,0x0002,3000,out result)==IntPtr.Zero)return false;
+  if(!String.Equals(GetText(h),t,StringComparison.Ordinal))return false;
+  // WM_SETTEXT may leave the selection at the start of an EDIT control.
+  // Place the caret at the end so subsequent real key injection appends text,
+  // which is what the OSK key-by-key output assertions expect.
+  if(SendMessageTimeout(control,0x00B1,new IntPtr(-1),new IntPtr(-1),0x0002,3000,out result)==IntPtr.Zero)return false;
   return String.Equals(GetText(h),t,StringComparison.Ordinal);
  }
  public static string GetText(long h){
