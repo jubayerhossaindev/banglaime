@@ -477,9 +477,9 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
 
   MSG msg{};
   while (st.running && GetMessageW(&msg, nullptr, 0, 0) > 0) {
-    if (msg.message == WM_KEYDOWN && HandleMenuKey(st, static_cast<UINT>(msg.wParam))) {
-      continue;
-    }
+    // Keyboard interaction is handled once by the root timer's edge-triggered
+    // GetAsyncKeyState polling. Do not also dispatch WM_KEYDOWN here, or a
+    // focused popup could process the same physical key twice.
 
     const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
     const bool rightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
