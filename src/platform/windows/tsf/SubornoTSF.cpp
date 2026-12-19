@@ -946,8 +946,7 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
 
     // An existing TSF instance receives this callback when Windows activates
     // its profile. Refresh the per-user dictionary before the next key event.
-    TraceTsfActivation("OnActivated refreshing auto-correct dictionary", S_OK,
-                       guidProfile.Data1);
+    TraceTsfActivation("OnActivated refreshing auto-correct dictionary", S_OK, guidProfile.Data1);
     ReloadAutoCorrectDictionaryIfChanged();
 
     // Each registered BornoTSF-style TSF profile selects its matching internal
