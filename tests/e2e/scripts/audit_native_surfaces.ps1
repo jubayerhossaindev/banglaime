@@ -181,7 +181,9 @@ function Save-UIA($w,[string]$name){
   while($queue.Count){
    if($nodes.Count -ge 400){$truncated=$true;break}
    $v=$queue.Dequeue();$c=$v.e.Current;$r=$c.BoundingRectangle
-   $nodes.Add([pscustomobject]@{depth=$v.d;name=[string]$c.Name;automation_id=[string]$c.AutomationId;control_type=[string]$c.ControlType.ProgrammaticName;class_name=[string]$c.ClassName;enabled=[bool]$c.IsEnabled;offscreen=[bool]$c.IsOffscreen;keyboard_focusable=[bool]$c.IsKeyboardFocusable;bounds=@{x=$r.X;y=$r.Y;width=$r.Width;height=$r.Height}})|Out-Null
+   $invokeAvailable=$false
+   if($v.d -gt 0){try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$invokeAvailable=$true}catch{}}
+   $nodes.Add([pscustomobject]@{depth=$v.d;name=[string]$c.Name;automation_id=[string]$c.AutomationId;control_type=[string]$c.ControlType.ProgrammaticName;class_name=[string]$c.ClassName;enabled=[bool]$c.IsEnabled;offscreen=[bool]$c.IsOffscreen;keyboard_focusable=[bool]$c.IsKeyboardFocusable;invoke_available=$invokeAvailable;bounds=@{x=$r.X;y=$r.Y;width=$r.Width;height=$r.Height}})|Out-Null
    if($v.d -ge 9){continue}
    try{$ch=$walker.GetFirstChild($v.e);while($null -ne $ch){$queue.Enqueue([pscustomobject]@{e=$ch;d=$v.d+1});$ch=$walker.GetNextSibling($ch)}}catch{$script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$_.Exception.Message})|Out-Null}
   }
@@ -190,11 +192,7 @@ function Save-UIA($w,[string]$name){
   $descendants=@($nodes|Where-Object{$_.depth -gt 0})
   $unnamed=@($descendants|Where-Object{[string]::IsNullOrWhiteSpace($_.name)})
   $invalidBounds=@($descendants|Where-Object{$_.bounds.width -le 0 -or $_.bounds.height -le 0})
-  $missingInvoke=0
-  foreach($node in $descendants){
-   try{$null=$node.e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)}
-   catch{$missingInvoke++}
-  }
+  $missingInvoke=@($descendants|Where-Object{-not $_.invoke_available}).Count
   if($descendants.Count -eq 0){
    $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue="UIA provider exposed no child controls."})|Out-Null
    Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "FAIL" "UIA provider exposed only the window root; actionable controls are missing." 0 @($file)
