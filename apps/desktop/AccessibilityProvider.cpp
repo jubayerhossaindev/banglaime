@@ -383,8 +383,8 @@ bool HandleAccessibilityGetObject(HWND hwnd, WPARAM wParam, LPARAM lParam,
 
   try {
     auto sharedElements = std::make_shared<const std::vector<AccessibilityElement>>(elements);
-    auto *provider = new (std::nothrow) WindowAutomationProvider(
-        hwnd, windowName, std::move(sharedElements), -1);
+    auto *provider = new (std::nothrow)
+        WindowAutomationProvider(hwnd, windowName, std::move(sharedElements), -1);
     if (provider == nullptr) {
       result = 0;
       return true;
