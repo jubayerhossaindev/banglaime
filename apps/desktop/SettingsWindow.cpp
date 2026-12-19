@@ -768,8 +768,8 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
       elements.push_back({zone.id, name, zone.rc, type});
     }
     LRESULT result = 0;
-    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Settings", elements,
-                                     result)) {
+    if (HandleAccessibilityGetObject(
+            hwnd, wParam, lParam, L"Suborno Settings", elements, result)) {
       return result;
     }
   }
