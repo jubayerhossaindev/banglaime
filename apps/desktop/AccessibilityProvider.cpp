@@ -98,10 +98,11 @@ public:
       }
     } else if (propertyId == UIA_AutomationIdPropertyId) {
       value->vt = VT_BSTR;
-      const std::wstring id = IsRoot()
-                                  ? L"Suborno.Window"
-                                  : L"Suborno.Control." +
-                                        std::to_wstring(element ? element->id : elementIndex_);
+      std::wstring id = L"Suborno.Window";
+      if (!IsRoot()) {
+        id = L"Suborno.Control." +
+             std::to_wstring(element ? element->id : elementIndex_);
+      }
       value->bstrVal = SysAllocStringLen(id.data(), static_cast<UINT>(id.size()));
       if (value->bstrVal == nullptr) {
         value->vt = VT_EMPTY;
@@ -165,9 +166,9 @@ public:
       if ((direction == NavigateDirection_FirstChild ||
            direction == NavigateDirection_LastChild) &&
           !elements_->empty()) {
-        const int index = direction == NavigateDirection_FirstChild
-                              ? 0
-                              : static_cast<int>(elements_->size() - 1);
+        const int index =
+            direction == NavigateDirection_FirstChild ? 0
+                                                       : static_cast<int>(elements_->size() - 1);
         return CreateElement(index, value);
       }
       return S_OK;
@@ -332,8 +333,7 @@ private:
   }
 
   HRESULT CreateRoot(IRawElementProviderFragment **value) noexcept {
-    auto *provider =
-        new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_, -1);
+    auto *provider = new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_, -1);
     if (provider == nullptr) {
       return E_OUTOFMEMORY;
     }
@@ -373,9 +373,10 @@ private:
 
 } // namespace
 
-bool HandleAccessibilityGetObject(
-    HWND hwnd, WPARAM wParam, LPARAM lParam, const std::wstring &windowName,
-    const std::vector<AccessibilityElement> &elements, LRESULT &result) noexcept {
+bool HandleAccessibilityGetObject(HWND hwnd, WPARAM wParam, LPARAM lParam,
+                                  const std::wstring &windowName,
+                                  const std::vector<AccessibilityElement> &elements,
+                                  LRESULT &result) noexcept {
   if (static_cast<DWORD>(lParam) != static_cast<DWORD>(UiaRootObjectId)) {
     return false;
   }
@@ -385,16 +386,15 @@ bool HandleAccessibilityGetObject(
   }
 
   try {
-    auto sharedElements =
-        std::make_shared<const std::vector<AccessibilityElement>>(elements);
-    auto *provider = new (std::nothrow) WindowAutomationProvider(hwnd, windowName,
-                                                                 std::move(sharedElements), -1);
+    auto sharedElements = std::make_shared<const std::vector<AccessibilityElement>>(elements);
+    auto *provider = new (std::nothrow) WindowAutomationProvider(
+        hwnd, windowName, std::move(sharedElements), -1);
     if (provider == nullptr) {
       result = 0;
       return true;
     }
-    result = UiaReturnRawElementProvider(hwnd, wParam, lParam,
-                                        static_cast<IRawElementProviderSimple *>(provider));
+    result = UiaReturnRawElementProvider(
+        hwnd, wParam, lParam, static_cast<IRawElementProviderSimple *>(provider));
     provider->Release();
     return true;
   } catch (...) {
