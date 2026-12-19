@@ -187,8 +187,24 @@ function Save-UIA($w,[string]$name){
   }
   $data=[pscustomobject]@{window=$w.Title;hwnd=$w.Hwnd;node_count=$nodes.Count;named_descendant_count=@($nodes|Where-Object{$_.depth -gt 0 -and $_.name}).Count;truncated=$truncated;nodes=@($nodes)}
   $data|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $file -Encoding UTF8
-  if($nodes.Count -le 1){$script:Gaps.Add([pscustomobject]@{window=$w.Title;issue="No descendant UIA controls exposed; custom-drawn controls require explicit accessibility support."})|Out-Null;Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "BLOCKED" "Root-only control view; this is not an accessibility PASS." 0 @($file)}
-  else{Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "PASS" "Captured $($nodes.Count) UIA control-view nodes; semantic accessibility still needs review." 0 @($file)}
+  $descendants=@($nodes|Where-Object{$_.depth -gt 0})
+  $unnamed=@($descendants|Where-Object{[string]::IsNullOrWhiteSpace($_.name)})
+  $invalidBounds=@($descendants|Where-Object{$_.bounds.width -le 0 -or $_.bounds.height -le 0})
+  $missingInvoke=0
+  foreach($node in $descendants){
+   try{$null=$node.e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)}
+   catch{$missingInvoke++}
+  }
+  if($descendants.Count -eq 0){
+   $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue="UIA provider exposed no child controls."})|Out-Null
+   Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "FAIL" "UIA provider exposed only the window root; actionable controls are missing." 0 @($file)
+  }elseif($unnamed.Count -gt 0 -or $invalidBounds.Count -gt 0 -or $missingInvoke -gt 0){
+   $details="children=$($descendants.Count); unnamed=$($unnamed.Count); invalidBounds=$($invalidBounds.Count); missingInvoke=$missingInvoke"
+   $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$details})|Out-Null
+   Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "FAIL" ("UIA child contract failed: "+$details) 0 @($file)
+  }else{
+   Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "PASS" "Exposed $($descendants.Count) named child controls with valid bounds and Invoke pattern; keyboard focus and screen-reader semantics remain separate acceptance checks." 0 @($file)
+  }
  }catch{$script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$_.Exception.Message})|Out-Null;Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "BLOCKED" $_.Exception.Message}
 }
 function Start-AppScenario([string]$id,[string]$arg,[string]$title){
