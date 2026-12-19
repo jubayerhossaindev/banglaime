@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suborno IME Authors
 
 #include "TopbarWindow.h"
+#include "AccessibilityProvider.h"
 #include "Theme.h"
 #include "ThemeDraw.h"
 #include "ThemedMenu.h"
@@ -470,6 +471,19 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
   }
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+  if (msg == WM_GETOBJECT) {
+    const std::vector<AccessibilityElement> elements{
+        {1, L"Toggle Bangla input mode", self->zoneRects_[0], UIA_ButtonControlTypeId},
+        {2, L"Select keyboard layout", self->zoneRects_[1], UIA_ButtonControlTypeId},
+        {3, L"Open tools menu", self->zoneRects_[2], UIA_ButtonControlTypeId},
+        {4, L"Open exit menu", self->zoneRects_[3], UIA_ButtonControlTypeId},
+    };
+    LRESULT result = 0;
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Topbar", elements, result)) {
+      return result;
+    }
+  }
 
   switch (msg) {
   case WM_MOUSEACTIVATE:
