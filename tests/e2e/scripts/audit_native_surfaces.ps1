@@ -355,8 +355,20 @@ function Invoke-LayoutEditorAudit($w){
   $customDictionaryPath=Join-Path $env:APPDATA "Suborno\dictionaries\ac.json"
   if(-not [BanglaAuditNative]::SetText($key.ToInt64(),$ruleKey)){throw "Unable to set the custom Roman rule key."}
   if(-not [BanglaAuditNative]::SetText($value.ToInt64(),"পরীক্ষা")){throw "Unable to set the custom Bangla replacement."}
-  Click-Dip $w 499 311;Start-Sleep -Milliseconds 350
-  if(-not (Test-Path -LiteralPath $customDictionaryPath)){throw "Custom dictionary file was not created: $customDictionaryPath"}
+  $actualRuleKey=[BanglaAuditNative]::GetText($key.ToInt64())
+  $actualRuleValue=[BanglaAuditNative]::GetText($value.ToInt64())
+  if($actualRuleKey -cne $ruleKey -or $actualRuleValue -cne "পরীক্ষা"){
+   throw "Layout Editor edit-control readback mismatch before save (key='$actualRuleKey'; value='$actualRuleValue')."
+  }
+  Click-Dip $w 499 311
+  $fileDeadline=[DateTime]::UtcNow.AddSeconds(3)
+  do{
+   if(Test-Path -LiteralPath $customDictionaryPath){break}
+   Start-Sleep -Milliseconds 100
+  }while([DateTime]::UtcNow -lt $fileDeadline)
+  if(-not (Test-Path -LiteralPath $customDictionaryPath)){
+   throw "Custom dictionary file was not created after Add Rule. Read-back inputs were valid (key='$actualRuleKey'; replacement='$actualRuleValue'). Check the Layout Editor status screenshot and native file-write diagnostics: $customDictionaryPath"
+  }
   $jsonText=[IO.File]::ReadAllText($customDictionaryPath,[Text.Encoding]::UTF8)
   $parsed=$jsonText|ConvertFrom-Json
   $property=$parsed.PSObject.Properties[$ruleKey]
@@ -396,7 +408,13 @@ function Invoke-LayoutEditorAudit($w){
 
   if(-not [BanglaAuditNative]::SetText($key.ToInt64(),$ruleKey)){throw "Unable to set the custom Roman rule key for update."}
   if(-not [BanglaAuditNative]::SetText($value.ToInt64(),"পরীক্ষা-সংশোধিত")){throw "Unable to set the updated Bangla replacement."}
-  Click-Dip $w 499 311;Start-Sleep -Milliseconds 350
+  $updateKeyReadback=[BanglaAuditNative]::GetText($key.ToInt64())
+  $updateValueReadback=[BanglaAuditNative]::GetText($value.ToInt64())
+  if($updateKeyReadback -cne $ruleKey -or $updateValueReadback -cne "পরীক্ষা-সংশোধিত"){
+   throw "Layout Editor edit-control readback mismatch before rule update."
+  }
+  Click-Dip $w 499 311
+  Start-Sleep -Milliseconds 350
   $jsonText=[IO.File]::ReadAllText($customDictionaryPath,[Text.Encoding]::UTF8)
   $parsed=$jsonText|ConvertFrom-Json
   $property=$parsed.PSObject.Properties[$ruleKey]
