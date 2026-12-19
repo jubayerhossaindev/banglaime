@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suborno IME Authors
 
 #include "AboutWindow.h"
+#include "AccessibilityProvider.h"
 #include "Theme.h"
 #include "ThemeDraw.h"
 #include "tsf/Define.h"
@@ -335,6 +336,19 @@ LRESULT CALLBACK AboutWindow::ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
   }
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+  if (msg == WM_GETOBJECT) {
+    const std::vector<AccessibilityElement> elements{
+        {1, L"Close About", self->rcClose_, UIA_ButtonControlTypeId},
+        {2, L"Check for Updates", self->rcCheckUpdate_, UIA_ButtonControlTypeId},
+        {3, L"Open GNU General Public License", self->rcLicenseBtn_, UIA_ButtonControlTypeId},
+        {4, L"Open Open Source Licenses", self->rcOssBtn_, UIA_ButtonControlTypeId},
+    };
+    LRESULT result = 0;
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"About Suborno", elements, result)) {
+      return result;
+    }
+  }
 
   switch (msg) {
   case WM_SIZE:
