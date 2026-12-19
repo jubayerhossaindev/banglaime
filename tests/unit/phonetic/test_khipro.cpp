@@ -42,8 +42,7 @@ SUBORNO_TEST(Khipro, RejectsMalformedSpecsWithoutLosingLastValidRules) {
   EXPECT_FALSE(khipro.LoadFromSpec(")"));
   EXPECT_EQ(khipro.Convert("a"), "আ");
 
-  const std::string invalidEscapeSpec =
-      "(map (base (\"a\" \"bad\\\\q\"))) (state (init (base)))";
+  const std::string invalidEscapeSpec = "(map (base (\"a\" \"bad\\\\q\"))) (state (init (base)))";
   EXPECT_FALSE(khipro.LoadFromSpec(invalidEscapeSpec));
   EXPECT_EQ(khipro.Convert("a"), "আ");
 
