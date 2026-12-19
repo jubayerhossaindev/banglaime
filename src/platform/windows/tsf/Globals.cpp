@@ -141,7 +141,8 @@ HRESULT RefreshActiveSubornoProfile() noexcept {
         const auto clsid = activeProfile.clsid;
         const auto profileGuid = activeProfile.guidProfile;
         const auto flags = deactivateFlags;
-        result = manager->DeactivateProfile(profileType, langid, clsid, profileGuid, nullptr, flags);
+        result = manager->DeactivateProfile(
+            profileType, langid, clsid, profileGuid, nullptr, flags);
         if (SUCCEEDED(result)) {
           const HRESULT activationResult = manager->ActivateProfile(
               TF_PROFILETYPE_INPUTPROCESSOR, activeProfile.langid, activeProfile.clsid,
