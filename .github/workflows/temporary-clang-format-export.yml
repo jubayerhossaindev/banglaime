@@ -19,7 +19,8 @@ jobs:
           sudo apt-get install -y clang-format
       - name: Format tracked C++ source copy
         run: |
-          find src tests apps benchmarks -type f \\( -name '*.cpp' -o -name '*.h' \\) ! -path 'tests/upstream_reference/*' -print0 | xargs -0 -r clang-format -i
+          find src tests apps benchmarks -type f -name '*.cpp' ! -path 'tests/upstream_reference/*' -print0 | xargs -0 -r clang-format -i
+          find src tests apps benchmarks -type f -name '*.h' ! -path 'tests/upstream_reference/*' -print0 | xargs -0 -r clang-format -i
       - name: Package formatted C++ files
         run: |
           mkdir -p /tmp/clang-formatted
