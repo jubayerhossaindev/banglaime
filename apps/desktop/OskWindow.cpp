@@ -447,7 +447,7 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     }
     LRESULT result = 0;
     if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno On-Screen Keyboard", elements,
-                                         result)) {
+                                     result)) {
       return result;
     }
   }
