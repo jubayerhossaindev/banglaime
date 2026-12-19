@@ -51,5 +51,6 @@ bool CLSIDToString(REFGUID refGUID, wchar_t *pchA, size_t cchMax);
 std::wstring GetModuleDirectory(HINSTANCE hInst);
 std::wstring ResolveAssetPath(HINSTANCE hInst, const wchar_t *relativeSubPath);
 HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept;
+HRESULT RefreshActiveSubornoProfile() noexcept;
 
 } // namespace suborno::tsf

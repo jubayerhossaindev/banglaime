@@ -234,8 +234,21 @@ void LayoutEditorWindow::SaveCustomRule() {
   SetWindowTextW(edtRuleKey_, L"");
   SetWindowTextW(edtRuleVal_, L"");
   suborno::tsf::SettingsStore::NotifySettingsChanged();
-  statusText_ = L"Saved custom auto-correct rule (" + std::wstring(keyBuf) + L" -> " +
-                std::wstring(valBuf) + L")";
+
+  // Recreate the active Suborno TSF instance so an updated rule is usable
+  // immediately. The refresh helper leaves other input methods untouched.
+  const HRESULT refreshResult = suborno::tsf::RefreshActiveSubornoProfile();
+  if (FAILED(refreshResult)) {
+    statusText_ = L"Saved custom rule, but the active Suborno keyboard could not refresh. "
+                  L"Re-select Suborno to apply the change. HRESULT: " +
+                  std::to_wstring(static_cast<long>(refreshResult));
+  } else if (refreshResult == S_FALSE) {
+    statusText_ = L"Saved custom auto-correct rule (" + std::wstring(keyBuf) + L" -> " +
+                  std::wstring(valBuf) + L"). It will apply when Suborno is active.";
+  } else {
+    statusText_ = L"Saved and refreshed custom auto-correct rule (" + std::wstring(keyBuf) +
+                  L" -> " + std::wstring(valBuf) + L")";
+  }
   UpdateLivePreview();
 }
 void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {

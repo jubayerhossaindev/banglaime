@@ -108,6 +108,64 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
   return result;
 }
 
+// Refresh the currently active Suborno profile after the user edits a
+// dictionary. Do not switch from another input method or change the selected
+// Suborno layout; cycle only the active profile to recreate its TSF instance.
+HRESULT RefreshActiveSubornoProfile() noexcept {
+  const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  const bool ownsCom = comResult == S_OK || comResult == S_FALSE;
+  if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE)
+    return comResult;
+
+  ITfInputProcessorProfileMgr *manager = nullptr;
+  HRESULT result =
+      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                       IID_ITfInputProcessorProfileMgr, reinterpret_cast<void **>(&manager));
+  if (SUCCEEDED(result) && manager == nullptr)
+    result = E_UNEXPECTED;
+
+  if (SUCCEEDED(result)) {
+    TF_INPUTPROCESSORPROFILE activeProfile{};
+    result = manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
+    if (result == S_OK) {
+      if (!IsEqualCLSID(activeProfile.clsid, SubornoTSFCLSID) ||
+          activeProfile.langid != TEXTSERVICE_LANGID) {
+        result = S_FALSE;
+      } else {
+        constexpr DWORD activateFlags =
+            TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+        constexpr DWORD deactivateFlags = TF_IPPMF_FORSESSION;
+
+        result = manager->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, activeProfile.langid,
+                                             activeProfile.clsid, activeProfile.guidProfile,
+                                             nullptr, deactivateFlags);
+        if (SUCCEEDED(result)) {
+          const HRESULT activationResult =
+              manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, activeProfile.langid,
+                                       activeProfile.clsid, activeProfile.guidProfile, nullptr,
+                                       activateFlags);
+          if (FAILED(activationResult)) {
+            // Make a best-effort recovery so a failed refresh does not leave
+            // the user's active Suborno input profile disabled.
+            manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, activeProfile.langid,
+                                     activeProfile.clsid, activeProfile.guidProfile, nullptr,
+                                     activateFlags);
+            result = activationResult;
+          } else {
+            result = S_OK;
+          }
+        }
+      }
+    }
+  }
+
+  if (manager != nullptr)
+    manager->Release();
+  if (ownsCom)
+    CoUninitialize();
+  return result;
+}
+
 bool CLSIDToString(REFGUID refGUID, wchar_t *pchA, size_t cchMax) {
   if (!pchA || cchMax < CLSID_STRLEN + 1)
     return false;
