@@ -12,6 +12,7 @@
 #include <ws2tcpip.h>
 
 #include "SyncTypeWindow.h"
+#include "AccessibilityProvider.h"
 #include "Theme.h"
 #include "ThemeDraw.h"
 
@@ -443,6 +444,18 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
   }
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+  if (msg == WM_GETOBJECT) {
+    const std::vector<AccessibilityElement> elements{
+        {1, L"Close SyncType", self->rcClose_, UIA_ButtonControlTypeId},
+        {2, L"Copy local IP address", self->rcCopyBtn_, UIA_ButtonControlTypeId},
+    };
+    LRESULT result = 0;
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno SyncType", elements,
+                                     result)) {
+      return result;
+    }
+  }
 
   switch (msg) {
   case WM_ERASEBKGND:
