@@ -88,7 +88,8 @@ public static class BanglaAuditNative {
   // WM_SETTEXT may leave the selection at the start of an EDIT control.
   // Place the caret at the end so subsequent real key injection appends text,
   // which is what the OSK key-by-key output assertions expect.
-  if(SendMessageTimeout(control,0x00B1,new IntPtr(-1),new IntPtr(-1),0x0002,3000,out result)==IntPtr.Zero)return false;
+  IntPtr endPosition=new IntPtr(t.Length);
+  if(SendMessageTimeout(control,0x00B1,endPosition,endPosition,0x0002,3000,out result)==IntPtr.Zero)return false;
   return String.Equals(GetText(h),t,StringComparison.Ordinal);
  }
  public static string GetText(long h){
