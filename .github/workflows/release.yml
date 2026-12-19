@@ -197,7 +197,9 @@ jobs:
 
           $seenFiles = @{}
           foreach ($file in $validatedFiles) {
-            if ($file.SPDXID -notmatch '^SPDXRef-[A-Za-z0-9.-]+
+            if ($file.SPDXID -notmatch '^SPDXRef-[A-Za-z0-9.-]+$') {
+              throw "Invalid SPDX file identifier: $($file.SPDXID)"
+            }
             if ($seenFiles.ContainsKey($file.SPDXID)) {
               throw "Duplicate SPDX file identifier: $($file.SPDXID)"
             }
