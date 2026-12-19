@@ -166,6 +166,8 @@ MenuLevel *CreateMenuLevel(MenuState &st, const std::vector<ThemedMenuItem> &ite
   return raw;
 }
 
+void OpenSubmenuIfNeeded(MenuLevel *lvl, int idx);
+
 bool HandleMenuKey(MenuState &st, UINT key) {
   if (key == VK_ESCAPE) {
     st.running = false;
