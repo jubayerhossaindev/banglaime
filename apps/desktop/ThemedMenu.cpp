@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suborno IME Authors
 
 #include "ThemedMenu.h"
+#include "AccessibilityProvider.h"
 #include "ThemeDraw.h"
 
 #include <algorithm>
@@ -258,6 +259,25 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
   if (!lvl || !lvl->state)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
   MenuState &st = *lvl->state;
+
+  if (msg == WM_GETOBJECT) {
+    std::vector<AccessibilityElement> elements;
+    if (lvl->items != nullptr) {
+      elements.reserve(lvl->items->size());
+      for (size_t i = 0; i < lvl->items->size(); ++i) {
+        const auto &item = (*lvl->items)[i];
+        if (item.separator) {
+          continue;
+        }
+        elements.push_back({static_cast<int>(item.id), item.text, lvl->itemRects[i],
+                            UIA_MenuItemControlTypeId, true, true});
+      }
+    }
+    LRESULT result = 0;
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Menu", elements, result)) {
+      return result;
+    }
+  }
 
   switch (msg) {
   case WM_MOUSEACTIVATE:
