@@ -10,6 +10,10 @@ Set-StrictMode -Version 2.0
 if(-not $IsolatedRunnerConfirmed){throw "Use only on a disposable Windows runner and pass -IsolatedRunnerConfirmed."}
 $SubornoExePath=(Resolve-Path -LiteralPath $SubornoExePath).Path
 $ArtifactDirectory=[IO.Path]::GetFullPath($ArtifactDirectory)
+$script:TsfDiagnosticLogPath=Join-Path $ArtifactDirectory "traces\tsf-activation.log"
+New-Item -ItemType Directory -Path (Split-Path -Parent $script:TsfDiagnosticLogPath) -Force|Out-Null
+Remove-Item -LiteralPath $script:TsfDiagnosticLogPath -Force -ErrorAction SilentlyContinue
+$env:SUBORNO_TSF_DIAGNOSTICS=$script:TsfDiagnosticLogPath
 foreach($d in @($ArtifactDirectory,(Join-Path $ArtifactDirectory "screenshots"),(Join-Path $ArtifactDirectory "uia"),(Join-Path $ArtifactDirectory "traces"))){New-Item -ItemType Directory -Path $d -Force|Out-Null}
 $script:Results=[System.Collections.Generic.List[object]]::new()
 $script:Events=[System.Collections.Generic.List[object]]::new()
@@ -499,6 +503,21 @@ function Invoke-LayoutEditorAudit($w){
    }
   }finally{$document.Dispose()}
   Add-Result "LAYOUT-EDITOR-RULE-UPDATE" "Layout Editor updates an existing custom rule safely" "PASS" "Existing rule value updated in place with exactly one JSON object key."
+  $reloadPattern="Reloaded changed per-user auto-correct dictionary"
+  $reloadCountBeforeUpdate=0
+  if(Test-Path -LiteralPath $script:TsfDiagnosticLogPath){
+   $traceBeforeUpdate=[IO.File]::ReadAllText($script:TsfDiagnosticLogPath)
+   $reloadCountBeforeUpdate=([regex]::Matches($traceBeforeUpdate,[regex]::Escape($reloadPattern))).Count
+  }
+  Start-Sleep -Milliseconds 350
+  if(-not (Test-Path -LiteralPath $script:TsfDiagnosticLogPath)){
+   throw "TSF activation diagnostics were not produced; cannot verify the runtime dictionary reload."
+  }
+  $traceAfterUpdate=[IO.File]::ReadAllText($script:TsfDiagnosticLogPath)
+  $reloadCountAfterUpdate=([regex]::Matches($traceAfterUpdate,[regex]::Escape($reloadPattern))).Count
+  if($reloadCountAfterUpdate -le $reloadCountBeforeUpdate){
+   throw "TSF did not log a successful dictionary reload after the rule update. See $script:TsfDiagnosticLogPath."
+  }
   [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")|Out-Null
   [BanglaAuditNative]::FocusControl($testInputEdit.ToInt64())
   foreach($character in $ruleKey.ToCharArray()){
