@@ -31,6 +31,39 @@ const suborno::engine::LayoutId kLayoutIds[5] = {
     suborno::engine::LayoutId::Probhat,
 };
 
+bool IncrementAutoCorrectDictionaryRevision(DWORD &revision) noexcept {
+  HKEY key = nullptr;
+  const LONG createResult =
+      RegCreateKeyExW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, 0, nullptr, REG_OPTION_NON_VOLATILE,
+                      KEY_QUERY_VALUE | KEY_SET_VALUE, nullptr, &key, nullptr);
+  if (createResult != ERROR_SUCCESS) {
+    return false;
+  }
+
+  DWORD currentRevision = 0;
+  DWORD valueType = 0;
+  DWORD valueSize = sizeof(currentRevision);
+  const LONG queryResult =
+      RegQueryValueExW(key, L"AutoCorrectDictionaryRevision", nullptr, &valueType,
+                       reinterpret_cast<BYTE *>(&currentRevision), &valueSize);
+  if (queryResult != ERROR_SUCCESS && queryResult != ERROR_FILE_NOT_FOUND) {
+    RegCloseKey(key);
+    return false;
+  }
+  if (queryResult == ERROR_SUCCESS &&
+      (valueType != REG_DWORD || valueSize != sizeof(currentRevision))) {
+    RegCloseKey(key);
+    return false;
+  }
+
+  revision = currentRevision == MAXDWORD ? 1u : currentRevision + 1u;
+  const LONG writeResult =
+      RegSetValueExW(key, L"AutoCorrectDictionaryRevision", 0, REG_DWORD,
+                     reinterpret_cast<const BYTE *>(&revision), sizeof(revision));
+  RegCloseKey(key);
+  return writeResult == ERROR_SUCCESS;
+}
+
 std::string EscapeJson(std::string_view value) {
   constexpr char kHex[] = "0123456789abcdef";
   std::string out;
@@ -229,6 +262,12 @@ void LayoutEditorWindow::SaveCustomRule() {
     return;
   }
 
+  // Publish a monotonic per-user revision after the durable file replacement. The TSF
+  // process reads this small registry value before key classification, so a dictionary
+  // update is observable even when filesystem timestamp/size metadata is unchanged.
+  DWORD dictionaryRevision = 0;
+  const bool revisionPublished = IncrementAutoCorrectDictionaryRevision(dictionaryRevision);
+
   // Publish the in-memory change only after the durable file replacement succeeds.
   engine_.Dictionary().SetEntry(key, val);
   SetWindowTextW(edtRuleKey_, L"");
@@ -238,7 +277,11 @@ void LayoutEditorWindow::SaveCustomRule() {
   // Recreate the active Suborno TSF instance so an updated rule is usable
   // immediately. The refresh helper leaves other input methods untouched.
   const HRESULT refreshResult = suborno::tsf::RefreshActiveSubornoProfile();
-  if (FAILED(refreshResult)) {
+  if (!revisionPublished) {
+    statusText_ =
+        L"Saved custom rule, but Windows could not publish its reload revision. "
+        L"The active keyboard will retry using the file-change metadata.";
+  } else if (FAILED(refreshResult)) {
     statusText_ = L"Saved custom rule, but the active Suborno keyboard could not refresh. "
                   L"Re-select Suborno to apply the change. HRESULT: " +
                   std::to_wstring(static_cast<long>(refreshResult));
