@@ -101,8 +101,8 @@ bool ParseJsonString(std::string_view json, size_t &pos, std::string &out) {
         break;
       }
       default:
-        out.push_back(esc);
-        break;
+        // RFC 8259 permits only the standard JSON string escapes.
+        return false;
       }
     } else {
       out.push_back(ch);
@@ -156,6 +156,11 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
     if (pos >= jsonContent.size())
       return false;
     if (jsonContent[pos] == '}') {
+      ++pos;
+      SkipWhitespace(jsonContent, pos);
+      if (pos != jsonContent.size()) {
+        return false;
+      }
       std::unique_lock lock(mutex_);
       entries_ = std::move(parsed);
       loaded_ = true;
@@ -181,6 +186,8 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
     if (!ParseJsonString(jsonContent, pos, val)) {
       return false;
     }
+    // Older releases appended custom-rule overrides as duplicate object keys.
+    // Preserve their last-value-wins behavior when loading existing user data.
     parsed[std::move(key)] = std::move(val);
     SkipWhitespace(jsonContent, pos);
     if (pos >= jsonContent.size())
@@ -225,6 +232,11 @@ void AutoCorrectDictionary::SetEntry(std::string key, std::string value) {
   std::unique_lock lock(mutex_);
   entries_[std::move(key)] = std::move(value);
   loaded_ = true;
+}
+
+std::unordered_map<std::string, std::string> AutoCorrectDictionary::SnapshotEntries() const {
+  std::shared_lock lock(mutex_);
+  return entries_;
 }
 
 size_t AutoCorrectDictionary::Size() const {

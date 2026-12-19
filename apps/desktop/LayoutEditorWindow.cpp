@@ -7,10 +7,14 @@
 #include "tsf/Globals.h"
 #include "tsf/SettingsStore.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <shlobj.h>
 #include <sstream>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 namespace suborno::app {
 
@@ -27,13 +31,44 @@ const suborno::engine::LayoutId kLayoutIds[5] = {
     suborno::engine::LayoutId::Probhat,
 };
 
-std::string EscapeJson(std::string_view s) {
+std::string EscapeJson(std::string_view value) {
+  constexpr char kHex[] = "0123456789abcdef";
   std::string out;
-  out.reserve(s.size() + 4);
-  for (char c : s) {
-    if (c == '"' || c == '\\')
-      out.push_back('\\');
-    out.push_back(c);
+  out.reserve(value.size() + 8);
+  for (const char rawChar : value) {
+    const auto ch = static_cast<unsigned char>(rawChar);
+    switch (ch) {
+    case '"':
+      out += "\\\"";
+      break;
+    case '\\':
+      out += "\\\\";
+      break;
+    case '\b':
+      out += "\\b";
+      break;
+    case '\f':
+      out += "\\f";
+      break;
+    case '\n':
+      out += "\\n";
+      break;
+    case '\r':
+      out += "\\r";
+      break;
+    case '\t':
+      out += "\\t";
+      break;
+    default:
+      if (ch < 0x20) {
+        out += "\\u00";
+        out.push_back(kHex[(ch >> 4) & 0x0F]);
+        out.push_back(kHex[ch & 0x0F]);
+      } else {
+        out.push_back(static_cast<char>(ch));
+      }
+      break;
+    }
   }
   return out;
 }
@@ -91,51 +126,111 @@ void LayoutEditorWindow::SaveCustomRule() {
 
   const std::string key = draw::WideToUtf8(keyBuf);
   const std::string val = draw::WideToUtf8(valBuf);
-  if (key.empty() || val.empty()) {
-    statusText_ = L"Enter both Roman key and Bangla replacement.";
+  const auto fail = [this](const wchar_t *message) {
+    statusText_ = message;
     InvalidateRect(hwnd_, nullptr, FALSE);
+  };
+
+  if (key.empty() || val.empty()) {
+    fail(L"Enter both Roman key and Bangla replacement.");
     return;
   }
 
-  engine_.Dictionary().SetEntry(key, val);
-
-  // Persist merged custom override dictionary under %APPDATA%\Suborno\dictionaries\ac.json
+  // Build and validate the merged dictionary before replacing the user's file.
+  // The old implementation mutated the live engine and truncated the target
+  // directly, then showed "Saved" even when directory creation or writing failed.
   wchar_t appData[MAX_PATH] = {};
-  if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appData))) {
-    std::wstring dir = std::wstring(appData) + L"\\Suborno";
-    CreateDirectoryW(dir.c_str(), nullptr);
-    dir += L"\\dictionaries";
-    CreateDirectoryW(dir.c_str(), nullptr);
-    const std::filesystem::path outPath = std::filesystem::path(dir) / L"ac.json";
+  if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, appData))) {
+    fail(L"Unable to access the current user's application-data folder.");
+    return;
+  }
 
-    // Preserve existing file contents if already present
-    std::string baseJson;
-    const std::wstring existing = suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\ac.json");
-    if (!existing.empty()) {
-      std::ifstream in(std::filesystem::path(existing), std::ios::binary);
-      if (in.is_open()) {
-        baseJson.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-      }
+  const std::filesystem::path dictionaryDir =
+      std::filesystem::path(appData) / L"Suborno" / L"dictionaries";
+  std::error_code fsError;
+  std::filesystem::create_directories(dictionaryDir, fsError);
+  if (fsError || !std::filesystem::is_directory(dictionaryDir, fsError) || fsError) {
+    fail(L"Unable to create the Suborno dictionary folder. Check folder permissions.");
+    return;
+  }
+
+  std::string baseJson = "{}";
+  const std::wstring existingPath =
+      suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\ac.json");
+  if (!existingPath.empty()) {
+    std::ifstream in(std::filesystem::path(existingPath), std::ios::binary);
+    if (!in.is_open()) {
+      fail(L"Unable to read the existing auto-correct dictionary. No changes were saved.");
+      return;
     }
-    const size_t closeBrace = baseJson.rfind('}');
-    if (closeBrace != std::string::npos) {
-      std::string prefix = baseJson.substr(0, closeBrace);
-      const bool needsComma = (prefix.find(':') != std::string::npos);
-      std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
-      if (out.is_open()) {
-        out << prefix;
-        if (needsComma)
-          out << ",\n";
-        out << "  \"" << EscapeJson(key) << "\": \"" << EscapeJson(val) << "\"\n}\n";
-      }
-    } else {
-      std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
-      if (out.is_open()) {
-        out << "{\n  \"" << EscapeJson(key) << "\": \"" << EscapeJson(val) << "\"\n}\n";
-      }
+    baseJson.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    if (in.bad()) {
+      fail(L"Unable to read the complete auto-correct dictionary. No changes were saved.");
+      return;
     }
   }
 
+  suborno::engine::AutoCorrectDictionary baseDictionary;
+  if (!baseDictionary.LoadFromJsonString(baseJson)) {
+    fail(L"The existing auto-correct dictionary is invalid JSON. No changes were saved.");
+    return;
+  }
+
+  auto mergedEntries = baseDictionary.SnapshotEntries();
+  mergedEntries[key] = val;
+
+  std::vector<std::pair<std::string, std::string>> orderedEntries(mergedEntries.begin(),
+                                                                  mergedEntries.end());
+  std::sort(orderedEntries.begin(), orderedEntries.end(),
+            [](const auto &left, const auto &right) { return left.first < right.first; });
+
+  std::string mergedJson = "{\n";
+  for (size_t i = 0; i < orderedEntries.size(); ++i) {
+    if (i > 0) {
+      mergedJson += ",\n";
+    }
+    mergedJson += "  \"" + EscapeJson(orderedEntries[i].first) + "\": \"" +
+                  EscapeJson(orderedEntries[i].second) + "\"";
+  }
+  mergedJson += "\n}\n";
+
+  suborno::engine::AutoCorrectDictionary verifiedDictionary;
+  std::string persistedValue;
+  if (!verifiedDictionary.LoadFromJsonString(mergedJson) ||
+      !verifiedDictionary.Lookup(key, persistedValue) || persistedValue != val) {
+    fail(L"The custom rule could not be validated as unique JSON. No changes were saved.");
+    return;
+  }
+
+  const std::filesystem::path outputPath = dictionaryDir / L"ac.json";
+  std::filesystem::path temporaryPath = outputPath;
+  temporaryPath += L".tmp." + std::to_wstring(GetCurrentProcessId());
+
+  {
+    std::ofstream out(temporaryPath, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+      fail(L"Unable to create a temporary dictionary file. Check folder permissions.");
+      return;
+    }
+    out.write(mergedJson.data(), static_cast<std::streamsize>(mergedJson.size()));
+    out.flush();
+    if (!out.good()) {
+      out.close();
+      DeleteFileW(temporaryPath.c_str());
+      fail(L"Unable to write the complete custom dictionary. The previous file was preserved.");
+      return;
+    }
+  }
+
+  if (!MoveFileExW(temporaryPath.c_str(), outputPath.c_str(),
+                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    DeleteFileW(temporaryPath.c_str());
+    fail(L"Unable to safely replace the custom dictionary. The previous file was preserved.");
+    return;
+  }
+
+  // Publish the in-memory change only after the durable file replacement succeeds.
+  engine_.Dictionary().SetEntry(key, val);
   SetWindowTextW(edtRuleKey_, L"");
   SetWindowTextW(edtRuleVal_, L"");
   suborno::tsf::SettingsStore::NotifySettingsChanged();
@@ -143,7 +238,6 @@ void LayoutEditorWindow::SaveCustomRule() {
                 std::wstring(valBuf) + L")";
   UpdateLivePreview();
 }
-
 void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
   settings_ = st;
   statusText_.clear();
@@ -186,22 +280,21 @@ void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
       px += pillW + s(8);
     }
 
+    const DWORD editStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL;
+
     edtInput_ = CreateWindowExW(
-        0, L"EDIT", L"ami bangla likhchi", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
-        s(24), s(124), width_ - s(48), s(30), hwnd_,
+        0, L"EDIT", L"ami bangla likhchi", editStyle, s(24), s(124), width_ - s(48), s(30), hwnd_,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_TEST_INPUT)), hInst_, nullptr);
     SendMessageW(edtInput_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
 
-    edtRuleKey_ = CreateWindowExW(
-        0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, s(24), s(296), s(190),
-        s(30), hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_KEY)), hInst_,
-        nullptr);
+    edtRuleKey_ = CreateWindowExW(0, L"EDIT", L"", editStyle, s(24), s(296), s(190), s(30), hwnd_,
+                                  reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_KEY)),
+                                  hInst_, nullptr);
     SendMessageW(edtRuleKey_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
 
-    edtRuleVal_ = CreateWindowExW(
-        0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, s(226), s(296), s(200),
-        s(30), hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_VAL)), hInst_,
-        nullptr);
+    edtRuleVal_ = CreateWindowExW(0, L"EDIT", L"", editStyle, s(226), s(296), s(200), s(30), hwnd_,
+                                  reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_VAL)),
+                                  hInst_, nullptr);
     SendMessageW(edtRuleVal_, WM_SETFONT, reinterpret_cast<WPARAM>(fontBangla_), TRUE);
 
     rcAddRuleBtn_ = {s(438), s(296), width_ - s(24), s(326)};

@@ -40,6 +40,8 @@ struct MenuState {
   bool prevRightDown = false;
   int pendingSubParentDepth = -1;
   int pendingSubItemIdx = -1;
+  HWND previousForeground = nullptr;
+  bool restoreForegroundOnDismiss = true;
 };
 
 void CloseLevelsFrom(MenuState &st, size_t fromDepth) {
@@ -145,17 +147,76 @@ MenuLevel *CreateMenuLevel(MenuState &st, const std::vector<ThemedMenuItem> &ite
   draw::ClampRectToMonitorWorkArea(rc);
 
   RegisterMenuClass(st.hInst);
-  lvl->hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, kMenuClassName,
-                              L"", WS_POPUP, rc.left, rc.top, lvl->width, lvl->height, nullptr,
-                              nullptr, st.hInst, lvl.get());
+  const DWORD exStyle =
+      WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (lvl->depth == 0 ? 0UL : WS_EX_NOACTIVATE);
+  lvl->hwnd = CreateWindowExW(exStyle, kMenuClassName, L"", WS_POPUP, rc.left, rc.top, lvl->width,
+                              lvl->height, nullptr, nullptr, st.hInst, lvl.get());
   if (!lvl->hwnd)
     return nullptr;
 
-  ShowWindow(lvl->hwnd, SW_SHOWNOACTIVATE);
+  ShowWindow(lvl->hwnd, lvl->depth == 0 ? SW_SHOW : SW_SHOWNOACTIVATE);
   UpdateWindow(lvl->hwnd);
   MenuLevel *raw = lvl.get();
   st.levels.push_back(std::move(lvl));
   return raw;
+}
+
+void OpenSubmenuIfNeeded(MenuLevel *lvl, int idx);
+
+bool HandleMenuKey(MenuState &st, UINT key) {
+  if (key == VK_ESCAPE) {
+    st.running = false;
+    return true;
+  }
+
+  if (st.levels.empty()) {
+    return false;
+  }
+
+  MenuLevel *active = st.levels.back().get();
+  const int count = static_cast<int>(active->items->size());
+  if ((key == VK_DOWN || key == VK_UP) && count > 0) {
+    const int step = (key == VK_DOWN) ? 1 : -1;
+    int next = active->hoveredIdx;
+    for (int k = 0; k < count; ++k) {
+      next = (next + step + count) % count;
+      if (!(*active->items)[static_cast<size_t>(next)].separator) {
+        active->hoveredIdx = next;
+        InvalidateRect(active->hwnd, nullptr, FALSE);
+        break;
+      }
+    }
+    return true;
+  }
+
+  if (key == VK_RIGHT) {
+    if (active->hoveredIdx >= 0) {
+      OpenSubmenuIfNeeded(active, active->hoveredIdx);
+    }
+    return true;
+  }
+
+  if (key == VK_LEFT) {
+    if (st.levels.size() > 1) {
+      CloseLevelsFrom(st, st.levels.size() - 1);
+    }
+    return true;
+  }
+
+  if (key == VK_RETURN) {
+    if (active->hoveredIdx >= 0 && active->hoveredIdx < count) {
+      const auto &item = (*active->items)[static_cast<size_t>(active->hoveredIdx)];
+      if (!item.children.empty()) {
+        OpenSubmenuIfNeeded(active, active->hoveredIdx);
+      } else {
+        st.selectedId = item.id;
+        st.running = false;
+      }
+    }
+    return true;
+  }
+
+  return false;
 }
 
 void OpenSubmenuIfNeeded(MenuLevel *lvl, int idx) {
@@ -200,7 +261,12 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 
   switch (msg) {
   case WM_MOUSEACTIVATE:
-    return MA_NOACTIVATE;
+    return lvl->depth == 0 ? MA_ACTIVATE : MA_NOACTIVATE;
+  case WM_KEYDOWN:
+    if (lvl->depth == 0 && HandleMenuKey(st, static_cast<UINT>(wParam))) {
+      return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
   case WM_ERASEBKGND:
     return 1;
   case WM_MOUSEMOVE: {
@@ -368,6 +434,7 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
   if (st.dpi == 0)
     st.dpi = 96;
   st.font = draw::CreateUiFont(st.dpi, 10, FW_NORMAL, L"Segoe UI");
+  st.previousForeground = GetForegroundWindow();
   st.prevLeftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
   st.prevRightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
 
@@ -377,59 +444,18 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
     return 0;
   }
 
+  if (!SetForegroundWindow(root->hwnd) || GetForegroundWindow() != root->hwnd) {
+    CloseLevelsFrom(st, 0);
+    if (st.font) {
+      DeleteObject(st.font);
+    }
+    return 0;
+  }
+  SetFocus(root->hwnd);
   SetTimer(root->hwnd, kOutsideClickTimerId, 20, nullptr);
 
   MSG msg{};
   while (st.running && GetMessageW(&msg, nullptr, 0, 0) > 0) {
-    if (msg.message == WM_KEYDOWN) {
-      if (msg.wParam == VK_ESCAPE) {
-        st.running = false;
-        break;
-      }
-      if ((msg.wParam == VK_DOWN || msg.wParam == VK_UP) && !st.levels.empty()) {
-        MenuLevel *active = st.levels.back().get();
-        const int count = static_cast<int>(active->items->size());
-        if (count > 0) {
-          const int step = (msg.wParam == VK_DOWN) ? 1 : -1;
-          int next = active->hoveredIdx;
-          for (int k = 0; k < count; ++k) {
-            next = (next + step + count) % count;
-            if (!(*active->items)[static_cast<size_t>(next)].separator) {
-              active->hoveredIdx = next;
-              InvalidateRect(active->hwnd, nullptr, FALSE);
-              break;
-            }
-          }
-        }
-        continue;
-      }
-      if (msg.wParam == VK_RIGHT && !st.levels.empty()) {
-        MenuLevel *active = st.levels.back().get();
-        if (active->hoveredIdx >= 0) {
-          OpenSubmenuIfNeeded(active, active->hoveredIdx);
-        }
-        continue;
-      }
-      if (msg.wParam == VK_LEFT && st.levels.size() > 1) {
-        CloseLevelsFrom(st, st.levels.size() - 1);
-        continue;
-      }
-      if (msg.wParam == VK_RETURN && !st.levels.empty()) {
-        MenuLevel *active = st.levels.back().get();
-        if (active->hoveredIdx >= 0 &&
-            active->hoveredIdx < static_cast<int>(active->items->size())) {
-          const auto &it = (*active->items)[static_cast<size_t>(active->hoveredIdx)];
-          if (!it.children.empty()) {
-            OpenSubmenuIfNeeded(active, active->hoveredIdx);
-          } else {
-            st.selectedId = it.id;
-            st.running = false;
-          }
-        }
-        continue;
-      }
-    }
-
     const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
     const bool rightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
     if ((leftDown && !st.prevLeftDown) || (rightDown && !st.prevRightDown)) {
@@ -437,6 +463,7 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
       GetCursorPos(&pt);
       if (!IsPointInAnyMenu(st, pt)) {
         st.running = false;
+        st.restoreForegroundOnDismiss = false;
       }
     }
     st.prevLeftDown = leftDown;
@@ -450,7 +477,13 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
     PostQuitMessage(static_cast<int>(msg.wParam));
   }
 
+  const bool menuHadForeground = GetForegroundWindow() == root->hwnd;
+  const HWND previousForeground = st.previousForeground;
   CloseLevelsFrom(st, 0);
+  if (menuHadForeground && st.restoreForegroundOnDismiss && previousForeground &&
+      IsWindow(previousForeground)) {
+    SetForegroundWindow(previousForeground);
+  }
   if (st.font) {
     DeleteObject(st.font);
   }

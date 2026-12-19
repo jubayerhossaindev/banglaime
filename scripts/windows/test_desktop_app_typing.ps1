@@ -11,10 +11,11 @@ $ErrorActionPreference = "Stop"
 if ([string]::IsNullOrWhiteSpace($ProgressLogPath)) { $ProgressLogPath = ($ReportPath + ".progress.log") }
 $script:TopbarProgressLogPath = $ProgressLogPath
 function Write-TopbarProgress([string]$Message) {
-  if (-not $UseTopbar) { return }
-  $entry = "{0:o} {1}{2}" -f [DateTime]::UtcNow, $Message, [Environment]::NewLine
-  [IO.File]::AppendAllText($script:TopbarProgressLogPath, $entry, [Text.UTF8Encoding]::new($false))
-  Write-Host "[TOPBAR] $Message"
+  if ($UseTopbar) {
+    $entry = "{0:o} {1}{2}" -f [DateTime]::UtcNow, $Message, [Environment]::NewLine
+    [IO.File]::AppendAllText($script:TopbarProgressLogPath, $entry, [Text.UTF8Encoding]::new($false))
+  }
+  Write-Host "[E2E] $Message"
 }
 if ($UseTopbar) {
   [IO.File]::WriteAllText($script:TopbarProgressLogPath, "", [Text.UTF8Encoding]::new($false))
@@ -450,6 +451,11 @@ function Select-Layout-FromTopbar($p) {
   Start-Sleep -Milliseconds 500
   Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
   Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
+  $imeSettings=Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name ImeEnabled -ErrorAction Stop
+  if([int]$imeSettings.ImeEnabled -ne 1){
+    throw "Top Bar selected $($p.Name), but ImeEnabled was not persisted to 1 before typing. English-to-Bangla mode activation failed."
+  }
+  $report.Add("[PASS] English-to-Bangla activation persisted ImeEnabled=1 after selecting $($p.Name).")
   $report.Add("[PASS] TSF read-only query confirmed active profile: $($p.Name).")
   $report.Add("[PASS] Top Bar click selected $($p.Name).")
   Write-Host "[PASS] TSF read-only query confirmed active profile: $($p.Name)."
@@ -550,10 +556,20 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
   }
 }
 
-function WD([string]$base,[string]$method,[string]$path,$body=$null) {
-  $params=@{Uri="$base$path";Method=$method;TimeoutSec=20;UseBasicParsing=$true}
+function WD(
+  [string]$base,
+  [string]$method,
+  [string]$path,
+  $body=$null,
+  [int]$TimeoutSeconds=45
+) {
+  $params=@{Uri="$base$path";Method=$method;TimeoutSec=$TimeoutSeconds;UseBasicParsing=$true}
   if($null -ne $body){$params.ContentType="application/json";$params.Body=($body|ConvertTo-Json -Depth 10 -Compress)}
-  Invoke-RestMethod @params
+  try {
+    Invoke-RestMethod @params
+  } catch {
+    throw "WebDriver request $method $path failed (timeout $($TimeoutSeconds)s): $($_.Exception.Message)"
+  }
 }
 function Test-Browser(
   [string]$browser,
@@ -581,13 +597,16 @@ function Test-Browser(
   $base="http://127.0.0.1:$port";$session=$null
   try {
     $until=[DateTime]::UtcNow.AddSeconds(25);$ready=$false
-    do {try{$null=WD $base "GET" "/status";$ready=$true}catch{Start-Sleep -Milliseconds 250}}while(!$ready -and [DateTime]::UtcNow -lt $until)
-    if(!$ready){throw "$browser WebDriver did not start."}
+    do {try{$null=WD $base "GET" "/status" $null 5;$ready=$true}catch{Start-Sleep -Milliseconds 250}}while(!$ready -and [DateTime]::UtcNow -lt $until)
+    if(!$ready){throw "$browser WebDriver did not start within 25 seconds; inspect the driver process and port $port."}
+    Write-TopbarProgress "$browser WebDriver is ready; creating a fresh browser session (up to 60 seconds)."
     $options=@{browserName=$browser}
     $options[$optionName]=@{args=@("--no-first-run","--no-default-browser-check","--disable-popup-blocking","--user-data-dir=$userData")}
-    $created=WD $base "POST" "/session" @{capabilities=@{alwaysMatch=$options}}
+    $created=WD $base "POST" "/session" @{capabilities=@{alwaysMatch=$options}} 60
     $session=$created.value.sessionId
-    if(!$session){throw "$browser WebDriver did not create a session."}
+    if(!$session){throw "$browser WebDriver did not create a session within 60 seconds."}
+    Write-TopbarProgress "$browser WebDriver session created: $session."
+    Write-TopbarProgress "${browser}: loading the isolated typing page."
     $null=WD $base "POST" "/session/$session/url" @{url=([Uri]::new($htmlPath)).AbsoluteUri}
     Start-Sleep -Seconds 2
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
@@ -1029,6 +1048,23 @@ function Test-Word([string]$wordExe) {
 
 try {
   if($UseTopbar) {
+    # Reproduce the real regression precondition: an English-startup user with
+    # the TSF keyboard closed must be able to choose a layout and type Bangla
+    # through the physical Top Bar without toggling IME separately.
+    $settingsRegistryPath="HKCU:\Software\Suborno"
+    New-Item -Path $settingsRegistryPath -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
+    # Start on Avro (3), then the first physical Top Bar selection is Borno (1).
+    # This guarantees a real profile transition while the persisted mode is closed.
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 3 -Force|Out-Null
+    $disabledSettings=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs,ImeEnabled,CurrentLayout -ErrorAction Stop
+    if([int]$disabledSettings.StartAs -ne 1 -or [int]$disabledSettings.ImeEnabled -ne 0 -or
+       [int]$disabledSettings.CurrentLayout -ne 3){
+      throw "Unable to establish the English-startup / IME-disabled / Avro-profile regression precondition."
+    }
+    $report.Add("[PASS] Regression precondition established: StartAs=English, ImeEnabled=0, active starting layout=Avro.")
+    Write-TopbarProgress "Confirmed English startup with IME disabled; selecting a layout must enable Bangla before first key."
     Write-TopbarProgress "Starting the fresh installed Top Bar application host."
     Start-SubornoTopbarHost
     Assert-ActivationHostAlive

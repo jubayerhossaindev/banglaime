@@ -31,3 +31,30 @@ SUBORNO_TEST(Khipro, ConjunctsAndDiacritics) {
   EXPECT_EQ(khipro.Convert("rz"), "র‍্য");
   EXPECT_EQ(khipro.Convert("desh"), "দেশ");
 }
+
+SUBORNO_TEST(Khipro, RejectsMalformedSpecsWithoutLosingLastValidRules) {
+  KhiproEngine khipro;
+  const std::string validSpec = R"mim((map (base ("a" "আ"))) (state (init (base))))mim";
+
+  EXPECT_TRUE(khipro.LoadFromSpec(validSpec));
+  EXPECT_EQ(khipro.Convert("a"), "আ");
+
+  EXPECT_FALSE(khipro.LoadFromSpec(")"));
+  EXPECT_EQ(khipro.Convert("a"), "আ");
+
+  const std::string invalidEscapeSpec = "(map (base (\"a\" \"bad\\q\"))) (state (init (base)))";
+  EXPECT_FALSE(khipro.LoadFromSpec(invalidEscapeSpec));
+  EXPECT_EQ(khipro.Convert("a"), "আ");
+
+  EXPECT_FALSE(khipro.LoadFromSpec("(map (base (\"a\" \"আ\"))"));
+  EXPECT_EQ(khipro.Convert("a"), "আ");
+
+  const std::string excessiveNesting(130, '(');
+  const std::string nestedSpec = excessiveNesting + std::string(130, ')');
+  EXPECT_FALSE(khipro.LoadFromSpec(nestedSpec));
+  EXPECT_EQ(khipro.Convert("a"), "আ");
+
+  const std::string oversizedSpec(16U * 1024U * 1024U + 1U, ' ');
+  EXPECT_FALSE(khipro.LoadFromSpec(oversizedSpec));
+  EXPECT_EQ(khipro.Convert("a"), "আ");
+}

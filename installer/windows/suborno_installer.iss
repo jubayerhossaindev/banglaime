@@ -48,7 +48,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 PrivilegesRequired=admin
 ; The native helper releases every Suborno TSF DLL user before unregistering or deleting it.
-; Automatic close/restart handling is disabled; no Suborno file is queued for reboot deletion.
+; Setup never force-closes applications or initiates an automatic reboot.
+; During explicit uninstall, only a mapped versioned TSF DLL may be queued for
+; deletion at the next Windows restart by the uninsrestartdelete file flag.
 CloseApplications=no
 RestartApplications=no
 AlwaysRestart=no
@@ -503,6 +505,9 @@ begin
     Exit;
   end;
 
+  { In-place upgrades fail closed when the old TSF DLL is still mapped. The
+    uninsrestartdelete policy applies to explicit uninstall only; an upgrade
+    must not continue while an old COM server binary remains loaded. }
   if not DeleteInstalledTsfDlls(AllowBootstrap) then
   begin
     ErrorMessage := 'Windows could not immediately delete every Suborno TSF DLL. Close text applications and retry. No DLL was scheduled for deletion at restart.';

@@ -135,11 +135,13 @@ void AboutWindow::RefreshTheme(suborno::engine::ThemeId theme) {
 
 std::wstring AboutWindow::LoadLicenseFileText(bool openSourceNotice) const {
   const std::wstring modDir = suborno::tsf::GetModuleDirectory(hInst_);
-  const wchar_t *rel = openSourceNotice ? L"docs\\LICENSE_COMPLIANCE.md" : L"LICENSE.md";
+  // The installer packages the upstream GPL text as {app}\\LICENSE (no
+  // .md suffix). Keep the source-tree documentation path for attribution.
+  const wchar_t *rel = openSourceNotice ? L"docs\\LICENSE_COMPLIANCE.md" : L"LICENSE";
   std::wstring paths[3] = {
       modDir + L"\\" + rel,
       modDir + L"\\..\\..\\" + rel,
-      modDir + L"\\LICENSE.md",
+      modDir + L"\\..\\..\\..\\" + rel,
   };
   for (const auto &p : paths) {
     std::ifstream in(std::filesystem::path(p), std::ios::binary);
@@ -173,16 +175,13 @@ std::wstring AboutWindow::LoadLicenseFileText(bool openSourceNotice) const {
            L"   Pure C++23 deterministic table implementation.\r\n";
   }
 
-  return L"GNU GENERAL PUBLIC LICENSE\r\n"
-         L"Version 3, 29 June 2007\r\n\r\n"
-         L"Copyright (C) 2026 Suborno IME Contributors.\r\n\r\n"
-         L"This program is free software: you can redistribute it and/or modify it\r\n"
-         L"under the terms of the GNU General Public License as published by the\r\n"
-         L"Free Software Foundation, either version 3 of the License, or (at your\r\n"
-         L"option) any later version.\r\n\r\n"
-         L"This program is distributed in the hope that it will be useful, but WITHOUT\r\n"
-         L"ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or\r\n"
-         L"FITNESS FOR A PARTICULAR PURPOSE. See LICENSE.md for the complete text.\r\n";
+  // Never substitute a short summary for the complete GPL text. The
+  // packaged LICENSE file is the authoritative copy; show an explicit error
+  // if packaging or installation omitted it so the failure is diagnosable.
+  return L"Unable to load the complete GNU General Public License v3.0 text.\r\n"
+         L"The installed LICENSE file could not be found or read.\r\n\r\n"
+         L"Please repair or reinstall Suborno IME. The full license must be\r\n"
+         L"available from the LICENSE file in the application installation folder.\r\n";
 }
 
 void AboutWindow::OpenTextViewer(const wchar_t *title, const std::wstring &body) {

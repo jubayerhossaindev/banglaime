@@ -1,0 +1,451 @@
+{
+  "schema_version": 1,
+  "purpose": "Executable coverage contract for every native desktop UI surface discovered in apps/desktop. A listed surface is required scope, not evidence that a test has passed.",
+  "surfaces": [
+    {
+      "id": "topbar",
+      "source": [
+        "apps/desktop/TopbarWindow.cpp",
+        "apps/desktop/TopbarWindow.h"
+      ],
+      "states": [
+        "visible",
+        "hidden",
+        "hover-each-zone",
+        "idle-dimmed",
+        "idle-full-opacity",
+        "dragged",
+        "repositioned",
+        "dpi-change",
+        "monitor-edge",
+        "disabled-ime",
+        "enabled-ime"
+      ],
+      "interactions": [
+        "shield-toggle",
+        "layout-menu-open-close",
+        "Borno-select",
+        "Avro-select",
+        "Khipro-select",
+        "National-normal-select",
+        "National-traditional-select",
+        "Probhat-normal-select",
+        "Probhat-traditional-select",
+        "layout-editor-open",
+        "theme-menu-all-10-themes",
+        "tools-settings",
+        "tools-osk",
+        "suggestion-toggle",
+        "next-word-toggle",
+        "learning-clear-words-confirmation",
+        "learning-clear-choices-confirmation",
+        "documentation-open",
+        "license-open",
+        "about-open",
+        "tray-switch",
+        "exit"
+      ],
+      "assertions": [
+        "active-profile-readback",
+        "settings-persistence",
+        "keyboard-navigation",
+        "escape-dismissal",
+        "focus-and-hit-targets",
+        "no-offscreen-menu",
+        "keyboard-focus-restoration",
+        "no-keyboard-input-leak"
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
+    },
+    {
+      "id": "settings",
+      "source": [
+        "apps/desktop/SettingsWindow.cpp",
+        "apps/desktop/SettingsWindow.h"
+      ],
+      "states": [
+        "initial-general",
+        "general-tab",
+        "interface-tab",
+        "topbar-tab",
+        "input-tab",
+        "hover-controls",
+        "validation-or-disabled",
+        "save",
+        "cancel",
+        "reopen-persisted",
+        "theme-change",
+        "dpi-change"
+      ],
+      "interactions": [
+        "remember-layout",
+        "start-with-windows",
+        "start-as-dropdown",
+        "switch-mode-fixed-readonly",
+        "theme-dropdown-all-10",
+        "show-candidate",
+        "next-word",
+        "orientation-dropdown",
+        "fixed-height",
+        "os-bangla-font",
+        "sliding-effect",
+        "follow-mouse",
+        "remember-topbar-position",
+        "idle-dimming",
+        "opacity-slider-min-max",
+        "idle-time-slider-min-max",
+        "shortcut-dropdown",
+        "disable-encoding-shortcut",
+        "numpad-bangla",
+        "locale-bn-bd",
+        "ignore-caps",
+        "number-selection",
+        "save",
+        "cancel",
+        "close"
+      ],
+      "assertions": [
+        "every-control-label",
+        "hit-zone-alignment",
+        "save-reopen-state",
+        "cancel-discards-draft",
+        "valid-range-clamping",
+        "keyboard-focus-order",
+        "accessible-name",
+        "no-clipped-content"
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
+    },
+    {
+      "id": "osk",
+      "source": [
+        "apps/desktop/OskWindow.cpp",
+        "apps/desktop/OskWindow.h"
+      ],
+      "states": [
+        "default",
+        "hover-each-key",
+        "pressed-each-key",
+        "shift",
+        "caps-lock",
+        "eng-mode",
+        "bangla-mode",
+        "minimized",
+        "restored",
+        "closed",
+        "dpi-change"
+      ],
+      "interactions": [
+        "every-visible-key",
+        "modifier-keys",
+        "mode-eng",
+        "mode-bangla",
+        "minimize",
+        "restore",
+        "close",
+        "drag"
+      ],
+      "assertions": [
+        "key-output-in-real-receiver",
+        "key-layout-legend-match",
+        "repeat-and-modifier-behavior",
+        "window-lifecycle",
+        "keyboard-accessibility"
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
+    },
+    {
+      "id": "layout-editor",
+      "source": [
+        "apps/desktop/LayoutEditorWindow.cpp",
+        "apps/desktop/LayoutEditorWindow.h"
+      ],
+      "states": [
+        "default",
+        "empty-fields",
+        "valid-input",
+        "invalid-input",
+        "preview-updated",
+        "rule-added",
+        "rule-duplicate",
+        "layout-selected",
+        "reopened"
+      ],
+      "interactions": [
+        "choose-each-supported-layout",
+        "type-live-preview",
+        "add-valid-rule",
+        "reject-empty-rule",
+        "reject-invalid-rule",
+        "reject-duplicate-rule",
+        "set-active-layout",
+        "close-reopen"
+      ],
+      "assertions": [
+        "input-validation",
+        "preview-correctness",
+        "rule-persistence",
+        "layout-persistence",
+        "focus-order",
+        "error-feedback"
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
+    },
+    {
+      "id": "synctype",
+      "source": [
+        "apps/desktop/SyncTypeWindow.cpp",
+        "apps/desktop/SyncTypeWindow.h"
+      ],
+      "states": [
+        "default",
+        "ip-visible",
+        "copy-feedback",
+        "offline",
+        "network-unavailable",
+        "closed"
+      ],
+      "interactions": [
+        "copy-ip",
+        "clipboard-readback",
+        "close"
+      ],
+      "assertions": [
+        "no-network-required-for-local-ui",
+        "clipboard-content-match",
+        "safe-network-error",
+        "accessible-copy-feedback",
+        "no-secret-or-private-data-leak"
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
+    },
+    {
+      "id": "about-license",
+      "source": [
+        "apps/desktop/AboutWindow.cpp",
+        "apps/desktop/AboutWindow.h"
+      ],
+      "states": [
+        "about-default",
+        "license-viewer",
+        "third-party-notices-viewer",
+        "viewer-scrolled",
+        "viewer-closed",
+        "offline-update-status"
+      ],
+      "interactions": [
+        "open-about",
+        "check-updates-offline",
+        "open-gpl-license",
+        "open-third-party-licenses",
+        "scroll-viewer",
+        "close-viewer"
+      ],
+      "assertions": [
+        "version-matches-build",
+        "license-text-matches-repository",
+        "third-party-notices-complete",
+        "links-valid",
+        "offline-status-honest"
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
+    },
+    {
+      "id": "themed-menu",
+      "source": [
+        "apps/desktop/ThemedMenu.cpp",
+        "apps/desktop/ThemedMenu.h"
+      ],
+      "states": [
+        "root-menu",
+        "hover-item",
+        "submenu-open",
+        "submenu-switch",
+        "keyboard-selected",
+        "dismissed"
+      ],
+      "interactions": [
+        "mouse-open",
+        "mouse-select",
+        "hover-submenu",
+        "keyboard-arrows",
+        "enter",
+        "escape",
+        "outside-click",
+        "right-click-dismiss"
+      ],
+      "assertions": [
+        "submenu-positioning",
+        "selection-highlight",
+        "keyboard-parity",
+        "dismissal",
+        "no-screen-edge-overflow",
+        "menu-item-accessibility",
+        "keyboard-focus-restoration",
+        "no-keyboard-input-leak"
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
+    },
+    {
+      "id": "theme-rendering",
+      "source": [
+        "apps/desktop/ThemeDraw.cpp",
+        "apps/desktop/ThemeDraw.h",
+        "apps/desktop/TopbarWindow.cpp",
+        "apps/desktop/SettingsWindow.cpp",
+        "apps/desktop/OskWindow.cpp"
+      ],
+      "states": [
+        "all-10-themes",
+        "light-dark-system-contrast",
+        "100-125-150-200-dpi",
+        "normal-hover-pressed-disabled",
+        "unicode-bangla-font-fallback"
+      ],
+      "interactions": [
+        "change-theme-live",
+        "restart-theme-persistence",
+        "dpi-change-live"
+      ],
+      "assertions": [
+        "text-contrast",
+        "font-fallback",
+        "clipping",
+        "alignment",
+        "rounded-corners",
+        "gdi-resource-lifetime",
+        "screenshot-baseline-diff"
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
+    },
+    {
+      "id": "app-lifecycle",
+      "source": [
+        "apps/desktop/main.cpp",
+        "apps/desktop/AppController.cpp",
+        "apps/desktop/AppController.h",
+        "apps/desktop/app_resource.h"
+      ],
+      "states": [
+        "first-launch",
+        "already-running",
+        "tray-only",
+        "topbar-visible",
+        "settings-open",
+        "osk-open",
+        "shutdown",
+        "restart"
+      ],
+      "interactions": [
+        "launch-default",
+        "launch-settings",
+        "launch-osk",
+        "tray-switch",
+        "exit",
+        "relaunch"
+      ],
+      "assertions": [
+        "single-instance",
+        "no-orphan-process",
+        "clean-shutdown",
+        "startup-state",
+        "settings-state-persistence",
+        "tray-icon-lifecycle"
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
+    }
+  ],
+  "global_gates": [
+    "Build exact tested commit",
+    "Use isolated disposable Windows user/VM",
+    "Record OS/build/DPI/display topology",
+    "Capture full-window and desktop screenshots",
+    "Capture UIA raw tree and control properties",
+    "Exercise mouse and keyboard paths",
+    "Verify persistence after process restart",
+    "Attach raw logs and machine-readable results",
+    "Every assertion has evidence pointer",
+    "BLOCKED/NOT RUN never converted to PASS"
+  ],
+  "audit_driver": {
+    "entrypoint": "tests/e2e/scripts/run_e2e.ps1",
+    "runtime_driver": "tests/e2e/scripts/audit_native_surfaces.ps1",
+    "workflow": ".github/workflows/ci-build-and-test.yml / windows-x64-installer-e2e / Run native UI audit for every desktop surface",
+    "contract_note": "Manifest entries define required audit scope. PARTIAL_AUTOMATION means that only a named subset is exercised by the current runner; it is never a claim that every listed state or interaction passed.",
+    "executed_subsets": {
+      "topbar": [
+        "window launch and screenshot",
+        "shield toggle reversible click",
+        "layout/tools/close popup open and Escape dismissal",
+        "existing physical Top Bar click-to-typing report ingested for five layouts and five desktop targets",
+        "keyboard Down+Enter selection with prior foreground restoration and no key leakage into Notepad"
+      ],
+      "settings": [
+        "four tab selection and screenshots",
+        "interface/general/input reversible checkbox hit-zone clicks",
+        "ten theme draft selections with screenshots",
+        "Start As/orientation/shortcut dropdown Escape dismissal",
+        "Global (All Windows) fixed read-only switching-mode display and noninteractive assertion",
+        "Topbar slider endpoint clicks",
+        "Cancel dismissal"
+      ],
+      "osk": [
+        "window screenshot",
+        "minus/plus controls",
+        "ENG/Bangla mode pills",
+        "source-derived hover sweep across all visible key hit targets",
+        "representative key sequence in test-owned Notepad with Bengali Unicode clipboard readback",
+        "Shift/Caps/Ctrl paired modifier clicks",
+        "close dismissal"
+      ],
+      "layout-editor": [
+        "standard edit controls located by resource ID and cross-process set/readback",
+        "live test input set/readback and screenshot",
+        "five layout pills clicked and captured",
+        "empty/partial auto-correct rule validation views",
+        "valid custom rule persisted and JSON read back",
+        "activate Borno and verify new custom rule in live TSF",
+        "update existing custom rule without duplicate JSON keys",
+        "verify updated custom rule is reloaded live without restarting client",
+        "Escape dismissal"
+      ],
+      "synctype": [
+        "window screenshot",
+        "Copy IP click with IPv4 clipboard readback",
+        "Escape dismissal"
+      ],
+      "about-license": [
+        "About screenshot and offline update control",
+        "GPL and third-party viewer edit text readback",
+        "Escape dismissal"
+      ],
+      "theme-rendering": [
+        "ten Settings draft theme selections and screenshots",
+        "current runner DPI recorded; no multi-scale baseline comparison"
+      ],
+      "app-lifecycle": [
+        "seven app-surface launches with process ownership and --quit shutdown assertion"
+      ],
+      "themed-menu": [
+        "Top Bar layout/tools/close menu open, capture and Escape dismissal"
+      ],
+      "themedMenu": [
+        "Top Bar layout/tools/close menu open, capture and Escape dismissal",
+        "root keyboard Down+Enter selection, focus acquisition and restoration to previous input window"
+      ]
+    },
+    "not_yet_executed": [
+      "Every single Settings, OSK, Top Bar and menu interaction listed in this manifest",
+      "OSK per-key output assertion for every physical key; current runner has full hover matrix and representative real-output sequence",
+      "Topbar quick-theme selection of all ten themes and theme propagation across every window",
+      "All supported custom Layout Editor persistence and successful CRUD paths",
+      "SyncType network failure/offline variants and copy failure paths",
+      "Manual screenshot review and approved visual regression baselines",
+      "125%, 150%, 200% DPI matrix and multi-monitor placement",
+      "Control-by-control accessibility names, UIA patterns and full keyboard-only focus order",
+      "Installer lifecycle is covered by separate workflow steps, not this UI driver",
+      "Submenu switching, outside-click dismissal and monitor-edge menu placement still need dedicated runtime assertions."
+    ],
+    "result_policy": "PASS requires a runtime assertion and evidence from the exact commit. BLOCKED/NOT RUN are not PASS. This runner may report PARTIALLY VERIFIED."
+  }
+}

@@ -49,7 +49,8 @@ struct ThemedMenuItem {
 
 class ThemedMenu {
 public:
-  // Displays a custom dark/themed cascading popup menu at anchor without stealing foreground focus.
+  // Temporarily focuses the popup for keyboard navigation, then restores the previous foreground
+  // window on keyboard/selection dismissal. Outside clicks are never redirected back.
   // Returns the chosen command ID or 0 if dismissed.
   static UINT Track(HINSTANCE hInst, HWND owner, POINT anchor,
                     const std::vector<ThemedMenuItem> &items, const suborno::tsf::ThemePalette &pal,

@@ -30,6 +30,7 @@ public:
   bool ResolveAutoCorrect(std::string_view input, std::string &output, bool enabled) const;
 
   void SetEntry(std::string key, std::string value);
+  std::unordered_map<std::string, std::string> SnapshotEntries() const;
   size_t Size() const;
   bool IsLoaded() const;
 

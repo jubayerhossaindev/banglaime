@@ -285,7 +285,10 @@ void CandidateWindow::RecalculateSize() {
   if (!hwnd_ || candidates_.empty())
     return;
   HDC hdc = GetDC(hwnd_);
-  HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, font_));
+  if (!hdc) {
+    return;
+  }
+  HGDIOBJ oldFont = font_ ? SelectObject(hdc, font_) : nullptr;
 
   const int count = std::min(static_cast<int>(candidates_.size()), kMaxVisibleCandidates);
   const int itemH = ItemHeightForDpi(currentDpi_);
@@ -328,13 +331,19 @@ void CandidateWindow::RecalculateSize() {
     }
   }
 
-  SelectObject(hdc, oldFont);
+  if (oldFont && oldFont != HGDI_ERROR) {
+    SelectObject(hdc, oldFont);
+  }
   ReleaseDC(hwnd_, hdc);
 
   SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
   const int r = MulDiv(8, static_cast<int>(currentDpi_), 96);
   HRGN rgn = CreateRoundRectRgn(0, 0, width_ + 1, height_ + 1, r, r);
-  SetWindowRgn(hwnd_, rgn, TRUE);
+  if (rgn && !SetWindowRgn(hwnd_, rgn, TRUE)) {
+    // SetWindowRgn takes ownership only when it succeeds. Delete the HRGN
+    // ourselves on failure to avoid one leaked GDI object per resize.
+    DeleteObject(rgn);
+  }
 }
 
 int CandidateWindow::HitTest(int x, int y) const noexcept {
@@ -357,29 +366,56 @@ void CandidateWindow::OnPaint(HWND hwnd) {
   const int h = rcClient.bottom - rcClient.top;
 
   HDC hdc = CreateCompatibleDC(hdcScreen);
+  if (!hdc) {
+    EndPaint(hwnd, &ps);
+    return;
+  }
+
   HBITMAP bmp = CreateCompatibleBitmap(hdcScreen, std::max(1, w), std::max(1, h));
-  HBITMAP oldBmp = static_cast<HBITMAP>(SelectObject(hdc, bmp));
+  if (!bmp) {
+    DeleteDC(hdc);
+    EndPaint(hwnd, &ps);
+    return;
+  }
+
+  HGDIOBJ oldBmp = SelectObject(hdc, bmp);
+  if (!oldBmp || oldBmp == HGDI_ERROR) {
+    DeleteObject(bmp);
+    DeleteDC(hdc);
+    EndPaint(hwnd, &ps);
+    return;
+  }
 
   const ThemePalette &pal = GetThemePalette(theme_);
 
   HBRUSH bgBrush = CreateSolidBrush(pal.windowBg);
-  FillRect(hdc, &rcClient, bgBrush);
-  DeleteObject(bgBrush);
+  if (bgBrush) {
+    FillRect(hdc, &rcClient, bgBrush);
+    DeleteObject(bgBrush);
+  } else {
+    FillRect(hdc, &rcClient, GetSysColorBrush(COLOR_WINDOW));
+  }
 
   const int outerRadius = MulDiv(8, static_cast<int>(currentDpi_), 96);
   HPEN borderPen = CreatePen(PS_SOLID, 1, pal.border);
-  HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, borderPen));
-  HBRUSH oldBrush = static_cast<HBRUSH>(SelectObject(hdc, GetStockObject(NULL_BRUSH)));
-  RoundRect(hdc, rcClient.left, rcClient.top, rcClient.right, rcClient.bottom, outerRadius,
-            outerRadius);
-  SelectObject(hdc, oldPen);
-  SelectObject(hdc, oldBrush);
-  DeleteObject(borderPen);
+  if (borderPen) {
+    HGDIOBJ oldPen = SelectObject(hdc, borderPen);
+    HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    RoundRect(hdc, rcClient.left, rcClient.top, rcClient.right, rcClient.bottom, outerRadius,
+              outerRadius);
+    if (oldPen && oldPen != HGDI_ERROR) {
+      SelectObject(hdc, oldPen);
+    }
+    if (oldBrush && oldBrush != HGDI_ERROR) {
+      SelectObject(hdc, oldBrush);
+    }
+    DeleteObject(borderPen);
+  }
 
   const int textPad = MulDiv(10, static_cast<int>(currentDpi_), 96);
   const int itemRadius = MulDiv(6, static_cast<int>(currentDpi_), 96);
   SetBkMode(hdc, TRANSPARENT);
-  HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, font_));
+  HGDIOBJ oldFont = font_ ? SelectObject(hdc, font_) : nullptr;
 
   const int count =
       std::min(static_cast<int>(candidates_.size()), static_cast<int>(itemRects_.size()));
@@ -390,14 +426,19 @@ void CandidateWindow::OnPaint(HWND hwnd) {
     if (isSelected || isHovered) {
       const COLORREF fillCol = isSelected ? pal.accent : pal.surfaceHover;
       HBRUSH hlBrush = CreateSolidBrush(fillCol);
-      HPEN noPen = static_cast<HPEN>(GetStockObject(NULL_PEN));
-      HPEN pOld = static_cast<HPEN>(SelectObject(hdc, noPen));
-      HBRUSH bOld = static_cast<HBRUSH>(SelectObject(hdc, hlBrush));
-      RoundRect(hdc, rcItem.left, rcItem.top, rcItem.right + 1, rcItem.bottom + 1, itemRadius,
-                itemRadius);
-      SelectObject(hdc, pOld);
-      SelectObject(hdc, bOld);
-      DeleteObject(hlBrush);
+      if (hlBrush) {
+        HGDIOBJ oldHighlightPen = SelectObject(hdc, GetStockObject(NULL_PEN));
+        HGDIOBJ oldHighlightBrush = SelectObject(hdc, hlBrush);
+        RoundRect(hdc, rcItem.left, rcItem.top, rcItem.right + 1, rcItem.bottom + 1, itemRadius,
+                  itemRadius);
+        if (oldHighlightPen && oldHighlightPen != HGDI_ERROR) {
+          SelectObject(hdc, oldHighlightPen);
+        }
+        if (oldHighlightBrush && oldHighlightBrush != HGDI_ERROR) {
+          SelectObject(hdc, oldHighlightBrush);
+        }
+        DeleteObject(hlBrush);
+      }
     }
 
     const std::wstring label = std::to_wstring(i + 1) + L". " + candidates_[static_cast<size_t>(i)];
@@ -406,7 +447,9 @@ void CandidateWindow::OnPaint(HWND hwnd) {
     DrawTextW(hdc, label.c_str(), -1, &rcText, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
   }
 
-  SelectObject(hdc, oldFont);
+  if (oldFont && oldFont != HGDI_ERROR) {
+    SelectObject(hdc, oldFont);
+  }
   BitBlt(hdcScreen, 0, 0, w, h, hdc, 0, 0, SRCCOPY);
   SelectObject(hdc, oldBmp);
   DeleteObject(bmp);

@@ -87,12 +87,13 @@ private:
 
   private:
     bool SkipWs();
-    Sexp ReadExpr();
+    Sexp ReadExpr(size_t depth);
     std::string ReadString();
     std::string ReadAtom();
 
     std::string_view text_;
     size_t idx_ = 0;
+    size_t node_count_ = 0;
   };
 
   void Build(const std::vector<Sexp> &root);

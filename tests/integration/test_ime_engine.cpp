@@ -169,3 +169,37 @@ SUBORNO_TEST(ImeEngine, UiSettingsClampingAndHelpers) {
   EXPECT_EQ(std::string(MapAsciiDigitToBanglaUtf8('5')), "৫");
   EXPECT_EQ(MapAsciiDigitToBanglaUtf8('x'), nullptr);
 }
+
+SUBORNO_TEST(AutoCorrectDictionary, StrictJsonEscapingAndValidation) {
+  AutoCorrectDictionary dictionary;
+  const std::string validJson =
+      R"json({"quote":"a\"b","backslash":"a\\b","controls":"line\nbreak\tend","bangla":"\u09AC\u09BE\u0982\u09B2\u09BE"})json";
+  EXPECT_TRUE(dictionary.LoadFromJsonString(validJson));
+
+  std::string value;
+  EXPECT_TRUE(dictionary.Lookup("quote", value));
+  EXPECT_EQ(value, "a\"b");
+  EXPECT_TRUE(dictionary.Lookup("backslash", value));
+  EXPECT_EQ(value, "a\\b");
+  EXPECT_TRUE(dictionary.Lookup("controls", value));
+  EXPECT_EQ(value, "line\nbreak\tend");
+  EXPECT_TRUE(dictionary.Lookup("bangla", value));
+  EXPECT_EQ(value, "বাংলা");
+
+  EXPECT_FALSE(dictionary.LoadFromJsonString(R"json({"broken":"bad\q"})json"));
+  EXPECT_FALSE(dictionary.LoadFromJsonString(R"json({"valid":"value"} trailing)json"));
+  // Invalid reloads must not discard the last valid dictionary.
+  EXPECT_TRUE(dictionary.Lookup("bangla", value));
+  EXPECT_EQ(value, "বাংলা");
+
+  // Older releases could persist duplicate custom-rule keys. Keep their
+  // deterministic last-value-wins read behavior for user-data compatibility.
+  AutoCorrectDictionary legacyDictionary;
+  EXPECT_TRUE(
+      legacyDictionary.LoadFromJsonString(R"json({"duplicate":"one","duplicate":"two"})json"));
+  EXPECT_TRUE(legacyDictionary.Lookup("duplicate", value));
+  EXPECT_EQ(value, "two");
+  const auto snapshot = dictionary.SnapshotEntries();
+  EXPECT_EQ(snapshot.size(), 4u);
+  EXPECT_EQ(snapshot.at("quote"), "a\"b");
+}

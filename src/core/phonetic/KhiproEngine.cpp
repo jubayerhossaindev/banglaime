@@ -7,13 +7,20 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <system_error>
 
 namespace suborno::engine {
 
 namespace {
+constexpr size_t kMaxMimSpecBytes = 16U * 1024U * 1024U;
+constexpr size_t kMaxMimNestingDepth = 128U;
+constexpr size_t kMaxMimNodes = 500000U;
+
 int ParseIntOrDefault(const std::string &s, int fallback) {
   try {
     size_t consumed = 0;
@@ -26,9 +33,16 @@ int ParseIntOrDefault(const std::string &s, int fallback) {
 } // namespace
 
 std::vector<KhiproEngine::Sexp> KhiproEngine::Parser::ParseAll() {
+  if (text_.size() > kMaxMimSpecBytes) {
+    throw std::runtime_error("MIM spec exceeds the 16 MiB safety limit");
+  }
+
   std::vector<Sexp> out;
   while (SkipWs()) {
-    out.push_back(ReadExpr());
+    if (text_[idx_] == ')') {
+      throw std::runtime_error("Unexpected closing parenthesis in MIM spec");
+    }
+    out.push_back(ReadExpr(0));
   }
   return out;
 }
@@ -50,16 +64,25 @@ bool KhiproEngine::Parser::SkipWs() {
   return false;
 }
 
-KhiproEngine::Sexp KhiproEngine::Parser::ReadExpr() {
+KhiproEngine::Sexp KhiproEngine::Parser::ReadExpr(size_t depth) {
   if (!SkipWs()) {
     throw std::runtime_error("Unexpected EOF in MIM spec");
+  }
+  if (depth > kMaxMimNestingDepth) {
+    throw std::runtime_error("MIM spec nesting exceeds the safety limit");
+  }
+  if (++node_count_ > kMaxMimNodes) {
+    throw std::runtime_error("MIM spec contains too many syntax nodes");
+  }
+  if (text_[idx_] == ')') {
+    throw std::runtime_error("Unexpected closing parenthesis in MIM spec");
   }
   if (text_[idx_] == '(') {
     ++idx_;
     Sexp list_node;
     list_node.is_atom = false;
     while (SkipWs() && text_[idx_] != ')') {
-      list_node.list.push_back(ReadExpr());
+      list_node.list.push_back(ReadExpr(depth + 1));
     }
     if (idx_ >= text_.size() || text_[idx_] != ')') {
       throw std::runtime_error("Unclosed list in MIM spec");
@@ -77,13 +100,17 @@ std::string KhiproEngine::Parser::ReadString() {
   std::string out;
   ++idx_;
   while (idx_ < text_.size() && text_[idx_] != '"') {
-    if (text_[idx_] == '\\' && idx_ + 1 < text_.size()) {
-      const char next = text_[idx_ + 1];
-      if (next == '\\' || next == '"') {
-        out.push_back(next);
-        idx_ += 2;
-        continue;
+    if (text_[idx_] == '\\') {
+      if (idx_ + 1 >= text_.size()) {
+        throw std::runtime_error("Incomplete escape sequence in MIM string");
       }
+      const char next = text_[idx_ + 1];
+      if (next != '\\' && next != '"') {
+        throw std::runtime_error("Unsupported escape sequence in MIM string");
+      }
+      out.push_back(next);
+      idx_ += 2;
+      continue;
     }
     out.push_back(text_[idx_++]);
   }
@@ -106,32 +133,55 @@ std::string KhiproEngine::Parser::ReadAtom() {
 bool KhiproEngine::LoadFromFile(const std::string &mimPath) {
   std::filesystem::path fsPath(reinterpret_cast<const char8_t *>(mimPath.data()),
                                reinterpret_cast<const char8_t *>(mimPath.data() + mimPath.size()));
+  std::error_code sizeError;
+  const std::uintmax_t fileSize = std::filesystem::file_size(fsPath, sizeError);
+  if (sizeError || fileSize == 0 || fileSize > kMaxMimSpecBytes) {
+    return false;
+  }
+
   std::ifstream in(fsPath, std::ios::binary);
   if (!in.is_open()) {
     return false;
   }
-  std::string spec((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+  std::string spec(static_cast<size_t>(fileSize), '\0');
+  in.read(spec.data(), static_cast<std::streamsize>(spec.size()));
+  if (in.gcount() != static_cast<std::streamsize>(spec.size()) ||
+      in.peek() != std::char_traits<char>::eof()) {
+    return false;
+  }
   return LoadFromSpec(spec);
 }
 
 bool KhiproEngine::LoadFromSpec(std::string_view specText) {
-  if (specText.empty()) {
+  if (specText.empty() || specText.size() > kMaxMimSpecBytes) {
     return false;
   }
+
+  // Load into isolated temporary state. A malformed updated MIM file must not
+  // destroy the last known-good rules currently used by the input engine.
+  auto previousMaps = std::move(maps_);
+  auto previousStates = std::move(states_);
+  const bool previousLoaded = loaded_;
+  maps_.clear();
+  states_.clear();
+  loaded_ = false;
+
   try {
-    maps_.clear();
-    states_.clear();
-    loaded_ = false;
     Parser parser(specText);
     Build(parser.ParseAll());
     loaded_ = !states_.empty();
-    return loaded_;
+    if (loaded_) {
+      return true;
+    }
   } catch (...) {
-    maps_.clear();
-    states_.clear();
-    loaded_ = false;
-    return false;
+    // Restore the previous engine state below.
   }
+
+  maps_ = std::move(previousMaps);
+  states_ = std::move(previousStates);
+  loaded_ = previousLoaded;
+  return false;
 }
 
 void KhiproEngine::Build(const std::vector<Sexp> &root) {
