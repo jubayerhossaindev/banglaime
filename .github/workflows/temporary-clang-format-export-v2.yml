@@ -1,0 +1,37 @@
+name: Temporary Clang Format Export V2
+
+on:
+  push:
+    branches:
+      - feat/native-e2e-framework
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install repository clang-format
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format
+      - name: Format tracked C++ source copy
+        run: |
+          for ext in cpp h; do
+            find src tests apps benchmarks -type f -name "*.$ext" ! -path "tests/upstream_reference/*" -print0 | xargs -0 -r clang-format -i
+          done
+      - name: Package formatted C++ files
+        run: |
+          mkdir -p /tmp/clang-formatted
+          : > /tmp/clang-formatted/files.txt
+          for ext in cpp h; do
+            find src tests apps benchmarks -type f -name "*.$ext" ! -path "tests/upstream_reference/*" -print0 >> /tmp/clang-formatted/files.txt
+          done
+          tar --null -T /tmp/clang-formatted/files.txt -czf /tmp/clang-formatted/cpp-source.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: temporary-clang-formatted-cpp-source-v2
+          path: /tmp/clang-formatted/cpp-source.tar.gz
+          if-no-files-found: error
