@@ -29,7 +29,6 @@ enum ZoneId : int {
   Z_CHK_REMEMBER_LAYOUT = 100,
   Z_CHK_START_WITH_WIN = 101,
   Z_DD_START_AS = 102,
-  Z_DD_SWITCH_MODE = 103,
 
   // Interface tab
   Z_DD_THEME = 200,
@@ -193,7 +192,6 @@ void SettingsWindow::BuildHitZones() {
     zones_.push_back({{col1, s(102), col2 - s(16), s(102) + rowH}, Z_CHK_REMEMBER_LAYOUT});
     zones_.push_back({{col2, s(102), width_ - s(36), s(102) + rowH}, Z_CHK_START_WITH_WIN});
     zones_.push_back({{col1, s(174), col1 + ddW, s(174) + ddH}, Z_DD_START_AS});
-    zones_.push_back({{col1, s(252), col1 + ddW, s(252) + ddH}, Z_DD_SWITCH_MODE});
   } else if (activeTab_ == Tab::Interface) {
     zones_.push_back({{col1, s(96), col1 + ddW, s(96) + ddH}, Z_DD_THEME});
     zones_.push_back({{col1, s(182), col2 - s(16), s(182) + rowH}, Z_CHK_SHOW_CAND});
@@ -252,10 +250,6 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
           static_cast<UINT>(100 + i), draw::Utf8ToWide(suborno::engine::StartAsDisplayName(m)),
           draft_.startAs == m, false));
     }
-  } else if (dropdownId == Z_DD_SWITCH_MODE) {
-    const auto mode = suborno::engine::SwitchingMode::Global;
-    items.push_back(ThemedMenuItem::Action(
-        111, draw::Utf8ToWide(suborno::engine::SwitchingModeDisplayName(mode)), true, false));
   } else if (dropdownId == Z_DD_THEME) {
     for (int i = 0; i <= static_cast<int>(suborno::engine::ThemeId::Silk); ++i) {
       const auto tid = static_cast<suborno::engine::ThemeId>(i);
@@ -286,8 +280,6 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
 
   if (picked >= 100 && picked <= 102) {
     draft_.startAs = static_cast<suborno::engine::StartAsMode>(picked - 100);
-  } else if (picked >= 110 && picked <= 111) {
-    draft_.switchingMode = static_cast<suborno::engine::SwitchingMode>(picked - 110);
   } else if (picked >= 200 && picked <= 209) {
     draft_.theme = static_cast<suborno::engine::ThemeId>(picked - 200);
   } else if (picked >= 220 && picked <= 221) {
@@ -391,7 +383,6 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
     draft_.selectCandidateWithNumbers = !draft_.selectCandidateWithNumbers;
     break;
   case Z_DD_START_AS:
-  case Z_DD_SWITCH_MODE:
   case Z_DD_THEME:
   case Z_DD_ORIENTATION:
   case Z_DD_SHORTCUT:
@@ -528,6 +519,14 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       draw::DrawDropdown(hdc, it->rc, label, hoverZoneId_ == zoneId, openDropdownId_ == zoneId,
                          fontUi_, dpi_, pal);
     };
+    auto drawFixedValue = [&](int x, int y, int width, int height, const wchar_t *label) {
+      RECT valueRc{x, y, x + width, y + height};
+      draw::FillRoundRect(hdc, valueRc, s(6), pal.surfaceBg, pal.border, 1);
+      valueRc.left += s(10);
+      valueRc.right -= s(10);
+      SetTextColor(hdc, pal.textSecondary);
+      DrawTextW(hdc, label, -1, &valueRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    };
 
     const int col1 = s(166);
     if (activeTab_ == Tab::General) {
@@ -544,7 +543,7 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       drawLabel(col1, s(224), s(200), L"Switching Mode:");
       const std::wstring swTxt =
           draw::Utf8ToWide(suborno::engine::SwitchingModeDisplayName(draft_.switchingMode));
-      drawDdItem(Z_DD_SWITCH_MODE, swTxt.c_str());
+      drawFixedValue(col1, s(252), ddW, ddH, swTxt.c_str());
     } else if (activeTab_ == Tab::Interface) {
       drawLabel(col1, s(68), s(200), L"App Theme:");
       const std::wstring themeTxt =

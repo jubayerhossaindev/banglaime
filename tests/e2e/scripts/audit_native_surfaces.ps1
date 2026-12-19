@@ -53,7 +53,7 @@ public static class BanglaAuditNative {
  [DllImport("user32.dll")] private static extern void mouse_event(uint f,uint x,uint y,uint d,UIntPtr e);
  [DllImport("user32.dll")] private static extern void keybd_event(byte k,byte scan,uint f,UIntPtr e);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr p,IntPtr a,string c,string t);
- [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern bool SetWindowText(IntPtr h,string t);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] private static extern IntPtr SendMessageTimeout(IntPtr h,uint m,IntPtr w,string l,uint flags,uint timeout,out IntPtr result);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr h);
  [DllImport("user32.dll",SetLastError=true)] private static extern IntPtr SendMessageTimeout(IntPtr h,uint m,IntPtr w,IntPtr l,uint flags,uint timeout,out IntPtr result);
  [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] private static extern IntPtr SendMessageTimeout(IntPtr h,uint m,IntPtr w,StringBuilder l,uint flags,uint timeout,out IntPtr result);
@@ -79,7 +79,12 @@ public static class BanglaAuditNative {
  public static void FocusControl(long h){IntPtr target=new IntPtr(h);uint ownerPid=0;uint targetThread=GetWindowThreadProcessId(target,out ownerPid);uint currentThread=GetCurrentThreadId();bool attached=targetThread!=0 && targetThread!=currentThread && AttachThreadInput(currentThread,targetThread,true);try{SetForegroundWindow(target);SetFocus(target);}finally{if(attached)AttachThreadInput(currentThread,targetThread,false);}}
  public static IntPtr FirstEdit(long h){return FindWindowEx(new IntPtr(h),IntPtr.Zero,"EDIT",null);}
  public static IntPtr DialogItem(long h,int id){return GetDlgItem(new IntPtr(h),id);}
- public static bool SetText(long h,string t){return SetWindowText(new IntPtr(h),t);}
+ public static bool SetText(long h,string t){
+  if(h==0)return false;
+  IntPtr result=IntPtr.Zero;
+  if(SendMessageTimeout(new IntPtr(h),0x000C,IntPtr.Zero,t,0x0002,3000,out result)==IntPtr.Zero)return false;
+  return String.Equals(GetText(h),t,StringComparison.Ordinal);
+ }
  public static string GetText(long h){
   IntPtr x=new IntPtr(h);IntPtr result=IntPtr.Zero;
   // GetWindowTextLength/GetWindowText do not retrieve another process's edit
@@ -243,10 +248,17 @@ function Invoke-SettingsAudit($w){
   $render=Save-WindowShot $w ("settings-theme-"+($i+1).ToString("00")+".png")
   Add-Result ("SETTINGS-THEME-"+($i+1).ToString("00")) ("Settings theme choice "+($i+1)) "PASS" "Theme menu row selected and resulting draft captured." 0 @($shot,$render)
  }
- foreach($dd in @(@{n="start-as";tx=74;ty=70;x=305;y=190},@{n="switching-mode";tx=74;ty=70;x=305;y=268},@{n="orientation";tx=74;ty=114;x=305;y=270},@{n="shortcut";tx=74;ty=202;x=305;y=112})){
+ foreach($dd in @(@{n="start-as";tx=74;ty=70;x=305;y=190},@{n="orientation";tx=74;ty=114;x=305;y=270},@{n="shortcut";tx=74;ty=202;x=305;y=112})){
   Click-Dip $w $dd.tx $dd.ty;Click-Dip $w $dd.x $dd.y;$null=Wait-Menu $script:CurrentProcess.Id;[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id
   Add-Result ("SETTINGS-DROPDOWN-"+$dd.n.ToUpperInvariant()) ("Settings "+$dd.n+" popup") "PASS" "Popup opened and Escape dismissed it."
  }
+ Click-Dip $w 74 70
+ Click-Dip $w 305 268
+ Start-Sleep -Milliseconds 250
+ $fixedModeMenu=@([BanglaAuditNative]::WindowsForClass("SubornoThemedMenuPopup")|Where-Object{$_.Visible -and $_.Pid -eq $script:CurrentProcess.Id})
+ if($fixedModeMenu.Count){throw "The fixed Global (All Windows) switching mode unexpectedly opened a menu."}
+ $fixedShot=Save-WindowShot $w "settings-switch-mode-fixed.png"
+ Add-Result "SETTINGS-SWITCHING-MODE-FIXED" "Settings switching mode fixed read-only value" "PASS" "Only Global (All Windows) is supported by TSF; the value is rendered without a dropdown and remains noninteractive." 0 @($fixedShot)
  Click-Dip $w 74 158;Click-Dip $w 250 116;Click-Dip $w 250 116
  foreach($x in @(310,414)){Click-Dip $w $x 163;Click-Dip $w $x 205}
  Add-Result "SETTINGS-TOPBAR-SLIDERS" "Settings Topbar slider endpoints" "PASS" "Both slider hit zones received minimum and maximum clicks."
@@ -505,6 +517,36 @@ function Invoke-AboutAudit($w){
 function Invoke-TopbarAudit($w){
  $s=Save-WindowShot $w "topbar-default.png";Add-Result "TOPBAR-DEFAULT" "Top Bar initial state" "PASS" "Visible Top Bar captured." 0 @($s)
  Click-Dip $w 22 19;Click-Dip $w 22 19;Add-Result "TOPBAR-SHIELD" "Top Bar shield toggle" "PASS" "Shield was clicked twice to restore initial state."
+ $keyboardNotepad=$null
+ try{
+  $keyboardNotepad=Start-Process -FilePath (Join-Path $env:SystemRoot "System32\notepad.exe") -PassThru
+  $deadline=[DateTime]::UtcNow.AddSeconds(15);$notepadHwnd=[long]0
+  do{$keyboardNotepad.Refresh();if($keyboardNotepad.MainWindowHandle -ne [IntPtr]::Zero){$notepadHwnd=$keyboardNotepad.MainWindowHandle.ToInt64();break};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $deadline)
+  if(-not $notepadHwnd){throw "Keyboard focus regression Notepad window did not appear."}
+  $notepadEdit=[BanglaAuditNative]::FirstEdit($notepadHwnd)
+  if($notepadEdit -eq [IntPtr]::Zero){throw "Keyboard focus regression Notepad EDIT control was not found."}
+  $sentinel="SUBORNO_MENU_FOCUS_SENTINEL"
+  if(-not [BanglaAuditNative]::SetText($notepadEdit.ToInt64(),$sentinel)){throw "Could not establish Notepad keyboard-focus sentinel."}
+  [BanglaAuditNative]::FocusControl($notepadEdit.ToInt64())
+  if([BanglaAuditNative]::ForegroundPid() -ne $keyboardNotepad.Id){throw "Notepad did not own foreground focus before opening the menu."}
+  Click-Dip $w 90 19
+  $null=Wait-Menu $script:CurrentProcess.Id
+  if([BanglaAuditNative]::ForegroundPid() -ne $script:CurrentProcess.Id){throw "The opened menu did not acquire keyboard focus from the invoking Top Bar."}
+  [BanglaAuditNative]::PressKey(0x28)
+  [BanglaAuditNative]::PressKey(0x0D)
+  Wait-NoMenu $script:CurrentProcess.Id
+  if([BanglaAuditNative]::ForegroundPid() -ne $keyboardNotepad.Id){throw "Keyboard dismissal did not restore the previous Notepad foreground window."}
+  $afterSentinel=[BanglaAuditNative]::GetText($notepadEdit.ToInt64())
+  if($afterSentinel -cne $sentinel){throw "Menu keyboard input leaked into the previously focused application: '$afterSentinel'."}
+  Add-Result "TOPBAR-KEYBOARD-NAVIGATION-FOCUS" "Themed menu keyboard navigation and focus restoration" "PASS" "Down+Enter selected the first layout; the menu temporarily owned focus, restored Notepad, and did not leak Enter into its edit control."
+ }catch{
+  Add-Result "TOPBAR-KEYBOARD-NAVIGATION-FOCUS" "Themed menu keyboard navigation and focus restoration" "FAIL" $_.Exception.Message
+ }finally{
+  if($null -ne $keyboardNotepad){
+   try{$keyboardNotepad.Refresh();if(-not $keyboardNotepad.HasExited){$keyboardNotepad.CloseMainWindow()|Out-Null;if(-not $keyboardNotepad.WaitForExit(2000)){Stop-Process -Id $keyboardNotepad.Id -Force -ErrorAction SilentlyContinue}}}catch{}
+   $keyboardNotepad.Dispose()
+  }
+ }
  Click-Dip $w 90 19;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-layout-menu-uia.json";$s=Save-WindowShot $m "topbar-layout-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-LAYOUT-MENU" "Top Bar layout menu" "PASS" "Menu opened, screenshot captured and Escape dismissed it." 0 @($s)
  Click-Dip $w 156 19;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-tools-menu-uia.json";$s=Save-WindowShot $m "topbar-tools-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-TOOLS-MENU" "Top Bar tools menu" "PASS" "Tools menu opened, captured and dismissed." 0 @($s)
  Click-Dip $w 196 19;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-close-menu-uia.json";$s=Save-WindowShot $m "topbar-close-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-CLOSE-MENU" "Top Bar close menu" "PASS" "Close menu opened, captured and dismissed." 0 @($s)

@@ -14,8 +14,6 @@ namespace {
 constexpr wchar_t kMenuClassName[] = L"SubornoThemedMenuPopup";
 constexpr UINT kSubmenuHoverTimerId = 10;
 constexpr UINT kOutsideClickTimerId = 11;
-constexpr UINT kKeyboardPollTimerId = 12;
-constexpr UINT kKeyboardPollIntervalMs = 15;
 
 struct MenuState;
 
@@ -42,12 +40,8 @@ struct MenuState {
   bool prevRightDown = false;
   int pendingSubParentDepth = -1;
   int pendingSubItemIdx = -1;
-  bool previousEscapeDown = false;
-  bool previousUpDown = false;
-  bool previousDownDown = false;
-  bool previousLeftDown = false;
-  bool previousRightDown = false;
-  bool previousEnterDown = false;
+  HWND previousForeground = nullptr;
+  bool restoreForegroundOnDismiss = true;
 };
 
 void CloseLevelsFrom(MenuState &st, size_t fromDepth) {
@@ -153,13 +147,14 @@ MenuLevel *CreateMenuLevel(MenuState &st, const std::vector<ThemedMenuItem> &ite
   draw::ClampRectToMonitorWorkArea(rc);
 
   RegisterMenuClass(st.hInst);
-  lvl->hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, kMenuClassName,
-                              L"", WS_POPUP, rc.left, rc.top, lvl->width, lvl->height, nullptr,
-                              nullptr, st.hInst, lvl.get());
+  const DWORD exStyle =
+      WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (lvl->depth == 0 ? 0UL : WS_EX_NOACTIVATE);
+  lvl->hwnd = CreateWindowExW(exStyle, kMenuClassName, L"", WS_POPUP, rc.left, rc.top,
+                              lvl->width, lvl->height, nullptr, nullptr, st.hInst, lvl.get());
   if (!lvl->hwnd)
     return nullptr;
 
-  ShowWindow(lvl->hwnd, SW_SHOWNOACTIVATE);
+  ShowWindow(lvl->hwnd, lvl->depth == 0 ? SW_SHOW : SW_SHOWNOACTIVATE);
   UpdateWindow(lvl->hwnd);
   MenuLevel *raw = lvl.get();
   st.levels.push_back(std::move(lvl));
@@ -224,29 +219,6 @@ bool HandleMenuKey(MenuState &st, UINT key) {
   return false;
 }
 
-void PollKeyboard(MenuState &st) {
-  struct KeyBinding {
-    int virtualKey;
-    bool *previousDown;
-  };
-  KeyBinding keys[] = {
-      {VK_ESCAPE, &st.previousEscapeDown}, {VK_UP, &st.previousUpDown},
-      {VK_DOWN, &st.previousDownDown},     {VK_LEFT, &st.previousLeftDown},
-      {VK_RIGHT, &st.previousRightDown},   {VK_RETURN, &st.previousEnterDown},
-  };
-
-  for (const auto &key : keys) {
-    const bool isDown = (GetAsyncKeyState(key.virtualKey) & 0x8000) != 0;
-    if (isDown && !*key.previousDown) {
-      HandleMenuKey(st, static_cast<UINT>(key.virtualKey));
-      if (!st.running) {
-        return;
-      }
-    }
-    *key.previousDown = isDown;
-  }
-}
-
 void OpenSubmenuIfNeeded(MenuLevel *lvl, int idx) {
   if (!lvl || !lvl->state)
     return;
@@ -289,7 +261,12 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 
   switch (msg) {
   case WM_MOUSEACTIVATE:
-    return MA_NOACTIVATE;
+    return lvl->depth == 0 ? MA_ACTIVATE : MA_NOACTIVATE;
+  case WM_KEYDOWN:
+    if (lvl->depth == 0 && HandleMenuKey(st, static_cast<UINT>(wParam))) {
+      return 0;
+    }
+    break;
   case WM_ERASEBKGND:
     return 1;
   case WM_MOUSEMOVE: {
@@ -332,12 +309,6 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
       if (st.pendingSubParentDepth == lvl->depth) {
         OpenSubmenuIfNeeded(lvl, st.pendingSubItemIdx);
       }
-    } else if (wParam == kKeyboardPollTimerId && lvl->depth == 0) {
-      // The top bar and its themed popups are intentionally WS_EX_NOACTIVATE.
-      // They therefore cannot reliably receive WM_KEYDOWN. Poll real key state
-      // on the owner thread so Escape and arrow/Enter navigation still work
-      // without stealing focus from the current text-input application.
-      PollKeyboard(st);
     }
     return 0;
   case WM_LBUTTONUP: {
@@ -463,8 +434,7 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
   if (st.dpi == 0)
     st.dpi = 96;
   st.font = draw::CreateUiFont(st.dpi, 10, FW_NORMAL, L"Segoe UI");
-  st.prevLeftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-  st.prevRightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+  st.previousForeground = GetForegroundWindow();
 
   MenuLevel *root = CreateMenuLevel(st, items, anchor, alignBottom, minWidthPx, nullptr);
   if (!root || !root->hwnd) {
@@ -472,15 +442,18 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
     return 0;
   }
 
+  if (!SetForegroundWindow(root->hwnd) || GetForegroundWindow() != root->hwnd) {
+    CloseLevelsFrom(st, 0);
+    if (st.font) {
+      DeleteObject(st.font);
+    }
+    return 0;
+  }
+  SetFocus(root->hwnd);
   SetTimer(root->hwnd, kOutsideClickTimerId, 20, nullptr);
-  SetTimer(root->hwnd, kKeyboardPollTimerId, kKeyboardPollIntervalMs, nullptr);
 
   MSG msg{};
   while (st.running && GetMessageW(&msg, nullptr, 0, 0) > 0) {
-    // Keyboard interaction is handled once by the root timer's edge-triggered
-    // GetAsyncKeyState polling. Do not also dispatch WM_KEYDOWN here, or a
-    // focused popup could process the same physical key twice.
-
     const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
     const bool rightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
     if ((leftDown && !st.prevLeftDown) || (rightDown && !st.prevRightDown)) {
@@ -488,6 +461,7 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
       GetCursorPos(&pt);
       if (!IsPointInAnyMenu(st, pt)) {
         st.running = false;
+        st.restoreForegroundOnDismiss = false;
       }
     }
     st.prevLeftDown = leftDown;
@@ -501,7 +475,13 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
     PostQuitMessage(static_cast<int>(msg.wParam));
   }
 
+  const bool menuHadForeground = GetForegroundWindow() == root->hwnd;
+  const HWND previousForeground = st.previousForeground;
   CloseLevelsFrom(st, 0);
+  if (menuHadForeground && st.restoreForegroundOnDismiss && previousForeground &&
+      IsWindow(previousForeground)) {
+    SetForegroundWindow(previousForeground);
+  }
   if (st.font) {
     DeleteObject(st.font);
   }

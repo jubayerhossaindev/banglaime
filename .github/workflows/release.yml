@@ -196,9 +196,36 @@ jobs:
           }
 
           $seenFiles = @{}
+          $stagingRoot = [IO.Path]::GetFullPath($staging).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+          $seenPaths = @{}
           foreach ($file in $validatedFiles) {
             if ($file.SPDXID -notmatch '^SPDXRef-[A-Za-z0-9.-]+$') {
               throw "Invalid SPDX file identifier: $($file.SPDXID)"
+            }
+            if ([string]::IsNullOrWhiteSpace($file.fileName) -or
+                -not $file.fileName.StartsWith('./', [StringComparison]::Ordinal) -or
+                $file.fileName.Contains('\')) {
+              throw "Invalid SPDX relative file path: $($file.fileName)"
+            }
+            $relativePath = $file.fileName.Substring(2)
+            $pathParts = $relativePath.Split('/')
+            if ([string]::IsNullOrWhiteSpace($relativePath) -or
+                $pathParts -contains '..' -or $pathParts -contains '.') {
+              throw "Unsafe or empty SPDX relative file path: $($file.fileName)"
+            }
+            $absolutePath = [IO.Path]::GetFullPath((Join-Path $staging $relativePath.Replace('/', [IO.Path]::DirectorySeparatorChar)))
+            if (-not $absolutePath.StartsWith($stagingRoot, [StringComparison]::OrdinalIgnoreCase) -or
+                -not (Test-Path -LiteralPath $absolutePath -PathType Leaf)) {
+              throw "SPDX file path escapes the staged directory or is missing: $($file.fileName)"
+            }
+            if ($seenPaths.ContainsKey($file.fileName)) {
+              throw "Duplicate SPDX file path: $($file.fileName)"
+            }
+            $seenPaths[$file.fileName] = $true
+            $licenseInfo = @($file.licenseInfoInFile)
+            if ($licenseInfo.Count -eq 0 -or $licenseInfo -contains $null -or
+                $licenseInfo -contains '') {
+              throw "SPDX file is missing required licenseInfoInFile: $($file.fileName)"
             }
             if ($seenFiles.ContainsKey($file.SPDXID)) {
               throw "Duplicate SPDX file identifier: $($file.SPDXID)"
@@ -213,6 +240,12 @@ jobs:
                 $sha256Checksums[0].checksumValue -notmatch '^[a-f0-9]{64}$') {
               throw "Invalid or missing required SHA-1 / SHA-256 checksums for: $($file.fileName)"
             }
+            $expectedSha1 = (Get-FileHash -LiteralPath $absolutePath -Algorithm SHA1).Hash.ToLowerInvariant()
+            $expectedSha256 = (Get-FileHash -LiteralPath $absolutePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($sha1Checksums[0].checksumValue -ne $expectedSha1 -or
+                $sha256Checksums[0].checksumValue -ne $expectedSha256) {
+              throw "SBOM checksums do not match the staged release file: $($file.fileName)"
+            }
             if (-not (@($validatedRelationships | Where-Object {
               $_.spdxElementId -eq $packageId -and
               $_.relationshipType -eq 'CONTAINS' -and
@@ -226,6 +259,11 @@ jobs:
           if ($packageFileIds.Count -ne $validatedFiles.Count -or
               @($packageFileIds | Select-Object -Unique).Count -ne $packageFileIds.Count) {
             throw 'SBOM package hasFiles does not match the complete unique file inventory.'
+          }
+          foreach ($file in $validatedFiles) {
+            if ($packageFileIds -notcontains $file.SPDXID) {
+              throw "SBOM package hasFiles omits the staged file: $($file.SPDXID)"
+            }
           }
 
           Write-Host "PASS: SPDX 2.3 package SBOM validated with $($validatedFiles.Count) staged files."

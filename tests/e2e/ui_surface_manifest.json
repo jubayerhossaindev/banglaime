@@ -51,7 +51,9 @@
         "keyboard-navigation",
         "escape-dismissal",
         "focus-and-hit-targets",
-        "no-offscreen-menu"
+        "no-offscreen-menu",
+        "keyboard-focus-restoration",
+        "no-keyboard-input-leak"
       ],
       "execution_status": "PARTIAL_AUTOMATION"
     },
@@ -79,7 +81,7 @@
         "remember-layout",
         "start-with-windows",
         "start-as-dropdown",
-        "switch-mode-dropdown",
+        "switch-mode-fixed-readonly",
         "theme-dropdown-all-10",
         "show-candidate",
         "next-word",
@@ -278,7 +280,9 @@
         "keyboard-parity",
         "dismissal",
         "no-screen-edge-overflow",
-        "menu-item-accessibility"
+        "menu-item-accessibility",
+        "keyboard-focus-restoration",
+        "no-keyboard-input-leak"
       ],
       "execution_status": "PARTIAL_AUTOMATION"
     },
@@ -373,14 +377,16 @@
         "window launch and screenshot",
         "shield toggle reversible click",
         "layout/tools/close popup open and Escape dismissal",
-        "existing physical Top Bar click-to-typing report ingested for five layouts and five desktop targets"
+        "existing physical Top Bar click-to-typing report ingested for five layouts and five desktop targets",
+        "keyboard Down+Enter selection with prior foreground restoration and no key leakage into Notepad"
       ],
       "settings": [
         "four tab selection and screenshots",
         "interface/general/input reversible checkbox hit-zone clicks",
         "ten theme draft selections with screenshots",
-        "start-as/switching-mode/orientation/shortcut popup Escape",
-        "topbar slider endpoint clicks",
+        "Start As/orientation/shortcut dropdown Escape dismissal",
+        "Global (All Windows) fixed read-only switching-mode display and noninteractive assertion",
+        "Topbar slider endpoint clicks",
         "Cancel dismissal"
       ],
       "osk": [
@@ -393,10 +399,14 @@
         "close dismissal"
       ],
       "layout-editor": [
-        "standard edit controls located by resource ID",
+        "standard edit controls located by resource ID and cross-process set/readback",
         "live test input set/readback and screenshot",
         "five layout pills clicked and captured",
         "empty/partial auto-correct rule validation views",
+        "valid custom rule persisted and JSON read back",
+        "activate Borno and verify new custom rule in live TSF",
+        "update existing custom rule without duplicate JSON keys",
+        "verify updated custom rule is reloaded live without restarting client",
         "Escape dismissal"
       ],
       "synctype": [
@@ -418,6 +428,10 @@
       ],
       "themed-menu": [
         "Top Bar layout/tools/close menu open, capture and Escape dismissal"
+      ],
+      "themedMenu": [
+        "Top Bar layout/tools/close menu open, capture and Escape dismissal",
+        "root keyboard Down+Enter selection, focus acquisition and restoration to previous input window"
       ]
     },
     "not_yet_executed": [
@@ -426,11 +440,11 @@
       "Topbar quick-theme selection of all ten themes and theme propagation across every window",
       "All supported custom Layout Editor persistence and successful CRUD paths",
       "SyncType network failure/offline variants and copy failure paths",
-      "All menu keyboard combinations, submenu edge placements and all hit-target error paths",
       "Manual screenshot review and approved visual regression baselines",
       "125%, 150%, 200% DPI matrix and multi-monitor placement",
       "Control-by-control accessibility names, UIA patterns and full keyboard-only focus order",
-      "Installer lifecycle is covered by separate workflow steps, not this UI driver"
+      "Installer lifecycle is covered by separate workflow steps, not this UI driver",
+      "Submenu switching, outside-click dismissal and monitor-edge menu placement still need dedicated runtime assertions."
     ],
     "result_policy": "PASS requires a runtime assertion and evidence from the exact commit. BLOCKED/NOT RUN are not PASS. This runner may report PARTIALLY VERIFIED."
   }
