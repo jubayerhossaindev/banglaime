@@ -485,6 +485,12 @@ function Invoke-LayoutEditorAudit($w){
   if($updateKeyReadback -cne $ruleKey -or $updateValueReadback -cne "পরীক্ষা-সংশোধিত"){
    throw "Layout Editor edit-control readback mismatch before rule update."
   }
+  $reloadPattern="Reloaded changed per-user auto-correct dictionary"
+  $reloadCountBeforeUpdate=0
+  if(Test-Path -LiteralPath $script:TsfDiagnosticLogPath){
+   $traceBeforeUpdate=[IO.File]::ReadAllText($script:TsfDiagnosticLogPath)
+   $reloadCountBeforeUpdate=([regex]::Matches($traceBeforeUpdate,[regex]::Escape($reloadPattern))).Count
+  }
   Click-Dip $w 499 311
   Start-Sleep -Milliseconds 350
   $jsonText=[IO.File]::ReadAllText($customDictionaryPath,[Text.Encoding]::UTF8)
@@ -503,12 +509,6 @@ function Invoke-LayoutEditorAudit($w){
    }
   }finally{$document.Dispose()}
   Add-Result "LAYOUT-EDITOR-RULE-UPDATE" "Layout Editor updates an existing custom rule safely" "PASS" "Existing rule value updated in place with exactly one JSON object key."
-  $reloadPattern="Reloaded changed per-user auto-correct dictionary"
-  $reloadCountBeforeUpdate=0
-  if(Test-Path -LiteralPath $script:TsfDiagnosticLogPath){
-   $traceBeforeUpdate=[IO.File]::ReadAllText($script:TsfDiagnosticLogPath)
-   $reloadCountBeforeUpdate=([regex]::Matches($traceBeforeUpdate,[regex]::Escape($reloadPattern))).Count
-  }
   [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")|Out-Null
   [BanglaAuditNative]::FocusControl($testInputEdit.ToInt64())
   foreach($character in $ruleKey.ToCharArray()){
