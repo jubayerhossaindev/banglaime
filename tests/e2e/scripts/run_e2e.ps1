@@ -96,8 +96,19 @@ if($typingFail -gt 0){throw "Existing desktop/Top Bar typing evidence is incompl
 
 # Execute the native UI driver on this same disposable interactive user session.
 $uiScript=Join-Path $PSScriptRoot "audit_native_surfaces.ps1"
-$uiReport=& $uiScript -SubornoExePath $SubornoExePath -ArtifactDirectory $ArtifactDirectory -CommitSha $CommitSha -IsolatedRunnerConfirmed
-if($null -eq $uiReport -or -not $uiReport.assessment){throw "Native UI driver did not return a machine-readable report."}
+# The audit driver also writes screenshots, UIA snapshots, and other diagnostic
+# objects to the success stream. Select its final structured summary explicitly
+# rather than assuming that every emitted object has an 'assessment' property.
+$uiOutput=@(& $uiScript -SubornoExePath $SubornoExePath -ArtifactDirectory $ArtifactDirectory -CommitSha $CommitSha -IsolatedRunnerConfirmed)
+$uiReport=$uiOutput |
+  Where-Object {
+    $null -ne $_ -and
+    $null -ne $_.PSObject.Properties["assessment"] -and
+    $null -ne $_.PSObject.Properties["counts"] -and
+    $null -ne $_.PSObject.Properties["total"]
+  } |
+  Select-Object -Last 1
+if($null -eq $uiReport){throw "Native UI driver did not return a structured audit summary. Output objects: $($uiOutput.Count)."}
 
 $summary=[pscustomobject]@{
   repository="jubayerhossaindev/banglaime"
