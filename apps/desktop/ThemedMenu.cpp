@@ -14,6 +14,8 @@ namespace {
 constexpr wchar_t kMenuClassName[] = L"SubornoThemedMenuPopup";
 constexpr UINT kSubmenuHoverTimerId = 10;
 constexpr UINT kOutsideClickTimerId = 11;
+constexpr UINT kKeyboardPollTimerId = 12;
+constexpr UINT kKeyboardPollIntervalMs = 15;
 
 struct MenuState;
 
@@ -40,6 +42,12 @@ struct MenuState {
   bool prevRightDown = false;
   int pendingSubParentDepth = -1;
   int pendingSubItemIdx = -1;
+  bool previousEscapeDown = false;
+  bool previousUpDown = false;
+  bool previousDownDown = false;
+  bool previousLeftDown = false;
+  bool previousRightDown = false;
+  bool previousEnterDown = false;
 };
 
 void CloseLevelsFrom(MenuState &st, size_t fromDepth) {
@@ -158,6 +166,85 @@ MenuLevel *CreateMenuLevel(MenuState &st, const std::vector<ThemedMenuItem> &ite
   return raw;
 }
 
+bool HandleMenuKey(MenuState &st, UINT key) {
+  if (key == VK_ESCAPE) {
+    st.running = false;
+    return true;
+  }
+
+  if (st.levels.empty()) {
+    return false;
+  }
+
+  MenuLevel *active = st.levels.back().get();
+  const int count = static_cast<int>(active->items->size());
+  if ((key == VK_DOWN || key == VK_UP) && count > 0) {
+    const int step = (key == VK_DOWN) ? 1 : -1;
+    int next = active->hoveredIdx;
+    for (int k = 0; k < count; ++k) {
+      next = (next + step + count) % count;
+      if (!(*active->items)[static_cast<size_t>(next)].separator) {
+        active->hoveredIdx = next;
+        InvalidateRect(active->hwnd, nullptr, FALSE);
+        break;
+      }
+    }
+    return true;
+  }
+
+  if (key == VK_RIGHT) {
+    if (active->hoveredIdx >= 0) {
+      OpenSubmenuIfNeeded(active, active->hoveredIdx);
+    }
+    return true;
+  }
+
+  if (key == VK_LEFT) {
+    if (st.levels.size() > 1) {
+      CloseLevelsFrom(st, st.levels.size() - 1);
+    }
+    return true;
+  }
+
+  if (key == VK_RETURN) {
+    if (active->hoveredIdx >= 0 && active->hoveredIdx < count) {
+      const auto &item = (*active->items)[static_cast<size_t>(active->hoveredIdx)];
+      if (!item.children.empty()) {
+        OpenSubmenuIfNeeded(active, active->hoveredIdx);
+      } else {
+        st.selectedId = item.id;
+        st.running = false;
+      }
+    }
+    return true;
+  }
+
+  return false;
+}
+
+void PollKeyboard(MenuState &st) {
+  struct KeyBinding {
+    int virtualKey;
+    bool *previousDown;
+  };
+  KeyBinding keys[] = {
+      {VK_ESCAPE, &st.previousEscapeDown}, {VK_UP, &st.previousUpDown},
+      {VK_DOWN, &st.previousDownDown},     {VK_LEFT, &st.previousLeftDown},
+      {VK_RIGHT, &st.previousRightDown},   {VK_RETURN, &st.previousEnterDown},
+  };
+
+  for (const auto &key : keys) {
+    const bool isDown = (GetAsyncKeyState(key.virtualKey) & 0x8000) != 0;
+    if (isDown && !*key.previousDown) {
+      HandleMenuKey(st, static_cast<UINT>(key.virtualKey));
+      if (!st.running) {
+        return;
+      }
+    }
+    *key.previousDown = isDown;
+  }
+}
+
 void OpenSubmenuIfNeeded(MenuLevel *lvl, int idx) {
   if (!lvl || !lvl->state)
     return;
@@ -243,6 +330,12 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
       if (st.pendingSubParentDepth == lvl->depth) {
         OpenSubmenuIfNeeded(lvl, st.pendingSubItemIdx);
       }
+    } else if (wParam == kKeyboardPollTimerId && lvl->depth == 0) {
+      // The top bar and its themed popups are intentionally WS_EX_NOACTIVATE.
+      // They therefore cannot reliably receive WM_KEYDOWN. Poll real key state
+      // on the owner thread so Escape and arrow/Enter navigation still work
+      // without stealing focus from the current text-input application.
+      PollKeyboard(st);
     }
     return 0;
   case WM_LBUTTONUP: {
@@ -378,56 +471,12 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
   }
 
   SetTimer(root->hwnd, kOutsideClickTimerId, 20, nullptr);
+  SetTimer(root->hwnd, kKeyboardPollTimerId, kKeyboardPollIntervalMs, nullptr);
 
   MSG msg{};
   while (st.running && GetMessageW(&msg, nullptr, 0, 0) > 0) {
-    if (msg.message == WM_KEYDOWN) {
-      if (msg.wParam == VK_ESCAPE) {
-        st.running = false;
-        break;
-      }
-      if ((msg.wParam == VK_DOWN || msg.wParam == VK_UP) && !st.levels.empty()) {
-        MenuLevel *active = st.levels.back().get();
-        const int count = static_cast<int>(active->items->size());
-        if (count > 0) {
-          const int step = (msg.wParam == VK_DOWN) ? 1 : -1;
-          int next = active->hoveredIdx;
-          for (int k = 0; k < count; ++k) {
-            next = (next + step + count) % count;
-            if (!(*active->items)[static_cast<size_t>(next)].separator) {
-              active->hoveredIdx = next;
-              InvalidateRect(active->hwnd, nullptr, FALSE);
-              break;
-            }
-          }
-        }
-        continue;
-      }
-      if (msg.wParam == VK_RIGHT && !st.levels.empty()) {
-        MenuLevel *active = st.levels.back().get();
-        if (active->hoveredIdx >= 0) {
-          OpenSubmenuIfNeeded(active, active->hoveredIdx);
-        }
-        continue;
-      }
-      if (msg.wParam == VK_LEFT && st.levels.size() > 1) {
-        CloseLevelsFrom(st, st.levels.size() - 1);
-        continue;
-      }
-      if (msg.wParam == VK_RETURN && !st.levels.empty()) {
-        MenuLevel *active = st.levels.back().get();
-        if (active->hoveredIdx >= 0 &&
-            active->hoveredIdx < static_cast<int>(active->items->size())) {
-          const auto &it = (*active->items)[static_cast<size_t>(active->hoveredIdx)];
-          if (!it.children.empty()) {
-            OpenSubmenuIfNeeded(active, active->hoveredIdx);
-          } else {
-            st.selectedId = it.id;
-            st.running = false;
-          }
-        }
-        continue;
-      }
+    if (msg.message == WM_KEYDOWN && HandleMenuKey(st, static_cast<UINT>(msg.wParam))) {
+      continue;
     }
 
     const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
