@@ -527,7 +527,7 @@ jobs:
           }
 
           Write-Host "Starting isolated native audit: Top Bar, Settings, OSK, Layout Editor, SyncType, About and License."
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "tests\e2e\scripts\run_e2e.ps1" -SubornoExePath $subornoExe -ArtifactDirectory $artifactDir -TypingReportPath $typingReport -TopbarTypingReportPath $topbarReport -CommitSha $env:GITHUB_SHA -IsolatedRunnerConfirmed
+          & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "tests\e2e\scripts\run_e2e.ps1" -SubornoExePath $subornoExe -ArtifactDirectory $artifactDir -TypingReportPath $typingReport -TopbarTypingReportPath $topbarReport -CommitSha $env:GITHUB_SHA -IsolatedRunnerConfirmed
 
           if ($LASTEXITCODE -ne 0) {
             if (Test-Path (Join-Path $artifactDir "report.md")) {
