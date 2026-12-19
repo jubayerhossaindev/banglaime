@@ -1,5 +1,6 @@
 add_executable(Suborno WIN32
   main.cpp
+  AccessibilityProvider.cpp
   "${CMAKE_SOURCE_DIR}/src/platform/windows/tsf/Globals.cpp"
   "${CMAKE_SOURCE_DIR}/src/platform/windows/tsf/SettingsStore.cpp"
   "${CMAKE_SOURCE_DIR}/src/platform/windows/registry/RegKey.cpp"
@@ -30,7 +31,7 @@ set_target_properties(Suborno PROPERTIES
 )
 target_link_libraries(Suborno PRIVATE
   suborno_engine suborno_tsf_support
-  user32 gdi32 shell32 advapi32 comctl32 ole32 oleaut32 ws2_32
+  user32 gdi32 shell32 advapi32 comctl32 ole32 oleaut32 uiautomationcore ws2_32
 )
 suborno_configure_cpp_target(Suborno)
 
