@@ -509,6 +509,13 @@ function Invoke-LayoutEditorAudit($w){
    $traceBeforeUpdate=[IO.File]::ReadAllText($script:TsfDiagnosticLogPath)
    $reloadCountBeforeUpdate=([regex]::Matches($traceBeforeUpdate,[regex]::Escape($reloadPattern))).Count
   }
+  [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")|Out-Null
+  [BanglaAuditNative]::FocusControl($testInputEdit.ToInt64())
+  foreach($character in $ruleKey.ToCharArray()){
+   $virtualKey=[byte][char]([char]::ToUpperInvariant($character))
+   [BanglaAuditNative]::PressKey($virtualKey)
+  }
+  [BanglaAuditNative]::PressKey(0x20)
   Start-Sleep -Milliseconds 350
   if(-not (Test-Path -LiteralPath $script:TsfDiagnosticLogPath)){
    throw "TSF activation diagnostics were not produced; cannot verify the runtime dictionary reload."
@@ -518,14 +525,6 @@ function Invoke-LayoutEditorAudit($w){
   if($reloadCountAfterUpdate -le $reloadCountBeforeUpdate){
    throw "TSF did not log a successful dictionary reload after the rule update. See $script:TsfDiagnosticLogPath."
   }
-  [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")|Out-Null
-  [BanglaAuditNative]::FocusControl($testInputEdit.ToInt64())
-  foreach($character in $ruleKey.ToCharArray()){
-   $virtualKey=[byte][char]([char]::ToUpperInvariant($character))
-   [BanglaAuditNative]::PressKey($virtualKey)
-  }
-  [BanglaAuditNative]::PressKey(0x20)
-  Start-Sleep -Milliseconds 350
   $updatedRuntimeText=[BanglaAuditNative]::GetText($testInputEdit.ToInt64())
   if($updatedRuntimeText -notmatch "পরীক্ষা-সংশোধিত"){
    throw "The live TSF engine did not reload the updated custom rule. Actual text: '$updatedRuntimeText'."
