@@ -181,9 +181,21 @@ function Save-UIA($w,[string]$name){
   while($queue.Count){
    if($nodes.Count -ge 400){$truncated=$true;break}
    $v=$queue.Dequeue();$c=$v.e.Current;$r=$c.BoundingRectangle
-   $invokeAvailable=$false
-   if($v.d -gt 0){try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$invokeAvailable=$true}catch{}}
-   $nodes.Add([pscustomobject]@{depth=$v.d;name=[string]$c.Name;automation_id=[string]$c.AutomationId;control_type=[string]$c.ControlType.ProgrammaticName;class_name=[string]$c.ClassName;enabled=[bool]$c.IsEnabled;offscreen=[bool]$c.IsOffscreen;keyboard_focusable=[bool]$c.IsKeyboardFocusable;invoke_available=$invokeAvailable;bounds=@{x=$r.X;y=$r.Y;width=$r.Width;height=$r.Height}})|Out-Null
+   $labeledByName=""
+   try{$labelElement=$v.e.Current.LabeledBy;if($null -ne $labelElement){$labeledByName=[string]$labelElement.Current.Name}}catch{}
+   $accessibleName=[string]$c.Name
+   if([string]::IsNullOrWhiteSpace($accessibleName) -and -not [string]::IsNullOrWhiteSpace($labeledByName)){$accessibleName=$labeledByName}
+   $invokeAvailable=$false;$valueAvailable=$false;$textAvailable=$false
+   if($v.d -gt 0){
+    if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit){
+     try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);$valueAvailable=$true}catch{}
+     try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);$textAvailable=$true}catch{}
+    }elseif($c.ControlType -ne [System.Windows.Automation.ControlType]::Text){
+     try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$invokeAvailable=$true}catch{}
+    }
+   }
+   $patternAvailable=$invokeAvailable -or $valueAvailable -or $textAvailable -or ($c.ControlType -eq [System.Windows.Automation.ControlType]::Text)
+   $nodes.Add([pscustomobject]@{depth=$v.d;name=$accessibleName;labeled_by=$labeledByName;automation_id=[string]$c.AutomationId;control_type=[string]$c.ControlType.ProgrammaticName;class_name=[string]$c.ClassName;enabled=[bool]$c.IsEnabled;offscreen=[bool]$c.IsOffscreen;keyboard_focusable=[bool]$c.IsKeyboardFocusable;invoke_available=$invokeAvailable;value_available=$valueAvailable;text_available=$textAvailable;pattern_available=$patternAvailable;bounds=@{x=$r.X;y=$r.Y;width=$r.Width;height=$r.Height}})|Out-Null
    if($v.d -ge 9){continue}
    try{$ch=$walker.GetFirstChild($v.e);while($null -ne $ch){$queue.Enqueue([pscustomobject]@{e=$ch;d=$v.d+1});$ch=$walker.GetNextSibling($ch)}}catch{$script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$_.Exception.Message})|Out-Null}
   }
@@ -191,17 +203,23 @@ function Save-UIA($w,[string]$name){
   $data|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $file -Encoding UTF8
   $descendants=@($nodes|Where-Object{$_.depth -gt 0})
   $unnamed=@($descendants|Where-Object{[string]::IsNullOrWhiteSpace($_.name)})
-  $invalidBounds=@($descendants|Where-Object{$_.bounds.width -le 0 -or $_.bounds.height -le 0})
-  $missingInvoke=@($descendants|Where-Object{-not $_.invoke_available}).Count
+  $invalidBounds=@($descendants|Where-Object{
+   $_.bounds.width -le 0 -or $_.bounds.height -le 0 -or
+   [double]::IsNaN([double]$_.bounds.x) -or [double]::IsNaN([double]$_.bounds.y) -or
+   [double]::IsNaN([double]$_.bounds.width) -or [double]::IsNaN([double]$_.bounds.height) -or
+   [double]::IsInfinity([double]$_.bounds.x) -or [double]::IsInfinity([double]$_.bounds.y) -or
+   [double]::IsInfinity([double]$_.bounds.width) -or [double]::IsInfinity([double]$_.bounds.height)
+  })
+  $missingPatterns=@($descendants|Where-Object{-not $_.pattern_available}).Count
   if($descendants.Count -eq 0){
    $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue="UIA provider exposed no child controls."})|Out-Null
    Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "FAIL" "UIA provider exposed only the window root; actionable controls are missing." 0 @($file)
-  }elseif($unnamed.Count -gt 0 -or $invalidBounds.Count -gt 0 -or $missingInvoke -gt 0){
-   $details="children=$($descendants.Count); unnamed=$($unnamed.Count); invalidBounds=$($invalidBounds.Count); missingInvoke=$missingInvoke"
+  }elseif($unnamed.Count -gt 0 -or $invalidBounds.Count -gt 0 -or $missingPatterns -gt 0){
+   $details="children=$($descendants.Count); unnamed=$($unnamed.Count); invalidBounds=$($invalidBounds.Count); missingPatterns=$missingPatterns"
    $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$details})|Out-Null
    Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "FAIL" ("UIA child contract failed: "+$details) 0 @($file)
   }else{
-   Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "PASS" "Exposed $($descendants.Count) named child controls with valid bounds and Invoke pattern; keyboard focus and screen-reader semantics remain separate acceptance checks." 0 @($file)
+   Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "PASS" "Exposed $($descendants.Count) named/labeled controls with valid bounds and control-appropriate UIA patterns; keyboard focus and screen-reader semantics remain separate acceptance checks." 0 @($file)
   }
  }catch{$script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$_.Exception.Message})|Out-Null;Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "BLOCKED" $_.Exception.Message}
 }
