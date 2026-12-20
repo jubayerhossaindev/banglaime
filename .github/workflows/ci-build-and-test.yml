@@ -348,13 +348,7 @@ jobs:
             }
           }
 
-          # Seed user data before uninstall and verify that uninstall preserves it.
-          $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "installer-preservation-test.txt"
-          New-Item -Path "HKCU:\Software\Suborno" -Force | Out-Null
-          New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "InstallerPreservationSentinel" -Value "keep" -PropertyType String -Force | Out-Null
-          New-Item -ItemType Directory -Path (Split-Path $sentinelFile) -Force | Out-Null
-          Set-Content -LiteralPath $sentinelFile -Value "keep"
-          Write-Host "PASS: fresh 1.0.8 installed; EXE/DLL versions, COM registration, five 0x0409 profiles and preservation sentinels verified."
+          Write-Host "PASS: fresh 1.0.8 installed; EXE/DLL versions, COM registration and five 0x0409 profiles verified."
 
       - name: Verify all five layouts type under their individual English (US) TSF profiles
         shell: pwsh
@@ -662,6 +656,22 @@ jobs:
           $restartedTray.Refresh()
           if (-not $restartedTray.HasExited) { throw "Suborno did not exit after startup-command replay." }
           Write-Host "PASS: startup Run command relaunched the tray host after a clean process exit."
+
+          # Seed preservation sentinels immediately before the uninstaller runs.
+          # Desktop/TSF E2E is allowed to change application preferences as part
+          # of its scenarios; this assertion isolates the installer's uninstall
+          # contract and proves the exact values present at uninstall entry.
+          $settingsKey = "HKCU:\Software\Suborno"
+          $sentinelFile = Join-Path (Join-Path $env:APPDATA "Suborno") "installer-preservation-test.txt"
+          New-Item -Path $settingsKey -Force | Out-Null
+          New-ItemProperty -LiteralPath $settingsKey -Name "InstallerPreservationSentinel" -Value "keep" -PropertyType String -Force | Out-Null
+          New-Item -ItemType Directory -Path (Split-Path $sentinelFile) -Force | Out-Null
+          Set-Content -LiteralPath $sentinelFile -Value "keep" -Encoding UTF8
+          $sentinelValue = (Get-ItemProperty -LiteralPath $settingsKey -Name "InstallerPreservationSentinel" -ErrorAction Stop).InstallerPreservationSentinel
+          if ($sentinelValue -cne "keep" -or (Get-Content -LiteralPath $sentinelFile -Raw).Trim() -cne "keep") {
+            throw "Unable to establish per-user registry and AppData preservation sentinels immediately before uninstall."
+          }
+          Write-Host "PASS: registry and AppData preservation sentinels are present immediately before uninstall."
 
           $uninstaller = Join-Path $installDir "unins000.exe"
           $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"
