@@ -252,8 +252,7 @@ public:
     }
 
     const AccessibilityElement *element = Element();
-    const LONG stableId =
-        element != nullptr && element->id != 0 ? element->id : elementIndex_ + 1;
+    const LONG stableId = element != nullptr && element->id != 0 ? element->id : elementIndex_ + 1;
     LONG runtimeId[] = {UiaAppendRuntimeId, stableId};
     SAFEARRAY *array = SafeArrayCreateVector(VT_I4, 0, 2);
     if (array == nullptr) {
@@ -389,8 +388,8 @@ public:
     return S_OK;
   }
 
-  IFACEMETHODIMP GetOverrideProviderForHwnd(
-      HWND childHwnd, IRawElementProviderSimple **value) override {
+  IFACEMETHODIMP GetOverrideProviderForHwnd(HWND childHwnd,
+                                             IRawElementProviderSimple **value) override {
     if (value == nullptr) {
       return E_POINTER;
     }
@@ -401,8 +400,9 @@ public:
 
     for (size_t i = 0; i < elements_->size(); ++i) {
       if ((*elements_)[i].hwnd == childHwnd) {
-        auto *provider = new (std::nothrow) WindowAutomationProvider(
-            hwnd_, windowName_, elements_, static_cast<int>(i));
+        auto *provider =
+            new (std::nothrow) WindowAutomationProvider(
+                hwnd_, windowName_, elements_, static_cast<int>(i));
         if (provider == nullptr) {
           return E_OUTOFMEMORY;
         }
@@ -449,8 +449,7 @@ private:
   }
 
   HRESULT CreateRoot(IRawElementProviderFragment **value) noexcept {
-    auto *provider = new (std::nothrow) WindowAutomationProvider(
-        hwnd_, windowName_, elements_, -1);
+    auto *provider = new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_, -1);
     if (provider == nullptr) {
       return E_OUTOFMEMORY;
     }
@@ -459,8 +458,7 @@ private:
   }
 
   HRESULT CreateRoot(IRawElementProviderFragmentRoot **value) noexcept {
-    auto *provider =
-        new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_, -1);
+    auto *provider = new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_, -1);
     if (provider == nullptr) {
       return E_OUTOFMEMORY;
     }
@@ -503,10 +501,10 @@ bool HandleAccessibilityGetObject(HWND hwnd, WPARAM wParam, LPARAM lParam,
   }
 
   try {
-    auto sharedElements =
-        std::make_shared<const std::vector<AccessibilityElement>>(elements);
-    auto *provider = new (std::nothrow) WindowAutomationProvider(
-        hwnd, windowName, std::move(sharedElements), -1);
+    auto sharedElements = std::make_shared<const std::vector<AccessibilityElement>>(elements);
+    auto *provider =
+        new (std::nothrow) WindowAutomationProvider(
+            hwnd, windowName, std::move(sharedElements), -1);
     if (provider == nullptr) {
       result = 0;
       return true;
