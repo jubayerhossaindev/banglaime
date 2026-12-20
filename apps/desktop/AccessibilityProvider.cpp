@@ -107,9 +107,8 @@ public:
           return E_OUTOFMEMORY;
         }
       } else if (propertyId == UIA_AutomationIdPropertyId) {
-        const std::wstring id =
-            L"Suborno.Control." +
-            std::to_wstring(element->id != 0 ? element->id : elementIndex_ + 1);
+        const std::wstring id = L"Suborno.Control." +
+                                std::to_wstring(element->id != 0 ? element->id : elementIndex_ + 1);
         value->vt = VT_BSTR;
         value->bstrVal = SysAllocStringLen(id.data(), static_cast<UINT>(id.size()));
         if (value->bstrVal == nullptr) {
@@ -133,8 +132,7 @@ public:
             return E_OUTOFMEMORY;
           }
           value->vt = VT_UNKNOWN;
-          value->punkVal = static_cast<IUnknown *>(
-              static_cast<IRawElementProviderSimple *>(labelProvider));
+          value->punkVal = static_cast<IRawElementProviderSimple *>(labelProvider);
         }
       }
       return S_OK;
@@ -154,12 +152,10 @@ public:
       }
     } else if (propertyId == UIA_AutomationIdPropertyId) {
       value->vt = VT_BSTR;
+      const int controlId =
+          element != nullptr && element->id != 0 ? element->id : elementIndex_ + 1;
       const std::wstring id =
-          IsRoot() ? L"Suborno.Window"
-                   : L"Suborno.Control." +
-                         std::to_wstring(element != nullptr && element->id != 0
-                                             ? element->id
-                                             : elementIndex_ + 1);
+          IsRoot() ? L"Suborno.Window" : L"Suborno.Control." + std::to_wstring(controlId);
       value->bstrVal = SysAllocStringLen(id.data(), static_cast<UINT>(id.size()));
       if (value->bstrVal == nullptr) {
         value->vt = VT_EMPTY;
@@ -393,8 +389,8 @@ public:
     return S_OK;
   }
 
-  IFACEMETHODIMP GetOverrideProviderForHwnd(HWND childHwnd,
-                                             IRawElementProviderSimple **value) override {
+  IFACEMETHODIMP GetOverrideProviderForHwnd(
+      HWND childHwnd, IRawElementProviderSimple **value) override {
     if (value == nullptr) {
       return E_POINTER;
     }
@@ -405,9 +401,8 @@ public:
 
     for (size_t i = 0; i < elements_->size(); ++i) {
       if ((*elements_)[i].hwnd == childHwnd) {
-        auto *provider =
-            new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_,
-                                                        static_cast<int>(i));
+        auto *provider = new (std::nothrow) WindowAutomationProvider(
+            hwnd_, windowName_, elements_, static_cast<int>(i));
         if (provider == nullptr) {
           return E_OUTOFMEMORY;
         }
@@ -454,8 +449,8 @@ private:
   }
 
   HRESULT CreateRoot(IRawElementProviderFragment **value) noexcept {
-    auto *provider =
-        new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_, -1);
+    auto *provider = new (std::nothrow) WindowAutomationProvider(
+        hwnd_, windowName_, elements_, -1);
     if (provider == nullptr) {
       return E_OUTOFMEMORY;
     }
@@ -508,9 +503,10 @@ bool HandleAccessibilityGetObject(HWND hwnd, WPARAM wParam, LPARAM lParam,
   }
 
   try {
-    auto sharedElements = std::make_shared<const std::vector<AccessibilityElement>>(elements);
-    auto *provider =
-        new (std::nothrow) WindowAutomationProvider(hwnd, windowName, std::move(sharedElements), -1);
+    auto sharedElements =
+        std::make_shared<const std::vector<AccessibilityElement>>(elements);
+    auto *provider = new (std::nothrow) WindowAutomationProvider(
+        hwnd, windowName, std::move(sharedElements), -1);
     if (provider == nullptr) {
       result = 0;
       return true;
