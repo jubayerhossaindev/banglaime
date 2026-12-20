@@ -3,7 +3,13 @@ param(
   [Parameter(Mandatory=$true)][string]$SubornoExePath,
   [Parameter(Mandatory=$true)][string]$ArtifactDirectory,
   [string]$CommitSha = $env:GITHUB_SHA,
-  [switch]$IsolatedRunnerConfirmed
+  [switch]$IsolatedRunnerConfirmed,
+  [switch]$UiaWorker,
+  [long]$WorkerHwnd = 0,
+  [string]$WorkerTitle = "",
+  [string]$WorkerSnapshotName = "",
+  [string]$WorkerResultPath = "",
+  [int]$UiaTimeoutSeconds = 30
 )
 $ErrorActionPreference="Stop"
 Set-StrictMode -Version 2.0
@@ -12,7 +18,10 @@ $SubornoExePath=(Resolve-Path -LiteralPath $SubornoExePath).Path
 $ArtifactDirectory=[IO.Path]::GetFullPath($ArtifactDirectory)
 $script:TsfDiagnosticLogPath=Join-Path $ArtifactDirectory "traces\tsf-activation.log"
 New-Item -ItemType Directory -Path (Split-Path -Parent $script:TsfDiagnosticLogPath) -Force|Out-Null
-Remove-Item -LiteralPath $script:TsfDiagnosticLogPath -Force -ErrorAction SilentlyContinue
+# A snapshot worker must not erase the primary run's accumulated TSF trace.
+if(-not $UiaWorker){
+ Remove-Item -LiteralPath $script:TsfDiagnosticLogPath -Force -ErrorAction SilentlyContinue
+}
 $env:SUBORNO_TSF_DIAGNOSTICS=$script:TsfDiagnosticLogPath
 foreach($d in @($ArtifactDirectory,(Join-Path $ArtifactDirectory "screenshots"),(Join-Path $ArtifactDirectory "uia"),(Join-Path $ArtifactDirectory "traces"))){New-Item -ItemType Directory -Path $d -Force|Out-Null}
 $script:Results=[System.Collections.Generic.List[object]]::new()
@@ -172,7 +181,7 @@ function Save-WindowShot($w,[string]$name){
  Add-Event "screenshot" $file
  return $file
 }
-function Save-UIA($w,[string]$name){
+function Save-UIA-Direct($w,[string]$name){
  $file=Join-Path (Join-Path $ArtifactDirectory "uia") $name
  if(-not $script:UIAReady){Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "BLOCKED" "UIA assemblies unavailable.";return}
  try{
@@ -300,6 +309,116 @@ function Save-UIA($w,[string]$name){
   Write-Warning "[AUDIT] UIA snapshot blocked for ${name}: $($_.Exception.Message)"
  }
 }
+# Run potentially blocking cross-process UI Automation provider calls in a killable
+# worker process. A provider hang must not freeze the whole native audit or
+# prevent the remaining desktop surfaces from being exercised.
+if($UiaWorker){
+ if($WorkerHwnd -eq 0 -or [string]::IsNullOrWhiteSpace($WorkerSnapshotName) -or [string]::IsNullOrWhiteSpace($WorkerResultPath)){
+  throw "UIA worker arguments are incomplete."
+ }
+ $workerWindow=[pscustomobject]@{Hwnd=$WorkerHwnd;Title=$WorkerTitle}
+ Save-UIA-Direct $workerWindow $WorkerSnapshotName
+ $workerSummary=[pscustomobject]@{results=@($script:Results);gaps=@($script:Gaps)}
+ $workerSummary|ConvertTo-Json -Depth 14|Set-Content -LiteralPath $WorkerResultPath -Encoding UTF8
+ exit 0
+}
+
+function Save-UIA($w,[string]$name){
+ if(-not $script:UIAReady){
+  Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "BLOCKED" "UIA assemblies unavailable."
+  return
+ }
+
+ $safeName=[regex]::Replace($name,'[^A-Za-z0-9_.-]','_')
+ $uiaDirectory=Join-Path $ArtifactDirectory "uia"
+ $workerResultPath=Join-Path $uiaDirectory ($safeName+".worker-result.json")
+ $stdoutPath=Join-Path $uiaDirectory ($safeName+".worker.stdout.log")
+ $stderrPath=Join-Path $uiaDirectory ($safeName+".worker.stderr.log")
+ foreach($oldPath in @($workerResultPath,$stdoutPath,$stderrPath)){
+  Remove-Item -LiteralPath $oldPath -Force -ErrorAction SilentlyContinue
+ }
+
+ $timer=[Diagnostics.Stopwatch]::StartNew()
+ $workerProcess=$null
+ $stdout=""
+ $stderr=""
+ try{
+  $psi=[System.Diagnostics.ProcessStartInfo]::new()
+  $psi.FileName=Join-Path $PSHOME "pwsh.exe"
+  $psi.WorkingDirectory=(Get-Location).Path
+  $psi.UseShellExecute=$false
+  $psi.CreateNoWindow=$true
+  $psi.RedirectStandardOutput=$true
+  $psi.RedirectStandardError=$true
+  $workerArguments=@(
+   "-NoProfile","-ExecutionPolicy","Bypass",
+   "-File",[IO.Path]::GetFullPath($PSCommandPath),
+   "-SubornoExePath",$SubornoExePath,
+   "-ArtifactDirectory",$ArtifactDirectory,
+   "-CommitSha",$CommitSha,
+   "-IsolatedRunnerConfirmed",
+   "-UiaWorker",
+   "-WorkerHwnd",[string][long]$w.Hwnd,
+   "-WorkerTitle",[string]$w.Title,
+   "-WorkerSnapshotName",$name,
+   "-WorkerResultPath",$workerResultPath,
+   "-UiaTimeoutSeconds",[string]$UiaTimeoutSeconds
+  )
+  foreach($argument in $workerArguments){$null=$psi.ArgumentList.Add([string]$argument)}
+
+  $workerProcess=[System.Diagnostics.Process]::new()
+  $workerProcess.StartInfo=$psi
+  if(-not $workerProcess.Start()){throw "Could not start isolated UIA worker process."}
+  $stdoutTask=$workerProcess.StandardOutput.ReadToEndAsync()
+  $stderrTask=$workerProcess.StandardError.ReadToEndAsync()
+
+  if(-not $workerProcess.WaitForExit($UiaTimeoutSeconds*1000)){
+   Write-Warning "[AUDIT] UIA worker timed out for $name after $UiaTimeoutSeconds seconds; terminating only the isolated worker."
+   try{$workerProcess.Kill()}catch{}
+   $null=$workerProcess.WaitForExit(5000)
+   if($stdoutTask.Wait(2000)){$stdout=[string]$stdoutTask.Result}else{$stdout="Worker stdout stream did not close after termination."}
+   if($stderrTask.Wait(2000)){$stderr=[string]$stderrTask.Result}else{$stderr="Worker stderr stream did not close after termination."}
+   [IO.File]::WriteAllText($stdoutPath,$stdout,[Text.UTF8Encoding]::new($false))
+   [IO.File]::WriteAllText($stderrPath,$stderr,[Text.UTF8Encoding]::new($false))
+   $details="UI Automation provider did not return within $UiaTimeoutSeconds seconds. The isolated worker was terminated; the UIA snapshot is BLOCKED, and the parent audit will continue with native interactions and later surfaces."
+   $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$details})|Out-Null
+   Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "BLOCKED" $details $timer.ElapsedMilliseconds @($stdoutPath,$stderrPath)
+   return
+  }
+
+  $null=$workerProcess.WaitForExit()
+  $stdout=$stdoutTask.GetAwaiter().GetResult()
+  $stderr=$stderrTask.GetAwaiter().GetResult()
+  [IO.File]::WriteAllText($stdoutPath,$stdout,[Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText($stderrPath,$stderr,[Text.UTF8Encoding]::new($false))
+
+  if($workerProcess.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $workerResultPath)){
+   $details="Isolated UIA worker exited with code $($workerProcess.ExitCode) without a complete result file. stdout=$stdoutPath; stderr=$stderrPath"
+   $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$details})|Out-Null
+   Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "BLOCKED" $details $timer.ElapsedMilliseconds @($stdoutPath,$stderrPath)
+   return
+  }
+
+  $workerSummary=Get-Content -Raw -LiteralPath $workerResultPath|ConvertFrom-Json
+  foreach($workerResult in @($workerSummary.results)){
+   $evidence=@()
+   if($null -ne $workerResult.evidence){$evidence=@($workerResult.evidence)}
+   Add-Result ([string]$workerResult.id) ([string]$workerResult.name) ([string]$workerResult.status) ([string]$workerResult.details) ([long]$workerResult.duration_ms) $evidence
+  }
+  foreach($gap in @($workerSummary.gaps)){
+   if($null -ne $gap){$script:Gaps.Add($gap)|Out-Null}
+  }
+  Write-Host "[AUDIT] UIA worker completed for $name in $([Math]::Round($timer.Elapsed.TotalSeconds,1))s."
+ }catch{
+  $details="Isolated UIA worker could not complete: $($_.Exception.Message)"
+  $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$details})|Out-Null
+  Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "BLOCKED" $details $timer.ElapsedMilliseconds @($stdoutPath,$stderrPath)
+  Write-Warning "[AUDIT] UIA snapshot blocked for ${name}: $details"
+ }finally{
+  if($null -ne $workerProcess){$workerProcess.Dispose()}
+ }
+}
+
 function Start-AppScenario([string]$id,[string]$arg,[string]$title){
  $existing=@(Get-Process -Name Suborno -ErrorAction SilentlyContinue);if($existing.Count){throw "Refusing to interact with pre-existing Suborno PID(s): $(@($existing|% Id)-join ', ')"}
  $script:CurrentScenario=$id;Add-Event "launch" "argument=$arg"
