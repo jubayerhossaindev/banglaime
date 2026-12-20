@@ -794,9 +794,24 @@ function Test-VSCode(
       Start-Sleep -Milliseconds 250
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      Start-Sleep -Milliseconds 300
+
+      # Close the saved editor tab before reading the backing file. VS Code can
+      # retain an exclusive handle while the tab is open, causing ReadAllText
+      # to throw IOException even though typing and saving succeeded.
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x57)
+
       $until=[DateTime]::UtcNow.AddSeconds(10);$actual=""
       do {
-        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
+        try {
+          if(Test-Path -LiteralPath $file){$actual=[IO.File]::ReadAllText($file)}
+        } catch [System.IO.IOException] {
+          # Antivirus/indexing or delayed editor teardown can briefly retain a
+          # sharing lock after Ctrl+W. Retry only this transient I/O condition.
+          if([DateTime]::UtcNow -ge $until){throw}
+          Start-Sleep -Milliseconds 250
+          continue
+        }
         if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
       } while($actual.TrimEnd() -cne $p.Expected.TrimEnd() -and [DateTime]::UtcNow -lt $until)
       if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){
