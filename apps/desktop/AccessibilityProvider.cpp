@@ -273,8 +273,7 @@ public:
       return S_OK;
     }
 
-    SAFEARRAY *roots = SafeArrayCreateVector(VT_UNKNOWN, 0,
-                                             static_cast<ULONG>(providers.size()));
+    SAFEARRAY *roots = SafeArrayCreateVector(VT_UNKNOWN, 0, static_cast<ULONG>(providers.size()));
     if (roots == nullptr) {
       for (auto *provider : providers) {
         provider->Release();
@@ -284,8 +283,8 @@ public:
 
     for (size_t i = 0; i < providers.size(); ++i) {
       LONG index = static_cast<LONG>(i);
-      const HRESULT putResult = SafeArrayPutElement(
-          roots, &index, static_cast<IUnknown *>(providers[i]));
+      const HRESULT putResult =
+          SafeArrayPutElement(roots, &index, static_cast<IUnknown *>(providers[i]));
       providers[i]->Release();
       providers[i] = nullptr;
       if (FAILED(putResult)) {
@@ -410,7 +409,7 @@ private:
     }
     auto *provider =
         new (std::nothrow)
-        WindowAutomationProvider(hwnd_, windowName_, elements_, embeddedHwnds_, index);
+            WindowAutomationProvider(hwnd_, windowName_, elements_, embeddedHwnds_, index);
     if (provider == nullptr) {
       return E_OUTOFMEMORY;
     }
