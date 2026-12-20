@@ -297,7 +297,7 @@ function Save-UIA($w,[string]$name){
  }catch{
   $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$_.Exception.Message})|Out-Null
   Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "BLOCKED" $_.Exception.Message
-  Write-Warning "[AUDIT] UIA snapshot blocked for $name: $($_.Exception.Message)"
+  Write-Warning "[AUDIT] UIA snapshot blocked for ${name}: $($_.Exception.Message)"
  }
 }
 function Start-AppScenario([string]$id,[string]$arg,[string]$title){
