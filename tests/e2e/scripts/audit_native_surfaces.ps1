@@ -206,7 +206,8 @@ function Save-UIA-Direct($w,[string]$name){
    $accessibleName=[string]$c.Name
    if([string]::IsNullOrWhiteSpace($accessibleName) -and -not [string]::IsNullOrWhiteSpace($labeledByName)){$accessibleName=$labeledByName}
    $invokeAvailable=$false;$valueAvailable=$false;$textAvailable=$false
-   $selectionItemAvailable=$false;$toggleAvailable=$false;$expandCollapseAvailable=$false
+   $selectionItemAvailable=$false;$selectionAvailable=$false;$toggleAvailable=$false
+   $expandCollapseAvailable=$false;$rangeValueAvailable=$false
    $editMultiline=$false;$editReadOnly=$false;$valuePatternRequired=$false
    if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit){
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);$textAvailable=$true}catch{}
@@ -216,27 +217,45 @@ function Save-UIA-Direct($w,[string]$name){
      $editMultiline=($editStyle -band 0x0004) -ne 0
      $editReadOnly=($editStyle -band 0x0800) -ne 0
     }
-    # Every Edit exposes TextPattern; a single-line string Edit also exposes
-    # ValuePattern. Read-only multiline Edit controls may omit ValuePattern.
+    # UIA Edit controls expose TextPattern; single-line values additionally
+    # require ValuePattern. Multiline read-only documents may omit ValuePattern.
     $valuePatternRequired=(-not $editMultiline)
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Document){
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);$textAvailable=$true}catch{}
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Button -or
-           $c.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem -or
            $c.ControlType -eq [System.Windows.Automation.ControlType]::Hyperlink){
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$invokeAvailable=$true}catch{}
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem){
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$invokeAvailable=$true}catch{}
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern);$expandCollapseAvailable=$true}catch{}
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern);$toggleAvailable=$true}catch{}
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::SplitButton){
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$invokeAvailable=$true}catch{}
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern);$expandCollapseAvailable=$true}catch{}
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::TabItem -or
            $c.ControlType -eq [System.Windows.Automation.ControlType]::RadioButton -or
-           $c.ControlType -eq [System.Windows.Automation.ControlType]::ListItem){
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::ListItem -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::TreeItem){
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern);$selectionItemAvailable=$true}catch{}
+    if($c.ControlType -eq [System.Windows.Automation.ControlType]::TreeItem){
+     try{$null=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern);$expandCollapseAvailable=$true}catch{}
+    }
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::CheckBox){
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern);$toggleAvailable=$true}catch{}
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox){
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern);$expandCollapseAvailable=$true}catch{}
-   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::TreeItem){
-    try{$null=$element.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern);$selectionItemAvailable=$true}catch{}
-    try{$null=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern);$expandCollapseAvailable=$true}catch{}
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern);$selectionAvailable=$true}catch{}
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Tab -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::List -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Tree){
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern);$selectionAvailable=$true}catch{}
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Slider -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::ProgressBar -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::ScrollBar -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Spinner){
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern);$rangeValueAvailable=$true}catch{}
    }
+
    if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit){
     $patternAvailable=$textAvailable -and (-not $valuePatternRequired -or $valueAvailable)
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Document){
@@ -244,9 +263,12 @@ function Save-UIA-Direct($w,[string]$name){
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Text){
     $patternAvailable=$true
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Button -or
-           $c.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem -or
            $c.ControlType -eq [System.Windows.Automation.ControlType]::Hyperlink){
     $patternAvailable=$invokeAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem){
+    $patternAvailable=$invokeAvailable -or $expandCollapseAvailable -or $toggleAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::SplitButton){
+    $patternAvailable=$invokeAvailable -and $expandCollapseAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::TabItem -or
            $c.ControlType -eq [System.Windows.Automation.ControlType]::RadioButton -or
            $c.ControlType -eq [System.Windows.Automation.ControlType]::ListItem){
@@ -254,11 +276,34 @@ function Save-UIA-Direct($w,[string]$name){
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::CheckBox){
     $patternAvailable=$toggleAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox){
-    $patternAvailable=$expandCollapseAvailable
+    $patternAvailable=$expandCollapseAvailable -and $selectionAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::TreeItem){
     $patternAvailable=$selectionItemAvailable -and $expandCollapseAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Tab -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::List -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Tree){
+    $patternAvailable=$selectionAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Slider -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::ProgressBar -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::ScrollBar -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Spinner){
+    $patternAvailable=$rangeValueAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Pane -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Group -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Window -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Menu -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::ToolBar -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::StatusBar -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Separator -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Custom -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Header -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::HeaderItem -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::TitleBar -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Image){
+    $patternAvailable=$true
    }else{
-    $patternAvailable=$invokeAvailable -or $valueAvailable -or $textAvailable
+    # Unknown control types fail closed; never accept an unrelated pattern.
+    $patternAvailable=$false
    }
    $nodes.Add([pscustomobject]@{
     is_descendant=$true
@@ -275,6 +320,11 @@ function Save-UIA-Direct($w,[string]$name){
     invoke_available=$invokeAvailable
     value_available=$valueAvailable
     text_available=$textAvailable
+    selection_item_available=$selectionItemAvailable
+    selection_available=$selectionAvailable
+    toggle_available=$toggleAvailable
+    expand_collapse_available=$expandCollapseAvailable
+    range_value_available=$rangeValueAvailable
     edit_multiline=$editMultiline
     edit_read_only=$editReadOnly
     value_pattern_required=$valuePatternRequired
@@ -307,7 +357,11 @@ function Save-UIA-Direct($w,[string]$name){
    [double]::IsInfinity([double]$_.bounds.x) -or [double]::IsInfinity([double]$_.bounds.y) -or
    [double]::IsInfinity([double]$_.bounds.width) -or [double]::IsInfinity([double]$_.bounds.height)
   })
-  $missingPatterns=@($descendants|Where-Object{-not $_.pattern_available}).Count
+  $missingPatternNodes=@($descendants|Where-Object{-not $_.pattern_available})
+  $missingPatterns=$missingPatternNodes.Count
+  $missingPatternSummary=@($missingPatternNodes|ForEach-Object{
+   "$($_.control_type)[$($_.automation_id)] '$($_.name)'"
+  }) -join ", "
   $missingLabels=@($descendants|Where-Object{
    $_.control_type -eq "ControlType.Edit" -and
    $_.automation_id -in @("Suborno.Control.32","Suborno.Control.34","Suborno.Control.6102") -and
@@ -321,7 +375,7 @@ function Save-UIA-Direct($w,[string]$name){
    $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue="UIA provider exposed no child controls."})|Out-Null
    Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "FAIL" "UIA provider exposed only the window root; actionable controls are missing." 0 @($file)
   }elseif($unnamed.Count -gt 0 -or $invalidBounds.Count -gt 0 -or $missingPatterns -gt 0 -or $missingLabels -gt 0 -or $misclassifiedNative -gt 0){
-   $details="children=$($descendants.Count); unnamed=$($unnamed.Count); invalidBounds=$($invalidBounds.Count); missingPatterns=$missingPatterns; missingLabels=$missingLabels; misclassifiedNative=$misclassifiedNative"
+   $details="children=$($descendants.Count); unnamed=$($unnamed.Count); invalidBounds=$($invalidBounds.Count); missingPatterns=$missingPatterns; missingPatternControls=$missingPatternSummary; missingLabels=$missingLabels; misclassifiedNative=$misclassifiedNative"
    $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$details})|Out-Null
    Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "FAIL" ("UIA child contract failed: "+$details) 0 @($file)
   }else{
@@ -498,7 +552,15 @@ function Stop-AppScenario{
 
 function Invoke-SettingsAudit($w){
  $tabs=@(@{n="General";x=74;y=70},@{n="Interface";x=74;y=114},@{n="Topbar";x=74;y=158},@{n="Input";x=74;y=202})
- foreach($t in $tabs){Click-Dip $w $t.x $t.y;Start-Sleep -Milliseconds 120;$s=Save-WindowShot $w ("settings-"+$t.n.ToLowerInvariant()+".png");Add-Result ("SETTINGS-TAB-"+$t.n.ToUpperInvariant()) ("Settings "+$t.n+" tab") "PASS" "Tab selected by physical click and captured." 0 @($s)}
+ foreach($t in $tabs){
+  Click-Dip $w $t.x $t.y
+  Start-Sleep -Milliseconds 180
+  $s=Save-WindowShot $w ("settings-"+$t.n.ToLowerInvariant()+".png")
+  Add-Result ("SETTINGS-TAB-"+$t.n.ToUpperInvariant()) ("Settings "+$t.n+" tab") "PASS" "Tab selected by physical click and captured." 0 @($s)
+  if($t.n -ne "General"){
+   Save-UIA $w ("settings-"+$t.n.ToLowerInvariant()+"-uia.json")
+  }
+ }
  Click-Dip $w 74 114
  foreach($p in @(@(250,194),@(500,194),@(220,316),@(450,316),@(260,356),@(440,356),@(250,396))){
   Click-Dip $w $p[0] $p[1];Click-Dip $w $p[0] $p[1]
