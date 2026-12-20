@@ -201,7 +201,7 @@ function Save-UIA($w,[string]$name){
      # Microsoft UIA requirements: every Edit exposes TextPattern; a
      # single-line string Edit exposes ValuePattern too. A read-only multiline
      # Edit exposes its contents through TextPattern, not ValuePattern.
-     $valuePatternRequired=(-not $editMultiline) -or (-not $editReadOnly)
+     $valuePatternRequired=(-not $editMultiline)
     }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Document){
      try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);$textAvailable=$true}catch{}
     }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Button){
