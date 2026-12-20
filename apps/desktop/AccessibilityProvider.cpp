@@ -407,9 +407,8 @@ private:
     if (!elements_ || index < 0 || index >= static_cast<int>(elements_->size())) {
       return E_INVALIDARG;
     }
-    auto *provider =
-        new (std::nothrow)
-            WindowAutomationProvider(hwnd_, windowName_, elements_, embeddedHwnds_, index);
+    auto *provider = new (std::nothrow)
+        WindowAutomationProvider(hwnd_, windowName_, elements_, embeddedHwnds_, index);
     if (provider == nullptr) {
       return E_OUTOFMEMORY;
     }
