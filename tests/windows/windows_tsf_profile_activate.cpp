@@ -5,6 +5,7 @@
 #include <array>
 #include <cwchar>
 #include <iostream>
+#include <iterator>
 #include <msctf.h>
 
 namespace {
