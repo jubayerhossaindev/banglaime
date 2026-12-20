@@ -44,6 +44,7 @@ public sealed class BanglaAuditWindow {
 }
 public static class BanglaAuditNative {
  [StructLayout(LayoutKind.Sequential)] private struct RECT{public int Left;public int Top;public int Right;public int Bottom;}
+ [StructLayout(LayoutKind.Sequential)] private struct GUITHREADINFO{public uint cbSize;public uint flags;public IntPtr hwndActive;public IntPtr hwndFocus;public IntPtr hwndCapture;public IntPtr hwndMenuOwner;public IntPtr hwndMoveSize;public IntPtr hwndCaret;public RECT rcCaret;}
  private delegate bool EnumProc(IntPtr h,IntPtr d);
  [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc cb,IntPtr d);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr h,StringBuilder s,int n);
@@ -51,6 +52,7 @@ public static class BanglaAuditNative {
  [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
  [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h,out RECT r);
  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
+ [DllImport("user32.dll",SetLastError=true)] private static extern bool GetGUIThreadInfo(uint threadId,ref GUITHREADINFO info);
  [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
  [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll", EntryPoint="ShowWindow")] private static extern bool ShowWindowNative(IntPtr h,int command);
@@ -92,6 +94,7 @@ public static class BanglaAuditNative {
  public static bool Focus(long h){return SetForegroundWindow(new IntPtr(h));}
  public static void Show(long h){ShowWindowNative(new IntPtr(h),5);}
  public static void FocusControl(long h){IntPtr target=new IntPtr(h);uint ownerPid=0;uint targetThread=GetWindowThreadProcessId(target,out ownerPid);uint currentThread=GetCurrentThreadId();bool attached=targetThread!=0 && targetThread!=currentThread && AttachThreadInput(currentThread,targetThread,true);try{SetForegroundWindow(target);SetFocus(target);}finally{if(attached)AttachThreadInput(currentThread,targetThread,false);}}
+ public static bool HasFocus(long h){IntPtr target=new IntPtr(h);uint ownerPid=0;uint threadId=GetWindowThreadProcessId(target,out ownerPid);if(threadId==0)return false;GUITHREADINFO info=new GUITHREADINFO();info.cbSize=(uint)Marshal.SizeOf(typeof(GUITHREADINFO));return GetGUIThreadInfo(threadId,ref info)&&info.hwndFocus==target;}
  public static IntPtr FirstEdit(long h){return FindWindowEx(new IntPtr(h),IntPtr.Zero,"EDIT",null);}
  public static IntPtr DialogItem(long h,int id){return GetDlgItem(new IntPtr(h),id);}
  public static bool SetText(long h,string t){
@@ -810,8 +813,10 @@ function Invoke-LayoutEditorAudit($w){
   if([int]$modeState.ImeEnabled -ne 1 -or [int]$layoutState.CurrentLayout -ne 1){
    throw "Set Active Layout did not activate/persist Borno with Bangla mode enabled."
   }
-  [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")|Out-Null
+  if(-not [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")){throw "Unable to clear the Layout Editor live test input before the custom-rule runtime check."}
+  if([BanglaAuditNative]::GetText($testInputEdit.ToInt64()) -cne ""){throw "Layout Editor live test input was not empty before the custom-rule runtime check."}
   [BanglaAuditNative]::FocusControl($testInputEdit.ToInt64())
+  if([BanglaAuditNative]::ForegroundPid() -ne $script:CurrentProcess.Id -or -not [BanglaAuditNative]::HasFocus($testInputEdit.ToInt64())){throw "Layout Editor live test input did not retain keyboard focus before the custom-rule runtime check."}
   foreach($character in $ruleKey.ToCharArray()){
    $virtualKey=[byte][char]([char]::ToUpperInvariant($character))
    [BanglaAuditNative]::PressKey($virtualKey)
