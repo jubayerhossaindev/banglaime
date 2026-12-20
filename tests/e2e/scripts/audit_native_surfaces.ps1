@@ -24,6 +24,77 @@ if(-not $UiaWorker){
 }
 $env:SUBORNO_TSF_DIAGNOSTICS=$script:TsfDiagnosticLogPath
 foreach($d in @($ArtifactDirectory,(Join-Path $ArtifactDirectory "screenshots"),(Join-Path $ArtifactDirectory "uia"),(Join-Path $ArtifactDirectory "traces"))){New-Item -ItemType Directory -Path $d -Force|Out-Null}
+
+function Invoke-PowerShellQualityGate {
+ $qualityPath=Join-Path $ArtifactDirectory "powershell-quality.json"
+ $formattedPath=Join-Path $ArtifactDirectory "audit_native_surfaces.formatted.ps1"
+ $quality=[ordered]@{
+  script=$PSCommandPath
+  generated_utc=[DateTime]::UtcNow.ToString("o")
+  powershell=$PSVersionTable.PSVersion.ToString()
+  parser=@{status="NOT RUN";error_count=0;errors=@()}
+  formatter=@{status="BLOCKED";changed=$null;candidate=$formattedPath}
+  analyzer=@{status="BLOCKED";version=$null;error_count=0;warning_count=0;diagnostics=@();reason=$null}
+ }
+ try{
+  $tokens=$null;$parseErrors=$null
+  [void][System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath,[ref]$tokens,[ref]$parseErrors)
+  $quality.parser.error_count=@($parseErrors).Count
+  $quality.parser.errors=@($parseErrors|ForEach-Object{[pscustomobject]@{message=$_.Message;line=$_.Extent.StartLineNumber;column=$_.Extent.StartColumnNumber}})
+  $quality.parser.status=if($quality.parser.error_count -eq 0){"PASS"}else{"FAIL"}
+ }catch{
+  $quality.parser.status="FAIL"
+  $quality.parser.errors=@($_.Exception.Message)
+  $quality.parser.error_count=1
+ }
+ try{
+  if(-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)){
+   if(Get-Command Install-Module -ErrorAction SilentlyContinue){
+    Install-Module -Name PSScriptAnalyzer -Repository PSGallery -Scope CurrentUser -Force -AllowClobber -ErrorAction Stop
+   }else{
+    throw "PSScriptAnalyzer is not installed and Install-Module is unavailable."
+   }
+  }
+  Import-Module PSScriptAnalyzer -ErrorAction Stop
+  $module=Get-Module PSScriptAnalyzer|Select-Object -First 1
+  $quality.analyzer.version=if($module){$module.Version.ToString()}else{"unknown"}
+  if($quality.parser.status -eq "PASS"){
+   $source=[IO.File]::ReadAllText($PSCommandPath)
+   $formatted=[string](Invoke-Formatter -ScriptDefinition $source)
+   [IO.File]::WriteAllText($formattedPath,$formatted,[Text.UTF8Encoding]::new($false))
+   $quality.formatter.changed=($formatted -cne $source)
+   $quality.formatter.status=if($quality.formatter.changed){"NEEDS_FORMAT"}else{"PASS"}
+   $diagnostics=@(Invoke-ScriptAnalyzer -Path $PSCommandPath)
+   $quality.analyzer.diagnostics=@($diagnostics|ForEach-Object{
+    [pscustomobject]@{
+     rule=$_.RuleName
+     severity=$_.Severity.ToString()
+     message=$_.Message
+     line=$_.Line
+     column=$_.Column
+    }
+   })
+   $quality.analyzer.error_count=@($diagnostics|Where-Object{$_.Severity -eq "Error"}).Count
+   $quality.analyzer.warning_count=@($diagnostics|Where-Object{$_.Severity -eq "Warning"}).Count
+   $quality.analyzer.status=if($quality.analyzer.error_count -eq 0){"PASS"}else{"FAIL"}
+  }else{
+   $quality.formatter.status="BLOCKED"
+   $quality.analyzer.status="BLOCKED"
+   $quality.analyzer.reason="PowerShell parser reported syntax errors; formatting and static analysis were not attempted."
+  }
+ }catch{
+  $quality.formatter.status="BLOCKED"
+  $quality.analyzer.status="BLOCKED"
+  $quality.analyzer.reason=$_.Exception.Message
+ }
+ $quality|ConvertTo-Json -Depth 12|Set-Content -LiteralPath $qualityPath -Encoding UTF8
+ Write-Host "POWERSHELL QUALITY: parser=$($quality.parser.status); formatter=$($quality.formatter.status); PSScriptAnalyzer=$($quality.analyzer.status); errors=$($quality.analyzer.error_count); warnings=$($quality.analyzer.warning_count)."
+ Write-Host "PowerShell quality evidence: $qualityPath"
+ if($quality.formatter.status -eq "NEEDS_FORMAT"){
+  Write-Host "Formatted candidate written to $formattedPath; source was not silently rewritten by the test runner."
+ }
+}
+if(-not $UiaWorker){Invoke-PowerShellQualityGate}
 $script:Results=[System.Collections.Generic.List[object]]::new()
 $script:Events=[System.Collections.Generic.List[object]]::new()
 $script:Gaps=[System.Collections.Generic.List[object]]::new()
