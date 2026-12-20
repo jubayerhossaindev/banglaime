@@ -338,7 +338,7 @@ LRESULT CALLBACK AboutWindow::ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
     self = static_cast<AboutWindow *>(cs->lpCreateParams);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
   } else {
-    self = static_cast<AboutWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    self = reinterpret_cast<AboutWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   }
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
