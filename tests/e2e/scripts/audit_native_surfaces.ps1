@@ -751,7 +751,7 @@ function Invoke-LayoutEditorAudit($w){
  [BanglaAuditNative]::SetText($key.ToInt64(),"")|Out-Null;[BanglaAuditNative]::SetText($value.ToInt64(),"")|Out-Null
  Click-Dip $w 499 311;$s=Save-WindowShot $w "layout-editor-empty-rule.png";Add-Result "LAYOUT-EDITOR-EMPTY-RULE" "Layout Editor empty rule validation" "PASS" "Add Rule clicked with empty inputs; validation feedback captured." 0 @($s)
  [BanglaAuditNative]::SetText($key.ToInt64(),"audit-only")|Out-Null;Click-Dip $w 499 311;$s=Save-WindowShot $w "layout-editor-partial-rule.png";Add-Result "LAYOUT-EDITOR-PARTIAL-RULE" "Layout Editor partial rule validation" "PASS" "Add Rule clicked with one field missing; validation state captured." 0 @($s)
- 
+
  # Verify a real custom-rule add and update by reading the user's persisted UTF-8 JSON.
  try{
   $runTag=if([string]::IsNullOrWhiteSpace($env:GITHUB_RUN_ID)){"$PID"}else{"$($env:GITHUB_RUN_ID)$($env:GITHUB_RUN_ATTEMPT)"}
