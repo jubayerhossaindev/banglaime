@@ -4,6 +4,7 @@
 #include "AccessibilityProvider.h"
 
 #include <algorithm>
+#include <iterator>
 #include <memory>
 #include <new>
 #include <utility>
