@@ -24,8 +24,6 @@ jobs:
 
       - name: Clang format check
         run: |
-          clang-format --style=file apps/desktop/AccessibilityProvider.cpp | diff -u apps/desktop/AccessibilityProvider.cpp - || true
-          clang-format --style=file apps/desktop/AboutWindow.cpp | diff -u apps/desktop/AboutWindow.cpp - || true
           find src tests apps benchmarks -type f \( -name '*.cpp' -o -name '*.h' \) ! -path 'tests/upstream_reference/*' -print0 | xargs -0 -r clang-format --dry-run --Werror
 
       - name: Clang tidy (portable code)
