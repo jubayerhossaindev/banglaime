@@ -40,6 +40,7 @@ private:
   HINSTANCE hInst_ = nullptr;
   HWND hwnd_ = nullptr;
   HWND hwndViewer_ = nullptr;
+  HWND hwndViewerLabel_ = nullptr;
   HWND hwndViewerEdit_ = nullptr;
   HBRUSH viewerBgBrush_ = nullptr;
   UINT dpi_ = 96;
