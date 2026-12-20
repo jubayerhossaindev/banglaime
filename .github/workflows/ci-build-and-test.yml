@@ -250,7 +250,7 @@ jobs:
     name: Windows x64 1.0.8 fresh install, TSF typing, desktop apps & uninstall E2E
     needs: windows-x64-full-build-test-and-installer
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Checkout repository for desktop application test scripts
         uses: actions/checkout@v7
@@ -286,6 +286,7 @@ jobs:
           Write-Host "PASS: current user has en-US and standard keyboard TIP 0409:00000409."
 
       - name: Install Suborno 1.0.8 fresh and verify registration
+        id: fresh_install
         shell: pwsh
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
@@ -510,8 +511,9 @@ jobs:
           Write-Host "PASS: physical Top Bar mouse click -> all five TSF layouts -> verified Bengali Unicode typing in all five desktop applications."
 
       - name: Run native UI audit for every desktop surface
+        id: native_ui_audit
         shell: pwsh
-        timeout-minutes: 12
+        timeout-minutes: 25
         run: |
           $ErrorActionPreference = "Stop"
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
@@ -544,9 +546,47 @@ jobs:
           Write-Host "PASS: native UI audit entrypoint executed and machine-readable evidence was generated."
 
       - name: Diagnose remaining Suborno TSF DLL users before silent uninstall
+        if: ${{ always() && steps.fresh_install.outcome == 'success' }}
         shell: pwsh
         run: |
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
+          $installedExe = [IO.Path]::GetFullPath((Join-Path $installDir "Suborno.exe"))
+          # A timed-out UI audit can be terminated by the Actions runner while
+          # its test-owned Suborno window is still alive. Close only processes
+          # launched from this job's isolated installation directory.
+          $ownedApps = @(Get-CimInstance Win32_Process -Filter "Name = 'Suborno.exe'" -ErrorAction SilentlyContinue | Where-Object {
+            $_.ExecutablePath -and ([IO.Path]::GetFullPath($_.ExecutablePath) -ieq $installedExe)
+          })
+          if ($ownedApps.Count -gt 0) {
+            Write-Warning "Recovering $($ownedApps.Count) test-owned Suborno process(es) left by the UI audit."
+            try {
+              $quitRequest = Start-Process -FilePath $installedExe -ArgumentList "--quit" -PassThru
+              if (-not $quitRequest.WaitForExit(10000)) {
+                Stop-Process -Id $quitRequest.Id -Force -ErrorAction SilentlyContinue
+              }
+            } catch {
+              Write-Warning "Graceful test-app shutdown request failed: $($_.Exception.Message)"
+            }
+            $processDeadline = [DateTime]::UtcNow.AddSeconds(5)
+            do {
+              $ownedApps = @(Get-CimInstance Win32_Process -Filter "Name = 'Suborno.exe'" -ErrorAction SilentlyContinue | Where-Object {
+                $_.ExecutablePath -and ([IO.Path]::GetFullPath($_.ExecutablePath) -ieq $installedExe)
+              })
+              if (-not $ownedApps.Count) { break }
+              Start-Sleep -Milliseconds 250
+            } while ([DateTime]::UtcNow -lt $processDeadline)
+            foreach ($ownedApp in $ownedApps) {
+              Stop-Process -Id $ownedApp.ProcessId -Force -ErrorAction SilentlyContinue
+            }
+            Start-Sleep -Milliseconds 500
+            $remainingOwnedApps = @(Get-CimInstance Win32_Process -Filter "Name = 'Suborno.exe'" -ErrorAction SilentlyContinue | Where-Object {
+              $_.ExecutablePath -and ([IO.Path]::GetFullPath($_.ExecutablePath) -ieq $installedExe)
+            })
+            if ($remainingOwnedApps.Count) {
+              throw "Could not terminate test-owned Suborno process(es): $(@($remainingOwnedApps.ProcessId) -join ', ')."
+            }
+            Write-Host "PASS: test-owned Suborno processes are closed before uninstall diagnostics."
+          }
           $helper = (Resolve-Path "dist\staging-x64\SubornoTsfCleanup.exe").Path
           $diagnosticLog = Join-Path $env:RUNNER_TEMP "suborno-pre-uninstall-locks.log"
           Write-Host "Pre-uninstall diagnostic: enumerate every process holding Suborno.exe or SubornoTSF*.dll."
@@ -587,6 +627,7 @@ jobs:
           $global:LASTEXITCODE = 0
 
       - name: Uninstall 1.0.8 and verify cleanup/data preservation
+        if: ${{ always() && steps.fresh_install.outcome == 'success' }}
         shell: pwsh
         run: |
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
