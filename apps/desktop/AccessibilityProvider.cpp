@@ -19,9 +19,9 @@ class WindowAutomationProvider final : public IRawElementProviderSimple,
 public:
   WindowAutomationProvider(HWND hwnd, std::wstring windowName,
                            std::shared_ptr<const std::vector<AccessibilityElement>> elements,
-                           int elementIndex) noexcept
+                           std::vector<HWND> embeddedHwnds, int elementIndex) noexcept
       : hwnd_(hwnd), windowName_(std::move(windowName)), elements_(std::move(elements)),
-        elementIndex_(elementIndex) {}
+        embeddedHwnds_(std::move(embeddedHwnds)), elementIndex_(elementIndex) {}
 
   IFACEMETHODIMP QueryInterface(REFIID riid, void **object) override {
     if (object == nullptr) {
@@ -243,6 +243,61 @@ public:
       return E_POINTER;
     }
     *value = nullptr;
+    if (!IsRoot() || embeddedHwnds_.empty()) {
+      return S_OK;
+    }
+
+    std::vector<IRawElementProviderSimple *> providers;
+    try {
+      providers.reserve(embeddedHwnds_.size());
+    } catch (...) {
+      return E_OUTOFMEMORY;
+    }
+
+    for (HWND child : embeddedHwnds_) {
+      if (!IsWindow(child)) {
+        continue;
+      }
+      IRawElementProviderSimple *provider = nullptr;
+      const HRESULT hostResult = UiaHostProviderFromHwnd(child, &provider);
+      if (FAILED(hostResult) || provider == nullptr) {
+        for (auto *created : providers) {
+          created->Release();
+        }
+        return FAILED(hostResult) ? hostResult : E_UNEXPECTED;
+      }
+      providers.push_back(provider);
+    }
+
+    if (providers.empty()) {
+      return S_OK;
+    }
+
+    SAFEARRAY *roots = SafeArrayCreateVector(VT_UNKNOWN, 0,
+                                             static_cast<ULONG>(providers.size()));
+    if (roots == nullptr) {
+      for (auto *provider : providers) {
+        provider->Release();
+      }
+      return E_OUTOFMEMORY;
+    }
+
+    for (size_t i = 0; i < providers.size(); ++i) {
+      LONG index = static_cast<LONG>(i);
+      const HRESULT putResult = SafeArrayPutElement(
+          roots, &index, static_cast<IUnknown *>(providers[i]));
+      providers[i]->Release();
+      providers[i] = nullptr;
+      if (FAILED(putResult)) {
+        for (size_t remaining = i + 1; remaining < providers.size(); ++remaining) {
+          providers[remaining]->Release();
+        }
+        SafeArrayDestroy(roots);
+        return putResult;
+      }
+    }
+
+    *value = roots;
     return S_OK;
   }
 
@@ -330,7 +385,8 @@ private:
   }
 
   HRESULT CreateRoot(IRawElementProviderFragment **value) noexcept {
-    auto *provider = new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_, -1);
+    auto *provider = new (std::nothrow)
+        WindowAutomationProvider(hwnd_, windowName_, elements_, embeddedHwnds_, -1);
     if (provider == nullptr) {
       return E_OUTOFMEMORY;
     }
@@ -352,7 +408,8 @@ private:
       return E_INVALIDARG;
     }
     auto *provider =
-        new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_, index);
+        new (std::nothrow)
+        WindowAutomationProvider(hwnd_, windowName_, elements_, embeddedHwnds_, index);
     if (provider == nullptr) {
       return E_OUTOFMEMORY;
     }
@@ -364,6 +421,7 @@ private:
   HWND hwnd_ = nullptr;
   std::wstring windowName_;
   std::shared_ptr<const std::vector<AccessibilityElement>> elements_;
+  std::vector<HWND> embeddedHwnds_;
   int elementIndex_ = -1;
 };
 
@@ -372,7 +430,8 @@ private:
 bool HandleAccessibilityGetObject(HWND hwnd, WPARAM wParam, LPARAM lParam,
                                   const std::wstring &windowName,
                                   const std::vector<AccessibilityElement> &elements,
-                                  LRESULT &result) noexcept {
+                                  LRESULT &result,
+                                  const std::vector<HWND> &embeddedHwnds) noexcept {
   if (static_cast<DWORD>(lParam) != static_cast<DWORD>(UiaRootObjectId)) {
     return false;
   }
@@ -384,7 +443,7 @@ bool HandleAccessibilityGetObject(HWND hwnd, WPARAM wParam, LPARAM lParam,
   try {
     auto sharedElements = std::make_shared<const std::vector<AccessibilityElement>>(elements);
     auto *provider = new (std::nothrow)
-        WindowAutomationProvider(hwnd, windowName, std::move(sharedElements), -1);
+        WindowAutomationProvider(hwnd, windowName, std::move(sharedElements), embeddedHwnds, -1);
     if (provider == nullptr) {
       result = 0;
       return true;
