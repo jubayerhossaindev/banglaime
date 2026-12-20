@@ -482,6 +482,10 @@ function Invoke-LayoutEditorAudit($w){
   $runTag=if([string]::IsNullOrWhiteSpace($env:GITHUB_RUN_ID)){"$PID"}else{"$($env:GITHUB_RUN_ID)$($env:GITHUB_RUN_ATTEMPT)"}
   $runTag=[regex]::Replace([string]$runTag,"[^A-Za-z0-9]","")
   if([string]::IsNullOrWhiteSpace($runTag)){$runTag="$PID"}
+  # Keep the unique suffix alphabetic: the phonetic typing fixture must not
+  # introduce digits that can commit/break the word before autocorrect matches.
+  $runTag=([string]$runTag).ToLowerInvariant()
+  $runTag=$runTag.Replace("0","a").Replace("1","b").Replace("2","c").Replace("3","d").Replace("4","e").Replace("5","f").Replace("6","g").Replace("7","h").Replace("8","i").Replace("9","j")
   # Isolate this verification from older per-user candidate choices/rules.
   $ruleKey="zqvsubornoaudit$runTag"
   $customDictionaryPath=Join-Path $env:APPDATA "Suborno\dictionaries\ac.json"
