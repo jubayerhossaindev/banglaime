@@ -265,13 +265,18 @@ function Save-UIA-Direct($w,[string]$name){
    }
 
    if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit){
-    $patternAvailable=$textAvailable -or $valueAvailable
+    # Every Edit control must expose TextPattern. String-edit controls also
+    # expose ValuePattern; only multiline read-only text views may omit it.
+    $patternAvailable=$textAvailable -and (-not $valuePatternRequired -or $valueAvailable)
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Document){
     $patternAvailable=$textAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Text){
     $patternAvailable=$true
-   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Button -or
-           $c.ControlType -eq [System.Windows.Automation.ControlType]::Hyperlink){
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Button){
+    # Action buttons may be Invoke or Toggle controls; split-button children
+    # can expose ExpandCollapse instead of their primary action pattern.
+    $patternAvailable=$invokeAvailable -or $toggleAvailable -or $expandCollapseAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Hyperlink){
     $patternAvailable=$invokeAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem){
     $patternAvailable=$invokeAvailable -or $expandCollapseAvailable -or $toggleAvailable -or $selectionItemAvailable
