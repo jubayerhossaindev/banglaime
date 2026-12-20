@@ -522,14 +522,17 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
         {12, L"Khipro layout", self->rcLayoutPills_[2], UIA_ButtonControlTypeId},
         {13, L"National layout", self->rcLayoutPills_[3], UIA_ButtonControlTypeId},
         {14, L"Probhat layout", self->rcLayoutPills_[4], UIA_ButtonControlTypeId},
+        {30, L"Live preview input", {}, UIA_EditControlTypeId, true, false, self->edtInput_, 0},
+        {31, L"Roman key", {}, UIA_TextControlTypeId, true, false, self->lblRuleKey_, 0},
+        {32, L"Roman key", {}, UIA_EditControlTypeId, true, false, self->edtRuleKey_, 31},
+        {33, L"Bangla replacement", {}, UIA_TextControlTypeId, true, false, self->lblRuleVal_, 0},
+        {34, L"Bangla replacement", {}, UIA_EditControlTypeId, true, false, self->edtRuleVal_, 33},
         {20, L"Add custom rule", self->rcAddRuleBtn_, UIA_ButtonControlTypeId},
         {21, L"Set active layout", self->rcUseLayoutBtn_, UIA_ButtonControlTypeId},
     };
-    const std::vector<HWND> embeddedChildren{self->edtInput_, self->lblRuleKey_, self->edtRuleKey_,
-                                             self->lblRuleVal_, self->edtRuleVal_};
     LRESULT result = 0;
     if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Keyboard Layout Editor",
-                                     elements, result, embeddedChildren)) {
+                                     elements, result)) {
       return result;
     }
   }
