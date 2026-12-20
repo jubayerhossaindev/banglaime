@@ -216,9 +216,8 @@ void AboutWindow::OpenTextViewer(const wchar_t *title, const std::wstring &body)
     RECT crc{};
     GetClientRect(hwndViewer_, &crc);
     hwndViewerLabel_ = CreateWindowExW(
-        0, L"STATIC", L"Document contents", WS_CHILD | WS_VISIBLE | SS_LEFT, 8, 8,
-        crc.right - 16, 18, hwndViewer_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(6101)),
-        hInst_, nullptr);
+        0, L"STATIC", L"Document contents", WS_CHILD | WS_VISIBLE | SS_LEFT, 8, 8, crc.right - 16,
+        18, hwndViewer_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(6101)), hInst_, nullptr);
     SendMessageW(hwndViewerLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(fontSmall_), TRUE);
 
     hwndViewerEdit_ = CreateWindowExW(
@@ -348,12 +347,11 @@ LRESULT CALLBACK AboutWindow::ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
     const int clientWidth = LOWORD(lParam);
     const int clientHeight = HIWORD(lParam);
     if (self->hwndViewerLabel_) {
-      SetWindowPos(self->hwndViewerLabel_, nullptr, 8, 8,
-                   clientWidth > 16 ? clientWidth - 16 : 0, 18, SWP_NOZORDER);
+      SetWindowPos(self->hwndViewerLabel_, nullptr, 8, 8, clientWidth > 16 ? clientWidth - 16 : 0,
+                   18, SWP_NOZORDER);
     }
     if (self->hwndViewerEdit_) {
-      SetWindowPos(self->hwndViewerEdit_, nullptr, 8, 30,
-                   clientWidth > 16 ? clientWidth - 16 : 0,
+      SetWindowPos(self->hwndViewerEdit_, nullptr, 8, 30, clientWidth > 16 ? clientWidth - 16 : 0,
                    clientHeight > 38 ? clientHeight - 38 : 0, SWP_NOZORDER);
     }
     return 0;
