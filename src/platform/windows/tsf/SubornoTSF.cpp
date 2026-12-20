@@ -735,9 +735,10 @@ STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext *pContext, WPARAM wParam, LPAR
   if (!pIsEaten)
     return E_INVALIDARG;
 
-  // TSF invokes OnTestKeyDown before OnKeyDown. Refresh persisted mode here,
-  // otherwise a newly enabled profile can reject the first key before the
-  // later OnKeyDown callback has a chance to observe the saved Bangla state.
+  // TSF invokes OnTestKeyDown before OnKeyDown. Refresh the shared user dictionary
+  // here as well as persisted mode: the active TSF instance can live in another client
+  // process and does not receive the Layout Editor's profile-refresh notification.
+  ReloadAutoCorrectDictionaryIfChanged();
   ReloadSettings(false);
 
   char ch = '\0';
