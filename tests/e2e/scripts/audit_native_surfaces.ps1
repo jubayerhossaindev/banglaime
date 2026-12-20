@@ -178,35 +178,41 @@ function Save-UIA($w,[string]$name){
  try{
   $root=[System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new([long]$w.Hwnd))
   if($null -eq $root){throw "UIA root is null."}
-  $walker=[System.Windows.Automation.TreeWalker]::ControlViewWalker;$queue=[System.Collections.Generic.Queue[object]]::new();$queue.Enqueue([pscustomobject]@{e=$root;d=0})
-  $nodes=[System.Collections.Generic.List[object]]::new();$truncated=$false
-  while($queue.Count){
-   if($nodes.Count -ge 400){$truncated=$true;break}
-   $v=$queue.Dequeue();$c=$v.e.Current;$r=$c.BoundingRectangle
+  # Use one Control View FindAll query instead of a TreeWalker RPC for every
+  # child/sibling. Microsoft documents TreeWalker navigation as cross-process
+  # and less efficient than FindAll for locating a set of elements.
+  Write-Host "[AUDIT] UIA query started: $name ($($w.Title))."
+  $collection=$root.FindAll(
+   [System.Windows.Automation.TreeScope]::Descendants,
+   [System.Windows.Automation.Automation]::ControlViewCondition
+  )
+  $availableCount=$collection.Count
+  $captureCount=[Math]::Min($availableCount,400)
+  $nodes=[System.Collections.Generic.List[object]]::new()
+  for($index=0;$index -lt $captureCount;$index++){
+   $element=$collection.Item($index)
+   $c=$element.Current;$r=$c.BoundingRectangle
    $labeledByName=""
-   try{$labelElement=$v.e.Current.LabeledBy;if($null -ne $labelElement){$labeledByName=[string]$labelElement.Current.Name}}catch{}
+   try{$labelElement=$element.Current.LabeledBy;if($null -ne $labelElement){$labeledByName=[string]$labelElement.Current.Name}}catch{}
    $accessibleName=[string]$c.Name
    if([string]::IsNullOrWhiteSpace($accessibleName) -and -not [string]::IsNullOrWhiteSpace($labeledByName)){$accessibleName=$labeledByName}
    $invokeAvailable=$false;$valueAvailable=$false;$textAvailable=$false
    $editMultiline=$false;$editReadOnly=$false;$valuePatternRequired=$false
-   if($v.d -gt 0){
-    if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit){
-     try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);$textAvailable=$true}catch{}
-     try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);$valueAvailable=$true}catch{}
-     if($c.NativeWindowHandle -ne 0){
-      $editStyle=[BanglaAuditNative]::WindowStyle([long]$c.NativeWindowHandle)
-      $editMultiline=($editStyle -band 0x0004) -ne 0
-      $editReadOnly=($editStyle -band 0x0800) -ne 0
-     }
-     # Microsoft UIA requirements: every Edit exposes TextPattern; a
-     # single-line string Edit exposes ValuePattern too. A read-only multiline
-     # Edit exposes its contents through TextPattern, not ValuePattern.
-     $valuePatternRequired=(-not $editMultiline)
-    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Document){
-     try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);$textAvailable=$true}catch{}
-    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Button){
-     try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$invokeAvailable=$true}catch{}
+   if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit){
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);$textAvailable=$true}catch{}
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);$valueAvailable=$true}catch{}
+    if($c.NativeWindowHandle -ne 0){
+     $editStyle=[BanglaAuditNative]::WindowStyle([long]$c.NativeWindowHandle)
+     $editMultiline=($editStyle -band 0x0004) -ne 0
+     $editReadOnly=($editStyle -band 0x0800) -ne 0
     }
+    # Every Edit exposes TextPattern; a single-line string Edit also exposes
+    # ValuePattern. Read-only multiline Edit controls may omit ValuePattern.
+    $valuePatternRequired=(-not $editMultiline)
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Document){
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);$textAvailable=$true}catch{}
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Button){
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$invokeAvailable=$true}catch{}
    }
    if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit){
     $patternAvailable=$textAvailable -and (-not $valuePatternRequired -or $valueAvailable)
@@ -219,13 +225,45 @@ function Save-UIA($w,[string]$name){
    }else{
     $patternAvailable=$invokeAvailable -or $valueAvailable -or $textAvailable
    }
-   $nodes.Add([pscustomobject]@{depth=$v.d;name=$accessibleName;labeled_by=$labeledByName;automation_id=[string]$c.AutomationId;control_type=[string]$c.ControlType.ProgrammaticName;class_name=[string]$c.ClassName;native_window_handle=[long]$c.NativeWindowHandle;enabled=[bool]$c.IsEnabled;offscreen=[bool]$c.IsOffscreen;keyboard_focusable=[bool]$c.IsKeyboardFocusable;invoke_available=$invokeAvailable;value_available=$valueAvailable;text_available=$textAvailable;edit_multiline=$editMultiline;edit_read_only=$editReadOnly;value_pattern_required=$valuePatternRequired;pattern_available=$patternAvailable;bounds=@{x=$r.X;y=$r.Y;width=$r.Width;height=$r.Height}})|Out-Null
-   if($v.d -ge 9){continue}
-   try{$ch=$walker.GetFirstChild($v.e);while($null -ne $ch){$queue.Enqueue([pscustomobject]@{e=$ch;d=$v.d+1});$ch=$walker.GetNextSibling($ch)}}catch{$script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$_.Exception.Message})|Out-Null}
+   $nodes.Add([pscustomobject]@{
+    is_descendant=$true
+    depth=$null
+    name=$accessibleName
+    labeled_by=$labeledByName
+    automation_id=[string]$c.AutomationId
+    control_type=[string]$c.ControlType.ProgrammaticName
+    class_name=[string]$c.ClassName
+    native_window_handle=[long]$c.NativeWindowHandle
+    enabled=[bool]$c.IsEnabled
+    offscreen=[bool]$c.IsOffscreen
+    keyboard_focusable=[bool]$c.IsKeyboardFocusable
+    invoke_available=$invokeAvailable
+    value_available=$valueAvailable
+    text_available=$textAvailable
+    edit_multiline=$editMultiline
+    edit_read_only=$editReadOnly
+    value_pattern_required=$valuePatternRequired
+    pattern_available=$patternAvailable
+    bounds=@{x=$r.X;y=$r.Y;width=$r.Width;height=$r.Height}
+   })|Out-Null
+   if(($index+1)%50 -eq 0 -or ($index+1) -eq $captureCount){
+    Write-Host "[AUDIT] UIA snapshot progress: $name $($index+1)/$captureCount controls."
+   }
   }
-  $data=[pscustomobject]@{window=$w.Title;hwnd=$w.Hwnd;node_count=$nodes.Count;named_descendant_count=@($nodes|Where-Object{$_.depth -gt 0 -and $_.name}).Count;truncated=$truncated;nodes=@($nodes)}
+  $truncated=$availableCount -gt $captureCount
+  $data=[pscustomobject]@{
+   window=$w.Title
+   hwnd=$w.Hwnd
+   root_name=[string]$root.Current.Name
+   node_count=$nodes.Count
+   total_descendant_count=$availableCount
+   named_descendant_count=@($nodes|Where-Object{$_.name}).Count
+   truncated=$truncated
+   traversal="AutomationElement.FindAll(ControlViewCondition); descendant depth intentionally not expanded"
+   nodes=@($nodes)
+  }
   $data|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $file -Encoding UTF8
-  $descendants=@($nodes|Where-Object{$_.depth -gt 0})
+  $descendants=@($nodes)
   $unnamed=@($descendants|Where-Object{[string]::IsNullOrWhiteSpace($_.name)})
   $invalidBounds=@($descendants|Where-Object{
    $_.bounds.width -le 0 -or $_.bounds.height -le 0 -or
@@ -252,9 +290,15 @@ function Save-UIA($w,[string]$name){
    $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$details})|Out-Null
    Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "FAIL" ("UIA child contract failed: "+$details) 0 @($file)
   }else{
-   Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "PASS" "Exposed $($descendants.Count) named/labeled controls with valid bounds and control-appropriate UIA patterns; keyboard focus and screen-reader semantics remain separate acceptance checks." 0 @($file)
+   $truncationNote=if($truncated){" Captured first $captureCount of $availableCount controls."}else{""}
+   Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "PASS" ("Exposed $($descendants.Count) named/labeled controls with valid bounds and control-appropriate UIA patterns; control hierarchy depth, keyboard focus and screen-reader semantics remain separate acceptance checks.$truncationNote") 0 @($file)
   }
- }catch{$script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$_.Exception.Message})|Out-Null;Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "BLOCKED" $_.Exception.Message}
+  Write-Host "[AUDIT] UIA snapshot completed: $name; controls=$availableCount; captured=$captureCount; truncated=$truncated."
+ }catch{
+  $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$_.Exception.Message})|Out-Null
+  Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "BLOCKED" $_.Exception.Message
+  Write-Warning "[AUDIT] UIA snapshot blocked for $name: $($_.Exception.Message)"
+ }
 }
 function Start-AppScenario([string]$id,[string]$arg,[string]$title){
  $existing=@(Get-Process -Name Suborno -ErrorAction SilentlyContinue);if($existing.Count){throw "Refusing to interact with pre-existing Suborno PID(s): $(@($existing|% Id)-join ', ')"}
@@ -707,9 +751,21 @@ function Invoke-TopbarAudit($w){
 }
 function Invoke-Scenario([string]$id,[string]$arg,[string]$title,[scriptblock]$audit){
  $timer=[Diagnostics.Stopwatch]::StartNew()
- try{$w=Start-AppScenario $id $arg $title;$s=Save-WindowShot $w ($id.ToLowerInvariant()+"-initial.png");Save-UIA $w ($id.ToLowerInvariant()+"-uia.json");if($null -ne $audit){& $audit $w};Add-Result ($id+"-CAPTURE") ($title+" screenshot") "PASS" "Initial capture complete." $timer.ElapsedMilliseconds @($s)}
- catch{Add-Result ($id+"-AUDIT") ($title+" runtime audit") "FAIL" $_.Exception.Message $timer.ElapsedMilliseconds}
- finally{Stop-AppScenario}
+ Write-Host "[AUDIT] START scenario=$id title='$title'."
+ try{
+  $w=Start-AppScenario $id $arg $title
+  $s=Save-WindowShot $w ($id.ToLowerInvariant()+"-initial.png")
+  Write-Host "[AUDIT] Capturing UIA snapshot for $id."
+  Save-UIA $w ($id.ToLowerInvariant()+"-uia.json")
+  if($null -ne $audit){Write-Host "[AUDIT] Exercising controls for $id.";& $audit $w}
+  Add-Result ($id+"-CAPTURE") ($title+" screenshot") "PASS" "Initial capture complete." $timer.ElapsedMilliseconds @($s)
+ }catch{
+  Add-Result ($id+"-AUDIT") ($title+" runtime audit") "FAIL" $_.Exception.Message $timer.ElapsedMilliseconds
+  Write-Error "[AUDIT] FAILED scenario=$id after $([Math]::Round($timer.Elapsed.TotalSeconds,1))s: $($_.Exception.Message)" -ErrorAction Continue
+ }finally{
+  Stop-AppScenario
+  Write-Host "[AUDIT] END scenario=$id elapsed=$([Math]::Round($timer.Elapsed.TotalSeconds,1))s."
+ }
 }
 function Write-Reports{
  $states=@("PASS","FAIL","BLOCKED","NOT RUN");$counts=@{};foreach($s in $states){$counts[$s]=@($script:Results|Where-Object{$_.status -eq $s}).Count}
