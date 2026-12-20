@@ -27,6 +27,9 @@ struct AccessibilityElement {
   CONTROLTYPEID controlType = UIA_ButtonControlTypeId;
   bool enabled = true;
   bool invoke = true;
+  // Native HWND child; Windows supplies its built-in control patterns.
+  HWND hwnd = nullptr;
+  int labeledById = 0;
 };
 
 // Returns true only when hwnd received a UIA root-object request. The caller
@@ -34,7 +37,6 @@ struct AccessibilityElement {
 bool HandleAccessibilityGetObject(HWND hwnd, WPARAM wParam, LPARAM lParam,
                                   const std::wstring &windowName,
                                   const std::vector<AccessibilityElement> &elements,
-                                  LRESULT &result,
-                                  const std::vector<HWND> &embeddedHwnds = {}) noexcept;
+                                  LRESULT &result) noexcept;
 
 } // namespace suborno::app
