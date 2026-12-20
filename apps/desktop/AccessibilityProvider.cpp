@@ -15,13 +15,14 @@ namespace {
 class WindowAutomationProvider final : public IRawElementProviderSimple,
                                        public IRawElementProviderFragment,
                                        public IRawElementProviderFragmentRoot,
-                                       public IInvokeProvider {
+                                       public IInvokeProvider,
+                                       public IRawElementProviderHwndOverride {
 public:
   WindowAutomationProvider(HWND hwnd, std::wstring windowName,
                            std::shared_ptr<const std::vector<AccessibilityElement>> elements,
-                           std::vector<HWND> embeddedHwnds, int elementIndex) noexcept
+                           int elementIndex) noexcept
       : hwnd_(hwnd), windowName_(std::move(windowName)), elements_(std::move(elements)),
-        embeddedHwnds_(std::move(embeddedHwnds)), elementIndex_(elementIndex) {}
+        elementIndex_(elementIndex) {}
 
   IFACEMETHODIMP QueryInterface(REFIID riid, void **object) override {
     if (object == nullptr) {
@@ -37,6 +38,8 @@ public:
       *object = static_cast<IRawElementProviderFragmentRoot *>(this);
     } else if (riid == __uuidof(IInvokeProvider) && CanInvoke()) {
       *object = static_cast<IInvokeProvider *>(this);
+    } else if (riid == __uuidof(IRawElementProviderHwndOverride) && IsRoot()) {
+      *object = static_cast<IRawElementProviderHwndOverride *>(this);
     } else {
       return E_NOINTERFACE;
     }
@@ -70,7 +73,10 @@ public:
       return E_POINTER;
     }
     *value = nullptr;
-    if (patternId == UIA_InvokePatternId && CanInvoke()) {
+
+    // Real HWND children use their native host provider for Edit/Text/Value
+    // patterns. The custom provider supplies their tree position and labels.
+    if (CanInvoke() && patternId == UIA_InvokePatternId) {
       *value = static_cast<IInvokeProvider *>(this);
       AddRef();
     }
@@ -84,6 +90,55 @@ public:
     VariantInit(value);
 
     const AccessibilityElement *element = Element();
+    if (element != nullptr && element->hwnd != nullptr) {
+      // This is a window-based child in a custom fragment. Supply the logical
+      // identity and relationships; the native HWND host provider supplies
+      // its remaining standard window/control properties and control patterns.
+      if (propertyId == UIA_ControlTypePropertyId) {
+        value->vt = VT_I4;
+        value->lVal = element->controlType;
+      } else if (propertyId == UIA_NamePropertyId && !element->name.empty()) {
+        value->vt = VT_BSTR;
+        value->bstrVal =
+            SysAllocStringLen(element->name.data(), static_cast<UINT>(element->name.size()));
+        if (value->bstrVal == nullptr) {
+          value->vt = VT_EMPTY;
+          return E_OUTOFMEMORY;
+        }
+      } else if (propertyId == UIA_AutomationIdPropertyId) {
+        const std::wstring id =
+            L"Suborno.Control." +
+            std::to_wstring(element->id != 0 ? element->id : elementIndex_ + 1);
+        value->vt = VT_BSTR;
+        value->bstrVal = SysAllocStringLen(id.data(), static_cast<UINT>(id.size()));
+        if (value->bstrVal == nullptr) {
+          value->vt = VT_EMPTY;
+          return E_OUTOFMEMORY;
+        }
+      } else if (propertyId == UIA_IsControlElementPropertyId ||
+                 propertyId == UIA_IsContentElementPropertyId) {
+        value->vt = VT_BOOL;
+        value->boolVal = VARIANT_TRUE;
+      } else if (propertyId == UIA_LabeledByPropertyId && element->labeledById != 0 && elements_) {
+        const auto label = std::find_if(
+            elements_->begin(), elements_->end(), [element](const AccessibilityElement &candidate) {
+              return candidate.id == element->labeledById && candidate.hwnd != nullptr;
+            });
+        if (label != elements_->end()) {
+          const int labelIndex = static_cast<int>(std::distance(elements_->begin(), label));
+          auto *labelProvider = new (std::nothrow)
+              WindowAutomationProvider(hwnd_, windowName_, elements_, labelIndex);
+          if (labelProvider == nullptr) {
+            return E_OUTOFMEMORY;
+          }
+          value->vt = VT_UNKNOWN;
+          value->punkVal = static_cast<IUnknown *>(
+              static_cast<IRawElementProviderSimple *>(labelProvider));
+        }
+      }
+      return S_OK;
+    }
+
     if (propertyId == UIA_ControlTypePropertyId) {
       value->vt = VT_I4;
       value->lVal = IsRoot() ? UIA_WindowControlTypeId
@@ -98,10 +153,12 @@ public:
       }
     } else if (propertyId == UIA_AutomationIdPropertyId) {
       value->vt = VT_BSTR;
-      std::wstring id = L"Suborno.Window";
-      if (!IsRoot()) {
-        id = L"Suborno.Control." + std::to_wstring(element ? element->id : elementIndex_);
-      }
+      const std::wstring id =
+          IsRoot() ? L"Suborno.Window"
+                   : L"Suborno.Control." +
+                         std::to_wstring(element != nullptr && element->id != 0
+                                             ? element->id
+                                             : elementIndex_ + 1);
       value->bstrVal = SysAllocStringLen(id.data(), static_cast<UINT>(id.size()));
       if (value->bstrVal == nullptr) {
         value->vt = VT_EMPTY;
@@ -118,7 +175,7 @@ public:
     } else if (propertyId == UIA_IsControlElementPropertyId ||
                propertyId == UIA_IsContentElementPropertyId) {
       value->vt = VT_BOOL;
-      value->boolVal = IsRoot() ? VARIANT_TRUE : VARIANT_TRUE;
+      value->boolVal = VARIANT_TRUE;
     } else if (propertyId == UIA_IsEnabledPropertyId) {
       value->vt = VT_BOOL;
       value->boolVal = IsWindowEnabled(hwnd_) && (element == nullptr || element->enabled)
@@ -127,13 +184,8 @@ public:
     } else if (propertyId == UIA_IsOffscreenPropertyId) {
       value->vt = VT_BOOL;
       value->boolVal = IsWindowVisible(hwnd_) ? VARIANT_FALSE : VARIANT_TRUE;
-    } else if (propertyId == UIA_IsKeyboardFocusablePropertyId) {
-      value->vt = VT_BOOL;
-      // These elements are invoked through the same hit-test path as pointer
-      // activation. They are not advertised as tab stops until a real focus
-      // model is available for each owner-drawn surface.
-      value->boolVal = VARIANT_FALSE;
-    } else if (propertyId == UIA_HasKeyboardFocusPropertyId) {
+    } else if (propertyId == UIA_IsKeyboardFocusablePropertyId ||
+               propertyId == UIA_HasKeyboardFocusPropertyId) {
       value->vt = VT_BOOL;
       value->boolVal = VARIANT_FALSE;
     }
@@ -145,10 +197,19 @@ public:
       return E_POINTER;
     }
     *value = nullptr;
+
+    // Microsoft requires UiaHostProviderFromHwnd to be returned only through
+    // get_HostRawElementProvider. Fragment children with real HWNDs return
+    // their own native host provider; virtual owner-drawn children return NULL.
+    HWND hostWindow = hwnd_;
     if (!IsRoot()) {
+      const AccessibilityElement *element = Element();
+      hostWindow = element != nullptr ? element->hwnd : nullptr;
+    }
+    if (hostWindow == nullptr || !IsWindow(hostWindow)) {
       return S_OK;
     }
-    return UiaHostProviderFromHwnd(hwnd_, value);
+    return UiaHostProviderFromHwnd(hostWindow, value);
   }
 
   IFACEMETHODIMP Navigate(NavigateDirection direction,
@@ -190,11 +251,13 @@ public:
     }
     *value = nullptr;
     if (IsRoot()) {
-      // A top-level fragment hosted in an HWND uses the host provider's ID.
       return S_OK;
     }
 
-    LONG runtimeId[] = {UiaAppendRuntimeId, elementIndex_ + 1};
+    const AccessibilityElement *element = Element();
+    const LONG stableId =
+        element != nullptr && element->id != 0 ? element->id : elementIndex_ + 1;
+    LONG runtimeId[] = {UiaAppendRuntimeId, stableId};
     SAFEARRAY *array = SafeArrayCreateVector(VT_I4, 0, 2);
     if (array == nullptr) {
       return E_OUTOFMEMORY;
@@ -227,8 +290,14 @@ public:
       if (element == nullptr) {
         return UIA_E_ELEMENTNOTAVAILABLE;
       }
-      bounds = element->bounds;
-      MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT *>(&bounds), 2);
+      if (element->hwnd != nullptr) {
+        if (!IsWindow(element->hwnd) || !GetWindowRect(element->hwnd, &bounds)) {
+          return UIA_E_ELEMENTNOTAVAILABLE;
+        }
+      } else {
+        bounds = element->bounds;
+        MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT *>(&bounds), 2);
+      }
     }
 
     value->left = static_cast<double>(bounds.left);
@@ -242,66 +311,18 @@ public:
     if (value == nullptr) {
       return E_POINTER;
     }
+    // Native child HWNDs are normal window-based fragment children, represented
+    // through HwndOverride. No separate automation framework is embedded here.
     *value = nullptr;
-    if (!IsRoot() || embeddedHwnds_.empty()) {
-      return S_OK;
-    }
-
-    std::vector<IRawElementProviderSimple *> providers;
-    try {
-      providers.reserve(embeddedHwnds_.size());
-    } catch (...) {
-      return E_OUTOFMEMORY;
-    }
-
-    for (HWND child : embeddedHwnds_) {
-      if (!IsWindow(child)) {
-        continue;
-      }
-      IRawElementProviderSimple *provider = nullptr;
-      const HRESULT hostResult = UiaHostProviderFromHwnd(child, &provider);
-      if (FAILED(hostResult) || provider == nullptr) {
-        for (auto *created : providers) {
-          created->Release();
-        }
-        return FAILED(hostResult) ? hostResult : E_UNEXPECTED;
-      }
-      providers.push_back(provider);
-    }
-
-    if (providers.empty()) {
-      return S_OK;
-    }
-
-    SAFEARRAY *roots = SafeArrayCreateVector(VT_UNKNOWN, 0, static_cast<ULONG>(providers.size()));
-    if (roots == nullptr) {
-      for (auto *provider : providers) {
-        provider->Release();
-      }
-      return E_OUTOFMEMORY;
-    }
-
-    for (size_t i = 0; i < providers.size(); ++i) {
-      LONG index = static_cast<LONG>(i);
-      const HRESULT putResult =
-          SafeArrayPutElement(roots, &index, static_cast<IUnknown *>(providers[i]));
-      providers[i]->Release();
-      providers[i] = nullptr;
-      if (FAILED(putResult)) {
-        for (size_t remaining = i + 1; remaining < providers.size(); ++remaining) {
-          providers[remaining]->Release();
-        }
-        SafeArrayDestroy(roots);
-        return putResult;
-      }
-    }
-
-    *value = roots;
     return S_OK;
   }
 
   IFACEMETHODIMP SetFocus() override {
-    // Owner-drawn virtual children are not true keyboard-focus targets yet.
+    const AccessibilityElement *element = Element();
+    if (element != nullptr && element->hwnd != nullptr && IsWindow(element->hwnd)) {
+      ::SetFocus(element->hwnd);
+      return GetFocus() == element->hwnd ? S_OK : UIA_E_INVALIDOPERATION;
+    }
     return UIA_E_INVALIDOPERATION;
   }
 
@@ -328,12 +349,21 @@ public:
       return UIA_E_ELEMENTNOTAVAILABLE;
     }
 
-    POINT point{static_cast<LONG>(x), static_cast<LONG>(y)};
-    if (!ScreenToClient(hwnd_, &point)) {
+    const POINT screenPoint{static_cast<LONG>(x), static_cast<LONG>(y)};
+    POINT clientPoint = screenPoint;
+    if (!ScreenToClient(hwnd_, &clientPoint)) {
       return HRESULT_FROM_WIN32(GetLastError());
     }
+
     for (size_t i = 0; i < elements_->size(); ++i) {
-      if (PtInRect(&(*elements_)[i].bounds, point)) {
+      const AccessibilityElement &element = (*elements_)[i];
+      if (element.hwnd != nullptr) {
+        RECT childBounds{};
+        if (IsWindow(element.hwnd) && GetWindowRect(element.hwnd, &childBounds) &&
+            PtInRect(&childBounds, screenPoint)) {
+          return CreateElement(static_cast<int>(i), value);
+        }
+      } else if (PtInRect(&element.bounds, clientPoint)) {
         return CreateElement(static_cast<int>(i), value);
       }
     }
@@ -345,12 +375,51 @@ public:
       return E_POINTER;
     }
     *value = nullptr;
+    if (!IsRoot() || !elements_) {
+      return S_OK;
+    }
+
+    const HWND focused = ::GetFocus();
+    if (focused == nullptr) {
+      return S_OK;
+    }
+    for (size_t i = 0; i < elements_->size(); ++i) {
+      const HWND child = (*elements_)[i].hwnd;
+      if (child != nullptr && (focused == child || IsChild(child, focused))) {
+        return CreateElement(static_cast<int>(i), value);
+      }
+    }
+    return S_OK;
+  }
+
+  IFACEMETHODIMP GetOverrideProviderForHwnd(HWND childHwnd,
+                                             IRawElementProviderSimple **value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = nullptr;
+    if (!IsRoot() || !IsWindow(hwnd_) || !elements_ || !IsWindow(childHwnd)) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+
+    for (size_t i = 0; i < elements_->size(); ++i) {
+      if ((*elements_)[i].hwnd == childHwnd) {
+        auto *provider =
+            new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_,
+                                                        static_cast<int>(i));
+        if (provider == nullptr) {
+          return E_OUTOFMEMORY;
+        }
+        *value = static_cast<IRawElementProviderSimple *>(provider);
+        return S_OK;
+      }
+    }
     return S_OK;
   }
 
   IFACEMETHODIMP Invoke() override {
     const AccessibilityElement *element = Element();
-    if (element == nullptr || !element->invoke || !IsWindow(hwnd_)) {
+    if (element == nullptr || !element->invoke || element->hwnd != nullptr || !IsWindow(hwnd_)) {
       return UIA_E_ELEMENTNOTAVAILABLE;
     }
 
@@ -373,7 +442,7 @@ private:
 
   bool CanInvoke() const noexcept {
     const AccessibilityElement *element = Element();
-    return element != nullptr && element->invoke;
+    return element != nullptr && element->invoke && element->hwnd == nullptr;
   }
 
   const AccessibilityElement *Element() const noexcept {
@@ -384,8 +453,8 @@ private:
   }
 
   HRESULT CreateRoot(IRawElementProviderFragment **value) noexcept {
-    auto *provider = new (std::nothrow)
-        WindowAutomationProvider(hwnd_, windowName_, elements_, embeddedHwnds_, -1);
+    auto *provider =
+        new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_, -1);
     if (provider == nullptr) {
       return E_OUTOFMEMORY;
     }
@@ -394,8 +463,8 @@ private:
   }
 
   HRESULT CreateRoot(IRawElementProviderFragmentRoot **value) noexcept {
-    auto *provider = new (std::nothrow)
-        WindowAutomationProvider(hwnd_, windowName_, elements_, embeddedHwnds_, -1);
+    auto *provider =
+        new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_, -1);
     if (provider == nullptr) {
       return E_OUTOFMEMORY;
     }
@@ -407,8 +476,8 @@ private:
     if (!elements_ || index < 0 || index >= static_cast<int>(elements_->size())) {
       return E_INVALIDARG;
     }
-    auto *provider = new (std::nothrow)
-        WindowAutomationProvider(hwnd_, windowName_, elements_, embeddedHwnds_, index);
+    auto *provider =
+        new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_, index);
     if (provider == nullptr) {
       return E_OUTOFMEMORY;
     }
@@ -420,7 +489,6 @@ private:
   HWND hwnd_ = nullptr;
   std::wstring windowName_;
   std::shared_ptr<const std::vector<AccessibilityElement>> elements_;
-  std::vector<HWND> embeddedHwnds_;
   int elementIndex_ = -1;
 };
 
@@ -429,8 +497,7 @@ private:
 bool HandleAccessibilityGetObject(HWND hwnd, WPARAM wParam, LPARAM lParam,
                                   const std::wstring &windowName,
                                   const std::vector<AccessibilityElement> &elements,
-                                  LRESULT &result,
-                                  const std::vector<HWND> &embeddedHwnds) noexcept {
+                                  LRESULT &result) noexcept {
   if (static_cast<DWORD>(lParam) != static_cast<DWORD>(UiaRootObjectId)) {
     return false;
   }
@@ -441,8 +508,8 @@ bool HandleAccessibilityGetObject(HWND hwnd, WPARAM wParam, LPARAM lParam,
 
   try {
     auto sharedElements = std::make_shared<const std::vector<AccessibilityElement>>(elements);
-    auto *provider = new (std::nothrow)
-        WindowAutomationProvider(hwnd, windowName, std::move(sharedElements), embeddedHwnds, -1);
+    auto *provider =
+        new (std::nothrow) WindowAutomationProvider(hwnd, windowName, std::move(sharedElements), -1);
     if (provider == nullptr) {
       result = 0;
       return true;
