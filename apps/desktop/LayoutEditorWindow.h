@@ -44,7 +44,9 @@ private:
   IAppController *controller_ = nullptr;
   HWND hwnd_ = nullptr;
   HWND edtInput_ = nullptr;
+  HWND lblRuleKey_ = nullptr;
   HWND edtRuleKey_ = nullptr;
+  HWND lblRuleVal_ = nullptr;
   HWND edtRuleVal_ = nullptr;
   HBRUSH ctrlBgBrush_ = nullptr;
 
