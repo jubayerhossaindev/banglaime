@@ -63,6 +63,8 @@ public static class BanglaAuditNative {
  [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] private static extern IntPtr SendMessageTimeout(IntPtr h,uint m,IntPtr w,StringBuilder l,uint flags,uint timeout,out IntPtr result);
  [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
  [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr h,int id);
+ [DllImport("user32.dll",EntryPoint="GetWindowLongW",SetLastError=true)] private static extern int GetWindowLong(IntPtr h,int index);
+ public static int WindowStyle(long h){return GetWindowLong(new IntPtr(h),-16);}
  public static BanglaAuditWindow[] WindowsForPid(int pid){
   List<BanglaAuditWindow> a=new List<BanglaAuditWindow>();
   EnumWindows(delegate(IntPtr h,IntPtr d){uint p=0;GetWindowThreadProcessId(h,out p);if((int)p!=pid)return true;RECT r;if(!GetWindowRect(h,out r))r=new RECT();StringBuilder t=new StringBuilder(1024),c=new StringBuilder(256);GetWindowText(h,t,t.Capacity);GetClassName(h,c,c.Capacity);a.Add(new BanglaAuditWindow{Hwnd=h.ToInt64(),Pid=(int)p,Title=t.ToString(),ClassName=c.ToString(),Visible=IsWindowVisible(h),Left=r.Left,Top=r.Top,Right=r.Right,Bottom=r.Bottom});return true;},IntPtr.Zero);
@@ -186,16 +188,38 @@ function Save-UIA($w,[string]$name){
    $accessibleName=[string]$c.Name
    if([string]::IsNullOrWhiteSpace($accessibleName) -and -not [string]::IsNullOrWhiteSpace($labeledByName)){$accessibleName=$labeledByName}
    $invokeAvailable=$false;$valueAvailable=$false;$textAvailable=$false
+   $editMultiline=$false;$editReadOnly=$false;$valuePatternRequired=$false
    if($v.d -gt 0){
     if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit){
-     try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);$valueAvailable=$true}catch{}
      try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);$textAvailable=$true}catch{}
-    }elseif($c.ControlType -ne [System.Windows.Automation.ControlType]::Text){
+     try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);$valueAvailable=$true}catch{}
+     if($c.NativeWindowHandle -ne 0){
+      $editStyle=[BanglaAuditNative]::WindowStyle([long]$c.NativeWindowHandle)
+      $editMultiline=($editStyle -band 0x0004) -ne 0
+      $editReadOnly=($editStyle -band 0x0800) -ne 0
+     }
+     # Microsoft UIA requirements: every Edit exposes TextPattern; a
+     # single-line string Edit exposes ValuePattern too. A read-only multiline
+     # Edit exposes its contents through TextPattern, not ValuePattern.
+     $valuePatternRequired=(-not $editMultiline) -or (-not $editReadOnly)
+    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Document){
+     try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);$textAvailable=$true}catch{}
+    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Button){
      try{$null=$v.e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$invokeAvailable=$true}catch{}
     }
    }
-   $patternAvailable=$invokeAvailable -or $valueAvailable -or $textAvailable -or ($c.ControlType -eq [System.Windows.Automation.ControlType]::Text)
-   $nodes.Add([pscustomobject]@{depth=$v.d;name=$accessibleName;labeled_by=$labeledByName;automation_id=[string]$c.AutomationId;control_type=[string]$c.ControlType.ProgrammaticName;class_name=[string]$c.ClassName;enabled=[bool]$c.IsEnabled;offscreen=[bool]$c.IsOffscreen;keyboard_focusable=[bool]$c.IsKeyboardFocusable;invoke_available=$invokeAvailable;value_available=$valueAvailable;text_available=$textAvailable;pattern_available=$patternAvailable;bounds=@{x=$r.X;y=$r.Y;width=$r.Width;height=$r.Height}})|Out-Null
+   if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit){
+    $patternAvailable=$textAvailable -and (-not $valuePatternRequired -or $valueAvailable)
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Document){
+    $patternAvailable=$textAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Text){
+    $patternAvailable=$true
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Button){
+    $patternAvailable=$invokeAvailable
+   }else{
+    $patternAvailable=$invokeAvailable -or $valueAvailable -or $textAvailable
+   }
+   $nodes.Add([pscustomobject]@{depth=$v.d;name=$accessibleName;labeled_by=$labeledByName;automation_id=[string]$c.AutomationId;control_type=[string]$c.ControlType.ProgrammaticName;class_name=[string]$c.ClassName;native_window_handle=[long]$c.NativeWindowHandle;enabled=[bool]$c.IsEnabled;offscreen=[bool]$c.IsOffscreen;keyboard_focusable=[bool]$c.IsKeyboardFocusable;invoke_available=$invokeAvailable;value_available=$valueAvailable;text_available=$textAvailable;edit_multiline=$editMultiline;edit_read_only=$editReadOnly;value_pattern_required=$valuePatternRequired;pattern_available=$patternAvailable;bounds=@{x=$r.X;y=$r.Y;width=$r.Width;height=$r.Height}})|Out-Null
    if($v.d -ge 9){continue}
    try{$ch=$walker.GetFirstChild($v.e);while($null -ne $ch){$queue.Enqueue([pscustomobject]@{e=$ch;d=$v.d+1});$ch=$walker.GetNextSibling($ch)}}catch{$script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$_.Exception.Message})|Out-Null}
   }
@@ -211,11 +235,20 @@ function Save-UIA($w,[string]$name){
    [double]::IsInfinity([double]$_.bounds.width) -or [double]::IsInfinity([double]$_.bounds.height)
   })
   $missingPatterns=@($descendants|Where-Object{-not $_.pattern_available}).Count
+  $missingLabels=@($descendants|Where-Object{
+   $_.control_type -eq "ControlType.Edit" -and
+   $_.automation_id -in @("Suborno.Control.32","Suborno.Control.34","Suborno.Control.6102") -and
+   [string]::IsNullOrWhiteSpace($_.labeled_by)
+  }).Count
+  $misclassifiedNative=@($descendants|Where-Object{
+   ($_.class_name -eq "Edit" -and $_.control_type -ne "ControlType.Edit") -or
+   ($_.class_name -eq "Static" -and $_.control_type -ne "ControlType.Text")
+  }).Count
   if($descendants.Count -eq 0){
    $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue="UIA provider exposed no child controls."})|Out-Null
    Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "FAIL" "UIA provider exposed only the window root; actionable controls are missing." 0 @($file)
-  }elseif($unnamed.Count -gt 0 -or $invalidBounds.Count -gt 0 -or $missingPatterns -gt 0){
-   $details="children=$($descendants.Count); unnamed=$($unnamed.Count); invalidBounds=$($invalidBounds.Count); missingPatterns=$missingPatterns"
+  }elseif($unnamed.Count -gt 0 -or $invalidBounds.Count -gt 0 -or $missingPatterns -gt 0 -or $missingLabels -gt 0 -or $misclassifiedNative -gt 0){
+   $details="children=$($descendants.Count); unnamed=$($unnamed.Count); invalidBounds=$($invalidBounds.Count); missingPatterns=$missingPatterns; missingLabels=$missingLabels; misclassifiedNative=$misclassifiedNative"
    $script:Gaps.Add([pscustomobject]@{window=$w.Title;issue=$details})|Out-Null
    Add-Result ("UIA-"+$name) ("UIA snapshot "+$w.Title) "FAIL" ("UIA child contract failed: "+$details) 0 @($file)
   }else{
@@ -446,8 +479,11 @@ function Invoke-LayoutEditorAudit($w){
  
  # Verify a real custom-rule add and update by reading the user's persisted UTF-8 JSON.
  try{
-  $runTag=if([string]::IsNullOrWhiteSpace($env:GITHUB_RUN_ID)){$PID}else{$env:GITHUB_RUN_ID}
-  $ruleKey="zqvsubornoaudit"
+  $runTag=if([string]::IsNullOrWhiteSpace($env:GITHUB_RUN_ID)){"$PID"}else{"$($env:GITHUB_RUN_ID)$($env:GITHUB_RUN_ATTEMPT)"}
+  $runTag=[regex]::Replace([string]$runTag,"[^A-Za-z0-9]","")
+  if([string]::IsNullOrWhiteSpace($runTag)){$runTag="$PID"}
+  # Isolate this verification from older per-user candidate choices/rules.
+  $ruleKey="zqvsubornoaudit$runTag"
   $customDictionaryPath=Join-Path $env:APPDATA "Suborno\dictionaries\ac.json"
   if(-not [BanglaAuditNative]::SetText($key.ToInt64(),$ruleKey)){throw "Unable to set the custom Roman rule key."}
   if(-not [BanglaAuditNative]::SetText($value.ToInt64(),"পরীক্ষা")){throw "Unable to set the custom Bangla replacement."}
