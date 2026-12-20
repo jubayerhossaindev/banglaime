@@ -34,6 +34,7 @@ struct AccessibilityElement {
 bool HandleAccessibilityGetObject(HWND hwnd, WPARAM wParam, LPARAM lParam,
                                   const std::wstring &windowName,
                                   const std::vector<AccessibilityElement> &elements,
-                                  LRESULT &result) noexcept;
+                                  LRESULT &result,
+                                  const std::vector<HWND> &embeddedHwnds = {}) noexcept;
 
 } // namespace suborno::app
