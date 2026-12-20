@@ -265,9 +265,11 @@ function Save-UIA-Direct($w,[string]$name){
    }
 
    if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit){
-    # Every Edit control must expose TextPattern. String-edit controls also
-    # expose ValuePattern; only multiline read-only text views may omit it.
-    $patternAvailable=$textAvailable -and (-not $valuePatternRequired -or $valueAvailable)
+    # All Edit controls exercised by Suborno carry string data. Microsoft
+    # requires TextPattern for Edit controls and ValuePattern for string values;
+    # multiline/read-only style does not waive either requirement here.
+    $valuePatternRequired=$true
+    $patternAvailable=$textAvailable -and $valueAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Document){
     $patternAvailable=$textAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Text){
