@@ -229,6 +229,7 @@ function Save-UIA-Direct($w,[string]$name){
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$invokeAvailable=$true}catch{}
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern);$expandCollapseAvailable=$true}catch{}
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern);$toggleAvailable=$true}catch{}
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern);$selectionItemAvailable=$true}catch{}
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::SplitButton){
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$invokeAvailable=$true}catch{}
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern);$expandCollapseAvailable=$true}catch{}
@@ -254,10 +255,17 @@ function Save-UIA-Direct($w,[string]$name){
            $c.ControlType -eq [System.Windows.Automation.ControlType]::ScrollBar -or
            $c.ControlType -eq [System.Windows.Automation.ControlType]::Spinner){
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern);$rangeValueAvailable=$true}catch{}
+    if($c.ControlType -ne [System.Windows.Automation.ControlType]::ScrollBar){
+     try{$null=$element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);$valueAvailable=$true}catch{}
+    }
+    if($c.ControlType -eq [System.Windows.Automation.ControlType]::Slider -or
+       $c.ControlType -eq [System.Windows.Automation.ControlType]::Spinner){
+     try{$null=$element.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern);$selectionAvailable=$true}catch{}
+    }
    }
 
    if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit){
-    $patternAvailable=$textAvailable -and (-not $valuePatternRequired -or $valueAvailable)
+    $patternAvailable=$textAvailable -or $valueAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Document){
     $patternAvailable=$textAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Text){
@@ -266,7 +274,7 @@ function Save-UIA-Direct($w,[string]$name){
            $c.ControlType -eq [System.Windows.Automation.ControlType]::Hyperlink){
     $patternAvailable=$invokeAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem){
-    $patternAvailable=$invokeAvailable -or $expandCollapseAvailable -or $toggleAvailable
+    $patternAvailable=$invokeAvailable -or $expandCollapseAvailable -or $toggleAvailable -or $selectionItemAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::SplitButton){
     $patternAvailable=$invokeAvailable -and $expandCollapseAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::TabItem -or
@@ -276,18 +284,25 @@ function Save-UIA-Direct($w,[string]$name){
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::CheckBox){
     $patternAvailable=$toggleAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox){
-    $patternAvailable=$expandCollapseAvailable -and $selectionAvailable
+    $patternAvailable=$expandCollapseAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::TreeItem){
-    $patternAvailable=$selectionItemAvailable -and $expandCollapseAvailable
-   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Tab -or
-           $c.ControlType -eq [System.Windows.Automation.ControlType]::List -or
-           $c.ControlType -eq [System.Windows.Automation.ControlType]::Tree){
+    $patternAvailable=$expandCollapseAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Tab){
     $patternAvailable=$selectionAvailable
-   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Slider -or
-           $c.ControlType -eq [System.Windows.Automation.ControlType]::ProgressBar -or
-           $c.ControlType -eq [System.Windows.Automation.ControlType]::ScrollBar -or
-           $c.ControlType -eq [System.Windows.Automation.ControlType]::Spinner){
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::List -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Tree){
+    # Selection/scroll patterns are conditional for container controls; the
+    # individual ListItem/TreeItem children carry their required semantics.
+    $patternAvailable=$true
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Slider){
+    # The two settings sliders are continuous numeric ranges and must expose RangeValue.
     $patternAvailable=$rangeValueAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::ProgressBar){
+    $patternAvailable=$rangeValueAvailable -or $valueAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::ScrollBar){
+    $patternAvailable=$rangeValueAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Spinner){
+    $patternAvailable=$rangeValueAvailable -or $selectionAvailable -or $valueAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Pane -or
            $c.ControlType -eq [System.Windows.Automation.ControlType]::Group -or
            $c.ControlType -eq [System.Windows.Automation.ControlType]::Window -or
@@ -299,7 +314,9 @@ function Save-UIA-Direct($w,[string]$name){
            $c.ControlType -eq [System.Windows.Automation.ControlType]::Header -or
            $c.ControlType -eq [System.Windows.Automation.ControlType]::HeaderItem -or
            $c.ControlType -eq [System.Windows.Automation.ControlType]::TitleBar -or
-           $c.ControlType -eq [System.Windows.Automation.ControlType]::Image){
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Image -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::MenuBar -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::ToolTip){
     $patternAvailable=$true
    }else{
     # Unknown control types fail closed; never accept an unrelated pattern.
