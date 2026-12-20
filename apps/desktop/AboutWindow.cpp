@@ -215,10 +215,16 @@ void AboutWindow::OpenTextViewer(const wchar_t *title, const std::wstring &body)
 
     RECT crc{};
     GetClientRect(hwndViewer_, &crc);
+    hwndViewerLabel_ = CreateWindowExW(
+        0, L"STATIC", L"Document contents", WS_CHILD | WS_VISIBLE | SS_LEFT, 8, 8,
+        crc.right - 16, 18, hwndViewer_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(6101)),
+        hInst_, nullptr);
+    SendMessageW(hwndViewerLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(fontSmall_), TRUE);
+
     hwndViewerEdit_ = CreateWindowExW(
         0, L"EDIT", L"",
-        WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 8, 8,
-        crc.right - 16, crc.bottom - 16, hwndViewer_, nullptr, hInst_, nullptr);
+        WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 8, 30,
+        crc.right - 16, crc.bottom - 38, hwndViewer_, nullptr, hInst_, nullptr);
     SendMessageW(hwndViewerEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(fontSmall_), TRUE);
   } else {
     SetWindowTextW(hwndViewer_, title);
@@ -338,25 +344,30 @@ LRESULT CALLBACK AboutWindow::ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
   if (msg == WM_GETOBJECT) {
-    const std::vector<AccessibilityElement> elements{
-        {1, L"Close About", self->rcClose_, UIA_ButtonControlTypeId},
-        {2, L"Check for Updates", self->rcCheckUpdate_, UIA_ButtonControlTypeId},
-        {3, L"Open GNU General Public License", self->rcLicenseBtn_, UIA_ButtonControlTypeId},
-        {4, L"Open Open Source Licenses", self->rcOssBtn_, UIA_ButtonControlTypeId},
-    };
+    const std::vector<AccessibilityElement> elements;
+    wchar_t title[256]{};
+    GetWindowTextW(hwnd, title, 256);
     LRESULT result = 0;
-    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"About Suborno", elements, result)) {
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, title, elements, result)) {
       return result;
     }
   }
 
   switch (msg) {
-  case WM_SIZE:
+  case WM_SIZE: {
+    const int clientWidth = LOWORD(lParam);
+    const int clientHeight = HIWORD(lParam);
+    if (self->hwndViewerLabel_) {
+      SetWindowPos(self->hwndViewerLabel_, nullptr, 8, 8,
+                   clientWidth > 16 ? clientWidth - 16 : 0, 18, SWP_NOZORDER);
+    }
     if (self->hwndViewerEdit_) {
-      SetWindowPos(self->hwndViewerEdit_, nullptr, 8, 8, LOWORD(lParam) - 16, HIWORD(lParam) - 16,
-                   SWP_NOZORDER);
+      SetWindowPos(self->hwndViewerEdit_, nullptr, 8, 30,
+                   clientWidth > 16 ? clientWidth - 16 : 0,
+                   clientHeight > 38 ? clientHeight - 38 : 0, SWP_NOZORDER);
     }
     return 0;
+  }
   case WM_CTLCOLORSTATIC:
   case WM_CTLCOLOREDIT: {
     HDC hdc = reinterpret_cast<HDC>(wParam);
@@ -380,10 +391,23 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     self = static_cast<AboutWindow *>(cs->lpCreateParams);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
   } else {
-    self = reinterpret_cast<AboutWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    self = static_cast<AboutWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   }
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+  if (msg == WM_GETOBJECT) {
+    const std::vector<AccessibilityElement> elements{
+        {1, L"Close About", self->rcClose_, UIA_ButtonControlTypeId},
+        {2, L"Check for Updates", self->rcCheckUpdate_, UIA_ButtonControlTypeId},
+        {3, L"Open GNU General Public License", self->rcLicenseBtn_, UIA_ButtonControlTypeId},
+        {4, L"Open Open Source Licenses", self->rcOssBtn_, UIA_ButtonControlTypeId},
+    };
+    LRESULT result = 0;
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"About Suborno", elements, result)) {
+      return result;
+    }
+  }
 
   switch (msg) {
   case WM_ERASEBKGND:
