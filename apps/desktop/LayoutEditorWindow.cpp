@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suborno IME Authors
 
 #include "LayoutEditorWindow.h"
+#include "AccessibilityProvider.h"
 #include "Theme.h"
 #include "ThemeDraw.h"
 #include "tsf/Globals.h"
@@ -342,10 +343,20 @@ void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_TEST_INPUT)), hInst_, nullptr);
     SendMessageW(edtInput_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
 
+    lblRuleKey_ = CreateWindowExW(
+        0, L"STATIC", L"Roman key", WS_CHILD | WS_VISIBLE | SS_LEFT, s(24), s(274), s(190), s(18),
+        hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(6102)), hInst_, nullptr);
+    SendMessageW(lblRuleKey_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
+
     edtRuleKey_ = CreateWindowExW(0, L"EDIT", L"", editStyle, s(24), s(296), s(190), s(30), hwnd_,
                                   reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_KEY)),
                                   hInst_, nullptr);
     SendMessageW(edtRuleKey_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
+
+    lblRuleVal_ = CreateWindowExW(
+        0, L"STATIC", L"Bangla replacement", WS_CHILD | WS_VISIBLE | SS_LEFT, s(226), s(274),
+        s(200), s(18), hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(6103)), hInst_, nullptr);
+    SendMessageW(lblRuleVal_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
 
     edtRuleVal_ = CreateWindowExW(0, L"EDIT", L"", editStyle, s(226), s(296), s(200), s(30), hwnd_,
                                   reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_VAL)),
@@ -374,7 +385,9 @@ void LayoutEditorWindow::Destroy() {
     DestroyWindow(hwnd_);
     hwnd_ = nullptr;
     edtInput_ = nullptr;
+    lblRuleKey_ = nullptr;
     edtRuleKey_ = nullptr;
+    lblRuleVal_ = nullptr;
     edtRuleVal_ = nullptr;
   }
   if (ctrlBgBrush_) {
@@ -462,7 +475,7 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
 
     SelectObject(hdc, fontUi_);
     SetTextColor(hdc, pal.textSecondary);
-    RECT l2{s(24), s(260), width_ - s(24), s(292)};
+    RECT l2{s(24), s(244), width_ - s(24), s(270)};
     DrawTextW(hdc, L"Add Custom Auto-Correct Rule (Roman Trigger -> Bangla Replacement):", -1, &l2,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
@@ -501,6 +514,24 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
+  if (msg == WM_GETOBJECT) {
+    const std::vector<AccessibilityElement> elements{
+        {1, L"Close Layout Editor", self->rcClose_, UIA_ButtonControlTypeId},
+        {10, L"Borno layout", self->rcLayoutPills_[0], UIA_ButtonControlTypeId},
+        {11, L"Avro layout", self->rcLayoutPills_[1], UIA_ButtonControlTypeId},
+        {12, L"Khipro layout", self->rcLayoutPills_[2], UIA_ButtonControlTypeId},
+        {13, L"National layout", self->rcLayoutPills_[3], UIA_ButtonControlTypeId},
+        {14, L"Probhat layout", self->rcLayoutPills_[4], UIA_ButtonControlTypeId},
+        {20, L"Add custom rule", self->rcAddRuleBtn_, UIA_ButtonControlTypeId},
+        {21, L"Set active layout", self->rcUseLayoutBtn_, UIA_ButtonControlTypeId},
+    };
+    LRESULT result = 0;
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Keyboard Layout Editor",
+                                     elements, result)) {
+      return result;
+    }
+  }
+
   switch (msg) {
   case WM_ERASEBKGND:
     return 1;
@@ -509,6 +540,13 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
     const auto &pal = suborno::tsf::GetThemePalette(self->settings_.theme);
     SetTextColor(hdc, pal.textPrimary);
     SetBkColor(hdc, pal.surfaceBg);
+    return reinterpret_cast<LRESULT>(self->ctrlBgBrush_);
+  }
+  case WM_CTLCOLORSTATIC: {
+    HDC hdc = reinterpret_cast<HDC>(wParam);
+    const auto &pal = suborno::tsf::GetThemePalette(self->settings_.theme);
+    SetTextColor(hdc, pal.textSecondary);
+    SetBkMode(hdc, TRANSPARENT);
     return reinterpret_cast<LRESULT>(self->ctrlBgBrush_);
   }
   case WM_COMMAND:
