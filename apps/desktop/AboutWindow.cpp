@@ -343,16 +343,6 @@ LRESULT CALLBACK AboutWindow::ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
-  if (msg == WM_GETOBJECT) {
-    const std::vector<AccessibilityElement> elements;
-    wchar_t title[256]{};
-    GetWindowTextW(hwnd, title, 256);
-    LRESULT result = 0;
-    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, title, elements, result)) {
-      return result;
-    }
-  }
-
   switch (msg) {
   case WM_SIZE: {
     const int clientWidth = LOWORD(lParam);
