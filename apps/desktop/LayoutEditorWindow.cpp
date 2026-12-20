@@ -525,8 +525,8 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
         {20, L"Add custom rule", self->rcAddRuleBtn_, UIA_ButtonControlTypeId},
         {21, L"Set active layout", self->rcUseLayoutBtn_, UIA_ButtonControlTypeId},
     };
-    const std::vector<HWND> embeddedChildren{
-        self->edtInput_, self->lblRuleKey_, self->edtRuleKey_, self->lblRuleVal_, self->edtRuleVal_};
+    const std::vector<HWND> embeddedChildren{self->edtInput_, self->lblRuleKey_, self->edtRuleKey_,
+                                             self->lblRuleVal_, self->edtRuleVal_};
     LRESULT result = 0;
     if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Keyboard Layout Editor",
                                      elements, result, embeddedChildren)) {
