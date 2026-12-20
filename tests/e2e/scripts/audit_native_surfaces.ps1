@@ -206,6 +206,7 @@ function Save-UIA-Direct($w,[string]$name){
    $accessibleName=[string]$c.Name
    if([string]::IsNullOrWhiteSpace($accessibleName) -and -not [string]::IsNullOrWhiteSpace($labeledByName)){$accessibleName=$labeledByName}
    $invokeAvailable=$false;$valueAvailable=$false;$textAvailable=$false
+   $selectionItemAvailable=$false;$toggleAvailable=$false;$expandCollapseAvailable=$false
    $editMultiline=$false;$editReadOnly=$false;$valuePatternRequired=$false
    if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit){
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);$textAvailable=$true}catch{}
@@ -220,8 +221,21 @@ function Save-UIA-Direct($w,[string]$name){
     $valuePatternRequired=(-not $editMultiline)
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Document){
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern);$textAvailable=$true}catch{}
-   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Button){
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Button -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Hyperlink){
     try{$null=$element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$invokeAvailable=$true}catch{}
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::TabItem -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::RadioButton -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::ListItem){
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern);$selectionItemAvailable=$true}catch{}
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::CheckBox){
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern);$toggleAvailable=$true}catch{}
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox){
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern);$expandCollapseAvailable=$true}catch{}
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::TreeItem){
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern);$selectionItemAvailable=$true}catch{}
+    try{$null=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern);$expandCollapseAvailable=$true}catch{}
    }
    if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit){
     $patternAvailable=$textAvailable -and (-not $valuePatternRequired -or $valueAvailable)
@@ -229,8 +243,20 @@ function Save-UIA-Direct($w,[string]$name){
     $patternAvailable=$textAvailable
    }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Text){
     $patternAvailable=$true
-   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Button){
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::Button -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::Hyperlink){
     $patternAvailable=$invokeAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::TabItem -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::RadioButton -or
+           $c.ControlType -eq [System.Windows.Automation.ControlType]::ListItem){
+    $patternAvailable=$selectionItemAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::CheckBox){
+    $patternAvailable=$toggleAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox){
+    $patternAvailable=$expandCollapseAvailable
+   }elseif($c.ControlType -eq [System.Windows.Automation.ControlType]::TreeItem){
+    $patternAvailable=$selectionItemAvailable -and $expandCollapseAvailable
    }else{
     $patternAvailable=$invokeAvailable -or $valueAvailable -or $textAvailable
    }
