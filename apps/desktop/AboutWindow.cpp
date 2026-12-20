@@ -222,7 +222,9 @@ void AboutWindow::OpenTextViewer(const wchar_t *title, const std::wstring &body)
 
     hwndViewerEdit_ = CreateWindowExW(
         0, L"EDIT", L"",
-        WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 8, 30,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY |
+            ES_AUTOVSCROLL,
+        8, 30,
         crc.right - 16, crc.bottom - 38, hwndViewer_, nullptr, hInst_, nullptr);
     SendMessageW(hwndViewerEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(fontSmall_), TRUE);
   } else {
@@ -337,10 +339,23 @@ LRESULT CALLBACK AboutWindow::ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
     self = static_cast<AboutWindow *>(cs->lpCreateParams);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
   } else {
-    self = reinterpret_cast<AboutWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    self = static_cast<AboutWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   }
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+  if (msg == WM_GETOBJECT) {
+    const std::vector<AccessibilityElement> elements{
+        {6101, L"Document contents", {}, UIA_TextControlTypeId, true, false,
+         self->hwndViewerLabel_, 0},
+        {6102, L"Document contents", {}, UIA_EditControlTypeId, true, false,
+         self->hwndViewerEdit_, 6101},
+    };
+    LRESULT result = 0;
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"License document", elements, result)) {
+      return result;
+    }
+  }
 
   switch (msg) {
   case WM_SIZE: {
