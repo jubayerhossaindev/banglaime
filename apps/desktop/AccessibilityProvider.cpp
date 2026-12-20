@@ -395,7 +395,8 @@ private:
   }
 
   HRESULT CreateRoot(IRawElementProviderFragmentRoot **value) noexcept {
-    auto *provider = new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_, -1);
+    auto *provider = new (std::nothrow)
+        WindowAutomationProvider(hwnd_, windowName_, elements_, embeddedHwnds_, -1);
     if (provider == nullptr) {
       return E_OUTOFMEMORY;
     }
