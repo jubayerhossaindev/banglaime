@@ -322,7 +322,7 @@ public:
     const AccessibilityElement *element = Element();
     if (element != nullptr && element->hwnd != nullptr && IsWindow(element->hwnd)) {
       ::SetFocus(element->hwnd);
-      return GetFocus() == element->hwnd ? S_OK : UIA_E_INVALIDOPERATION;
+      return ::GetFocus() == element->hwnd ? S_OK : UIA_E_INVALIDOPERATION;
     }
     return UIA_E_INVALIDOPERATION;
   }
