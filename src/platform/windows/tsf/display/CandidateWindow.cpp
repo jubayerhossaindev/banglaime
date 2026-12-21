@@ -3,7 +3,7 @@
 // Derived from BornoTSF CandidateWindow (Copyright (C) 2026 Jayed Ahsan Saad)
 
 #include "CandidateWindow.h"
-#include "../../../../presentation/windows/Theme.h"
+#include "../../../Theme.h"
 #include "Globals.h"
 
 #include <algorithm>
