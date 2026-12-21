@@ -67,6 +67,8 @@ add_executable(suborno_tests
   unit/phonetic/test_borno_golden.cpp
   unit/phonetic/test_khipro.cpp
   unit/phonetic/test_khipro_golden.cpp
+  unit/phonetic/test_khipro_golden_keyspace.cpp
+  unit/phonetic/test_autocorrect_stub.cpp
   unit/unicode/test_unicode.cpp
   unit/layouts/test_fixed_layouts.cpp
   unit/layouts/test_fixed_layouts_golden.cpp
@@ -83,6 +85,9 @@ target_link_libraries(suborno_tests PRIVATE suborno_engine)
 target_include_directories(suborno_tests PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}"
+  # Suborno's own test support headers (e.g. the autocorrect stub the
+  # remaining reference headers include by bare file name).
+  "${CMAKE_CURRENT_SOURCE_DIR}/support"
   "${CMAKE_SOURCE_DIR}/src/platform/windows"
 )
 target_compile_definitions(suborno_tests PRIVATE

@@ -8,7 +8,7 @@ The canonical test targets are declared by the root tests/CMakeLists.txt and tes
 
 - Borno Phonetic — vowel/consonant mappings, conjuncts, upstream mapping parity, escapes, and regression cases.
 - Avro Phonetic — standard transliteration rules, contextual behavior, autocorrect integration, pinned upstream differential tests, and explicitly documented upstream defects.
-- Khipro — bn-khipro.mim loading, MIM parsing, state transitions, common input sequences, and exhaustive one-, two-, and three-key differential comparison against the pinned test-only upstream parser.
+- Khipro — bn-khipro.mim loading, MIM parsing, state transitions, common input sequences, and exhaustive one-, two-, and three-key golden key-space digests (333,366 conversions pinned by SHA-256, verified against the former upstream differential before its removal).
 - Unicode — UTF conversion, malformed sequences, Bengali code points, normalization, and grapheme processing.
 - Fixed layouts — National (Jatiyo) and Probhat key mapping and typing-style behavior.
 - Composition — composition lifecycle, commit/cancel, backspace and composition-state regressions.
@@ -20,7 +20,7 @@ The canonical test targets are declared by the root tests/CMakeLists.txt and tes
 
 ### Portable layout and architecture tests
 
-- khipro_port_regression — compare the portable Khipro implementation against the upstream MIM reference.
+- khipro_port_regression — portable Khipro parser/port regression against the checked-in bn-khipro.mim asset.
 - phonetic_layout_regression — validate National and Probhat layout mappings.
 - engine_platform_independence — reject prohibited dependencies from the portable src/core layer.
 - Optional fuzz smoke — build and run the libFuzzer target only with Clang on a supported non-Windows host and SUBORNO_BUILD_FUZZERS=ON.
