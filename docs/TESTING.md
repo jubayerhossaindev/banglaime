@@ -12,7 +12,7 @@ The Windows installer registers five Suborno TSF profiles under the built-in Eng
 
 The root CTest suite contains:
 
-- SubornoUnitAndRegression — phonetic engines, pinned upstream differential checks, Unicode, fixed layouts, composition, IME integration, and golden corpus.
+- SubornoUnitAndRegression — phonetic engines, pinned upstream differential checks (Avro/Borno/fixed layouts), Khipro golden key-space digests, Unicode, fixed layouts, composition, IME integration, and golden corpus.
 - khipro_port_regression — portable Khipro parser/port regression.
 - phonetic_layout_regression — National and Probhat layout regressions.
 - engine_platform_independence — CMake architecture-boundary check.

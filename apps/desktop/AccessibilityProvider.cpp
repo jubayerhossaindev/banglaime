@@ -3,6 +3,8 @@
 
 #include "AccessibilityProvider.h"
 
+#include "com/ComPtr.h"
+
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -445,8 +447,8 @@ public:
     // native Edit/Text/Value patterns even though the host provider is exposed.
     const AccessibilityElement *element = Element();
     if (element != nullptr && element->hwnd != nullptr) {
-      IRawElementProviderSimple *hostProvider = nullptr;
-      const HRESULT hostResult = get_HostRawElementProvider(&hostProvider);
+      com::ComPtr<IRawElementProviderSimple> hostProvider;
+      const HRESULT hostResult = get_HostRawElementProvider(hostProvider.put());
       if (FAILED(hostResult)) {
         std::wstring message = L"GetPatternProvider host HRESULT=";
         message += std::to_wstring(static_cast<unsigned long>(hostResult));
@@ -457,7 +459,7 @@ public:
         WriteProviderTrace(message);
         return hostResult;
       }
-      if (hostProvider == nullptr) {
+      if (!hostProvider) {
         std::wstring message = L"GetPatternProvider host=NULL element=";
         message += std::to_wstring(element->id);
         message += L" pattern=";
@@ -466,25 +468,17 @@ public:
         return S_OK;
       }
 
-      IUnknown *hostPattern = nullptr;
-      const HRESULT patternResult = hostProvider->GetPatternProvider(patternId, &hostPattern);
-      hostProvider->Release();
+      com::ComPtr<IUnknown> hostPattern;
+      const HRESULT patternResult = hostProvider->GetPatternProvider(patternId, hostPattern.put());
+      hostProvider.reset();
 
       HRESULT interfaceResult = S_FALSE;
-      if (hostPattern != nullptr && patternId == UIA_TextPatternId) {
-        ITextProvider *textProvider = nullptr;
-        interfaceResult = hostPattern->QueryInterface(__uuidof(ITextProvider),
-                                                      reinterpret_cast<void **>(&textProvider));
-        if (textProvider != nullptr) {
-          textProvider->Release();
-        }
-      } else if (hostPattern != nullptr && patternId == UIA_ValuePatternId) {
-        IValueProvider *valueProvider = nullptr;
-        interfaceResult = hostPattern->QueryInterface(__uuidof(IValueProvider),
-                                                      reinterpret_cast<void **>(&valueProvider));
-        if (valueProvider != nullptr) {
-          valueProvider->Release();
-        }
+      if (hostPattern && patternId == UIA_TextPatternId) {
+        com::ComPtr<ITextProvider> textProvider;
+        interfaceResult = hostPattern.QueryInterface(textProvider);
+      } else if (hostPattern && patternId == UIA_ValuePatternId) {
+        com::ComPtr<IValueProvider> valueProvider;
+        interfaceResult = hostPattern.QueryInterface(valueProvider);
       }
 
       DWORD ownerPid = 0;
@@ -513,7 +507,7 @@ public:
       message += L" patternHr=";
       message += std::to_wstring(static_cast<unsigned long>(patternResult));
       message += L" hostPattern=";
-      message += hostPattern != nullptr ? L"1" : L"0";
+      message += hostPattern ? L"1" : L"0";
       message += L" qiHr=";
       message += std::to_wstring(static_cast<unsigned long>(interfaceResult));
       WriteProviderTrace(message);
@@ -521,8 +515,8 @@ public:
       if (FAILED(patternResult)) {
         return patternResult;
       }
-      if (hostPattern != nullptr) {
-        *value = hostPattern;
+      if (hostPattern) {
+        *value = hostPattern.detach();
       } else if (patternId == UIA_TextPatternId && CanValue()) {
         *value = static_cast<ITextProvider *>(this);
         AddRef();
@@ -1063,17 +1057,18 @@ public:
     if (!CanSelect()) {
       return UIA_E_ELEMENTNOTAVAILABLE;
     }
-    IRawElementProviderFragment *root = nullptr;
-    const HRESULT result = CreateRoot(&root);
+    com::ComPtr<IRawElementProviderFragment> root;
+    const HRESULT result = CreateRoot(root.put());
     if (FAILED(result)) {
       return result;
     }
     // IRawElementProviderFragment and IRawElementProviderSimple both derive
     // directly from IUnknown, so the container must be obtained through
     // QueryInterface rather than a static_cast between sibling interfaces.
-    const HRESULT queryResult =
-        root->QueryInterface(__uuidof(IRawElementProviderSimple), reinterpret_cast<void **>(value));
-    root->Release();
+    com::ComPtr<IRawElementProviderSimple> container;
+    const HRESULT queryResult = root.QueryInterface(container);
+    root.reset();
+    *value = container.detach();
     return queryResult;
   }
 
