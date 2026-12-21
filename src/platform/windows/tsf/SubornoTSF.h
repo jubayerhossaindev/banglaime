@@ -103,9 +103,10 @@ public:
   HRESULT DoEditSessionDirectUtf8(TfEditCookie ec, ITfContext *pContext, const std::string &utf8);
   HRESULT DoEditSessionBackspace(TfEditCookie ec, ITfContext *pContext);
   HRESULT DoEditSessionCancel(TfEditCookie ec, ITfContext *pContext);
-  HRESULT DoEditSessionCommit(TfEditCookie ec, ITfContext *pContext, bool showNextWordPredictions);
+  HRESULT DoEditSessionCommit(TfEditCookie ec, ITfContext *pContext, bool showNextWordPredictions,
+                              bool appendSpace = false);
   HRESULT DoEditSessionCandidateSelect(TfEditCookie ec, ITfContext *pContext, size_t idx,
-                                       bool showNextWordPredictions);
+                                       bool showNextWordPredictions, bool appendSpace = false);
 
 private:
   enum class KeyAction {

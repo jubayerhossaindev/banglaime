@@ -804,22 +804,30 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
     const int selIdx = CandidateWindow::GetInstance().IsVisible()
                            ? CandidateWindow::GetInstance().GetSelectedIndex()
                            : 0;
-    // Commit synchronously in the TSF key callback. Windows then delivers the
-    // original key to the application; the IME does not inject a synthetic key.
+    // Commit synchronously in the TSF key callback.
+    //
+    // Space is eaten and inserted by the IME itself: returning
+    // *pIsEaten = FALSE here does not reliably deliver the space to the
+    // application (OnTestKeyDown already reported the key as eaten, so no
+    // WM_CHAR is generated; verified in Notepad, where every inter-word
+    // space was lost). Other keys (Return, arrows, Home/End) keep the
+    // commit-then-forward behaviour so the application performs its own
+    // newline/caret movement.
+    const bool appendSpace = (wParam == VK_SPACE);
     const HRESULT commitResult = RunEditSession(
         pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
-        [this, pContext, selIdx, showNextWordPredictions](TfEditCookie ec) {
+        [this, pContext, selIdx, showNextWordPredictions, appendSpace](TfEditCookie ec) {
           if (CandidateWindow::GetInstance().IsVisible() && !showingNextWordPredictions_) {
             return DoEditSessionCandidateSelect(ec, pContext, static_cast<size_t>(selIdx),
-                                                showNextWordPredictions);
+                                                showNextWordPredictions, appendSpace);
           }
-          return DoEditSessionCommit(ec, pContext, showNextWordPredictions);
+          return DoEditSessionCommit(ec, pContext, showNextWordPredictions, appendSpace);
         });
     if (FAILED(commitResult)) {
       TraceTsfActivation("OnKeyDown commit-before-forward failed", commitResult, wParam);
       *pIsEaten = TRUE;
     } else {
-      *pIsEaten = FALSE;
+      *pIsEaten = appendSpace ? TRUE : FALSE;
     }
     break;
   }
@@ -1389,7 +1397,7 @@ HRESULT SubornoTSF::DoEditSessionCancel(TfEditCookie ec, ITfContext *pContext) {
 }
 
 HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext *pContext,
-                                        bool showNextWordPredictions) {
+                                        bool showNextWordPredictions, bool appendSpace) {
   const std::string pendingRawKeys = engine_.RawKeys();
   std::string committedUtf8;
   if (!pendingRawKeys.empty()) {
@@ -1408,6 +1416,12 @@ HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext *pContext,
   CandidateWindow::GetInstance().ClearCandidates();
   EndComposition(ec, pContext);
 
+  if (appendSpace) {
+    const HRESULT hr = DoEditSessionDirectUtf8(ec, pContext, " ");
+    if (FAILED(hr))
+      return hr;
+  }
+
   if (showNextWordPredictions && !upd.committedUtf8.empty()) {
     ShowNextWordPredictions(ec, pContext, upd.committedUtf8);
   }
@@ -1415,7 +1429,7 @@ HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext *pContext,
 }
 
 HRESULT SubornoTSF::DoEditSessionCandidateSelect(TfEditCookie ec, ITfContext *pContext, size_t idx,
-                                                 bool showNextWordPredictions) {
+                                                 bool showNextWordPredictions, bool appendSpace) {
   const std::string rawKeys = engine_.RawKeys();
   std::string chosenUtf8;
   if (!rawKeys.empty()) {
@@ -1434,6 +1448,12 @@ HRESULT SubornoTSF::DoEditSessionCandidateSelect(TfEditCookie ec, ITfContext *pC
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
   EndComposition(ec, pContext);
+
+  if (appendSpace) {
+    const HRESULT hr = DoEditSessionDirectUtf8(ec, pContext, " ");
+    if (FAILED(hr))
+      return hr;
+  }
 
   if (showNextWordPredictions && !upd.committedUtf8.empty()) {
     ShowNextWordPredictions(ec, pContext, upd.committedUtf8);
