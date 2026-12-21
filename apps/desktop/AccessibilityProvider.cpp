@@ -79,8 +79,32 @@ public:
     }
     *value = nullptr;
 
-    // Native child HWNDs are left to Windows' built-in providers. This
-    // fragment exposes only owner-drawn virtual controls.
+    // HWND override providers must explicitly forward native control patterns
+    // from the corresponding host provider. Returning NULL here suppresses
+    // native Edit/Text/Value patterns even though the host provider is exposed.
+    const AccessibilityElement *element = Element();
+    if (element != nullptr && element->hwnd != nullptr) {
+      IRawElementProviderSimple *hostProvider = nullptr;
+      const HRESULT hostResult = get_HostRawElementProvider(&hostProvider);
+      if (FAILED(hostResult)) {
+        return hostResult;
+      }
+      if (hostProvider == nullptr) {
+        return S_OK;
+      }
+
+      IUnknown *hostPattern = nullptr;
+      const HRESULT patternResult = hostProvider->GetPatternProvider(patternId, &hostPattern);
+      hostProvider->Release();
+      if (FAILED(patternResult)) {
+        return patternResult;
+      }
+      if (hostPattern != nullptr) {
+        *value = hostPattern;
+      }
+      return S_OK;
+    }
+
     if (CanInvoke() && patternId == UIA_InvokePatternId) {
       *value = static_cast<IInvokeProvider *>(this);
       AddRef();
