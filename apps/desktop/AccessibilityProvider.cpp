@@ -6,12 +6,45 @@
 #include <algorithm>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <utility>
 
 namespace suborno::app {
 
 namespace {
+
+void WriteProviderTrace(const std::wstring &message) noexcept {
+  wchar_t diagnosticPath[MAX_PATH]{};
+  const DWORD length = GetEnvironmentVariableW(L"SUBORNO_TSF_DIAGNOSTICS", diagnosticPath,
+                                               static_cast<DWORD>(std::size(diagnosticPath)));
+  if (length == 0 || length >= std::size(diagnosticPath)) {
+    return;
+  }
+
+  std::wstring path(diagnosticPath, length);
+  const size_t separator = path.find_last_of(L"\\/");
+  if (separator == std::wstring::npos) {
+    return;
+  }
+  path.resize(separator + 1);
+  path += L"uia-provider.log";
+
+  static std::mutex traceMutex;
+  std::lock_guard<std::mutex> lock(traceMutex);
+  HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    return;
+  }
+
+  const std::wstring line = message + L"\\r\\n";
+  DWORD written = 0;
+  const DWORD bytes = static_cast<DWORD>(line.size() * sizeof(wchar_t));
+  (void)WriteFile(file, line.data(), bytes, &written, nullptr);
+  CloseHandle(file);
+}
 
 class WindowAutomationProvider final : public IRawElementProviderSimple,
                                        public IRawElementProviderFragment,
@@ -87,15 +120,57 @@ public:
       IRawElementProviderSimple *hostProvider = nullptr;
       const HRESULT hostResult = get_HostRawElementProvider(&hostProvider);
       if (FAILED(hostResult)) {
+        WriteProviderTrace(L"GetPatternProvider host HRESULT=" +
+                           std::to_wstring(static_cast<unsigned long>(hostResult)) +
+                           L" element=" + std::to_wstring(element->id) +
+                           L" pattern=" + std::to_wstring(patternId));
         return hostResult;
       }
       if (hostProvider == nullptr) {
+        WriteProviderTrace(L"GetPatternProvider host=NULL element=" +
+                           std::to_wstring(element->id) +
+                           L" pattern=" + std::to_wstring(patternId));
         return S_OK;
       }
 
       IUnknown *hostPattern = nullptr;
       const HRESULT patternResult = hostProvider->GetPatternProvider(patternId, &hostPattern);
       hostProvider->Release();
+
+      HRESULT interfaceResult = S_FALSE;
+      if (hostPattern != nullptr && patternId == UIA_TextPatternId) {
+        ITextProvider *textProvider = nullptr;
+        interfaceResult = hostPattern->QueryInterface(__uuidof(ITextProvider),
+                                                       reinterpret_cast<void **>(&textProvider));
+        if (textProvider != nullptr) {
+          textProvider->Release();
+        }
+      } else if (hostPattern != nullptr && patternId == UIA_ValuePatternId) {
+        IValueProvider *valueProvider = nullptr;
+        interfaceResult = hostPattern->QueryInterface(__uuidof(IValueProvider),
+                                                       reinterpret_cast<void **>(&valueProvider));
+        if (valueProvider != nullptr) {
+          valueProvider->Release();
+        }
+      }
+
+      DWORD ownerPid = 0;
+      const DWORD ownerTid = GetWindowThreadProcessId(element->hwnd, &ownerPid);
+      wchar_t className[128]{};
+      (void)GetClassNameW(element->hwnd, className, static_cast<int>(std::size(className)));
+      WriteProviderTrace(
+          L"GetPatternProvider process=" + std::to_wstring(GetCurrentProcessId()) +
+          L" thread=" + std::to_wstring(GetCurrentThreadId()) +
+          L" hwnd=" + std::to_wstring(reinterpret_cast<ULONG_PTR>(element->hwnd)) +
+          L" ownerPid=" + std::to_wstring(ownerPid) + L" ownerTid=" +
+          std::to_wstring(ownerTid) + L" class=" + className +
+          L" element=" + std::to_wstring(element->id) + L" pattern=" +
+          std::to_wstring(patternId) + L" hostHr=" +
+          std::to_wstring(static_cast<unsigned long>(hostResult)) + L" patternHr=" +
+          std::to_wstring(static_cast<unsigned long>(patternResult)) + L" hostPattern=" +
+          (hostPattern != nullptr ? L"1" : L"0") + L" qiHr=" +
+          std::to_wstring(static_cast<unsigned long>(interfaceResult)));
+
       if (FAILED(patternResult)) {
         return patternResult;
       }
@@ -233,7 +308,24 @@ public:
     if (hostWindow == nullptr || !IsWindow(hostWindow)) {
       return S_OK;
     }
-    return UiaHostProviderFromHwnd(hostWindow, value);
+    const HRESULT hostResult = UiaHostProviderFromHwnd(hostWindow, value);
+    if (!IsRoot()) {
+      const AccessibilityElement *element = Element();
+      DWORD ownerPid = 0;
+      const DWORD ownerTid = GetWindowThreadProcessId(hostWindow, &ownerPid);
+      wchar_t className[128]{};
+      (void)GetClassNameW(hostWindow, className, static_cast<int>(std::size(className)));
+      WriteProviderTrace(
+          L"GetHostRawElementProvider process=" + std::to_wstring(GetCurrentProcessId()) +
+          L" thread=" + std::to_wstring(GetCurrentThreadId()) +
+          L" hwnd=" + std::to_wstring(reinterpret_cast<ULONG_PTR>(hostWindow)) +
+          L" ownerPid=" + std::to_wstring(ownerPid) + L" ownerTid=" +
+          std::to_wstring(ownerTid) + L" class=" + className +
+          L" element=" + std::to_wstring(element != nullptr ? element->id : 0) +
+          L" hr=" + std::to_wstring(static_cast<unsigned long>(hostResult)) +
+          L" host=" + (*value != nullptr ? L"1" : L"0"));
+    }
+    return hostResult;
   }
 
   IFACEMETHODIMP Navigate(NavigateDirection direction,
