@@ -473,14 +473,25 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
   if (msg == WM_GETOBJECT) {
-    const std::vector<AccessibilityElement> elements{
-        {1, L"Toggle Bangla input mode", self->zoneRects_[0], UIA_ButtonControlTypeId},
-        {2, L"Select keyboard layout", self->zoneRects_[1], UIA_ButtonControlTypeId},
-        {3, L"Open tools menu", self->zoneRects_[2], UIA_ButtonControlTypeId},
-        {4, L"Open exit menu", self->zoneRects_[3], UIA_ButtonControlTypeId},
+    // Live element source (BUG-006): the provider rebuilds this list
+    // on every getter, so state never goes stale. The guard keeps a
+    // provider that outlives the window from touching freed state.
+    auto buildElements = [hwnd, self]() -> std::vector<AccessibilityElement> {
+      if (!IsWindow(hwnd) ||
+          reinterpret_cast<TopbarWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
+        return {};
+      }
+      const std::vector<AccessibilityElement> elements{
+          {1, L"Toggle Bangla input mode", self->zoneRects_[0], UIA_ButtonControlTypeId},
+          {2, L"Select keyboard layout", self->zoneRects_[1], UIA_ButtonControlTypeId},
+          {3, L"Open tools menu", self->zoneRects_[2], UIA_ButtonControlTypeId},
+          {4, L"Open exit menu", self->zoneRects_[3], UIA_ButtonControlTypeId},
+      };
+      return elements;
     };
     LRESULT result = 0;
-    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Topbar", elements, result)) {
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Topbar", buildElements,
+                                     result)) {
       return result;
     }
   }

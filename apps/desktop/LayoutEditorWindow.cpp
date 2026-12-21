@@ -549,30 +549,47 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
   if (msg == WM_GETOBJECT) {
-    std::vector<AccessibilityElement> elements{
-        {1, L"Close Layout Editor", self->rcClose_, UIA_ButtonControlTypeId},
-        {30, L"Live preview input", {}, UIA_EditControlTypeId, true, false, self->edtInput_, 0},
-        {31, L"Roman key", {}, UIA_TextControlTypeId, true, false, self->lblRuleKey_, 0},
-        {32, L"Roman key", {}, UIA_EditControlTypeId, true, false, self->edtRuleKey_, 31},
-        {33, L"Bangla replacement", {}, UIA_TextControlTypeId, true, false, self->lblRuleVal_, 0},
-        {34, L"Bangla replacement", {}, UIA_EditControlTypeId, true, false, self->edtRuleVal_, 33},
-        {20, L"Add custom rule", self->rcAddRuleBtn_, UIA_ButtonControlTypeId},
-        {21, L"Set active layout", self->rcUseLayoutBtn_, UIA_ButtonControlTypeId},
+    // Live element source (BUG-006): the provider rebuilds this list
+    // on every getter, so state never goes stale. The guard keeps a
+    // provider that outlives the window from touching freed state.
+    auto buildElements = [hwnd, self]() -> std::vector<AccessibilityElement> {
+      if (!IsWindow(hwnd) ||
+          reinterpret_cast<LayoutEditorWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
+        return {};
+      }
+      std::vector<AccessibilityElement> elements{
+          {1, L"Close Layout Editor", self->rcClose_, UIA_ButtonControlTypeId},
+          {30, L"Live preview input", {}, UIA_EditControlTypeId, true, false, self->edtInput_, 0},
+          {31, L"Roman key", {}, UIA_TextControlTypeId, true, false, self->lblRuleKey_, 0},
+          {32, L"Roman key", {}, UIA_EditControlTypeId, true, false, self->edtRuleKey_, 31},
+          {33, L"Bangla replacement", {}, UIA_TextControlTypeId, true, false, self->lblRuleVal_, 0},
+          {34,
+           L"Bangla replacement",
+           {},
+           UIA_EditControlTypeId,
+           true,
+           false,
+           self->edtRuleVal_,
+           33},
+          {20, L"Add custom rule", self->rcAddRuleBtn_, UIA_ButtonControlTypeId},
+          {21, L"Set active layout", self->rcUseLayoutBtn_, UIA_ButtonControlTypeId},
+      };
+      // The layout pills are a single-selection radio group, not plain
+      // buttons: expose which layout is active through SelectionItem.
+      const wchar_t *pillNames[5] = {L"Borno layout", L"Avro layout", L"Khipro layout",
+                                     L"National layout", L"Probhat layout"};
+      for (int i = 0; i < 5; ++i) {
+        AccessibilityElement pill{10 + i, pillNames[i], self->rcLayoutPills_[i],
+                                  UIA_RadioButtonControlTypeId};
+        pill.selectable = true;
+        pill.isSelected = self->settings_.currentLayout == kLayoutIds[i];
+        elements.push_back(std::move(pill));
+      }
+      return elements;
     };
-    // The layout pills are a single-selection radio group, not plain
-    // buttons: expose which layout is active through SelectionItem.
-    const wchar_t *pillNames[5] = {L"Borno layout", L"Avro layout", L"Khipro layout",
-                                   L"National layout", L"Probhat layout"};
-    for (int i = 0; i < 5; ++i) {
-      AccessibilityElement pill{10 + i, pillNames[i], self->rcLayoutPills_[i],
-                                UIA_RadioButtonControlTypeId};
-      pill.selectable = true;
-      pill.isSelected = self->settings_.currentLayout == kLayoutIds[i];
-      elements.push_back(std::move(pill));
-    }
     LRESULT result = 0;
     if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Keyboard Layout Editor",
-                                     elements, result)) {
+                                     buildElements, result)) {
       return result;
     }
   }

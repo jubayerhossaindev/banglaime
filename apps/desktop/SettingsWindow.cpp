@@ -648,247 +648,258 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
   if (msg == WM_GETOBJECT) {
-    std::vector<AccessibilityElement> elements;
-    elements.reserve(self->zones_.size());
-    for (const auto &zone : self->zones_) {
-      const wchar_t *name = L"Settings control";
-      CONTROLTYPEID type = UIA_ButtonControlTypeId;
-      switch (zone.id) {
-      case Z_CLOSE:
-        name = L"Close Settings";
-        break;
-      case Z_TAB_GENERAL:
-        name = L"General tab";
-        type = UIA_TabItemControlTypeId;
-        break;
-      case Z_TAB_INTERFACE:
-        name = L"Interface tab";
-        type = UIA_TabItemControlTypeId;
-        break;
-      case Z_TAB_TOPBAR:
-        name = L"Topbar tab";
-        type = UIA_TabItemControlTypeId;
-        break;
-      case Z_TAB_INPUT:
-        name = L"Input tab";
-        type = UIA_TabItemControlTypeId;
-        break;
-      case Z_BTN_SAVE:
-        name = L"Save settings";
-        break;
-      case Z_BTN_CANCEL:
-        name = L"Cancel settings";
-        break;
-      case Z_CHK_REMEMBER_LAYOUT:
-        name = L"Remember Last Input Layout";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      case Z_CHK_START_WITH_WIN:
-        name = L"Start with Windows";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      case Z_DD_START_AS:
-        name = L"Start as";
-        type = UIA_ComboBoxControlTypeId;
-        break;
-      case Z_DD_THEME:
-        name = L"App Theme";
-        type = UIA_ComboBoxControlTypeId;
-        break;
-      case Z_CHK_SHOW_CAND:
-        name = L"Show Candidate Window";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      case Z_CHK_NEXT_WORD:
-        name = L"Enable Next Word Prediction";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      case Z_DD_ORIENTATION:
-        name = L"Candidate Window Orientation";
-        type = UIA_ComboBoxControlTypeId;
-        break;
-      case Z_CHK_FIXED_HEIGHT:
-        name = L"Fixed Height";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      case Z_CHK_OS_BANGLA_FONT:
-        name = L"Use OS Default Bangla Font";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      case Z_CHK_SLIDING_EFFECT:
-        name = L"Enable Sliding Effect";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      case Z_CHK_FOLLOW_MOUSE:
-        name = L"Follow Mouse Pointer";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      case Z_CHK_REMEMBER_TOPBAR:
-        name = L"Remember Topbar Position";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      case Z_CHK_IDLE_DIM:
-        name = L"Enable Idle Dimming";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      case Z_SLIDER_OPACITY:
-        name = L"Idle Opacity";
-        type = UIA_SliderControlTypeId;
-        break;
-      case Z_SLIDER_TIME:
-        name = L"Idle Time";
-        type = UIA_SliderControlTypeId;
-        break;
-      case Z_DD_SHORTCUT:
-        name = L"Layout Switching Shortcut";
-        type = UIA_ComboBoxControlTypeId;
-        break;
-      case Z_CHK_DISABLE_ENC_SC:
-        name = L"Disable Encoding Shortcut";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      case Z_CHK_NUMPAD_BN:
-        name = L"Map Numpad to Bangla Numbers";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      case Z_CHK_LOCALE_BNBD:
-        name = L"Change locale to bn-BD";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      case Z_CHK_IGNORE_CAPS:
-        name = L"Ignore Caps Lock state in Bangla layouts";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      case Z_CHK_NUM_SELECT:
-        name = L"Select candidate using number keys";
-        type = UIA_CheckBoxControlTypeId;
-        break;
-      default:
-        break;
+    // Live element source (BUG-006): the provider rebuilds this list
+    // on every getter, so state never goes stale. The guard keeps a
+    // provider that outlives the window from touching freed state.
+    auto buildElements = [hwnd, self]() -> std::vector<AccessibilityElement> {
+      if (!IsWindow(hwnd) ||
+          reinterpret_cast<SettingsWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
+        return {};
       }
-      AccessibilityElement element{zone.id, name, zone.rc, type};
-      // Expose the real draft state through the pattern that matches the
-      // control type, so assistive technology can read (and change) it
-      // instead of only seeing a named rectangle.
-      switch (zone.id) {
-      case Z_TAB_GENERAL:
-      case Z_TAB_INTERFACE:
-      case Z_TAB_TOPBAR:
-      case Z_TAB_INPUT:
-        element.selectable = true;
-        element.isSelected = static_cast<int>(self->activeTab_) == zone.id - Z_TAB_GENERAL;
-        break;
-      case Z_CHK_REMEMBER_LAYOUT:
-        element.toggleable = true;
-        element.toggleState = self->draft_.rememberLastLayout;
-        break;
-      case Z_CHK_START_WITH_WIN:
-        element.toggleable = true;
-        element.toggleState = self->draftAutoStart_;
-        break;
-      case Z_CHK_SHOW_CAND:
-        element.toggleable = true;
-        element.toggleState = self->draft_.showCandidateWindow;
-        break;
-      case Z_CHK_NEXT_WORD:
-        element.toggleable = true;
-        element.toggleState = self->draft_.nextWordPrediction;
-        break;
-      case Z_CHK_FIXED_HEIGHT:
-        element.toggleable = true;
-        element.toggleState = self->draft_.fixedHeight;
-        break;
-      case Z_CHK_OS_BANGLA_FONT:
-        element.toggleable = true;
-        element.toggleState = self->draft_.useOsDefaultBanglaFont;
-        break;
-      case Z_CHK_SLIDING_EFFECT:
-        element.toggleable = true;
-        element.toggleState = self->draft_.enableSlidingEffect;
-        break;
-      case Z_CHK_FOLLOW_MOUSE:
-        element.toggleable = true;
-        element.toggleState = self->draft_.followMousePointer;
-        break;
-      case Z_CHK_REMEMBER_TOPBAR:
-        element.toggleable = true;
-        element.toggleState = self->draft_.rememberTopbarPosition;
-        break;
-      case Z_CHK_IDLE_DIM:
-        element.toggleable = true;
-        element.toggleState = self->draft_.enableIdleDimming;
-        break;
-      case Z_CHK_DISABLE_ENC_SC:
-        element.toggleable = true;
-        element.toggleState = self->draft_.disableEncodingShortcut;
-        break;
-      case Z_CHK_NUMPAD_BN:
-        element.toggleable = true;
-        element.toggleState = self->draft_.mapNumpadToBanglaNumbers;
-        break;
-      case Z_CHK_LOCALE_BNBD:
-        element.toggleable = true;
-        element.toggleState = self->draft_.changeLocaleToBnBD;
-        break;
-      case Z_CHK_IGNORE_CAPS:
-        element.toggleable = true;
-        element.toggleState = self->draft_.ignoreCapsLock;
-        break;
-      case Z_CHK_NUM_SELECT:
-        element.toggleable = true;
-        element.toggleState = self->draft_.selectCandidateWithNumbers;
-        break;
-      case Z_DD_START_AS:
-        element.expandable = true;
-        element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
-                                                               : ExpandCollapseState_Collapsed;
-        element.name +=
-            L": " + draw::Utf8ToWide(suborno::engine::StartAsDisplayName(self->draft_.startAs));
-        break;
-      case Z_DD_THEME:
-        element.expandable = true;
-        element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
-                                                               : ExpandCollapseState_Collapsed;
-        element.name +=
-            L": " + draw::Utf8ToWide(suborno::engine::ThemeDisplayName(self->draft_.theme));
-        break;
-      case Z_DD_ORIENTATION:
-        element.expandable = true;
-        element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
-                                                               : ExpandCollapseState_Collapsed;
-        element.name +=
-            L": " +
-            draw::Utf8ToWide(suborno::engine::OrientationDisplayName(self->draft_.orientation));
-        break;
-      case Z_DD_SHORTCUT:
-        element.expandable = true;
-        element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
-                                                               : ExpandCollapseState_Collapsed;
-        element.name +=
-            L": " +
-            draw::Utf8ToWide(suborno::engine::ShortcutDisplayName(self->draft_.layoutShortcut));
-        break;
-      case Z_SLIDER_OPACITY:
-        element.rangeValue = self->draft_.idleOpacityPercent;
-        element.rangeMinimum = 10;
-        element.rangeMaximum = 100;
-        element.rangeSmallChange = 1;
-        element.rangeLargeChange = 10;
-        break;
-      case Z_SLIDER_TIME:
-        element.rangeValue = self->draft_.idleTimeSeconds;
-        element.rangeMinimum = 1;
-        element.rangeMaximum = 60;
-        element.rangeSmallChange = 1;
-        element.rangeLargeChange = 5;
-        break;
-      default:
-        break;
+      std::vector<AccessibilityElement> elements;
+      elements.reserve(self->zones_.size());
+      for (const auto &zone : self->zones_) {
+        const wchar_t *name = L"Settings control";
+        CONTROLTYPEID type = UIA_ButtonControlTypeId;
+        switch (zone.id) {
+        case Z_CLOSE:
+          name = L"Close Settings";
+          break;
+        case Z_TAB_GENERAL:
+          name = L"General tab";
+          type = UIA_TabItemControlTypeId;
+          break;
+        case Z_TAB_INTERFACE:
+          name = L"Interface tab";
+          type = UIA_TabItemControlTypeId;
+          break;
+        case Z_TAB_TOPBAR:
+          name = L"Topbar tab";
+          type = UIA_TabItemControlTypeId;
+          break;
+        case Z_TAB_INPUT:
+          name = L"Input tab";
+          type = UIA_TabItemControlTypeId;
+          break;
+        case Z_BTN_SAVE:
+          name = L"Save settings";
+          break;
+        case Z_BTN_CANCEL:
+          name = L"Cancel settings";
+          break;
+        case Z_CHK_REMEMBER_LAYOUT:
+          name = L"Remember Last Input Layout";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_START_WITH_WIN:
+          name = L"Start with Windows";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_DD_START_AS:
+          name = L"Start as";
+          type = UIA_ComboBoxControlTypeId;
+          break;
+        case Z_DD_THEME:
+          name = L"App Theme";
+          type = UIA_ComboBoxControlTypeId;
+          break;
+        case Z_CHK_SHOW_CAND:
+          name = L"Show Candidate Window";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_NEXT_WORD:
+          name = L"Enable Next Word Prediction";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_DD_ORIENTATION:
+          name = L"Candidate Window Orientation";
+          type = UIA_ComboBoxControlTypeId;
+          break;
+        case Z_CHK_FIXED_HEIGHT:
+          name = L"Fixed Height";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_OS_BANGLA_FONT:
+          name = L"Use OS Default Bangla Font";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_SLIDING_EFFECT:
+          name = L"Enable Sliding Effect";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_FOLLOW_MOUSE:
+          name = L"Follow Mouse Pointer";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_REMEMBER_TOPBAR:
+          name = L"Remember Topbar Position";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_IDLE_DIM:
+          name = L"Enable Idle Dimming";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_SLIDER_OPACITY:
+          name = L"Idle Opacity";
+          type = UIA_SliderControlTypeId;
+          break;
+        case Z_SLIDER_TIME:
+          name = L"Idle Time";
+          type = UIA_SliderControlTypeId;
+          break;
+        case Z_DD_SHORTCUT:
+          name = L"Layout Switching Shortcut";
+          type = UIA_ComboBoxControlTypeId;
+          break;
+        case Z_CHK_DISABLE_ENC_SC:
+          name = L"Disable Encoding Shortcut";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_NUMPAD_BN:
+          name = L"Map Numpad to Bangla Numbers";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_LOCALE_BNBD:
+          name = L"Change locale to bn-BD";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_IGNORE_CAPS:
+          name = L"Ignore Caps Lock state in Bangla layouts";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_NUM_SELECT:
+          name = L"Select candidate using number keys";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        default:
+          break;
+        }
+        AccessibilityElement element{zone.id, name, zone.rc, type};
+        // Expose the real draft state through the pattern that matches the
+        // control type, so assistive technology can read (and change) it
+        // instead of only seeing a named rectangle.
+        switch (zone.id) {
+        case Z_TAB_GENERAL:
+        case Z_TAB_INTERFACE:
+        case Z_TAB_TOPBAR:
+        case Z_TAB_INPUT:
+          element.selectable = true;
+          element.isSelected = static_cast<int>(self->activeTab_) == zone.id - Z_TAB_GENERAL;
+          break;
+        case Z_CHK_REMEMBER_LAYOUT:
+          element.toggleable = true;
+          element.toggleState = self->draft_.rememberLastLayout;
+          break;
+        case Z_CHK_START_WITH_WIN:
+          element.toggleable = true;
+          element.toggleState = self->draftAutoStart_;
+          break;
+        case Z_CHK_SHOW_CAND:
+          element.toggleable = true;
+          element.toggleState = self->draft_.showCandidateWindow;
+          break;
+        case Z_CHK_NEXT_WORD:
+          element.toggleable = true;
+          element.toggleState = self->draft_.nextWordPrediction;
+          break;
+        case Z_CHK_FIXED_HEIGHT:
+          element.toggleable = true;
+          element.toggleState = self->draft_.fixedHeight;
+          break;
+        case Z_CHK_OS_BANGLA_FONT:
+          element.toggleable = true;
+          element.toggleState = self->draft_.useOsDefaultBanglaFont;
+          break;
+        case Z_CHK_SLIDING_EFFECT:
+          element.toggleable = true;
+          element.toggleState = self->draft_.enableSlidingEffect;
+          break;
+        case Z_CHK_FOLLOW_MOUSE:
+          element.toggleable = true;
+          element.toggleState = self->draft_.followMousePointer;
+          break;
+        case Z_CHK_REMEMBER_TOPBAR:
+          element.toggleable = true;
+          element.toggleState = self->draft_.rememberTopbarPosition;
+          break;
+        case Z_CHK_IDLE_DIM:
+          element.toggleable = true;
+          element.toggleState = self->draft_.enableIdleDimming;
+          break;
+        case Z_CHK_DISABLE_ENC_SC:
+          element.toggleable = true;
+          element.toggleState = self->draft_.disableEncodingShortcut;
+          break;
+        case Z_CHK_NUMPAD_BN:
+          element.toggleable = true;
+          element.toggleState = self->draft_.mapNumpadToBanglaNumbers;
+          break;
+        case Z_CHK_LOCALE_BNBD:
+          element.toggleable = true;
+          element.toggleState = self->draft_.changeLocaleToBnBD;
+          break;
+        case Z_CHK_IGNORE_CAPS:
+          element.toggleable = true;
+          element.toggleState = self->draft_.ignoreCapsLock;
+          break;
+        case Z_CHK_NUM_SELECT:
+          element.toggleable = true;
+          element.toggleState = self->draft_.selectCandidateWithNumbers;
+          break;
+        case Z_DD_START_AS:
+          element.expandable = true;
+          element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
+                                                                 : ExpandCollapseState_Collapsed;
+          element.name +=
+              L": " + draw::Utf8ToWide(suborno::engine::StartAsDisplayName(self->draft_.startAs));
+          break;
+        case Z_DD_THEME:
+          element.expandable = true;
+          element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
+                                                                 : ExpandCollapseState_Collapsed;
+          element.name +=
+              L": " + draw::Utf8ToWide(suborno::engine::ThemeDisplayName(self->draft_.theme));
+          break;
+        case Z_DD_ORIENTATION:
+          element.expandable = true;
+          element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
+                                                                 : ExpandCollapseState_Collapsed;
+          element.name +=
+              L": " +
+              draw::Utf8ToWide(suborno::engine::OrientationDisplayName(self->draft_.orientation));
+          break;
+        case Z_DD_SHORTCUT:
+          element.expandable = true;
+          element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
+                                                                 : ExpandCollapseState_Collapsed;
+          element.name +=
+              L": " +
+              draw::Utf8ToWide(suborno::engine::ShortcutDisplayName(self->draft_.layoutShortcut));
+          break;
+        case Z_SLIDER_OPACITY:
+          element.rangeValue = self->draft_.idleOpacityPercent;
+          element.rangeMinimum = 10;
+          element.rangeMaximum = 100;
+          element.rangeSmallChange = 1;
+          element.rangeLargeChange = 10;
+          break;
+        case Z_SLIDER_TIME:
+          element.rangeValue = self->draft_.idleTimeSeconds;
+          element.rangeMinimum = 1;
+          element.rangeMaximum = 60;
+          element.rangeSmallChange = 1;
+          element.rangeLargeChange = 5;
+          break;
+        default:
+          break;
+        }
+        elements.push_back(std::move(element));
       }
-      elements.push_back(std::move(element));
-    }
+      return elements;
+    };
     LRESULT result = 0;
-    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Settings", elements, result)) {
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Settings", buildElements,
+                                     result)) {
       return result;
     }
   }

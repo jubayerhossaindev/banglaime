@@ -430,24 +430,36 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
   if (msg == WM_GETOBJECT) {
-    std::vector<AccessibilityElement> elements;
-    elements.reserve(self->keyBoxes_.size() + 5);
-    elements.push_back({1, L"Decrease keyboard size", self->rcBtnMinus_, UIA_ButtonControlTypeId});
-    elements.push_back({2, L"Increase keyboard size", self->rcBtnPlus_, UIA_ButtonControlTypeId});
-    elements.push_back(
-        {3, L"Close on-screen keyboard", self->rcBtnClose_, UIA_ButtonControlTypeId});
-    elements.push_back({4, L"Switch to English mode", self->rcBtnEng_, UIA_ButtonControlTypeId});
-    elements.push_back({5, L"Switch to Bangla mode", self->rcBtnBangla_, UIA_ButtonControlTypeId});
-    for (size_t i = 0; i < self->keyBoxes_.size(); ++i) {
-      const auto &keyBox = self->keyBoxes_[i];
-      const auto &key =
-          self->rows_[static_cast<size_t>(keyBox.row)][static_cast<size_t>(keyBox.col)];
-      elements.push_back({static_cast<int>(100 + i), L"Key " + self->ComputeKeyLegend(key),
-                          keyBox.rc, UIA_ButtonControlTypeId});
-    }
+    // Live element source (BUG-006): the provider rebuilds this list
+    // on every getter, so state never goes stale. The guard keeps a
+    // provider that outlives the window from touching freed state.
+    auto buildElements = [hwnd, self]() -> std::vector<AccessibilityElement> {
+      if (!IsWindow(hwnd) ||
+          reinterpret_cast<OskWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
+        return {};
+      }
+      std::vector<AccessibilityElement> elements;
+      elements.reserve(self->keyBoxes_.size() + 5);
+      elements.push_back(
+          {1, L"Decrease keyboard size", self->rcBtnMinus_, UIA_ButtonControlTypeId});
+      elements.push_back({2, L"Increase keyboard size", self->rcBtnPlus_, UIA_ButtonControlTypeId});
+      elements.push_back(
+          {3, L"Close on-screen keyboard", self->rcBtnClose_, UIA_ButtonControlTypeId});
+      elements.push_back({4, L"Switch to English mode", self->rcBtnEng_, UIA_ButtonControlTypeId});
+      elements.push_back(
+          {5, L"Switch to Bangla mode", self->rcBtnBangla_, UIA_ButtonControlTypeId});
+      for (size_t i = 0; i < self->keyBoxes_.size(); ++i) {
+        const auto &keyBox = self->keyBoxes_[i];
+        const auto &key =
+            self->rows_[static_cast<size_t>(keyBox.row)][static_cast<size_t>(keyBox.col)];
+        elements.push_back({static_cast<int>(100 + i), L"Key " + self->ComputeKeyLegend(key),
+                            keyBox.rc, UIA_ButtonControlTypeId});
+      }
+      return elements;
+    };
     LRESULT result = 0;
-    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno On-Screen Keyboard", elements,
-                                     result)) {
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno On-Screen Keyboard",
+                                     buildElements, result)) {
       return result;
     }
   }

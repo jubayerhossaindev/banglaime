@@ -15,6 +15,7 @@
 
 #include <UIAutomation.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -50,11 +51,23 @@ struct AccessibilityElement {
   double rangeLargeChange = 10.0;
 };
 
+// Builds the window's current accessibility elements on demand. The
+// provider calls this on every getter so state (toggle, selection,
+// expand/collapse, range value, bounds, names) is live instead of a stale
+// snapshot taken at WM_GETOBJECT time (BUG-006). The source is only invoked
+// on the window's own thread; it must still guard against the window object
+// having been destroyed (check IsWindow and GWLP_USERDATA identity) because
+// a provider can outlive the window.
+using AccessibilityElementSource = std::function<std::vector<AccessibilityElement>()>;
+
 // Returns true only when hwnd received a UIA root-object request. The caller
 // must return the supplied LRESULT directly from its window procedure.
 bool HandleAccessibilityGetObject(HWND hwnd, WPARAM wParam, LPARAM lParam,
                                   const std::wstring &windowName,
                                   const std::vector<AccessibilityElement> &elements,
+                                  LRESULT &result) noexcept;
+bool HandleAccessibilityGetObject(HWND hwnd, WPARAM wParam, LPARAM lParam,
+                                  const std::wstring &windowName, AccessibilityElementSource source,
                                   LRESULT &result) noexcept;
 
 } // namespace suborno::app

@@ -262,40 +262,54 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
   MenuState &st = *lvl->state;
 
   if (msg == WM_GETOBJECT) {
-    std::vector<AccessibilityElement> elements;
-    if (lvl->items != nullptr) {
-      elements.reserve(lvl->items->size());
-      for (size_t i = 0; i < lvl->items->size(); ++i) {
-        const auto &item = (*lvl->items)[i];
-        if (item.separator) {
-          continue;
-        }
-        AccessibilityElement element{static_cast<int>(item.id), item.text, lvl->itemRects[i],
-                                     UIA_MenuItemControlTypeId, true,      true};
-        // Checked/radio items and submenu parents must expose their state,
-        // not just their label: Toggle for check marks, SelectionItem for
-        // radio groups, ExpandCollapse for items that open a submenu.
-        // toggleable comes from the item kind (checkable), never from the
-        // current checked state, or the Toggle pattern would vanish when
-        // the item is unchecked (BUG-029).
-        element.toggleable = item.checkable && !item.radio;
-        element.toggleState = item.checked;
-        element.selectable = item.radio;
-        element.isSelected = item.radio && item.checked;
-        element.expandable = !item.children.empty();
-        // A submenu is expanded only while the next menu level actually
-        // shows this item's children (same identity check as
-        // OpenSubmenuIfNeeded); otherwise it is collapsed.
-        const size_t childDepth = static_cast<size_t>(lvl->depth + 1);
-        element.expandState = (element.expandable && st.levels.size() > childDepth &&
-                               st.levels[childDepth]->items == &item.children)
-                                  ? ExpandCollapseState_Expanded
-                                  : ExpandCollapseState_Collapsed;
-        elements.push_back(std::move(element));
+    // Live element source (BUG-006): rebuilt on every getter; the
+    // guard keeps an outliving provider from touching freed state.
+    auto buildElements = [hwnd, lvl]() -> std::vector<AccessibilityElement> {
+      if (!IsWindow(hwnd) ||
+          reinterpret_cast<MenuLevel *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != lvl) {
+        return {};
       }
-    }
+      if (!lvl->state) {
+        return {};
+      }
+      MenuState &st = *lvl->state;
+      std::vector<AccessibilityElement> elements;
+      if (lvl->items != nullptr) {
+        elements.reserve(lvl->items->size());
+        for (size_t i = 0; i < lvl->items->size(); ++i) {
+          const auto &item = (*lvl->items)[i];
+          if (item.separator) {
+            continue;
+          }
+          AccessibilityElement element{static_cast<int>(item.id), item.text, lvl->itemRects[i],
+                                       UIA_MenuItemControlTypeId, true,      true};
+          // Checked/radio items and submenu parents must expose their state,
+          // not just their label: Toggle for check marks, SelectionItem for
+          // radio groups, ExpandCollapse for items that open a submenu.
+          // toggleable comes from the item kind (checkable), never from the
+          // current checked state, or the Toggle pattern would vanish when
+          // the item is unchecked (BUG-029).
+          element.toggleable = item.checkable && !item.radio;
+          element.toggleState = item.checked;
+          element.selectable = item.radio;
+          element.isSelected = item.radio && item.checked;
+          element.expandable = !item.children.empty();
+          // A submenu is expanded only while the next menu level actually
+          // shows this item's children (same identity check as
+          // OpenSubmenuIfNeeded); otherwise it is collapsed.
+          const size_t childDepth = static_cast<size_t>(lvl->depth + 1);
+          element.expandState = (element.expandable && st.levels.size() > childDepth &&
+                                 st.levels[childDepth]->items == &item.children)
+                                    ? ExpandCollapseState_Expanded
+                                    : ExpandCollapseState_Collapsed;
+          elements.push_back(std::move(element));
+        }
+      }
+      return elements;
+    };
     LRESULT result = 0;
-    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Menu", elements, result)) {
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Menu", buildElements,
+                                     result)) {
       return result;
     }
   }

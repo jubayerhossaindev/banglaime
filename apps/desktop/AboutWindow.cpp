@@ -347,26 +347,36 @@ LRESULT CALLBACK AboutWindow::ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
   if (msg == WM_GETOBJECT) {
-    const std::vector<AccessibilityElement> elements{
-        {6101,
-         L"Document contents",
-         {},
-         UIA_TextControlTypeId,
-         true,
-         false,
-         self->hwndViewerLabel_,
-         0},
-        {6102,
-         L"Document contents",
-         {},
-         UIA_EditControlTypeId,
-         true,
-         false,
-         self->hwndViewerEdit_,
-         6101},
+    // Live element source (BUG-006): rebuilt on every getter; the
+    // guard keeps an outliving provider from touching freed state.
+    auto buildElements = [hwnd, self]() -> std::vector<AccessibilityElement> {
+      if (!IsWindow(hwnd) ||
+          reinterpret_cast<AboutWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
+        return {};
+      }
+      const std::vector<AccessibilityElement> elements{
+          {6101,
+           L"Document contents",
+           {},
+           UIA_TextControlTypeId,
+           true,
+           false,
+           self->hwndViewerLabel_,
+           0},
+          {6102,
+           L"Document contents",
+           {},
+           UIA_EditControlTypeId,
+           true,
+           false,
+           self->hwndViewerEdit_,
+           6101},
+      };
+      return elements;
     };
     LRESULT result = 0;
-    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"License document", elements, result)) {
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"License document", buildElements,
+                                     result)) {
       return result;
     }
   }
@@ -439,14 +449,24 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
   if (msg == WM_GETOBJECT) {
-    const std::vector<AccessibilityElement> elements{
-        {1, L"Close About", self->rcClose_, UIA_ButtonControlTypeId},
-        {2, L"Check for Updates", self->rcCheckUpdate_, UIA_ButtonControlTypeId},
-        {3, L"Open GNU General Public License", self->rcLicenseBtn_, UIA_ButtonControlTypeId},
-        {4, L"Open Open Source Licenses", self->rcOssBtn_, UIA_ButtonControlTypeId},
+    // Live element source (BUG-006): rebuilt on every getter; the
+    // guard keeps an outliving provider from touching freed state.
+    auto buildElements = [hwnd, self]() -> std::vector<AccessibilityElement> {
+      if (!IsWindow(hwnd) ||
+          reinterpret_cast<AboutWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
+        return {};
+      }
+      const std::vector<AccessibilityElement> elements{
+          {1, L"Close About", self->rcClose_, UIA_ButtonControlTypeId},
+          {2, L"Check for Updates", self->rcCheckUpdate_, UIA_ButtonControlTypeId},
+          {3, L"Open GNU General Public License", self->rcLicenseBtn_, UIA_ButtonControlTypeId},
+          {4, L"Open Open Source Licenses", self->rcOssBtn_, UIA_ButtonControlTypeId},
+      };
+      return elements;
     };
     LRESULT result = 0;
-    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"About Suborno", elements, result)) {
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"About Suborno", buildElements,
+                                     result)) {
       return result;
     }
   }
