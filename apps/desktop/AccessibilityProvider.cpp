@@ -16,7 +16,8 @@ namespace {
 class WindowAutomationProvider final : public IRawElementProviderSimple,
                                        public IRawElementProviderFragment,
                                        public IRawElementProviderFragmentRoot,
-                                       public IInvokeProvider {
+                                       public IInvokeProvider,
+                                       public IRawElementProviderHwndOverride {
 public:
   WindowAutomationProvider(HWND hwnd, std::wstring windowName,
                            std::shared_ptr<const std::vector<AccessibilityElement>> elements,
@@ -38,6 +39,8 @@ public:
       *object = static_cast<IRawElementProviderFragmentRoot *>(this);
     } else if (riid == __uuidof(IInvokeProvider) && CanInvoke()) {
       *object = static_cast<IInvokeProvider *>(this);
+    } else if (riid == __uuidof(IRawElementProviderHwndOverride) && IsRoot()) {
+      *object = static_cast<IRawElementProviderHwndOverride *>(this);
     } else {
       return E_NOINTERFACE;
     }
@@ -63,6 +66,10 @@ public:
       return E_POINTER;
     }
     *value = ProviderOptions_ServerSideProvider;
+    if (IsHwndOverrideElement()) {
+      *value = static_cast<ProviderOptions>(ProviderOptions_ServerSideProvider |
+                                            ProviderOptions_OverrideProvider);
+    }
     return S_OK;
   }
 
@@ -192,14 +199,17 @@ public:
     }
     *value = nullptr;
 
-    // The fragment root is hosted by hwnd_. Native child HWNDs are not
-    // reparented or overridden; Windows' default host provider exposes them
-    // directly with their native Edit/Text/Value patterns. Owner-drawn virtual
-    // children have no host HWND and therefore return NULL here.
-    if (!IsRoot() || !IsWindow(hwnd_)) {
+    // The fragment root is hosted by hwnd_. Each HWND-backed fragment child
+    // is an override provider paired with that child's native host provider.
+    HWND hostWindow = hwnd_;
+    if (!IsRoot()) {
+      const AccessibilityElement *element = Element();
+      hostWindow = element != nullptr ? element->hwnd : nullptr;
+    }
+    if (hostWindow == nullptr || !IsWindow(hostWindow)) {
       return S_OK;
     }
-    return UiaHostProviderFromHwnd(hwnd_, value);
+    return UiaHostProviderFromHwnd(hostWindow, value);
   }
 
   IFACEMETHODIMP Navigate(NavigateDirection direction,
@@ -214,12 +224,8 @@ public:
 
     if (IsRoot()) {
       if (direction == NavigateDirection_FirstChild || direction == NavigateDirection_LastChild) {
-        int index = -1;
-        if (direction == NavigateDirection_FirstChild) {
-          index = FirstVirtualElementIndex();
-        } else {
-          index = LastVirtualElementIndex();
-        }
+        const int index = direction == NavigateDirection_FirstChild ? FirstElementIndex()
+                                                                     : LastElementIndex();
         return index >= 0 ? CreateElement(index, value) : S_OK;
       }
       return S_OK;
@@ -229,11 +235,11 @@ public:
       return CreateRoot(value);
     }
     if (direction == NavigateDirection_PreviousSibling) {
-      const int index = PreviousVirtualElementIndex();
+      const int index = PreviousElementIndex();
       return index >= 0 ? CreateElement(index, value) : S_OK;
     }
     if (direction == NavigateDirection_NextSibling) {
-      const int index = NextVirtualElementIndex();
+      const int index = NextElementIndex();
       return index >= 0 ? CreateElement(index, value) : S_OK;
     }
     return S_OK;
@@ -350,7 +356,13 @@ public:
 
     for (size_t i = 0; i < elements_->size(); ++i) {
       const AccessibilityElement &element = (*elements_)[i];
-      if (element.hwnd == nullptr && PtInRect(&element.bounds, clientPoint)) {
+      if (element.hwnd != nullptr) {
+        RECT childBounds{};
+        if (IsWindow(element.hwnd) && GetWindowRect(element.hwnd, &childBounds) &&
+            PtInRect(&childBounds, screenPoint)) {
+          return CreateElement(static_cast<int>(i), value);
+        }
+      } else if (PtInRect(&element.bounds, clientPoint)) {
         return CreateElement(static_cast<int>(i), value);
       }
     }
@@ -366,8 +378,44 @@ public:
       return S_OK;
     }
 
-    // Native HWND children are exposed by the root window's default host
-    // provider, so this custom fragment has no HWND-backed focusable children.
+    const HWND focused = ::GetFocus();
+    if (focused == nullptr) {
+      return S_OK;
+    }
+    for (size_t i = 0; i < elements_->size(); ++i) {
+      const HWND child = (*elements_)[i].hwnd;
+      if (child != nullptr && (focused == child || IsChild(child, focused))) {
+        return CreateElement(static_cast<int>(i), value);
+      }
+    }
+    return S_OK;
+  }
+
+  IFACEMETHODIMP GetOverrideProviderForHwnd(HWND childHwnd,
+                                            IRawElementProviderSimple **value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = nullptr;
+    if (!IsRoot() || !IsWindow(hwnd_) || !elements_) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (childHwnd == nullptr || !IsWindow(childHwnd)) {
+      return S_OK;
+    }
+
+    for (size_t i = 0; i < elements_->size(); ++i) {
+      if ((*elements_)[i].hwnd == childHwnd) {
+        auto *provider =
+            new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_,
+                                                        static_cast<int>(i));
+        if (provider == nullptr) {
+          return E_OUTOFMEMORY;
+        }
+        *value = static_cast<IRawElementProviderSimple *>(provider);
+        return S_OK;
+      }
+    }
     return S_OK;
   }
 
@@ -399,52 +447,27 @@ private:
     return element != nullptr && element->invoke && element->hwnd == nullptr;
   }
 
-  int FirstVirtualElementIndex() const noexcept {
-    if (!elements_) {
-      return -1;
-    }
-    for (size_t i = 0; i < elements_->size(); ++i) {
-      if ((*elements_)[i].hwnd == nullptr) {
-        return static_cast<int>(i);
-      }
-    }
-    return -1;
+  bool IsHwndOverrideElement() const noexcept {
+    const AccessibilityElement *element = Element();
+    return element != nullptr && element->hwnd != nullptr;
   }
 
-  int LastVirtualElementIndex() const noexcept {
-    if (!elements_) {
-      return -1;
-    }
-    for (int i = static_cast<int>(elements_->size()) - 1; i >= 0; --i) {
-      if ((*elements_)[static_cast<size_t>(i)].hwnd == nullptr) {
-        return i;
-      }
-    }
-    return -1;
+  int FirstElementIndex() const noexcept {
+    return elements_ && !elements_->empty() ? 0 : -1;
   }
 
-  int PreviousVirtualElementIndex() const noexcept {
-    if (!elements_) {
-      return -1;
-    }
-    for (int i = elementIndex_ - 1; i >= 0; --i) {
-      if ((*elements_)[static_cast<size_t>(i)].hwnd == nullptr) {
-        return i;
-      }
-    }
-    return -1;
+  int LastElementIndex() const noexcept {
+    return elements_ && !elements_->empty() ? static_cast<int>(elements_->size() - 1) : -1;
   }
 
-  int NextVirtualElementIndex() const noexcept {
-    if (!elements_) {
-      return -1;
-    }
-    for (int i = elementIndex_ + 1; i < static_cast<int>(elements_->size()); ++i) {
-      if ((*elements_)[static_cast<size_t>(i)].hwnd == nullptr) {
-        return i;
-      }
-    }
-    return -1;
+  int PreviousElementIndex() const noexcept {
+    return elementIndex_ > 0 ? elementIndex_ - 1 : -1;
+  }
+
+  int NextElementIndex() const noexcept {
+    return elements_ && elementIndex_ + 1 < static_cast<int>(elements_->size())
+               ? elementIndex_ + 1
+               : -1;
   }
 
   const AccessibilityElement *Element() const noexcept {
