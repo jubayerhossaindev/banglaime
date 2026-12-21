@@ -15,11 +15,11 @@
 #include <string>
 
 // The reference header expects the host to provide getAutoCorrect; the
-// differential runs without autocorrect on both sides.
-bool getAutoCorrect(const std::string &input, std::string &output) {
-  output = input;
-  return false;
-}
+// differential runs without autocorrect on both sides. Use the shared
+// inline stub (same as the Avro differential): a non-inline definition
+// here collides with the inline one from AutoCorrectMap.hpp under MSVC
+// (LNK2005), even though ELF linkers accept the strong+weak pair.
+#include "upstream_reference/AutoCorrectMap.hpp"
 
 #if defined(__clang__)
 #pragma clang diagnostic push
