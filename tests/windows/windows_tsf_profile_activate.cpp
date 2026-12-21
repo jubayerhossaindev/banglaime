@@ -192,7 +192,9 @@ int wmain(int argc, wchar_t **argv) {
   }
 
   const suborno::engine::LayoutId layout = ReadLayoutFromRegistry();
-  hr = suborno::tsf::ActivateLayoutProfile(layout);
+  // Mirror the Top Bar layout switch: refresh an already-active single
+  // profile so running apps re-read the registry layout.
+  hr = suborno::tsf::ActivateLayoutProfile(layout, true, true);
   if (hr != S_OK) {
     std::wcerr << L"FAIL: activation HRESULT=0x" << std::hex << static_cast<unsigned long>(hr)
                << L"\n";

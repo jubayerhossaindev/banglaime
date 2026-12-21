@@ -762,6 +762,13 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
   if (!pIsEaten)
     return E_INVALIDARG;
 
+  // Reload here as well as in OnTestKeyDown: with a single TSF profile a
+  // layout switch does not reactivate this instance, and not every app runs
+  // the test-key phase before delivering the key. The registry settings are
+  // the source of truth for the internal layout.
+  ReloadAutoCorrectDictionaryIfChanged();
+  ReloadSettings(false);
+
   char ch = '\0';
   size_t candIdx = 0;
   const KeyAction action = ClassifyKeyDown(pContext, wParam, ch, candIdx);

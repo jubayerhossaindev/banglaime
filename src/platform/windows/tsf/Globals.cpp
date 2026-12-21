@@ -109,7 +109,8 @@ void RequestForegroundProfileActivation(ITfInputProcessorProfileMgr *manager) no
 } // namespace
 
 HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
-                              bool requestForegroundActivation) noexcept {
+                              bool requestForegroundActivation,
+                              bool refreshIfAlreadyActive) noexcept {
   // Single-profile design: every internal layout uses GuidProfileSuborno.
   // The layout argument is kept for call-site clarity; the TSF instance reads
   // the selected layout from the per-user registry settings on activation.
@@ -127,6 +128,23 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
   if (SUCCEEDED(result)) {
     constexpr DWORD flags =
         TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+    if (refreshIfAlreadyActive) {
+      // Single-profile layout switch: the profile GUID does not change, so a
+      // plain ActivateProfile does not re-fire OnActivated in running apps
+      // and their TSF instances keep converting with the previous layout
+      // (seen in WordPad: Khipro selected, previous phonetic layout typed).
+      // Cycle the session profile so every instance is recreated and reads
+      // the new CurrentLayout. Best-effort: if deactivation fails, the
+      // ActivateProfile below still leaves the profile active.
+      TF_INPUTPROCESSORPROFILE activeProfile{};
+      if (manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile) == S_OK &&
+          IsEqualCLSID(activeProfile.clsid, SubornoTSFCLSID) &&
+          IsEqualGUID(activeProfile.guidProfile, GuidProfileSuborno)) {
+        manager->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
+                                   SubornoTSFCLSID, GuidProfileSuborno, nullptr,
+                                   TF_IPPMF_FORSESSION);
+      }
+    }
     result = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
                                       SubornoTSFCLSID, GuidProfileSuborno, nullptr, flags);
     if (SUCCEEDED(result) && requestForegroundActivation) {

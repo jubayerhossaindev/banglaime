@@ -61,9 +61,14 @@ std::wstring ResolveAssetPath(HINSTANCE hInst, const wchar_t *relativeSubPath);
 // HKL is also requested in the current foreground window so the profile takes
 // effect there immediately even in per-app input-method mode. Pass false when
 // Bangla mode is off and the foreground app must not be pulled away from its
-// current input method.
+// current input method. When refreshIfAlreadyActive is true (a layout switch,
+// not a focus/startup restore) and the single profile is already the active
+// session profile, it is deactivated and reactivated: ActivateProfile alone
+// is a no-op in that state, so already-running apps would keep the previous
+// internal layout instead of re-reading CurrentLayout from the registry.
 HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
-                              bool requestForegroundActivation = true) noexcept;
+                              bool requestForegroundActivation = true,
+                              bool refreshIfAlreadyActive = false) noexcept;
 HRESULT RefreshActiveSubornoProfile() noexcept;
 
 } // namespace suborno::tsf
