@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Private.h"
+#include "com/ComPtr.h"
 
 #include <atomic>
 
@@ -54,7 +55,7 @@ public:
 private:
   SubornoTSF *owner_;
   TF_LANGBARITEMINFO info_{};
-  ITfLangBarItemSink *sink_ = nullptr;
+  com::ComPtr<ITfLangBarItemSink> sink_;
   DWORD status_ = 0;
   std::atomic<LONG> refCount_{1};
 };

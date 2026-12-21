@@ -3,8 +3,9 @@
 // Derived from BornoTSF CandidateWindow (Copyright (C) 2026 Jayed Ahsan Saad)
 
 #include "CandidateWindow.h"
-#include "../../../../presentation/windows/Theme.h"
+#include "../../Theme.h"
 #include "Globals.h"
+#include "com/ComPtr.h"
 
 #include <algorithm>
 
@@ -12,7 +13,9 @@ namespace suborno::tsf {
 
 namespace {
 constexpr wchar_t kCandidateClassName[] = L"SubornoIMECandidateWindow";
-constexpr int kMaxVisibleCandidates = 9;
+// Matches ImeEngine::kMaxCandidates: number keys 1-6 select from the
+// list, so nothing beyond the sixth entry may be shown or counted.
+constexpr int kMaxVisibleCandidates = 6;
 } // namespace
 
 CandidateWindow &CandidateWindow::GetInstance() {
@@ -126,6 +129,7 @@ void CandidateWindow::Show() {
   InvalidateRect(hwnd_, nullptr, FALSE);
   visible_ = true;
   NotifyWinEvent(EVENT_OBJECT_SHOW, hwnd_, OBJID_CLIENT, CHILDID_SELF);
+  NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, hwnd_, OBJID_CLIENT, CHILDID_SELF);
   NotifyWinEvent(EVENT_OBJECT_FOCUS, hwnd_, OBJID_CLIENT, selectedIndex_ + 1);
 }
 
@@ -139,13 +143,40 @@ void CandidateWindow::Hide() {
 }
 
 void CandidateWindow::SetCandidates(const std::vector<std::wstring> &candidates) {
+  const bool wasVisible = visible_;
   candidates_ = candidates;
+  if (candidates_.size() > static_cast<size_t>(kMaxVisibleCandidates)) {
+    candidates_.resize(static_cast<size_t>(kMaxVisibleCandidates));
+  }
   selectedIndex_ = 0;
   hoveredIndex_ = -1;
   if (!showWindow_ || candidates_.empty()) {
     Hide();
-  } else {
-    Show();
+    return;
+  }
+  // Keep the accessible name (the window text UIA exposes for this
+  // custom-drawn list) in sync with the current candidates, so the
+  // list contents are available to assistive technology even though
+  // the items have no child windows of their own.
+  if (!hwnd_) {
+    Create();
+  }
+  if (hwnd_) {
+    std::wstring accessibleName = L"Suborno Candidate List:";
+    for (size_t i = 0; i < candidates_.size(); ++i) {
+      accessibleName += L" " + std::to_wstring(i + 1) + L". " + candidates_[i];
+      if (i + 1 < candidates_.size()) {
+        accessibleName += L",";
+      }
+    }
+    SetWindowTextW(hwnd_, accessibleName.c_str());
+  }
+  Show();
+  if (wasVisible && hwnd_) {
+    // The list changed in place rather than appearing: tell MSAA/UIA
+    // clients to re-read the children and the reset selection.
+    NotifyWinEvent(EVENT_OBJECT_REORDER, hwnd_, OBJID_CLIENT, CHILDID_SELF);
+    NotifyWinEvent(EVENT_OBJECT_SELECTION, hwnd_, OBJID_CLIENT, selectedIndex_ + 1);
   }
 }
 
@@ -154,6 +185,9 @@ void CandidateWindow::ClearCandidates() {
   itemRects_.clear();
   selectedIndex_ = 0;
   hoveredIndex_ = -1;
+  if (hwnd_) {
+    SetWindowTextW(hwnd_, L"Suborno Candidate List");
+  }
   Hide();
 }
 
@@ -201,36 +235,39 @@ void CandidateWindow::MoveToComposition(TfEditCookie ec, ITfContext *pContext,
   BOOL foundPos = FALSE;
 
   if (pContext && pComposition) {
-    ITfRange *pRangeComp = nullptr;
-    if (SUCCEEDED(pComposition->GetRange(&pRangeComp)) && pRangeComp) {
-      ITfContextView *pView = nullptr;
-      if (SUCCEEDED(pContext->GetActiveView(&pView)) && pView) {
+    com::ComPtr<ITfRange> pRangeComp;
+    if (SUCCEEDED(pComposition->GetRange(pRangeComp.put())) && pRangeComp) {
+      com::ComPtr<ITfContextView> pView;
+      if (SUCCEEDED(pContext->GetActiveView(pView.put())) && pView) {
         BOOL clipped = FALSE;
-        if (SUCCEEDED(pView->GetTextExt(ec, pRangeComp, &rcRange, &clipped)) &&
+        if (SUCCEEDED(pView->GetTextExt(ec, pRangeComp.get(), &rcRange, &clipped)) &&
             (rcRange.left != 0 || rcRange.bottom != 0)) {
           foundPos = TRUE;
         }
-        pView->Release();
       }
-      pRangeComp->Release();
     }
   }
 
   if (!foundPos && pContext) {
-    ITfContextView *pView = nullptr;
-    if (SUCCEEDED(pContext->GetActiveView(&pView)) && pView) {
+    com::ComPtr<ITfContextView> pView;
+    if (SUCCEEDED(pContext->GetActiveView(pView.put())) && pView) {
       TF_SELECTION sel{};
       ULONG fetched = 0;
-      if (SUCCEEDED(pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) &&
-          fetched > 0 && sel.range) {
-        BOOL clipped = FALSE;
-        if (SUCCEEDED(pView->GetTextExt(ec, sel.range, &rcRange, &clipped)) &&
-            (rcRange.left != 0 || rcRange.bottom != 0)) {
-          foundPos = TRUE;
+      if (SUCCEEDED(pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched))) {
+        // TF_SELECTION hands over an owned range reference; adopt it
+        // unconditionally so it is Released exactly once on every path out
+        // of this block, including a success that fetched no selection but
+        // still returned a range.
+        com::ComPtr<ITfRange> selRange = com::ComPtr<ITfRange>::adopt(sel.range);
+        sel.range = nullptr;
+        if (fetched > 0 && selRange) {
+          BOOL clipped = FALSE;
+          if (SUCCEEDED(pView->GetTextExt(ec, selRange.get(), &rcRange, &clipped)) &&
+              (rcRange.left != 0 || rcRange.bottom != 0)) {
+            foundPos = TRUE;
+          }
         }
-        sel.range->Release();
       }
-      pView->Release();
     }
   }
 
@@ -335,6 +372,23 @@ void CandidateWindow::RecalculateSize() {
     SelectObject(hdc, oldFont);
   }
   ReleaseDC(hwnd_, hdc);
+
+  // With up to six candidates a horizontal list (or one long vertical
+  // entry) can exceed the monitor work area. Cap the width to the work
+  // area; item text is drawn with an ellipsis when it does not fit.
+  // Height needs no cap: six rows at the item height always fit.
+  HMONITOR hMon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(MONITORINFO);
+  if (hMon && GetMonitorInfoW(hMon, &mi)) {
+    const int maxWidth = static_cast<int>(mi.rcWork.right - mi.rcWork.left) - margin * 2;
+    if (maxWidth > 0 && width_ > maxWidth) {
+      width_ = maxWidth;
+      for (RECT &itemRect : itemRects_) {
+        itemRect.right = std::min<LONG>(itemRect.right, width_ - margin);
+      }
+    }
+  }
 
   SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
   const int r = MulDiv(8, static_cast<int>(currentDpi_), 96);
@@ -444,7 +498,8 @@ void CandidateWindow::OnPaint(HWND hwnd) {
     const std::wstring label = std::to_wstring(i + 1) + L". " + candidates_[static_cast<size_t>(i)];
     SetTextColor(hdc, isSelected ? pal.accentText : pal.textPrimary);
     RECT rcText{rcItem.left + textPad, rcItem.top, rcItem.right - textPad, rcItem.bottom};
-    DrawTextW(hdc, label.c_str(), -1, &rcText, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    DrawTextW(hdc, label.c_str(), -1, &rcText,
+              DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
   }
 
   if (oldFont && oldFont != HGDI_ERROR) {

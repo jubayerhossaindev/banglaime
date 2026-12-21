@@ -1,8 +1,10 @@
-# BornoLite / BornoTSF: Audit সূচি
+# Suborno IME: Audit সূচি (archive snapshot)
+
+> **Archive নোট (২২ ডিসেম্বর ২০২৬):** এই নথি ১৪ ডিসেম্বর ২০২৬-এর audit snapshot। তখনকার tree-তে থাকা legacy প্রকল্প ও নামের উল্লেখ ঐতিহাসিক evidence হিসেবে রাখা হয়েছে; বর্তমান পণ্য **Suborno IME**, এবং এই উল্লেখগুলো বর্তমান architecture, কোডের উৎস বা attribution-এর দাবি নয়। নির্দিষ্ট file path/script নাম যাচাইযোগ্যতার জন্য অপরিবর্তিত; বাধ্যতামূলক license/attribution নথি এই হালনাগাদে ছোঁয়া হয়নি।
 
 **Audit তারিখ:** ১৪ ডিসেম্বর ২০২৬  
-**Scope:** বর্তমান checkout-এর tracked ও untracked source/configuration, build graph, resource/runtime references এবং available test evidence।  
-**Status:** এটি বর্তমান source tree-এর evidence-based audit; Windows host-এ না চালানো ফলাফলকে *Not Verified* বলা হয়েছে।
+**Scope:** তখনকার checkout-এর tracked ও untracked source/configuration, build graph, resource/runtime references এবং available test evidence।  
+**Status:** এটি তখনকার source tree-এর evidence-based audit; Windows host-এ না চালানো ফলাফলকে *Not Verified* বলা হয়েছে।
 
 ## প্রতিবেদন
 
