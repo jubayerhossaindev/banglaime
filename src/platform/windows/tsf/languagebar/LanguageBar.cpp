@@ -1,87 +1,16 @@
-// Copyright (C) 2026 Jubayer Hossain
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Suborno IME Authors
+// Derived from BornoTSF LanguageBar (Copyright (C) 2026 Jayed Ahsan Saad)
 
 #include "LanguageBar.h"
-
 #include "Define.h"
 #include "Globals.h"
 #include "SettingsStore.h"
 #include "SubornoTSF.h"
 
-#include <array>
-#include <memory>
 #include <shellapi.h>
-#include <string>
 
 namespace suborno::tsf {
-namespace {
-
-using suborno::engine::LayoutId;
-using suborno::engine::TypingStyle;
-
-// One row per selectable layout. Menu order, command ids, labels and the
-// per-layout tray icon all come from this table so the popup menu, the TSF
-// menu and the icon can never drift apart.
-struct LayoutEntry {
-  UINT menuId;
-  LayoutId layout;
-  const wchar_t *label;
-  UINT iconResource;
-};
-
-constexpr std::array<LayoutEntry, 5> kLayouts{{
-    {MENU_ITEM_LAYOUT_BORNO, LayoutId::BornoPhonetic, L"Borno Phonetic", IDI_ICON_BORNO},
-    {MENU_ITEM_LAYOUT_AVRO, LayoutId::AvroPhonetic, L"Avro Phonetic", IDI_ICON_AVRO},
-    {MENU_ITEM_LAYOUT_KHIPRO, LayoutId::Khipro, L"Khipro", IDI_ICON_KHIPRO},
-    {MENU_ITEM_LAYOUT_JATIYO, LayoutId::National, L"National (Jatiyo)", IDI_ICON_JATIYO},
-    {MENU_ITEM_LAYOUT_PROBHAT, LayoutId::Probhat, L"Probhat", IDI_ICON_PROBHAT},
-}};
-
-constexpr const wchar_t *kToggleLabel = L"Bangla Mode (Ctrl+Alt+B)";
-constexpr const wchar_t *kSettingsLabel = L"Open Suborno Settings...";
-// The one cookie this object ever hands out; it accepts a single sink.
-constexpr DWORD kSinkCookie = 1;
-
-[[nodiscard]] bool IsActiveLayout(const LayoutEntry &entry, DWORD currentLayout) {
-  return currentLayout == static_cast<DWORD>(entry.layout);
-}
-
-// Allocate a BSTR for the shell, mapping allocation failure to E_OUTOFMEMORY.
-[[nodiscard]] HRESULT AllocBstr(const wchar_t *text, BSTR *out) {
-  if (out == nullptr) {
-    return E_INVALIDARG;
-  }
-  *out = SysAllocString(text);
-  return (*out != nullptr) ? S_OK : E_OUTOFMEMORY;
-}
-
-struct MenuDeleter {
-  void operator()(HMENU menu) const noexcept {
-    DestroyMenu(menu);
-  }
-};
-using MenuHandle = std::unique_ptr<std::remove_pointer_t<HMENU>, MenuDeleter>;
-
-void AppendEntry(HMENU menu, UINT id, const wchar_t *label, bool checked) {
-  AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : 0u), id, label);
-}
-
-void AppendSeparator(HMENU menu) {
-  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-}
-
-void AddTsfEntry(ITfMenu *menu, UINT id, const wchar_t *label, bool checked) {
-  size_t length = 0;
-  StringCchLengthW(label, 128, &length);
-  menu->AddMenuItem(id, checked ? TF_LBMENUF_CHECKED : 0u, nullptr, nullptr, label,
-                    static_cast<ULONG>(length), nullptr);
-}
-
-void AddTsfSeparator(ITfMenu *menu) {
-  menu->AddMenuItem(0, TF_LBMENUF_SEPARATOR, nullptr, nullptr, nullptr, 0, nullptr);
-}
-
-} // namespace
 
 LangBarItemButton::LangBarItemButton(SubornoTSF *owner, REFGUID guidLangBar,
                                      const wchar_t *description)
@@ -89,234 +18,266 @@ LangBarItemButton::LangBarItemButton(SubornoTSF *owner, REFGUID guidLangBar,
   DllAddRef();
   info_.clsidService = SubornoTSFCLSID;
   info_.guidItem = guidLangBar;
-  // Button shown in the tray only. Deliberately no indicator, menu-button or
-  // text-button style: the language indicator stays the shell's own.
   info_.dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY;
   info_.ulSort = 0;
   StringCchCopyW(info_.szDescription, ARRAYSIZE(info_.szDescription),
-                 (description != nullptr) ? description : L"Suborno IME");
+                 description ? description : L"Suborno IME");
 }
 
 STDMETHODIMP LangBarItemButton::QueryInterface(REFIID riid, _Outptr_ void **ppvObj) {
-  if (ppvObj == nullptr) {
+  if (!ppvObj)
     return E_INVALIDARG;
-  }
   if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ITfLangBarItem) ||
       IsEqualIID(riid, IID_ITfLangBarItemButton)) {
     *ppvObj = static_cast<ITfLangBarItemButton *>(this);
-  } else if (IsEqualIID(riid, IID_ITfSource)) {
-    *ppvObj = static_cast<ITfSource *>(this);
-  } else {
-    *ppvObj = nullptr;
-    return E_NOINTERFACE;
+    AddRef();
+    return S_OK;
   }
-  AddRef();
-  return S_OK;
+  if (IsEqualIID(riid, IID_ITfSource)) {
+    *ppvObj = static_cast<ITfSource *>(this);
+    AddRef();
+    return S_OK;
+  }
+  *ppvObj = nullptr;
+  return E_NOINTERFACE;
 }
 
 STDMETHODIMP_(ULONG) LangBarItemButton::AddRef() {
-  return static_cast<ULONG>(refCount_.fetch_add(1) + 1);
+  return static_cast<ULONG>(InterlockedIncrement(&refCount_));
 }
 
 STDMETHODIMP_(ULONG) LangBarItemButton::Release() {
-  const LONG remaining = refCount_.fetch_sub(1) - 1;
-  if (remaining == 0) {
-    if (sink_ != nullptr) {
-      sink_->Release();
-      sink_ = nullptr;
-    }
+  const LONG cr = InterlockedDecrement(&refCount_);
+  if (cr == 0) {
+    sink_.reset();
     DllRelease();
     delete this;
   }
-  return static_cast<ULONG>(remaining);
+  return static_cast<ULONG>(cr);
 }
 
 STDMETHODIMP LangBarItemButton::GetInfo(_Out_ TF_LANGBARITEMINFO *pInfo) {
-  if (pInfo == nullptr) {
+  if (!pInfo)
     return E_INVALIDARG;
-  }
   *pInfo = info_;
   return S_OK;
 }
 
 STDMETHODIMP LangBarItemButton::GetStatus(_Out_ DWORD *pdwStatus) {
-  if (pdwStatus == nullptr) {
+  if (!pdwStatus)
     return E_INVALIDARG;
-  }
   *pdwStatus = status_;
   return S_OK;
 }
 
 STDMETHODIMP LangBarItemButton::Show(BOOL fShow) {
-  SetStatus(TF_LBI_STATUS_HIDDEN, (fShow != FALSE) ? FALSE : TRUE);
+  SetStatus(TF_LBI_STATUS_HIDDEN, fShow ? FALSE : TRUE);
   return S_OK;
 }
 
 STDMETHODIMP LangBarItemButton::GetTooltipString(_Out_ BSTR *pbstrToolTip) {
+  if (!pbstrToolTip)
+    return E_INVALIDARG;
   const wchar_t *tip = g_isImeEnabled.load()
                            ? L"Suborno IME (Bangla) - Ctrl+Alt+B to toggle"
                            : L"Suborno IME (English Passthrough) - Ctrl+Alt+B to toggle";
-  return AllocBstr(tip, pbstrToolTip);
+  *pbstrToolTip = SysAllocString(tip);
+  return (*pbstrToolTip != nullptr) ? S_OK : E_OUTOFMEMORY;
 }
 
 STDMETHODIMP LangBarItemButton::OnClick(TfLBIClick click, POINT pt, _In_ const RECT * /*prcArea*/) {
-  if (click == TF_LBI_CLK_LEFT) {
-    if (owner_ != nullptr) {
-      owner_->ToggleImeFromUi();
-      UpdateUI();
+  if (click == TF_LBI_CLK_LEFT && owner_) {
+    owner_->ToggleImeFromUi();
+    UpdateUI();
+    return S_OK;
+  }
+
+  if (click == TF_LBI_CLK_RIGHT) {
+    HMENU hMenu = CreatePopupMenu();
+    if (!hMenu)
+      return E_OUTOFMEMORY;
+
+    const DWORD cur = g_currentLayout.load();
+    AppendMenuW(hMenu, MF_STRING | (cur == 1 ? MF_CHECKED : 0), MENU_ITEM_LAYOUT_BORNO,
+                L"Borno Phonetic");
+    AppendMenuW(hMenu, MF_STRING | (cur == 3 ? MF_CHECKED : 0), MENU_ITEM_LAYOUT_AVRO,
+                L"Avro Phonetic");
+    AppendMenuW(hMenu, MF_STRING | (cur == 2 ? MF_CHECKED : 0), MENU_ITEM_LAYOUT_KHIPRO, L"Khipro");
+    AppendMenuW(hMenu, MF_STRING | (cur == 5 ? MF_CHECKED : 0), MENU_ITEM_LAYOUT_JATIYO,
+                L"National (Jatiyo)");
+    AppendMenuW(hMenu, MF_STRING | (cur == 6 ? MF_CHECKED : 0), MENU_ITEM_LAYOUT_PROBHAT,
+                L"Probhat");
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hMenu, MF_STRING | (g_isImeEnabled.load() ? MF_CHECKED : 0), MENU_ITEM_TOGGLE_IME,
+                L"Bangla Mode (Ctrl+Alt+B)");
+    AppendMenuW(hMenu, MF_STRING | (g_phoneticCorrection.load() ? MF_CHECKED : 0),
+                MENU_ITEM_AUTOCORRECT, L"Phonetic Auto-Correct");
+    AppendMenuW(hMenu, MF_STRING | (g_typingStyle.load() == 1 ? MF_CHECKED : 0),
+                MENU_ITEM_STYLE_TRAD, L"Traditional Typing Style");
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hMenu, MF_STRING, MENU_ITEM_OPEN_HOST, L"Open Suborno Settings...");
+
+    HWND hwndHost = GetForegroundWindow();
+    SetForegroundWindow(hwndHost);
+    const UINT cmd =
+        TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwndHost, nullptr);
+    DestroyMenu(hMenu);
+    if (cmd != 0) {
+      OnMenuSelect(cmd);
     }
-    return S_OK;
-  }
-  if (click != TF_LBI_CLK_RIGHT) {
-    return S_OK;
-  }
-
-  MenuHandle menu{CreatePopupMenu()};
-  if (!menu) {
-    return E_OUTOFMEMORY;
-  }
-  const DWORD currentLayout = g_currentLayout.load();
-  for (const LayoutEntry &entry : kLayouts) {
-    AppendEntry(menu.get(), entry.menuId, entry.label, IsActiveLayout(entry, currentLayout));
-  }
-  AppendSeparator(menu.get());
-  AppendEntry(menu.get(), MENU_ITEM_TOGGLE_IME, kToggleLabel, g_isImeEnabled.load());
-  AppendEntry(menu.get(), MENU_ITEM_AUTOCORRECT, L"Phonetic Auto-Correct",
-              g_phoneticCorrection.load());
-  AppendEntry(menu.get(), MENU_ITEM_STYLE_TRAD, L"Traditional Typing Style",
-              g_typingStyle.load() == static_cast<DWORD>(TypingStyle::Traditional));
-  AppendSeparator(menu.get());
-  AppendEntry(menu.get(), MENU_ITEM_OPEN_HOST, kSettingsLabel, false);
-
-  const HWND foreground = GetForegroundWindow();
-  SetForegroundWindow(foreground);
-  const UINT command = TrackPopupMenu(menu.get(), TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0,
-                                      foreground, nullptr);
-  if (command != 0) {
-    OnMenuSelect(command);
   }
   return S_OK;
 }
 
 STDMETHODIMP LangBarItemButton::InitMenu(_In_ ITfMenu *pMenu) {
-  if (pMenu == nullptr) {
+  if (!pMenu)
     return E_INVALIDARG;
-  }
-  const DWORD currentLayout = g_currentLayout.load();
-  for (const LayoutEntry &entry : kLayouts) {
-    AddTsfEntry(pMenu, entry.menuId, entry.label, IsActiveLayout(entry, currentLayout));
-  }
-  AddTsfSeparator(pMenu);
-  AddTsfEntry(pMenu, MENU_ITEM_TOGGLE_IME, kToggleLabel, g_isImeEnabled.load());
-  AddTsfEntry(pMenu, MENU_ITEM_OPEN_HOST, kSettingsLabel, false);
+  const DWORD cur = g_currentLayout.load();
+  auto addItem = [&](UINT id, const wchar_t *text, bool checked) {
+    size_t len = 0;
+    StringCchLengthW(text, 128, &len);
+    pMenu->AddMenuItem(id, checked ? TF_LBMENUF_CHECKED : 0, nullptr, nullptr, text,
+                       static_cast<ULONG>(len), nullptr);
+  };
+  addItem(MENU_ITEM_LAYOUT_BORNO, L"Borno Phonetic", cur == 1);
+  addItem(MENU_ITEM_LAYOUT_AVRO, L"Avro Phonetic", cur == 3);
+  addItem(MENU_ITEM_LAYOUT_KHIPRO, L"Khipro", cur == 2);
+  addItem(MENU_ITEM_LAYOUT_JATIYO, L"National (Jatiyo)", cur == 5);
+  addItem(MENU_ITEM_LAYOUT_PROBHAT, L"Probhat", cur == 6);
+  pMenu->AddMenuItem(0, TF_LBMENUF_SEPARATOR, nullptr, nullptr, nullptr, 0, nullptr);
+  addItem(MENU_ITEM_TOGGLE_IME, L"Bangla Mode (Ctrl+Alt+B)", g_isImeEnabled.load());
+  addItem(MENU_ITEM_OPEN_HOST, L"Open Suborno Settings...", false);
   return S_OK;
 }
 
 STDMETHODIMP LangBarItemButton::OnMenuSelect(UINT wID) {
-  // Settings are loaded up front for every command, including layout and
-  // toggle commands that do not write them back.
-  auto settings = SettingsStore::Load();
+  using suborno::engine::LayoutId;
+  using suborno::engine::TypingStyle;
 
-  const LayoutEntry *chosen = nullptr;
-  for (const LayoutEntry &entry : kLayouts) {
-    if (entry.menuId == wID) {
-      chosen = &entry;
-      break;
-    }
-  }
-
-  if (chosen != nullptr) {
-    if (owner_ != nullptr) {
-      owner_->SwitchLayoutFromUi(chosen->layout);
-    }
-  } else if (wID == MENU_ITEM_TOGGLE_IME) {
-    if (owner_ != nullptr) {
+  auto st = SettingsStore::Load();
+  switch (wID) {
+  case MENU_ITEM_LAYOUT_BORNO:
+    if (owner_)
+      owner_->SwitchLayoutFromUi(LayoutId::BornoPhonetic);
+    break;
+  case MENU_ITEM_LAYOUT_AVRO:
+    if (owner_)
+      owner_->SwitchLayoutFromUi(LayoutId::AvroPhonetic);
+    break;
+  case MENU_ITEM_LAYOUT_KHIPRO:
+    if (owner_)
+      owner_->SwitchLayoutFromUi(LayoutId::Khipro);
+    break;
+  case MENU_ITEM_LAYOUT_JATIYO:
+    if (owner_)
+      owner_->SwitchLayoutFromUi(LayoutId::National);
+    break;
+  case MENU_ITEM_LAYOUT_PROBHAT:
+    if (owner_)
+      owner_->SwitchLayoutFromUi(LayoutId::Probhat);
+    break;
+  case MENU_ITEM_TOGGLE_IME:
+    if (owner_)
       owner_->ToggleImeFromUi();
-    }
-  } else if (wID == MENU_ITEM_AUTOCORRECT) {
-    settings.phoneticAutoCorrect = !settings.phoneticAutoCorrect;
-    SettingsStore::Save(settings);
+    break;
+  case MENU_ITEM_AUTOCORRECT:
+    st.phoneticAutoCorrect = !st.phoneticAutoCorrect;
+    SettingsStore::Save(st);
     SettingsStore::NotifySettingsChanged();
-  } else if (wID == MENU_ITEM_STYLE_TRAD) {
-    settings.typingStyle = (settings.typingStyle == TypingStyle::Traditional)
-                               ? TypingStyle::Normal
-                               : TypingStyle::Traditional;
-    SettingsStore::Save(settings);
+    break;
+  case MENU_ITEM_STYLE_TRAD:
+    st.typingStyle = (st.typingStyle == TypingStyle::Traditional) ? TypingStyle::Normal
+                                                                  : TypingStyle::Traditional;
+    SettingsStore::Save(st);
     SettingsStore::NotifySettingsChanged();
-  } else if (wID == MENU_ITEM_OPEN_HOST) {
+    break;
+  case MENU_ITEM_OPEN_HOST: {
     const std::wstring exePath = GetModuleDirectory(g_dllInstance) + L"\\Suborno.exe";
     ShellExecuteW(nullptr, L"open", exePath.c_str(), L"--settings", nullptr, SW_SHOWNORMAL);
+    break;
   }
-
+  default:
+    break;
+  }
   UpdateUI();
   return S_OK;
 }
 
 STDMETHODIMP LangBarItemButton::GetIcon(_Out_ HICON *phIcon) {
-  if (phIcon == nullptr) {
+  if (!phIcon)
     return E_INVALIDARG;
-  }
-  UINT resource = IDIS_SUBORNO;
+  UINT iconRes = IDIS_SUBORNO;
   if (g_isImeEnabled.load()) {
-    resource = IDI_IME_MODE_ON;
-    const DWORD currentLayout = g_currentLayout.load();
-    for (const LayoutEntry &entry : kLayouts) {
-      if (IsActiveLayout(entry, currentLayout)) {
-        resource = entry.iconResource;
-        break;
-      }
+    switch (g_currentLayout.load()) {
+    case 1:
+      iconRes = IDI_ICON_BORNO;
+      break;
+    case 2:
+      iconRes = IDI_ICON_KHIPRO;
+      break;
+    case 3:
+      iconRes = IDI_ICON_AVRO;
+      break;
+    case 5:
+      iconRes = IDI_ICON_JATIYO;
+      break;
+    case 6:
+      iconRes = IDI_ICON_PROBHAT;
+      break;
+    default:
+      iconRes = IDI_IME_MODE_ON;
+      break;
     }
   }
   *phIcon = static_cast<HICON>(
-      LoadImageW(g_dllInstance, MAKEINTRESOURCEW(resource), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR));
+      LoadImageW(g_dllInstance, MAKEINTRESOURCEW(iconRes), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR));
   return (*phIcon != nullptr) ? S_OK : E_FAIL;
 }
 
 STDMETHODIMP LangBarItemButton::GetText(_Out_ BSTR *pbstrText) {
-  return AllocBstr(L"Suborno", pbstrText);
+  if (!pbstrText)
+    return E_INVALIDARG;
+  *pbstrText = SysAllocString(L"Suborno");
+  return (*pbstrText != nullptr) ? S_OK : E_OUTOFMEMORY;
 }
 
 STDMETHODIMP LangBarItemButton::AdviseSink(_In_ REFIID riid, _In_ IUnknown *punk,
                                            _Out_ DWORD *pdwCookie) {
-  if (punk == nullptr || pdwCookie == nullptr) {
+  if (!punk || !pdwCookie)
     return E_INVALIDARG;
-  }
-  if (!IsEqualIID(riid, IID_ITfLangBarItemSink)) {
+  if (!IsEqualIID(riid, IID_ITfLangBarItemSink))
     return CONNECT_E_CANNOTCONNECT;
-  }
-  if (sink_ != nullptr) {
+  if (sink_)
     return CONNECT_E_ADVISELIMIT;
-  }
-  const HRESULT hr =
-      punk->QueryInterface(IID_ITfLangBarItemSink, reinterpret_cast<void **>(&sink_));
+
+  const com::ComPtr<IUnknown> punkRef(punk);
+  HRESULT hr = punkRef.QueryInterface(IID_ITfLangBarItemSink, sink_);
   if (SUCCEEDED(hr)) {
-    *pdwCookie = kSinkCookie;
+    *pdwCookie = 1;
   }
   return hr;
 }
 
 STDMETHODIMP LangBarItemButton::UnadviseSink(DWORD dwCookie) {
-  if (dwCookie != kSinkCookie || sink_ == nullptr) {
+  if (dwCookie != 1 || !sink_)
     return CONNECT_E_NOCONNECTION;
-  }
-  sink_->Release();
-  sink_ = nullptr;
+  sink_.reset();
   return S_OK;
 }
 
 void LangBarItemButton::UpdateUI() {
-  if (sink_ != nullptr) {
+  if (sink_) {
     sink_->OnUpdate(TF_LBI_ICON | TF_LBI_STATUS | TF_LBI_TOOLTIP);
   }
 }
 
 void LangBarItemButton::SetStatus(DWORD status, BOOL set) {
-  if (set != FALSE) {
+  if (set) {
     status_ |= status;
   } else {
     status_ &= ~status;
   }
-  if (sink_ != nullptr) {
+  if (sink_) {
     sink_->OnUpdate(TF_LBI_STATUS);
   }
 }
