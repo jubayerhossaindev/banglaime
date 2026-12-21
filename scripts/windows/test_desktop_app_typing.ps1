@@ -591,7 +591,7 @@ function Get-CodepointList([string]$Text) {
 }
 
 # Full-sentence typing case used in every desktop app below (WordPad, Chrome,
-# Edge, VS Code, Windows Terminal, Word, Firefox when present). The expected
+# Edge, VS Code, Windows Terminal, Word). The expected
 # text is built from explicit codepoints so it is exactly
 # the full sentence in NFC form (nukta form = U+09AF U+09BC,
 # the last word with o-kar U+09CB), independent of this file's encoding.
@@ -1376,106 +1376,6 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 }
 
 
-function Find-FirefoxExe {
-  $paths=@(
-    (Join-Path $env:ProgramFiles "Mozilla Firefox\firefox.exe"),
-    (Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) "Mozilla Firefox\firefox.exe"),
-    (Join-Path $env:LOCALAPPDATA "Mozilla Firefox\firefox.exe")
-  )
-  foreach($path in $paths){if($path -and (Test-Path $path)){return $path}}
-  $command=Get-Command firefox.exe -ErrorAction SilentlyContinue
-  if($command){return $command.Source}
-  return $null
-}
-
-function Test-FirefoxFullSentence {
-  # Optional: GitHub-hosted runners may not ship Firefox. When it is absent
-  # this records a BLOCKED note and returns; it never fails the job. When
-  # present, the full sentence is typed with real keys into a local page and
-  # read back exactly through Select All / Copy.
-  $firefoxExe = Find-FirefoxExe
-  if(!$firefoxExe){
-    $report.Add("[BLOCKED] Firefox full-sentence - firefox.exe is not installed on this runner; skipped.")
-    Write-Warning "BLOCKED: Firefox is not installed on this runner; full-sentence test skipped."
-    return "BLOCKED"
-  }
-  $title="Suborno TSF Firefox Typing Validation"
-  $htmlPath=Join-Path $env:RUNNER_TEMP "suborno-firefox-typing.html"
-  $html=@"
-<!doctype html><html><head><meta charset="utf-8"><title>$title</title></head><body>
-<label for="tsf-input">Suborno TSF input</label>
-<input id="tsf-input" aria-label="Suborno TSF input" autofocus style="width:90%;height:120px;font-size:24px">
-</body></html>
-"@
-  [IO.File]::WriteAllText($htmlPath,$html,[Text.UTF8Encoding]::new($false))
-  $profileDir=Join-Path $env:RUNNER_TEMP ("suborno-firefox-"+[guid]::NewGuid().ToString("N"))
-  New-Item -ItemType Directory -Path $profileDir -Force|Out-Null
-  # Fresh profiles show the Terms of Use / Welcome preonboarding modal,
-  # which steals focus from the local typing page. Seed user.js before the
-  # first launch so no first-run surface appears (verified prefs:
-  # browser.preonboarding.enabled + termsofuse.bypassNotification suppress
-  # the Terms modal on Windows; browser.aboutwelcome.enabled suppresses
-  # about:welcome). This only configures the throwaway test profile; the
-  # typed-text assertion below is unchanged.
-  $userJs=@"
-user_pref("browser.aboutwelcome.enabled", false);
-user_pref("browser.preonboarding.enabled", false);
-user_pref("termsofuse.bypassNotification", true);
-user_pref("datareporting.policy.dataSubmissionEnabled", false);
-user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
-user_pref("startup.homepage_welcome_url", "");
-user_pref("startup.homepage_welcome_url.additional", "");
-user_pref("browser.rights.3.shown", true);
-user_pref("trailhead.firstrun.didSeeAboutWelcome", true);
-user_pref("browser.shell.checkDefaultBrowser", false);
-user_pref("browser.disableResetPrompt", true);
-"@
-  [IO.File]::WriteAllText((Join-Path $profileDir "user.js"),$userJs,[Text.UTF8Encoding]::new($false))
-  $startedAt=Get-Date
-  try {
-    foreach($p in Get-FullSentenceProfiles $profiles) {
-      $arguments='-no-remote -profile "'+$profileDir+'" "'+([Uri]::new($htmlPath)).AbsoluteUri+'"'
-      $null=Start-Process -FilePath $firefoxExe -ArgumentList $arguments
-      $until=[DateTime]::UtcNow.AddSeconds(30);$window=$null
-      do {
-        $window=Get-Process -Name firefox -ErrorAction SilentlyContinue |
-          Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2) -and $_.MainWindowTitle -like "*$title*"} |
-          Select-Object -First 1
-        if(!$window){Start-Sleep -Milliseconds 300}
-      } while(!$window -and [DateTime]::UtcNow -lt $until)
-      if(!$window){throw "Firefox window was not found for $($p.Name) full-sentence test."}
-      Activate-Profile $p
-      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      Start-Sleep -Milliseconds 300
-      Type-Text $p.Input
-      if([Threading.Thread]::CurrentThread.GetApartmentState() -ne [Threading.ApartmentState]::STA){
-        throw "Clipboard readback requires the Windows PowerShell STA thread."
-      }
-      [System.Windows.Forms.Clipboard]::Clear()
-      [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
-      [SubornoPhysicalKeyboard]::Chord(0x11,0x43)
-      $actual=$null
-      $clipboardDeadline=[DateTime]::UtcNow.AddSeconds(10)
-      do {
-        try{$actual=[System.Windows.Forms.Clipboard]::GetText()}catch{$actual=$null}
-        if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 200}
-      } while(($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()) -and [DateTime]::UtcNow -lt $clipboardDeadline)
-      Assert-ExactTypedText "Firefox $($p.Name)" $p.Expected ([string]$actual)
-      $report.Add("[PASS] Firefox input - $($p.Name) - $($actual.TrimEnd())")
-      Write-Host "[PASS] Firefox input - $($p.Name)"
-      Get-Process -Name firefox -ErrorAction SilentlyContinue |
-        Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-2)} |
-        Stop-Process -Force -ErrorAction SilentlyContinue
-      Start-Sleep -Milliseconds 500
-    }
-    return "PASS"
-  } finally {
-    Get-Process -Name firefox -ErrorAction SilentlyContinue |
-      Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-2)} |
-      Stop-Process -Force -ErrorAction SilentlyContinue
-  }
-}
-
 function Find-WordExe {
   $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
   $paths=@(
@@ -1585,8 +1485,7 @@ try {
     if($terminalStatus -ne "PASS") { throw "Windows Terminal Top Bar typing returned $terminalStatus." }
     $report.Add("[PASS] Top Bar click-to-real-typing completed through all five layouts in Notepad, Chrome, Edge, VS Code and Windows Terminal.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
-    $firefoxStatus=Test-FirefoxFullSentence
-    $report.Add("Firefox full-sentence: $firefoxStatus")
+    $report.Add("[BLOCKED] Firefox full-sentence - test removed by user decision; Chrome and Edge provide browser typing proof.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
     Write-TopbarProgress "All five applications and all five layouts passed. Stopping Top Bar host."
     Stop-SubornoTopbarHost
@@ -1657,8 +1556,7 @@ try {
 
   $wordPadStatus=Test-WordPad (Find-WordPadExe)
   $wordStatus=Test-Word (Find-WordExe)
-  $firefoxStatus=Test-FirefoxFullSentence
-  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("VS Code: $codeStatus");$report.Add("Windows Terminal: $terminalStatus");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus");$report.Add("Firefox full-sentence: $firefoxStatus")
+  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("VS Code: $codeStatus");$report.Add("Windows Terminal: $terminalStatus");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus");$report.Add("[BLOCKED] Firefox full-sentence - test removed by user decision; Chrome and Edge provide browser typing proof.")
   $report.Add("Session-wide layout after one activation: $sessionStatus")
   if($terminalStatus -eq "PASS" -and $sessionStatus -eq "PASS"){
     $report.Add("Overall: PASS - Notepad, Chrome, Edge, VS Code and Windows Terminal; session-wide layout retention PASS; Word Desktop: $wordStatus")
