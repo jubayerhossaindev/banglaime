@@ -72,7 +72,7 @@ SUBORNO_TEST(ImeEngine, CandidateGenerationAndSelection) {
   }
   const auto cands = ime.BuildCandidates();
   EXPECT_TRUE(cands.size() >= 3);
-  EXPECT_EQ(cands[0], "ওয়াইফাই"); // Auto-correct primary
+  EXPECT_EQ(cands[0], "ওয়াইফাই"); // Auto-correct primary
   EXPECT_EQ(cands[1], "ওইফি");    // Direct phonetic
   EXPECT_EQ(cands[2], "wifi");    // Raw ASCII
 
@@ -124,7 +124,7 @@ SUBORNO_TEST(ImeEngine, CandidateChoiceLearningAndNextWordPrediction) {
   // Clearing candidate choices restores default dictionary primary first
   ime.ClearCandidateChoices();
   const auto resetCands = ime.BuildCandidates();
-  EXPECT_EQ(resetCands[0], "ওয়াইফাই");
+  EXPECT_EQ(resetCands[0], "ওয়াইফাই");
   ime.ProcessCancel();
 
   // Next-word predictions
@@ -132,6 +132,21 @@ SUBORNO_TEST(ImeEngine, CandidateChoiceLearningAndNextWordPrediction) {
   EXPECT_TRUE(!bigrams.empty());
   ime.ClearLearntWords();
   EXPECT_EQ(ime.LastCommittedWord(), "");
+}
+
+SUBORNO_TEST(ImeEngine, PruneLearntChoicesConflictingWithDictionary) {
+  ImeEngine ime;
+  ime.Dictionary().SetEntry("zqvrule", "পরীক্ষা-সংশোধিত");
+  ime.SetLearntChoices({{"zqvrule", "পরীক্ষা"}, {"otherkey", "অন্য"}});
+  const auto removed = ime.PruneLearntChoicesConflictingWithDictionary();
+  EXPECT_EQ(removed.size(), 1u);
+  EXPECT_EQ(removed[0], "zqvrule");
+  for (char c : std::string("zqvrule"))
+    ime.ProcessChar(c);
+  const auto cands = ime.BuildCandidates();
+  EXPECT_TRUE(!cands.empty());
+  EXPECT_EQ(cands[0], "পরীক্ষা-সংশোধিত");
+  ime.ProcessCancel();
 }
 
 SUBORNO_TEST(ImeEngine, UiSettingsClampingAndHelpers) {
@@ -168,4 +183,38 @@ SUBORNO_TEST(ImeEngine, UiSettingsClampingAndHelpers) {
   EXPECT_EQ(std::string(ShortcutDisplayName(LayoutShortcut::CtrlSpace)), "Ctrl + Space");
   EXPECT_EQ(std::string(MapAsciiDigitToBanglaUtf8('5')), "৫");
   EXPECT_EQ(MapAsciiDigitToBanglaUtf8('x'), nullptr);
+}
+
+SUBORNO_TEST(AutoCorrectDictionary, StrictJsonEscapingAndValidation) {
+  AutoCorrectDictionary dictionary;
+  const std::string validJson =
+      R"json({"quote":"a\"b","backslash":"a\\b","controls":"line\nbreak\tend","bangla":"\u09AC\u09BE\u0982\u09B2\u09BE"})json";
+  EXPECT_TRUE(dictionary.LoadFromJsonString(validJson));
+
+  std::string value;
+  EXPECT_TRUE(dictionary.Lookup("quote", value));
+  EXPECT_EQ(value, "a\"b");
+  EXPECT_TRUE(dictionary.Lookup("backslash", value));
+  EXPECT_EQ(value, "a\\b");
+  EXPECT_TRUE(dictionary.Lookup("controls", value));
+  EXPECT_EQ(value, "line\nbreak\tend");
+  EXPECT_TRUE(dictionary.Lookup("bangla", value));
+  EXPECT_EQ(value, "বাংলা");
+
+  EXPECT_FALSE(dictionary.LoadFromJsonString(R"json({"broken":"bad\q"})json"));
+  EXPECT_FALSE(dictionary.LoadFromJsonString(R"json({"valid":"value"} trailing)json"));
+  // Invalid reloads must not discard the last valid dictionary.
+  EXPECT_TRUE(dictionary.Lookup("bangla", value));
+  EXPECT_EQ(value, "বাংলা");
+
+  // Older releases could persist duplicate custom-rule keys. Keep their
+  // deterministic last-value-wins read behavior for user-data compatibility.
+  AutoCorrectDictionary legacyDictionary;
+  EXPECT_TRUE(
+      legacyDictionary.LoadFromJsonString(R"json({"duplicate":"one","duplicate":"two"})json"));
+  EXPECT_TRUE(legacyDictionary.Lookup("duplicate", value));
+  EXPECT_EQ(value, "two");
+  const auto snapshot = dictionary.SnapshotEntries();
+  EXPECT_EQ(snapshot.size(), 4u);
+  EXPECT_EQ(snapshot.at("quote"), "a\"b");
 }

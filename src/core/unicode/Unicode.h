@@ -79,6 +79,14 @@ constexpr char32_t KarSignToIndependentVowel(char32_t sign) noexcept {
 // second consecutive kar sign into its corresponding independent vowel.
 std::string NormalizeConsecutiveKarsUtf8(std::string_view utf8);
 
+// NFC form for the three Bengali nukta letters. U+09DC (ড়), U+09DD (ঢ়) and
+// U+09DF (য়) are Unicode Full_Composition_Exclusions: NFC always decomposes
+// them to base + U+09BC (ড় = ড + ়, ঢ় = ঢ + ়, য় = য + ়). Hosts such as
+// Windows Notepad already normalize committed text to NFC, so emitting the
+// precomposed forms made the same typed word land as different code points in
+// different applications. Product output therefore uses the NFC sequence.
+std::string NormalizeNuktaFormsUtf8(std::string_view utf8);
+
 // Grapheme cluster segmentation for Bengali (handles conjuncts C(্C)*, ZWJ/ZWNJ, kars, marks)
 std::vector<std::string> SplitGraphemeClustersUtf8(std::string_view utf8);
 size_t CountGraphemeClustersUtf8(std::string_view utf8);

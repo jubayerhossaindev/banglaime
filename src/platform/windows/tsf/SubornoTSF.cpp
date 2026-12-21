@@ -269,11 +269,7 @@ STDMETHODIMP_(ULONG) SubornoTSF::Release() {
 }
 
 void SubornoTSF::InitEngineResources() {
-  const std::wstring dictPath = ResolveAssetPath(g_dllInstance, L"dictionaries\\ac.json");
-  if (!dictPath.empty()) {
-    const std::u16string u16(reinterpret_cast<const char16_t *>(dictPath.data()), dictPath.size());
-    engine_.LoadAutoCorrectDictionary(suborno::engine::unicode::Utf16ToUtf8(u16));
-  }
+  ReloadAutoCorrectDictionaryIfChanged();
   const std::wstring khiproPath = ResolveAssetPath(g_dllInstance, L"layouts\\bn-khipro.mim");
   if (!khiproPath.empty()) {
     const std::u16string u16(reinterpret_cast<const char16_t *>(khiproPath.data()),
@@ -283,7 +279,78 @@ void SubornoTSF::InitEngineResources() {
   engine_.SetLearntChoices(SettingsStore::LoadLearntChoices());
 }
 
+void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
+  // Layout Editor publishes a monotonically increasing per-user revision after
+  // atomically replacing ac.json. Read this inexpensive DWORD before each key so
+  // a same-size/same-timestamp replacement cannot leave a stale TSF dictionary.
+  DWORD dictionaryRevision = 0;
+  DWORD revisionSize = sizeof(dictionaryRevision);
+  const LONG revisionResult =
+      RegGetValueW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, L"AutoCorrectDictionaryRevision",
+                   RRF_RT_REG_DWORD, nullptr, &dictionaryRevision, &revisionSize);
+  const bool hasRevision = revisionResult == ERROR_SUCCESS;
+  const bool revisionChanged =
+      hasRevision && (!autoCorrectDictionaryRevisionValid_ ||
+                      dictionaryRevision != autoCorrectDictionaryRevision_);
+
+  const std::wstring dictionaryPath = ResolveAssetPath(g_dllInstance, L"dictionaries\\ac.json");
+  if (dictionaryPath.empty()) {
+    TraceTsfActivation("No auto-correct dictionary asset is currently available");
+    return;
+  }
+
+  WIN32_FILE_ATTRIBUTE_DATA attributes{};
+  if (!GetFileAttributesExW(dictionaryPath.c_str(), GetFileExInfoStandard, &attributes)) {
+    TraceTsfActivation("Unable to inspect auto-correct dictionary metadata",
+                       HRESULT_FROM_WIN32(GetLastError()));
+    return;
+  }
+
+  const ULONGLONG writeTime =
+      (static_cast<ULONGLONG>(attributes.ftLastWriteTime.dwHighDateTime) << 32U) |
+      attributes.ftLastWriteTime.dwLowDateTime;
+  const ULONGLONG fileSize =
+      (static_cast<ULONGLONG>(attributes.nFileSizeHigh) << 32U) | attributes.nFileSizeLow;
+
+  if (!revisionChanged && autoCorrectDictionaryFingerprintValid_ &&
+      dictionaryPath == autoCorrectDictionaryPath_ &&
+      writeTime == autoCorrectDictionaryWriteTime_ && fileSize == autoCorrectDictionarySize_) {
+    return;
+  }
+
+  const auto *pathData = reinterpret_cast<const char16_t *>(dictionaryPath.data());
+  const std::u16string utf16Path(pathData, dictionaryPath.size());
+  const std::string utf8Path = suborno::engine::unicode::Utf16ToUtf8(utf16Path);
+  const bool dictionaryWasLoaded = autoCorrectDictionaryFingerprintValid_;
+  if (!engine_.LoadAutoCorrectDictionary(utf8Path)) {
+    // Do not cache failed attempts. The dictionary parser preserves the last
+    // valid in-memory entries, and a later key event retries the changed file.
+    TraceTsfActivation("Changed auto-correct dictionary could not be loaded", E_FAIL);
+    return;
+  }
+
+  if (dictionaryWasLoaded) {
+    // Explicit dictionary edit: a learnt choice for an edited key would
+    // otherwise shadow the updated rule indefinitely.
+    for (const std::string &key : engine_.PruneLearntChoicesConflictingWithDictionary()) {
+      SettingsStore::RemoveLearntChoice(key);
+    }
+  }
+  autoCorrectDictionaryPath_ = dictionaryPath;
+  autoCorrectDictionaryWriteTime_ = writeTime;
+  autoCorrectDictionarySize_ = fileSize;
+  autoCorrectDictionaryFingerprintValid_ = true;
+  if (hasRevision) {
+    autoCorrectDictionaryRevision_ = dictionaryRevision;
+    autoCorrectDictionaryRevisionValid_ = true;
+  }
+  TraceTsfActivation("Reloaded changed per-user auto-correct dictionary", S_OK,
+                     hasRevision ? dictionaryRevision : 0);
+}
+
 void SubornoTSF::ReloadSettings(bool isInitialActivation) {
+  ReloadAutoCorrectDictionaryIfChanged();
+  const bool previousImeEnabled = engine_.GetSettings().imeEnabled;
   auto st = SettingsStore::Load();
   if (isInitialActivation) {
     if (st.startAs == suborno::engine::StartAsMode::English) {
@@ -298,6 +365,12 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   engine_.SetSettings(st);
   CandidateWindow::GetInstance().ApplySettings(st);
   SyncGlobalSettings();
+  if (pThreadMgr_ && previousImeEnabled != st.imeEnabled) {
+    const HRESULT compartmentResult = SyncKeyboardOpenCloseCompartment();
+    if (FAILED(compartmentResult)) {
+      TraceTsfActivation("ReloadSettings keyboard compartment sync failed", compartmentResult);
+    }
+  }
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
   }
@@ -309,6 +382,20 @@ void SubornoTSF::SyncGlobalSettings() {
   g_phoneticCorrection.store(st.phoneticAutoCorrect);
   g_typingStyle.store(static_cast<DWORD>(st.typingStyle));
   g_currentLayout.store(static_cast<DWORD>(st.currentLayout));
+}
+
+HRESULT SubornoTSF::SyncKeyboardOpenCloseCompartment() {
+  if (!pThreadMgr_) {
+    return E_UNEXPECTED;
+  }
+
+  const bool shouldBeOpen = engine_.GetSettings().imeEnabled;
+  const GUID &keyboardCompartment = GUID_COMPARTMENT_KEYBOARD_OPENCLOSE;
+  Compartment keyboardOpenClose(pThreadMgr_, tfClientId_, keyboardCompartment);
+  const HRESULT result = keyboardOpenClose.SetBool(shouldBeOpen ? TRUE : FALSE);
+  const char *mode = shouldBeOpen ? "Keyboard mode open" : "Keyboard mode closed";
+  TraceTsfActivation(mode, result);
+  return result;
 }
 
 STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClientId,
@@ -655,6 +742,13 @@ STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext *pContext, WPARAM wParam, LPAR
                                        BOOL *pIsEaten) {
   if (!pIsEaten)
     return E_INVALIDARG;
+
+  // TSF invokes OnTestKeyDown before OnKeyDown. Refresh the shared user dictionary
+  // here as well as persisted mode: the active TSF instance can live in another client
+  // process and does not receive the Layout Editor's profile-refresh notification.
+  ReloadAutoCorrectDictionaryIfChanged();
+  ReloadSettings(false);
+
   char ch = '\0';
   size_t candIdx = 0;
   *pIsEaten = (ClassifyKeyDown(pContext, wParam, ch, candIdx) != KeyAction::None) ? TRUE : FALSE;
@@ -667,7 +761,6 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
                                    BOOL *pIsEaten) {
   if (!pIsEaten)
     return E_INVALIDARG;
-  ReloadSettings(false);
 
   char ch = '\0';
   size_t candIdx = 0;
@@ -719,22 +812,30 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
     const int selIdx = CandidateWindow::GetInstance().IsVisible()
                            ? CandidateWindow::GetInstance().GetSelectedIndex()
                            : 0;
-    // Commit synchronously in the TSF key callback. Windows then delivers the
-    // original key to the application; the IME does not inject a synthetic key.
+    // Commit synchronously in the TSF key callback.
+    //
+    // Space is eaten and inserted by the IME itself: returning
+    // *pIsEaten = FALSE here does not reliably deliver the space to the
+    // application (OnTestKeyDown already reported the key as eaten, so no
+    // WM_CHAR is generated; verified in Notepad, where every inter-word
+    // space was lost). Other keys (Return, arrows, Home/End) keep the
+    // commit-then-forward behaviour so the application performs its own
+    // newline/caret movement.
+    const bool appendSpace = (wParam == VK_SPACE);
     const HRESULT commitResult = RunEditSession(
         pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
-        [this, pContext, selIdx, showNextWordPredictions](TfEditCookie ec) {
+        [this, pContext, selIdx, showNextWordPredictions, appendSpace](TfEditCookie ec) {
           if (CandidateWindow::GetInstance().IsVisible() && !showingNextWordPredictions_) {
             return DoEditSessionCandidateSelect(ec, pContext, static_cast<size_t>(selIdx),
-                                                showNextWordPredictions);
+                                                showNextWordPredictions, appendSpace);
           }
-          return DoEditSessionCommit(ec, pContext, showNextWordPredictions);
+          return DoEditSessionCommit(ec, pContext, showNextWordPredictions, appendSpace);
         });
     if (FAILED(commitResult)) {
       TraceTsfActivation("OnKeyDown commit-before-forward failed", commitResult, wParam);
       *pIsEaten = TRUE;
     } else {
-      *pIsEaten = FALSE;
+      *pIsEaten = appendSpace ? TRUE : FALSE;
     }
     break;
   }
@@ -860,6 +961,11 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     showingNextWordPredictions_ = false;
     CandidateWindow::GetInstance().ClearCandidates();
 
+    // An existing TSF instance receives this callback when Windows activates
+    // its profile. Refresh the per-user dictionary before the next key event.
+    TraceTsfActivation("OnActivated refreshing auto-correct dictionary", S_OK, guidProfile.Data1);
+    ReloadAutoCorrectDictionaryIfChanged();
+
     // Each registered BornoTSF-style TSF profile selects its matching internal
     // C++23 layout. Preserve all other user preferences when Windows switches.
     auto settings = SettingsStore::Load();
@@ -867,8 +973,20 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     engine_.SetSettings(settings);
     CandidateWindow::GetInstance().ApplySettings(settings);
     SyncGlobalSettings();
-    SettingsStore::Save(settings);
-    SettingsStore::NotifySettingsChanged();
+    const HRESULT keyboardModeResult = SyncKeyboardOpenCloseCompartment();
+    if (FAILED(keyboardModeResult)) {
+      TraceTsfActivation("OnActivated keyboard open/close synchronization failed",
+                         keyboardModeResult, guidProfile.Data1);
+    }
+    if (SettingsStore::Save(settings)) {
+      SettingsStore::NotifySettingsChanged();
+    } else {
+      // Windows has already activated this profile. Keep the runtime layout
+      // aligned with the active profile, but leave a diagnostic so a failed
+      // multi-value HKCU write is not silently treated as persisted.
+      TraceTsfActivation("OnActivated could not persist the active layout to HKCU", E_FAIL,
+                         guidProfile.Data1);
+    }
 
     if (pLangBarButton_) {
       pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, FALSE);
@@ -940,13 +1058,29 @@ void SubornoTSF::ToggleImeFromUi() {
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
+  const auto previousSettings = engine_.GetSettings();
   engine_.ToggleImeEnabled();
+  if (!SettingsStore::Save(engine_.GetSettings())) {
+    const bool preferencesRestored = SettingsStore::Save(previousSettings);
+    engine_.SetSettings(preferencesRestored ? previousSettings : SettingsStore::Load());
+    SyncGlobalSettings();
+    SettingsStore::NotifySettingsChanged();
+    const HRESULT compartmentResult = SyncKeyboardOpenCloseCompartment();
+    TraceTsfActivation(
+        preferencesRestored
+            ? "ToggleImeFromUi persistence failed; previous registry preferences restored"
+            : "ToggleImeFromUi persistence and registry rollback failed; reloaded saved settings",
+        FAILED(compartmentResult) ? compartmentResult : E_FAIL);
+    if (pLangBarButton_) {
+      pLangBarButton_->UpdateUI();
+    }
+    return;
+  }
   SyncGlobalSettings();
-  SettingsStore::Save(engine_.GetSettings());
   SettingsStore::NotifySettingsChanged();
-  if (pThreadMgr_) {
-    Compartment compOpen(pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
-    compOpen.SetBool(engine_.GetSettings().imeEnabled ? TRUE : FALSE);
+  const HRESULT keyboardModeResult = SyncKeyboardOpenCloseCompartment();
+  if (FAILED(keyboardModeResult)) {
+    TraceTsfActivation("ToggleImeFromUi keyboard compartment sync failed", keyboardModeResult);
   }
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
@@ -957,9 +1091,27 @@ void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
+
+  const auto previousSettings = engine_.GetSettings();
   engine_.SwitchToLayout(layout);
+  if (!SettingsStore::Save(engine_.GetSettings())) {
+    const bool preferencesRestored = SettingsStore::Save(previousSettings);
+    engine_.SetSettings(preferencesRestored ? previousSettings : SettingsStore::Load());
+    SyncGlobalSettings();
+    SettingsStore::NotifySettingsChanged();
+    if (preferencesRestored) {
+      TraceTsfActivation("SwitchLayoutFromUi persist failed; previous settings restored", E_FAIL);
+    } else {
+      TraceTsfActivation("SwitchLayoutFromUi persist and rollback failed; settings reloaded",
+                         E_FAIL);
+    }
+    if (pLangBarButton_) {
+      pLangBarButton_->UpdateUI();
+    }
+    return;
+  }
+
   SyncGlobalSettings();
-  SettingsStore::Save(engine_.GetSettings());
   SettingsStore::NotifySettingsChanged();
   if (pLangBarButton_) {
     pLangBarButton_->UpdateUI();
@@ -1253,7 +1405,7 @@ HRESULT SubornoTSF::DoEditSessionCancel(TfEditCookie ec, ITfContext *pContext) {
 }
 
 HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext *pContext,
-                                        bool showNextWordPredictions) {
+                                        bool showNextWordPredictions, bool appendSpace) {
   const std::string pendingRawKeys = engine_.RawKeys();
   std::string committedUtf8;
   if (!pendingRawKeys.empty()) {
@@ -1272,6 +1424,12 @@ HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext *pContext,
   CandidateWindow::GetInstance().ClearCandidates();
   EndComposition(ec, pContext);
 
+  if (appendSpace) {
+    const HRESULT hr = DoEditSessionDirectUtf8(ec, pContext, " ");
+    if (FAILED(hr))
+      return hr;
+  }
+
   if (showNextWordPredictions && !upd.committedUtf8.empty()) {
     ShowNextWordPredictions(ec, pContext, upd.committedUtf8);
   }
@@ -1279,7 +1437,7 @@ HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext *pContext,
 }
 
 HRESULT SubornoTSF::DoEditSessionCandidateSelect(TfEditCookie ec, ITfContext *pContext, size_t idx,
-                                                 bool showNextWordPredictions) {
+                                                 bool showNextWordPredictions, bool appendSpace) {
   const std::string rawKeys = engine_.RawKeys();
   std::string chosenUtf8;
   if (!rawKeys.empty()) {
@@ -1298,6 +1456,12 @@ HRESULT SubornoTSF::DoEditSessionCandidateSelect(TfEditCookie ec, ITfContext *pC
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
   EndComposition(ec, pContext);
+
+  if (appendSpace) {
+    const HRESULT hr = DoEditSessionDirectUtf8(ec, pContext, " ");
+    if (FAILED(hr))
+      return hr;
+  }
 
   if (showNextWordPredictions && !upd.committedUtf8.empty()) {
     ShowNextWordPredictions(ec, pContext, upd.committedUtf8);

@@ -87,6 +87,7 @@ public:
 
   bool Create() {
     settings_ = SettingsStore::Load();
+    lastPersistedSettings_ = settings_;
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(WNDCLASSEXW);
@@ -150,36 +151,77 @@ public:
   }
 
   void ApplyStartupCommand(const std::wstring &cmdLine) {
+    // Dedicated launch switches let the isolated Windows UI audit open every
+    // existing native surface without relying on tray coordinates or changing
+    // application settings. These switches expose existing windows only.
     if (cmdLine.find(L"--settings") != std::wstring::npos) {
       ShowSettings();
     } else if (cmdLine.find(L"--osk") != std::wstring::npos) {
       ShowOsk();
+    } else if (cmdLine.find(L"--layout-editor") != std::wstring::npos) {
+      ShowLayoutEditor();
+    } else if (cmdLine.find(L"--synctype") != std::wstring::npos) {
+      ShowSyncType();
+    } else if (cmdLine.find(L"--license") != std::wstring::npos) {
+      ShowLicenseViewer();
+    } else if (cmdLine.find(L"--about") != std::wstring::npos) {
+      ShowAbout();
     } else if (cmdLine.find(L"--tray") != std::wstring::npos) {
       if (topbar_ && settings_.topbarVisible) {
         topbar_->Show(true);
       }
     } else {
       settings_.topbarVisible = true;
-      SettingsStore::Save(settings_);
-      if (topbar_)
+      if (!PersistAndSync()) {
+        // PersistAndSync restores the last-known-good state and informs the user.
+      }
+      if (topbar_ && settings_.topbarVisible)
         topbar_->Show(true);
     }
   }
 
   // IAppController
-  void ApplySettings(const SettingsState &newState, bool updateAutoStart,
+  bool ApplySettings(const SettingsState &newState, bool updateAutoStart,
                      bool autoStartEnabled) override {
-    settings_ = newState;
-    suborno::engine::ClampSettings(settings_);
-    SettingsStore::Save(settings_);
+    SettingsState candidate = newState;
+    suborno::engine::ClampSettings(candidate);
+    if (!SettingsStore::Save(candidate)) {
+      const bool preferencesRestored = SettingsStore::Save(lastPersistedSettings_);
+      if (preferencesRestored) {
+        settings_ = lastPersistedSettings_;
+      } else {
+        settings_ = SettingsStore::Load();
+        lastPersistedSettings_ = settings_;
+      }
+      SettingsStore::NotifySettingsChanged();
+      BroadcastRefreshToWindows();
+      MessageBoxW(
+          hwndHost_,
+          preferencesRestored
+              ? L"Suborno could not save your preferences. The previous saved preferences were "
+                L"restored; the Settings window will remain open so you can retry or cancel."
+              : L"Suborno could not save your preferences or restore the previous registry values. "
+                L"The current Windows user profile has been reloaded; please review Settings.",
+          L"Suborno - Settings Not Saved", MB_OK | MB_ICONERROR);
+      return false;
+    }
+
+    settings_ = candidate;
+    lastPersistedSettings_ = settings_;
     if (updateAutoStart && !SetAutoStartEnabled(autoStartEnabled)) {
       MessageBoxW(hwndHost_,
-                  L"Windows could not update Suborno startup settings. Check your user account "
-                  L"permissions and try again.",
+                  L"Your other preferences were saved, but Windows could not update Suborno's "
+                  L"startup registration. The Settings window will remain open so you can retry "
+                  L"or cancel.",
                   L"Suborno - Startup Settings", MB_OK | MB_ICONERROR);
+      SettingsStore::NotifySettingsChanged();
+      BroadcastRefreshToWindows();
+      return false;
     }
+
     SettingsStore::NotifySettingsChanged();
     BroadcastRefreshToWindows();
+    return true;
   }
 
   bool IsAutoStartEnabled() const override {
@@ -196,21 +238,72 @@ public:
   }
 
   void SetLayoutAndStyle(LayoutId layout, TypingStyle style) override {
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout);
-    if (activationResult != S_OK) {
-      const std::wstring message =
-          std::wstring(L"Windows could not activate the selected Suborno keyboard layout.\n\n") +
-          L"Make sure Suborno is installed correctly and English (United States) is "
-          L"available.\n\nHRESULT (decimal): " +
-          std::to_wstring(static_cast<long>(activationResult));
-      MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Activation Failed",
-                  MB_OK | MB_ICONERROR);
+    // Commit the requested layout and open Bangla mode before asking TSF to
+    // activate the profile. OnActivated and OnTestKeyDown both read HKCU; if
+    // activation happens first, they can observe the old English/disabled
+    // state and TSF may decline the very first keystroke.
+    const SettingsState previousSettings = settings_;
+    SettingsState candidateSettings = settings_;
+    candidateSettings.currentLayout = layout;
+    candidateSettings.typingStyle = style;
+    candidateSettings.imeEnabled = true;
+    suborno::engine::ClampSettings(candidateSettings);
+
+    if (!SettingsStore::Save(candidateSettings)) {
+      // Registry writes are a multi-value operation. Try to restore the full
+      // previous snapshot instead of leaving a partially written candidate.
+      const bool restored = SettingsStore::Save(previousSettings);
+      settings_ = restored ? previousSettings : SettingsStore::Load();
+      lastPersistedSettings_ = settings_;
+      SettingsStore::NotifySettingsChanged();
+      BroadcastRefreshToWindows();
+      MessageBoxW(
+          hwndHost_,
+          restored
+              ? L"Suborno could not save the selected layout. Your previous saved preferences "
+                L"were restored; no layout switch was attempted."
+              : L"Suborno could not save the selected layout or restore every previous setting. "
+                L"The current Windows user settings have been reloaded. Please review Settings "
+                L"before continuing.",
+          L"Suborno - Layout Not Saved", MB_OK | MB_ICONERROR);
       return;
     }
-    settings_.currentLayout = layout;
-    settings_.typingStyle = style;
-    settings_.imeEnabled = true;
-    PersistAndSync();
+
+    settings_ = candidateSettings;
+    lastPersistedSettings_ = candidateSettings;
+    SettingsStore::NotifySettingsChanged();
+    BroadcastRefreshToWindows();
+
+    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout);
+    if (activationResult == S_OK) {
+      return;
+    }
+
+    // If TSF activation fails, restore both persisted preferences and the
+    // previous profile. Do not leave the UI claiming a layout that is inactive.
+    const bool settingsRestored = SettingsStore::Save(previousSettings);
+    settings_ = settingsRestored ? previousSettings : SettingsStore::Load();
+    lastPersistedSettings_ = settings_;
+    SettingsStore::NotifySettingsChanged();
+    BroadcastRefreshToWindows();
+
+    const HRESULT profileRestoreResult =
+        suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
+    std::wstring message = L"Windows could not activate the selected Suborno keyboard layout. ";
+    message += settingsRestored
+                   ? L"The previous saved preferences were restored. "
+                   : L"Windows could not fully restore the previous saved preferences. ";
+    message += (profileRestoreResult == S_OK)
+                   ? L"The previously saved TSF profile is active again."
+                   : L"Windows also failed to reactivate the saved TSF profile.";
+    message += L"\n\nActivation HRESULT (decimal): ";
+    message += std::to_wstring(static_cast<long>(activationResult));
+    if (profileRestoreResult != S_OK) {
+      message += L"\nRecovery HRESULT (decimal): ";
+      message += std::to_wstring(static_cast<long>(profileRestoreResult));
+    }
+    MessageBoxW(hwndHost_, message.c_str(), L"Suborno - TSF Activation Failed",
+                MB_OK | MB_ICONERROR);
   }
 
   void SetTheme(ThemeId theme) override {
@@ -348,10 +441,36 @@ private:
     }
   }
 
-  void PersistAndSync() {
-    SettingsStore::Save(settings_);
+  bool PersistAndSync() {
+    if (!SettingsStore::Save(settings_)) {
+      // Save writes multiple registry values. A failure may leave a partial
+      // snapshot, so restore the last known-good values in HKCU as well.
+      const bool preferencesRestored = SettingsStore::Save(lastPersistedSettings_);
+      if (preferencesRestored) {
+        settings_ = lastPersistedSettings_;
+      } else {
+        // The registry could not be restored completely; reload the actual
+        // persisted state instead of pretending the old snapshot still won.
+        settings_ = SettingsStore::Load();
+        lastPersistedSettings_ = settings_;
+      }
+      SettingsStore::NotifySettingsChanged();
+      MessageBoxW(
+          hwndHost_,
+          preferencesRestored
+              ? L"Suborno could not save this preference. The previous saved preferences were "
+                L"restored in the current Windows user profile."
+              : L"Suborno could not save this preference or restore the previous registry values. "
+                L"The current Windows user profile has been reloaded; please review Settings.",
+          L"Suborno - Preference Not Saved", MB_OK | MB_ICONERROR);
+      BroadcastRefreshToWindows();
+      return false;
+    }
+
+    lastPersistedSettings_ = settings_;
     SettingsStore::NotifySettingsChanged();
     BroadcastRefreshToWindows();
+    return true;
   }
 
   void BroadcastRefreshToWindows() {
@@ -406,7 +525,7 @@ private:
     const bool isTrad = (settings_.typingStyle == TypingStyle::Traditional);
 
     std::vector<suborno::app::ThemedMenuItem> items{
-        suborno::app::ThemedMenuItem::Action(T_SHOW_TOPBAR, L"Show Topbar",
+        suborno::app::ThemedMenuItem::Toggle(T_SHOW_TOPBAR, L"Show Topbar",
                                              settings_.topbarVisible),
         suborno::app::ThemedMenuItem::Action(T_SYNCTYPE, L"SyncType"),
         suborno::app::ThemedMenuItem::Submenu(
@@ -445,9 +564,9 @@ private:
         suborno::app::ThemedMenuItem::Submenu(
             L"Suggestion Bar",
             {
-                suborno::app::ThemedMenuItem::Action(T_SUGG_BAR, L"Show Suggestion Bar",
+                suborno::app::ThemedMenuItem::Toggle(T_SUGG_BAR, L"Show Suggestion Bar",
                                                      settings_.showCandidateWindow),
-                suborno::app::ThemedMenuItem::Action(T_NEXT_WORD, L"Next Word Prediction",
+                suborno::app::ThemedMenuItem::Toggle(T_NEXT_WORD, L"Next Word Prediction",
                                                      settings_.nextWordPrediction),
             }),
         suborno::app::ThemedMenuItem::Action(T_SETTINGS, L"Settings..."),
@@ -567,6 +686,7 @@ private:
   NOTIFYICONDATAW nid_{};
   UINT wmSettingsChanged_ = 0;
   SettingsState settings_;
+  SettingsState lastPersistedSettings_;
 
   std::unique_ptr<suborno::app::TopbarWindow> topbar_;
   std::unique_ptr<suborno::app::SettingsWindow> settingsWin_;

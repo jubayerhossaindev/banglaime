@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suborno IME Authors
 
 #include "OskWindow.h"
+#include "AccessibilityProvider.h"
 #include "Theme.h"
 #include "ThemeDraw.h"
 #include "tsf/Globals.h"
@@ -325,6 +326,210 @@ void OskWindow::SendVirtualKeyClick(const KeyDef &kd) {
   }
 }
 
+void OskWindow::SetFocusId(int id, bool keyboard) {
+  focusId_ = id;
+  focusRingVisible_ = keyboard;
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+RECT OskWindow::FocusRect(int id) const {
+  switch (id) {
+  case 1:
+    return rcBtnMinus_;
+  case 2:
+    return rcBtnPlus_;
+  case 3:
+    return rcBtnClose_;
+  case 4:
+    return rcBtnEng_;
+  case 5:
+    return rcBtnBangla_;
+  default:
+    if (id >= 100 && id - 100 < static_cast<int>(keyBoxes_.size())) {
+      return keyBoxes_[static_cast<size_t>(id - 100)].rc;
+    }
+    return {};
+  }
+}
+
+void OskWindow::MoveFocus(int direction) {
+  // Tab order: size/close buttons, mode pills, then keys row by row.
+  std::vector<int> order{1, 2, 3, 4, 5};
+  for (size_t i = 0; i < keyBoxes_.size(); ++i) {
+    order.push_back(static_cast<int>(100 + i));
+  }
+  const auto it = std::find(order.begin(), order.end(), focusId_);
+  int index = it == order.end() ? 0 : static_cast<int>(std::distance(order.begin(), it));
+  index = (index + direction + static_cast<int>(order.size())) % static_cast<int>(order.size());
+  SetFocusId(order[static_cast<size_t>(index)], true);
+}
+
+void OskWindow::MoveFocusGrid(int dx, int dy) {
+  if (focusId_ < 100) {
+    if (dy > 0 && !keyBoxes_.empty()) {
+      SetFocusId(100, true);
+    } else if (dx != 0) {
+      MoveFocus(dx);
+    }
+    return;
+  }
+  const int index = focusId_ - 100;
+  if (index < 0 || index >= static_cast<int>(keyBoxes_.size())) {
+    return;
+  }
+  const KeyBox &current = keyBoxes_[static_cast<size_t>(index)];
+  if (dx != 0) {
+    const int next =
+        (index + dx + static_cast<int>(keyBoxes_.size())) % static_cast<int>(keyBoxes_.size());
+    SetFocusId(100 + next, true);
+    return;
+  }
+  const int targetRow = current.row + dy;
+  if (targetRow < 0 || targetRow >= static_cast<int>(rows_.size())) {
+    return;
+  }
+  // Nearest key in the adjacent row by horizontal center, so wide keys
+  // (Space, Shift, Enter) land on the key visually above/below.
+  const int centerX = (current.rc.left + current.rc.right) / 2;
+  int best = -1;
+  int bestDistance = 0;
+  for (size_t i = 0; i < keyBoxes_.size(); ++i) {
+    if (keyBoxes_[i].row != targetRow) {
+      continue;
+    }
+    const int distance = std::abs((keyBoxes_[i].rc.left + keyBoxes_[i].rc.right) / 2 - centerX);
+    if (best < 0 || distance < bestDistance) {
+      best = static_cast<int>(i);
+      bestDistance = distance;
+    }
+  }
+  if (best >= 0) {
+    SetFocusId(100 + best, true);
+  }
+}
+
+void OskWindow::RestorePreviousFocus() {
+  focusRingVisible_ = false;
+  InvalidateRect(hwnd_, nullptr, FALSE);
+  if (previousFocus_ && IsWindow(previousFocus_)) {
+    HWND root = GetAncestor(previousFocus_, GA_ROOT);
+    if (root) {
+      SetForegroundWindow(root);
+    }
+    SetFocus(previousFocus_);
+  }
+}
+
+bool OskWindow::ActivateId(int id, bool fromKeyboard) {
+  switch (id) {
+  case 1:
+    scalePercent_ = std::max(85, scalePercent_ - 15);
+    break;
+  case 2:
+    scalePercent_ = std::min(130, scalePercent_ + 15);
+    break;
+  case 3:
+    if (fromKeyboard && GetFocus() == hwnd_) {
+      RestorePreviousFocus();
+    }
+    Hide();
+    return true;
+  case 4:
+    if (settings_.imeEnabled && controller_) {
+      controller_->ToggleImeEnabled();
+    }
+    return true;
+  case 5:
+    if (!settings_.imeEnabled && controller_) {
+      controller_->ToggleImeEnabled();
+    }
+    return true;
+  default:
+    break;
+  }
+  if (id == 1 || id == 2) {
+    RebuildFonts();
+    RebuildLayout();
+    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
+    draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(8, dpi_));
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    return true;
+  }
+  if (id >= 100 && id - 100 < static_cast<int>(keyBoxes_.size())) {
+    const KeyBox &kb = keyBoxes_[static_cast<size_t>(id - 100)];
+    const KeyDef &kd = rows_[static_cast<size_t>(kb.row)][static_cast<size_t>(kb.col)];
+    const bool stickyModifier = kd.vk == VK_LSHIFT || kd.vk == VK_RSHIFT || kd.vk == VK_CAPITAL ||
+                                kd.vk == VK_LCONTROL || kd.vk == VK_RCONTROL;
+    if (fromKeyboard && GetFocus() == hwnd_ && !stickyModifier) {
+      // Keyboard activation: the synthesized keystroke must go to the
+      // typing application. If there is no previous window to hand
+      // focus back to, sending it would type into this window, so
+      // refuse instead of silently swallowing the key.
+      if (!previousFocus_ || !IsWindow(previousFocus_)) {
+        return false;
+      }
+      RestorePreviousFocus();
+    }
+    pressedKeyBox_ = id - 100;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    SendVirtualKeyClick(kd);
+    if (fromKeyboard) {
+      // Keyboard activation has no mouse-up to clear the pressed look.
+      pressedKeyBox_ = -1;
+      InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+    return true;
+  }
+  return false;
+}
+
+bool OskWindow::OnKeyDown(WPARAM key) {
+  const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+  switch (key) {
+  case VK_TAB:
+    MoveFocus(shift ? -1 : 1);
+    return true;
+  case VK_LEFT:
+    MoveFocusGrid(-1, 0);
+    return true;
+  case VK_RIGHT:
+    MoveFocusGrid(1, 0);
+    return true;
+  case VK_UP:
+    MoveFocusGrid(0, -1);
+    return true;
+  case VK_DOWN:
+    MoveFocusGrid(0, 1);
+    return true;
+  case VK_HOME:
+  case VK_END: {
+    if (focusId_ >= 100 && focusId_ - 100 < static_cast<int>(keyBoxes_.size())) {
+      const int row = keyBoxes_[static_cast<size_t>(focusId_ - 100)].row;
+      int target = focusId_;
+      for (size_t i = 0; i < keyBoxes_.size(); ++i) {
+        if (keyBoxes_[i].row == row) {
+          target = static_cast<int>(100 + i);
+          if (key == VK_HOME) {
+            break;
+          }
+        }
+      }
+      SetFocusId(target, true);
+    }
+    return true;
+  }
+  case VK_RETURN:
+  case VK_SPACE:
+    ActivateId(focusId_, true);
+    return true;
+  case VK_ESCAPE:
+    RestorePreviousFocus();
+    return true;
+  default:
+    return false;
+  }
+}
+
 void OskWindow::OnPaint(HWND hwnd) {
   PAINTSTRUCT ps{};
   HDC screenDc = BeginPaint(hwnd, &ps);
@@ -411,6 +616,23 @@ void OskWindow::OnPaint(HWND hwnd) {
       }
     }
 
+    // Keyboard focus ring (BUG-008): accent outline around the focused
+    // control, shown only for keyboard navigation while we hold focus.
+    if (focusRingVisible_ && GetFocus() == hwnd) {
+      RECT ring = FocusRect(focusId_);
+      if (!IsRectEmpty(&ring)) {
+        InflateRect(&ring, 1, 1);
+        HPEN pen = CreatePen(PS_SOLID, std::max(1, draw::DpiScale(2, dpi_)), pal.accent);
+        HGDIOBJ oldPen = SelectObject(hdc, pen);
+        HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, draw::DpiScale(6, dpi_),
+                  draw::DpiScale(6, dpi_));
+        SelectObject(hdc, oldBrush);
+        SelectObject(hdc, oldPen);
+        DeleteObject(pen);
+      }
+    }
+
     SelectObject(hdc, oldF);
   }
   EndPaint(hwnd, &ps);
@@ -427,6 +649,45 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
   }
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+  if (msg == WM_GETOBJECT) {
+    // Live element source (BUG-006): the provider rebuilds this list
+    // on every getter, so state never goes stale. The guard keeps a
+    // provider that outlives the window from touching freed state.
+    auto buildElements = [hwnd, self]() -> std::vector<AccessibilityElement> {
+      if (!IsWindow(hwnd) ||
+          reinterpret_cast<OskWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
+        return {};
+      }
+      std::vector<AccessibilityElement> elements;
+      elements.reserve(self->keyBoxes_.size() + 5);
+      elements.push_back(
+          {1, L"Decrease keyboard size", self->rcBtnMinus_, UIA_ButtonControlTypeId});
+      elements.push_back({2, L"Increase keyboard size", self->rcBtnPlus_, UIA_ButtonControlTypeId});
+      elements.push_back(
+          {3, L"Close on-screen keyboard", self->rcBtnClose_, UIA_ButtonControlTypeId});
+      elements.push_back({4, L"Switch to English mode", self->rcBtnEng_, UIA_ButtonControlTypeId});
+      elements.push_back(
+          {5, L"Switch to Bangla mode", self->rcBtnBangla_, UIA_ButtonControlTypeId});
+      for (size_t i = 0; i < self->keyBoxes_.size(); ++i) {
+        const auto &keyBox = self->keyBoxes_[i];
+        const auto &key =
+            self->rows_[static_cast<size_t>(keyBox.row)][static_cast<size_t>(keyBox.col)];
+        elements.push_back({static_cast<int>(100 + i), L"Key " + self->ComputeKeyLegend(key),
+                            keyBox.rc, UIA_ButtonControlTypeId});
+      }
+      for (auto &element : elements) {
+        element.keyboardFocusable = true;
+        element.hasKeyboardFocus = element.id == self->focusId_;
+      }
+      return elements;
+    };
+    LRESULT result = 0;
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno On-Screen Keyboard",
+                                     buildElements, result)) {
+      return result;
+    }
+  }
 
   switch (msg) {
   case WM_MOUSEACTIVATE:
@@ -482,51 +743,31 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     return 0;
   case WM_LBUTTONDOWN: {
     POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
-    if (PtInRect(&self->rcBtnMinus_, pt)) {
-      self->scalePercent_ = std::max(85, self->scalePercent_ - 15);
-      self->RebuildFonts();
-      self->RebuildLayout();
-      SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, self->width_, self->height_,
-                   SWP_NOMOVE | SWP_NOACTIVATE);
-      draw::ApplyRoundedWindowRegion(hwnd, draw::DpiScale(8, self->dpi_));
-      InvalidateRect(hwnd, nullptr, FALSE);
-      return 0;
-    }
-    if (PtInRect(&self->rcBtnPlus_, pt)) {
-      self->scalePercent_ = std::min(130, self->scalePercent_ + 15);
-      self->RebuildFonts();
-      self->RebuildLayout();
-      SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, self->width_, self->height_,
-                   SWP_NOMOVE | SWP_NOACTIVATE);
-      draw::ApplyRoundedWindowRegion(hwnd, draw::DpiScale(8, self->dpi_));
-      InvalidateRect(hwnd, nullptr, FALSE);
-      return 0;
-    }
-    if (PtInRect(&self->rcBtnClose_, pt)) {
-      self->Hide();
-      return 0;
-    }
-    if (PtInRect(&self->rcBtnEng_, pt)) {
-      if (self->settings_.imeEnabled && self->controller_) {
-        self->controller_->ToggleImeEnabled();
+    int hitId = 0;
+    if (PtInRect(&self->rcBtnMinus_, pt))
+      hitId = 1;
+    else if (PtInRect(&self->rcBtnPlus_, pt))
+      hitId = 2;
+    else if (PtInRect(&self->rcBtnClose_, pt))
+      hitId = 3;
+    else if (PtInRect(&self->rcBtnEng_, pt))
+      hitId = 4;
+    else if (PtInRect(&self->rcBtnBangla_, pt))
+      hitId = 5;
+    else {
+      for (size_t i = 0; i < self->keyBoxes_.size(); ++i) {
+        if (PtInRect(&self->keyBoxes_[i].rc, pt)) {
+          hitId = static_cast<int>(100 + i);
+          break;
+        }
       }
-      return 0;
     }
-    if (PtInRect(&self->rcBtnBangla_, pt)) {
-      if (!self->settings_.imeEnabled && self->controller_) {
-        self->controller_->ToggleImeEnabled();
-      }
+    if (hitId != 0) {
+      // Mirror the click in the virtual focus model without taking
+      // real keyboard focus away from the typing application.
+      self->SetFocusId(hitId, false);
+      self->ActivateId(hitId, false);
       return 0;
-    }
-    for (size_t i = 0; i < self->keyBoxes_.size(); ++i) {
-      if (PtInRect(&self->keyBoxes_[i].rc, pt)) {
-        self->pressedKeyBox_ = static_cast<int>(i);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        const auto &kb = self->keyBoxes_[i];
-        self->SendVirtualKeyClick(
-            self->rows_[static_cast<size_t>(kb.row)][static_cast<size_t>(kb.col)]);
-        return 0;
-      }
     }
     if (pt.y <= draw::DpiScale(38, self->dpi_)) {
       self->dragging_ = true;
@@ -548,12 +789,39 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
       InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;
+  case WM_KEYDOWN:
+    if (self->OnKeyDown(wParam)) {
+      return 0;
+    }
+    break;
+  case WM_SETFOCUS:
+    if (reinterpret_cast<HWND>(wParam) != hwnd) {
+      self->previousFocus_ = reinterpret_cast<HWND>(wParam);
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  case WM_KILLFOCUS:
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  case kAccessibilitySetFocusMessage:
+    // WM_SETFOCUS may carry no previous window when UIA SetFocus came
+    // from another thread's queue; the foreground window is then the
+    // best record of where focus should return to.
+    if (!self->previousFocus_ || !IsWindow(self->previousFocus_)) {
+      HWND foreground = GetForegroundWindow();
+      if (foreground && foreground != hwnd) {
+        self->previousFocus_ = foreground;
+      }
+    }
+    self->SetFocusId(static_cast<int>(wParam), true);
+    return 0;
   case WM_PAINT:
     self->OnPaint(hwnd);
     return 0;
   default:
-    return DefWindowProcW(hwnd, msg, wParam, lParam);
+    break;
   }
+  return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
 } // namespace suborno::app

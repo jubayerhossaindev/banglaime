@@ -34,12 +34,19 @@ private:
 
   void OnPaint(HWND hwnd);
   void RebuildFonts();
+  // Keyboard focus model (BUG-008), same pattern as Settings: the four
+  // virtual buttons are in a Tab order with a visible focus ring and
+  // Enter/Space activation.
+  void Activate(int id);
+  void SetFocusId(int id, bool keyboard);
+  bool OnKeyDown(WPARAM key);
   void OpenTextViewer(const wchar_t *title, const std::wstring &body);
   std::wstring LoadLicenseFileText(bool openSourceNotice) const;
 
   HINSTANCE hInst_ = nullptr;
   HWND hwnd_ = nullptr;
   HWND hwndViewer_ = nullptr;
+  HWND hwndViewerLabel_ = nullptr;
   HWND hwndViewerEdit_ = nullptr;
   HBRUSH viewerBgBrush_ = nullptr;
   UINT dpi_ = 96;
@@ -58,6 +65,8 @@ private:
   RECT rcLicenseBtn_{};
   RECT rcOssBtn_{};
   int hoverId_ = 0; // 1 close, 2 check updates, 3 license, 4 oss
+  int focusId_ = 2; // same ids; Check for Updates is first in Tab order
+  bool focusRingVisible_ = false;
   bool dragging_ = false;
   POINT dragStartCursor_{};
   POINT dragStartWin_{};

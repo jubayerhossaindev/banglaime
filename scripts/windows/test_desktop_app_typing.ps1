@@ -11,10 +11,11 @@ $ErrorActionPreference = "Stop"
 if ([string]::IsNullOrWhiteSpace($ProgressLogPath)) { $ProgressLogPath = ($ReportPath + ".progress.log") }
 $script:TopbarProgressLogPath = $ProgressLogPath
 function Write-TopbarProgress([string]$Message) {
-  if (-not $UseTopbar) { return }
-  $entry = "{0:o} {1}{2}" -f [DateTime]::UtcNow, $Message, [Environment]::NewLine
-  [IO.File]::AppendAllText($script:TopbarProgressLogPath, $entry, [Text.UTF8Encoding]::new($false))
-  Write-Host "[TOPBAR] $Message"
+  if ($UseTopbar) {
+    $entry = "{0:o} {1}{2}" -f [DateTime]::UtcNow, $Message, [Environment]::NewLine
+    [IO.File]::AppendAllText($script:TopbarProgressLogPath, $entry, [Text.UTF8Encoding]::new($false))
+  }
+  Write-Host ("[E2E] {0:o} {1}" -f [DateTime]::UtcNow, $Message)
 }
 if ($UseTopbar) {
   [IO.File]::WriteAllText($script:TopbarProgressLogPath, "", [Text.UTF8Encoding]::new($false))
@@ -70,11 +71,15 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
   [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   public static int GetWindowProcessId(IntPtr hwnd) {
     if(hwnd==IntPtr.Zero) return 0;
     uint processId;
     GetWindowThreadProcessId(hwnd,out processId);
     return (int)processId;
+  }
+  public static int GetForegroundProcessId() {
+    return GetWindowProcessId(GetForegroundWindow());
   }
   public static bool WindowExists(IntPtr hwnd) { return hwnd!=IntPtr.Zero && IsWindow(hwnd); }
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
@@ -395,7 +400,10 @@ function Select-Layout-FromTopbar($p) {
   # Encoding, and Keyboard Layout Editor. National and Probhat each open a
   # child menu; this test selects their Normal mode through a second physical
   # mouse click instead of bypassing the Top Bar with the TSF activator.
-  $rowIndex = switch($p.Name) {
+  # Full-sentence clones carry a " full-sentence" suffix on the profile name;
+  # the Top Bar menu row is chosen by the underlying layout name.
+  $layoutName = $p.Name -replace ' full-sentence$',''
+  $rowIndex = switch($layoutName) {
     "Borno Phonetic" { 0; break }
     "Avro Phonetic" { 1; break }
     "Khipro" { 2; break }
@@ -412,7 +420,7 @@ function Select-Layout-FromTopbar($p) {
   Write-TopbarProgress "Clicking $($p.Name) menu row $rowIndex at screen ($menuX,$menuY), menu DPI $menuDpi."
   [SubornoPhysicalKeyboard]::ClickScreen($menuX,$menuY)
 
-  if($p.Name -in @("National (Jatiyo)","Probhat")) {
+  if($layoutName -in @("National (Jatiyo)","Probhat")) {
     $until = [DateTime]::UtcNow.AddSeconds(10)
     $submenu = [IntPtr]::Zero
     do {
@@ -450,6 +458,11 @@ function Select-Layout-FromTopbar($p) {
   Start-Sleep -Milliseconds 500
   Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
   Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
+  $imeSettings=Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name ImeEnabled -ErrorAction Stop
+  if([int]$imeSettings.ImeEnabled -ne 1){
+    throw "Top Bar selected $($p.Name), but ImeEnabled was not persisted to 1 before typing. English-to-Bangla mode activation failed."
+  }
+  $report.Add("[PASS] English-to-Bangla activation persisted ImeEnabled=1 after selecting $($p.Name).")
   $report.Add("[PASS] TSF read-only query confirmed active profile: $($p.Name).")
   $report.Add("[PASS] Top Bar click selected $($p.Name).")
   Write-Host "[PASS] TSF read-only query confirmed active profile: $($p.Name)."
@@ -492,6 +505,64 @@ function Assert-ActivationHostAlive {
   }
 }
 
+function Wait-ForActiveProfile(
+  [Parameter(Mandatory=$true)]$Profile,
+  [Parameter(Mandatory=$true)][string]$Context,
+  [int]$TimeoutSeconds=10
+) {
+  $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+  $lastDiagnostic = "No verification attempt completed."
+  $verifierPath = if($UseTopbar) { $profileVerifier } else { $activator }
+  if([string]::IsNullOrWhiteSpace($verifierPath) -or -not (Test-Path -LiteralPath $verifierPath)) {
+    throw "$($Context): the read-only TSF profile verifier path is unavailable."
+  }
+
+  while([DateTime]::UtcNow -lt $deadline) {
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $verifierPath
+    $startInfo.Arguments = '--verify-active "' + $Profile.Guid + '"'
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+
+    $verificationProcess = [System.Diagnostics.Process]::Start($startInfo)
+    if($null -eq $verificationProcess) {
+      throw "$($Context): could not start the read-only TSF profile verifier."
+    }
+
+    try {
+      $remainingMilliseconds = [int][Math]::Max(
+        1,
+        ($deadline - [DateTime]::UtcNow).TotalMilliseconds
+      )
+      $waitMilliseconds = [int][Math]::Min(3000, $remainingMilliseconds)
+      if(-not $verificationProcess.WaitForExit($waitMilliseconds)) {
+        try { $verificationProcess.Kill() } catch {}
+        $null = $verificationProcess.WaitForExit(1000)
+        $lastDiagnostic = "The TSF profile verifier exceeded " + $waitMilliseconds + "ms and was terminated."
+      } else {
+        $stdout = $verificationProcess.StandardOutput.ReadToEnd().Trim()
+        $stderr = $verificationProcess.StandardError.ReadToEnd().Trim()
+        $exitCode = [int]$verificationProcess.ExitCode
+        if($exitCode -eq 0) {
+          Write-TopbarProgress "$($Context): $stdout"
+          return
+        }
+        $lastDiagnostic = "exit=$exitCode; stdout='$stdout'; stderr='$stderr'"
+      }
+    } finally {
+      $verificationProcess.Dispose()
+    }
+
+    if([DateTime]::UtcNow -lt $deadline) {
+      Start-Sleep -Milliseconds 250
+    }
+  }
+
+  throw "$($Context): TSF did not confirm active profile $($Profile.Guid) within $TimeoutSeconds seconds. Last verifier result: $lastDiagnostic"
+}
+
 function Activate-Profile($p) {
   if($UseTopbar) {
     Select-Layout-FromTopbar $p
@@ -501,6 +572,7 @@ function Activate-Profile($p) {
     $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
     Start-Sleep -Milliseconds 500
     Assert-ActivationHostAlive
+    Wait-ForActiveProfile -Profile $p -Context "TSF activation for $($p.Name)" -TimeoutSeconds 10
   }
   $script:ProfileActivationCount++
   $script:LastActivatedProfileGuid = $p.Guid
@@ -510,6 +582,298 @@ function Type-Text($text) {
   [SubornoPhysicalKeyboard]::Press(0x08)
   [SubornoPhysicalKeyboard]::Type($text,$hkl)
   Start-Sleep -Milliseconds 350
+}
+
+
+function Get-CodepointList([string]$Text) {
+  if ($null -eq $Text) { return "<null>" }
+  return (($Text.ToCharArray() | ForEach-Object { "U+{0:X4}" -f [int]$_ }) -join " ")
+}
+
+function Get-Sha256Hex([string]$File) {
+  # .NET SHA256 directly: the Get-FileHash cmdlet lives in the
+  # Microsoft.PowerShell.Utility module, which was not discoverable in the
+  # Top Bar E2E step's PowerShell session on the CI runner (seen in CI:
+  # "The term 'Get-FileHash' is not recognized"). Returns the same uppercase
+  # hex string Get-FileHash -Algorithm SHA256 would report.
+  $sha256 = [Security.Cryptography.SHA256]::Create()
+  $stream = [IO.File]::OpenRead($File)
+  try {
+    $hashBytes = $sha256.ComputeHash($stream)
+  } finally {
+    $stream.Dispose()
+    $sha256.Dispose()
+  }
+  return ([BitConverter]::ToString($hashBytes)).Replace("-", "")
+}
+
+# Full-sentence typing case used in every desktop app below (WordPad, Chrome,
+# Edge, VS Code, Windows Terminal, Word). The expected
+# text is built from explicit codepoints so it is exactly
+# the full sentence in NFC form (nukta form = U+09AF U+09BC,
+# the last word with o-kar U+09CB), independent of this file's encoding.
+# Engine probe (ConvertString, Avro and Borno): input
+# "amar sOnar bangla ami tOmay valObasi" produces exactly this sentence;
+# "valobasi" would give the last word without the o-kar.
+$script:FullSentenceInput = "amar sOnar bangla ami tOmay valObasi "
+$script:FullSentenceExpected = -join (@(
+  0x0986,0x09AE,0x09BE,0x09B0,0x0020,
+  0x09B8,0x09CB,0x09A8,0x09BE,0x09B0,0x0020,
+  0x09AC,0x09BE,0x0982,0x09B2,0x09BE,0x0020,
+  0x0986,0x09AE,0x09BF,0x0020,
+  0x09A4,0x09CB,0x09AE,0x09BE,0x09AF,0x09BC,0x0020,
+  0x09AD,0x09BE,0x09B2,0x09CB,0x09AC,0x09BE,0x09B8,0x09BF,0x0020
+) | ForEach-Object { [char]$_ })
+
+# Borno long-sentence .txt case: the full sentence plus shikkha/bijNGan/
+# kkhomota/suborrNo/kotha (conjuncts and reph). Expected text is likewise
+# built from explicit codepoints: this file has no BOM, so Windows
+# PowerShell 5.1 would decode a Bengali literal as ANSI mojibake and the
+# comparison would fail against correct typed text (seen in CI).
+# Engine probe (ConvertString, Borno and Avro) verifies the input below
+# produces exactly these codepoints (NFC, U+09AF U+09BC for the nukta form).
+$script:BornoLongSentenceInput = "amar sOnar bangla ami tOmay valObasi shikkha bijNGan kkhomota suborrNo kotha "
+$script:BornoLongSentenceExpected = -join (@(
+  0x0986,0x09AE,0x09BE,0x09B0,0x0020,
+  0x09B8,0x09CB,0x09A8,0x09BE,0x09B0,0x0020,
+  0x09AC,0x09BE,0x0982,0x09B2,0x09BE,0x0020,
+  0x0986,0x09AE,0x09BF,0x0020,
+  0x09A4,0x09CB,0x09AE,0x09BE,0x09AF,0x09BC,0x0020,
+  0x09AD,0x09BE,0x09B2,0x09CB,0x09AC,0x09BE,0x09B8,0x09BF,0x0020,
+  0x09B6,0x09BF,0x0995,0x09CD,0x09B7,0x09BE,0x0020,
+  0x09AC,0x09BF,0x099C,0x09CD,0x099E,0x09BE,0x09A8,0x0020,
+  0x0995,0x09CD,0x09B7,0x09AE,0x09A4,0x09BE,0x0020,
+  0x09B8,0x09C1,0x09AC,0x09B0,0x09CD,0x09A3,0x0020,
+  0x0995,0x09A5,0x09BE,0x0020
+) | ForEach-Object { [char]$_ })
+
+function Get-FullSentenceProfiles([object[]]$SelectedProfiles) {
+  # Clone the Avro/Borno entries with the full-sentence input so every app
+  # test that already loops over profiles also types the whole sentence
+  # with exact readback, without changing the single-word cases.
+  $clones = @()
+  foreach ($p in $SelectedProfiles) {
+    if ($p.Name -eq "Avro Phonetic" -or $p.Name -eq "Borno Phonetic") {
+      $clones += @{Name="$($p.Name) full-sentence";Guid=$p.Guid;Input=$script:FullSentenceInput;Expected=$script:FullSentenceExpected}
+    }
+  }
+  return $clones
+}
+
+function Assert-ExactTypedText([string]$Label, [string]$Expected, [string]$Actual) {
+  if ($Actual.TrimEnd() -cne $Expected.TrimEnd()) {
+    throw "$Label typing mismatch. Expected '$($Expected.TrimEnd())' (codepoints: $(Get-CodepointList $Expected.TrimEnd())); got '$($Actual.TrimEnd())' (codepoints: $(Get-CodepointList $Actual.TrimEnd()))."
+  }
+}
+
+function Assert-TxtFileBytesExact([string]$File, [string]$ExpectedText, [string]$Label) {
+  # Byte-exact UTF-8 check (optional BOM tolerated, nothing else): catches
+  # normalization drift (e.g. U+09DF vs U+09AF U+09BC), trailing newline or
+  # space loss, and encoding changes that a text comparison might hide.
+  $bytes = [IO.File]::ReadAllBytes($File)
+  $offset = 0
+  if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+    $offset = 3
+  }
+  $expectedBytes = [Text.UTF8Encoding]::new($false).GetBytes($ExpectedText)
+  $actualLength = $bytes.Length - $offset
+  $firstDiff = -1
+  $limit = [Math]::Min($actualLength, $expectedBytes.Length)
+  for ($i = 0; $i -lt $limit; $i++) {
+    if ($bytes[$offset + $i] -ne $expectedBytes[$i]) { $firstDiff = $i; break }
+  }
+  if ($firstDiff -lt 0 -and $actualLength -ne $expectedBytes.Length) { $firstDiff = $limit }
+  if ($firstDiff -ge 0) {
+    $actualText = [Text.UTF8Encoding]::new($false, $false).GetString($bytes, $offset, $actualLength)
+    throw "$Label .txt byte mismatch at byte $firstDiff (expected $($expectedBytes.Length) UTF-8 bytes, got $actualLength). Expected '$ExpectedText' (codepoints: $(Get-CodepointList $ExpectedText)); got '$actualText' (codepoints: $(Get-CodepointList $actualText))."
+  }
+}
+
+function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [string]$ExpectedText, [string]$FileName, [string]$Label, [switch]$KeepCurrentProfile) {
+  $phraseProfile = $profiles | Where-Object { $_.Name -eq $ProfileName } | Select-Object -First 1
+  if (-not $phraseProfile) {
+    throw "$ProfileName profile is required for the $Label .txt typing test."
+  }
+  $inputText = $InputText
+  $expectedText = $ExpectedText
+  $artifactDirectory = Join-Path $env:RUNNER_TEMP "suborno-native-ui-audit\text-file-typing"
+  New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
+  $file = Join-Path $artifactDirectory $FileName
+  if (Test-Path -LiteralPath $file) {
+    Remove-Item -LiteralPath $file -Force
+  }
+  [IO.File]::WriteAllText($file, "", [Text.UTF8Encoding]::new($false))
+
+  if ($KeepCurrentProfile) {
+    Wait-ForActiveProfile -Profile $phraseProfile -Context "$Label .txt typing"
+  } else {
+    Activate-Profile $phraseProfile
+  }
+
+  $exe = Join-Path $env:WINDIR "System32\notepad.exe"
+  if (-not (Test-Path -LiteralPath $exe)) {
+    throw "Notepad.exe is unavailable for the $Label .txt typing test."
+  }
+  $leaf = [IO.Path]::GetFileName($file)
+  $window = $null
+
+  try {
+    Write-TopbarProgress "$Label .txt test: opening a new file and sending real keys."
+    $null = Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
+    $windowDeadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+      $window = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*" } |
+        Select-Object -First 1
+      if (-not $window) { Start-Sleep -Milliseconds 250 }
+    } while (-not $window -and [DateTime]::UtcNow -lt $windowDeadline)
+    if (-not $window) {
+      throw "Notepad window was not found for newly created file '$file'."
+    }
+
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Start-Sleep -Milliseconds 200
+    Type-Text $inputText
+    [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
+    Write-TopbarProgress "$Label .txt test: saved typed text; validating UTF-8 bytes and exact Unicode."
+
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $savedText = $null
+    $encodingLabel = "UTF-8 without BOM"
+    $saveDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+      if (Test-Path -LiteralPath $file) {
+        $bytes = [IO.File]::ReadAllBytes($file)
+        if ($bytes.Length -gt 0) {
+          $offset = 0
+          if ($bytes.Length -ge 3 -and
+              $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+            $offset = 3
+            $encodingLabel = "UTF-8 with BOM"
+          } elseif ($bytes.Length -ge 2 -and
+                    (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or
+                     ($bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF))) {
+            throw "The newly saved .txt file is UTF-16; UTF-8 is required."
+          }
+          try {
+            $savedText = $utf8.GetString($bytes, $offset, $bytes.Length - $offset)
+          } catch [System.Text.DecoderFallbackException] {
+            throw "The newly saved .txt file is not valid UTF-8: $($_.Exception.Message)"
+          }
+        }
+      }
+      if ($savedText -cne $expectedText) { Start-Sleep -Milliseconds 250 }
+    } while ($savedText -cne $expectedText -and [DateTime]::UtcNow -lt $saveDeadline)
+
+    if ([IO.Path]::GetExtension($file) -cne ".txt") {
+      throw "The generated typing document does not have the required .txt extension."
+    }
+    if ($savedText -cne $expectedText) {
+      $actual = if ($null -eq $savedText) { "<empty or unreadable>" } else { $savedText }
+      throw "$Label .txt typing mismatch. Expected '$expectedText' (codepoints: $(Get-CodepointList $expectedText)); got '$actual' (codepoints: $(Get-CodepointList $actual))."
+    }
+    $savedHash = Get-Sha256Hex $file
+    Assert-TxtFileBytesExact -File $file -ExpectedText $expectedText -Label $Label
+    Write-Host "[PASS] New .txt file saved as $encodingLabel with exact $ProfileName Bengali Unicode text (byte-exact UTF-8)."
+    Write-TopbarProgress "$Label .txt test: exact text and strict UTF-8 validation PASS."
+
+    # Close the editor, reopen the saved .txt file, and verify the text inside
+    # the reopened Notepad document through a real Select All / Copy operation.
+    [SubornoPhysicalKeyboard]::Chord(0x12, 0x73)
+    $closeDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    $windowStillOpen = $null
+    do {
+      $windowStillOpen = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*" } |
+        Select-Object -First 1
+      if ($windowStillOpen) { Start-Sleep -Milliseconds 250 }
+    } while ($windowStillOpen -and [DateTime]::UtcNow -lt $closeDeadline)
+    if ($windowStillOpen) {
+      throw "Notepad did not close the saved .txt document before the reopen test."
+    }
+
+    Write-TopbarProgress "$Label .txt test: reopening the saved file for editor readback."
+    $null = Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
+    $window = $null
+    $reopenDeadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+      $window = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*" } |
+        Select-Object -First 1
+      if (-not $window) { Start-Sleep -Milliseconds 250 }
+    } while (-not $window -and [DateTime]::UtcNow -lt $reopenDeadline)
+    if (-not $window) {
+      throw "Notepad did not reopen the saved .txt file '$file'."
+    }
+
+    if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne [Threading.ApartmentState]::STA) {
+      throw "Clipboard readback requires the Windows PowerShell STA thread."
+    }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    [System.Windows.Forms.Clipboard]::Clear()
+    [SubornoPhysicalKeyboard]::Chord(0x11, 0x41)
+    [SubornoPhysicalKeyboard]::Chord(0x11, 0x43)
+
+    $clipboardText = $null
+    $clipboardDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+      try {
+        $clipboardText = [System.Windows.Forms.Clipboard]::GetText()
+      } catch {
+        $clipboardText = $null
+      }
+      if ($null -ne $clipboardText) {
+        $clipboardText = $clipboardText.TrimEnd([char]13, [char]10)
+      }
+      if ($clipboardText -cne $expectedText) { Start-Sleep -Milliseconds 200 }
+    } while ($clipboardText -cne $expectedText -and [DateTime]::UtcNow -lt $clipboardDeadline)
+
+    if ($clipboardText -cne $expectedText) {
+      $actual = if ($null -eq $clipboardText) { "<clipboard unavailable>" } else { $clipboardText }
+      throw "Reopened Notepad .txt content mismatch ($Label). Expected '$expectedText' (codepoints: $(Get-CodepointList $expectedText)); copied '$actual' (codepoints: $(Get-CodepointList $actual))."
+    }
+
+    $reopenedHash = Get-Sha256Hex $file
+    if ($reopenedHash -cne $savedHash) {
+      throw "The .txt file changed after reopen/readback; saved hash $savedHash, reopened hash $reopenedHash."
+    }
+
+    Assert-TxtFileBytesExact -File $file -ExpectedText $expectedText -Label "$Label reopened"
+    $report.Add("[PASS] Notepad .txt round-trip - $Label - $ProfileName - $expectedText")
+    $report.Add("[PASS] Notepad .txt UTF-8 byte-exact save/reopen/clipboard readback - $Label - $encodingLabel - SHA256 $savedHash")
+    Write-Host "[PASS] Notepad .txt round-trip - $Label - $ProfileName"
+    Write-TopbarProgress "$Label .txt test: save, close, reopen, clipboard readback and hash stability PASS."
+  } finally {
+    Get-Process notepad -ErrorAction SilentlyContinue |
+      Where-Object { $_.MainWindowTitle -like "*$leaf*" } |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+}
+
+
+function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
+  # The .txt round-trip types exactly the shared full sentence
+  # the shared full sentence (last word with o-kar; input
+  # "valObasi", not "valobasi" which drops the o-kar). Expected text is
+  # the codepoint-built NFC form above (nukta = U+09AF U+09BC), so the byte-exact
+  # .txt assertion does not depend on this file's encoding.
+  Test-NotepadTxtRoundTrip -ProfileName "Avro Phonetic" `
+    -InputText $script:FullSentenceInput `
+    -ExpectedText $script:FullSentenceExpected `
+    -FileName "suborno-avro-full-sentence.txt" `
+    -Label "Avro full-sentence" -KeepCurrentProfile:$KeepCurrentProfile
+
+  # Second layout, long sentence (conjuncts and reph, NFC nukta form).
+  # Skipped in the KeepCurrentProfile session-retention sequence, where
+  # activating another profile would invalidate its activation-count proof;
+  # it runs in the main all-layouts Notepad pass of the same CI job.
+  if (-not $KeepCurrentProfile) {
+    Test-NotepadTxtRoundTrip -ProfileName "Borno Phonetic" `
+      -InputText $script:BornoLongSentenceInput `
+      -ExpectedText $script:BornoLongSentenceExpected `
+      -FileName "suborno-borno-long-sentence.txt" `
+      -Label "Borno long-sentence"
+  }
 }
 
 function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurrentProfile) {
@@ -548,12 +912,26 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
         Stop-Process -Force -ErrorAction SilentlyContinue
     }
   }
+
+  if (@($SelectedProfiles | Where-Object { $_.Name -eq "Avro Phonetic" }).Count -gt 0) {
+    Test-NotepadAvroFullSentence -KeepCurrentProfile:$KeepCurrentProfile
+  }
 }
 
-function WD([string]$base,[string]$method,[string]$path,$body=$null) {
-  $params=@{Uri="$base$path";Method=$method;TimeoutSec=20;UseBasicParsing=$true}
+function WD(
+  [string]$base,
+  [string]$method,
+  [string]$path,
+  $body=$null,
+  [int]$TimeoutSeconds=45
+) {
+  $params=@{Uri="$base$path";Method=$method;TimeoutSec=$TimeoutSeconds;UseBasicParsing=$true}
   if($null -ne $body){$params.ContentType="application/json";$params.Body=($body|ConvertTo-Json -Depth 10 -Compress)}
-  Invoke-RestMethod @params
+  try {
+    Invoke-RestMethod @params
+  } catch {
+    throw "WebDriver request $method $path failed (timeout $($TimeoutSeconds)s): $($_.Exception.Message)"
+  }
 }
 function Test-Browser(
   [string]$browser,
@@ -581,13 +959,33 @@ function Test-Browser(
   $base="http://127.0.0.1:$port";$session=$null
   try {
     $until=[DateTime]::UtcNow.AddSeconds(25);$ready=$false
-    do {try{$null=WD $base "GET" "/status";$ready=$true}catch{Start-Sleep -Milliseconds 250}}while(!$ready -and [DateTime]::UtcNow -lt $until)
-    if(!$ready){throw "$browser WebDriver did not start."}
+    do {try{$null=WD $base "GET" "/status" $null 5;$ready=$true}catch{Start-Sleep -Milliseconds 250}}while(!$ready -and [DateTime]::UtcNow -lt $until)
+    if(!$ready){throw "$browser WebDriver did not start within 25 seconds; inspect the driver process and port $port."}
+    Write-TopbarProgress "$browser WebDriver is ready; creating a fresh browser session (up to 60 seconds)."
     $options=@{browserName=$browser}
     $options[$optionName]=@{args=@("--no-first-run","--no-default-browser-check","--disable-popup-blocking","--user-data-dir=$userData")}
-    $created=WD $base "POST" "/session" @{capabilities=@{alwaysMatch=$options}}
+    $created=WD $base "POST" "/session" @{capabilities=@{alwaysMatch=$options}} 60
     $session=$created.value.sessionId
-    if(!$session){throw "$browser WebDriver did not create a session."}
+    if(!$session){throw "$browser WebDriver did not create a session within 60 seconds."}
+    Write-TopbarProgress "$browser WebDriver session created: $session."
+
+    if($browser -eq "MicrosoftEdge") {
+      $browserVersion = [string]$created.value.capabilities.browserVersion
+      $driverVersionOutput = (& $driverPath --version 2>&1 | Out-String).Trim()
+      $browserVersionMatch = [regex]::Match($browserVersion, '\d+\.\d+\.\d+\.\d+')
+      $driverVersionMatch = [regex]::Match($driverVersionOutput, '\d+\.\d+\.\d+\.\d+')
+      if(-not $browserVersionMatch.Success -or -not $driverVersionMatch.Success) {
+        throw "Could not verify Microsoft Edge/WebDriver compatibility. Browser='$browserVersion'; driver='$driverVersionOutput'."
+      }
+      $browserBuild = [regex]::Match($browserVersionMatch.Value, '^\d+\.\d+\.\d+').Value
+      $driverBuild = [regex]::Match($driverVersionMatch.Value, '^\d+\.\d+\.\d+').Value
+      if($browserBuild -cne $driverBuild) {
+        throw "Microsoft Edge/WebDriver version mismatch: browser=$browserVersion; driver=$driverVersionOutput. The first three version components must match."
+      }
+      Write-TopbarProgress "Microsoft Edge/WebDriver compatibility verified: browser=$browserVersion; driver=$($driverVersionMatch.Value)."
+    }
+
+    Write-TopbarProgress "${browser}: loading the isolated typing page."
     $null=WD $base "POST" "/session/$session/url" @{url=([Uri]::new($htmlPath)).AbsoluteUri}
     Start-Sleep -Seconds 2
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
@@ -601,7 +999,7 @@ function Test-Browser(
     [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
     Start-Sleep -Milliseconds 250
 
-    foreach($p in $SelectedProfiles) {
+    foreach($p in @($SelectedProfiles) + @(Get-FullSentenceProfiles $SelectedProfiles)) {
       Write-TopbarProgress "${browser}: starting profile $($p.Name)."
       if(!$KeepCurrentProfile){Activate-Profile $p}
       foreach($field in @(@{Css="#tsf-input";Name="input"},@{Css="#tsf-area";Name="textarea"})) {
@@ -611,10 +1009,32 @@ function Test-Browser(
         if(!$element){throw "$browser $($field.Name) element was not found."}
         $null=WD $base "POST" "/session/$session/element/$element/click" @{}
         Start-Sleep -Milliseconds 150
+
+        $expectedElementId = if($field.Name -eq "input") { "tsf-input" } else { "tsf-area" }
+        $focusState = WD $base "POST" "/session/$session/execute/sync" @{
+          script = "return document.activeElement ? document.activeElement.id : null;"
+          args = @()
+        }
+        $activeElementId = [string]$focusState.value
+        if($activeElementId -cne $expectedElementId) {
+          throw "$browser $($field.Name) focus verification failed for $($p.Name): expected activeElement='$expectedElementId', got '$activeElementId'. Physical keys were not sent."
+        }
+
+        $foregroundPid = [SubornoPhysicalKeyboard]::GetForegroundProcessId()
+        if($foregroundPid -eq 0) {
+          throw "$browser $($field.Name) has no foreground process after WebDriver focus. Physical keys were not sent."
+        }
+        $foregroundProcess = Get-Process -Id $foregroundPid -ErrorAction Stop
+        if($foregroundProcess.ProcessName -ine $processName) {
+          throw "$browser $($field.Name) is DOM-focused, but foreground process is '$($foregroundProcess.ProcessName)' (PID $foregroundPid), not '$processName'. Physical keys were not sent."
+        }
+
+        Wait-ForActiveProfile -Profile $p -Context "$browser $($field.Name) before physical typing ($($p.Name))" -TimeoutSeconds 10
+        Write-TopbarProgress "$browser $($field.Name): DOM focus='$activeElementId'; foreground PID=$foregroundPid; active TSF profile verified."
         Type-Text $p.Input
         $result=WD $base "GET" "/session/$session/element/$element/property/value"
         $actual=[string]$result.value
-        if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "$browser $($field.Name) $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
+        Assert-ExactTypedText "$browser $($field.Name) $($p.Name)" $p.Expected $actual
         $report.Add("[PASS] $browser $($field.Name) - $($p.Name) - $actual")
         Write-TopbarProgress "$browser $($field.Name): PASS for $($p.Name)."
         Write-Host "[PASS] $browser $($field.Name) - $($p.Name)"
@@ -657,7 +1077,7 @@ function Test-WordPad([string]$wordPadExe) {
     Write-Warning "BLOCKED: WordPad is not installed on this Windows runner."
     return "BLOCKED"
   }
-  foreach($p in $profiles) {
+  foreach($p in @($profiles) + @(Get-FullSentenceProfiles $profiles)) {
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-WordPad-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".rtf")
     $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }"
     [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
@@ -681,23 +1101,7 @@ function Test-WordPad([string]$wordPadExe) {
     try {
       Activate-Profile $p
 
-      # Do not send physical keys until Windows confirms that the requested
-      # Suborno profile is the active profile. This distinguishes a real
-      # WordPad typing failure from an activation/focus race.
-      $profileIsActive = $false
-      $verificationDeadline = [DateTime]::UtcNow.AddSeconds(10)
-      do {
-        $verification = Start-Process -FilePath $activator -ArgumentList ('--verify-active "' + $p.Guid + '"') -Wait -PassThru -NoNewWindow
-        if ($verification.ExitCode -eq 0) {
-          $profileIsActive = $true
-          break
-        }
-        Start-Sleep -Milliseconds 250
-      } while ([DateTime]::UtcNow -lt $verificationDeadline)
-
-      if (-not $profileIsActive) {
-        throw "WordPad $($p.Name): TSF profile was not confirmed active within 10 seconds; physical keys were not sent."
-      }
+      # Activate-Profile returns only after the read-only active-profile query succeeds.
       Write-Host "[PASS] WordPad active TSF profile verified: $($p.Name)."
 
       # Re-focus WordPad after activation so the real keyboard input is sent
@@ -709,9 +1113,7 @@ function Test-WordPad([string]$wordPadExe) {
       Start-Sleep -Milliseconds 500
       $actual = Read-WordPadDocumentText $file
       $actualText = $actual.TrimEnd([char]13,[char]10,[char]7)
-      if($actualText.TrimEnd() -cne $p.Expected.TrimEnd()){
-        throw "WordPad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actualText.TrimEnd())'."
-      }
+      Assert-ExactTypedText "WordPad $($p.Name)" $p.Expected $actualText
       $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
       Write-Host "[PASS] WordPad - $($p.Name)"
     } finally {
@@ -749,7 +1151,7 @@ function Test-VSCode(
     return "BLOCKED"
   }
 
-  foreach($p in $SelectedProfiles) {
+  foreach($p in @($SelectedProfiles) + @(Get-FullSentenceProfiles $SelectedProfiles)) {
     Write-TopbarProgress "VS Code: starting profile $($p.Name)."
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-VSCode-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
@@ -775,14 +1177,27 @@ function Test-VSCode(
       Start-Sleep -Milliseconds 250
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      Start-Sleep -Milliseconds 300
+
+      # Close the saved editor tab before reading the backing file. VS Code can
+      # retain an exclusive handle while the tab is open, causing ReadAllText
+      # to throw IOException even though typing and saving succeeded.
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x57)
+
       $until=[DateTime]::UtcNow.AddSeconds(10);$actual=""
       do {
-        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
+        try {
+          if(Test-Path -LiteralPath $file){$actual=[IO.File]::ReadAllText($file)}
+        } catch [System.IO.IOException] {
+          # Antivirus/indexing or delayed editor teardown can briefly retain a
+          # sharing lock after Ctrl+W. Retry only this transient I/O condition.
+          if([DateTime]::UtcNow -ge $until){throw}
+          Start-Sleep -Milliseconds 250
+          continue
+        }
         if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
       } while($actual.TrimEnd() -cne $p.Expected.TrimEnd() -and [DateTime]::UtcNow -lt $until)
-      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){
-        throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."
-      }
+      Assert-ExactTypedText "VS Code $($p.Name)" $p.Expected $actual
       $report.Add("[PASS] VS Code .txt - $($p.Name) - $actual")
       Write-TopbarProgress "VS Code: PASS for $($p.Name)."
       Write-Host "[PASS] VS Code .txt - $($p.Name)"
@@ -825,7 +1240,7 @@ function Test-WindowsTerminal(
     return "BLOCKED"
   }
 
-  foreach($p in $SelectedProfiles) {
+  foreach($p in @($SelectedProfiles) + @(Get-FullSentenceProfiles $SelectedProfiles)) {
     Write-TopbarProgress "Windows Terminal: starting profile $($p.Name)."
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     if(Test-Path $file){Remove-Item -LiteralPath $file -Force}
@@ -1001,7 +1416,7 @@ function Test-Word([string]$wordExe) {
   try {
     $word=New-Object -ComObject Word.Application
     $word.Visible=$true;$word.DisplayAlerts=0
-    foreach($p in $profiles) {
+    foreach($p in @($profiles) + @(Get-FullSentenceProfiles $profiles)) {
       $doc=$word.Documents.Add()
       Activate-Profile $p
       $selection=$word.Selection
@@ -1011,7 +1426,7 @@ function Test-Word([string]$wordExe) {
       [SubornoPhysicalKeyboard]::Type($p.Input,$hkl)
       Start-Sleep -Milliseconds 400
       $actual=([string]$doc.Content.Text).TrimEnd([char]13,[char]7)
-      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Word $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
+      Assert-ExactTypedText "Word $($p.Name)" $p.Expected $actual
       $docx=Join-Path $env:RUNNER_TEMP ("Suborno-Word-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".docx")
       $doc.SaveAs2($docx,16)
       if(!(Test-Path $docx)){throw "Word failed to save $docx"}
@@ -1029,6 +1444,23 @@ function Test-Word([string]$wordExe) {
 
 try {
   if($UseTopbar) {
+    # Reproduce the real regression precondition: an English-startup user with
+    # the TSF keyboard closed must be able to choose a layout and type Bangla
+    # through the physical Top Bar without toggling IME separately.
+    $settingsRegistryPath="HKCU:\Software\Suborno"
+    New-Item -Path $settingsRegistryPath -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
+    # Start on Avro (3), then the first physical Top Bar selection is Borno (1).
+    # This guarantees a real profile transition while the persisted mode is closed.
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 3 -Force|Out-Null
+    $disabledSettings=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs,ImeEnabled,CurrentLayout -ErrorAction Stop
+    if([int]$disabledSettings.StartAs -ne 1 -or [int]$disabledSettings.ImeEnabled -ne 0 -or
+       [int]$disabledSettings.CurrentLayout -ne 3){
+      throw "Unable to establish the English-startup / IME-disabled / Avro-profile regression precondition."
+    }
+    $report.Add("[PASS] Regression precondition established: StartAs=English, ImeEnabled=0, active starting layout=Avro.")
+    Write-TopbarProgress "Confirmed English startup with IME disabled; selecting a layout must enable Bangla before first key."
     Write-TopbarProgress "Starting the fresh installed Top Bar application host."
     Start-SubornoTopbarHost
     Assert-ActivationHostAlive
@@ -1069,6 +1501,8 @@ try {
     $terminalStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles $topbarProfiles
     if($terminalStatus -ne "PASS") { throw "Windows Terminal Top Bar typing returned $terminalStatus." }
     $report.Add("[PASS] Top Bar click-to-real-typing completed through all five layouts in Notepad, Chrome, Edge, VS Code and Windows Terminal.")
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    $report.Add("[BLOCKED] Firefox full-sentence - test removed by user decision; Chrome and Edge provide browser typing proof.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
     Write-TopbarProgress "All five applications and all five layouts passed. Stopping Top Bar host."
     Stop-SubornoTopbarHost
@@ -1139,7 +1573,7 @@ try {
 
   $wordPadStatus=Test-WordPad (Find-WordPadExe)
   $wordStatus=Test-Word (Find-WordExe)
-  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("VS Code: $codeStatus");$report.Add("Windows Terminal: $terminalStatus");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus")
+  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("VS Code: $codeStatus");$report.Add("Windows Terminal: $terminalStatus");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus");$report.Add("[BLOCKED] Firefox full-sentence - test removed by user decision; Chrome and Edge provide browser typing proof.")
   $report.Add("Session-wide layout after one activation: $sessionStatus")
   if($terminalStatus -eq "PASS" -and $sessionStatus -eq "PASS"){
     $report.Add("Overall: PASS - Notepad, Chrome, Edge, VS Code and Windows Terminal; session-wide layout retention PASS; Word Desktop: $wordStatus")
@@ -1160,6 +1594,7 @@ try {
   Stop-ActivationHost
   Stop-SubornoTopbarHost
   $report.Add("[FAIL] $($_.Exception.Message)")
+  Write-Host "::error::DESKTOP-TYPING-FAIL: $($_.Exception.Message)"
   if($UseTopbar){Write-TopbarProgress "FAIL: $($_.Exception.Message)"}
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
   Write-Error $_

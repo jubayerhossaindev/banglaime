@@ -22,6 +22,11 @@ struct ThemedMenuItem {
   UINT id = 0;
   std::wstring text;
   bool checked = false;
+  // Checkable describes the item kind, not its current state: a toggle item
+  // must set it whether checked or not, otherwise the UIA Toggle pattern
+  // appears and disappears with state (BUG-029). Use Toggle() to create
+  // such items; never derive this from the checked value.
+  bool checkable = false;
   bool radio = false;
   bool separator = false;
   std::vector<ThemedMenuItem> children;
@@ -39,6 +44,16 @@ struct ThemedMenuItem {
     it.radio = rad;
     return it;
   }
+  // Toggle (check mark) item: checkable regardless of the current checked
+  // state, so the UIA Toggle pattern is always exposed (BUG-029).
+  static ThemedMenuItem Toggle(UINT idVal, std::wstring label, bool chk) {
+    ThemedMenuItem it;
+    it.id = idVal;
+    it.text = std::move(label);
+    it.checked = chk;
+    it.checkable = true;
+    return it;
+  }
   static ThemedMenuItem Submenu(std::wstring label, std::vector<ThemedMenuItem> sub) {
     ThemedMenuItem it;
     it.text = std::move(label);
@@ -49,7 +64,8 @@ struct ThemedMenuItem {
 
 class ThemedMenu {
 public:
-  // Displays a custom dark/themed cascading popup menu at anchor without stealing foreground focus.
+  // Temporarily focuses the popup for keyboard navigation, then restores the previous foreground
+  // window on keyboard/selection dismissal. Outside clicks are never redirected back.
   // Returns the chosen command ID or 0 if dismissed.
   static UINT Track(HINSTANCE hInst, HWND owner, POINT anchor,
                     const std::vector<ThemedMenuItem> &items, const suborno::tsf::ThemePalette &pal,

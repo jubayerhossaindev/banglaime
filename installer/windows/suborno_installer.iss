@@ -48,7 +48,12 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 PrivilegesRequired=admin
 ; The native helper releases every Suborno TSF DLL user before unregistering or deleting it.
-; Automatic close/restart handling is disabled; no Suborno file is queued for reboot deletion.
+; Setup never force-closes applications or initiates an automatic reboot.
+; During explicit uninstall the native helper renames the already-unregistered
+; TSF DLL to a unique *.dll.delete-<random> name and deletes it immediately, or
+; queues only that unique name for deletion at the next restart. The original
+; DLL name is therefore free at once: everything is removed and Suborno can be
+; reinstalled without restarting Windows (BUG-020/028).
 CloseApplications=no
 RestartApplications=no
 AlwaysRestart=no
@@ -66,7 +71,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
 Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#MyTsfDllName}"; Flags: ignoreversion 64bit uninsrestartdelete
+Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#MyTsfDllName}"; Flags: ignoreversion 64bit
 Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestName: "SubornoTSFBootstrap.dll"; Flags: dontcopy
 Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestName: "SubornoTsfCleanupBootstrap.exe"; Flags: dontcopy
@@ -129,96 +134,20 @@ begin
     InstalledVer);
 end;
 
-function MultiStringContains(const Values, ExpectedValue: String): Boolean;
-var
-  Remaining, CurrentValue: String;
-  SeparatorPosition: Integer;
-begin
-  Result := False;
-  Remaining := Values;
-  while Remaining <> '' do
-  begin
-    SeparatorPosition := Pos(#0, Remaining);
-    if SeparatorPosition > 0 then
-    begin
-      CurrentValue := Copy(Remaining, 1, SeparatorPosition - 1);
-      Delete(Remaining, 1, SeparatorPosition);
-    end
-    else
-    begin
-      CurrentValue := Remaining;
-      Remaining := '';
-    end;
-
-    if CompareText(CurrentValue, ExpectedValue) = 0 then
-    begin
-      Result := True;
-      Exit;
-    end;
-  end;
-end;
-
-function HasUsEnglishInputMethod(): Boolean;
-var
-  UserLanguages: String;
-begin
-  Result := False;
-
-  { Read the 64-bit user registry view explicitly because Setup may initially
-    execute in a 32-bit bootstrap context before selecting x64 install mode. }
-  if not RegQueryMultiStringValue(
-    HKCU64,
-    'Control Panel\International\User Profile',
-    'Languages',
-    UserLanguages) then
-  begin
-    Log('English (United States) prerequisite check failed: HKCU64 user language list is unavailable.');
-    Exit;
-  end;
-
-  if not MultiStringContains(UserLanguages, 'en-US') then
-  begin
-    Log('English (United States) prerequisite is missing from the current user language list.');
-    Exit;
-  end;
-
-  if not RegValueExists(
-    HKCU64,
-    'Control Panel\International\User Profile\en-US',
-    '0409:00000409') then
-  begin
-    Log('English (United States) standard keyboard TIP 0409:00000409 is not configured for the current user.');
-    Exit;
-  end;
-
-  Result := True;
-end;
-
 function InitializeSetup(): Boolean;
 var
   ExistingVer: String;
 begin
   Result := True;
 
-  { TSF profiles use the built-in English (United States) identity (0x0409) with the standard US keyboard; no Bengali language pack is installed. }
-  if not HasUsEnglishInputMethod() then
-  begin
-    Log('Blocked setup: configure English (United States) with the standard US keyboard before installing Suborno.');
-    if WizardSilent() then
-    begin
-      Result := False;
-      Exit;
-    end;
-
-    MsgBox(
-      'Suborno 1.0.8 requires English (United States) with the standard US keyboard (0409:00000409) in the current Windows user language list.' + #13#10 + #13#10 +
-      'Open Settings > Time & language > Language & region, add English (United States), and ensure the US keyboard is present. Then run this installer again.' + #13#10 + #13#10 +
-      'Suborno will not install a Bengali Windows language pack or change your Windows display language. Its TSF profiles use the built-in US keyboard as their substitute layout.',
-      mbError,
-      MB_OK);
-    Result := False;
-    Exit;
-  end;
+  { TSF profiles use the built-in English (United States) identity (0x0409)
+    with the standard US keyboard table as substitute layout. No en-US entry
+    in the user language list is required: profile registration is
+    machine-wide, activation uses TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE, and
+    the US keyboard table ships with Windows. Setup never adds a language,
+    installs a Bengali language pack, or changes the display language or the
+    user's language/keyboard configuration. }
+  Log('No Windows language prerequisite: installing without modifying the user language list or keyboard configuration.');
 
   { Prevent silent downgrades over a newer existing version }
   if GetInstalledVersion(ExistingVer) then
@@ -503,14 +432,84 @@ begin
     Exit;
   end;
 
+  { In-place upgrades fail closed when the old TSF DLL is still mapped. The
+    rename-then-delete policy applies to explicit uninstall only; an upgrade
+    must not continue while an old COM server binary remains loaded. }
   if not DeleteInstalledTsfDlls(AllowBootstrap) then
   begin
-    ErrorMessage := 'Windows could not immediately delete every Suborno TSF DLL. Close text applications and retry. No DLL was scheduled for deletion at restart.';
+    ErrorMessage := 'Windows could not immediately delete every Suborno TSF DLL. Close text applications and retry.';
     Log(ErrorMessage);
     Exit;
   end;
 
   Result := True;
+end;
+
+{ Defense layer for installs made by older versions (BUG-028): an old
+  uninstall could queue the original DLL name itself in
+  PendingFileRenameOperations. If that entry still exists, installing now
+  would place a new registered DLL at the queued path and Windows would
+  delete it at the next restart. Fail closed (detail in log only); new
+  uninstalls rename to a unique name first, so they never create this entry.
+  Only an exact path match with an empty destination (delete) blocks setup;
+  every other pending entry is ignored. }
+function HasPendingDeleteForTsfDll(): Boolean;
+var
+  PendingOperations, Remaining, SourcePath, DestinationPath: String;
+  SeparatorPosition: Integer;
+  TargetPath: String;
+begin
+  Result := False;
+  TargetPath := Lowercase(ExpandConstant('{app}\{#MyTsfDllName}'));
+  if not RegQueryMultiStringValue(
+    HKLM64,
+    'SYSTEM\CurrentControlSet\Control\Session Manager',
+    'PendingFileRenameOperations',
+    PendingOperations) then
+    Exit;
+
+  Remaining := PendingOperations;
+  while Remaining <> '' do
+  begin
+    SeparatorPosition := Pos(#0, Remaining);
+    if SeparatorPosition > 0 then
+    begin
+      SourcePath := Copy(Remaining, 1, SeparatorPosition - 1);
+      Delete(Remaining, 1, SeparatorPosition);
+    end
+    else
+    begin
+      SourcePath := Remaining;
+      Remaining := '';
+    end;
+
+    DestinationPath := '';
+    if Remaining <> '' then
+    begin
+      SeparatorPosition := Pos(#0, Remaining);
+      if SeparatorPosition > 0 then
+      begin
+        DestinationPath := Copy(Remaining, 1, SeparatorPosition - 1);
+        Delete(Remaining, 1, SeparatorPosition);
+      end
+      else
+      begin
+        DestinationPath := Remaining;
+        Remaining := '';
+      end;
+    end;
+
+    { Strip the NT path prefix (\??\) Session Manager stores. }
+    if Copy(SourcePath, 1, 4) = '\??\' then
+      Delete(SourcePath, 1, 4);
+
+    if (DestinationPath = '') and
+       (CompareText(SourcePath, TargetPath) = 0) then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -519,6 +518,20 @@ var
 begin
   Result := '';
   NeedsRestart := False;
+
+  if HasPendingDeleteForTsfDll() then
+  begin
+    { Detail goes to the log only; the user sees a plain retry message with
+      no restart wording (product UX requirement). }
+    Log('A previous Suborno uninstall left a Windows restart-delete entry for ' +
+      '{#MyTsfDllName} (from an older version). Installation is blocked until ' +
+      'that pending entry clears so the new DLL is not deleted later. ' +
+      'No files or registrations have been changed.');
+    Result :=
+      'A previous Suborno removal is still finishing. Please try installing ' +
+      'again later. No files or registrations have been changed.';
+    Exit;
+  end;
 
   { Setup may need the embedded bootstrap when upgrading an older version that
     predates the installed helper. }
@@ -602,16 +615,46 @@ begin
   Result := True;
 end;
 
+function RenameInstalledTsfDllsForUninstall(var ErrorMessage: String): Boolean;
+var
+  ResultCode: Integer;
+  CleanupExecutable: String;
+begin
+  Result := False;
+  if not ResolveCleanupExecutable(False, CleanupExecutable) then
+  begin
+    ErrorMessage := 'Suborno native cleanup helper is missing, so the TSF DLL could not be renamed for removal. Repair or reinstall Suborno, then retry uninstall.';
+    Exit;
+  end;
+
+  if not Exec(CleanupExecutable,
+              '"' + ExpandConstant('{app}') + '" --rename-dlls-for-uninstall',
+              '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or
+     (ResultCode <> 0) then
+  begin
+    Log('ERROR: Native helper could not rename every Suborno TSF DLL for uninstall. Exit code: ' + IntToStr(ResultCode));
+    ErrorMessage :=
+      'Windows could not rename the Suborno TSF DLL for removal. Close text ' +
+      'applications and retry uninstall. The TSF registration has already ' +
+      'been removed; no program files were deleted yet.';
+    Exit;
+  end;
+
+  Log('TSF DLL renamed to a unique name for removal; the original DLL name is free for reinstall without a restart.');
+  Result := True;
+end;
+
 function InitializeUninstall(): Boolean;
 var
   ErrorMessage: String;
 begin
   Result := False;
 
-  { Unregister the TSF service before the installer removes files. The DLL
-    can remain mapped in Windows shell/text clients until those processes
-    exit; the [Files] uninsrestartdelete flag handles that OS-owned lifetime.
-    Do not force-close Explorer, Terminal, or other applications. }
+{ Unregister the TSF service before the installer removes files, then let
+    the native helper rename the DLL to a unique name and delete/queue that
+    name, so the original name is free and reinstall needs no restart. The
+    DLL can remain mapped in Windows shell/text clients until those processes
+    exit. Do not force-close Explorer, Terminal, or other applications. }
   if not StopInstalledSubornoApplication(ErrorMessage) then
   begin
     if not UninstallSilent then
@@ -627,6 +670,14 @@ begin
     Exit;
   end;
 
+  if not RenameInstalledTsfDllsForUninstall(ErrorMessage) then
+  begin
+    Log(ErrorMessage);
+    if not UninstallSilent then
+      MsgBox(ErrorMessage, mbError, MB_OK);
+    Exit;
+  end;
+
   if not RemoveCurrentUserAutoStartEntry() then
   begin
     { Startup cleanup is best-effort: it must not leave the TSF component
@@ -635,6 +686,70 @@ begin
   end;
 
   Result := True;
+end;
+
+procedure SweepRenamedTsfDllLeftoversIn(const Directory: String);
+var
+  FindRec: TFindRec;
+  LeftoverPath: String;
+  Attempt: Integer;
+  Remaining: Boolean;
+begin
+  { Final sweep after all program files are gone: a renamed leftover whose
+    mapping process has since released the handle can be deleted right now
+    instead of waiting for the queued restart deletion. Anything still
+    mapped stays under its unique queued name, which is safe by design.
+    The helper moves leftovers to %TEMP% (or beside the install directory
+    when %TEMP% is on another volume), so sweep those places too. }
+  if Directory = '' then
+    Exit;
+  for Attempt := 1 to 20 do
+  begin
+    Remaining := False;
+    if FindFirst(AddBackslash(Directory) + 'SubornoTSF*.dll.delete-*', FindRec) then
+    begin
+      try
+        repeat
+          LeftoverPath := AddBackslash(Directory) + FindRec.Name;
+          if DeleteFile(LeftoverPath) then
+            Log('Removed renamed Suborno TSF DLL leftover immediately: ' + LeftoverPath)
+          else
+            Remaining := True;
+        until not FindNext(FindRec);
+      finally
+        FindClose(FindRec);
+      end;
+    end;
+    if not Remaining then
+      Exit;
+    Sleep(100);
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  PendingOperations: String;
+begin
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+
+  SweepRenamedTsfDllLeftoversIn(ExpandConstant('{app}'));
+  SweepRenamedTsfDllLeftoversIn(ExpandConstant('{%TEMP}'));
+  SweepRenamedTsfDllLeftoversIn(ExtractFileDir(ExpandConstant('{app}')));
+
+  { BUG-020/028 policy: the helper already renamed the DLL to a unique
+    *.dll.delete-<random> name before file removal. If that unique name is
+    queued for deletion at the next restart, nothing is required from the
+    user: the original name is free, so Suborno can be reinstalled right
+    away without restarting, and the queued entry can only ever delete the
+    renamed leftover. Log it for diagnostics; show no warning. }
+  if RegQueryMultiStringValue(
+    HKLM64,
+    'SYSTEM\CurrentControlSet\Control\Session Manager',
+    'PendingFileRenameOperations',
+    PendingOperations) and
+     (Pos('.dll.delete-', Lowercase(PendingOperations)) > 0) then
+    Log('A renamed Suborno TSF DLL leftover is queued for deletion at the next Windows restart. Reinstalling before that restart is safe.');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

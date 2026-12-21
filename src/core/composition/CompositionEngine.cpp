@@ -1,5 +1,7 @@
 #include "CompositionEngine.h"
 
+#include <utility>
+
 namespace suborno::engine {
 
 void CompositionEngine::Append(char c) {
@@ -24,9 +26,12 @@ void CompositionEngine::Cancel() {
 }
 
 std::string CompositionEngine::Commit() {
-  state_.committedUtf8 = state_.composedUtf8;
+  // Move the composed text out before clearing: Clear() also resets
+  // committedUtf8, so returning state_.committedUtf8 after Clear() would
+  // always yield an empty string.
+  std::string committed = std::move(state_.composedUtf8);
   state_.Clear();
-  return state_.committedUtf8;
+  return committed;
 }
 
 void CompositionEngine::SetComposed(std::string composed) {

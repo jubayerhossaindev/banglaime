@@ -35,6 +35,12 @@ private:
   void RebuildFonts();
   void RefreshNetworkInfo();
   void CopyIpToClipboard();
+  // Keyboard focus model (BUG-008), same pattern as Settings: the two
+  // virtual buttons are in a Tab order with a visible focus ring and
+  // Enter/Space activation.
+  void Activate(int id);
+  void SetFocusId(int id, bool keyboard);
+  bool OnKeyDown(WPARAM key);
 
   HINSTANCE hInst_ = nullptr;
   HWND hwnd_ = nullptr;
@@ -49,9 +55,12 @@ private:
   suborno::engine::ThemeId theme_ = suborno::engine::ThemeId::Default;
   std::wstring localIp_ = L"127.0.0.1";
   bool copiedFeedback_ = false;
+  bool copyFailedFeedback_ = false;
   RECT rcClose_{};
   RECT rcCopyBtn_{};
   int hoverId_ = 0; // 1 close, 2 copy
+  int focusId_ = 2; // 1 close, 2 copy; Copy is the primary action
+  bool focusRingVisible_ = false;
   bool dragging_ = false;
   POINT dragStartCursor_{};
   POINT dragStartWin_{};

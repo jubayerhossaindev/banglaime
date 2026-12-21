@@ -11,7 +11,7 @@ class IAppController {
 public:
   virtual ~IAppController() = default;
 
-  virtual void ApplySettings(const suborno::engine::SettingsState &newState, bool updateAutoStart,
+  virtual bool ApplySettings(const suborno::engine::SettingsState &newState, bool updateAutoStart,
                              bool autoStartEnabled) = 0;
   virtual bool IsAutoStartEnabled() const = 0;
 

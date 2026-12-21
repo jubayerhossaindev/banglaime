@@ -43,9 +43,9 @@ SUBORNO_TEST(GoldenCorpus, BanglaSentencesAndProperNouns) {
 
   // Avro Phonetic corpus
   ime.SwitchToLayout(LayoutId::AvroPhonetic);
-  EXPECT_EQ(ConvertSentenceWordByWord(ime, "ami banglay gan gai."), "আমি বাংলায় গান গাই।");
+  EXPECT_EQ(ConvertSentenceWordByWord(ime, "ami banglay gan gai."), "আমি বাংলায় গান গাই।");
   EXPECT_EQ(ConvertSentenceWordByWord(ime, "robIndronath Thakur"), "রবীন্দ্রনাথ ঠাকুর");
-  EXPECT_EQ(ConvertSentenceWordByWord(ime, "wikipedia :D"), "উইকিপেডিয়া :D");
+  EXPECT_EQ(ConvertSentenceWordByWord(ime, "wikipedia :D"), "উইকিপেডিয়া :D");
 }
 
 SUBORNO_TEST(GoldenCorpus, ConjunctsAndMixedTyping) {

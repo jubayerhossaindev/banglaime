@@ -101,8 +101,8 @@ bool ParseJsonString(std::string_view json, size_t &pos, std::string &out) {
         break;
       }
       default:
-        out.push_back(esc);
-        break;
+        // RFC 8259 permits only the standard JSON string escapes.
+        return false;
       }
     } else {
       out.push_back(ch);
@@ -144,23 +144,26 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
   }
   ++pos;
 
-  while (pos < jsonContent.size()) {
+  const auto finish = [&]() {
+    ++pos;
     SkipWhitespace(jsonContent, pos);
-    if (pos < jsonContent.size() && jsonContent[pos] == ',') {
-      ++pos;
-      SkipWhitespace(jsonContent, pos);
-      if (pos >= jsonContent.size() || jsonContent[pos] == '}') {
-        return false;
-      }
-    }
-    if (pos >= jsonContent.size())
+    if (pos != jsonContent.size()) {
       return false;
-    if (jsonContent[pos] == '}') {
-      std::unique_lock lock(mutex_);
-      entries_ = std::move(parsed);
-      loaded_ = true;
-      return true;
     }
+    std::unique_lock lock(mutex_);
+    entries_ = std::move(parsed);
+    loaded_ = true;
+    return true;
+  };
+
+  SkipWhitespace(jsonContent, pos);
+  if (pos < jsonContent.size() && jsonContent[pos] == '}') {
+    return finish();
+  }
+  while (pos < jsonContent.size()) {
+    // Each iteration parses exactly one entry. A comma is only consumed
+    // after an entry and must be followed by the next entry, so leading,
+    // doubled, and trailing commas are rejected (BUG-015).
     if (jsonContent[pos] != '"') {
       return false;
     }
@@ -181,13 +184,21 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
     if (!ParseJsonString(jsonContent, pos, val)) {
       return false;
     }
+    // Older releases appended custom-rule overrides as duplicate object keys.
+    // Preserve their last-value-wins behavior when loading existing user data.
     parsed[std::move(key)] = std::move(val);
     SkipWhitespace(jsonContent, pos);
-    if (pos >= jsonContent.size())
-      return false;
-    if (jsonContent[pos] != ',' && jsonContent[pos] != '}') {
+    if (pos >= jsonContent.size()) {
       return false;
     }
+    if (jsonContent[pos] == '}') {
+      return finish();
+    }
+    if (jsonContent[pos] != ',') {
+      return false;
+    }
+    ++pos;
+    SkipWhitespace(jsonContent, pos);
   }
   return false;
 }
@@ -225,6 +236,11 @@ void AutoCorrectDictionary::SetEntry(std::string key, std::string value) {
   std::unique_lock lock(mutex_);
   entries_[std::move(key)] = std::move(value);
   loaded_ = true;
+}
+
+std::unordered_map<std::string, std::string> AutoCorrectDictionary::SnapshotEntries() const {
+  std::shared_lock lock(mutex_);
+  return entries_;
 }
 
 size_t AutoCorrectDictionary::Size() const {

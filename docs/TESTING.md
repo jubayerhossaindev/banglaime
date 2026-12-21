@@ -6,7 +6,7 @@ Suborno IME uses a layered verification model: portable C++23 engine tests, Wind
 
 The root CMake project is the canonical build and test entry point. It uses C++23 and the current source tree under src/core, src/application, src/infrastructure, src/presentation, and src/platform.
 
-The Windows installer registers five Suborno TSF profiles under the user's existing English (United States) language identity (LANGID 0x0409): Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat. It does not install a Bengali language pack or add a Bengali Windows language. The user must already have English (United States) and the standard US keyboard input method (0409:00000409) configured.
+The Windows installer registers five Suborno TSF profiles under the built-in English (United States) language identity (LANGID 0x0409): Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat. It does not install a Bengali language pack or add a Bengali Windows language, and it does not require an en-US entry or the standard US keyboard in the user's language list.
 
 ## Portable C++23 verification
 
@@ -36,7 +36,7 @@ The script uses the canonical root CMake project and a separate clean build dire
 The Windows MSVC pipeline builds the x64 TSF server, desktop host, native test tools, and Inno Setup installer. Its gates include:
 
 - MSVC C++23 build with warnings treated as errors and CTest.
-- English (US) prerequisite negative tests.
+- No-en-US-prerequisite install/uninstall tests.
 - Required COM export checks for the staged TSF DLL.
 - Native TSF profile activation verification for all five profile GUIDs under LANGID 0x0409.
 - Installer compile and package verification.
@@ -73,8 +73,8 @@ Use the GitHub Actions runs for the exact commit proposed for release. A passing
 | Security | Security workflow passes on the reviewed commit. |
 | CodeQL | CodeQL workflow passes on the reviewed commit. |
 | Installer | Inno Setup compiles without warnings and the expected x64 installer exists. |
-| Language prerequisite | Setup refuses installation when existing en-US/US keyboard prerequisites are missing. |
-| TSF profiles | All five profile GUIDs register and activate under existing en-US 0x0409. |
+| No language prerequisite | Setup installs and uninstalls cleanly when en-US/US keyboard are absent from the user language list, without modifying it. |
+| TSF profiles | All five profile GUIDs register and activate under en-US identity 0x0409. |
 | Real typing | All required interactive E2E tests report verified Bengali Unicode output. |
 | Upgrade/uninstall | Install, upgrade/reinstall, uninstall, COM/TSF cleanup and preservation of user data pass. |
 | Manual desktop acceptance | Windows 10/11 checks cover supported editors, browsers, terminal, DPI and accessibility behavior. |

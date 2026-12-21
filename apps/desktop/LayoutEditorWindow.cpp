@@ -2,15 +2,22 @@
 // Copyright (C) 2026 Suborno IME Authors
 
 #include "LayoutEditorWindow.h"
+#include "AccessibilityProvider.h"
 #include "Theme.h"
 #include "ThemeDraw.h"
 #include "tsf/Globals.h"
 #include "tsf/SettingsStore.h"
 
+#include <algorithm>
+#include <commctrl.h>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <shlobj.h>
 #include <sstream>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 namespace suborno::app {
 
@@ -27,13 +34,77 @@ const suborno::engine::LayoutId kLayoutIds[5] = {
     suborno::engine::LayoutId::Probhat,
 };
 
-std::string EscapeJson(std::string_view s) {
+bool IncrementAutoCorrectDictionaryRevision(DWORD &revision) noexcept {
+  HKEY key = nullptr;
+  const LONG createResult =
+      RegCreateKeyExW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, 0, nullptr, REG_OPTION_NON_VOLATILE,
+                      KEY_QUERY_VALUE | KEY_SET_VALUE, nullptr, &key, nullptr);
+  if (createResult != ERROR_SUCCESS) {
+    return false;
+  }
+
+  DWORD currentRevision = 0;
+  DWORD valueType = 0;
+  DWORD valueSize = sizeof(currentRevision);
+  const LONG queryResult =
+      RegQueryValueExW(key, L"AutoCorrectDictionaryRevision", nullptr, &valueType,
+                       reinterpret_cast<BYTE *>(&currentRevision), &valueSize);
+  if (queryResult != ERROR_SUCCESS && queryResult != ERROR_FILE_NOT_FOUND) {
+    RegCloseKey(key);
+    return false;
+  }
+  if (queryResult == ERROR_SUCCESS &&
+      (valueType != REG_DWORD || valueSize != sizeof(currentRevision))) {
+    RegCloseKey(key);
+    return false;
+  }
+
+  revision = currentRevision == MAXDWORD ? 1u : currentRevision + 1u;
+  const LONG writeResult =
+      RegSetValueExW(key, L"AutoCorrectDictionaryRevision", 0, REG_DWORD,
+                     reinterpret_cast<const BYTE *>(&revision), sizeof(revision));
+  RegCloseKey(key);
+  return writeResult == ERROR_SUCCESS;
+}
+
+std::string EscapeJson(std::string_view value) {
+  constexpr char kHex[] = "0123456789abcdef";
   std::string out;
-  out.reserve(s.size() + 4);
-  for (char c : s) {
-    if (c == '"' || c == '\\')
-      out.push_back('\\');
-    out.push_back(c);
+  out.reserve(value.size() + 8);
+  for (const char rawChar : value) {
+    const auto ch = static_cast<unsigned char>(rawChar);
+    switch (ch) {
+    case '"':
+      out += "\\\"";
+      break;
+    case '\\':
+      out += "\\\\";
+      break;
+    case '\b':
+      out += "\\b";
+      break;
+    case '\f':
+      out += "\\f";
+      break;
+    case '\n':
+      out += "\\n";
+      break;
+    case '\r':
+      out += "\\r";
+      break;
+    case '\t':
+      out += "\\t";
+      break;
+    default:
+      if (ch < 0x20) {
+        out += "\\u00";
+        out.push_back(kHex[(ch >> 4) & 0x0F]);
+        out.push_back(kHex[ch & 0x0F]);
+      } else {
+        out.push_back(static_cast<char>(ch));
+      }
+      break;
+    }
   }
   return out;
 }
@@ -84,64 +155,300 @@ void LayoutEditorWindow::UpdateLivePreview() {
 }
 
 void LayoutEditorWindow::SaveCustomRule() {
-  wchar_t keyBuf[128] = {};
-  wchar_t valBuf[128] = {};
-  GetWindowTextW(edtRuleKey_, keyBuf, ARRAYSIZE(keyBuf));
-  GetWindowTextW(edtRuleVal_, valBuf, ARRAYSIZE(valBuf));
-
-  const std::string key = draw::WideToUtf8(keyBuf);
-  const std::string val = draw::WideToUtf8(valBuf);
-  if (key.empty() || val.empty()) {
-    statusText_ = L"Enter both Roman key and Bangla replacement.";
+  const auto fail = [this](const wchar_t *message) {
+    statusText_ = message;
     InvalidateRect(hwnd_, nullptr, FALSE);
+  };
+
+  // Read the full edit text dynamically. The previous fixed 128-wchar
+  // buffers silently truncated longer input, so a different rule than the
+  // user typed could be saved without any indication. Overlong input is
+  // now rejected with an explicit message instead of being cut.
+  constexpr int kMaxRuleChars = 512;
+  const auto readEdit = [](HWND edit) {
+    const int length = GetWindowTextLengthW(edit);
+    std::wstring text(static_cast<size_t>(length) + 1U, L'\0');
+    const int copied = GetWindowTextW(edit, text.data(), length + 1);
+    text.resize(static_cast<size_t>(copied < 0 ? 0 : copied));
+    return text;
+  };
+  const std::wstring keyWide = readEdit(edtRuleKey_);
+  const std::wstring valWide = readEdit(edtRuleVal_);
+  if (static_cast<int>(keyWide.size()) > kMaxRuleChars ||
+      static_cast<int>(valWide.size()) > kMaxRuleChars) {
+    fail(L"Rule is too long: Roman key and Bangla replacement must each be at most 512 "
+         L"characters. Nothing was saved.");
     return;
   }
 
-  engine_.Dictionary().SetEntry(key, val);
+  const std::string key = draw::WideToUtf8(keyWide.c_str());
+  const std::string val = draw::WideToUtf8(valWide.c_str());
 
-  // Persist merged custom override dictionary under %APPDATA%\Suborno\dictionaries\ac.json
+  if (key.empty() || val.empty()) {
+    fail(L"Enter both Roman key and Bangla replacement.");
+    return;
+  }
+
+  // Build and validate the merged dictionary before replacing the user's file.
+  // The old implementation mutated the live engine and truncated the target
+  // directly, then showed "Saved" even when directory creation or writing failed.
   wchar_t appData[MAX_PATH] = {};
-  if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appData))) {
-    std::wstring dir = std::wstring(appData) + L"\\Suborno";
-    CreateDirectoryW(dir.c_str(), nullptr);
-    dir += L"\\dictionaries";
-    CreateDirectoryW(dir.c_str(), nullptr);
-    const std::filesystem::path outPath = std::filesystem::path(dir) / L"ac.json";
+  if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, appData))) {
+    fail(L"Unable to access the current user's application-data folder.");
+    return;
+  }
 
-    // Preserve existing file contents if already present
-    std::string baseJson;
-    const std::wstring existing = suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\ac.json");
-    if (!existing.empty()) {
-      std::ifstream in(std::filesystem::path(existing), std::ios::binary);
-      if (in.is_open()) {
-        baseJson.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-      }
+  const std::filesystem::path dictionaryDir =
+      std::filesystem::path(appData) / L"Suborno" / L"dictionaries";
+  std::error_code fsError;
+  std::filesystem::create_directories(dictionaryDir, fsError);
+  if (fsError || !std::filesystem::is_directory(dictionaryDir, fsError) || fsError) {
+    fail(L"Unable to create the Suborno dictionary folder. Check folder permissions.");
+    return;
+  }
+
+  std::string baseJson = "{}";
+  const std::wstring existingPath =
+      suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\ac.json");
+  if (!existingPath.empty()) {
+    // Bound the read so a corrupt or hostile oversized file cannot exhaust
+    // memory. The shipped dictionary is ~43 KB; 16 MiB leaves ample room
+    // for legitimate growth while still failing closed with a message.
+    constexpr std::uintmax_t kMaxDictionaryBytes = 16U * 1024U * 1024U;
+    std::error_code sizeError;
+    const std::uintmax_t existingSize =
+        std::filesystem::file_size(std::filesystem::path(existingPath), sizeError);
+    if (sizeError) {
+      fail(L"Unable to read the existing auto-correct dictionary. No changes were saved.");
+      return;
     }
-    const size_t closeBrace = baseJson.rfind('}');
-    if (closeBrace != std::string::npos) {
-      std::string prefix = baseJson.substr(0, closeBrace);
-      const bool needsComma = (prefix.find(':') != std::string::npos);
-      std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
-      if (out.is_open()) {
-        out << prefix;
-        if (needsComma)
-          out << ",\n";
-        out << "  \"" << EscapeJson(key) << "\": \"" << EscapeJson(val) << "\"\n}\n";
-      }
-    } else {
-      std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
-      if (out.is_open()) {
-        out << "{\n  \"" << EscapeJson(key) << "\": \"" << EscapeJson(val) << "\"\n}\n";
-      }
+    if (existingSize > kMaxDictionaryBytes) {
+      fail(L"The existing auto-correct dictionary is larger than 16 MB and cannot be merged "
+           L"safely. No changes were saved.");
+      return;
+    }
+    std::ifstream in(std::filesystem::path(existingPath), std::ios::binary);
+    if (!in.is_open()) {
+      fail(L"Unable to read the existing auto-correct dictionary. No changes were saved.");
+      return;
+    }
+    baseJson.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    if (in.bad()) {
+      fail(L"Unable to read the complete auto-correct dictionary. No changes were saved.");
+      return;
     }
   }
 
+  suborno::engine::AutoCorrectDictionary baseDictionary;
+  if (!baseDictionary.LoadFromJsonString(baseJson)) {
+    fail(L"The existing auto-correct dictionary is invalid JSON. No changes were saved.");
+    return;
+  }
+
+  auto mergedEntries = baseDictionary.SnapshotEntries();
+  mergedEntries[key] = val;
+
+  std::vector<std::pair<std::string, std::string>> orderedEntries(mergedEntries.begin(),
+                                                                  mergedEntries.end());
+  std::sort(orderedEntries.begin(), orderedEntries.end(),
+            [](const auto &left, const auto &right) { return left.first < right.first; });
+
+  std::string mergedJson = "{\n";
+  for (size_t i = 0; i < orderedEntries.size(); ++i) {
+    if (i > 0) {
+      mergedJson += ",\n";
+    }
+    mergedJson += "  \"" + EscapeJson(orderedEntries[i].first) + "\": \"" +
+                  EscapeJson(orderedEntries[i].second) + "\"";
+  }
+  mergedJson += "\n}\n";
+
+  suborno::engine::AutoCorrectDictionary verifiedDictionary;
+  std::string persistedValue;
+  if (!verifiedDictionary.LoadFromJsonString(mergedJson) ||
+      !verifiedDictionary.Lookup(key, persistedValue) || persistedValue != val) {
+    fail(L"The custom rule could not be validated as unique JSON. No changes were saved.");
+    return;
+  }
+
+  const std::filesystem::path outputPath = dictionaryDir / L"ac.json";
+  std::filesystem::path temporaryPath = outputPath;
+  temporaryPath += L".tmp." + std::to_wstring(GetCurrentProcessId());
+
+  {
+    std::ofstream out(temporaryPath, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+      fail(L"Unable to create a temporary dictionary file. Check folder permissions.");
+      return;
+    }
+    out.write(mergedJson.data(), static_cast<std::streamsize>(mergedJson.size()));
+    out.flush();
+    if (!out.good()) {
+      out.close();
+      DeleteFileW(temporaryPath.c_str());
+      fail(L"Unable to write the complete custom dictionary. The previous file was preserved.");
+      return;
+    }
+  }
+
+  if (!MoveFileExW(temporaryPath.c_str(), outputPath.c_str(),
+                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    DeleteFileW(temporaryPath.c_str());
+    fail(L"Unable to safely replace the custom dictionary. The previous file was preserved.");
+    return;
+  }
+
+  // Publish a monotonic per-user revision after the durable file replacement. The TSF
+  // process reads this small registry value before key classification, so a dictionary
+  // update is observable even when filesystem timestamp/size metadata is unchanged.
+  DWORD dictionaryRevision = 0;
+  const bool revisionPublished = IncrementAutoCorrectDictionaryRevision(dictionaryRevision);
+
+  // Publish the in-memory change only after the durable file replacement succeeds.
+  engine_.Dictionary().SetEntry(key, val);
   SetWindowTextW(edtRuleKey_, L"");
   SetWindowTextW(edtRuleVal_, L"");
   suborno::tsf::SettingsStore::NotifySettingsChanged();
-  statusText_ = L"Saved custom auto-correct rule (" + std::wstring(keyBuf) + L" -> " +
-                std::wstring(valBuf) + L")";
+
+  // Recreate the active Suborno TSF instance so an updated rule is usable
+  // immediately. The refresh helper leaves other input methods untouched.
+  const HRESULT refreshResult = suborno::tsf::RefreshActiveSubornoProfile();
+  if (!revisionPublished) {
+    statusText_ = L"Saved custom rule, but Windows could not publish its reload revision. "
+                  L"The active keyboard will retry using the file-change metadata.";
+  } else if (FAILED(refreshResult)) {
+    statusText_ = L"Saved custom rule, but the active Suborno keyboard could not refresh. "
+                  L"Re-select Suborno to apply the change. HRESULT: " +
+                  std::to_wstring(static_cast<long>(refreshResult));
+  } else if (refreshResult == S_FALSE) {
+    statusText_ = L"Saved custom auto-correct rule (" + keyWide + L" -> " + valWide +
+                  L"). It will apply when Suborno is active.";
+  } else {
+    statusText_ =
+        L"Saved and refreshed custom auto-correct rule (" + keyWide + L" -> " + valWide + L")";
+  }
   UpdateLivePreview();
+}
+
+void LayoutEditorWindow::SetFocusId(int id, bool keyboard) {
+  focusId_ = id;
+  focusRingVisible_ = keyboard;
+  // Native edits take real focus (caret, selection); virtual controls
+  // keep focus on the parent window and show the ring instead.
+  HWND native = id == 30 ? edtInput_ : id == 32 ? edtRuleKey_ : id == 34 ? edtRuleVal_ : nullptr;
+  if (native) {
+    focusRingVisible_ = false;
+    SetFocus(native);
+  } else if (GetFocus() != hwnd_) {
+    SetFocus(hwnd_);
+  }
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void LayoutEditorWindow::MoveFocus(int direction) {
+  // Tab order: layout pills, live-preview input, rule key, rule
+  // replacement, Add Rule, Set Active Layout, Close.
+  static constexpr int kOrder[] = {10, 11, 12, 13, 14, 30, 32, 34, 20, 21, 1};
+  constexpr int kCount = static_cast<int>(sizeof(kOrder) / sizeof(kOrder[0]));
+  int index = 0;
+  for (int i = 0; i < kCount; ++i) {
+    if (kOrder[i] == focusId_) {
+      index = i;
+      break;
+    }
+  }
+  index = (index + direction + kCount) % kCount;
+  SetFocusId(kOrder[index], true);
+}
+
+RECT LayoutEditorWindow::FocusRect(int id) const {
+  if (id == 1) {
+    return rcClose_;
+  }
+  if (id >= 10 && id <= 14) {
+    return rcLayoutPills_[id - 10];
+  }
+  if (id == 20) {
+    return rcAddRuleBtn_;
+  }
+  if (id == 21) {
+    return rcUseLayoutBtn_;
+  }
+  return {};
+}
+
+void LayoutEditorWindow::ActivateId(int id) {
+  if (id == 1) {
+    ShowWindow(hwnd_, SW_HIDE);
+    return;
+  }
+  if (id >= 10 && id <= 14) {
+    settings_.currentLayout = kLayoutIds[id - 10];
+    engine_.SetSettings(settings_);
+    UpdateLivePreview();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    return;
+  }
+  if (id == 20) {
+    SaveCustomRule();
+    return;
+  }
+  if (id == 21) {
+    if (controller_) {
+      controller_->SetLayoutAndStyle(settings_.currentLayout, settings_.typingStyle);
+    }
+    ShowWindow(hwnd_, SW_HIDE);
+  }
+}
+
+bool LayoutEditorWindow::OnKeyDown(WPARAM key) {
+  const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+  if (key == VK_TAB) {
+    MoveFocus(shift ? -1 : 1);
+    return true;
+  }
+  if (key == VK_ESCAPE) {
+    ShowWindow(hwnd_, SW_HIDE);
+    return true;
+  }
+  // Arrow keys move within the layout-pill radio group and select,
+  // matching the Settings sidebar tabs.
+  if (focusId_ >= 10 && focusId_ <= 14 && (key == VK_LEFT || key == VK_RIGHT)) {
+    const int next = std::clamp(focusId_ + (key == VK_RIGHT ? 1 : -1), 10, 14);
+    SetFocusId(next, true);
+    ActivateId(next);
+    return true;
+  }
+  if ((key == VK_RETURN || key == VK_SPACE) && FocusRect(focusId_).right != 0) {
+    ActivateId(focusId_);
+    return true;
+  }
+  return false;
+}
+
+LRESULT CALLBACK LayoutEditorWindow::EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam,
+                                                      LPARAM lParam, UINT_PTR /*subclassId*/,
+                                                      DWORD_PTR refData) {
+  auto *self = reinterpret_cast<LayoutEditorWindow *>(refData);
+  if (self && msg == WM_KEYDOWN) {
+    // Without a dialog manager the edit would swallow Tab; route
+    // Tab/Escape (and Enter in the rule fields, as Add Rule) through
+    // the window's focus model instead.
+    if (wParam == VK_TAB || wParam == VK_ESCAPE) {
+      self->OnKeyDown(wParam);
+      return 0;
+    }
+    if (wParam == VK_RETURN && (hwnd == self->edtRuleKey_ || hwnd == self->edtRuleVal_)) {
+      self->ActivateId(20);
+      return 0;
+    }
+  }
+  if (self && msg == WM_SETFOCUS) {
+    self->focusId_ = hwnd == self->edtInput_ ? 30 : hwnd == self->edtRuleKey_ ? 32 : 34;
+    self->focusRingVisible_ = false;
+    InvalidateRect(self->hwnd_, nullptr, FALSE);
+  }
+  return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
 void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
@@ -186,23 +493,36 @@ void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
       px += pillW + s(8);
     }
 
+    const DWORD editStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL;
+
     edtInput_ = CreateWindowExW(
-        0, L"EDIT", L"ami bangla likhchi", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
-        s(24), s(124), width_ - s(48), s(30), hwnd_,
+        0, L"EDIT", L"ami bangla likhchi", editStyle, s(24), s(124), width_ - s(48), s(30), hwnd_,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_TEST_INPUT)), hInst_, nullptr);
     SendMessageW(edtInput_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
 
-    edtRuleKey_ = CreateWindowExW(
-        0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, s(24), s(296), s(190),
-        s(30), hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_KEY)), hInst_,
-        nullptr);
+    lblRuleKey_ = CreateWindowExW(
+        0, L"STATIC", L"Roman key", WS_CHILD | WS_VISIBLE | SS_LEFT, s(24), s(274), s(190), s(18),
+        hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(6102)), hInst_, nullptr);
+    SendMessageW(lblRuleKey_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
+
+    edtRuleKey_ = CreateWindowExW(0, L"EDIT", L"", editStyle, s(24), s(296), s(190), s(30), hwnd_,
+                                  reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_KEY)),
+                                  hInst_, nullptr);
     SendMessageW(edtRuleKey_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
 
-    edtRuleVal_ = CreateWindowExW(
-        0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, s(226), s(296), s(200),
-        s(30), hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_VAL)), hInst_,
-        nullptr);
+    lblRuleVal_ = CreateWindowExW(
+        0, L"STATIC", L"Bangla replacement", WS_CHILD | WS_VISIBLE | SS_LEFT, s(226), s(274),
+        s(200), s(18), hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(6103)), hInst_, nullptr);
+    SendMessageW(lblRuleVal_, WM_SETFONT, reinterpret_cast<WPARAM>(fontUi_), TRUE);
+
+    edtRuleVal_ = CreateWindowExW(0, L"EDIT", L"", editStyle, s(226), s(296), s(200), s(30), hwnd_,
+                                  reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LE_RULE_VAL)),
+                                  hInst_, nullptr);
     SendMessageW(edtRuleVal_, WM_SETFONT, reinterpret_cast<WPARAM>(fontBangla_), TRUE);
+
+    SetWindowSubclass(edtInput_, EditSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
+    SetWindowSubclass(edtRuleKey_, EditSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
+    SetWindowSubclass(edtRuleVal_, EditSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
 
     rcAddRuleBtn_ = {s(438), s(296), width_ - s(24), s(326)};
     rcUseLayoutBtn_ = {width_ - s(172), height_ - s(48), width_ - s(24), height_ - s(16)};
@@ -218,6 +538,7 @@ void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
   LoadEngineAndRules();
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   SetForegroundWindow(hwnd_);
+  SetFocusId(30, false);
   InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
@@ -226,7 +547,9 @@ void LayoutEditorWindow::Destroy() {
     DestroyWindow(hwnd_);
     hwnd_ = nullptr;
     edtInput_ = nullptr;
+    lblRuleKey_ = nullptr;
     edtRuleKey_ = nullptr;
+    lblRuleVal_ = nullptr;
     edtRuleVal_ = nullptr;
   }
   if (ctrlBgBrush_) {
@@ -314,7 +637,7 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
 
     SelectObject(hdc, fontUi_);
     SetTextColor(hdc, pal.textSecondary);
-    RECT l2{s(24), s(260), width_ - s(24), s(292)};
+    RECT l2{s(24), s(244), width_ - s(24), s(270)};
     DrawTextW(hdc, L"Add Custom Auto-Correct Rule (Roman Trigger -> Bangla Replacement):", -1, &l2,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
@@ -336,6 +659,22 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
     DrawTextW(hdc, L"Set Active Layout", -1, &rcUseLayoutBtn_,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
+    // Keyboard focus ring (BUG-008): accent outline around the focused
+    // virtual control, shown only for keyboard navigation.
+    if (focusRingVisible_ && GetFocus() == hwnd) {
+      RECT ring = FocusRect(focusId_);
+      if (!IsRectEmpty(&ring)) {
+        InflateRect(&ring, s(2), s(2));
+        HPEN pen = CreatePen(PS_SOLID, std::max(1, s(2)), pal.accent);
+        HGDIOBJ oldPen = SelectObject(hdc, pen);
+        HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, s(8), s(8));
+        SelectObject(hdc, oldBrush);
+        SelectObject(hdc, oldPen);
+        DeleteObject(pen);
+      }
+    }
+
     SelectObject(hdc, oldF);
   }
   EndPaint(hwnd, &ps);
@@ -353,14 +692,116 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
+  if (msg == WM_GETOBJECT) {
+    // Live element source (BUG-006): the provider rebuilds this list
+    // on every getter, so state never goes stale. The guard keeps a
+    // provider that outlives the window from touching freed state.
+    auto buildElements = [hwnd, self]() -> std::vector<AccessibilityElement> {
+      if (!IsWindow(hwnd) ||
+          reinterpret_cast<LayoutEditorWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
+        return {};
+      }
+      std::vector<AccessibilityElement> elements{
+          {1, L"Close Layout Editor", self->rcClose_, UIA_ButtonControlTypeId},
+          {30, L"Live preview input", {}, UIA_EditControlTypeId, true, false, self->edtInput_, 0},
+          {31, L"Roman key", {}, UIA_TextControlTypeId, true, false, self->lblRuleKey_, 0},
+          {32, L"Roman key", {}, UIA_EditControlTypeId, true, false, self->edtRuleKey_, 31},
+          {33, L"Bangla replacement", {}, UIA_TextControlTypeId, true, false, self->lblRuleVal_, 0},
+          {34,
+           L"Bangla replacement",
+           {},
+           UIA_EditControlTypeId,
+           true,
+           false,
+           self->edtRuleVal_,
+           33},
+          {20, L"Add custom rule", self->rcAddRuleBtn_, UIA_ButtonControlTypeId},
+          {21, L"Set active layout", self->rcUseLayoutBtn_, UIA_ButtonControlTypeId},
+      };
+      // The layout pills are a single-selection radio group, not plain
+      // buttons: expose which layout is active through SelectionItem.
+      const wchar_t *pillNames[5] = {L"Borno layout", L"Avro layout", L"Khipro layout",
+                                     L"National layout", L"Probhat layout"};
+      for (int i = 0; i < 5; ++i) {
+        AccessibilityElement pill{10 + i, pillNames[i], self->rcLayoutPills_[i],
+                                  UIA_RadioButtonControlTypeId};
+        pill.selectable = true;
+        pill.isSelected = self->settings_.currentLayout == kLayoutIds[i];
+        elements.push_back(std::move(pill));
+      }
+      for (auto &element : elements) {
+        // Static labels (31, 33) are not focusable; every other
+        // control is in the Tab order.
+        element.keyboardFocusable = element.id != 31 && element.id != 33;
+        element.hasKeyboardFocus = element.id == self->focusId_;
+      }
+      return elements;
+    };
+    LRESULT result = 0;
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Keyboard Layout Editor",
+                                     buildElements, result)) {
+      return result;
+    }
+  }
+
   switch (msg) {
   case WM_ERASEBKGND:
     return 1;
+  case WM_DPICHANGED: {
+    const UINT newDpi = HIWORD(wParam);
+    if (newDpi != 0 && newDpi != self->dpi_) {
+      self->dpi_ = newDpi;
+      self->width_ = draw::DpiScale(560, self->dpi_);
+      self->height_ = draw::DpiScale(450, self->dpi_);
+      self->RebuildFonts();
+      auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
+      self->rcClose_ = {self->width_ - s(38), s(6), self->width_ - s(6), s(38)};
+      int px = s(22);
+      const int pillW = s(96);
+      const int pillH = s(30);
+      for (int i = 0; i < 5; ++i) {
+        self->rcLayoutPills_[i] = {px, s(56), px + pillW, s(56) + pillH};
+        px += pillW + s(8);
+      }
+      self->rcAddRuleBtn_ = {s(438), s(296), self->width_ - s(24), s(326)};
+      self->rcUseLayoutBtn_ = {self->width_ - s(172), self->height_ - s(48), self->width_ - s(24),
+                               self->height_ - s(16)};
+      const auto place = [](HWND child, int x, int y, int w, int h, HFONT font) {
+        if (child) {
+          SetWindowPos(child, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+          SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        }
+      };
+      place(self->edtInput_, s(24), s(124), self->width_ - s(48), s(30), self->fontUi_);
+      place(self->lblRuleKey_, s(24), s(274), s(190), s(18), self->fontUi_);
+      place(self->edtRuleKey_, s(24), s(296), s(190), s(30), self->fontUi_);
+      place(self->lblRuleVal_, s(226), s(274), s(200), s(18), self->fontUi_);
+      place(self->edtRuleVal_, s(226), s(296), s(200), s(30), self->fontBangla_);
+      const auto *suggested = reinterpret_cast<const RECT *>(lParam);
+      if (suggested) {
+        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, self->width_, self->height_,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+      } else {
+        SetWindowPos(hwnd, nullptr, 0, 0, self->width_, self->height_,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+      }
+      draw::ApplyRoundedWindowRegion(hwnd, s(10));
+      InvalidateRect(hwnd, nullptr, TRUE);
+    }
+    return 0;
+  }
   case WM_CTLCOLOREDIT: {
     HDC hdc = reinterpret_cast<HDC>(wParam);
     const auto &pal = suborno::tsf::GetThemePalette(self->settings_.theme);
     SetTextColor(hdc, pal.textPrimary);
     SetBkColor(hdc, pal.surfaceBg);
+    return reinterpret_cast<LRESULT>(self->ctrlBgBrush_);
+  }
+  case WM_CTLCOLORSTATIC: {
+    HDC hdc = reinterpret_cast<HDC>(wParam);
+    const auto &pal = suborno::tsf::GetThemePalette(self->settings_.theme);
+    SetTextColor(hdc, pal.textSecondary);
+    SetBkMode(hdc, TRANSPARENT);
     return reinterpret_cast<LRESULT>(self->ctrlBgBrush_);
   }
   case WM_COMMAND:
@@ -410,28 +851,24 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
     return 0;
   case WM_LBUTTONDOWN: {
     POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    int hitId = 0;
     if (PtInRect(&self->rcClose_, pt)) {
-      ShowWindow(hwnd, SW_HIDE);
-      return 0;
-    }
-    for (int i = 0; i < 5; ++i) {
-      if (PtInRect(&self->rcLayoutPills_[i], pt)) {
-        self->settings_.currentLayout = kLayoutIds[i];
-        self->engine_.SetSettings(self->settings_);
-        self->UpdateLivePreview();
-        return 0;
+      hitId = 1;
+    } else if (PtInRect(&self->rcAddRuleBtn_, pt)) {
+      hitId = 20;
+    } else if (PtInRect(&self->rcUseLayoutBtn_, pt)) {
+      hitId = 21;
+    } else {
+      for (int i = 0; i < 5; ++i) {
+        if (PtInRect(&self->rcLayoutPills_[i], pt)) {
+          hitId = 10 + i;
+          break;
+        }
       }
     }
-    if (PtInRect(&self->rcAddRuleBtn_, pt)) {
-      self->SaveCustomRule();
-      return 0;
-    }
-    if (PtInRect(&self->rcUseLayoutBtn_, pt)) {
-      if (self->controller_) {
-        self->controller_->SetLayoutAndStyle(self->settings_.currentLayout,
-                                             self->settings_.typingStyle);
-      }
-      ShowWindow(hwnd, SW_HIDE);
+    if (hitId != 0) {
+      self->SetFocusId(hitId, false);
+      self->ActivateId(hitId);
       return 0;
     }
     if (pt.y <= draw::DpiScale(42, self->dpi_)) {
@@ -451,11 +888,17 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
     }
     return 0;
   case WM_KEYDOWN:
-    if (wParam == VK_ESCAPE) {
-      ShowWindow(hwnd, SW_HIDE);
+    if (self->OnKeyDown(wParam)) {
       return 0;
     }
     break;
+  case WM_SETFOCUS:
+  case WM_KILLFOCUS:
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  case kAccessibilitySetFocusMessage:
+    self->SetFocusId(static_cast<int>(wParam), true);
+    return 0;
   case WM_CLOSE:
     ShowWindow(hwnd, SW_HIDE);
     return 0;

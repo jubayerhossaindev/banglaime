@@ -103,9 +103,10 @@ public:
   HRESULT DoEditSessionDirectUtf8(TfEditCookie ec, ITfContext *pContext, const std::string &utf8);
   HRESULT DoEditSessionBackspace(TfEditCookie ec, ITfContext *pContext);
   HRESULT DoEditSessionCancel(TfEditCookie ec, ITfContext *pContext);
-  HRESULT DoEditSessionCommit(TfEditCookie ec, ITfContext *pContext, bool showNextWordPredictions);
+  HRESULT DoEditSessionCommit(TfEditCookie ec, ITfContext *pContext, bool showNextWordPredictions,
+                              bool appendSpace = false);
   HRESULT DoEditSessionCandidateSelect(TfEditCookie ec, ITfContext *pContext, size_t idx,
-                                       bool showNextWordPredictions);
+                                       bool showNextWordPredictions, bool appendSpace = false);
 
 private:
   enum class KeyAction {
@@ -134,7 +135,9 @@ private:
                                const std::string &committedWordUtf8);
 
   void InitEngineResources();
+  void ReloadAutoCorrectDictionaryIfChanged();
   void SyncGlobalSettings();
+  HRESULT SyncKeyboardOpenCloseCompartment();
 
   HRESULT EnsureComposition(TfEditCookie ec, ITfContext *pContext);
   HRESULT SetCompositionText(TfEditCookie ec, ITfContext *pContext, const std::wstring &text);
@@ -176,6 +179,12 @@ private:
   bool showingNextWordPredictions_ = false;
 
   suborno::engine::ImeEngine engine_;
+  std::wstring autoCorrectDictionaryPath_;
+  ULONGLONG autoCorrectDictionaryWriteTime_ = 0;
+  ULONGLONG autoCorrectDictionarySize_ = 0;
+  bool autoCorrectDictionaryFingerprintValid_ = false;
+  DWORD autoCorrectDictionaryRevision_ = 0;
+  bool autoCorrectDictionaryRevisionValid_ = false;
   LONG refCount_ = 1;
 };
 

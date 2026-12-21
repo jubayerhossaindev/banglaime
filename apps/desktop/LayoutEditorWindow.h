@@ -39,12 +39,27 @@ private:
   void LoadEngineAndRules();
   void SaveCustomRule();
   void UpdateLivePreview();
+  // Keyboard focus model (BUG-008), following SettingsWindow: layout
+  // pills, the three native edit controls, Add Rule, Set Active
+  // Layout, and Close form one Tab order (ids match the accessibility
+  // element ids). Native edits keep real focus and their caret;
+  // virtual controls get a visible focus ring and Enter/Space
+  // activation through the same path as a mouse click.
+  void SetFocusId(int id, bool keyboard);
+  void MoveFocus(int direction);
+  void ActivateId(int id);
+  bool OnKeyDown(WPARAM key);
+  RECT FocusRect(int id) const;
+  static LRESULT CALLBACK EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
+                                           UINT_PTR subclassId, DWORD_PTR refData);
 
   HINSTANCE hInst_ = nullptr;
   IAppController *controller_ = nullptr;
   HWND hwnd_ = nullptr;
   HWND edtInput_ = nullptr;
+  HWND lblRuleKey_ = nullptr;
   HWND edtRuleKey_ = nullptr;
+  HWND lblRuleVal_ = nullptr;
   HWND edtRuleVal_ = nullptr;
   HBRUSH ctrlBgBrush_ = nullptr;
 
@@ -65,7 +80,9 @@ private:
   RECT rcLayoutPills_[5]{};
   RECT rcAddRuleBtn_{};
   RECT rcUseLayoutBtn_{};
-  int hoverId_ = 0; // 1 close, 10..14 pills, 20 add rule, 21 set active
+  int hoverId_ = 0;  // 1 close, 10..14 pills, 20 add rule, 21 set active
+  int focusId_ = 30; // accessibility id of the focused control
+  bool focusRingVisible_ = false;
   bool dragging_ = false;
   POINT dragStartCursor_{};
   POINT dragStartWin_{};

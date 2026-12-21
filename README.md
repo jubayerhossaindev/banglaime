@@ -136,7 +136,7 @@ Suborno is distributed under GPL-3.0-or-later. See [LICENSE](LICENSE) and the [t
 
 ## 🚦 Project Status & Production Readiness
 
-> **Status snapshot: 19 December 2026.** This section records the latest GitHub evidence inspected for the main branch and the native UI audit pull request. It is not a claim that every source file or supported Windows configuration has been independently reviewed.
+> **Status snapshot: 21 December 2026.** This section records the latest GitHub evidence inspected for the main branch and the open pull requests. It is not a claim that every source file or supported Windows configuration has been independently reviewed.
 
 > **Status key:** 🟢 PASS · 🟡 PARTIAL / IN PROGRESS · 🔴 FAIL · ⛔ BLOCKED · ⚪ NOT RUN · ⏭️ SKIPPED
 >
@@ -147,11 +147,12 @@ Suborno is distributed under GPL-3.0-or-later. See [LICENSE](LICENSE) and the [t
 | Item | Evidence-backed status |
 |---|---|
 | Default branch | `main` |
-| Main commit at snapshot | [`8ab640a`](https://github.com/jubayerhossaindev/banglaime/commit/8ab640a3d4b73ebc7015fa092c572dbb09b36281) |
+| Main commit at snapshot | `8c70ae9` |
 | Product build target | C++23, native Windows x64, TSF/COM, Win32 |
 | Documented installer version | 1.0.8 |
 | Latest UI audit work | [PR #18](https://github.com/jubayerhossaindev/banglaime/pull/18), Draft |
-| PR #18 tested head | [`06de3d4`](https://github.com/jubayerhossaindev/banglaime/commit/06de3d413bec15d4f22c0f4dc4b7a9d0563d63d5) |
+| PR #18 tested head | `061cc93` (live UIA element source; later commits may exist) |
+| PR #19 | [Dead-code removal and installer-policy documentation](https://github.com/jubayerhossaindev/banglaime/pull/19), Draft, CI fully green at last inspection (18/18) |
 | Published GitHub Release | None found at this snapshot |
 | Overall completion percentage | **Not calculated** — there is no approved, weighted, evidence-backed requirements baseline. Reporting a guessed percentage would be misleading. |
 | Release decision | **HOLD — not Production Ready** |
@@ -160,22 +161,21 @@ Suborno is distributed under GPL-3.0-or-later. See [LICENSE](LICENSE) and the [t
 
 The successful main-branch baseline and the later PR verification must be kept separate. A pass on an earlier commit does not validate changes introduced afterward.
 
-| Workflow / verification | Main commit `8ab640a` | PR #18 head `06de3d4` |
+| Workflow / verification | PR #19 (last inspection) | PR #18 head `061cc93` |
 |---|---:|---:|
-| Linux C++23 build and CTest | ✅ PASS | PASS |
-| Windows MSVC x64 build | ✅ PASS | PASS |
-| Windows Clang x64 build | ✅ PASS | PASS |
-| Formatting | ✅ PASS | PASS |
-| Static analysis | ✅ PASS | PASS |
-| Security workflow | ✅ PASS | PASS |
-| CodeQL | ✅ PASS | PASS |
-| Full Windows installer / desktop E2E | ✅ PASS | ❌ **FAIL** |
-| Native UI runtime audit | Not part of that main baseline | ❌ **FAIL** |
+| Linux C++23 build and CTest | ✅ PASS | ✅ PASS |
+| Windows MSVC x64 build | ✅ PASS | ✅ PASS |
+| Windows Clang x64 build | ✅ PASS | ✅ PASS |
+| Formatting | ✅ PASS | ✅ PASS |
+| Static analysis | ✅ PASS | ✅ PASS |
+| Security workflow | ✅ PASS | ✅ PASS |
+| CodeQL | ✅ PASS | ✅ PASS |
+| WordPad real-keyboard typing E2E | ✅ PASS | ✅ PASS |
+| Full Windows installer / desktop typing E2E | ✅ PASS | ❌ **FAIL** — desktop typing step (see below) |
 
-- [Main-branch full CI and installer E2E — Run #49792546834](https://github.com/jubayerhossaindev/banglaime/actions/runs/49792546834)
-- [Latest PR #18 full CI — Run #50077019215](https://github.com/jubayerhossaindev/banglaime/actions/runs/50077019215)
+- [PR #18 latest inspected full CI run](https://github.com/jubayerhossaindev/banglaime/actions/runs/50846175309)
 
-On the PR #18 run, the native UI report recorded **77 assertions: 67 PASS, 2 FAIL, 4 BLOCKED, and 4 NOT RUN**. The 45 imported typing assertions had no missing or failed entries. These are test-run counts, not a project-wide completion percentage.
+The PR #18 desktop-typing failure is deterministic across repeated runs. A diagnostic annotation identified the exact cause: in the Notepad Avro full-sentence test the words are produced correctly but **every space between words is missing** (`আমারসোনারবাংলাআমিতোমায়ভালবাসি` instead of `আমার সোনার বাংলা আমি তোমায় ভালবাসি`). This is treated as a product bug in TSF space-key handling during composition, not a test-expectation error; the assertion has not been weakened.
 
 ### ✅ Completed & Verified Areas
 
@@ -194,22 +194,21 @@ The main-branch baseline and the latest PR checks provide evidence for the follo
 
 ### 🚨 Critical Failures & Risks
 
-The latest PR #18 native UI report identifies two failed assertions:
-
 | Issue | Observed result | Required follow-up |
 |---|---|---|
-| Top Bar screenshot | `topbar-initial.png` was unexpectedly small | Inspect screenshot artifact, capture bounds, window geometry and DPI. Establish whether this is a product rendering defect or a test-harness defect before changing the assertion. |
-| About / GPL viewer | GPL viewer content was missing or shorter than the audit expectation | Inspect the actual viewer control, repository license content and readback logic; verify the complete expected content. |
+| Desktop typing: spaces lost | Avro full sentence in Notepad loses every inter-word space; deterministic in CI | Fix TSF space-key handling so committing a composition also inserts the space; rerun exact-head E2E |
+| Top Bar screenshot | Diagnosed as a test-harness issue (the Top Bar is intentionally small); capture now re-reads the live window rect and samples pixels | Exact-commit Windows runtime evidence |
+| About / GPL viewer | Root cause fixed in code: the direct `--license` path opened the shorter notices document instead of the full GPL; audit now checks exact GPL text | Exact-commit Windows runtime evidence |
 
-Additional verification gaps from the same report:
+Additional verification gaps:
 
-- **Accessibility — BLOCKED:** Settings, OSK, SyncType and About exposed root-only UI Automation control views. This is not an accessibility pass.
+- **Accessibility — PARTIAL:** UIA providers now expose child controls with Invoke/Toggle/SelectionItem/ExpandCollapse/RangeValue patterns and a live element source with property-changed events. Exact-commit Windows runtime evidence, keyboard focus order for virtual controls, and human screen-reader verification remain outstanding. This is not an accessibility pass.
 - **Visual review — NOT RUN:** Automated screenshots have not received human review against approved visual baselines.
 - **DPI — NOT RUN:** 125%, 150% and 200% scaling matrix is outstanding.
 - **Multi-monitor — NOT RUN:** Placement and monitor-edge behavior have not been verified across a multi-monitor topology.
 - **Keyboard-only accessibility — NOT RUN:** Complete focus order and screen-reader behavior remain unverified.
-- **Latest PR uninstall — SKIPPED:** The native UI audit failed, so the subsequent uninstall and cleanup steps in that PR run were skipped. The earlier successful main-branch uninstall run does not replace a passing run for the PR head.
-- **Installer cleanup policy needs reconciliation:** The installer currently uses Inno Setup's `uninsrestartdelete` flag for the versioned TSF DLL, while a nearby installer comment says no Suborno file is queued for reboot deletion. The installation/uninstallation documentation describes deletion at restart, and [PR #9](https://github.com/jubayerhossaindev/banglaime/pull/9) proposes a different immediate-cleanup policy. Select and document one tested contract before release.
+- **Latest PR uninstall — SKIPPED:** The desktop-typing step fails, so subsequent uninstall/cleanup steps in that PR run are skipped. PR #19's green run does not replace a passing run for the PR #18 head.
+- **Installer cleanup policy — decided (rename-then-delete):** Uninstall removes everything and frees the original DLL name immediately by renaming a still-mapped, already-unregistered TSF DLL to a unique `*.dll.delete-<random>` name, deleting it at once or queueing only that unique name for restart deletion; reinstalling without a restart is safe. Setup also fails closed if an older version left a restart-delete entry for the original DLL name. Windows E2E proof of the new contract is still pending.
 
 ### 🗺️ Remaining Roadmap
 
@@ -219,18 +218,18 @@ Time ranges are planning estimates—not measured durations or delivery promises
 
 | ID | Priority | Work item | Current status | Dependency / acceptance evidence | Planning estimate |
 |---|---|---|---|---|---|
-| R01 | 🔴 P0 | Fix or correctly diagnose the Top Bar screenshot assertion | ❌ FAIL | Inspect raw screenshot, geometry and capture metadata; rerun exact-head assertion | 0.5–1.5 days |
-| R02 | 🔴 P0 | Fix About / GPL viewer content assertion | ❌ FAIL | Verify actual viewer content and readback against repository license source | 0.5–1 day |
+| R01 | 🔴 P0 | Fix or correctly diagnose the Top Bar screenshot assertion | 🟡 Diagnosed (harness), fix in code, runtime evidence pending | Inspect raw screenshot, geometry and capture metadata; rerun exact-head assertion | 0.5–1.5 days |
+| R02 | 🔴 P0 | Fix About / GPL viewer content assertion | 🟡 Fixed in code, runtime evidence pending | Verify actual viewer content and readback against repository license source | 0.5–1 day |
 | R03 | 🟠 P1 | Complete all nine native UI surfaces and their required interactions | 🟡 PARTIAL | Top Bar, Settings, OSK, Layout Editor, SyncType, About/License, themed menu, theme rendering and lifecycle evidence | 2–4 days |
 | R04 | 🟠 P1 | Verify Settings save, cancel, reopen and restart persistence | ⚪ NOT RUN / 🟡 PARTIAL | Isolated user profile and persisted-value readback | 1–2 days |
 | R05 | 🟠 P1 | Verify every OSK key's actual output and modifier combinations | ⚪ NOT RUN / 🟡 PARTIAL | Real text receiver and Unicode readback for every key and modifier path | 1–2 days |
 | R06 | 🟠 P1 | Verify Layout Editor valid CRUD, duplicate/invalid rules and persistence | ⚪ NOT RUN / 🟡 PARTIAL | Add/update/delete, validation and close/reopen readback | 1–2 days |
-| R07 | 🟠 P1 | Complete UI Automation and accessibility coverage | ⛔ BLOCKED / INCOMPLETE | Accessible names, roles, states, bounds, focus, tab order, keyboard-only and screen-reader verification | 2–4 days |
+| R07 | 🟠 P1 | Complete UI Automation and accessibility coverage | 🟡 Patterns + live state implemented; focus order and screen-reader verification outstanding | Accessible names, roles, states, bounds, focus, tab order, keyboard-only and screen-reader verification | 2–4 days |
 | R08 | 🟠 P1 | Complete Top Bar, tray, submenu and theme-propagation paths | 🟡 PARTIAL | Every menu action, submenu, outside-click, keyboard navigation and all ten themes | 1–2 days |
 | R09 | 🟠 P1 | Verify SyncType offline, network-error and clipboard-failure paths | ⚪ NOT RUN | Deterministic offline/error cases and user-visible feedback readback | 1–2 days |
 | R10 | 🟠 P1 | Complete DPI and multi-monitor acceptance on supported Windows | ⚪ NOT RUN | 125%, 150%, 200%, monitor placement, clipping and Windows 10/11 evidence | 2–4 days |
 | R11 | 🔴 P0 | Re-run installer lifecycle on the latest candidate | ⏭️ SKIPPED on PR #18 run | Fresh install, upgrade/reinstall, locked-DLL handling, retry, uninstall, COM/TSF cleanup and user-data preservation | 1–3 days |
-| R12 | 🔴 P0 | Reconcile installer cleanup implementation, comments and documentation | ⚠️ INCONSISTENT POLICY | Decide immediate deletion versus restart-scheduled deletion and prove the chosen behavior in Windows E2E | 0.5–1 day |
+| R12 | 🔴 P0 | Reconcile installer cleanup implementation, comments and documentation | 🟡 Rename-then-delete implemented; Windows E2E proof pending | Prove uninstall frees the DLL name and reinstall without restart works in Windows E2E | 0.5–1 day |
 | R13 | 🔵 P2 | Final dependency, license, SBOM, checksum, provenance and signing review | ⚪ NOT VERIFIED as a complete release package | Inspect exact candidate artifacts; validate SPDX output and SHA-256; record actual Authenticode status | 1–2 days |
 | R14 | 🔴 P0 | Final exact-commit release-candidate verification and publication | BLOCKED | All mandatory gates pass, evidence reviewed, release notes and verified artifacts published | 0.5–1 day after gates |
 
@@ -256,7 +255,7 @@ See the [Native UI/UX Audit Plan](tests/e2e/UI_UX_AUDIT_PLAN.md) for the executi
 
 ### 🚀 Suggested Delivery Sequence
 
-1. 🧯 **Stabilize:** Resolve R01 and R02 without weakening valid assertions to hide real defects.
+1. 🧯 **Stabilize:** Fix the TSF space-key bug behind the deterministic desktop-typing failure, and obtain exact-head runtime evidence for R01 and R02, without weakening valid assertions to hide real defects.
 2. 🎨 **Complete UI verification:** Expand interaction, readback, persistence and accessibility coverage across all nine surfaces.
 3. 🪟 **Complete Windows acceptance:** Run the DPI/multi-monitor and keyboard/accessibility matrix on suitable Windows environments.
 4. 📦 **Revalidate installer:** Resolve the cleanup-policy discrepancy and rerun fresh install, upgrade/reinstall, locked-DLL handling, uninstall and data-preservation tests.
@@ -325,17 +324,16 @@ Do not merge an open PR solely because it is marked open or mergeable. Compare i
 >
 > **Suborno IME is not yet Production Ready.**
 
-The core engine, build matrix, TSF typing and main-branch installer baseline have substantial passing evidence. The latest native UI audit still has two failures, four blocked assertions and four unrun assertions; important accessibility, visual, DPI and latest-head installer acceptance remains incomplete.
+The core engine, build matrix, WordPad TSF typing and PR #19 installer baseline have substantial passing evidence. PR #18 still fails the desktop-typing E2E deterministically (spaces lost between words), and accessibility runtime evidence, keyboard focus order, visual review, DPI/multi-monitor acceptance, the installer cleanup-policy decision and latest-head uninstall evidence remain incomplete.
 
 The release decision changes only after the required work above has been implemented, run on the exact candidate commit and reviewed with reproducible evidence.
 
 ### 🔗 Evidence References
 
 - [Repository](https://github.com/jubayerhossaindev/banglaime)
-- [Main commit `8ab640a`](https://github.com/jubayerhossaindev/banglaime/commit/8ab640a3d4b73ebc7015fa092c572dbb09b36281)
 - [PR #18 native UI audit](https://github.com/jubayerhossaindev/banglaime/pull/18)
-- [Main full E2E run #49792546834](https://github.com/jubayerhossaindev/banglaime/actions/runs/49792546834)
-- [PR #18 failed full E2E run #50077019215](https://github.com/jubayerhossaindev/banglaime/actions/runs/50077019215)
+- [PR #19 dead-code removal and installer-policy documentation](https://github.com/jubayerhossaindev/banglaime/pull/19)
+- [PR #18 latest inspected full CI run #50846175309](https://github.com/jubayerhossaindev/banglaime/actions/runs/50846175309)
 - [Release process](docs/RELEASE_PROCESS.md)
 - [Testing plan](docs/TEST_PLAN.md)
 - [Testing and verification](docs/TESTING.md)

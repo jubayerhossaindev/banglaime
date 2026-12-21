@@ -1,4 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Test-only reference oracle for Borno Phonetic differential testing.
+// Moved from resources/layouts/phonetic/ (BUG-033): production code does
+// not depend on this header; the production engine is
+// src/core/phonetic/BornoPhonetic.{h,cpp}.
+// LIMITATION: this is an in-repo copy without a pinned upstream commit
+// recorded in the file, so it proves parity against this copy only --
+// not against a verified JayedAhsan/BornoTSF revision. Treat a green
+// differential as regression protection, not upstream-parity proof.
 
 #ifndef BORNO_PHONETIC_HPP
 #define BORNO_PHONETIC_HPP
@@ -10,7 +18,7 @@
 #include <vector>
 #include <unordered_map>
 #include <set>
-#include "../../../src/core/unicode/Unicode.h"
+#include "Unicode.h"
 bool getAutoCorrect(const std::string& input, std::string& output);
 
 

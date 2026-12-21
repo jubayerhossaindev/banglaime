@@ -2,11 +2,15 @@
 // Copyright (C) 2026 Suborno IME Authors
 
 #include "AboutWindow.h"
+#include "AccessibilityProvider.h"
 #include "Theme.h"
 #include "ThemeDraw.h"
 #include "tsf/Define.h"
 #include "tsf/Globals.h"
 
+#include <commctrl.h>
+
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -16,6 +20,26 @@ namespace suborno::app {
 namespace {
 constexpr wchar_t kAboutClassName[] = L"SubornoModernAboutWindow";
 constexpr wchar_t kViewerClassName[] = L"SubornoLicenseViewerWindow";
+
+// The viewer is not a dialog, so no dialog manager routes Tab or Escape
+// for its read-only edit (BUG-008). The edit is the only Tab stop: Tab
+// keeps focus on it instead of beeping or inserting, Escape closes the
+// viewer like the other surfaces.
+LRESULT CALLBACK ViewerEditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
+                                        UINT_PTR /*subclassId*/, DWORD_PTR refData) {
+  if (msg == WM_KEYDOWN && wParam == VK_TAB) {
+    return 0;
+  }
+  if (msg == WM_KEYDOWN && wParam == VK_ESCAPE) {
+    ShowWindow(GetParent(hwnd), SW_HIDE);
+    return 0;
+  }
+  if (msg == WM_NCDESTROY) {
+    RemoveWindowSubclass(hwnd, ViewerEditSubclassProc, 1);
+  }
+  (void)refData;
+  return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
 } // namespace
 
 AboutWindow::AboutWindow(HINSTANCE hInst) : hInst_(hInst) {}
@@ -43,7 +67,10 @@ void AboutWindow::Show(suborno::engine::ThemeId theme, bool openLicenseDirectly)
   checkedUpdates_ = false;
 
   if (openLicenseDirectly) {
-    OpenTextViewer(L"GNU General Public License v3.0 & Credits", LoadLicenseFileText(true));
+    // LoadLicenseFileText(true) is the open-source notices document, not
+    // the GPL. The direct license view must show the complete GPL text
+    // from the packaged LICENSE file, exactly like the About button does.
+    OpenTextViewer(L"GNU General Public License v3.0", LoadLicenseFileText(false));
     return;
   }
 
@@ -89,9 +116,68 @@ void AboutWindow::Show(suborno::engine::ThemeId theme, bool openLicenseDirectly)
   rcLicenseBtn_ = {bx, by, bx + btnW, by + btnH};
   rcOssBtn_ = {bx + btnW + gap, by, bx + btnW + gap + btnW, by + btnH};
 
+  focusId_ = 2;
+  focusRingVisible_ = true;
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   SetForegroundWindow(hwnd_);
+  SetFocus(hwnd_);
   InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void AboutWindow::Activate(int id) {
+  switch (id) {
+  case 1:
+    ShowWindow(hwnd_, SW_HIDE);
+    break;
+  case 2:
+    checkedUpdates_ = true;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    break;
+  case 3:
+    OpenTextViewer(L"GNU General Public License v3.0", LoadLicenseFileText(false));
+    break;
+  case 4:
+    OpenTextViewer(L"Open Source Licenses & Attribution", LoadLicenseFileText(true));
+    break;
+  default:
+    break;
+  }
+}
+
+void AboutWindow::SetFocusId(int id, bool keyboard) {
+  if (id < 1 || id > 4) {
+    return;
+  }
+  focusId_ = id;
+  focusRingVisible_ = keyboard;
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+bool AboutWindow::OnKeyDown(WPARAM key) {
+  if (key == VK_TAB) {
+    // Tab order: Check for Updates, License, Open Source Licenses, Close.
+    const int order[4] = {2, 3, 4, 1};
+    const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    int index = 0;
+    for (int i = 0; i < 4; ++i) {
+      if (order[i] == focusId_) {
+        index = i;
+        break;
+      }
+    }
+    index = (index + (shift ? 3 : 1)) % 4;
+    SetFocusId(order[index], true);
+    return true;
+  }
+  if (key == VK_ESCAPE) {
+    ShowWindow(hwnd_, SW_HIDE);
+    return true;
+  }
+  if (key == VK_RETURN || key == VK_SPACE) {
+    Activate(focusId_);
+    return true;
+  }
+  return false;
 }
 
 void AboutWindow::Destroy() {
@@ -135,11 +221,13 @@ void AboutWindow::RefreshTheme(suborno::engine::ThemeId theme) {
 
 std::wstring AboutWindow::LoadLicenseFileText(bool openSourceNotice) const {
   const std::wstring modDir = suborno::tsf::GetModuleDirectory(hInst_);
-  const wchar_t *rel = openSourceNotice ? L"docs\\LICENSE_COMPLIANCE.md" : L"LICENSE.md";
+  // The installer packages the upstream GPL text as {app}\\LICENSE (no
+  // .md suffix). Keep the source-tree documentation path for attribution.
+  const wchar_t *rel = openSourceNotice ? L"docs\\LICENSE_COMPLIANCE.md" : L"LICENSE";
   std::wstring paths[3] = {
       modDir + L"\\" + rel,
       modDir + L"\\..\\..\\" + rel,
-      modDir + L"\\LICENSE.md",
+      modDir + L"\\..\\..\\..\\" + rel,
   };
   for (const auto &p : paths) {
     std::ifstream in(std::filesystem::path(p), std::ios::binary);
@@ -173,16 +261,13 @@ std::wstring AboutWindow::LoadLicenseFileText(bool openSourceNotice) const {
            L"   Pure C++23 deterministic table implementation.\r\n";
   }
 
-  return L"GNU GENERAL PUBLIC LICENSE\r\n"
-         L"Version 3, 29 June 2007\r\n\r\n"
-         L"Copyright (C) 2026 Suborno IME Contributors.\r\n\r\n"
-         L"This program is free software: you can redistribute it and/or modify it\r\n"
-         L"under the terms of the GNU General Public License as published by the\r\n"
-         L"Free Software Foundation, either version 3 of the License, or (at your\r\n"
-         L"option) any later version.\r\n\r\n"
-         L"This program is distributed in the hope that it will be useful, but WITHOUT\r\n"
-         L"ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or\r\n"
-         L"FITNESS FOR A PARTICULAR PURPOSE. See LICENSE.md for the complete text.\r\n";
+  // Never substitute a short summary for the complete GPL text. The
+  // packaged LICENSE file is the authoritative copy; show an explicit error
+  // if packaging or installation omitted it so the failure is diagnosable.
+  return L"Unable to load the complete GNU General Public License v3.0 text.\r\n"
+         L"The installed LICENSE file could not be found or read.\r\n\r\n"
+         L"Please repair or reinstall Suborno IME. The full license must be\r\n"
+         L"available from the LICENSE file in the application installation folder.\r\n";
 }
 
 void AboutWindow::OpenTextViewer(const wchar_t *title, const std::wstring &body) {
@@ -215,11 +300,18 @@ void AboutWindow::OpenTextViewer(const wchar_t *title, const std::wstring &body)
 
     RECT crc{};
     GetClientRect(hwndViewer_, &crc);
-    hwndViewerEdit_ = CreateWindowExW(
-        0, L"EDIT", L"",
-        WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 8, 8,
-        crc.right - 16, crc.bottom - 16, hwndViewer_, nullptr, hInst_, nullptr);
+    hwndViewerLabel_ = CreateWindowExW(
+        0, L"STATIC", L"Document contents", WS_CHILD | WS_VISIBLE | SS_LEFT, 8, 8, crc.right - 16,
+        18, hwndViewer_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(6101)), hInst_, nullptr);
+    SendMessageW(hwndViewerLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(fontSmall_), TRUE);
+
+    hwndViewerEdit_ = CreateWindowExW(0, L"EDIT", L"",
+                                      WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
+                                          ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+                                      8, 30, crc.right - 16, crc.bottom - 38, hwndViewer_, nullptr,
+                                      hInst_, nullptr);
     SendMessageW(hwndViewerEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(fontSmall_), TRUE);
+    SetWindowSubclass(hwndViewerEdit_, ViewerEditSubclassProc, 1, 0);
   } else {
     SetWindowTextW(hwndViewer_, title);
   }
@@ -227,6 +319,9 @@ void AboutWindow::OpenTextViewer(const wchar_t *title, const std::wstring &body)
   SetWindowTextW(hwndViewerEdit_, body.c_str());
   ShowWindow(hwndViewer_, SW_SHOWNORMAL);
   SetForegroundWindow(hwndViewer_);
+  // The read-only edit is the viewer's only Tab stop (BUG-008): focus it
+  // so keyboard and screen-reader users land on the document text.
+  SetFocus(hwndViewerEdit_);
   InvalidateRect(hwndViewer_, nullptr, TRUE);
 }
 
@@ -320,6 +415,23 @@ void AboutWindow::OnPaint(HWND hwnd) {
                         pal.border, 1);
     DrawTextW(hdc, L"Open Source Licenses", -1, &rcOssBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
+    // Keyboard focus ring (BUG-008): accent outline around the focused
+    // virtual button, shown only for keyboard navigation.
+    if (focusRingVisible_ && GetFocus() == hwnd) {
+      RECT ring = focusId_ == 1   ? rcClose_
+                  : focusId_ == 2 ? rcCheckUpdate_
+                  : focusId_ == 3 ? rcLicenseBtn_
+                                  : rcOssBtn_;
+      InflateRect(&ring, s(2), s(2));
+      HPEN pen = CreatePen(PS_SOLID, std::max(1, s(2)), pal.accent);
+      HGDIOBJ oldPen = SelectObject(hdc, pen);
+      HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+      RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, s(8), s(8));
+      SelectObject(hdc, oldBrush);
+      SelectObject(hdc, oldPen);
+      DeleteObject(pen);
+    }
+
     SelectObject(hdc, oldF);
   }
   EndPaint(hwnd, &ps);
@@ -337,13 +449,84 @@ LRESULT CALLBACK AboutWindow::ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
+  if (msg == WM_GETOBJECT) {
+    // Live element source (BUG-006): rebuilt on every getter; the
+    // guard keeps an outliving provider from touching freed state.
+    auto buildElements = [hwnd, self]() -> std::vector<AccessibilityElement> {
+      if (!IsWindow(hwnd) ||
+          reinterpret_cast<AboutWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
+        return {};
+      }
+      std::vector<AccessibilityElement> elements{
+          {6101,
+           L"Document contents",
+           {},
+           UIA_TextControlTypeId,
+           true,
+           false,
+           self->hwndViewerLabel_,
+           0},
+          {6102,
+           L"Document contents",
+           {},
+           UIA_EditControlTypeId,
+           true,
+           false,
+           self->hwndViewerEdit_,
+           6101},
+      };
+      // The edit is a real native Tab stop (WS_TABSTOP, focused on open);
+      // the label is not focusable. HasKeyboardFocus for the edit comes
+      // from the provider's native-child focus path.
+      elements[1].keyboardFocusable = true;
+      return elements;
+    };
+    LRESULT result = 0;
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"License document", buildElements,
+                                     result)) {
+      return result;
+    }
+  }
+
   switch (msg) {
-  case WM_SIZE:
+  case WM_DPICHANGED: {
+    const UINT newDpi = HIWORD(wParam);
+    if (newDpi != 0 && newDpi != self->dpi_) {
+      self->dpi_ = newDpi;
+      self->width_ = draw::DpiScale(480, self->dpi_);
+      self->height_ = draw::DpiScale(400, self->dpi_);
+      self->RebuildFonts();
+      if (self->hwndViewerLabel_) {
+        SendMessageW(self->hwndViewerLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(self->fontSmall_),
+                     TRUE);
+      }
+      if (self->hwndViewerEdit_) {
+        SendMessageW(self->hwndViewerEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(self->fontSmall_),
+                     TRUE);
+      }
+    }
+    const auto *suggested = reinterpret_cast<const RECT *>(lParam);
+    if (suggested) {
+      SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
+                   suggested->right - suggested->left, suggested->bottom - suggested->top,
+                   SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    InvalidateRect(hwnd, nullptr, TRUE);
+    return 0;
+  }
+  case WM_SIZE: {
+    const int clientWidth = LOWORD(lParam);
+    const int clientHeight = HIWORD(lParam);
+    if (self->hwndViewerLabel_) {
+      SetWindowPos(self->hwndViewerLabel_, nullptr, 8, 8, clientWidth > 16 ? clientWidth - 16 : 0,
+                   18, SWP_NOZORDER);
+    }
     if (self->hwndViewerEdit_) {
-      SetWindowPos(self->hwndViewerEdit_, nullptr, 8, 8, LOWORD(lParam) - 16, HIWORD(lParam) - 16,
-                   SWP_NOZORDER);
+      SetWindowPos(self->hwndViewerEdit_, nullptr, 8, 30, clientWidth > 16 ? clientWidth - 16 : 0,
+                   clientHeight > 38 ? clientHeight - 38 : 0, SWP_NOZORDER);
     }
     return 0;
+  }
   case WM_CTLCOLORSTATIC:
   case WM_CTLCOLOREDIT: {
     HDC hdc = reinterpret_cast<HDC>(wParam);
@@ -372,9 +555,67 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
+  if (msg == WM_GETOBJECT) {
+    // Live element source (BUG-006): rebuilt on every getter; the
+    // guard keeps an outliving provider from touching freed state.
+    auto buildElements = [hwnd, self]() -> std::vector<AccessibilityElement> {
+      if (!IsWindow(hwnd) ||
+          reinterpret_cast<AboutWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
+        return {};
+      }
+      std::vector<AccessibilityElement> elements{
+          {1, L"Close About", self->rcClose_, UIA_ButtonControlTypeId},
+          {2, L"Check for Updates", self->rcCheckUpdate_, UIA_ButtonControlTypeId},
+          {3, L"Open GNU General Public License", self->rcLicenseBtn_, UIA_ButtonControlTypeId},
+          {4, L"Open Open Source Licenses", self->rcOssBtn_, UIA_ButtonControlTypeId},
+      };
+      // All four buttons are really in the window's Tab order (BUG-008).
+      for (auto &element : elements) {
+        element.keyboardFocusable = true;
+        element.hasKeyboardFocus = element.id == self->focusId_;
+      }
+      return elements;
+    };
+    LRESULT result = 0;
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"About Suborno", buildElements,
+                                     result)) {
+      return result;
+    }
+  }
+
   switch (msg) {
   case WM_ERASEBKGND:
     return 1;
+  case WM_DPICHANGED: {
+    const UINT newDpi = HIWORD(wParam);
+    if (newDpi != 0 && newDpi != self->dpi_) {
+      self->dpi_ = newDpi;
+      self->width_ = draw::DpiScale(480, self->dpi_);
+      self->height_ = draw::DpiScale(400, self->dpi_);
+      self->RebuildFonts();
+      auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
+      self->rcClose_ = {self->width_ - s(38), s(6), self->width_ - s(6), s(38)};
+      self->rcCheckUpdate_ = {self->width_ - s(172), s(10), self->width_ - s(48), s(36)};
+      const int btnW = s(176);
+      const int btnH = s(36);
+      const int gap = s(16);
+      const int bx = (self->width_ - (btnW * 2 + gap)) / 2;
+      const int by = self->height_ - s(56);
+      self->rcLicenseBtn_ = {bx, by, bx + btnW, by + btnH};
+      self->rcOssBtn_ = {bx + btnW + gap, by, bx + btnW + gap + btnW, by + btnH};
+      const auto *suggested = reinterpret_cast<const RECT *>(lParam);
+      if (suggested) {
+        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, self->width_, self->height_,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+      } else {
+        SetWindowPos(hwnd, nullptr, 0, 0, self->width_, self->height_,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+      }
+      draw::ApplyRoundedWindowRegion(hwnd, s(10));
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  }
   case WM_MOUSEMOVE: {
     if (self->dragging_) {
       POINT cur{};
@@ -410,21 +651,15 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     return 0;
   case WM_LBUTTONDOWN: {
     POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
-    if (PtInRect(&self->rcClose_, pt)) {
-      ShowWindow(hwnd, SW_HIDE);
-      return 0;
-    }
-    if (PtInRect(&self->rcCheckUpdate_, pt)) {
-      self->checkedUpdates_ = true;
-      InvalidateRect(hwnd, nullptr, FALSE);
-      return 0;
-    }
-    if (PtInRect(&self->rcLicenseBtn_, pt)) {
-      self->OpenTextViewer(L"GNU General Public License v3.0", self->LoadLicenseFileText(false));
-      return 0;
-    }
-    if (PtInRect(&self->rcOssBtn_, pt)) {
-      self->OpenTextViewer(L"Open Source Licenses & Attribution", self->LoadLicenseFileText(true));
+    const int hitId = PtInRect(&self->rcClose_, pt)         ? 1
+                      : PtInRect(&self->rcCheckUpdate_, pt) ? 2
+                      : PtInRect(&self->rcLicenseBtn_, pt)  ? 3
+                      : PtInRect(&self->rcOssBtn_, pt)      ? 4
+                                                            : 0;
+    if (hitId != 0) {
+      SetFocus(hwnd);
+      self->SetFocusId(hitId, false);
+      self->Activate(hitId);
       return 0;
     }
     if (pt.y <= draw::DpiScale(44, self->dpi_)) {
@@ -444,11 +679,17 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     }
     return 0;
   case WM_KEYDOWN:
-    if (wParam == VK_ESCAPE) {
-      ShowWindow(hwnd, SW_HIDE);
+    if (self->OnKeyDown(wParam)) {
       return 0;
     }
     break;
+  case WM_SETFOCUS:
+  case WM_KILLFOCUS:
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  case kAccessibilitySetFocusMessage:
+    self->SetFocusId(static_cast<int>(wParam), true);
+    return 0;
   case WM_CLOSE:
     ShowWindow(hwnd, SW_HIDE);
     return 0;

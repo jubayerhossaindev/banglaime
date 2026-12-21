@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suborno IME Authors
 
 #include "SettingsWindow.h"
+#include "AccessibilityProvider.h"
 #include "Theme.h"
 #include "ThemeDraw.h"
 #include "ThemedMenu.h"
@@ -9,6 +10,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 
 namespace suborno::app {
 
@@ -29,7 +31,6 @@ enum ZoneId : int {
   Z_CHK_REMEMBER_LAYOUT = 100,
   Z_CHK_START_WITH_WIN = 101,
   Z_DD_START_AS = 102,
-  Z_DD_SWITCH_MODE = 103,
 
   // Interface tab
   Z_DD_THEME = 200,
@@ -112,8 +113,11 @@ void SettingsWindow::Show(HWND /*parent*/) {
   }
 
   BuildHitZones();
+  focusZoneId_ = Z_TAB_GENERAL + static_cast<int>(activeTab_);
+  focusRingVisible_ = true;
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   SetForegroundWindow(hwnd_);
+  SetFocus(hwnd_);
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -193,7 +197,6 @@ void SettingsWindow::BuildHitZones() {
     zones_.push_back({{col1, s(102), col2 - s(16), s(102) + rowH}, Z_CHK_REMEMBER_LAYOUT});
     zones_.push_back({{col2, s(102), width_ - s(36), s(102) + rowH}, Z_CHK_START_WITH_WIN});
     zones_.push_back({{col1, s(174), col1 + ddW, s(174) + ddH}, Z_DD_START_AS});
-    zones_.push_back({{col1, s(252), col1 + ddW, s(252) + ddH}, Z_DD_SWITCH_MODE});
   } else if (activeTab_ == Tab::Interface) {
     zones_.push_back({{col1, s(96), col1 + ddW, s(96) + ddH}, Z_DD_THEME});
     zones_.push_back({{col1, s(182), col2 - s(16), s(182) + rowH}, Z_CHK_SHOW_CAND});
@@ -252,10 +255,6 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
           static_cast<UINT>(100 + i), draw::Utf8ToWide(suborno::engine::StartAsDisplayName(m)),
           draft_.startAs == m, false));
     }
-  } else if (dropdownId == Z_DD_SWITCH_MODE) {
-    const auto mode = suborno::engine::SwitchingMode::Global;
-    items.push_back(ThemedMenuItem::Action(
-        111, draw::Utf8ToWide(suborno::engine::SwitchingModeDisplayName(mode)), true, false));
   } else if (dropdownId == Z_DD_THEME) {
     for (int i = 0; i <= static_cast<int>(suborno::engine::ThemeId::Silk); ++i) {
       const auto tid = static_cast<suborno::engine::ThemeId>(i);
@@ -283,11 +282,10 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
   InvalidateRect(hwnd_, nullptr, FALSE);
   const UINT picked = ThemedMenu::Track(hInst_, hwnd_, anchor, items, pal, false, boxW);
   openDropdownId_ = 0;
+  SetFocus(hwnd_);
 
   if (picked >= 100 && picked <= 102) {
     draft_.startAs = static_cast<suborno::engine::StartAsMode>(picked - 100);
-  } else if (picked >= 110 && picked <= 111) {
-    draft_.switchingMode = static_cast<suborno::engine::SwitchingMode>(picked - 110);
   } else if (picked >= 200 && picked <= 209) {
     draft_.theme = static_cast<suborno::engine::ThemeId>(picked - 200);
   } else if (picked >= 220 && picked <= 221) {
@@ -319,6 +317,11 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
     return;
   }
 
+  if (hitId != 0) {
+    SetFocus(hwnd_);
+    SetFocusZone(hitId, false);
+  }
+
   if (hitId == Z_SLIDER_OPACITY || hitId == Z_SLIDER_TIME) {
     draggingSliderId_ = hitId;
     SetCapture(hwnd_);
@@ -326,14 +329,19 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
     return;
   }
 
+  ActivateZone(hitId, hitRc);
+}
+
+void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
   switch (hitId) {
   case Z_CLOSE:
   case Z_BTN_CANCEL:
     ShowWindow(hwnd_, SW_HIDE);
     return;
   case Z_BTN_SAVE:
-    if (controller_) {
-      controller_->ApplySettings(draft_, true, draftAutoStart_);
+    // Keep the dialog open when persistence fails so the user can retry or cancel.
+    if (!controller_ || !controller_->ApplySettings(draft_, true, draftAutoStart_)) {
+      return;
     }
     ShowWindow(hwnd_, SW_HIDE);
     return;
@@ -390,7 +398,6 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
     draft_.selectCandidateWithNumbers = !draft_.selectCandidateWithNumbers;
     break;
   case Z_DD_START_AS:
-  case Z_DD_SWITCH_MODE:
   case Z_DD_THEME:
   case Z_DD_ORIENTATION:
   case Z_DD_SHORTCUT:
@@ -400,6 +407,94 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
     break;
   }
   InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void SettingsWindow::SetFocusZone(int zoneId, bool keyboard) {
+  focusZoneId_ = zoneId;
+  focusRingVisible_ = keyboard;
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void SettingsWindow::MoveFocus(int direction) {
+  // Tab order: sidebar tabs, active-tab controls in layout order, then
+  // Save, Cancel, and finally Close.
+  std::vector<int> order;
+  for (int i = 0; i < 4; ++i) {
+    order.push_back(Z_TAB_GENERAL + i);
+  }
+  for (const auto &zone : zones_) {
+    if (zone.id >= 100) {
+      order.push_back(zone.id);
+    }
+  }
+  order.push_back(Z_BTN_SAVE);
+  order.push_back(Z_BTN_CANCEL);
+  order.push_back(Z_CLOSE);
+
+  const auto it = std::find(order.begin(), order.end(), focusZoneId_);
+  int index = it == order.end() ? 0 : static_cast<int>(std::distance(order.begin(), it));
+  index = (index + direction + static_cast<int>(order.size())) % static_cast<int>(order.size());
+  SetFocusZone(order[static_cast<size_t>(index)], true);
+}
+
+bool SettingsWindow::OnKeyDown(WPARAM key) {
+  const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+  if (key == VK_TAB) {
+    MoveFocus(shift ? -1 : 1);
+    return true;
+  }
+  if (key == VK_ESCAPE) {
+    ShowWindow(hwnd_, SW_HIDE);
+    return true;
+  }
+
+  const auto zoneIt = std::find_if(zones_.begin(), zones_.end(),
+                                   [this](const ClickZone &z) { return z.id == focusZoneId_; });
+  if (zoneIt == zones_.end()) {
+    return false;
+  }
+  const RECT focusRc = zoneIt->rc;
+
+  // Arrow keys: move between sidebar tabs, adjust sliders.
+  if (focusZoneId_ >= Z_TAB_GENERAL && focusZoneId_ <= Z_TAB_INPUT &&
+      (key == VK_UP || key == VK_DOWN)) {
+    const int next = std::clamp(focusZoneId_ + (key == VK_DOWN ? 1 : -1),
+                                static_cast<int>(Z_TAB_GENERAL), static_cast<int>(Z_TAB_INPUT));
+    SetFocusZone(next, true);
+    ActivateZone(next, focusRc);
+    return true;
+  }
+  if (focusZoneId_ == Z_SLIDER_OPACITY || focusZoneId_ == Z_SLIDER_TIME) {
+    const int step = 1;
+    const int large = focusZoneId_ == Z_SLIDER_OPACITY ? 10 : 5;
+    int delta = 0;
+    if (key == VK_LEFT || key == VK_DOWN) {
+      delta = -step;
+    } else if (key == VK_RIGHT || key == VK_UP) {
+      delta = step;
+    } else if (key == VK_PRIOR) {
+      delta = large;
+    } else if (key == VK_NEXT) {
+      delta = -large;
+    } else if (key == VK_HOME || key == VK_END) {
+      delta = key == VK_HOME ? -1000 : 1000;
+    }
+    if (delta != 0) {
+      if (focusZoneId_ == Z_SLIDER_OPACITY) {
+        draft_.idleOpacityPercent = std::clamp(draft_.idleOpacityPercent + delta, 10, 100);
+      } else {
+        draft_.idleTimeSeconds = std::clamp(draft_.idleTimeSeconds + delta, 1, 60);
+      }
+      InvalidateRect(hwnd_, nullptr, FALSE);
+      return true;
+    }
+  }
+
+  if (key == VK_RETURN || key == VK_SPACE) {
+    ActivateZone(focusZoneId_, focusRc);
+    return true;
+  }
+  return false;
 }
 
 void SettingsWindow::OnMouseMove(POINT pt) {
@@ -527,8 +622,18 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       draw::DrawDropdown(hdc, it->rc, label, hoverZoneId_ == zoneId, openDropdownId_ == zoneId,
                          fontUi_, dpi_, pal);
     };
+    auto drawFixedValue = [&](int x, int y, int width, int height, const wchar_t *label) {
+      RECT valueRc{x, y, x + width, y + height};
+      draw::FillRoundRect(hdc, valueRc, s(6), pal.surfaceBg, pal.border, 1);
+      valueRc.left += s(10);
+      valueRc.right -= s(10);
+      SetTextColor(hdc, pal.textSecondary);
+      DrawTextW(hdc, label, -1, &valueRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    };
 
     const int col1 = s(166);
+    const int ddW = s(278);
+    const int ddH = s(32);
     if (activeTab_ == Tab::General) {
       drawLabel(col1, s(66), s(200), L"Behavior");
       drawCheckItem(Z_CHK_REMEMBER_LAYOUT, L"Remember Last Input Layout",
@@ -543,7 +648,7 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       drawLabel(col1, s(224), s(200), L"Switching Mode:");
       const std::wstring swTxt =
           draw::Utf8ToWide(suborno::engine::SwitchingModeDisplayName(draft_.switchingMode));
-      drawDdItem(Z_DD_SWITCH_MODE, swTxt.c_str());
+      drawFixedValue(col1, s(252), ddW, ddH, swTxt.c_str());
     } else if (activeTab_ == Tab::Interface) {
       drawLabel(col1, s(68), s(200), L"App Theme:");
       const std::wstring themeTxt =
@@ -626,6 +731,25 @@ void SettingsWindow::OnPaint(HWND hwnd) {
     drawBtn(Z_BTN_SAVE, L"Save");
     drawBtn(Z_BTN_CANCEL, L"Cancel");
 
+    // Keyboard focus ring (BUG-008): accent outline around the focused
+    // virtual control, shown only for keyboard navigation.
+    if (focusRingVisible_ && GetFocus() == hwnd) {
+      const auto focusIt = std::find_if(zones_.begin(), zones_.end(), [this](const ClickZone &z) {
+        return z.id == focusZoneId_;
+      });
+      if (focusIt != zones_.end()) {
+        RECT ring = focusIt->rc;
+        InflateRect(&ring, s(2), s(2));
+        HPEN pen = CreatePen(PS_SOLID, std::max(1, s(2)), pal.accent);
+        HGDIOBJ oldPen = SelectObject(hdc, pen);
+        HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, s(8), s(8));
+        SelectObject(hdc, oldBrush);
+        SelectObject(hdc, oldPen);
+        DeleteObject(pen);
+      }
+    }
+
     SelectObject(hdc, oldF);
   }
   EndPaint(hwnd, &ps);
@@ -642,6 +766,265 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
   }
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+  if (msg == WM_GETOBJECT) {
+    // Live element source (BUG-006): the provider rebuilds this list
+    // on every getter, so state never goes stale. The guard keeps a
+    // provider that outlives the window from touching freed state.
+    auto buildElements = [hwnd, self]() -> std::vector<AccessibilityElement> {
+      if (!IsWindow(hwnd) ||
+          reinterpret_cast<SettingsWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
+        return {};
+      }
+      std::vector<AccessibilityElement> elements;
+      elements.reserve(self->zones_.size());
+      for (const auto &zone : self->zones_) {
+        const wchar_t *name = L"Settings control";
+        CONTROLTYPEID type = UIA_ButtonControlTypeId;
+        switch (zone.id) {
+        case Z_CLOSE:
+          name = L"Close Settings";
+          break;
+        case Z_TAB_GENERAL:
+          name = L"General tab";
+          type = UIA_TabItemControlTypeId;
+          break;
+        case Z_TAB_INTERFACE:
+          name = L"Interface tab";
+          type = UIA_TabItemControlTypeId;
+          break;
+        case Z_TAB_TOPBAR:
+          name = L"Topbar tab";
+          type = UIA_TabItemControlTypeId;
+          break;
+        case Z_TAB_INPUT:
+          name = L"Input tab";
+          type = UIA_TabItemControlTypeId;
+          break;
+        case Z_BTN_SAVE:
+          name = L"Save settings";
+          break;
+        case Z_BTN_CANCEL:
+          name = L"Cancel settings";
+          break;
+        case Z_CHK_REMEMBER_LAYOUT:
+          name = L"Remember Last Input Layout";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_START_WITH_WIN:
+          name = L"Start with Windows";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_DD_START_AS:
+          name = L"Start as";
+          type = UIA_ComboBoxControlTypeId;
+          break;
+        case Z_DD_THEME:
+          name = L"App Theme";
+          type = UIA_ComboBoxControlTypeId;
+          break;
+        case Z_CHK_SHOW_CAND:
+          name = L"Show Candidate Window";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_NEXT_WORD:
+          name = L"Enable Next Word Prediction";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_DD_ORIENTATION:
+          name = L"Candidate Window Orientation";
+          type = UIA_ComboBoxControlTypeId;
+          break;
+        case Z_CHK_FIXED_HEIGHT:
+          name = L"Fixed Height";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_OS_BANGLA_FONT:
+          name = L"Use OS Default Bangla Font";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_SLIDING_EFFECT:
+          name = L"Enable Sliding Effect";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_FOLLOW_MOUSE:
+          name = L"Follow Mouse Pointer";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_REMEMBER_TOPBAR:
+          name = L"Remember Topbar Position";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_IDLE_DIM:
+          name = L"Enable Idle Dimming";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_SLIDER_OPACITY:
+          name = L"Idle Opacity";
+          type = UIA_SliderControlTypeId;
+          break;
+        case Z_SLIDER_TIME:
+          name = L"Idle Time";
+          type = UIA_SliderControlTypeId;
+          break;
+        case Z_DD_SHORTCUT:
+          name = L"Layout Switching Shortcut";
+          type = UIA_ComboBoxControlTypeId;
+          break;
+        case Z_CHK_DISABLE_ENC_SC:
+          name = L"Disable Encoding Shortcut";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_NUMPAD_BN:
+          name = L"Map Numpad to Bangla Numbers";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_LOCALE_BNBD:
+          name = L"Change locale to bn-BD";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_IGNORE_CAPS:
+          name = L"Ignore Caps Lock state in Bangla layouts";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_NUM_SELECT:
+          name = L"Select candidate using number keys";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        default:
+          break;
+        }
+        AccessibilityElement element{zone.id, name, zone.rc, type};
+        element.keyboardFocusable = true;
+        element.hasKeyboardFocus = zone.id == self->focusZoneId_;
+        // Expose the real draft state through the pattern that matches the
+        // control type, so assistive technology can read (and change) it
+        // instead of only seeing a named rectangle.
+        switch (zone.id) {
+        case Z_TAB_GENERAL:
+        case Z_TAB_INTERFACE:
+        case Z_TAB_TOPBAR:
+        case Z_TAB_INPUT:
+          element.selectable = true;
+          element.isSelected = static_cast<int>(self->activeTab_) == zone.id - Z_TAB_GENERAL;
+          break;
+        case Z_CHK_REMEMBER_LAYOUT:
+          element.toggleable = true;
+          element.toggleState = self->draft_.rememberLastLayout;
+          break;
+        case Z_CHK_START_WITH_WIN:
+          element.toggleable = true;
+          element.toggleState = self->draftAutoStart_;
+          break;
+        case Z_CHK_SHOW_CAND:
+          element.toggleable = true;
+          element.toggleState = self->draft_.showCandidateWindow;
+          break;
+        case Z_CHK_NEXT_WORD:
+          element.toggleable = true;
+          element.toggleState = self->draft_.nextWordPrediction;
+          break;
+        case Z_CHK_FIXED_HEIGHT:
+          element.toggleable = true;
+          element.toggleState = self->draft_.fixedHeight;
+          break;
+        case Z_CHK_OS_BANGLA_FONT:
+          element.toggleable = true;
+          element.toggleState = self->draft_.useOsDefaultBanglaFont;
+          break;
+        case Z_CHK_SLIDING_EFFECT:
+          element.toggleable = true;
+          element.toggleState = self->draft_.enableSlidingEffect;
+          break;
+        case Z_CHK_FOLLOW_MOUSE:
+          element.toggleable = true;
+          element.toggleState = self->draft_.followMousePointer;
+          break;
+        case Z_CHK_REMEMBER_TOPBAR:
+          element.toggleable = true;
+          element.toggleState = self->draft_.rememberTopbarPosition;
+          break;
+        case Z_CHK_IDLE_DIM:
+          element.toggleable = true;
+          element.toggleState = self->draft_.enableIdleDimming;
+          break;
+        case Z_CHK_DISABLE_ENC_SC:
+          element.toggleable = true;
+          element.toggleState = self->draft_.disableEncodingShortcut;
+          break;
+        case Z_CHK_NUMPAD_BN:
+          element.toggleable = true;
+          element.toggleState = self->draft_.mapNumpadToBanglaNumbers;
+          break;
+        case Z_CHK_LOCALE_BNBD:
+          element.toggleable = true;
+          element.toggleState = self->draft_.changeLocaleToBnBD;
+          break;
+        case Z_CHK_IGNORE_CAPS:
+          element.toggleable = true;
+          element.toggleState = self->draft_.ignoreCapsLock;
+          break;
+        case Z_CHK_NUM_SELECT:
+          element.toggleable = true;
+          element.toggleState = self->draft_.selectCandidateWithNumbers;
+          break;
+        case Z_DD_START_AS:
+          element.expandable = true;
+          element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
+                                                                 : ExpandCollapseState_Collapsed;
+          element.name +=
+              L": " + draw::Utf8ToWide(suborno::engine::StartAsDisplayName(self->draft_.startAs));
+          break;
+        case Z_DD_THEME:
+          element.expandable = true;
+          element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
+                                                                 : ExpandCollapseState_Collapsed;
+          element.name +=
+              L": " + draw::Utf8ToWide(suborno::engine::ThemeDisplayName(self->draft_.theme));
+          break;
+        case Z_DD_ORIENTATION:
+          element.expandable = true;
+          element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
+                                                                 : ExpandCollapseState_Collapsed;
+          element.name +=
+              L": " +
+              draw::Utf8ToWide(suborno::engine::OrientationDisplayName(self->draft_.orientation));
+          break;
+        case Z_DD_SHORTCUT:
+          element.expandable = true;
+          element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
+                                                                 : ExpandCollapseState_Collapsed;
+          element.name +=
+              L": " +
+              draw::Utf8ToWide(suborno::engine::ShortcutDisplayName(self->draft_.layoutShortcut));
+          break;
+        case Z_SLIDER_OPACITY:
+          element.rangeValue = self->draft_.idleOpacityPercent;
+          element.rangeMinimum = 10;
+          element.rangeMaximum = 100;
+          element.rangeSmallChange = 1;
+          element.rangeLargeChange = 10;
+          break;
+        case Z_SLIDER_TIME:
+          element.rangeValue = self->draft_.idleTimeSeconds;
+          element.rangeMinimum = 1;
+          element.rangeMaximum = 60;
+          element.rangeSmallChange = 1;
+          element.rangeLargeChange = 5;
+          break;
+        default:
+          break;
+        }
+        elements.push_back(std::move(element));
+      }
+      return elements;
+    };
+    LRESULT result = 0;
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Settings", buildElements,
+                                     result)) {
+      return result;
+    }
+  }
 
   switch (msg) {
   case WM_ERASEBKGND:
@@ -665,11 +1048,17 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     self->OnLButtonUp({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
     return 0;
   case WM_KEYDOWN:
-    if (wParam == VK_ESCAPE) {
-      ShowWindow(hwnd, SW_HIDE);
+    if (self->OnKeyDown(wParam)) {
       return 0;
     }
     break;
+  case WM_SETFOCUS:
+  case WM_KILLFOCUS:
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  case kAccessibilitySetFocusMessage:
+    self->SetFocusZone(static_cast<int>(wParam), true);
+    return 0;
   case WM_CLOSE:
     ShowWindow(hwnd, SW_HIDE);
     return 0;

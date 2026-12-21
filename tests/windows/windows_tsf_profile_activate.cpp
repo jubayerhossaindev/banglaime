@@ -5,6 +5,7 @@
 #include <array>
 #include <cwchar>
 #include <iostream>
+#include <iterator>
 #include <msctf.h>
 
 namespace {
@@ -103,13 +104,19 @@ int wmain(int argc, wchar_t **argv) {
   }
 
   if (verifyActiveProfile) {
-    ITfInputProcessorProfiles *profileManager = nullptr;
-    hr =
-        CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                         IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&profileManager));
+    // Verify the active keyboard-category profile through the same modern TSF
+    // profile-manager interface used by ActivateLayoutProfile. The legacy
+    // ITfInputProcessorProfiles::GetActiveLanguageProfile query can return
+    // S_FALSE/GUID_NULL here even when the active keyboard profile should be
+    // inspected session-wide. Microsoft recommends ITfInputProcessorProfileMgr
+    // instead of the legacy ITfInputProcessorProfiles activation/query methods.
+    ITfInputProcessorProfileMgr *profileManager = nullptr;
+    hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                          IID_ITfInputProcessorProfileMgr,
+                          reinterpret_cast<void **>(&profileManager));
     if (FAILED(hr) || !profileManager) {
-      std::wcerr << L"FAIL: could not create ITfInputProcessorProfiles for read-only verification; "
-                    L"HRESULT=0x"
+      std::wcerr << L"FAIL: could not create ITfInputProcessorProfileMgr for read-only "
+                    L"verification; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr) << L"\n";
       if (profileManager)
         profileManager->Release();
@@ -117,25 +124,41 @@ int wmain(int argc, wchar_t **argv) {
       return 1;
     }
 
-    LANGID activeLanguageId = 0;
-    GUID activeProfileGuid = GUID_NULL;
-    const HRESULT queryResult = profileManager->GetActiveLanguageProfile(
-        suborno::tsf::SubornoTSFCLSID, &activeLanguageId, &activeProfileGuid);
+    TF_INPUTPROCESSORPROFILE activeProfile{};
+    const HRESULT queryResult =
+        profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
     profileManager->Release();
 
-    const bool expectedProfileIsActive = queryResult == S_OK &&
-                                         activeLanguageId == TEXTSERVICE_LANGID &&
-                                         IsEqualGUID(activeProfileGuid, *selected->guid);
+    constexpr DWORD requiredFlags = TF_IPP_FLAG_ACTIVE | TF_IPP_FLAG_ENABLED;
+    const bool expectedProfileIsActive =
+        queryResult == S_OK && activeProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+        activeProfile.langid == TEXTSERVICE_LANGID &&
+        IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) &&
+        IsEqualGUID(activeProfile.guidProfile, *selected->guid) &&
+        IsEqualGUID(activeProfile.catid, GUID_TFCAT_TIP_KEYBOARD) &&
+        (activeProfile.dwFlags & requiredFlags) == requiredFlags;
     if (!expectedProfileIsActive) {
-      std::wcerr << L"FAIL: requested profile is not the active Suborno language profile. Expected "
+      wchar_t actualClsid[40]{};
+      wchar_t actualProfileGuid[40]{};
+      wchar_t actualCategory[40]{};
+      StringFromGUID2(activeProfile.clsid, actualClsid, static_cast<int>(std::size(actualClsid)));
+      StringFromGUID2(activeProfile.guidProfile, actualProfileGuid,
+                      static_cast<int>(std::size(actualProfileGuid)));
+      StringFromGUID2(activeProfile.catid, actualCategory,
+                      static_cast<int>(std::size(actualCategory)));
+      std::wcerr << L"FAIL: requested profile is not the active Suborno keyboard profile. Expected "
                  << selected->name << L"; query HRESULT=0x" << std::hex
-                 << static_cast<unsigned long>(queryResult) << L"; LANGID=0x" << activeLanguageId
+                 << static_cast<unsigned long>(queryResult) << L"; actual profile type=0x"
+                 << activeProfile.dwProfileType << L"; LANGID=0x" << activeProfile.langid
+                 << L"; CLSID=" << actualClsid << L"; profile GUID=" << actualProfileGuid
+                 << L"; category=" << actualCategory << L"; flags=0x" << activeProfile.dwFlags
                  << L"\n";
       CoUninitialize();
       return 1;
     }
 
-    std::wcout << L"[PASS] Active profile verified: " << selected->name << L"; LANGID=0x0409\n";
+    std::wcout << L"[PASS] Active keyboard profile verified: " << selected->name
+               << L"; LANGID=0x0409; flags=0x" << std::hex << activeProfile.dwFlags << L"\n";
     CoUninitialize();
     return 0;
   }

@@ -11,6 +11,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include "AccessibilityProvider.h"
 #include "SyncTypeWindow.h"
 #include "Theme.h"
 #include "ThemeDraw.h"
@@ -18,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace suborno::app {
@@ -176,12 +178,15 @@ public:
   }
 };
 
+// Returns an empty string when no usable LAN address exists (offline).
+// The loopback address must never be presented as a pairing IP: another
+// device cannot reach this machine through 127.0.0.1.
 std::wstring DetectLocalIpv4() {
   WSADATA wsa{};
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
-    return L"127.0.0.1";
+    return {};
   }
-  std::wstring bestIp = L"127.0.0.1";
+  std::wstring bestIp;
   char host[256] = {};
   if (gethostname(host, sizeof(host)) == 0) {
     addrinfo hints{};
@@ -231,26 +236,54 @@ void SyncTypeWindow::RebuildFonts() {
 void SyncTypeWindow::RefreshNetworkInfo() {
   localIp_ = DetectLocalIpv4();
   copiedFeedback_ = false;
+  copyFailedFeedback_ = false;
 }
 
 void SyncTypeWindow::CopyIpToClipboard() {
-  if (!OpenClipboard(hwnd_))
+  copiedFeedback_ = false;
+  copyFailedFeedback_ = false;
+
+  if (localIp_.empty()) {
+    // Offline: there is no pairing address to copy. Do not put a loopback
+    // or placeholder address on the clipboard.
+    copyFailedFeedback_ = true;
+    InvalidateRect(hwnd_, nullptr, FALSE);
     return;
-  EmptyClipboard();
-  const size_t bytes = (localIp_.size() + 1) * sizeof(wchar_t);
-  HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-  if (hMem) {
-    void *dst = GlobalLock(hMem);
-    if (dst) {
-      memcpy(dst, localIp_.c_str(), bytes);
-      GlobalUnlock(hMem);
-      SetClipboardData(CF_UNICODETEXT, hMem);
-    } else {
-      GlobalFree(hMem);
+  }
+
+  if (!OpenClipboard(hwnd_)) {
+    copyFailedFeedback_ = true;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    return;
+  }
+
+  bool transferredOwnership = false;
+  HGLOBAL clipboardMemory = nullptr;
+  if (EmptyClipboard()) {
+    const size_t bytes = (localIp_.size() + 1U) * sizeof(wchar_t);
+    clipboardMemory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (clipboardMemory) {
+      void *destination = GlobalLock(clipboardMemory);
+      if (destination) {
+        std::memcpy(destination, localIp_.c_str(), bytes);
+        // A zero return is the normal fully-unlocked state. The allocation
+        // remains ours until SetClipboardData successfully transfers ownership.
+        GlobalUnlock(clipboardMemory);
+        if (SetClipboardData(CF_UNICODETEXT, clipboardMemory)) {
+          transferredOwnership = true;
+          clipboardMemory = nullptr;
+        }
+      }
     }
   }
+
+  if (clipboardMemory) {
+    GlobalFree(clipboardMemory);
+  }
   CloseClipboard();
-  copiedFeedback_ = true;
+
+  copiedFeedback_ = transferredOwnership;
+  copyFailedFeedback_ = !transferredOwnership;
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -293,9 +326,47 @@ void SyncTypeWindow::Show(suborno::engine::ThemeId theme) {
   rcClose_ = {width_ - s(38), s(4), width_ - s(6), s(36)};
   rcCopyBtn_ = {width_ / 2 - s(56), height_ - s(46), width_ / 2 + s(56), height_ - s(16)};
 
+  focusId_ = 2;
+  focusRingVisible_ = true;
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   SetForegroundWindow(hwnd_);
+  SetFocus(hwnd_);
   InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void SyncTypeWindow::Activate(int id) {
+  if (id == 1) {
+    ShowWindow(hwnd_, SW_HIDE);
+  } else if (id == 2) {
+    CopyIpToClipboard();
+  }
+}
+
+void SyncTypeWindow::SetFocusId(int id, bool keyboard) {
+  if (id != 1 && id != 2) {
+    return;
+  }
+  focusId_ = id;
+  focusRingVisible_ = keyboard;
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+bool SyncTypeWindow::OnKeyDown(WPARAM key) {
+  if (key == VK_TAB) {
+    // Tab order: Copy IP, then Close, wrapping around.
+    // Two stops, so Tab and Shift+Tab both move to the other button.
+    SetFocusId(focusId_ == 2 ? 1 : 2, true);
+    return true;
+  }
+  if (key == VK_ESCAPE) {
+    ShowWindow(hwnd_, SW_HIDE);
+    return true;
+  }
+  if (key == VK_RETURN || key == VK_SPACE) {
+    Activate(focusId_);
+    return true;
+  }
+  return false;
 }
 
 void SyncTypeWindow::Destroy() {
@@ -356,15 +427,20 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
     InflateRect(&xr, -s(9), -s(9));
     draw::DrawCrossIcon(hdc, xr, pal.textSecondary);
 
+    const bool offline = localIp_.empty();
+
     // Header instruction lines matching Screenshot 21
     SelectObject(hdc, fontBody_);
     RECT r1{s(20), s(52), width_ - s(20), s(98)};
-    DrawTextW(hdc, L"Open Suborno SyncType and scan QR\nor enter IP:", -1, &r1,
-              DT_CENTER | DT_NOPREFIX);
+    DrawTextW(hdc,
+              offline ? L"No local network connection.\nConnect to Wi-Fi or LAN, then reopen:"
+                      : L"Open Suborno SyncType and scan QR\nor enter IP:",
+              -1, &r1, DT_CENTER | DT_NOPREFIX);
 
     SelectObject(hdc, fontIp_);
     RECT rIp{s(20), s(98), width_ - s(20), s(126)};
-    DrawTextW(hdc, localIp_.c_str(), -1, &rIp, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, offline ? L"Offline" : localIp_.c_str(), -1, &rIp,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     // Crisp White QR Card (25x25 modules + 2-module quiet zone)
     const int qrBoxSz = s(203); // 29 * 7 at 96 DPI
@@ -375,7 +451,15 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
     FillRect(hdc, &qrBg, whiteBr);
     DeleteObject(whiteBr);
 
-    const std::string payload = "suborno://" + draw::WideToUtf8(localIp_) + ":8765";
+    if (offline) {
+      SelectObject(hdc, fontBody_);
+      SetTextColor(hdc, RGB(90, 90, 90));
+      DrawTextW(hdc, L"QR unavailable\nwhile offline", -1, &qrBg,
+                DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+      SetTextColor(hdc, pal.textPrimary);
+    }
+    const std::string payload =
+        offline ? std::string{} : "suborno://" + draw::WideToUtf8(localIp_) + ":8765";
     const auto modules = QrVersion2Encoder::Encode(payload);
     const int totalUnits = QrVersion2Encoder::kSize + 4; // 2px quiet zone each side
     const int cellPx = std::max(1, qrBoxSz / totalUnits);
@@ -402,8 +486,25 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
     SelectObject(hdc, fontBody_);
     draw::FillRoundRect(hdc, rcCopyBtn_, s(6), (hoverId_ == 2) ? pal.surfaceHover : pal.surfaceBg,
                         pal.border, 1);
-    DrawTextW(hdc, copiedFeedback_ ? L"Copied!" : L"Copy IP", -1, &rcCopyBtn_,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    const wchar_t *copyLabel = offline               ? L"Offline"
+                               : copiedFeedback_     ? L"Copied!"
+                               : copyFailedFeedback_ ? L"Copy failed"
+                                                     : L"Copy IP";
+    DrawTextW(hdc, copyLabel, -1, &rcCopyBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+    // Keyboard focus ring (BUG-008): accent outline around the focused
+    // virtual button, shown only for keyboard navigation.
+    if (focusRingVisible_ && GetFocus() == hwnd) {
+      RECT ring = focusId_ == 1 ? rcClose_ : rcCopyBtn_;
+      InflateRect(&ring, s(2), s(2));
+      HPEN pen = CreatePen(PS_SOLID, std::max(1, s(2)), pal.accent);
+      HGDIOBJ oldPen = SelectObject(hdc, pen);
+      HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+      RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, s(8), s(8));
+      SelectObject(hdc, oldBrush);
+      SelectObject(hdc, oldPen);
+      DeleteObject(pen);
+    }
 
     SelectObject(hdc, oldF);
   }
@@ -422,9 +523,83 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
+  if (msg == WM_GETOBJECT) {
+    // Live element source (BUG-006): the provider rebuilds this list
+    // on every getter, so state never goes stale. The guard keeps a
+    // provider that outlives the window from touching freed state.
+    auto buildElements = [hwnd, self]() -> std::vector<AccessibilityElement> {
+      if (!IsWindow(hwnd) ||
+          reinterpret_cast<SyncTypeWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
+        return {};
+      }
+      // The IP address and copy feedback are owner-drawn text; without Text
+      // elements a screen reader user cannot read the address they are meant
+      // to type, nor learn whether copying succeeded.
+      auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
+      const bool offline = self->localIp_.empty();
+      const std::wstring status = offline                 ? L"Offline, no local network connection"
+                                  : self->copiedFeedback_ ? L"IP address copied"
+                                  : self->copyFailedFeedback_ ? L"Copy failed"
+                                                              : L"Copy IP address ready";
+      std::vector<AccessibilityElement> elements{
+          {1, L"Close SyncType", self->rcClose_, UIA_ButtonControlTypeId},
+          {2, L"Copy local IP address", self->rcCopyBtn_, UIA_ButtonControlTypeId},
+          {3,
+           offline ? std::wstring{L"No local IP address, device is offline"}
+                   : L"Local IP address " + self->localIp_,
+           {s(20), s(98), self->width_ - s(20), s(126)},
+           UIA_TextControlTypeId,
+           true,
+           false},
+          {4,
+           status,
+           {s(20), self->height_ - s(74), self->width_ - s(20), self->height_ - s(50)},
+           UIA_TextControlTypeId,
+           true,
+           false},
+      };
+      // Both buttons are really in the window's Tab order (BUG-008);
+      // the text elements are not focusable.
+      elements[0].keyboardFocusable = true;
+      elements[0].hasKeyboardFocus = self->focusId_ == 1;
+      elements[1].keyboardFocusable = true;
+      elements[1].hasKeyboardFocus = self->focusId_ == 2;
+      return elements;
+    };
+    LRESULT result = 0;
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno SyncType", buildElements,
+                                     result)) {
+      return result;
+    }
+  }
+
   switch (msg) {
   case WM_ERASEBKGND:
     return 1;
+  case WM_DPICHANGED: {
+    const UINT newDpi = HIWORD(wParam);
+    if (newDpi != 0 && newDpi != self->dpi_) {
+      self->dpi_ = newDpi;
+      self->width_ = draw::DpiScale(360, self->dpi_);
+      self->height_ = draw::DpiScale(410, self->dpi_);
+      self->RebuildFonts();
+      auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
+      self->rcClose_ = {self->width_ - s(38), s(4), self->width_ - s(6), s(36)};
+      self->rcCopyBtn_ = {self->width_ / 2 - s(56), self->height_ - s(46), self->width_ / 2 + s(56),
+                          self->height_ - s(16)};
+      const auto *suggested = reinterpret_cast<const RECT *>(lParam);
+      if (suggested) {
+        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, self->width_, self->height_,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+      } else {
+        SetWindowPos(hwnd, nullptr, 0, 0, self->width_, self->height_,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+      }
+      draw::ApplyRoundedWindowRegion(hwnd, s(10));
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  }
   case WM_MOUSEMOVE: {
     if (self->dragging_) {
       POINT cur{};
@@ -457,11 +632,15 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
   case WM_LBUTTONDOWN: {
     POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
     if (PtInRect(&self->rcClose_, pt)) {
-      ShowWindow(hwnd, SW_HIDE);
+      SetFocus(hwnd);
+      self->SetFocusId(1, false);
+      self->Activate(1);
       return 0;
     }
     if (PtInRect(&self->rcCopyBtn_, pt)) {
-      self->CopyIpToClipboard();
+      SetFocus(hwnd);
+      self->SetFocusId(2, false);
+      self->Activate(2);
       return 0;
     }
     if (pt.y <= draw::DpiScale(40, self->dpi_)) {
@@ -481,11 +660,17 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     }
     return 0;
   case WM_KEYDOWN:
-    if (wParam == VK_ESCAPE) {
-      ShowWindow(hwnd, SW_HIDE);
+    if (self->OnKeyDown(wParam)) {
       return 0;
     }
     break;
+  case WM_SETFOCUS:
+  case WM_KILLFOCUS:
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  case kAccessibilitySetFocusMessage:
+    self->SetFocusId(static_cast<int>(wParam), true);
+    return 0;
   case WM_CLOSE:
     ShowWindow(hwnd, SW_HIDE);
     return 0;
