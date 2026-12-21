@@ -253,11 +253,19 @@ std::wstring AboutWindow::LoadLicenseFileText(bool openSourceNotice) const {
            L"2. BornoTSF / Borno Desktop (Reference Inspiration & Baseline Architecture)\r\n"
            L"   Author: Jayed Ahsan Saad — GNU GPL v3.0 or later\r\n\r\n"
            L"3. cppAvroPhonetic (Avro Phonetic Rule Logic)\r\n"
-           L"   Authors: Muhammad Mominul Huque & OmicronLab Avro Team\r\n"
-           L"   License: Mozilla Public License / GPLv3+ compatible\r\n\r\n"
+           L"   Copyright (C) 2014-2015 Muhammad Mominul Huque; based on Avro\r\n"
+           L"   Phonetic by Dr. Mehdi Hasan Khan / OmicronLab\r\n"
+           L"   License: GNU General Public License v3.0 or later (GPL-3.0-or-later)\r\n\r\n"
            L"4. Khipro (bn-khipro.mim layout specification)\r\n"
-           L"   License: GNU General Public License v3.0 or later\r\n\r\n"
-           L"5. National (Jatiyo) & Probhat Fixed Layouts\r\n"
+           L"   Copyright (C) 2024 rank_coder\r\n"
+           L"   License: MIT License\r\n\r\n"
+           L"5. borno-lite (legacy .kbl layouts and bundled images)\r\n"
+           L"   Project: JayedAhsan/borno-lite\r\n"
+           L"   License: GNU General Public License v3.0 (GPL-3.0)\r\n\r\n"
+           L"6. Noto Sans Bengali (bundled font)\r\n"
+           L"   Copyright 2022 The Noto Project Authors\r\n"
+           L"   License: SIL Open Font License 1.1 (see licenses/NotoSansBengali-OFL.txt)\r\n\r\n"
+           L"7. National (Jatiyo) & Probhat Fixed Layouts\r\n"
            L"   Pure C++23 deterministic table implementation.\r\n";
   }
 

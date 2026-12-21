@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
-// Derived from BornoTSF National & Probhat layouts (Copyright (C) 2026 Jayed Ahsan Saad)
 
 #pragma once
 
@@ -11,9 +10,13 @@
 
 namespace suborno::engine {
 
-// Zero-Boost deterministic Unicode layout engine for National (Jatiyo) and Probhat.
-// Supports Normal (post-base kar) and Traditional (pre-base kar reordering across
-// arbitrary-length Bengali conjunct clusters C(্C)*), reph placement, and phala reordering.
+// Fixed (non-phonetic) Bengali keyboard layouts: National (Jatiyo) and
+// Probhat. Each converter takes the raw typed key sequence and returns the
+// Bengali text in Unicode order. In Traditional style the typist enters
+// ি/ে/ৈ before the consonant cluster they belong to, and the converter
+// moves them behind it; in Normal style they are typed after the cluster.
+// Both styles also place a typed reph before its cluster and move a kar
+// typed before a র-ফলা/য-ফলা to after the phala.
 class FixedLayouts {
 public:
   static std::string ConvertNational(std::string_view asciiInput, TypingStyle style);
