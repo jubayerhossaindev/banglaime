@@ -71,11 +71,15 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
   [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   public static int GetWindowProcessId(IntPtr hwnd) {
     if(hwnd==IntPtr.Zero) return 0;
     uint processId;
     GetWindowThreadProcessId(hwnd,out processId);
     return (int)processId;
+  }
+  public static int GetForegroundProcessId() {
+    return GetWindowProcessId(GetForegroundWindow());
   }
   public static bool WindowExists(IntPtr hwnd) { return hwnd!=IntPtr.Zero && IsWindow(hwnd); }
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
@@ -498,6 +502,60 @@ function Assert-ActivationHostAlive {
   }
 }
 
+function Wait-ForActiveProfile(
+  [Parameter(Mandatory=$true)]$Profile,
+  [Parameter(Mandatory=$true)][string]$Context,
+  [int]$TimeoutSeconds=10
+) {
+  $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+  $lastDiagnostic = "No verification attempt completed."
+
+  while([DateTime]::UtcNow -lt $deadline) {
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $activator
+    $startInfo.Arguments = '--verify-active "' + $Profile.Guid + '"'
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+
+    $verificationProcess = [System.Diagnostics.Process]::Start($startInfo)
+    if($null -eq $verificationProcess) {
+      throw "$($Context): could not start the read-only TSF profile verifier."
+    }
+
+    try {
+      $remainingMilliseconds = [int][Math]::Max(
+        1,
+        ($deadline - [DateTime]::UtcNow).TotalMilliseconds
+      )
+      $waitMilliseconds = [int][Math]::Min(3000, $remainingMilliseconds)
+      if(-not $verificationProcess.WaitForExit($waitMilliseconds)) {
+        try { $verificationProcess.Kill() } catch {}
+        $null = $verificationProcess.WaitForExit(1000)
+        $lastDiagnostic = "The TSF profile verifier exceeded " + $waitMilliseconds + "ms and was terminated."
+      } else {
+        $stdout = $verificationProcess.StandardOutput.ReadToEnd().Trim()
+        $stderr = $verificationProcess.StandardError.ReadToEnd().Trim()
+        $exitCode = [int]$verificationProcess.ExitCode
+        if($exitCode -eq 0) {
+          Write-TopbarProgress "$($Context): $stdout"
+          return
+        }
+        $lastDiagnostic = "exit=$exitCode; stdout='$stdout'; stderr='$stderr'"
+      }
+    } finally {
+      $verificationProcess.Dispose()
+    }
+
+    if([DateTime]::UtcNow -lt $deadline) {
+      Start-Sleep -Milliseconds 250
+    }
+  }
+
+  throw "$($Context): TSF did not confirm active profile $($Profile.Guid) within $TimeoutSeconds seconds. Last verifier result: $lastDiagnostic"
+}
+
 function Activate-Profile($p) {
   if($UseTopbar) {
     Select-Layout-FromTopbar $p
@@ -507,6 +565,7 @@ function Activate-Profile($p) {
     $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
     Start-Sleep -Milliseconds 500
     Assert-ActivationHostAlive
+    Wait-ForActiveProfile -Profile $p -Context "TSF activation for $($p.Name)" -TimeoutSeconds 10
   }
   $script:ProfileActivationCount++
   $script:LastActivatedProfileGuid = $p.Guid
@@ -606,6 +665,23 @@ function Test-Browser(
     $session=$created.value.sessionId
     if(!$session){throw "$browser WebDriver did not create a session within 60 seconds."}
     Write-TopbarProgress "$browser WebDriver session created: $session."
+
+    if($browser -eq "MicrosoftEdge") {
+      $browserVersion = [string]$created.value.capabilities.browserVersion
+      $driverVersionOutput = (& $driverPath --version 2>&1 | Out-String).Trim()
+      $browserVersionMatch = [regex]::Match($browserVersion, '\d+\.\d+\.\d+\.\d+')
+      $driverVersionMatch = [regex]::Match($driverVersionOutput, '\d+\.\d+\.\d+\.\d+')
+      if(-not $browserVersionMatch.Success -or -not $driverVersionMatch.Success) {
+        throw "Could not verify Microsoft Edge/WebDriver compatibility. Browser='$browserVersion'; driver='$driverVersionOutput'."
+      }
+      $browserBuild = [regex]::Match($browserVersionMatch.Value, '^\d+\.\d+\.\d+').Value
+      $driverBuild = [regex]::Match($driverVersionMatch.Value, '^\d+\.\d+\.\d+').Value
+      if($browserBuild -cne $driverBuild) {
+        throw "Microsoft Edge/WebDriver version mismatch: browser=$browserVersion; driver=$driverVersionOutput. The first three version components must match."
+      }
+      Write-TopbarProgress "Microsoft Edge/WebDriver compatibility verified: browser=$browserVersion; driver=$($driverVersionMatch.Value)."
+    }
+
     Write-TopbarProgress "${browser}: loading the isolated typing page."
     $null=WD $base "POST" "/session/$session/url" @{url=([Uri]::new($htmlPath)).AbsoluteUri}
     Start-Sleep -Seconds 2
@@ -630,6 +706,28 @@ function Test-Browser(
         if(!$element){throw "$browser $($field.Name) element was not found."}
         $null=WD $base "POST" "/session/$session/element/$element/click" @{}
         Start-Sleep -Milliseconds 150
+
+        $expectedElementId = if($field.Name -eq "input") { "tsf-input" } else { "tsf-area" }
+        $focusState = WD $base "POST" "/session/$session/execute/sync" @{
+          script = "return document.activeElement ? document.activeElement.id : null;"
+          args = @()
+        }
+        $activeElementId = [string]$focusState.value
+        if($activeElementId -cne $expectedElementId) {
+          throw "$browser $($field.Name) focus verification failed for $($p.Name): expected activeElement='$expectedElementId', got '$activeElementId'. Physical keys were not sent."
+        }
+
+        $foregroundPid = [SubornoPhysicalKeyboard]::GetForegroundProcessId()
+        if($foregroundPid -eq 0) {
+          throw "$browser $($field.Name) has no foreground process after WebDriver focus. Physical keys were not sent."
+        }
+        $foregroundProcess = Get-Process -Id $foregroundPid -ErrorAction Stop
+        if($foregroundProcess.ProcessName -ine $processName) {
+          throw "$browser $($field.Name) is DOM-focused, but foreground process is '$($foregroundProcess.ProcessName)' (PID $foregroundPid), not '$processName'. Physical keys were not sent."
+        }
+
+        Wait-ForActiveProfile -Profile $p -Context "$browser $($field.Name) before physical typing ($($p.Name))" -TimeoutSeconds 10
+        Write-TopbarProgress "$browser $($field.Name): DOM focus='$activeElementId'; foreground PID=$foregroundPid; active TSF profile verified."
         Type-Text $p.Input
         $result=WD $base "GET" "/session/$session/element/$element/property/value"
         $actual=[string]$result.value
@@ -700,23 +798,7 @@ function Test-WordPad([string]$wordPadExe) {
     try {
       Activate-Profile $p
 
-      # Do not send physical keys until Windows confirms that the requested
-      # Suborno profile is the active profile. This distinguishes a real
-      # WordPad typing failure from an activation/focus race.
-      $profileIsActive = $false
-      $verificationDeadline = [DateTime]::UtcNow.AddSeconds(10)
-      do {
-        $verification = Start-Process -FilePath $activator -ArgumentList ('--verify-active "' + $p.Guid + '"') -Wait -PassThru -NoNewWindow
-        if ($verification.ExitCode -eq 0) {
-          $profileIsActive = $true
-          break
-        }
-        Start-Sleep -Milliseconds 250
-      } while ([DateTime]::UtcNow -lt $verificationDeadline)
-
-      if (-not $profileIsActive) {
-        throw "WordPad $($p.Name): TSF profile was not confirmed active within 10 seconds; physical keys were not sent."
-      }
+      # Activate-Profile returns only after the read-only active-profile query succeeds.
       Write-Host "[PASS] WordPad active TSF profile verified: $($p.Name)."
 
       # Re-focus WordPad after activation so the real keyboard input is sent
