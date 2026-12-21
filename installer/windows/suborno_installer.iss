@@ -437,7 +437,7 @@ begin
     must not continue while an old COM server binary remains loaded. }
   if not DeleteInstalledTsfDlls(AllowBootstrap) then
   begin
-    ErrorMessage := 'Windows could not immediately delete every Suborno TSF DLL. Close text applications and retry. No DLL was scheduled for deletion at restart.';
+    ErrorMessage := 'Windows could not immediately delete every Suborno TSF DLL. Close text applications and retry.';
     Log(ErrorMessage);
     Exit;
   end;
@@ -449,7 +449,7 @@ end;
   uninstall could queue the original DLL name itself in
   PendingFileRenameOperations. If that entry still exists, installing now
   would place a new registered DLL at the queued path and Windows would
-  delete it at the next restart. Fail closed and ask for one restart; new
+  delete it at the next restart. Fail closed (detail in log only); new
   uninstalls rename to a unique name first, so they never create this entry.
   Only an exact path match with an empty destination (delete) blocks setup;
   every other pending entry is ignored. }
@@ -521,12 +521,15 @@ begin
 
   if HasPendingDeleteForTsfDll() then
   begin
+    { Detail goes to the log only; the user sees a plain retry message with
+      no restart wording (product UX requirement). }
+    Log('A previous Suborno uninstall left a Windows restart-delete entry for ' +
+      '{#MyTsfDllName} (from an older version). Installation is blocked until ' +
+      'that pending entry clears so the new DLL is not deleted later. ' +
+      'No files or registrations have been changed.');
     Result :=
-      'A previous Suborno uninstall left a Windows restart-delete entry for ' +
-      '{#MyTsfDllName} (from an older version). Restart Windows once, then ' +
-      'run this installer again so the new installation is not deleted at ' +
-      'the next restart. No files or registrations have been changed.';
-    Log(Result);
+      'A previous Suborno removal is still finishing. Please try installing ' +
+      'again later. No files or registrations have been changed.';
     Exit;
   end;
 
@@ -685,12 +688,48 @@ begin
   Result := True;
 end;
 
+procedure SweepRenamedTsfDllLeftovers();
+var
+  FindRec: TFindRec;
+  LeftoverPath: String;
+  Attempt: Integer;
+  Remaining: Boolean;
+begin
+  { Final sweep after all program files are gone: a renamed leftover whose
+    mapping process has since released the handle can be deleted right now
+    instead of waiting for the queued restart deletion. Anything still
+    mapped stays under its unique queued name, which is safe by design. }
+  for Attempt := 1 to 20 do
+  begin
+    Remaining := False;
+    if FindFirst(ExpandConstant('{app}\SubornoTSF*.dll.delete-*'), FindRec) then
+    begin
+      try
+        repeat
+          LeftoverPath := ExpandConstant('{app}\') + FindRec.Name;
+          if DeleteFile(LeftoverPath) then
+            Log('Removed renamed Suborno TSF DLL leftover immediately: ' + LeftoverPath)
+          else
+            Remaining := True;
+        until not FindNext(FindRec);
+      finally
+        FindClose(FindRec);
+      end;
+    end;
+    if not Remaining then
+      Exit;
+    Sleep(100);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   PendingOperations: String;
 begin
   if CurUninstallStep <> usPostUninstall then
     Exit;
+
+  SweepRenamedTsfDllLeftovers();
 
   { BUG-020/028 policy: the helper already renamed the DLL to a unique
     *.dll.delete-<random> name before file removal. If that unique name is

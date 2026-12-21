@@ -593,11 +593,11 @@ function Get-CodepointList([string]$Text) {
 # Full-sentence typing case used in every desktop app below (WordPad, Chrome,
 # Edge, VS Code, Windows Terminal, Word, Firefox when present). The expected
 # text is built from explicit codepoints so it is exactly
-# "আমার সোনার বাংলা আমি তোমায় ভালোবাসি " in NFC form (য় = U+09AF U+09BC,
-# ভালোবাসি with ো-kar U+09CB), independent of this file's encoding.
+# the full sentence in NFC form (nukta form = U+09AF U+09BC,
+# the last word with o-kar U+09CB), independent of this file's encoding.
 # Engine probe (ConvertString, Avro and Borno): input
 # "amar sOnar bangla ami tOmay valObasi" produces exactly this sentence;
-# "valobasi" would give ভালবাসি without the ো-kar.
+# "valobasi" would give the last word without the o-kar.
 $script:FullSentenceInput = "amar sOnar bangla ami tOmay valObasi "
 $script:FullSentenceExpected = -join (@(
   0x0986,0x09AE,0x09BE,0x09B0,0x0020,
@@ -606,6 +606,28 @@ $script:FullSentenceExpected = -join (@(
   0x0986,0x09AE,0x09BF,0x0020,
   0x09A4,0x09CB,0x09AE,0x09BE,0x09AF,0x09BC,0x0020,
   0x09AD,0x09BE,0x09B2,0x09CB,0x09AC,0x09BE,0x09B8,0x09BF,0x0020
+) | ForEach-Object { [char]$_ })
+
+# Borno long-sentence .txt case: the full sentence plus shikkha/bijNGan/
+# kkhomota/suborrNo/kotha (conjuncts and reph). Expected text is likewise
+# built from explicit codepoints: this file has no BOM, so Windows
+# PowerShell 5.1 would decode a Bengali literal as ANSI mojibake and the
+# comparison would fail against correct typed text (seen in CI).
+# Engine probe (ConvertString, Borno and Avro) verifies the input below
+# produces exactly these codepoints (NFC, U+09AF U+09BC for the nukta form).
+$script:BornoLongSentenceInput = "amar sOnar bangla ami tOmay valObasi shikkha bijNGan kkhomota suborrNo kotha "
+$script:BornoLongSentenceExpected = -join (@(
+  0x0986,0x09AE,0x09BE,0x09B0,0x0020,
+  0x09B8,0x09CB,0x09A8,0x09BE,0x09B0,0x0020,
+  0x09AC,0x09BE,0x0982,0x09B2,0x09BE,0x0020,
+  0x0986,0x09AE,0x09BF,0x0020,
+  0x09A4,0x09CB,0x09AE,0x09BE,0x09AF,0x09BC,0x0020,
+  0x09AD,0x09BE,0x09B2,0x09CB,0x09AC,0x09BE,0x09B8,0x09BF,0x0020,
+  0x09B6,0x09BF,0x0995,0x09CD,0x09B7,0x09BE,0x0020,
+  0x09AC,0x09BF,0x099C,0x09CD,0x099E,0x09BE,0x09A8,0x0020,
+  0x0995,0x09CD,0x09B7,0x09AE,0x09A4,0x09BE,0x0020,
+  0x09B8,0x09C1,0x09AC,0x09B0,0x09CD,0x09A3,0x0020,
+  0x0995,0x09A5,0x09BE,0x0020
 ) | ForEach-Object { [char]$_ })
 
 function Get-FullSentenceProfiles([object[]]$SelectedProfiles) {
@@ -814,9 +836,9 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
 
 function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
   # The .txt round-trip types exactly the shared full sentence
-  # "আমার সোনার বাংলা আমি তোমায় ভালোবাসি " (ভালোবাসি with ো-kar; input
-  # "valObasi", not "valobasi" which would give ভালবাসি). Expected text is
-  # the codepoint-built NFC form above (য় = U+09AF U+09BC), so the byte-exact
+  # the shared full sentence (last word with o-kar; input
+  # "valObasi", not "valobasi" which drops the o-kar). Expected text is
+  # the codepoint-built NFC form above (nukta = U+09AF U+09BC), so the byte-exact
   # .txt assertion does not depend on this file's encoding.
   Test-NotepadTxtRoundTrip -ProfileName "Avro Phonetic" `
     -InputText $script:FullSentenceInput `
@@ -824,14 +846,14 @@ function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
     -FileName "suborno-avro-full-sentence.txt" `
     -Label "Avro full-sentence" -KeepCurrentProfile:$KeepCurrentProfile
 
-  # Second layout, long sentence (conjuncts ক্ষ/জ্ঞ/শিক্ষা, রেফ সুবর্ণ, NFC য়).
+  # Second layout, long sentence (conjuncts and reph, NFC nukta form).
   # Skipped in the KeepCurrentProfile session-retention sequence, where
   # activating another profile would invalidate its activation-count proof;
   # it runs in the main all-layouts Notepad pass of the same CI job.
   if (-not $KeepCurrentProfile) {
     Test-NotepadTxtRoundTrip -ProfileName "Borno Phonetic" `
-      -InputText "amar sOnar bangla ami tOmay valObasi shikkha bijNGan kkhomota suborrNo kotha " `
-      -ExpectedText "আমার সোনার বাংলা আমি তোমায় ভালোবাসি শিক্ষা বিজ্ঞান ক্ষমতা সুবর্ণ কথা " `
+      -InputText $script:BornoLongSentenceInput `
+      -ExpectedText $script:BornoLongSentenceExpected `
       -FileName "suborno-borno-long-sentence.txt" `
       -Label "Borno long-sentence"
   }

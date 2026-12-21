@@ -407,7 +407,18 @@ DWORD RenameDllsForUninstall(const std::filesystem::path &directory) {
     std::wcout << L"Renamed unregistered TSF DLL for removal: " << filePath << L" -> "
                << renamed.native() << L"\n";
 
-    if (DeleteFileW(renamed.c_str())) {
+    // The DLL was just unregistered and the application host has quit, so a
+    // mapping process often releases its handle within moments. Retry
+    // briefly before queueing: when the handle frees up, the renamed file
+    // is deleted now and no leftover (or pending entry) remains at all.
+    bool removedImmediately = false;
+    for (unsigned int attempt = 0; attempt < 20 && !removedImmediately; ++attempt) {
+      removedImmediately = DeleteFileW(renamed.c_str()) != FALSE;
+      if (!removedImmediately) {
+        Sleep(100);
+      }
+    }
+    if (removedImmediately) {
       std::wcout << L"Removed TSF DLL immediately: " << renamed.native() << L"\n";
       continue;
     }
