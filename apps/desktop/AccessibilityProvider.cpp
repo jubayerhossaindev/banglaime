@@ -464,9 +464,10 @@ private:
   }
 
   int NextElementIndex() const noexcept {
-    return elements_ && elementIndex_ + 1 < static_cast<int>(elements_->size())
-           ? elementIndex_ + 1
-           : -1;
+    if (!elements_ || elementIndex_ + 1 >= static_cast<int>(elements_->size())) {
+      return -1;
+    }
+    return elementIndex_ + 1;
   }
 
   const AccessibilityElement *Element() const noexcept {
