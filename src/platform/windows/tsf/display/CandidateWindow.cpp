@@ -220,16 +220,19 @@ void CandidateWindow::MoveToComposition(TfEditCookie ec, ITfContext *pContext,
     if (SUCCEEDED(pContext->GetActiveView(pView.put())) && pView) {
       TF_SELECTION sel{};
       ULONG fetched = 0;
-      if (SUCCEEDED(pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) &&
-          fetched > 0 && sel.range) {
-        // TF_SELECTION hands over an owned range reference; adopt it so it
-        // is Released exactly once on every path out of this block.
+      if (SUCCEEDED(pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched))) {
+        // TF_SELECTION hands over an owned range reference; adopt it
+        // unconditionally so it is Released exactly once on every path out
+        // of this block, including a success that fetched no selection but
+        // still returned a range.
         com::ComPtr<ITfRange> selRange = com::ComPtr<ITfRange>::adopt(sel.range);
         sel.range = nullptr;
-        BOOL clipped = FALSE;
-        if (SUCCEEDED(pView->GetTextExt(ec, selRange.get(), &rcRange, &clipped)) &&
-            (rcRange.left != 0 || rcRange.bottom != 0)) {
-          foundPos = TRUE;
+        if (fetched > 0 && selRange) {
+          BOOL clipped = FALSE;
+          if (SUCCEEDED(pView->GetTextExt(ec, selRange.get(), &rcRange, &clipped)) &&
+              (rcRange.left != 0 || rcRange.bottom != 0)) {
+            foundPos = TRUE;
+          }
         }
       }
     }
