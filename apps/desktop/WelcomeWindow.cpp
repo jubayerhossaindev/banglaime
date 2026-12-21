@@ -38,7 +38,10 @@ constexpr suborno::engine::LayoutId kLayouts[5] = {
 constexpr const wchar_t *kLayoutNames[5] = {L"Borno", L"Avro", L"Khipro", L"National", L"Probhat"};
 
 constexpr COLORREF kMagenta = RGB(226, 19, 110);
-constexpr COLORREF kSunRed = RGB(217, 4, 41);
+constexpr COLORREF kSunRed = RGB(200, 16, 46);
+constexpr COLORREF kHeroGreen = RGB(6, 43, 28);
+constexpr COLORREF kHeroGreenLight = RGB(10, 61, 40);
+constexpr COLORREF kGold = RGB(232, 181, 77);
 constexpr COLORREF kCream = RGB(255, 248, 236);
 
 COLORREF LerpColor(COLORREF a, COLORREF b, double t) {
@@ -312,13 +315,12 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     // Body.
     FillRectColor(hdc, rc, pal.windowBg);
 
-    // Hero: dawn gradient bands.
+    // Hero: deep green field matching resources/welcome/suborno-welcome.svg.
     const int heroH = s(kHeroHeight);
     constexpr int kBands = 32;
     for (int i = 0; i < kBands; ++i) {
       RECT band{0, heroH * i / kBands, width_, heroH * (i + 1) / kBands + 1};
-      FillRectColor(hdc, band,
-                    LerpColor(RGB(247, 183, 51), RGB(228, 87, 46), i / double(kBands - 1)));
+      FillRectColor(hdc, band, LerpColor(kHeroGreen, kHeroGreenLight, i / double(kBands - 1)));
     }
 
     // Animated petals drifting up through the hero.
@@ -326,7 +328,7 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
       const int px = s(40 + (i * 173) % 580);
       const int py = heroH - s((animPhase_ * 2 + i * 37) % 190);
       const int r = s(3 + (i % 3));
-      HBRUSH petal = CreateSolidBrush(RGB(255, 227, 239));
+      HBRUSH petal = CreateSolidBrush(RGB(27, 92, 62));
       HGDIOBJ oldBrush = SelectObject(hdc, petal);
       HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
       Ellipse(hdc, px - r, py - r, px + r, py + r);
@@ -340,7 +342,7 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     const int sunCy = s(88);
     const int sunR = s(60);
     const int pulse = s(4) + static_cast<int>(s(3) * (0.5 + 0.5 * std::sin(animPhase_ / 6.0)));
-    HPEN ringPen = CreatePen(PS_SOLID, std::max(1, s(2)), RGB(255, 209, 227));
+    HPEN ringPen = CreatePen(PS_SOLID, std::max(1, s(2)), RGB(120, 30, 45));
     HGDIOBJ oldPen = SelectObject(hdc, ringPen);
     HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
     Ellipse(hdc, sunCx - sunR - pulse, sunCy - sunR - pulse, sunCx + sunR + pulse,
@@ -362,7 +364,7 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     RECT sunText{sunCx - sunR, sunCy - s(46), sunCx + sunR, sunCy + s(46)};
     DrawTextW(hdc, L"স", -1, &sunText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     // Origami facet cuts across the glyph.
-    HPEN facetPen = CreatePen(PS_SOLID, std::max(1, s(2)), kMagenta);
+    HPEN facetPen = CreatePen(PS_SOLID, std::max(1, s(2)), kSunRed);
     oldPen = SelectObject(hdc, facetPen);
     MoveToEx(hdc, sunCx - s(44), sunCy - s(30), nullptr);
     LineTo(hdc, sunCx + s(30), sunCy + s(38));
@@ -393,7 +395,7 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     DeleteObject(pillarBrush);
 
     // Green hill strip along the hero base.
-    HBRUSH hillBrush = CreateSolidBrush(RGB(27, 67, 50));
+    HBRUSH hillBrush = CreateSolidBrush(kHeroGreen);
     oldBrush = SelectObject(hdc, hillBrush);
     oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
     POINT hill[9];
@@ -411,8 +413,9 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
 
     // Brand badge: only "সুবর্ণ".
     SelectObject(hdc, fontBody_);
-    RECT badge{s(24), s(20), s(118), s(54)};
-    draw::FillRoundRect(hdc, badge, s(17), RGB(27, 67, 50), RGB(27, 67, 50), 0);
+    RECT dash{s(24), s(35), s(52), s(40)};
+    FillRectColor(hdc, dash, kGold);
+    RECT badge{s(60), s(20), s(154), s(54)};
     SetTextColor(hdc, kCream);
     DrawTextW(hdc, L"সুবর্ণ", -1, &badge, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
