@@ -75,6 +75,7 @@ add_executable(suborno_tests
   unit/settings/test_settings_transaction.cpp
   unit/settings/test_settings_persistence.cpp
   unit/layouts/test_layout_editor_rules.cpp
+  unit/com/test_com_ptr.cpp
   integration/test_ime_engine.cpp
   integration/test_golden_corpus.cpp
 )
@@ -83,6 +84,7 @@ target_link_libraries(suborno_tests PRIVATE suborno_engine)
 target_include_directories(suborno_tests PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${CMAKE_SOURCE_DIR}/src/platform/windows"
 )
 target_compile_definitions(suborno_tests PRIVATE
   SUBORNO_ASSETS_DIR="${CMAKE_SOURCE_DIR}/resources"

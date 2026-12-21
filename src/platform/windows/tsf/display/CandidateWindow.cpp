@@ -5,6 +5,7 @@
 #include "CandidateWindow.h"
 #include "../../../../presentation/windows/Theme.h"
 #include "Globals.h"
+#include "com/ComPtr.h"
 
 #include <algorithm>
 
@@ -201,36 +202,36 @@ void CandidateWindow::MoveToComposition(TfEditCookie ec, ITfContext *pContext,
   BOOL foundPos = FALSE;
 
   if (pContext && pComposition) {
-    ITfRange *pRangeComp = nullptr;
-    if (SUCCEEDED(pComposition->GetRange(&pRangeComp)) && pRangeComp) {
-      ITfContextView *pView = nullptr;
-      if (SUCCEEDED(pContext->GetActiveView(&pView)) && pView) {
+    com::ComPtr<ITfRange> pRangeComp;
+    if (SUCCEEDED(pComposition->GetRange(pRangeComp.put())) && pRangeComp) {
+      com::ComPtr<ITfContextView> pView;
+      if (SUCCEEDED(pContext->GetActiveView(pView.put())) && pView) {
         BOOL clipped = FALSE;
-        if (SUCCEEDED(pView->GetTextExt(ec, pRangeComp, &rcRange, &clipped)) &&
+        if (SUCCEEDED(pView->GetTextExt(ec, pRangeComp.get(), &rcRange, &clipped)) &&
             (rcRange.left != 0 || rcRange.bottom != 0)) {
           foundPos = TRUE;
         }
-        pView->Release();
       }
-      pRangeComp->Release();
     }
   }
 
   if (!foundPos && pContext) {
-    ITfContextView *pView = nullptr;
-    if (SUCCEEDED(pContext->GetActiveView(&pView)) && pView) {
+    com::ComPtr<ITfContextView> pView;
+    if (SUCCEEDED(pContext->GetActiveView(pView.put())) && pView) {
       TF_SELECTION sel{};
       ULONG fetched = 0;
       if (SUCCEEDED(pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) &&
           fetched > 0 && sel.range) {
+        // TF_SELECTION hands over an owned range reference; adopt it so it
+        // is Released exactly once on every path out of this block.
+        com::ComPtr<ITfRange> selRange = com::ComPtr<ITfRange>::adopt(sel.range);
+        sel.range = nullptr;
         BOOL clipped = FALSE;
-        if (SUCCEEDED(pView->GetTextExt(ec, sel.range, &rcRange, &clipped)) &&
+        if (SUCCEEDED(pView->GetTextExt(ec, selRange.get(), &rcRange, &clipped)) &&
             (rcRange.left != 0 || rcRange.bottom != 0)) {
           foundPos = TRUE;
         }
-        sel.range->Release();
       }
-      pView->Release();
     }
   }
 
