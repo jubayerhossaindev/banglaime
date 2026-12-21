@@ -39,9 +39,15 @@ void WriteProviderTrace(const std::wstring &message) noexcept {
     return;
   }
 
-  const std::wstring line = message + L"\\r\\n";
+  std::string line;
+  line.reserve(message.size() + 2);
+  for (const wchar_t character : message) {
+    line.push_back(character >= 0x20 && character <= 0x7E ? static_cast<char>(character) : '?');
+  }
+  line.append("\\r\\n");
+
   DWORD written = 0;
-  const DWORD bytes = static_cast<DWORD>(line.size() * sizeof(wchar_t));
+  const DWORD bytes = static_cast<DWORD>(line.size());
   (void)WriteFile(file, line.data(), bytes, &written, nullptr);
   CloseHandle(file);
 }
@@ -120,16 +126,21 @@ public:
       IRawElementProviderSimple *hostProvider = nullptr;
       const HRESULT hostResult = get_HostRawElementProvider(&hostProvider);
       if (FAILED(hostResult)) {
-        WriteProviderTrace(L"GetPatternProvider host HRESULT=" +
-                           std::to_wstring(static_cast<unsigned long>(hostResult)) +
-                           L" element=" + std::to_wstring(element->id) +
-                           L" pattern=" + std::to_wstring(patternId));
+        std::wstring message = L"GetPatternProvider host HRESULT=";
+        message += std::to_wstring(static_cast<unsigned long>(hostResult));
+        message += L" element=";
+        message += std::to_wstring(element->id);
+        message += L" pattern=";
+        message += std::to_wstring(patternId);
+        WriteProviderTrace(message);
         return hostResult;
       }
       if (hostProvider == nullptr) {
-        WriteProviderTrace(L"GetPatternProvider host=NULL element=" +
-                           std::to_wstring(element->id) +
-                           L" pattern=" + std::to_wstring(patternId));
+        std::wstring message = L"GetPatternProvider host=NULL element=";
+        message += std::to_wstring(element->id);
+        message += L" pattern=";
+        message += std::to_wstring(patternId);
+        WriteProviderTrace(message);
         return S_OK;
       }
 
@@ -158,18 +169,32 @@ public:
       const DWORD ownerTid = GetWindowThreadProcessId(element->hwnd, &ownerPid);
       wchar_t className[128]{};
       (void)GetClassNameW(element->hwnd, className, static_cast<int>(std::size(className)));
-      WriteProviderTrace(
-          L"GetPatternProvider process=" + std::to_wstring(GetCurrentProcessId()) +
-          L" thread=" + std::to_wstring(GetCurrentThreadId()) +
-          L" hwnd=" + std::to_wstring(reinterpret_cast<ULONG_PTR>(element->hwnd)) +
-          L" ownerPid=" + std::to_wstring(ownerPid) + L" ownerTid=" +
-          std::to_wstring(ownerTid) + L" class=" + className +
-          L" element=" + std::to_wstring(element->id) + L" pattern=" +
-          std::to_wstring(patternId) + L" hostHr=" +
-          std::to_wstring(static_cast<unsigned long>(hostResult)) + L" patternHr=" +
-          std::to_wstring(static_cast<unsigned long>(patternResult)) + L" hostPattern=" +
-          (hostPattern != nullptr ? L"1" : L"0") + L" qiHr=" +
-          std::to_wstring(static_cast<unsigned long>(interfaceResult)));
+      std::wstring message = L"GetPatternProvider";
+      message += L" process=";
+      message += std::to_wstring(GetCurrentProcessId());
+      message += L" thread=";
+      message += std::to_wstring(GetCurrentThreadId());
+      message += L" hwnd=";
+      message += std::to_wstring(reinterpret_cast<ULONG_PTR>(element->hwnd));
+      message += L" ownerPid=";
+      message += std::to_wstring(ownerPid);
+      message += L" ownerTid=";
+      message += std::to_wstring(ownerTid);
+      message += L" class=";
+      message += className;
+      message += L" element=";
+      message += std::to_wstring(element->id);
+      message += L" pattern=";
+      message += std::to_wstring(patternId);
+      message += L" hostHr=";
+      message += std::to_wstring(static_cast<unsigned long>(hostResult));
+      message += L" patternHr=";
+      message += std::to_wstring(static_cast<unsigned long>(patternResult));
+      message += L" hostPattern=";
+      message += hostPattern != nullptr ? L"1" : L"0";
+      message += L" qiHr=";
+      message += std::to_wstring(static_cast<unsigned long>(interfaceResult));
+      WriteProviderTrace(message);
 
       if (FAILED(patternResult)) {
         return patternResult;
@@ -315,15 +340,26 @@ public:
       const DWORD ownerTid = GetWindowThreadProcessId(hostWindow, &ownerPid);
       wchar_t className[128]{};
       (void)GetClassNameW(hostWindow, className, static_cast<int>(std::size(className)));
-      WriteProviderTrace(
-          L"GetHostRawElementProvider process=" + std::to_wstring(GetCurrentProcessId()) +
-          L" thread=" + std::to_wstring(GetCurrentThreadId()) +
-          L" hwnd=" + std::to_wstring(reinterpret_cast<ULONG_PTR>(hostWindow)) +
-          L" ownerPid=" + std::to_wstring(ownerPid) + L" ownerTid=" +
-          std::to_wstring(ownerTid) + L" class=" + className +
-          L" element=" + std::to_wstring(element != nullptr ? element->id : 0) +
-          L" hr=" + std::to_wstring(static_cast<unsigned long>(hostResult)) +
-          L" host=" + (*value != nullptr ? L"1" : L"0"));
+      std::wstring message = L"GetHostRawElementProvider";
+      message += L" process=";
+      message += std::to_wstring(GetCurrentProcessId());
+      message += L" thread=";
+      message += std::to_wstring(GetCurrentThreadId());
+      message += L" hwnd=";
+      message += std::to_wstring(reinterpret_cast<ULONG_PTR>(hostWindow));
+      message += L" ownerPid=";
+      message += std::to_wstring(ownerPid);
+      message += L" ownerTid=";
+      message += std::to_wstring(ownerTid);
+      message += L" class=";
+      message += className;
+      message += L" element=";
+      message += std::to_wstring(element != nullptr ? element->id : 0);
+      message += L" hr=";
+      message += std::to_wstring(static_cast<unsigned long>(hostResult));
+      message += L" host=";
+      message += *value != nullptr ? L"1" : L"0";
+      WriteProviderTrace(message);
     }
     return hostResult;
   }
