@@ -151,15 +151,15 @@ public:
       HRESULT interfaceResult = S_FALSE;
       if (hostPattern != nullptr && patternId == UIA_TextPatternId) {
         ITextProvider *textProvider = nullptr;
-        interfaceResult = hostPattern->QueryInterface(__uuidof(ITextProvider),
-                                                       reinterpret_cast<void **>(&textProvider));
+        interfaceResult = hostPattern->QueryInterface(
+            __uuidof(ITextProvider), reinterpret_cast<void **>(&textProvider));
         if (textProvider != nullptr) {
           textProvider->Release();
         }
       } else if (hostPattern != nullptr && patternId == UIA_ValuePatternId) {
         IValueProvider *valueProvider = nullptr;
-        interfaceResult = hostPattern->QueryInterface(__uuidof(IValueProvider),
-                                                       reinterpret_cast<void **>(&valueProvider));
+        interfaceResult = hostPattern->QueryInterface(
+            __uuidof(IValueProvider), reinterpret_cast<void **>(&valueProvider));
         if (valueProvider != nullptr) {
           valueProvider->Release();
         }
