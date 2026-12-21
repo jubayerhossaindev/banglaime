@@ -7,7 +7,7 @@
 | **Suborno IME** (`engine/*`, `platform/windows/tsf/*`, `apps/desktop/*`, `installer/windows/*`) | Original Suborno architecture + BornoTSF derivative work | **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** | PASS |
 | **BornoTSF** foundation (TSF structure, `BornoPhonetic`, `National`, `Probhat`, `DictionaryLoader`, icons) | Copyright (C) 2026 Jayed Ahsan Saad (`https://github.com/JayedAhsan/BornoTSF`) | `GPL-3.0-or-later` | PASS — attribution & copyright notices preserved |
 | **cppAvroPhonetic** (`AvroPhonetic` transliteration rules) | Copyright (C) 2014-2015 Muhammad Mominul Huque, based on Avro Phonetic by Dr. Mehdi Hasan Khan / OmicronLab | `GPL-3.0-or-later` | PASS — copyright header preserved verbatim |
-| **Khipro MIM specification & engine** (`resources/layouts/bn-khipro.mim`, `KhiproEngine`) | Khipro Team (`bn-khipro.mim`) & BornoTSF `khipro-port` | `GPL-3.0-or-later` | PASS — attribution preserved |
+| **Khipro layout specification** (`resources/layouts/phonetic/bn-khipro.mim`) | Copyright (c) 2024 rank_coder | `MIT` | PASS — MIT notice retained verbatim in the file; the `KhiproEngine` interpreter executing it is clean-room Suborno code under `GPL-3.0-or-later` |
 | **Auto-correct dictionary** (`resources/dictionaries/ac.json`) | BornoTSF / Avro community dictionary | `GPL-3.0-or-later` | PASS |
 | **Standard C++23 STL & Windows SDK headers** | System / Toolchain libraries | System Library Exception under GPLv3 Section 1 | PASS |
 | **Noto Sans Bengali** (`resources/fonts/NotoSansBengali.ttf`) | Google Fonts / Noto Project Authors | SIL Open Font License 1.1 (`resources/fonts/OFL.txt`) | PASS — original license included |
@@ -30,6 +30,6 @@ The bundled Noto Sans Bengali variable TrueType font is redistributed under the 
 
 When distributing binary releases (`Suborno-Setup-x64.exe`, `Suborno.exe`, `SubornoTSF.dll`):
 1. Include the verbatim `LICENSE.md` (GNU GPL v3) in the installer wizard and installed application directory.
-2. Preserve all copyright notices, modification notices, and `About` dialog attribution to Suborno IME, Jayed Ahsan Saad (BornoTSF), Muhammad Mominul Huque / Avro Team, and Khipro Team.
+2. Preserve all copyright notices, modification notices, and `About` dialog attribution to Suborno IME, Jayed Ahsan Saad (BornoTSF), Muhammad Mominul Huque / Avro Team, and rank_coder (Khipro layout, MIT).
 3. Provide the Complete Corresponding Source Code (including `CMakeLists.txt`, `engine/`, `apps/`, `platform/`, `layouts/`, `resources/`, `scripts/`, and `installer/windows/suborno_installer.iss`) alongside any binary distribution or via a written/hosted offer compliant with GPLv3 Section 6.
 4. Never strip license headers or represent Suborno IME as proprietary software.
