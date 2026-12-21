@@ -581,6 +581,169 @@ function Type-Text($text) {
   Start-Sleep -Milliseconds 350
 }
 
+function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
+  $phraseProfile = $profiles | Where-Object { $_.Name -eq "Avro Phonetic" } | Select-Object -First 1
+  if (-not $phraseProfile) {
+    throw "Avro Phonetic profile is required for the full-sentence .txt typing test."
+  }
+
+  $inputText = "amar sOnar bangla ami tOmay valobashi "
+  # Avro's current transliteration rules map lowercase "valo" to "ভাল" and
+  # the final "y" to U+09DF ("য়"). Keep the expected output explicit so that
+  # this is a real behavioral assertion, not a self-confirming conversion.
+  $expectedText = "আমার সোনার বাংলা আমি তোমায় ভালবাসি "
+  $artifactDirectory = Join-Path $env:RUNNER_TEMP "suborno-native-ui-audit\text-file-typing"
+  New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
+  $file = Join-Path $artifactDirectory "suborno-avro-full-sentence.txt"
+  if (Test-Path -LiteralPath $file) {
+    Remove-Item -LiteralPath $file -Force
+  }
+  [IO.File]::WriteAllText($file, "", [Text.UTF8Encoding]::new($false))
+
+  if ($KeepCurrentProfile) {
+    Wait-ForActiveProfile -Profile $phraseProfile -Context "Full-sentence .txt typing"
+  } else {
+    Activate-Profile $phraseProfile
+  }
+
+  $exe = Join-Path $env:WINDIR "System32\notepad.exe"
+  if (-not (Test-Path -LiteralPath $exe)) {
+    throw "Notepad.exe is unavailable for the full-sentence .txt typing test."
+  }
+  $leaf = [IO.Path]::GetFileName($file)
+  $window = $null
+
+  try {
+    Write-TopbarProgress "Avro full-sentence .txt test: opening a new file and sending real keys."
+    $null = Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
+    $windowDeadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+      $window = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*" } |
+        Select-Object -First 1
+      if (-not $window) { Start-Sleep -Milliseconds 250 }
+    } while (-not $window -and [DateTime]::UtcNow -lt $windowDeadline)
+    if (-not $window) {
+      throw "Notepad window was not found for newly created file '$file'."
+    }
+
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Start-Sleep -Milliseconds 200
+    Type-Text $inputText
+    [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
+    Write-TopbarProgress "Avro full-sentence .txt test: saved typed text; validating UTF-8 bytes and exact Unicode."
+
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $savedText = $null
+    $encodingLabel = "UTF-8 without BOM"
+    $saveDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+      if (Test-Path -LiteralPath $file) {
+        $bytes = [IO.File]::ReadAllBytes($file)
+        if ($bytes.Length -gt 0) {
+          $offset = 0
+          if ($bytes.Length -ge 3 -and
+              $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+            $offset = 3
+            $encodingLabel = "UTF-8 with BOM"
+          } elseif ($bytes.Length -ge 2 -and
+                    (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or
+                     ($bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF))) {
+            throw "The newly saved .txt file is UTF-16; UTF-8 is required."
+          }
+          try {
+            $savedText = $utf8.GetString($bytes, $offset, $bytes.Length - $offset)
+          } catch [System.Text.DecoderFallbackException] {
+            throw "The newly saved .txt file is not valid UTF-8: $($_.Exception.Message)"
+          }
+        }
+      }
+      if ($savedText -cne $expectedText) { Start-Sleep -Milliseconds 250 }
+    } while ($savedText -cne $expectedText -and [DateTime]::UtcNow -lt $saveDeadline)
+
+    if ([IO.Path]::GetExtension($file) -cne ".txt") {
+      throw "The generated typing document does not have the required .txt extension."
+    }
+    if ($savedText -cne $expectedText) {
+      $actual = if ($null -eq $savedText) { "<empty or unreadable>" } else { $savedText }
+      throw "Avro full-sentence .txt typing mismatch. Expected '$expectedText'; got '$actual'."
+    }
+    $savedHash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    Write-Host "[PASS] New .txt file saved as $encodingLabel with exact Avro Bengali Unicode text."
+    Write-TopbarProgress "Avro full-sentence .txt test: exact text and strict UTF-8 validation PASS."
+
+    # Close the editor, reopen the saved .txt file, and verify the text inside
+    # the reopened Notepad document through a real Select All / Copy operation.
+    [SubornoPhysicalKeyboard]::Chord(0x12, 0x73)
+    $closeDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    $windowStillOpen = $null
+    do {
+      $windowStillOpen = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*" } |
+        Select-Object -First 1
+      if ($windowStillOpen) { Start-Sleep -Milliseconds 250 }
+    } while ($windowStillOpen -and [DateTime]::UtcNow -lt $closeDeadline)
+    if ($windowStillOpen) {
+      throw "Notepad did not close the saved .txt document before the reopen test."
+    }
+
+    Write-TopbarProgress "Avro full-sentence .txt test: reopening the saved file for editor readback."
+    $null = Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
+    $window = $null
+    $reopenDeadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+      $window = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*" } |
+        Select-Object -First 1
+      if (-not $window) { Start-Sleep -Milliseconds 250 }
+    } while (-not $window -and [DateTime]::UtcNow -lt $reopenDeadline)
+    if (-not $window) {
+      throw "Notepad did not reopen the saved .txt file '$file'."
+    }
+
+    if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne [Threading.ApartmentState]::STA) {
+      throw "Clipboard readback requires the Windows PowerShell STA thread."
+    }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    [System.Windows.Forms.Clipboard]::Clear()
+    [SubornoPhysicalKeyboard]::Chord(0x11, 0x41)
+    [SubornoPhysicalKeyboard]::Chord(0x11, 0x43)
+
+    $clipboardText = $null
+    $clipboardDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+      try {
+        $clipboardText = [System.Windows.Forms.Clipboard]::GetText()
+      } catch {
+        $clipboardText = $null
+      }
+      if ($null -ne $clipboardText) {
+        $clipboardText = $clipboardText.TrimEnd([char]13, [char]10)
+      }
+      if ($clipboardText -cne $expectedText) { Start-Sleep -Milliseconds 200 }
+    } while ($clipboardText -cne $expectedText -and [DateTime]::UtcNow -lt $clipboardDeadline)
+
+    if ($clipboardText -cne $expectedText) {
+      $actual = if ($null -eq $clipboardText) { "<clipboard unavailable>" } else { $clipboardText }
+      throw "Reopened Notepad .txt content mismatch. Expected '$expectedText'; copied '$actual'."
+    }
+
+    $reopenedHash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    if ($reopenedHash -cne $savedHash) {
+      throw "The .txt file changed after reopen/readback; saved hash $savedHash, reopened hash $reopenedHash."
+    }
+
+    $report.Add("[PASS] Notepad .txt full sentence round-trip - Avro Phonetic - $expectedText")
+    $report.Add("[PASS] Notepad .txt UTF-8 save/reopen/clipboard readback - $encodingLabel - SHA256 $savedHash")
+    Write-Host "[PASS] Notepad .txt full sentence round-trip - Avro Phonetic"
+    Write-TopbarProgress "Avro full-sentence .txt test: save, close, reopen, clipboard readback and hash stability PASS."
+  } finally {
+    Get-Process notepad -ErrorAction SilentlyContinue |
+      Where-Object { $_.MainWindowTitle -like "*$leaf*" } |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+}
+
 function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurrentProfile) {
   $exe=Join-Path $env:WINDIR "System32\notepad.exe"
   if(!(Test-Path $exe)){throw "Notepad.exe is unavailable."}
@@ -616,6 +779,10 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
         Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
         Stop-Process -Force -ErrorAction SilentlyContinue
     }
+  }
+
+  if (@($SelectedProfiles | Where-Object { $_.Name -eq "Avro Phonetic" }).Count -gt 0) {
+    Test-NotepadAvroFullSentence -KeepCurrentProfile:$KeepCurrentProfile
   }
 }
 
