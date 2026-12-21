@@ -45,9 +45,9 @@ double ContrastRatio(const Rgb &a, const Rgb &b) {
 
 std::string ReadThemeHeader() {
 #ifdef SUBORNO_SOURCE_DIR
-  const std::string path = std::string(SUBORNO_SOURCE_DIR) + "/src/presentation/windows/Theme.h";
+  const std::string path = std::string(SUBORNO_SOURCE_DIR) + "/src/platform/windows/Theme.h";
 #else
-  const std::string path = "src/presentation/windows/Theme.h";
+  const std::string path = "src/platform/windows/Theme.h";
 #endif
   std::ifstream in(path);
   EXPECT_TRUE(in.is_open());
