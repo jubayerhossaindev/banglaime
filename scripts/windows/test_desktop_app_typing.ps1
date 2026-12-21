@@ -1410,6 +1410,27 @@ function Test-FirefoxFullSentence {
   [IO.File]::WriteAllText($htmlPath,$html,[Text.UTF8Encoding]::new($false))
   $profileDir=Join-Path $env:RUNNER_TEMP ("suborno-firefox-"+[guid]::NewGuid().ToString("N"))
   New-Item -ItemType Directory -Path $profileDir -Force|Out-Null
+  # Fresh profiles show the Terms of Use / Welcome preonboarding modal,
+  # which steals focus from the local typing page. Seed user.js before the
+  # first launch so no first-run surface appears (verified prefs:
+  # browser.preonboarding.enabled + termsofuse.bypassNotification suppress
+  # the Terms modal on Windows; browser.aboutwelcome.enabled suppresses
+  # about:welcome). This only configures the throwaway test profile; the
+  # typed-text assertion below is unchanged.
+  $userJs=@"
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.preonboarding.enabled", false);
+user_pref("termsofuse.bypassNotification", true);
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
+user_pref("startup.homepage_welcome_url", "");
+user_pref("startup.homepage_welcome_url.additional", "");
+user_pref("browser.rights.3.shown", true);
+user_pref("trailhead.firstrun.didSeeAboutWelcome", true);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.disableResetPrompt", true);
+"@
+  [IO.File]::WriteAllText((Join-Path $profileDir "user.js"),$userJs,[Text.UTF8Encoding]::new($false))
   $startedAt=Get-Date
   try {
     foreach($p in Get-FullSentenceProfiles $profiles) {
