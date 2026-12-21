@@ -224,8 +224,8 @@ public:
 
     if (IsRoot()) {
       if (direction == NavigateDirection_FirstChild || direction == NavigateDirection_LastChild) {
-        const int index = direction == NavigateDirection_FirstChild ? FirstElementIndex()
-                                                                     : LastElementIndex();
+        const int index =
+            direction == NavigateDirection_FirstChild ? FirstElementIndex() : LastElementIndex();
         return index >= 0 ? CreateElement(index, value) : S_OK;
       }
       return S_OK;
@@ -406,9 +406,8 @@ public:
 
     for (size_t i = 0; i < elements_->size(); ++i) {
       if ((*elements_)[i].hwnd == childHwnd) {
-        auto *provider =
-            new (std::nothrow) WindowAutomationProvider(hwnd_, windowName_, elements_,
-                                                        static_cast<int>(i));
+        auto *provider = new (std::nothrow)
+            WindowAutomationProvider(hwnd_, windowName_, elements_, static_cast<int>(i));
         if (provider == nullptr) {
           return E_OUTOFMEMORY;
         }
@@ -466,8 +465,8 @@ private:
 
   int NextElementIndex() const noexcept {
     return elements_ && elementIndex_ + 1 < static_cast<int>(elements_->size())
-               ? elementIndex_ + 1
-               : -1;
+           ? elementIndex_ + 1
+           : -1;
   }
 
   const AccessibilityElement *Element() const noexcept {
