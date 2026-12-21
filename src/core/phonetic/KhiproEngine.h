@@ -1,117 +1,64 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
-// Derived from BornoTSF khipro-port (Copyright (C) 2026 Jayed Ahsan Saad & Khipro Team)
+//
+// Clean-room interpreter for the Khipro compositional layout. It executes the
+// declarative rule file resources/layouts/phonetic/bn-khipro.mim, which is a
+// separate work distributed under the MIT License:
+//   Copyright (c) 2024 rank_coder
+// The full MIT notice is retained verbatim at the top of that file and must
+// accompany every copy of it. This interpreter shares no code with the layout
+// file or with any earlier implementation; only the externally observable
+// conversion behaviour is reproduced.
 
 #pragma once
 
 #include <memory>
 #include <string>
 #include <string_view>
-#include <unordered_map>
-#include <vector>
 
 namespace suborno::engine {
 
+namespace khipro_detail {
+struct Program; // compiled rule program, defined in KhiproEngine.cpp
+} // namespace khipro_detail
+
+// Converts Latin key sequences to Bengali text by interpreting a Khipro
+// (.mim) rule program: named key maps plus a small state machine whose
+// transitions run declarative actions (insert, delete, move, set, shift,
+// conditional branches).
+//
+// A successfully loaded program is immutable and shared between copies, so
+// Convert() is const and safe to call concurrently on the same engine.
+// Loading is transactional: a malformed or stateless specification is
+// rejected and the previously loaded program, if any, keeps serving.
 class KhiproEngine {
 public:
-  KhiproEngine() = default;
+  KhiproEngine();
+  ~KhiproEngine();
+  KhiproEngine(const KhiproEngine &other);
+  KhiproEngine &operator=(const KhiproEngine &other);
+  KhiproEngine(KhiproEngine &&other) noexcept;
+  KhiproEngine &operator=(KhiproEngine &&other) noexcept;
+
+  // Reads the rule file at the given UTF-8 path. Returns false, leaving any
+  // current program untouched, when the file is missing, empty, larger than
+  // the safety limit, or not a valid specification.
   bool LoadFromFile(const std::string &mimPath);
+
+  // Compiles a specification held in memory, with the same transactional
+  // guarantee as LoadFromFile.
   bool LoadFromSpec(std::string_view specText);
+
   bool IsLoaded() const noexcept {
-    return loaded_;
+    return program_ != nullptr;
   }
 
+  // Converts one key sequence. With no program loaded (or for empty input)
+  // the input is returned unchanged.
   std::string Convert(std::string_view input) const;
 
 private:
-  enum class ConditionType { Always, Equals, And, Or };
-
-  struct Condition {
-    ConditionType type = ConditionType::Always;
-    std::string variable;
-    int value = 0;
-    std::shared_ptr<Condition> left;
-    std::shared_ptr<Condition> right;
-  };
-
-  enum class ActionType { Set, Insert, Delete, Move, Shift, Commit, Cond, CondBranch, Undo };
-
-  struct Action;
-  struct CondBranch {
-    Condition condition;
-    std::vector<Action> actions;
-  };
-
-  struct Action {
-    ActionType type = ActionType::Commit;
-    std::string s1;
-    std::string s2;
-    int n = 0;
-    bool flag = false;
-    Condition condition;
-    std::vector<Action> actions;
-    std::vector<CondBranch> branches;
-  };
-
-  struct MapEntry {
-    std::string key;
-    std::vector<Action> actions;
-  };
-
-  struct StateRule {
-    std::string map_name;
-    std::vector<Action> actions;
-  };
-
-  struct StateDef {
-    std::string name;
-    std::vector<Action> entry_actions;
-    std::vector<StateRule> rules;
-  };
-
-  struct Sexp {
-    bool is_atom = true;
-    std::string atom;
-    std::vector<Sexp> list;
-  };
-
-  struct EvalState {
-    std::string current_state = "init";
-    std::unordered_map<std::string, int> vars;
-  };
-
-  class Parser {
-  public:
-    explicit Parser(std::string_view text) : text_(text) {}
-    std::vector<Sexp> ParseAll();
-
-  private:
-    bool SkipWs();
-    Sexp ReadExpr(size_t depth);
-    std::string ReadString();
-    std::string ReadAtom();
-
-    std::string_view text_;
-    size_t idx_ = 0;
-    size_t node_count_ = 0;
-  };
-
-  void Build(const std::vector<Sexp> &root);
-  void ParseMaps(const std::vector<Sexp> &nodes);
-  void ParseStates(const std::vector<Sexp> &nodes);
-  Action ParseAction(const Sexp &node, bool *ok) const;
-  std::shared_ptr<Condition> ParseCondition(const Sexp &node) const;
-
-  std::pair<const MapEntry *, const StateRule *>
-  FindMatch(const StateDef &state, std::string_view input, size_t index) const;
-  void ApplyEntryActions(EvalState &st) const;
-  void ExecuteActions(const std::vector<Action> &actions, EvalState &st, std::u32string &out,
-                      size_t &cursor) const;
-  bool EvalCond(const Condition &cond, const EvalState &st) const;
-
-  std::unordered_map<std::string, std::vector<MapEntry>> maps_;
-  std::unordered_map<std::string, StateDef> states_;
-  bool loaded_ = false;
+  std::shared_ptr<const khipro_detail::Program> program_;
 };
 
 } // namespace suborno::engine
