@@ -8,7 +8,7 @@
 | **BornoTSF** foundation (TSF structure, `BornoPhonetic`, `National`, `Probhat`, `DictionaryLoader`, icons) | Copyright (C) 2026 Jayed Ahsan Saad (`https://github.com/JayedAhsan/BornoTSF`) | `GPL-3.0-or-later` | PASS — attribution & copyright notices preserved |
 | **cppAvroPhonetic** (`AvroPhonetic` transliteration rules) | Copyright (C) 2014-2015 Muhammad Mominul Huque, based on Avro Phonetic by Dr. Mehdi Hasan Khan / OmicronLab | `GPL-3.0-or-later` | PASS — copyright header preserved verbatim |
 | **Khipro MIM specification & engine** (`resources/layouts/bn-khipro.mim`, `KhiproEngine`) | Khipro Team (`bn-khipro.mim`) & BornoTSF `khipro-port` | `GPL-3.0-or-later` | PASS — attribution preserved |
-| **Auto-correct dictionary** (`resources/dictionaries/ac.json`) | BornoTSF / Avro community dictionary | `GPL-3.0-or-later` | PASS |
+| **Auto-correct dictionary** (`resources/dictionaries/ac.json`) | Authored from scratch for Suborno; see `docs/AUTOCORRECT_WORDLIST.md` (previous list had unverified provenance and was replaced) | `GPL-3.0-or-later` | PASS |
 | **Standard C++23 STL & Windows SDK headers** | System / Toolchain libraries | System Library Exception under GPLv3 Section 1 | PASS |
 | **Noto Sans Bengali** (`resources/fonts/NotoSansBengali.ttf`) | Google Fonts / Noto Project Authors | SIL Open Font License 1.1 (`resources/fonts/OFL.txt`) | PASS — original license included |
 | **Boost (`boost::regex`)** | Previously required by BornoTSF | **Removed** (replaced with zero-dependency C++23 implementation) | NOT APPLICABLE |
