@@ -228,7 +228,7 @@ function Add-Result{
  $script:Results.Add([pscustomobject]@{id=$Id;name=$Name;status=$Status;details=$Details;duration_ms=$DurationMs;evidence=@($Evidence)})|Out-Null
  Add-Event "result" ($Id+" "+$Status+": "+$Details)
 }
-function Convert-DipToPixels([int]$v,[int]$dpi){return [int][Math]::Floor((($v*$dpi)+48)/96)}
+function Convert-DipToPixel([int]$v,[int]$dpi){return [int][Math]::Floor((($v*$dpi)+48)/96)}
 function Get-AppWindows([int]$processId){return @([BanglaAuditNative]::WindowsForPid($processId))}
 function Wait-AppWindow([int]$processId,[string]$title,[int]$seconds=25){
  $end=[DateTime]::UtcNow.AddSeconds($seconds)
@@ -248,7 +248,7 @@ function Wait-NoMenu([int]$processId){
 }
 function Invoke-ScreenClick([int]$x,[int]$y){[BanglaAuditNative]::Click($x,$y);Add-Event "mouse-click" "screen=$x,$y"}
 function Invoke-DipClick($w,[int]$x,[int]$y){
- $d=[BanglaAuditNative]::Dpi([long]$w.Hwnd);$sx=[int]$w.Left+(Convert-DipToPixels $x $d);$sy=[int]$w.Top+(Convert-DipToPixels $y $d)
+ $d=[BanglaAuditNative]::Dpi([long]$w.Hwnd);$sx=[int]$w.Left+(Convert-DipToPixel $x $d);$sy=[int]$w.Top+(Convert-DipToPixel $y $d)
  if($sx -lt $w.Left -or $sx -ge $w.Right -or $sy -lt $w.Top -or $sy -ge $w.Bottom){throw "Click $x,$y falls outside $($w.Title)."}
  Invoke-ScreenClick $sx $sy
 }
@@ -691,7 +691,7 @@ function Invoke-SettingsAudit($w){
  for($i=0;$i -lt 10;$i++){
   Invoke-DipClick $w 74 114;Invoke-DipClick $w 305 112
   $m=Wait-Menu $script:CurrentProcess.Id;$d=[BanglaAuditNative]::Dpi([long]$m.Hwnd)
-  $mx=[int]($m.Left+[Math]::Floor($m.Width/2));$my=[int]($m.Top+(Convert-DipToPixels (19+30*$i) $d))
+  $mx=[int]($m.Left+[Math]::Floor($m.Width/2));$my=[int]($m.Top+(Convert-DipToPixel (19+30*$i) $d))
   $shot=Save-WindowShot $m ("settings-theme-menu-"+($i+1).ToString("00")+".png")
   Invoke-ScreenClick $mx $my;Wait-NoMenu $script:CurrentProcess.Id
   $render=Save-WindowShot $w ("settings-theme-"+($i+1).ToString("00")+".png")
@@ -753,22 +753,22 @@ function Invoke-SettingsAudit($w){
   Stop-AppScenario
 }
 function Get-OskKeyPoint($w,[int]$row,[int]$col){
- $dpi=[BanglaAuditNative]::Dpi([long]$w.Hwnd);$margin=Convert-DipToPixels 14 $dpi;$rh=Convert-DipToPixels 38 $dpi;$rg=Convert-DipToPixels 5 $dpi;$gap=Convert-DipToPixels 4 $dpi;$unit=Convert-DipToPixels 44 $dpi
+ $dpi=[BanglaAuditNative]::Dpi([long]$w.Hwnd);$margin=Convert-DipToPixel 14 $dpi;$rh=Convert-DipToPixel 38 $dpi;$rg=Convert-DipToPixel 5 $dpi;$gap=Convert-DipToPixel 4 $dpi;$unit=Convert-DipToPixel 44 $dpi
  $rowsTotal=[int][Math]::Floor((1450*$unit+50)/100)+13*$gap
  $units=@(@(100,100,100,100,100,100,100,100,100,100,100,100,100,150),@(150,100,100,100,100,100,100,100,100,100,100,100,100,100),@(175,100,100,100,100,100,100,100,100,100,100,100,175),@(225,100,100,100,100,100,100,100,100,100,100,225),@(150,1150,150))
  $a=$units[$row];$available=$rowsTotal-($a.Count-1)*$gap;$x=$margin
  for($c=0;$c -le $col;$c++){
   if($c -eq $a.Count-1){$width=$margin+$rowsTotal-$x}else{$width=[int][Math]::Floor(($available*$a[$c]+725)/1450)}
-  if($c -eq $col){$start=(Convert-DipToPixels 36 $dpi)+(Convert-DipToPixels 4 $dpi)+(Convert-DipToPixels 28 $dpi)+(Convert-DipToPixels 8 $dpi);$y=$start+$row*($rh+$rg);return @{x=[int]$w.Left+$x+[int][Math]::Floor($width/2);y=[int]$w.Top+$y+[int][Math]::Floor($rh/2)}}
+  if($c -eq $col){$start=(Convert-DipToPixel 36 $dpi)+(Convert-DipToPixel 4 $dpi)+(Convert-DipToPixel 28 $dpi)+(Convert-DipToPixel 8 $dpi);$y=$start+$row*($rh+$rg);return @{x=[int]$w.Left+$x+[int][Math]::Floor($width/2);y=[int]$w.Top+$y+[int][Math]::Floor($rh/2)}}
   $x+=$width+$gap
  }
  throw "OSK key index invalid."
 }
 function Invoke-OskAudit($w){
  $s=Save-WindowShot $w "osk-default.png";Add-Result "OSK-DEFAULT" "OSK initial rendering" "PASS" "Initial OSK captured." 0 @($s)
- $d=[BanglaAuditNative]::Dpi([long]$w.Hwnd);Invoke-DipClick $w ($w.Width-(Convert-DipToPixels 92 $d)) 20
+ $d=[BanglaAuditNative]::Dpi([long]$w.Hwnd);Invoke-DipClick $w ($w.Width-(Convert-DipToPixel 92 $d)) 20
  $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno On-Screen Keyboard";$d=[BanglaAuditNative]::Dpi([long]$w.Hwnd)
- Invoke-DipClick $w ($w.Width-(Convert-DipToPixels 58 $d)) 20
+ Invoke-DipClick $w ($w.Width-(Convert-DipToPixel 58 $d)) 20
  $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno On-Screen Keyboard"
  Invoke-DipClick $w 62 54;Invoke-DipClick $w 164 54
  $s=Save-WindowShot $w "osk-bangla-mode.png";Add-Result "OSK-SIZE-MODE" "OSK scale and ENG/Bangla controls" "PASS" "Minus/plus and both mode pills were clicked." 0 @($s)
@@ -832,7 +832,7 @@ function Invoke-OskAudit($w){
  finally{try{Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue}catch{Write-Verbose -Message ("Best-effort UIA or cleanup operation failed: "+$_.Exception.Message)}}
  foreach($k in @(@(3,0),@(2,0),@(4,0))){$pt=Get-OskKeyPoint $w $k[0] $k[1];Invoke-ScreenClick $pt.x $pt.y;Invoke-ScreenClick $pt.x $pt.y}
  Add-Result "OSK-MODIFIERS" "OSK Shift, Caps and Ctrl modifier controls" "PASS" "Each sticky modifier received paired click input to return to baseline."
- $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno On-Screen Keyboard";$d=[BanglaAuditNative]::Dpi([long]$w.Hwnd);Invoke-DipClick $w ($w.Width-(Convert-DipToPixels 24 $d)) 20
+ $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno On-Screen Keyboard";$d=[BanglaAuditNative]::Dpi([long]$w.Hwnd);Invoke-DipClick $w ($w.Width-(Convert-DipToPixel 24 $d)) 20
  $n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoOnScreenKeyboard" -and $_.Visible}).Count
  if($n){throw "OSK close control did not hide the window."}
  Add-Result "OSK-CLOSE" "OSK close control" "PASS" "Close hit zone hid the OSK window."
