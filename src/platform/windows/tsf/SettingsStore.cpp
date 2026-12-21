@@ -5,11 +5,16 @@
 #include "Define.h"
 #include "Globals.h"
 #include "RegKey.h"
+#include "SettingsTransaction.h"
 
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <shlobj.h>
 #include <sstream>
+#include <utility>
+#include <variant>
+#include <vector>
 
 namespace suborno::tsf {
 
@@ -74,6 +79,58 @@ std::wstring GetUserSubornoDir() {
     return dir;
   }
   return L"";
+}
+
+// One registry value written by SettingsStore::Save, plus the raw snapshot
+// used to roll it back. The snapshot keeps the original type and bytes so
+// rollback restores exactly what was there before, even if a value was
+// persisted with an unexpected type.
+struct SettingsEntry {
+  const wchar_t *name;
+  std::variant<DWORD, std::wstring> value;
+};
+
+struct RegistryValueSnapshot {
+  DWORD type = REG_NONE;
+  std::vector<BYTE> bytes;
+};
+
+bool SnapshotRegistryValue(HKEY key, const SettingsEntry &entry,
+                           std::optional<RegistryValueSnapshot> &out) {
+  DWORD type = REG_NONE;
+  DWORD bytes = 0;
+  LONG result = RegQueryValueExW(key, entry.name, nullptr, &type, nullptr, &bytes);
+  if (result == ERROR_FILE_NOT_FOUND) {
+    out = std::nullopt;
+    return true;
+  }
+  if (result != ERROR_SUCCESS) {
+    return false;
+  }
+  RegistryValueSnapshot snapshot;
+  snapshot.type = type;
+  snapshot.bytes.resize(bytes);
+  if (bytes > 0) {
+    result =
+        RegQueryValueExW(key, entry.name, nullptr, &snapshot.type, snapshot.bytes.data(), &bytes);
+    if (result != ERROR_SUCCESS) {
+      return false;
+    }
+    snapshot.bytes.resize(bytes);
+  }
+  out = std::move(snapshot);
+  return true;
+}
+
+bool RestoreRegistryValue(HKEY key, const SettingsEntry &entry,
+                          const std::optional<RegistryValueSnapshot> &snapshot) {
+  if (!snapshot.has_value()) {
+    const LONG result = RegDeleteValueW(key, entry.name);
+    return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND;
+  }
+  const BYTE *data = snapshot->bytes.empty() ? nullptr : snapshot->bytes.data();
+  return RegSetValueExW(key, entry.name, 0, snapshot->type, data,
+                        static_cast<DWORD>(snapshot->bytes.size())) == ERROR_SUCCESS;
 }
 
 } // namespace
@@ -185,54 +242,64 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
   if (key.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
     return false;
   }
-  bool ok = true;
-  auto writeBool = [&](const wchar_t *name, bool val) {
-    ok &= (key.SetDword(name, val ? 1u : 0u) == ERROR_SUCCESS);
+
+  // Every value is written as one transaction: the previous values are
+  // captured first and restored on any failure, so a save that fails
+  // part-way never leaves a mix of old and new settings behind (BUG-027).
+  const std::vector<SettingsEntry> entries = {
+      {L"PhoneticCorrection", state.phoneticAutoCorrect ? 1u : 0u},
+      {L"TypingStyle", static_cast<DWORD>(state.typingStyle)},
+      {L"ImeEnabled", state.imeEnabled ? 1u : 0u},
+      {L"CurrentLayout", static_cast<DWORD>(state.currentLayout)},
+      {L"EnabledLayouts", FormatEnabledLayouts(state.enabledLayouts)},
+
+      // General tab
+      {L"RememberLastLayout", state.rememberLastLayout ? 1u : 0u},
+      {L"StartAs", static_cast<DWORD>(state.startAs)},
+      {L"SwitchingMode", static_cast<DWORD>(state.switchingMode)},
+
+      // Interface tab
+      {L"Theme", static_cast<DWORD>(state.theme)},
+      {L"ShowCandidateWindow", state.showCandidateWindow ? 1u : 0u},
+      {L"NextWordPrediction", state.nextWordPrediction ? 1u : 0u},
+      {L"Orientation", static_cast<DWORD>(state.orientation)},
+      {L"FixedHeight", state.fixedHeight ? 1u : 0u},
+      {L"UseOsDefaultBanglaFont", state.useOsDefaultBanglaFont ? 1u : 0u},
+      {L"EnableSlidingEffect", state.enableSlidingEffect ? 1u : 0u},
+      {L"FollowMousePointer", state.followMousePointer ? 1u : 0u},
+      {L"RememberTopbarPosition", state.rememberTopbarPosition ? 1u : 0u},
+
+      // Topbar tab
+      {L"TopbarVisible", state.topbarVisible ? 1u : 0u},
+      {L"TopbarX", static_cast<DWORD>(state.topbarX)},
+      {L"TopbarY", static_cast<DWORD>(state.topbarY)},
+      {L"EnableIdleDimming", state.enableIdleDimming ? 1u : 0u},
+      {L"IdleOpacityPercent", static_cast<DWORD>(state.idleOpacityPercent)},
+      {L"IdleTimeSeconds", static_cast<DWORD>(state.idleTimeSeconds)},
+
+      // Input tab
+      {L"LayoutShortcut", static_cast<DWORD>(state.layoutShortcut)},
+      {L"DisableEncodingShortcut", state.disableEncodingShortcut ? 1u : 0u},
+      {L"MapNumpadToBanglaNumbers", state.mapNumpadToBanglaNumbers ? 1u : 0u},
+      {L"ChangeLocaleToBnBD", state.changeLocaleToBnBD ? 1u : 0u},
+      {L"IgnoreCapsLock", state.ignoreCapsLock ? 1u : 0u},
+      {L"SelectCandidateWithNumbers", state.selectCandidateWithNumbers ? 1u : 0u},
   };
-  auto writeDword = [&](const wchar_t *name, DWORD val) {
-    ok &= (key.SetDword(name, val) == ERROR_SUCCESS);
-  };
 
-  writeBool(L"PhoneticCorrection", state.phoneticAutoCorrect);
-  writeDword(L"TypingStyle", static_cast<DWORD>(state.typingStyle));
-  writeBool(L"ImeEnabled", state.imeEnabled);
-  writeDword(L"CurrentLayout", static_cast<DWORD>(state.currentLayout));
-  ok &= (key.SetString(L"EnabledLayouts", FormatEnabledLayouts(state.enabledLayouts)) ==
-         ERROR_SUCCESS);
-
-  // General tab
-  writeBool(L"RememberLastLayout", state.rememberLastLayout);
-  writeDword(L"StartAs", static_cast<DWORD>(state.startAs));
-  writeDword(L"SwitchingMode", static_cast<DWORD>(state.switchingMode));
-
-  // Interface tab
-  writeDword(L"Theme", static_cast<DWORD>(state.theme));
-  writeBool(L"ShowCandidateWindow", state.showCandidateWindow);
-  writeBool(L"NextWordPrediction", state.nextWordPrediction);
-  writeDword(L"Orientation", static_cast<DWORD>(state.orientation));
-  writeBool(L"FixedHeight", state.fixedHeight);
-  writeBool(L"UseOsDefaultBanglaFont", state.useOsDefaultBanglaFont);
-  writeBool(L"EnableSlidingEffect", state.enableSlidingEffect);
-  writeBool(L"FollowMousePointer", state.followMousePointer);
-  writeBool(L"RememberTopbarPosition", state.rememberTopbarPosition);
-
-  // Topbar tab
-  writeBool(L"TopbarVisible", state.topbarVisible);
-  writeDword(L"TopbarX", static_cast<DWORD>(state.topbarX));
-  writeDword(L"TopbarY", static_cast<DWORD>(state.topbarY));
-  writeBool(L"EnableIdleDimming", state.enableIdleDimming);
-  writeDword(L"IdleOpacityPercent", static_cast<DWORD>(state.idleOpacityPercent));
-  writeDword(L"IdleTimeSeconds", static_cast<DWORD>(state.idleTimeSeconds));
-
-  // Input tab
-  writeDword(L"LayoutShortcut", static_cast<DWORD>(state.layoutShortcut));
-  writeBool(L"DisableEncodingShortcut", state.disableEncodingShortcut);
-  writeBool(L"MapNumpadToBanglaNumbers", state.mapNumpadToBanglaNumbers);
-  writeBool(L"ChangeLocaleToBnBD", state.changeLocaleToBnBD);
-  writeBool(L"IgnoreCapsLock", state.ignoreCapsLock);
-  writeBool(L"SelectCandidateWithNumbers", state.selectCandidateWithNumbers);
-
-  return ok;
+  return ApplySettingsTransaction<SettingsEntry, RegistryValueSnapshot>(
+      entries,
+      [&key](const SettingsEntry &entry, std::optional<RegistryValueSnapshot> &out) {
+        return SnapshotRegistryValue(key.Get(), entry, out);
+      },
+      [&key](const SettingsEntry &entry) {
+        if (const auto *dword = std::get_if<DWORD>(&entry.value)) {
+          return key.SetDword(entry.name, *dword) == ERROR_SUCCESS;
+        }
+        return key.SetString(entry.name, std::get<std::wstring>(entry.value)) == ERROR_SUCCESS;
+      },
+      [&key](const SettingsEntry &entry, const std::optional<RegistryValueSnapshot> &snapshot) {
+        return RestoreRegistryValue(key.Get(), entry, snapshot);
+      });
 }
 
 void SettingsStore::NotifySettingsChanged() {

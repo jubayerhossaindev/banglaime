@@ -71,6 +71,7 @@ add_executable(suborno_tests
   unit/layouts/test_fixed_layouts.cpp
   unit/layouts/test_fixed_layouts_upstream_differential.cpp
   unit/composition/test_composition.cpp
+  unit/settings/test_settings_transaction.cpp
   integration/test_ime_engine.cpp
   integration/test_golden_corpus.cpp
 )

@@ -4,6 +4,7 @@
 #include "AccessibilityProvider.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -629,12 +630,18 @@ public:
     if (!CanInvoke()) {
       return UIA_E_ELEMENTNOTAVAILABLE;
     }
+    if (!IsActionEnabled()) {
+      return UIA_E_ELEMENTNOTENABLED;
+    }
     return ClickElementCenter();
   }
 
   IFACEMETHODIMP Toggle() override {
     if (!CanToggle()) {
       return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!IsActionEnabled()) {
+      return UIA_E_ELEMENTNOTENABLED;
     }
     return ClickElementCenter();
   }
@@ -654,6 +661,9 @@ public:
     if (!CanSelect()) {
       return UIA_E_ELEMENTNOTAVAILABLE;
     }
+    if (!IsActionEnabled()) {
+      return UIA_E_ELEMENTNOTENABLED;
+    }
     return Element()->isSelected ? S_OK : ClickElementCenter();
   }
 
@@ -666,6 +676,9 @@ public:
   IFACEMETHODIMP RemoveFromSelection() override {
     if (!CanSelect()) {
       return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!IsActionEnabled()) {
+      return UIA_E_ELEMENTNOTENABLED;
     }
     // A single-selection control cannot be left with no selection.
     return Element()->isSelected ? UIA_E_INVALIDOPERATION : S_OK;
@@ -708,12 +721,18 @@ public:
     if (!CanExpandCollapse()) {
       return UIA_E_ELEMENTNOTAVAILABLE;
     }
+    if (!IsActionEnabled()) {
+      return UIA_E_ELEMENTNOTENABLED;
+    }
     return Element()->expandState == ExpandCollapseState_Expanded ? S_OK : ClickElementCenter();
   }
 
   IFACEMETHODIMP Collapse() override {
     if (!CanExpandCollapse()) {
       return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!IsActionEnabled()) {
+      return UIA_E_ELEMENTNOTENABLED;
     }
     return Element()->expandState == ExpandCollapseState_Collapsed ? S_OK : ClickElementCenter();
   }
@@ -733,14 +752,23 @@ public:
     if (!CanRangeValue()) {
       return UIA_E_ELEMENTNOTAVAILABLE;
     }
+    if (!IsActionEnabled()) {
+      return UIA_E_ELEMENTNOTENABLED;
+    }
     const AccessibilityElement *element = Element();
     const double clamped = std::clamp(value, element->rangeMinimum, element->rangeMaximum);
     const double span = element->rangeMaximum - element->rangeMinimum;
     const double fraction = span > 0.0 ? (clamped - element->rangeMinimum) / span : 0.0;
     const int width = std::max(1L, element->bounds.right - element->bounds.left);
-    const int x = element->bounds.left + static_cast<int>(fraction * width);
+    // Round, do not truncate: truncation made e.g. SetValue(99) land on 98
+    // for a 112px, 10..100 slider. The offset may equal width at the
+    // maximum; bounds.right is exclusive, so a plain click there misses
+    // the hit test and the slider never reaches its maximum (BUG-007).
+    // DragElementTo presses inside the track and moves to the exact
+    // offset, where the window's own clamping maps width to the maximum.
+    const int xOffset = std::clamp(static_cast<int>(std::lround(fraction * width)), 0, width);
     const int y = element->bounds.top + (element->bounds.bottom - element->bounds.top) / 2;
-    return ClickElementAt(x, y);
+    return DragElementTo(element->bounds.left + xOffset, y);
   }
 
   IFACEMETHODIMP get_Value(double *value) override {
@@ -817,13 +845,49 @@ private:
            element->rangeMaximum > element->rangeMinimum;
   }
 
+  // A disabled element (or a disabled host window) must reject pattern
+  // actions instead of receiving a synthetic click the mouse could never
+  // deliver (BUG-030).
+  bool IsActionEnabled() const noexcept {
+    const AccessibilityElement *element = Element();
+    return element != nullptr && element->enabled && IsWindowEnabled(hwnd_);
+  }
+
   HRESULT ClickElementAt(int x, int y) noexcept {
     if (!IsWindow(hwnd_)) {
       return UIA_E_ELEMENTNOTAVAILABLE;
     }
+    if (!IsActionEnabled()) {
+      return UIA_E_ELEMENTNOTENABLED;
+    }
     const LPARAM position = MAKELPARAM(x, y);
     if (!PostMessageW(hwnd_, WM_LBUTTONDOWN, MK_LBUTTON, position) ||
         !PostMessageW(hwnd_, WM_LBUTTONUP, 0, position)) {
+      return HRESULT_FROM_WIN32(GetLastError());
+    }
+    return S_OK;
+  }
+
+  // Press inside the element, drag to (x, y), release there. Slider drag
+  // handling clamps the move position to the track, so x == bounds.right
+  // (exclusive, unreachable by a plain click) still sets the maximum.
+  HRESULT DragElementTo(int x, int y) noexcept {
+    if (!IsWindow(hwnd_)) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!IsActionEnabled()) {
+      return UIA_E_ELEMENTNOTENABLED;
+    }
+    const AccessibilityElement *element = Element();
+    const int pressX = std::clamp(x, static_cast<int>(element->bounds.left),
+                                  std::max(static_cast<int>(element->bounds.left),
+                                           static_cast<int>(element->bounds.right) - 1));
+    const int pressY = std::clamp(y, static_cast<int>(element->bounds.top),
+                                  std::max(static_cast<int>(element->bounds.top),
+                                           static_cast<int>(element->bounds.bottom) - 1));
+    if (!PostMessageW(hwnd_, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(pressX, pressY)) ||
+        !PostMessageW(hwnd_, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x, y)) ||
+        !PostMessageW(hwnd_, WM_LBUTTONUP, 0, MAKELPARAM(x, y))) {
       return HRESULT_FROM_WIN32(GetLastError());
     }
     return S_OK;

@@ -9,6 +9,7 @@
 #include "tsf/SettingsStore.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <shlobj.h>
@@ -153,17 +154,34 @@ void LayoutEditorWindow::UpdateLivePreview() {
 }
 
 void LayoutEditorWindow::SaveCustomRule() {
-  wchar_t keyBuf[128] = {};
-  wchar_t valBuf[128] = {};
-  GetWindowTextW(edtRuleKey_, keyBuf, ARRAYSIZE(keyBuf));
-  GetWindowTextW(edtRuleVal_, valBuf, ARRAYSIZE(valBuf));
-
-  const std::string key = draw::WideToUtf8(keyBuf);
-  const std::string val = draw::WideToUtf8(valBuf);
   const auto fail = [this](const wchar_t *message) {
     statusText_ = message;
     InvalidateRect(hwnd_, nullptr, FALSE);
   };
+
+  // Read the full edit text dynamically. The previous fixed 128-wchar
+  // buffers silently truncated longer input, so a different rule than the
+  // user typed could be saved without any indication. Overlong input is
+  // now rejected with an explicit message instead of being cut.
+  constexpr int kMaxRuleChars = 512;
+  const auto readEdit = [](HWND edit) {
+    const int length = GetWindowTextLengthW(edit);
+    std::wstring text(static_cast<size_t>(length) + 1U, L'\0');
+    const int copied = GetWindowTextW(edit, text.data(), length + 1);
+    text.resize(static_cast<size_t>(copied < 0 ? 0 : copied));
+    return text;
+  };
+  const std::wstring keyWide = readEdit(edtRuleKey_);
+  const std::wstring valWide = readEdit(edtRuleVal_);
+  if (static_cast<int>(keyWide.size()) > kMaxRuleChars ||
+      static_cast<int>(valWide.size()) > kMaxRuleChars) {
+    fail(L"Rule is too long: Roman key and Bangla replacement must each be at most 512 "
+         L"characters. Nothing was saved.");
+    return;
+  }
+
+  const std::string key = draw::WideToUtf8(keyWide.c_str());
+  const std::string val = draw::WideToUtf8(valWide.c_str());
 
   if (key.empty() || val.empty()) {
     fail(L"Enter both Roman key and Bangla replacement.");
@@ -192,6 +210,22 @@ void LayoutEditorWindow::SaveCustomRule() {
   const std::wstring existingPath =
       suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\ac.json");
   if (!existingPath.empty()) {
+    // Bound the read so a corrupt or hostile oversized file cannot exhaust
+    // memory. The shipped dictionary is ~43 KB; 16 MiB leaves ample room
+    // for legitimate growth while still failing closed with a message.
+    constexpr std::uintmax_t kMaxDictionaryBytes = 16U * 1024U * 1024U;
+    std::error_code sizeError;
+    const std::uintmax_t existingSize =
+        std::filesystem::file_size(std::filesystem::path(existingPath), sizeError);
+    if (sizeError) {
+      fail(L"Unable to read the existing auto-correct dictionary. No changes were saved.");
+      return;
+    }
+    if (existingSize > kMaxDictionaryBytes) {
+      fail(L"The existing auto-correct dictionary is larger than 16 MB and cannot be merged "
+           L"safely. No changes were saved.");
+      return;
+    }
     std::ifstream in(std::filesystem::path(existingPath), std::ios::binary);
     if (!in.is_open()) {
       fail(L"Unable to read the existing auto-correct dictionary. No changes were saved.");
@@ -286,11 +320,11 @@ void LayoutEditorWindow::SaveCustomRule() {
                   L"Re-select Suborno to apply the change. HRESULT: " +
                   std::to_wstring(static_cast<long>(refreshResult));
   } else if (refreshResult == S_FALSE) {
-    statusText_ = L"Saved custom auto-correct rule (" + std::wstring(keyBuf) + L" -> " +
-                  std::wstring(valBuf) + L"). It will apply when Suborno is active.";
+    statusText_ = L"Saved custom auto-correct rule (" + keyWide + L" -> " + valWide +
+                  L"). It will apply when Suborno is active.";
   } else {
-    statusText_ = L"Saved and refreshed custom auto-correct rule (" + std::wstring(keyBuf) +
-                  L" -> " + std::wstring(valBuf) + L")";
+    statusText_ =
+        L"Saved and refreshed custom auto-correct rule (" + keyWide + L" -> " + valWide + L")";
   }
   UpdateLivePreview();
 }
@@ -546,6 +580,49 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
   switch (msg) {
   case WM_ERASEBKGND:
     return 1;
+  case WM_DPICHANGED: {
+    const UINT newDpi = HIWORD(wParam);
+    if (newDpi != 0 && newDpi != self->dpi_) {
+      self->dpi_ = newDpi;
+      self->width_ = draw::DpiScale(560, self->dpi_);
+      self->height_ = draw::DpiScale(450, self->dpi_);
+      self->RebuildFonts();
+      auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
+      self->rcClose_ = {self->width_ - s(38), s(6), self->width_ - s(6), s(38)};
+      int px = s(22);
+      const int pillW = s(96);
+      const int pillH = s(30);
+      for (int i = 0; i < 5; ++i) {
+        self->rcLayoutPills_[i] = {px, s(56), px + pillW, s(56) + pillH};
+        px += pillW + s(8);
+      }
+      self->rcAddRuleBtn_ = {s(438), s(296), self->width_ - s(24), s(326)};
+      self->rcUseLayoutBtn_ = {self->width_ - s(172), self->height_ - s(48), self->width_ - s(24),
+                               self->height_ - s(16)};
+      const auto place = [](HWND child, int x, int y, int w, int h, HFONT font) {
+        if (child) {
+          SetWindowPos(child, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+          SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        }
+      };
+      place(self->edtInput_, s(24), s(124), self->width_ - s(48), s(30), self->fontUi_);
+      place(self->lblRuleKey_, s(24), s(274), s(190), s(18), self->fontUi_);
+      place(self->edtRuleKey_, s(24), s(296), s(190), s(30), self->fontUi_);
+      place(self->lblRuleVal_, s(226), s(274), s(200), s(18), self->fontUi_);
+      place(self->edtRuleVal_, s(226), s(296), s(200), s(30), self->fontBangla_);
+      const auto *suggested = reinterpret_cast<const RECT *>(lParam);
+      if (suggested) {
+        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, self->width_, self->height_,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+      } else {
+        SetWindowPos(hwnd, nullptr, 0, 0, self->width_, self->height_,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+      }
+      draw::ApplyRoundedWindowRegion(hwnd, s(10));
+      InvalidateRect(hwnd, nullptr, TRUE);
+    }
+    return 0;
+  }
   case WM_CTLCOLOREDIT: {
     HDC hdc = reinterpret_cast<HDC>(wParam);
     const auto &pal = suborno::tsf::GetThemePalette(self->settings_.theme);

@@ -33,6 +33,10 @@ struct AccessibilityElement {
   // Pattern state for virtual (owner-drawn) controls. The provider exposes
   // Toggle/SelectionItem/ExpandCollapse/RangeValue only when the matching
   // flag or control type says the control really has that semantics.
+  // toggleable describes the control kind, not its current state: a
+  // checkable control must set it whether checked or not, otherwise the
+  // Toggle pattern appears and disappears with state (BUG-029). Producers
+  // must not derive it from the checked value.
   bool toggleable = false;
   bool toggleState = false;
   bool selectable = false;

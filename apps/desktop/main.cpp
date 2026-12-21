@@ -525,7 +525,7 @@ private:
     const bool isTrad = (settings_.typingStyle == TypingStyle::Traditional);
 
     std::vector<suborno::app::ThemedMenuItem> items{
-        suborno::app::ThemedMenuItem::Action(T_SHOW_TOPBAR, L"Show Topbar",
+        suborno::app::ThemedMenuItem::Toggle(T_SHOW_TOPBAR, L"Show Topbar",
                                              settings_.topbarVisible),
         suborno::app::ThemedMenuItem::Action(T_SYNCTYPE, L"SyncType"),
         suborno::app::ThemedMenuItem::Submenu(
@@ -564,9 +564,9 @@ private:
         suborno::app::ThemedMenuItem::Submenu(
             L"Suggestion Bar",
             {
-                suborno::app::ThemedMenuItem::Action(T_SUGG_BAR, L"Show Suggestion Bar",
+                suborno::app::ThemedMenuItem::Toggle(T_SUGG_BAR, L"Show Suggestion Bar",
                                                      settings_.showCandidateWindow),
-                suborno::app::ThemedMenuItem::Action(T_NEXT_WORD, L"Next Word Prediction",
+                suborno::app::ThemedMenuItem::Toggle(T_NEXT_WORD, L"Next Word Prediction",
                                                      settings_.nextWordPrediction),
             }),
         suborno::app::ThemedMenuItem::Action(T_SETTINGS, L"Settings..."),

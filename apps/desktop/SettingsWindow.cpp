@@ -840,22 +840,30 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         break;
       case Z_DD_START_AS:
         element.expandable = true;
+        element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
+                                                               : ExpandCollapseState_Collapsed;
         element.name +=
             L": " + draw::Utf8ToWide(suborno::engine::StartAsDisplayName(self->draft_.startAs));
         break;
       case Z_DD_THEME:
         element.expandable = true;
+        element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
+                                                               : ExpandCollapseState_Collapsed;
         element.name +=
             L": " + draw::Utf8ToWide(suborno::engine::ThemeDisplayName(self->draft_.theme));
         break;
       case Z_DD_ORIENTATION:
         element.expandable = true;
+        element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
+                                                               : ExpandCollapseState_Collapsed;
         element.name +=
             L": " +
             draw::Utf8ToWide(suborno::engine::OrientationDisplayName(self->draft_.orientation));
         break;
       case Z_DD_SHORTCUT:
         element.expandable = true;
+        element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
+                                                               : ExpandCollapseState_Collapsed;
         element.name +=
             L": " +
             draw::Utf8ToWide(suborno::engine::ShortcutDisplayName(self->draft_.layoutShortcut));

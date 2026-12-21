@@ -178,12 +178,15 @@ public:
   }
 };
 
+// Returns an empty string when no usable LAN address exists (offline).
+// The loopback address must never be presented as a pairing IP: another
+// device cannot reach this machine through 127.0.0.1.
 std::wstring DetectLocalIpv4() {
   WSADATA wsa{};
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
-    return L"127.0.0.1";
+    return {};
   }
-  std::wstring bestIp = L"127.0.0.1";
+  std::wstring bestIp;
   char host[256] = {};
   if (gethostname(host, sizeof(host)) == 0) {
     addrinfo hints{};
@@ -239,6 +242,14 @@ void SyncTypeWindow::RefreshNetworkInfo() {
 void SyncTypeWindow::CopyIpToClipboard() {
   copiedFeedback_ = false;
   copyFailedFeedback_ = false;
+
+  if (localIp_.empty()) {
+    // Offline: there is no pairing address to copy. Do not put a loopback
+    // or placeholder address on the clipboard.
+    copyFailedFeedback_ = true;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    return;
+  }
 
   if (!OpenClipboard(hwnd_)) {
     copyFailedFeedback_ = true;
@@ -378,15 +389,20 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
     InflateRect(&xr, -s(9), -s(9));
     draw::DrawCrossIcon(hdc, xr, pal.textSecondary);
 
+    const bool offline = localIp_.empty();
+
     // Header instruction lines matching Screenshot 21
     SelectObject(hdc, fontBody_);
     RECT r1{s(20), s(52), width_ - s(20), s(98)};
-    DrawTextW(hdc, L"Open Suborno SyncType and scan QR\nor enter IP:", -1, &r1,
-              DT_CENTER | DT_NOPREFIX);
+    DrawTextW(hdc,
+              offline ? L"No local network connection.\nConnect to Wi-Fi or LAN, then reopen:"
+                      : L"Open Suborno SyncType and scan QR\nor enter IP:",
+              -1, &r1, DT_CENTER | DT_NOPREFIX);
 
     SelectObject(hdc, fontIp_);
     RECT rIp{s(20), s(98), width_ - s(20), s(126)};
-    DrawTextW(hdc, localIp_.c_str(), -1, &rIp, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, offline ? L"Offline" : localIp_.c_str(), -1, &rIp,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     // Crisp White QR Card (25x25 modules + 2-module quiet zone)
     const int qrBoxSz = s(203); // 29 * 7 at 96 DPI
@@ -397,7 +413,15 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
     FillRect(hdc, &qrBg, whiteBr);
     DeleteObject(whiteBr);
 
-    const std::string payload = "suborno://" + draw::WideToUtf8(localIp_) + ":8765";
+    if (offline) {
+      SelectObject(hdc, fontBody_);
+      SetTextColor(hdc, RGB(90, 90, 90));
+      DrawTextW(hdc, L"QR unavailable\nwhile offline", -1, &qrBg,
+                DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+      SetTextColor(hdc, pal.textPrimary);
+    }
+    const std::string payload =
+        offline ? std::string{} : "suborno://" + draw::WideToUtf8(localIp_) + ":8765";
     const auto modules = QrVersion2Encoder::Encode(payload);
     const int totalUnits = QrVersion2Encoder::kSize + 4; // 2px quiet zone each side
     const int cellPx = std::max(1, qrBoxSz / totalUnits);
@@ -424,8 +448,10 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
     SelectObject(hdc, fontBody_);
     draw::FillRoundRect(hdc, rcCopyBtn_, s(6), (hoverId_ == 2) ? pal.surfaceHover : pal.surfaceBg,
                         pal.border, 1);
-    const wchar_t *copyLabel =
-        copiedFeedback_ ? L"Copied!" : (copyFailedFeedback_ ? L"Copy failed" : L"Copy IP");
+    const wchar_t *copyLabel = offline               ? L"Offline"
+                               : copiedFeedback_     ? L"Copied!"
+                               : copyFailedFeedback_ ? L"Copy failed"
+                                                     : L"Copy IP";
     DrawTextW(hdc, copyLabel, -1, &rcCopyBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdc, oldF);
@@ -450,14 +476,17 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     // elements a screen reader user cannot read the address they are meant
     // to type, nor learn whether copying succeeded.
     auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
-    const std::wstring status = self->copiedFeedback_       ? L"IP address copied"
+    const bool offline = self->localIp_.empty();
+    const std::wstring status = offline                 ? L"Offline, no local network connection"
+                                : self->copiedFeedback_ ? L"IP address copied"
                                 : self->copyFailedFeedback_ ? L"Copy failed"
                                                             : L"Copy IP address ready";
     const std::vector<AccessibilityElement> elements{
         {1, L"Close SyncType", self->rcClose_, UIA_ButtonControlTypeId},
         {2, L"Copy local IP address", self->rcCopyBtn_, UIA_ButtonControlTypeId},
         {3,
-         L"Local IP address " + self->localIp_,
+         offline ? std::wstring{L"No local IP address, device is offline"}
+                 : L"Local IP address " + self->localIp_,
          {s(20), s(98), self->width_ - s(20), s(126)},
          UIA_TextControlTypeId,
          true,
@@ -478,6 +507,30 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
   switch (msg) {
   case WM_ERASEBKGND:
     return 1;
+  case WM_DPICHANGED: {
+    const UINT newDpi = HIWORD(wParam);
+    if (newDpi != 0 && newDpi != self->dpi_) {
+      self->dpi_ = newDpi;
+      self->width_ = draw::DpiScale(360, self->dpi_);
+      self->height_ = draw::DpiScale(410, self->dpi_);
+      self->RebuildFonts();
+      auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
+      self->rcClose_ = {self->width_ - s(38), s(4), self->width_ - s(6), s(36)};
+      self->rcCopyBtn_ = {self->width_ / 2 - s(56), self->height_ - s(46), self->width_ / 2 + s(56),
+                          self->height_ - s(16)};
+      const auto *suggested = reinterpret_cast<const RECT *>(lParam);
+      if (suggested) {
+        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, self->width_, self->height_,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+      } else {
+        SetWindowPos(hwnd, nullptr, 0, 0, self->width_, self->height_,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+      }
+      draw::ApplyRoundedWindowRegion(hwnd, s(10));
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  }
   case WM_MOUSEMOVE: {
     if (self->dragging_) {
       POINT cur{};

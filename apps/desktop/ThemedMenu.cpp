@@ -275,11 +275,22 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         // Checked/radio items and submenu parents must expose their state,
         // not just their label: Toggle for check marks, SelectionItem for
         // radio groups, ExpandCollapse for items that open a submenu.
-        element.toggleable = item.checked && !item.radio;
+        // toggleable comes from the item kind (checkable), never from the
+        // current checked state, or the Toggle pattern would vanish when
+        // the item is unchecked (BUG-029).
+        element.toggleable = item.checkable && !item.radio;
         element.toggleState = item.checked;
         element.selectable = item.radio;
         element.isSelected = item.radio && item.checked;
         element.expandable = !item.children.empty();
+        // A submenu is expanded only while the next menu level actually
+        // shows this item's children (same identity check as
+        // OpenSubmenuIfNeeded); otherwise it is collapsed.
+        const size_t childDepth = static_cast<size_t>(lvl->depth + 1);
+        element.expandState = (element.expandable && st.levels.size() > childDepth &&
+                               st.levels[childDepth]->items == &item.children)
+                                  ? ExpandCollapseState_Expanded
+                                  : ExpandCollapseState_Collapsed;
         elements.push_back(std::move(element));
       }
     }

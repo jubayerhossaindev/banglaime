@@ -372,6 +372,31 @@ LRESULT CALLBACK AboutWindow::ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
   }
 
   switch (msg) {
+  case WM_DPICHANGED: {
+    const UINT newDpi = HIWORD(wParam);
+    if (newDpi != 0 && newDpi != self->dpi_) {
+      self->dpi_ = newDpi;
+      self->width_ = draw::DpiScale(480, self->dpi_);
+      self->height_ = draw::DpiScale(400, self->dpi_);
+      self->RebuildFonts();
+      if (self->hwndViewerLabel_) {
+        SendMessageW(self->hwndViewerLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(self->fontSmall_),
+                     TRUE);
+      }
+      if (self->hwndViewerEdit_) {
+        SendMessageW(self->hwndViewerEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(self->fontSmall_),
+                     TRUE);
+      }
+    }
+    const auto *suggested = reinterpret_cast<const RECT *>(lParam);
+    if (suggested) {
+      SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
+                   suggested->right - suggested->left, suggested->bottom - suggested->top,
+                   SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    InvalidateRect(hwnd, nullptr, TRUE);
+    return 0;
+  }
   case WM_SIZE: {
     const int clientWidth = LOWORD(lParam);
     const int clientHeight = HIWORD(lParam);
@@ -429,6 +454,36 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
   switch (msg) {
   case WM_ERASEBKGND:
     return 1;
+  case WM_DPICHANGED: {
+    const UINT newDpi = HIWORD(wParam);
+    if (newDpi != 0 && newDpi != self->dpi_) {
+      self->dpi_ = newDpi;
+      self->width_ = draw::DpiScale(480, self->dpi_);
+      self->height_ = draw::DpiScale(400, self->dpi_);
+      self->RebuildFonts();
+      auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
+      self->rcClose_ = {self->width_ - s(38), s(6), self->width_ - s(6), s(38)};
+      self->rcCheckUpdate_ = {self->width_ - s(172), s(10), self->width_ - s(48), s(36)};
+      const int btnW = s(176);
+      const int btnH = s(36);
+      const int gap = s(16);
+      const int bx = (self->width_ - (btnW * 2 + gap)) / 2;
+      const int by = self->height_ - s(56);
+      self->rcLicenseBtn_ = {bx, by, bx + btnW, by + btnH};
+      self->rcOssBtn_ = {bx + btnW + gap, by, bx + btnW + gap + btnW, by + btnH};
+      const auto *suggested = reinterpret_cast<const RECT *>(lParam);
+      if (suggested) {
+        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, self->width_, self->height_,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+      } else {
+        SetWindowPos(hwnd, nullptr, 0, 0, self->width_, self->height_,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+      }
+      draw::ApplyRoundedWindowRegion(hwnd, s(10));
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  }
   case WM_MOUSEMOVE: {
     if (self->dragging_) {
       POINT cur{};

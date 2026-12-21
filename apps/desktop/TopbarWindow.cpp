@@ -323,9 +323,9 @@ void TopbarWindow::HandleZoneClick(Zone z) {
         ThemedMenuItem::Submenu(
             L"Suggestion Bar",
             {
-                ThemedMenuItem::Action(CMD_SUGG_SHOW, L"Show Suggestion Bar",
+                ThemedMenuItem::Toggle(CMD_SUGG_SHOW, L"Show Suggestion Bar",
                                        settings_.showCandidateWindow),
-                ThemedMenuItem::Action(CMD_SUGG_NEXT_WORD, L"Next Word Prediction",
+                ThemedMenuItem::Toggle(CMD_SUGG_NEXT_WORD, L"Next Word Prediction",
                                        settings_.nextWordPrediction),
             }),
         ThemedMenuItem::Submenu(
