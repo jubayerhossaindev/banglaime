@@ -3,8 +3,8 @@
 
 #include "test_framework.h"
 
+#include <charconv>
 #include <cmath>
-#include <cstdio>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -70,11 +70,25 @@ std::vector<std::vector<Rgb>> ParsePalettes(const std::string &text) {
     std::vector<Rgb> colors;
     size_t rgbPos = 0;
     while ((rgbPos = body.find("RGB(", rgbPos)) != std::string::npos) {
-      int r = 0;
-      int g = 0;
-      int b = 0;
-      EXPECT_TRUE(std::sscanf(body.c_str() + rgbPos, "RGB(%d, %d, %d)", &r, &g, &b) == 3);
-      colors.push_back({r, g, b});
+      // Manual parse: std::sscanf is deprecated by the MSVC CRT
+      // (C4996), which /WX turns into a Windows build failure.
+      const char *cursor = body.c_str() + rgbPos + 4;
+      const char *const end = body.c_str() + body.size();
+      int channels[3] = {0, 0, 0};
+      for (int i = 0; i < 3; ++i) {
+        while (cursor < end && *cursor == ' ') {
+          ++cursor;
+        }
+        const auto parsed = std::from_chars(cursor, end, channels[i]);
+        EXPECT_TRUE(parsed.ec == std::errc{} && channels[i] >= 0 && channels[i] <= 255);
+        cursor = parsed.ptr;
+        while (cursor < end && *cursor == ' ') {
+          ++cursor;
+        }
+        EXPECT_TRUE(cursor < end && *cursor == (i < 2 ? ',' : ')'));
+        ++cursor;
+      }
+      colors.push_back({channels[0], channels[1], channels[2]});
       rgbPos += 4;
     }
     palettes.push_back(colors);
