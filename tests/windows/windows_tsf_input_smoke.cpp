@@ -7,7 +7,6 @@
 
 #include <richedit.h>
 
-#include <array>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -160,15 +159,50 @@ bool SendAsciiCharacter(char character, HKL keyboardLayout) {
          static_cast<UINT>(inputs.size());
 }
 
+// In a test-case input, ' ' is VK_SPACE, '\n' is VK_RETURN and '\b' is
+// VK_BACK; every other character goes through VkKeyScanExW, which also covers
+// the backslash key (VK_OEM_5 on the US layout).
 bool SendText(const char *asciiText, HKL keyboardLayout) {
   for (const char *current = asciiText; *current != '\0'; ++current) {
-    const bool sent =
-        (*current == ' ') ? SendVirtualKey(VK_SPACE) : SendAsciiCharacter(*current, keyboardLayout);
+    bool sent = false;
+    switch (*current) {
+    case ' ':
+      sent = SendVirtualKey(VK_SPACE);
+      break;
+    case '\n':
+      sent = SendVirtualKey(VK_RETURN);
+      break;
+    case '\b':
+      sent = SendVirtualKey(VK_BACK);
+      break;
+    default:
+      sent = SendAsciiCharacter(*current, keyboardLayout);
+      break;
+    }
     if (!sent)
       return false;
     PumpMessages(35);
   }
   return true;
+}
+
+// Rich Edit may report a forwarded Return as "\r\n" or a bare "\r" depending
+// on the control version; collapse both to "\n" so the expected text pins
+// exactly one newline (no lost or doubled line break) without depending on
+// that representation detail.
+std::wstring NormalizeNewlines(const std::wstring &text) {
+  std::wstring normalized;
+  normalized.reserve(text.size());
+  for (size_t index = 0; index < text.size(); ++index) {
+    if (text[index] == L'\r') {
+      normalized.push_back(L'\n');
+      if (index + 1 < text.size() && text[index + 1] == L'\n')
+        ++index;
+    } else {
+      normalized.push_back(text[index]);
+    }
+  }
+  return normalized;
 }
 
 std::wstring ReadControlText(HWND editControl) {
@@ -283,7 +317,7 @@ bool RunLayoutTest(HWND hostWindow, HWND editControl, HKL keyboardLayout,
   }
 
   PumpMessages(500);
-  const std::wstring actual = ReadControlText(editControl);
+  const std::wstring actual = NormalizeNewlines(ReadControlText(editControl));
   if (actual != testCase.expected) {
     DumpServiceDiagnostics();
     std::cerr << "[FAIL] layout=";
@@ -417,13 +451,38 @@ int wmain() {
     return 1;
   }
 
-  const std::array<LayoutTestCase, 5> testCases = {{
+  const LayoutTestCase testCases[] = {
       {&suborno::tsf::GuidProfileSuborno, "Borno Phonetic", "ami ", L"আমি "},
       {&suborno::tsf::GuidProfileAvroPhonetic, "Avro Phonetic", "bangla ", L"বাংলা "},
       {&suborno::tsf::GuidProfileKhipro, "Khipro", "baxla ", L"বাংলা "},
       {&suborno::tsf::GuidProfileNational, "National (Jatiyo)", "hfQVf ", L"বাংলা "},
       {&suborno::tsf::GuidProfileProbhat, "Probhat", "baLla ", L"বাংলা "},
-  }};
+      // Borno literal-backslash escaping through the real TSF composition
+      // path (VK_OEM_5 translation, composition, candidate commit). Expected
+      // text mirrors the engine unit cases in
+      // tests/unit/phonetic/test_borno_phonetic.cpp and the spec in
+      // docs/KEYBOARD_LAYOUTS.md; Avro has no such escape spec, so no Avro
+      // case is pinned here.
+      {&suborno::tsf::GuidProfileSuborno, "Borno single backslash stays literal", "ami\\ ",
+       L"আমি\\ "},
+      {&suborno::tsf::GuidProfileSuborno, "Borno double backslash escapes to ASCII",
+       "english\\\\ ", L"english "},
+      {&suborno::tsf::GuidProfileSuborno, "Borno double backslash mid-token", "a\\\\ami ",
+       L"aআমি "},
+      {&suborno::tsf::GuidProfileSuborno, "Borno backspace removes escape backslash",
+       "ami\\\b ", L"আমি "},
+      // Return-key forwarding: while composing (candidate window open when
+      // enabled), Return must commit the selected candidate and then be
+      // forwarded so the editor inserts exactly one newline. Typing after
+      // the newline proves the caret landed on the next line and composition
+      // resumes. A Return with no composition must pass through untouched.
+      {&suborno::tsf::GuidProfileSuborno, "Borno Return commits composition and forwards newline",
+       "ami\n", L"আমি\n"},
+      {&suborno::tsf::GuidProfileSuborno, "Borno typing continues after forwarded Return",
+       "ami\nami ", L"আমি\nআমি "},
+      {&suborno::tsf::GuidProfileSuborno, "Borno Return without composition is a plain newline",
+       "\n", L"\n"},
+  };
 
   bool passed = true;
   for (const auto &testCase : testCases) {
@@ -439,7 +498,8 @@ int wmain() {
   CoUninitialize();
 
   if (passed) {
-    std::cout << "[PASS] All five BornoTSF-style Suborno TSF profiles typed in Rich Edit 4.1.\n";
+    std::cout << "[PASS] All five BornoTSF-style Suborno TSF profiles, Borno backslash "
+                 "escaping and Return forwarding typed in Rich Edit 4.1.\n";
     exitCode = 0;
   }
   return exitCode;
