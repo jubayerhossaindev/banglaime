@@ -1,114 +1,163 @@
+// Copyright (C) 2026 Jubayer Hossain
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 Suborno IME Authors
-// Derived from BornoTSF RegKey (Copyright (C) 2026 Jayed Ahsan Saad)
 
 #include "RegKey.h"
 
+#include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace suborno::tsf {
 
-LONG RegKey::Create(HKEY parent, const wchar_t *subKey, REGSAM samDesired) {
-  HKEY newKey = nullptr;
-  const LONG res = RegCreateKeyExW(parent, subKey, 0, nullptr, REG_OPTION_NON_VOLATILE, samDesired,
-                                   nullptr, &newKey, nullptr);
-  if (res == ERROR_SUCCESS) {
-    Close();
-    key_ = newKey;
+RegKey::~RegKey() {
+  if (handle_ != nullptr) {
+    RegCloseKey(handle_);
   }
-  return res;
+}
+
+bool RegKey::IsOpen() const noexcept {
+  return handle_ != nullptr;
+}
+
+HKEY RegKey::Get() const noexcept {
+  return handle_;
+}
+
+LONG RegKey::Create(HKEY parent, const wchar_t *subKey, REGSAM samDesired) {
+  HKEY created = nullptr;
+  const LONG result = RegCreateKeyExW(parent, subKey, 0, nullptr, REG_OPTION_NON_VOLATILE,
+                                      samDesired, nullptr, &created, nullptr);
+  if (result != ERROR_SUCCESS) {
+    return result;
+  }
+  if (handle_ != nullptr) {
+    RegCloseKey(handle_);
+  }
+  handle_ = created;
+  return ERROR_SUCCESS;
 }
 
 LONG RegKey::Open(HKEY parent, const wchar_t *subKey, REGSAM samDesired) {
-  HKEY newKey = nullptr;
-  const LONG res = RegOpenKeyExW(parent, subKey, 0, samDesired, &newKey);
-  if (res == ERROR_SUCCESS) {
-    Close();
-    key_ = newKey;
+  HKEY opened = nullptr;
+  const LONG result = RegOpenKeyExW(parent, subKey, 0, samDesired, &opened);
+  if (result != ERROR_SUCCESS) {
+    return result;
   }
-  return res;
+  if (handle_ != nullptr) {
+    RegCloseKey(handle_);
+  }
+  handle_ = opened;
+  return ERROR_SUCCESS;
 }
 
 LONG RegKey::Close() {
-  LONG res = ERROR_SUCCESS;
-  if (key_ != nullptr) {
-    res = RegCloseKey(key_);
-    key_ = nullptr;
+  if (handle_ == nullptr) {
+    return ERROR_SUCCESS;
   }
-  return res;
+  const HKEY closing = handle_;
+  handle_ = nullptr;
+  return RegCloseKey(closing);
 }
 
 LONG RegKey::QueryString(const wchar_t *valueName, std::wstring &outValue) const {
-  if (!key_)
+  if (handle_ == nullptr) {
     return ERROR_INVALID_HANDLE;
-  DWORD type = REG_NONE;
-  DWORD bytes = 0;
-  LONG res = RegQueryValueExW(key_, valueName, nullptr, &type, nullptr, &bytes);
-  if (res != ERROR_SUCCESS)
-    return res;
-  if (type != REG_SZ && type != REG_EXPAND_SZ)
+  }
+
+  DWORD type = 0;
+  DWORD byteCount = 0;
+  LONG result = RegQueryValueExW(handle_, valueName, nullptr, &type, nullptr, &byteCount);
+  if (result != ERROR_SUCCESS) {
+    return result;
+  }
+  if (type != REG_SZ && type != REG_EXPAND_SZ) {
     return ERROR_INVALID_DATA;
-  if (bytes == 0) {
+  }
+  if (byteCount == 0) {
     outValue.clear();
     return ERROR_SUCCESS;
   }
-  std::vector<wchar_t> buf((bytes / sizeof(wchar_t)) + 1, L'\0');
-  res = RegQueryValueExW(key_, valueName, nullptr, &type, reinterpret_cast<LPBYTE>(buf.data()),
-                         &bytes);
-  if (res != ERROR_SUCCESS)
-    return res;
-  outValue.assign(buf.data());
+
+  std::vector<unsigned char> buffer(byteCount);
+  DWORD actualBytes = byteCount;
+  result = RegQueryValueExW(handle_, valueName, nullptr, &type, buffer.data(), &actualBytes);
+  if (result != ERROR_SUCCESS) {
+    return result;
+  }
+  if (type != REG_SZ && type != REG_EXPAND_SZ) {
+    return ERROR_INVALID_DATA;
+  }
+
+  const std::size_t charCount = actualBytes / sizeof(wchar_t);
+  const auto *chars = reinterpret_cast<const wchar_t *>(buffer.data());
+  std::wstring value(chars, charCount);
+  const std::size_t terminator = value.find(L'\0');
+  if (terminator != std::wstring::npos) {
+    value.resize(terminator);
+  }
+  outValue = std::move(value);
   return ERROR_SUCCESS;
 }
 
 LONG RegKey::SetString(const wchar_t *valueName, const std::wstring &value, DWORD type) const {
-  if (!key_)
+  if (handle_ == nullptr) {
     return ERROR_INVALID_HANDLE;
-  const DWORD bytes = static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t));
-  return RegSetValueExW(key_, valueName, 0, type, reinterpret_cast<const BYTE *>(value.c_str()),
-                        bytes);
+  }
+  const auto byteCount = static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t));
+  const auto *bytes = reinterpret_cast<const unsigned char *>(value.c_str());
+  return RegSetValueExW(handle_, valueName, 0, type, bytes, byteCount);
 }
 
 LONG RegKey::QueryDword(const wchar_t *valueName, DWORD &outValue) const {
-  if (!key_)
+  if (handle_ == nullptr) {
     return ERROR_INVALID_HANDLE;
-  DWORD type = REG_NONE;
-  DWORD bytes = sizeof(DWORD);
-  const LONG res = RegQueryValueExW(key_, valueName, nullptr, &type,
-                                    reinterpret_cast<LPBYTE>(&outValue), &bytes);
-  if (res != ERROR_SUCCESS)
-    return res;
-  if (type != REG_DWORD || bytes != sizeof(DWORD))
+  }
+  DWORD type = 0;
+  DWORD byteCount = sizeof(DWORD);
+  const LONG result = RegQueryValueExW(handle_, valueName, nullptr, &type,
+                                       reinterpret_cast<unsigned char *>(&outValue), &byteCount);
+  if (result != ERROR_SUCCESS) {
+    return result;
+  }
+  if (type != REG_DWORD || byteCount != sizeof(DWORD)) {
     return ERROR_INVALID_DATA;
+  }
   return ERROR_SUCCESS;
 }
 
 LONG RegKey::SetDword(const wchar_t *valueName, DWORD value) const {
-  if (!key_)
+  if (handle_ == nullptr) {
     return ERROR_INVALID_HANDLE;
-  return RegSetValueExW(key_, valueName, 0, REG_DWORD, reinterpret_cast<const BYTE *>(&value),
-                        sizeof(DWORD));
+  }
+  return RegSetValueExW(handle_, valueName, 0, REG_DWORD,
+                        reinterpret_cast<const unsigned char *>(&value), sizeof(value));
 }
 
 LONG RegKey::RecurseDeleteKey(HKEY parent, const wchar_t *subKey) {
-  RegKey key;
-  LONG res = key.Open(parent, subKey, KEY_READ | KEY_WRITE);
-  if (res == ERROR_FILE_NOT_FOUND)
-    return ERROR_SUCCESS;
-  if (res != ERROR_SUCCESS)
-    return res;
-
-  wchar_t child[256] = {};
-  DWORD childLen = ARRAYSIZE(child);
-  while (RegEnumKeyExW(key.Get(), 0, child, &childLen, nullptr, nullptr, nullptr, nullptr) ==
-         ERROR_SUCCESS) {
-    child[ARRAYSIZE(child) - 1] = L'\0';
-    res = RecurseDeleteKey(key.Get(), child);
-    if (res != ERROR_SUCCESS)
-      return res;
-    childLen = ARRAYSIZE(child);
+  RegKey target;
+  const LONG openResult = target.Open(parent, subKey, KEY_READ | KEY_WRITE);
+  if (openResult != ERROR_SUCCESS) {
+    return openResult == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : openResult;
   }
-  key.Close();
+
+  // Repeatedly take the first remaining child so deletions do not disturb
+  // the enumeration position. A listing failure other than "no more items"
+  // is not reported on its own; the deletion attempt below decides.
+  for (;;) {
+    wchar_t childName[256];
+    DWORD childNameLength = static_cast<DWORD>(sizeof(childName) / sizeof(childName[0]));
+    const LONG enumResult = RegEnumKeyExW(target.Get(), 0, childName, &childNameLength, nullptr,
+                                          nullptr, nullptr, nullptr);
+    if (enumResult != ERROR_SUCCESS) {
+      break;
+    }
+    const LONG deleteResult = RecurseDeleteKey(target.Get(), childName);
+    if (deleteResult != ERROR_SUCCESS) {
+      return deleteResult;
+    }
+  }
+
+  target.Close();
   return RegDeleteKeyW(parent, subKey);
 }
 
