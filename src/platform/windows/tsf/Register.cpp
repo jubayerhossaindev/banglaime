@@ -6,11 +6,10 @@
 #include "Globals.h"
 #include "Private.h"
 #include "RegKey.h"
-#include "SettingsStore.h"
 
-#include <algorithm>
 #include <array>
 #include <cwchar>
+#include <span>
 #include <string>
 
 namespace suborno::tsf {
@@ -28,27 +27,26 @@ const std::array<GUID, 7> kSupportCategories = {
     GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
 };
 
-struct ProfileItem {
-  const GUID *guid;
-  const wchar_t *description;
-  suborno::engine::LayoutId layout;
+// Single-profile design: only GuidProfileSuborno is registered, described as
+// "Suborno IME" under English (US) 0x0409. The internal layout (Borno, Avro,
+// Khipro, National, Probhat) is selected from the per-user registry settings,
+// not by switching TSF profiles.
+constexpr wchar_t kProfileDescription[] = L"Suborno IME";
+
+// Legacy per-layout profiles from older installs. Registration unregisters
+// these (upgrade cleanup) and unregistration removes all five GUIDs, so no
+// stale profile can survive an upgrade or an uninstall.
+constexpr std::array<const GUID *, 4> kLegacyProfileGuids = {
+    &GuidProfileAvroPhonetic,
+    &GuidProfileKhipro,
+    &GuidProfileNational,
+    &GuidProfileProbhat,
 };
 
-constexpr std::array<ProfileItem, 5> kProfileItems = {{
-    {&GuidProfileSuborno, L"Suborno - Borno Phonetic", suborno::engine::LayoutId::BornoPhonetic},
-    {&GuidProfileAvroPhonetic, L"Suborno - Avro Phonetic", suborno::engine::LayoutId::AvroPhonetic},
-    {&GuidProfileKhipro, L"Suborno - Khipro", suborno::engine::LayoutId::Khipro},
-    {&GuidProfileNational, L"Suborno - National (Jatiyo)", suborno::engine::LayoutId::National},
-    {&GuidProfileProbhat, L"Suborno - Probhat", suborno::engine::LayoutId::Probhat},
-}};
-
-bool IsLayoutEnabled(const suborno::engine::SettingsState &settings,
-                     suborno::engine::LayoutId layout) {
-  if (settings.enabledLayouts.empty()) {
-    return layout == suborno::engine::LayoutId::BornoPhonetic;
-  }
-  return std::ranges::find(settings.enabledLayouts, layout) != settings.enabledLayouts.end();
-}
+constexpr std::array<const GUID *, 5> kAllProfileGuids = {
+    &GuidProfileSuborno,  &GuidProfileAvroPhonetic, &GuidProfileKhipro,
+    &GuidProfileNational, &GuidProfileProbhat,
+};
 
 #ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
 bool ShouldInjectUnregisterFailure(const wchar_t *stage) noexcept {
@@ -99,7 +97,8 @@ HRESULT IsProfileRegistered(LANGID languageId, REFGUID profileGuid, bool *isRegi
   return S_OK;
 }
 
-HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr *profileManager, LANGID languageId) {
+HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr *profileManager, LANGID languageId,
+                             std::span<const GUID *const> profileGuids) {
   if (!profileManager)
     return E_POINTER;
 
@@ -108,9 +107,9 @@ HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr *profileManager, LANGID
   bool injectedProfileFailure = false;
 #endif
 
-  for (const ProfileItem &item : kProfileItems) {
+  for (const GUID *profileGuid : profileGuids) {
     bool isRegistered = false;
-    HRESULT hr = IsProfileRegistered(languageId, *item.guid, &isRegistered);
+    HRESULT hr = IsProfileRegistered(languageId, *profileGuid, &isRegistered);
     if (FAILED(hr)) {
       if (SUCCEEDED(firstFailure))
         firstFailure = hr;
@@ -124,10 +123,10 @@ HRESULT UnregisterProfileSet(ITfInputProcessorProfileMgr *profileManager, LANGID
       hr = E_ACCESSDENIED;
       injectedProfileFailure = true;
     } else {
-      hr = profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *item.guid, 0);
+      hr = profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *profileGuid, 0);
     }
 #else
-    hr = profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *item.guid, 0);
+    hr = profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *profileGuid, 0);
 #endif
 
     if (FAILED(hr) && SUCCEEDED(firstFailure)) {
@@ -220,25 +219,31 @@ HRESULT RegisterProfiles() {
     return E_FAIL;
   }
 
-  const auto settings = SettingsStore::Load();
-  for (const ProfileItem &item : kProfileItems) {
-    const size_t descriptionLength = std::wcslen(item.description);
-    hr = profileManager->RegisterProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid,
-                                         item.description, static_cast<ULONG>(descriptionLength),
+  // Upgrade cleanup first: a leftover legacy profile would keep showing up
+  // as a separate keyboard in Windows settings next to the single profile.
+  hr = UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID, kLegacyProfileGuids);
+  bool registrationAttempted = false;
+  if (SUCCEEDED(hr)) {
+    registrationAttempted = true;
+    const size_t descriptionLength = std::wcslen(kProfileDescription);
+    hr = profileManager->RegisterProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno,
+                                         kProfileDescription, static_cast<ULONG>(descriptionLength),
                                          iconFile, iconLength, static_cast<ULONG>(-1), usKeyboard,
                                          0, TRUE, 0);
-    if (FAILED(hr))
-      break;
-
-    hr = profiles->EnableLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *item.guid,
-                                         IsLayoutEnabled(settings, item.layout) ? TRUE : FALSE);
-    if (FAILED(hr))
-      break;
+  }
+  if (SUCCEEDED(hr)) {
+    // Always enabled: Bangla/English is an internal mode (registry
+    // ImeEnabled + keyboard open/close compartment), not profile enablement.
+    hr = profiles->EnableLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno,
+                                         TRUE);
   }
 
-  if (FAILED(hr)) {
-    // Registration is transactional: do not leave a partial set of layouts.
-    const HRESULT rollbackResult = UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+  if (FAILED(hr) && registrationAttempted) {
+    // Registration is transactional: do not leave a partial profile set.
+    // (A legacy-cleanup failure happens before anything new is registered,
+    // so it must not delete a pre-existing single profile.)
+    const HRESULT rollbackResult =
+        UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID, kAllProfileGuids);
     if (FAILED(rollbackResult)) {
       hr = rollbackResult;
     }
@@ -259,7 +264,8 @@ HRESULT UnregisterProfiles() {
   if (!profileManager)
     return E_UNEXPECTED;
 
-  const HRESULT profileCleanupResult = UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID);
+  const HRESULT profileCleanupResult =
+      UnregisterProfileSet(profileManager, TEXTSERVICE_LANGID, kAllProfileGuids);
   profileManager->Release();
   return profileCleanupResult;
 }

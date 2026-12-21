@@ -943,16 +943,10 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
   if (!IsEqualCLSID(clsid, SubornoTSFCLSID))
     return S_OK;
 
-  using suborno::engine::LayoutId;
-  const LayoutId layout = IsEqualGUID(guidProfile, GuidProfileSuborno) ? LayoutId::BornoPhonetic
-                          : IsEqualGUID(guidProfile, GuidProfileAvroPhonetic)
-                              ? LayoutId::AvroPhonetic
-                          : IsEqualGUID(guidProfile, GuidProfileKhipro)   ? LayoutId::Khipro
-                          : IsEqualGUID(guidProfile, GuidProfileNational) ? LayoutId::National
-                          : IsEqualGUID(guidProfile, GuidProfileProbhat)  ? LayoutId::Probhat
-                                                                         : static_cast<LayoutId>(0);
-
-  if (static_cast<uint32_t>(layout) == 0)
+  // Single-profile design: only GuidProfileSuborno is registered. Ignore
+  // legacy per-layout GUIDs (…E502-…E505) if a stale registration ever
+  // activates one; the layout comes from the registry settings below.
+  if (!IsEqualGUID(guidProfile, GuidProfileSuborno))
     return S_OK;
 
   if (isActivated) {
@@ -966,10 +960,11 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     TraceTsfActivation("OnActivated refreshing auto-correct dictionary", S_OK, guidProfile.Data1);
     ReloadAutoCorrectDictionaryIfChanged();
 
-    // Each registered BornoTSF-style TSF profile selects its matching internal
-    // C++23 layout. Preserve all other user preferences when Windows switches.
-    auto settings = SettingsStore::Load();
-    settings.currentLayout = layout;
+    // The profile no longer encodes the layout: take currentLayout (and
+    // every other preference) from the per-user registry settings, which
+    // the desktop app owns. Do not write settings back here -- the registry
+    // is the source of truth and a write could clobber a concurrent change.
+    const auto settings = SettingsStore::Load();
     engine_.SetSettings(settings);
     CandidateWindow::GetInstance().ApplySettings(settings);
     SyncGlobalSettings();
@@ -977,15 +972,6 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     if (FAILED(keyboardModeResult)) {
       TraceTsfActivation("OnActivated keyboard open/close synchronization failed",
                          keyboardModeResult, guidProfile.Data1);
-    }
-    if (SettingsStore::Save(settings)) {
-      SettingsStore::NotifySettingsChanged();
-    } else {
-      // Windows has already activated this profile. Keep the runtime layout
-      // aligned with the active profile, but leave a diagnostic so a failed
-      // multi-value HKCU write is not silently treated as persisted.
-      TraceTsfActivation("OnActivated could not persist the active layout to HKCU", E_FAIL,
-                         guidProfile.Data1);
     }
 
     if (pLangBarButton_) {

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
 // CI diagnostic using the same profile activation API as the Top Bar.
+// Single-profile contract: only {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501} is a
+// valid Suborno profile GUID. The layout comes from the CurrentLayout
+// registry value; the legacy per-layout GUIDs (...E502-...E505) are rejected.
 #include "../../src/platform/windows/tsf/Globals.h"
 #include <array>
 #include <cwchar>
@@ -9,21 +12,48 @@
 #include <msctf.h>
 
 namespace {
-struct Entry {
-  const GUID *guid;
-  suborno::engine::LayoutId layout;
-  const wchar_t *name;
-};
-
-constexpr std::array<Entry, 5> profiles = {{
-    {&suborno::tsf::GuidProfileSuborno, suborno::engine::LayoutId::BornoPhonetic,
-     L"Borno Phonetic"},
-    {&suborno::tsf::GuidProfileAvroPhonetic, suborno::engine::LayoutId::AvroPhonetic,
-     L"Avro Phonetic"},
-    {&suborno::tsf::GuidProfileKhipro, suborno::engine::LayoutId::Khipro, L"Khipro"},
-    {&suborno::tsf::GuidProfileNational, suborno::engine::LayoutId::National, L"National (Jatiyo)"},
-    {&suborno::tsf::GuidProfileProbhat, suborno::engine::LayoutId::Probhat, L"Probhat"},
+// Legacy per-layout profile GUIDs, kept as literals so this test still
+// proves they are rejected after the product stops exporting them.
+constexpr std::array<GUID, 4> kLegacyProfileGuids = {{
+    {0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x02}},
+    {0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x03}},
+    {0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x04}},
+    {0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x05}},
 }};
+
+bool IsLegacyProfileGuid(REFGUID guid) {
+  for (const GUID &legacy : kLegacyProfileGuids) {
+    if (IsEqualGUID(guid, legacy))
+      return true;
+  }
+  return false;
+}
+
+// The active layout is registry state (HKCU\Software\Suborno CurrentLayout),
+// not a TSF profile choice. Unknown/missing values fall back to Borno, the
+// product default.
+suborno::engine::LayoutId ReadLayoutFromRegistry() {
+  DWORD value = 0;
+  DWORD bytes = sizeof(value);
+  if (RegGetValueW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, L"CurrentLayout", RRF_RT_REG_DWORD, nullptr,
+                   &value, &bytes) != ERROR_SUCCESS) {
+    return suborno::engine::LayoutId::BornoPhonetic;
+  }
+  switch (value) {
+  case 1:
+    return suborno::engine::LayoutId::BornoPhonetic;
+  case 2:
+    return suborno::engine::LayoutId::Khipro;
+  case 3:
+    return suborno::engine::LayoutId::AvroPhonetic;
+  case 5:
+    return suborno::engine::LayoutId::National;
+  case 6:
+    return suborno::engine::LayoutId::Probhat;
+  default:
+    return suborno::engine::LayoutId::BornoPhonetic;
+  }
+}
 
 bool ParseHoldDuration(int argc, wchar_t **argv, DWORD *holdMilliseconds) noexcept {
   *holdMilliseconds = 0;
@@ -90,15 +120,13 @@ int wmain(int argc, wchar_t **argv) {
     return 2;
   }
 
-  const Entry *selected = nullptr;
-  for (const auto &entry : profiles) {
-    if (IsEqualGUID(*entry.guid, guid)) {
-      selected = &entry;
-      break;
+  if (!IsEqualGUID(guid, suborno::tsf::GuidProfileSuborno)) {
+    if (IsLegacyProfileGuid(guid)) {
+      std::wcerr << L"FAIL: legacy per-layout Suborno profile GUID; only the single "
+                    L"Suborno profile (...E501) exists, layouts come from the registry.\n";
+    } else {
+      std::wcerr << L"FAIL: unknown Suborno profile.\n";
     }
-  }
-  if (!selected) {
-    std::wcerr << L"FAIL: unknown Suborno profile.\n";
     CoUninitialize();
     return 2;
   }
@@ -134,7 +162,7 @@ int wmain(int argc, wchar_t **argv) {
         queryResult == S_OK && activeProfile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
         activeProfile.langid == TEXTSERVICE_LANGID &&
         IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) &&
-        IsEqualGUID(activeProfile.guidProfile, *selected->guid) &&
+        IsEqualGUID(activeProfile.guidProfile, suborno::tsf::GuidProfileSuborno) &&
         IsEqualGUID(activeProfile.catid, GUID_TFCAT_TIP_KEYBOARD) &&
         (activeProfile.dwFlags & requiredFlags) == requiredFlags;
     if (!expectedProfileIsActive) {
@@ -146,24 +174,25 @@ int wmain(int argc, wchar_t **argv) {
                       static_cast<int>(std::size(actualProfileGuid)));
       StringFromGUID2(activeProfile.catid, actualCategory,
                       static_cast<int>(std::size(actualCategory)));
-      std::wcerr << L"FAIL: requested profile is not the active Suborno keyboard profile. Expected "
-                 << selected->name << L"; query HRESULT=0x" << std::hex
-                 << static_cast<unsigned long>(queryResult) << L"; actual profile type=0x"
-                 << activeProfile.dwProfileType << L"; LANGID=0x" << activeProfile.langid
-                 << L"; CLSID=" << actualClsid << L"; profile GUID=" << actualProfileGuid
-                 << L"; category=" << actualCategory << L"; flags=0x" << activeProfile.dwFlags
-                 << L"\n";
+      std::wcerr << L"FAIL: the single Suborno profile is not the active keyboard profile. "
+                    L"Query HRESULT=0x"
+                 << std::hex << static_cast<unsigned long>(queryResult)
+                 << L"; actual profile type=0x" << activeProfile.dwProfileType << L"; LANGID=0x"
+                 << activeProfile.langid << L"; CLSID=" << actualClsid << L"; profile GUID="
+                 << actualProfileGuid << L"; category=" << actualCategory << L"; flags=0x"
+                 << activeProfile.dwFlags << L"\n";
       CoUninitialize();
       return 1;
     }
 
-    std::wcout << L"[PASS] Active keyboard profile verified: " << selected->name
+    std::wcout << L"[PASS] Active keyboard profile verified: Suborno (single profile)"
                << L"; LANGID=0x0409; flags=0x" << std::hex << activeProfile.dwFlags << L"\n";
     CoUninitialize();
     return 0;
   }
 
-  hr = suborno::tsf::ActivateLayoutProfile(selected->layout);
+  const suborno::engine::LayoutId layout = ReadLayoutFromRegistry();
+  hr = suborno::tsf::ActivateLayoutProfile(layout);
   if (hr != S_OK) {
     std::wcerr << L"FAIL: activation HRESULT=0x" << std::hex << static_cast<unsigned long>(hr)
                << L"\n";
@@ -171,7 +200,9 @@ int wmain(int argc, wchar_t **argv) {
     return 1;
   }
 
-  std::wcout << L"PASS: " << selected->name << L" activated session-wide; LANGID=0x0409\n";
+  std::wcout << L"PASS: single Suborno profile activated session-wide; LANGID=0x0409; "
+                L"registry LayoutId="
+             << static_cast<unsigned long>(layout) << L"\n";
   if (holdMilliseconds != 0) {
     PumpStaMessagesFor(holdMilliseconds);
   }

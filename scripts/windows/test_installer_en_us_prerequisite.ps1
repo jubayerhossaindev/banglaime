@@ -13,13 +13,17 @@ $tipName = "0409:00000409"
 $uninstallPath = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
 $clsidPath = "CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 $profileRegistrationPath = "SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
-$subornoProfileGuids = @(
-  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
+# Single-profile contract: only ...E501 is registered (under 0x0409); the
+# legacy per-layout GUIDs ...E502-...E505 must be absent after install
+# (upgrade cleanup) and after uninstall.
+$subornoProfileGuid = "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}"
+$legacyProfileGuids = @(
   "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
   "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
   "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
   "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
 )
+$subornoProfileGuids = @($subornoProfileGuid) + $legacyProfileGuids
 
 function Get-RegistryValueState([string]$path, [string]$name) {
   $baseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
@@ -70,16 +74,23 @@ function Invoke-InstallWithoutPrerequisiteCase([string]$caseName) {
     throw "$caseName installer log did not record the no-prerequisite note."
   }
 
-  # All five TSF profiles must be registered under 0x0409 even though the
-  # user language list has no en-US entry / standard US keyboard.
+  # The single Suborno TSF profile must be registered under 0x0409 even
+  # though the user language list has no en-US entry / standard US
+  # keyboard, and no legacy per-layout profile may remain.
   $profileBasePath = "$profileRegistrationPath\LanguageProfile\0x00000409"
-  foreach ($profileGuid in $subornoProfileGuids) {
-    $profileKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
-      "$profileBasePath\$profileGuid", $false)
-    if (-not $profileKey) {
-      throw "$caseName did not register Suborno TSF profile $profileGuid."
+  $profileKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
+    "$profileBasePath\$subornoProfileGuid", $false)
+  if (-not $profileKey) {
+    throw "$caseName did not register the single Suborno TSF profile $subornoProfileGuid."
+  }
+  $profileKey.Dispose()
+  foreach ($legacyGuid in $legacyProfileGuids) {
+    $legacyKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
+      "$profileBasePath\$legacyGuid", $false)
+    if ($legacyKey) {
+      $legacyKey.Dispose()
+      throw "$caseName left legacy per-layout TSF profile $legacyGuid registered; upgrade cleanup failed."
     }
-    $profileKey.Dispose()
   }
 
   # Record (do not fail on) the language list: Setup must not modify it, but
@@ -105,7 +116,7 @@ function Invoke-InstallWithoutPrerequisiteCase([string]$caseName) {
       throw "$caseName uninstall left Suborno TSF profile $profileGuid registered."
     }
   }
-  Write-Host "[PASS] ${caseName}: installer succeeded without the en-US prerequisite, profiles registered under 0x0409, uninstall removed them."
+  Write-Host "[PASS] ${caseName}: installer succeeded without the en-US prerequisite, single profile registered under 0x0409 with legacy GUIDs absent, uninstall removed it."
 }
 
 function Wait-ForLanguageRegistryUpdate {

@@ -13,14 +13,14 @@ This plan separates source implementation from successful platform verification.
 
 ## Language integration
 
-Suborno registers its TSF language profiles under English (United States), LANGID 0x0409. This lets users select Suborno from their existing English input language without installing a separate Bengali Windows language pack. The Windows display language is not changed.
+Suborno registers its single TSF language profile (`...E501`) under English (United States), LANGID 0x0409; layouts are selected via the `CurrentLayout` registry value. This lets users select Suborno from their existing English input language without installing a separate Bengali Windows language pack. The Windows display language is not changed.
 
 ## Release acceptance
 
 A release is not fully Production Ready until:
 1. Windows x64 Release builds cleanly with warnings treated as errors.
 2. Linux and Windows C++23 test suites pass.
-3. COM exports, all five English (US) TSF profiles, and clean registration removal are verified.
+3. COM exports, the single English (US) TSF profile (`...E501`, legacy GUIDs absent), and clean registration removal are verified.
 4. The Inno Setup installer builds and passes install/uninstall and upgrade tests.
 5. Interactive typing is verified in supported real applications and Windows UI accessibility/DPI tests are recorded.
 6. Release artifacts include reproducible SHA-256 checksums and GPL/third-party notices.

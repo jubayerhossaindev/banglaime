@@ -39,7 +39,7 @@ The canonical test targets are declared by the root tests/CMakeLists.txt and tes
 
 - Verify x64 COM exports in the staged TSF server.
 - Verify that the registered COM server path points to the installed versioned DLL.
-- Verify all five Suborno profile GUIDs are registered under the existing English (US) LANGID 0x0409.
+- Verify only the single Suborno profile GUID (`...E501`) is registered under the existing English (US) LANGID 0x0409, and legacy per-layout GUIDs (`...E502`-`...E505`) are absent after fresh install, upgrade, and uninstall.
 - Verify that the installer installs and uninstalls cleanly when the en-US language and standard US keyboard input method 0409:00000409 are absent from the user language list, without modifying that list or the display language.
 - Verify that no Bengali Windows language or Bengali language pack is installed by Suborno.
 - Install, upgrade/reinstall and uninstall the application.
@@ -60,7 +60,7 @@ Use actual physical keyboard input into a real text control. For each layout, ve
 | Windows Terminal PowerShell input | Borno, Avro, Khipro, National, Probhat |
 | WordPad rich-text editor | Borno, Avro, Khipro, National, Probhat |
 
-A separate Top Bar E2E must click the actual Top Bar layout zone, choose each layout (including National/Probhat Normal submenus), verify the active TSF profile, and then type Bengali text into the application matrix. Do not use a test-only profile activation call as a substitute for verifying the Top Bar selection path.
+A separate Top Bar E2E must click the actual Top Bar layout zone, choose each layout (including National/Probhat Normal submenus), verify the active single TSF profile and registry `CurrentLayout`, and then type Bengali text into the application matrix. Do not use a test-only profile activation call as a substitute for verifying the Top Bar selection path. It must also verify the Hidden-by-default language bar indicator (`ShowStatus=3`, applied only with consent) and per-app foreground activation (other app foreground, then fresh Notepad types Bengali with Windows per-app input enabled and no layout re-selection).
 
 Microsoft Word Desktop is included only when the runner has a licensed/installed Word executable. When unavailable, report BLOCKED and retain the missing-environment evidence. Do not mark it PASS.
 
@@ -68,8 +68,8 @@ Microsoft Word Desktop is included only when the runner has a licensed/installed
 
 On supported Windows 10 and Windows 11 x64 installations, manually verify:
 
-- Top Bar, tray menu and Suborno Language Bar layout selection.
-- Session-wide selected-layout persistence when switching applications.
+- Top Bar and tray menu layout selection; language bar indicator Hidden by default with consent, and re-enabling it in Windows Settings.
+- Session-wide selected-layout persistence when switching applications, including with Windows per-app input enabled (foreground app gets the single Suborno profile).
 - Toggle shortcut Ctrl + Alt + B and English passthrough.
 - Mixed-DPI positioning, high-DPI scaling and window focus.
 - Keyboard-only operation, UI Automation names/roles/states and screen-reader behavior.

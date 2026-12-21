@@ -15,6 +15,9 @@ $uninstaller = Join-Path $installDir "unins000.exe"
 $dllPath = Join-Path $installDir "SubornoTSF-1.0.8.dll"
 $appPath = Join-Path $installDir "Suborno.exe"
 $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+# Single-profile contract: ...E501 is the only registered profile; the
+# legacy per-layout GUIDs ...E502-...E505 must also be gone after uninstall
+# (upgrade/uninstall cleanup), so all five GUIDs are checked for absence.
 $profileGuids = @(
   "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}",
   "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
@@ -121,7 +124,7 @@ try {
 
   Write-Host "[PASS] Silent uninstall completed while the TSF DLL was still mapped."
   Write-Host "[PASS] Lock-holder remained alive; no unrelated process was terminated."
-  Write-Host "[PASS] COM registration and all five 0x0409 profiles were removed."
+  Write-Host "[PASS] COM registration and the single 0x0409 Suborno profile were removed; legacy E502-E505 are absent too."
   Write-Host "[PASS] Original DLL name is free immediately; only the unique renamed leftover is queued for restart deletion, so reinstall needs no restart."
 }
 catch {

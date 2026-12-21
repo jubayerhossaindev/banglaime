@@ -27,7 +27,7 @@
 
 Suborno is a native Windows Bangla input method built with C++23, the Windows Text Services Framework (TSF), and a Win32 desktop host. It provides five layouts: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), and Probhat.
 
-The five TSF profiles are registered under the existing **English (United States)** language identity (`LANGID 0x0409`). Suborno does not install a Bengali Windows language pack or use a global keyboard hook. Choose a layout from the Suborno Top Bar, tray menu, or Suborno Language Bar item; use `Ctrl + Alt + B` to toggle Bangla typing and English passthrough.
+Suborno registers exactly one TSF profile, `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`, under the built-in **English (United States)** identity (LANGID `0x0409`). All five layouts run on that one profile; the active layout is not a TSF profile choice: it is the `CurrentLayout` DWORD under `HKCU\Software\Suborno`, selected from the Top Bar or tray menu. The legacy per-layout profile GUIDs (`...E502`-`...E505`) are not registered any more; upgrade and uninstall remove them if an older version left them behind. Suborno does not install a Bengali Windows language pack or use a global keyboard hook. Choose a layout from the Suborno Top Bar or tray menu; use `Ctrl + Alt + B` to toggle Bangla typing and English passthrough. The Windows language bar indicator is Hidden by default (applied only with user consent), and with Windows per-app input enabled Suborno activates its profile in the foreground app so Bangla follows you between apps.
 
 ## ✨ Features
 
@@ -186,10 +186,10 @@ The main-branch baseline and the latest PR checks provide evidence for the follo
 - Windows x64 MSVC and Clang builds and their configured test suites.
 - Formatting, static analysis, Security workflow and CodeQL checks.
 - Native TSF/COM architecture checks and required COM DLL exports.
-- Five Suborno TSF profiles registered under the existing English (United States) language identity (`0x0409`); no additional Bengali language pack is required.
+- Single Suborno TSF profile (`...E501`) under the existing English (United States) language identity (`0x0409`), five layouts selected via the registry, legacy per-layout GUIDs (`...E502`-`...E505`) cleaned up on upgrade/uninstall; no additional Bengali language pack is required. (New contract: exact-commit CI evidence pending.)
 - Static source guard against global keyboard hooks.
 - Warning-free Inno Setup compilation in the successful main-branch run.
-- Main-branch 1.0.8 fresh installation, five-layout profile/typing verification, physical Top Bar selection, desktop typing in Notepad, Chrome, Edge, VS Code and Windows Terminal, dedicated WordPad typing, and uninstall/data-preservation checks.
+- Main-branch 1.0.8 fresh installation, five-layout typing verification, physical Top Bar selection, desktop typing in Notepad, Chrome, Edge, VS Code and Windows Terminal, dedicated WordPad typing, and uninstall/data-preservation checks.
 - PR #18 adds an evidence-producing native UI audit entrypoint, a nine-surface coverage manifest, screenshots, UI Automation snapshots, traces and machine-readable reports. The audit implementation is explicitly partial; adding the runner is not proof that all UI requirements pass.
 
 ### 🚨 Critical Failures & Risks
@@ -277,7 +277,7 @@ A checked item must have reproducible evidence attached to the release record. A
 
 #### ⌨️ TSF, Typing & Product Behavior
 
-- [ ] All five TSF profiles register and activate under the documented existing English (US) `0x0409` identity.
+- [ ] The single Suborno TSF profile (`...E501`) registers and activates under the documented existing English (US) `0x0409` identity, legacy GUIDs `...E502`-`...E505` are absent after upgrade/uninstall, all five layouts type via the registry-selected layout, the language bar indicator is Hidden by default (consent-gated), and per-app foreground activation works.
 - [ ] Real Bengali Unicode typing passes for all five layouts in the documented desktop application matrix.
 - [ ] Physical Top Bar selection, tray selection, layout persistence and English passthrough are verified.
 - [ ] No unexpected Bengali language pack, global keyboard hook or prohibited runtime dependency is introduced.

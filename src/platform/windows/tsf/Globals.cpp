@@ -25,10 +25,12 @@ std::atomic<DWORD> g_currentLayout{static_cast<DWORD>(suborno::engine::LayoutId:
 const CLSID SubornoTSFCLSID = {
     0x7e4a2d19, 0x5b3c, 0x489f, {0x9a, 0x14, 0xc2, 0xe8, 0xf1, 0xa0, 0x7b, 0x32}};
 
-// {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}
+// {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501} — the single registered profile.
 const GUID GuidProfileSuborno = {
     0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x01}};
 
+// Legacy per-layout profiles (…E502–…E505): cleanup only, never registered
+// or activated. See Register.cpp.
 // {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}
 const GUID GuidProfileAvroPhonetic = {
     0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x02}};
@@ -61,29 +63,56 @@ const GUID GuidDisplayAttributeInput = {
 const GUID GuidDisplayAttributeConverted = {
     0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x13}};
 
-HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
-  const GUID *profile = nullptr;
-  using suborno::engine::LayoutId;
-  switch (layout) {
-  case LayoutId::BornoPhonetic:
-    profile = &GuidProfileSuborno;
-    break;
-  case LayoutId::AvroPhonetic:
-    profile = &GuidProfileAvroPhonetic;
-    break;
-  case LayoutId::Khipro:
-    profile = &GuidProfileKhipro;
-    break;
-  case LayoutId::National:
-    profile = &GuidProfileNational;
-    break;
-  case LayoutId::Probhat:
-    profile = &GuidProfileProbhat;
-    break;
-  default:
-    return E_INVALIDARG;
-  }
+namespace {
 
+// Best-effort: ask the foreground window to switch to the Suborno profile's
+// HKL. ActivateProfile(TF_IPPMF_FORSESSION) alone does not change the input
+// method of an already-running foreground app in per-app input-method mode;
+// WM_INPUTLANGCHANGEREQUEST is the documented way to request the switch in
+// that window's thread. Failures here must not fail the activation itself:
+// the session profile is already active and the next focus change retries.
+void RequestForegroundProfileActivation(ITfInputProcessorProfileMgr *manager) noexcept {
+  // The HKL assigned to a TSF profile is only known to TSF, so read it back
+  // from the profile record instead of guessing a keyboard-layout handle.
+  HKL profileHkl = nullptr;
+  TF_INPUTPROCESSORPROFILE activeProfile{};
+  if (manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile) == S_OK &&
+      IsEqualCLSID(activeProfile.clsid, SubornoTSFCLSID) &&
+      IsEqualGUID(activeProfile.guidProfile, GuidProfileSuborno)) {
+    profileHkl = activeProfile.hkl;
+  }
+  if (profileHkl == nullptr) {
+    TF_INPUTPROCESSORPROFILE profile{};
+    if (SUCCEEDED(manager->GetProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
+                                      SubornoTSFCLSID, GuidProfileSuborno, nullptr, &profile))) {
+      profileHkl = profile.hkl;
+    }
+  }
+  if (profileHkl == nullptr)
+    return;
+
+  const HWND foreground = GetForegroundWindow();
+  if (foreground == nullptr)
+    return;
+  DWORD foregroundProcessId = 0;
+  const DWORD foregroundThreadId = GetWindowThreadProcessId(foreground, &foregroundProcessId);
+  if (foregroundThreadId == 0 || foregroundProcessId == GetCurrentProcessId())
+    return;
+  // Already active in that thread: posting again would only churn the app
+  // (and could bounce back as another foreground/input-language event).
+  if (GetKeyboardLayout(foregroundThreadId) == profileHkl)
+    return;
+  // Post, never send: a hung foreground app must not block the caller.
+  PostMessageW(foreground, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(profileHkl));
+}
+
+} // namespace
+
+HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
+                              bool requestForegroundActivation) noexcept {
+  // Single-profile design: every internal layout uses GuidProfileSuborno.
+  // The layout argument is kept for call-site clarity; the TSF instance reads
+  // the selected layout from the per-user registry settings on activation.
   const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   const bool ownsCom = comResult == S_OK || comResult == S_FALSE;
   if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE)
@@ -99,7 +128,10 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
     constexpr DWORD flags =
         TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
     result = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
-                                      SubornoTSFCLSID, *profile, nullptr, flags);
+                                      SubornoTSFCLSID, GuidProfileSuborno, nullptr, flags);
+    if (SUCCEEDED(result) && requestForegroundActivation) {
+      RequestForegroundProfileActivation(manager);
+    }
   }
   if (manager != nullptr)
     manager->Release();
@@ -144,14 +176,16 @@ HRESULT RefreshActiveSubornoProfile() noexcept {
         result =
             manager->DeactivateProfile(profileType, langid, clsid, profileGuid, nullptr, flags);
         if (SUCCEEDED(result)) {
+          // Always come back on the single profile, even if the outgoing
+          // active profile was a legacy per-layout GUID from an old install.
           const HRESULT activationResult = manager->ActivateProfile(
               TF_PROFILETYPE_INPUTPROCESSOR, activeProfile.langid, activeProfile.clsid,
-              activeProfile.guidProfile, nullptr, activateFlags);
+              GuidProfileSuborno, nullptr, activateFlags);
           if (FAILED(activationResult)) {
             // Make a best-effort recovery so a failed refresh does not leave
             // the user's active Suborno input profile disabled.
             manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, activeProfile.langid,
-                                     activeProfile.clsid, activeProfile.guidProfile, nullptr,
+                                     activeProfile.clsid, GuidProfileSuborno, nullptr,
                                      activateFlags);
             result = activationResult;
           } else {

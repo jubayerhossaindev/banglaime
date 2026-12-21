@@ -80,6 +80,9 @@ struct SettingsState {
 
   // General tab
   bool rememberLastLayout = true;
+  // Hide the Windows language indicator (ENG) by default; the user can
+  // turn the Windows indicator back on from Settings.
+  bool hideLanguageIndicator = true;
   StartAsMode startAs = StartAsMode::LastState;
   SwitchingMode switchingMode = SwitchingMode::Global;
 

@@ -34,7 +34,7 @@ The release candidate must pass the required checks for the exact candidate comm
 4. Windows x64 Clang build and CTest.
 5. Security workflow and CodeQL.
 6. No-en-US-prerequisite install/uninstall tests (missing en-US, missing standard US keyboard).
-7. x64 COM export and all-five-profile registration/activation checks.
+7. x64 COM export and single-profile registration/activation checks (legacy GUIDs absent).
 8. Installer compilation without warnings.
 9. Fresh-install, upgrade/reinstall and uninstall tests.
 10. Real Bengali typing E2E for all five layouts, including the actual Top Bar selection path.
@@ -54,11 +54,11 @@ Record the actual compiler/toolchain versions, CTest results, installer build ou
 
 ## 5. TSF language and layout acceptance
 
-Suborno registers five TSF profiles under the built-in English (United States) language identity (LANGID 0x0409). Before release, verify:
+Suborno registers exactly one TSF profile, `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`, under the built-in **English (United States)** identity (LANGID `0x0409`). Before release, verify:
 
 - Installation succeeds with no en-US entry and no standard US keyboard in the user language list, without modifying that list.
-- All five profile GUIDs register and can be activated under 0x0409.
-- The Top Bar, tray menu and Suborno Language Bar can select Borno, Avro, Khipro, National and Probhat.
+- Only the single profile GUID (`...E501`) registers and activates under 0x0409; legacy GUIDs `...E502`-`...E505` are absent after fresh install, upgrade, and uninstall.
+- The Top Bar and tray menu can select Borno, Avro, Khipro, National and Probhat (registry `CurrentLayout`), the language bar indicator is Hidden by default only with user consent, and per-app foreground activation types Bangla in a newly focused app without layout re-selection.
 - No Bengali Windows language or language pack is installed.
 - Switching the active layout and typing into the supported applications works as documented.
 

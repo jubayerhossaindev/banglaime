@@ -37,7 +37,12 @@ extern std::atomic<DWORD> g_currentLayout;
 
 // CLSID & Profile GUIDs (Suborno IME unique identifiers)
 extern const CLSID SubornoTSFCLSID;
+// The one and only registered TSF profile. The internal layout is selected
+// from the per-user registry settings, not from the profile GUID.
 extern const GUID GuidProfileSuborno;
+// Legacy per-layout profile GUIDs (…E502–…E505). These are kept only so
+// registration/unregistration can clean up profiles left behind by older
+// installs; they must never be registered or activated again.
 extern const GUID GuidProfileAvroPhonetic;
 extern const GUID GuidProfileKhipro;
 extern const GUID GuidProfileNational;
@@ -50,7 +55,15 @@ extern const GUID GuidDisplayAttributeConverted;
 bool CLSIDToString(REFGUID refGUID, wchar_t *pchA, size_t cchMax);
 std::wstring GetModuleDirectory(HINSTANCE hInst);
 std::wstring ResolveAssetPath(HINSTANCE hInst, const wchar_t *relativeSubPath);
-HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept;
+// Activates the single Suborno profile (GuidProfileSuborno) for the session,
+// whatever internal layout is selected; the layout itself comes from the
+// registry settings. When requestForegroundActivation is true, the profile's
+// HKL is also requested in the current foreground window so the profile takes
+// effect there immediately even in per-app input-method mode. Pass false when
+// Bangla mode is off and the foreground app must not be pulled away from its
+// current input method.
+HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
+                              bool requestForegroundActivation = true) noexcept;
 HRESULT RefreshActiveSubornoProfile() noexcept;
 
 } // namespace suborno::tsf

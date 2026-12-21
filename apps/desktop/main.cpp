@@ -48,6 +48,9 @@ using suborno::tsf::SettingsStore;
 constexpr UINT WM_TRAY_ICON = WM_APP + 101;
 constexpr wchar_t kTrayClassName[] = L"SubornoIME_TrayHostWindow";
 constexpr DWORD kApplicationShutdownTimeoutMs = 5000;
+// Foreground events can arrive in bursts for one focus change; ignore a
+// repeat for the same window inside this window instead of reactivating.
+constexpr ULONGLONG kForegroundReactivationDebounceMs = 750;
 
 int RequestApplicationShutdown() {
   HWND existingWindow = FindWindowW(kTrayClassName, nullptr);
@@ -121,7 +124,14 @@ public:
 
     topbar_->Create();
     EnsureAutoStartConfigured();
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
+    // Indicator hidden by default (user decision, no consent prompt); the
+    // installer already applied it, this covers a different UAC account.
+    SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator);
+    InstallForegroundHook();
+    // Restore the session profile at startup, but only pull the foreground
+    // app onto Suborno when Bangla mode is on.
+    const HRESULT activationResult =
+        suborno::tsf::ActivateLayoutProfile(settings_.currentLayout, settings_.imeEnabled);
     if (activationResult != S_OK) {
       OutputDebugStringW(L"Suborno: failed to restore the selected TSF profile at startup.\n");
     }
@@ -129,6 +139,12 @@ public:
   }
 
   void Shutdown() {
+    if (foregroundHook_) {
+      UnhookWinEvent(foregroundHook_);
+      foregroundHook_ = nullptr;
+    }
+    if (s_instance_ == this)
+      s_instance_ = nullptr;
     if (topbar_)
       topbar_->Destroy();
     if (settingsWin_)
@@ -220,6 +236,7 @@ public:
     }
 
     SettingsStore::NotifySettingsChanged();
+    lastForeground_ = nullptr;
     BroadcastRefreshToWindows();
     return true;
   }
@@ -276,6 +293,7 @@ public:
 
     const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout);
     if (activationResult == S_OK) {
+      lastForeground_ = nullptr;
       return;
     }
 
@@ -288,7 +306,7 @@ public:
     BroadcastRefreshToWindows();
 
     const HRESULT profileRestoreResult =
-        suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
+        suborno::tsf::ActivateLayoutProfile(settings_.currentLayout, settings_.imeEnabled);
     std::wstring message = L"Windows could not activate the selected Suborno keyboard layout. ";
     message += settingsRestored
                    ? L"The previous saved preferences were restored. "
@@ -469,6 +487,7 @@ private:
 
     lastPersistedSettings_ = settings_;
     SettingsStore::NotifySettingsChanged();
+    lastForeground_ = nullptr;
     BroadcastRefreshToWindows();
     return true;
   }
@@ -636,6 +655,63 @@ private:
     }
   }
 
+  // In per-app input-method mode each app keeps its own input method, so
+  // activating the single Suborno profile for the session is not enough:
+  // when focus moves to another app while Bangla mode is on, request the
+  // profile in that app too (ActivateLayoutProfile posts
+  // WM_INPUTLANGCHANGEREQUEST to the foreground window). This is a WinEvent
+  // hook, not a keyboard hook; WINEVENT_SKIPOWNPROCESS keeps Suborno's own
+  // windows out, and the pid check below is belt-and-braces.
+  void InstallForegroundHook() {
+    s_instance_ = this;
+    foregroundHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
+                                      &AppHost::ForegroundEventProc, 0, 0,
+                                      WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    if (!foregroundHook_) {
+      OutputDebugStringW(L"Suborno: failed to install the foreground WinEvent hook.\n");
+    }
+  }
+
+  static void CALLBACK ForegroundEventProc(HWINEVENTHOOK /*hook*/, DWORD event, HWND hwnd,
+                                           LONG idObject, LONG idChild, DWORD /*eventThread*/,
+                                           DWORD /*eventTime*/) {
+    if (event != EVENT_SYSTEM_FOREGROUND || idObject != OBJID_WINDOW || idChild != CHILDID_SELF)
+      return;
+    if (s_instance_)
+      s_instance_->OnForegroundChanged(hwnd);
+  }
+
+  void OnForegroundChanged(HWND foreground) {
+    if (!foreground || reactivatingForeground_)
+      return;
+    DWORD processId = 0;
+    if (GetWindowThreadProcessId(foreground, &processId) == 0 ||
+        processId == GetCurrentProcessId()) {
+      return;
+    }
+    if (!settings_.imeEnabled) {
+      // Do not remember the window: enabling Bangla and refocusing it must
+      // still trigger activation.
+      lastForeground_ = nullptr;
+      return;
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (foreground == lastForeground_ &&
+        now - lastForegroundActivationTick_ < kForegroundReactivationDebounceMs) {
+      return;
+    }
+    lastForeground_ = foreground;
+    lastForegroundActivationTick_ = now;
+    // Guard against re-entry if the COM activation pumps messages and a
+    // queued foreground event is delivered inside the call.
+    reactivatingForeground_ = true;
+    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
+    reactivatingForeground_ = false;
+    if (activationResult != S_OK) {
+      OutputDebugStringW(L"Suborno: failed to reactivate the TSF profile on focus change.\n");
+    }
+  }
+
   static LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     AppHost *self = nullptr;
     if (msg == WM_NCCREATE) {
@@ -650,6 +726,9 @@ private:
 
     if (self->wmSettingsChanged_ != 0 && msg == self->wmSettingsChanged_) {
       self->settings_ = SettingsStore::Load();
+      // Mode/layout may have changed (e.g. Ctrl+Alt+B in another app): let
+      // the next foreground change reactivate even for a known window.
+      self->lastForeground_ = nullptr;
       self->BroadcastRefreshToWindows();
       return 0;
     }
@@ -681,8 +760,14 @@ private:
     return DefWindowProcW(hwnd, msg, wParam, lParam);
   }
 
+  static AppHost *s_instance_;
+
   HINSTANCE hInst_ = nullptr;
   HWND hwndHost_ = nullptr;
+  HWINEVENTHOOK foregroundHook_ = nullptr;
+  HWND lastForeground_ = nullptr;
+  ULONGLONG lastForegroundActivationTick_ = 0;
+  bool reactivatingForeground_ = false;
   NOTIFYICONDATAW nid_{};
   UINT wmSettingsChanged_ = 0;
   SettingsState settings_;
@@ -695,6 +780,8 @@ private:
   std::unique_ptr<suborno::app::SyncTypeWindow> syncTypeWin_;
   std::unique_ptr<suborno::app::AboutWindow> aboutWin_;
 };
+
+AppHost *AppHost::s_instance_ = nullptr;
 
 } // namespace
 

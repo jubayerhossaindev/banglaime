@@ -31,6 +31,7 @@ enum ZoneId : int {
   Z_CHK_REMEMBER_LAYOUT = 100,
   Z_CHK_START_WITH_WIN = 101,
   Z_DD_START_AS = 102,
+  Z_CHK_HIDE_INDICATOR = 103,
 
   // Interface tab
   Z_DD_THEME = 200,
@@ -197,6 +198,7 @@ void SettingsWindow::BuildHitZones() {
     zones_.push_back({{col1, s(102), col2 - s(16), s(102) + rowH}, Z_CHK_REMEMBER_LAYOUT});
     zones_.push_back({{col2, s(102), width_ - s(36), s(102) + rowH}, Z_CHK_START_WITH_WIN});
     zones_.push_back({{col1, s(174), col1 + ddW, s(174) + ddH}, Z_DD_START_AS});
+    zones_.push_back({{col1, s(308), width_ - s(36), s(308) + rowH}, Z_CHK_HIDE_INDICATOR});
   } else if (activeTab_ == Tab::Interface) {
     zones_.push_back({{col1, s(96), col1 + ddW, s(96) + ddH}, Z_DD_THEME});
     zones_.push_back({{col1, s(182), col2 - s(16), s(182) + rowH}, Z_CHK_SHOW_CAND});
@@ -357,6 +359,9 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
     break;
   case Z_CHK_START_WITH_WIN:
     draftAutoStart_ = !draftAutoStart_;
+    break;
+  case Z_CHK_HIDE_INDICATOR:
+    draft_.hideLanguageIndicator = !draft_.hideLanguageIndicator;
     break;
   case Z_CHK_SHOW_CAND:
     draft_.showCandidateWindow = !draft_.showCandidateWindow;
@@ -649,6 +654,9 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       const std::wstring swTxt =
           draw::Utf8ToWide(suborno::engine::SwitchingModeDisplayName(draft_.switchingMode));
       drawFixedValue(col1, s(252), ddW, ddH, swTxt.c_str());
+
+      drawCheckItem(Z_CHK_HIDE_INDICATOR, L"Hide Windows language indicator (ENG)",
+                    draft_.hideLanguageIndicator);
     } else if (activeTab_ == Tab::Interface) {
       drawLabel(col1, s(68), s(200), L"App Theme:");
       const std::wstring themeTxt =
@@ -819,6 +827,10 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
           name = L"Start as";
           type = UIA_ComboBoxControlTypeId;
           break;
+        case Z_CHK_HIDE_INDICATOR:
+          name = L"Hide Windows language indicator (ENG)";
+          type = UIA_CheckBoxControlTypeId;
+          break;
         case Z_DD_THEME:
           name = L"App Theme";
           type = UIA_ComboBoxControlTypeId;
@@ -915,6 +927,10 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         case Z_CHK_START_WITH_WIN:
           element.toggleable = true;
           element.toggleState = self->draftAutoStart_;
+          break;
+        case Z_CHK_HIDE_INDICATOR:
+          element.toggleable = true;
+          element.toggleState = self->draft_.hideLanguageIndicator;
           break;
         case Z_CHK_SHOW_CAND:
           element.toggleable = true;
