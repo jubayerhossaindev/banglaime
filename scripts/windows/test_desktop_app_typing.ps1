@@ -15,7 +15,7 @@ function Write-TopbarProgress([string]$Message) {
     $entry = "{0:o} {1}{2}" -f [DateTime]::UtcNow, $Message, [Environment]::NewLine
     [IO.File]::AppendAllText($script:TopbarProgressLogPath, $entry, [Text.UTF8Encoding]::new($false))
   }
-  Write-Host "[E2E] $Message"
+  Write-Host ("[E2E] {0:o} {1}" -f [DateTime]::UtcNow, $Message)
 }
 if ($UseTopbar) {
   [IO.File]::WriteAllText($script:TopbarProgressLogPath, "", [Text.UTF8Encoding]::new($false))
@@ -667,7 +667,8 @@ function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
     }
     if ($savedText -cne $expectedText) {
       $actual = if ($null -eq $savedText) { "<empty or unreadable>" } else { $savedText }
-      throw "Avro full-sentence .txt typing mismatch. Expected '$expectedText'; got '$actual'."
+      $actualCodepoints = (($actual.ToCharArray() | ForEach-Object { "U+{0:X4}" -f [int]$_ }) -join " ")
+      throw "Avro full-sentence .txt typing mismatch. Expected '$expectedText'; got '$actual' (actual codepoints: $actualCodepoints)."
     }
     $savedHash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
     Write-Host "[PASS] New .txt file saved as $encodingLabel with exact Avro Bengali Unicode text."
@@ -1465,6 +1466,7 @@ try {
   Stop-ActivationHost
   Stop-SubornoTopbarHost
   $report.Add("[FAIL] $($_.Exception.Message)")
+  Write-Host "::error::DESKTOP-TYPING-FAIL: $($_.Exception.Message)"
   if($UseTopbar){Write-TopbarProgress "FAIL: $($_.Exception.Message)"}
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
   Write-Error $_
