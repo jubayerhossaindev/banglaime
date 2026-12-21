@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Generates suborno.ico (origami স logo) from embedded PNG renders of
+# Generates suborno.ico (origami logo) from embedded PNG renders of
 # resources/icons/suborno.svg. The repository snapshot tooling is text-only,
 # so the .ico is generated at build time instead of being committed binary.
 param([Parameter(Mandatory=$true)][string]$OutputPath)
 $ErrorActionPreference = 'Stop'
-$images = @(
-  @{ Size = 256; Base64 = @'
+$png256 = @'
 iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAYAAABccqhmAABzTklEQVR42u2dd5xU5fXGv7dMn9ne6L0oUhS7iA1RsXdj7xpNNPYW
 k58xsSTWxBK7xt57QVEBUUERRVCkd9hep88tvz/ee3dmYYGtsCz3fD4rwu7O3Ln3Pc97zvOe8xzJNE2T7dHMxv845tg2Ngmk7fPK
 1a7t5Kb1Zfm6BEgSyPYNl5y151jXMSNjvUoZ61XquutU6lIRgGlaNxFQNn/jzKQGKR1TN8TvOObY1jZZQlJkcClIbnXz61o3BSDI
@@ -401,8 +400,8 @@ MrE9lswBBMe6i8NLYj2bCU3M3ZQlXEOL8R+/G8Gz9kUdUpR2/AyQ6PTL22oAsAkgMCMJYp8vIPbeT8Sn
 MlJLytDX1KCX1mHUxTDCCUhomJruFBo5tm1MlpBUBTwqctCDnO1DKclG6Z2La3Ax6rBiXAMLkfODTX/PHrQjS9u8gW7bA0BzYGAi
 dvnN3BwzqYnwykZcxxzbFgCgyOBSkNzq5te1bjb28HelrtmuBQDN3ThLj7Ax1O9iN9Axx5rdwCCty9eF12vXBoAt5l/Ozu9Yl3Cj
 7ZaH+n8w945YYmYcmgAAAABJRU5ErkJggg==
-'@ }
-  @{ Size = 128; Base64 = @'
+'@
+$png128 = @'
 iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAAwYklEQVR42u2dd5gV1f3/X2dmbt+7vdIFBaWJoILBrohYYrCLLcYY
 W4r5JjExsWsSNaIpxoJRoyZ2RY0gKirYwALSi4pI3d731rkz8/vjzNyylaUs5bfnefYRd289530+5f1pwrIsix1ZpiV/BKAq9K4e
 WIYJFqAI+bMDS9uhg7cseej2h7BCcRIba0lsqMWobMJqimDFE/LD9q7uLwHCrSGyfagl2WgDC9AGFCAC7kwwiO0HgrZdB4+NPgSJ
@@ -569,8 +568,8 @@ enmj3efi2UWnzpnk3HAq2b+c1Obsth8AkEpOEAJ9TTmNd75B+LUlWFFdjkdxq6k6PasXDbtczDu9huMG
 sozz6vLltgkArVQCQGzhtzTPmE/0rRUYlU2gKgiPS87oU5VeEmlnLzuDyIobssOIYaKWZOOdPJLgT47BM2FwmzPaJjx1CwCOWHEM
 RSCxsY7o2yuJzF2FvmwTifJGu5W60asadqqol/0PtLIcXKP74ztxOL7JI1D757d7LrsOAOlAsDIbP1uhOImNtSQ21Mo+wU0RmWXU
 C4TtPnjh1hDZPtSSbLSBBWgDCuRs4XSp3HqKSo8AIB0ITiJJbxi5Z1Z70063c/0/p9Pak+2yWBMAAAAASUVORK5CYII=
-'@ }
-  @{ Size = 64; Base64 = @'
+'@
+$png64 = @'
 iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAToUlEQVR42uWbd5Bc1ZXGf/e+9zrOTPdkpFFCEiAEygIM2BZgcJGD
 RbIXyhR4WXsdyrtlggN22fsH2KzBLpzAeMGALa9BAbywgABJSCCEkQQIhVFAGokZRhrNTE/3dHrp7h/3dfcECQVLFLC3amqqOry+
 57wTvu879wmllGLo8oOXpABAFV3ctm78rjSq6IHgo7kUiLCBbKzBHFuPCJv7tGfgMoe94vlgSACKK7eRnbeK4qtb8TpS+DmncrGP
@@ -639,8 +638,8 @@ skhqBqfIDnJAWjoFO6ERc2w9UoRMwmdOLJ8E+cjVAjXg/F/pr6Qml4wOTpwerJqt8g7hMyfq8R5A1XWn
 B1zA9wnNHkfsipn4PdnD5tUfi2UZ+D1ZYlfM1MMZ30dLKUqRvGsuxsgkKmsfMqH4WCxDorJFjJFJknfNLesWsnSK0hxdR8OjX9H+
 yNufrEiwDG2TEDQ8+hV9mCPgG7Ks1ng+kTkn0LToG8hkDL+kupjy4/ks0YC9+10ZZDJG06Jv6GcGgxPv8IGPzj5B7sk3PyGPzk4n
 edeVB3h0dogTYMjD0+0p/PzH5OHpqIXRcjgPTw9lcf8PHp//P1OEpBWC1+frAAAAAElFTkSuQmCC
-'@ }
-  @{ Size = 48; Base64 = @'
+'@
+$png48 = @'
 iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAANFUlEQVR42tWaa3Bd1XXHf3vvc8596l49LdmyZVnYGDDGxijG8ZhH
 aDBJGhhI6yaQCaTJhLbpJJ0hTPqhbSadZKZTOqUJ9BEIaUITh5kwJRQ6JBDMI26wDTZg8AsbbBkjybJkSfd973ns3Q/76srCTwwD
 ZM+cGenMufustdda//96HGGMMUytSIOSAOixIrVtA4QHxjC1kA9iiZiDs6Cd2CW9yPb0cTICOG8XPnprgvydT1B+dDvR4RwmiADD
@@ -687,8 +686,8 @@ NGMQnqK2dQDV3ULxx/9HbdsAaIO3rIfUjZcSjZca5KjN6ZV45wq8vV54h/MuEXOpbd4PQpBa10/2tmtw
 pg24CqevAyfW34uanUUfyYPrvD+TSSkQcXdG+7IR5GImaJwwxQ9C1Owssf5e5FROonOVM4Kt99KVZtTbUy35qb9P6vS29Zm8brlN
 LjHGTsC7W+x4R72PSpzNmLXso7pbyNy21tbUaGMn4Pd90XbEqoHNeYT48Ahen0uYagBBRNt9X0TNabao9vv/qcHU1yof5o89ZmdJ
 fvpUH3v8Hn9u8/8m/nTrFQaz3QAAAABJRU5ErkJggg==
-'@ }
-  @{ Size = 32; Base64 = @'
+'@
+$png32 = @'
 iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAHaElEQVR42s2XW4xVVxnHf2utfTn7nDNz5s4wDDAdBIpAgRalRW0T
 LWrSNlAj7YOxPvjgS9P0ySbEmMY2GtMHNWmjNdFYEzUqWhC8VS0oSCiM5dZCEQpDZ4CBuc85Z59z9mUtH9ZhYBikREl0JyfZZ6/L
 d/t//+/7hDHGoA1IgR4rE/76H0RvvoeuxAjBbXmMARm4eHcvIPuZe5AtOa7IFCZJDUoSbj/E+DNbSfpHAGGFm9ujAMIqAQanp43m
@@ -716,8 +715,8 @@ hBL/JgQ36/1TDUog8r5F8JULrmc1rRGBS3R4gPLPDuDd1Y27bC5qYSvCc5h8dnvd8OuywIAjAvf9e3pj
 TKLR42VExkUPFxFZd4bHAETg4nhrezA/3HPbxrBkcJzk7Ig1ts4lwlXgyBlzhsHgre1BZjetwe1px5Qju+m/ncI8x4Ys59eB6s0U
 7khMOcLtaSe7aQ1StuRoemGz7W6uKKGkTRv1H/yksNwvxDXv9bW6cFOJaHphM7Il938ynP4vx/N/AacWjFZZ1MirAAAAAElFTkSu
 QmCC
-'@ }
-  @{ Size = 24; Base64 = @'
+'@
+$png24 = @'
 iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAE00lEQVR42rWWWYxURRSGv6q7dPftnq2ZYYZVBgGJBGTTkCBIYkLi
 24gLJvjiFo2+GULig8Yl8cGAvojRRFwSSVwSg8aoDIGgY4wLypYBQSDIOtDDMNPT07f79q06PtxhFpZEE62nunWTc+r8/zn/X0qM
 FbQi+v0Upfe6iE/2MrKEf7bU6Nad0UzusRX4i6aDFZSIyNDWn+h7Zis2jFCu8y8iX5tJYoPO+OQ3ryO7bhmquveU9Kx6DRB0Lg3G
@@ -736,8 +735,8 @@ eHNaSd3RjndLG9hrVXiUA50MW3Hjt4RfH0S31oOjkSjGXzCVys7DXF7/KSqXSiZ+MESlXJwpTcSn+ohP
 X8ZeKGIKgyP6M76Cq8+GSVJ1GZQeYzDGjnyolEt8vEBx03b8hdNRgYftLyNDVdSwf1wxKNdtb0F2HEp+WDNGXO0Vgb3+EiHs7Cb8
 aj8SW3AUOptOhE5rJLa47S1jLFMElfGu2wk3tmCFGqOcYmzSLGEi1227N4w1/Y+wYe0/Mn2P/OaHE9P/X54tj67AX5w8W/4GojRV
 RWrNT4EAAAAASUVORK5CYII=
-'@ }
-  @{ Size = 16; Base64 = @'
+'@
+$png16 = @'
 iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAACvUlEQVR42nWTPYxUZRSGn/N9371z73V2dgk7sPyIStSQCEiWDiMF
 BA0NDTYWGwttTNBCOytNjImFlT+EuNoYQ0KyxMKCQlGC4Sf8xcTOzbqsGhacnXV27szsnbnfdyxm2MLo6d/35DzveUVVtTt3i/Yn
 FwndAkT43xEggMlixk4dITt5ENc9f4vGzCw68EhswSuqipiRkY6EIqgPiDXowFNcX2BSQO4d/lD7txdxT25F82JoElkY+KHAGQig
@@ -749,9 +748,16 @@ LMP/AJyqIpGj/O0vqETE+3dCGcAZut/coXPuOumL+7E7JnC769hf78OghMSNTlCFyFIurtB4+QzVV55D
 fRS/vEb/xiKSRKgqCDgUCIqMJZS/r7L6zhziDOoVM55C7PCNnOLK/JDBWg+sGZ4RwEkWgw8ggqQR5pF44//VB8RYQrND882zmE0Z
 IV9HKhHaKZAsRjpzN7UxMzskYi0bdP49PqDlqBsIoEx+9RrysM5rH3+Pdvsjyv9hIjKqsyJpTO2No2QnD/IPHtIsgAZLmGMAAAAA
 SUVORK5CYII=
-'@ }
+'@
+$images = @(
+  @{ Size = 256; Base64 = $png256 }
+  @{ Size = 128; Base64 = $png128 }
+  @{ Size = 64; Base64 = $png64 }
+  @{ Size = 48; Base64 = $png48 }
+  @{ Size = 32; Base64 = $png32 }
+  @{ Size = 24; Base64 = $png24 }
+  @{ Size = 16; Base64 = $png16 }
 )
-
 $pngs = @($images | ForEach-Object { [Convert]::FromBase64String($_.Base64) })
 $stream = [IO.MemoryStream]::new()
 $writer = [IO.BinaryWriter]::new($stream)
