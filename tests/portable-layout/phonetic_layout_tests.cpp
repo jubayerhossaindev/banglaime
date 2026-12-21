@@ -1,23 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// BUG-033: this regression test exercises the production engine
+// (suborno::engine::BornoPhonetic / AvroPhonetic from suborno_engine),
+// not the former header-only copies under resources/layouts/phonetic/.
 
-#include <string>
-
-bool getAutoCorrect(const std::string &input, std::string &output);
-
-#include "AvroPhonetic.hpp"
-#include "BornoPhonetic.hpp"
+#include "AvroPhonetic.h"
+#include "BornoPhonetic.h"
+#include "Unicode.h"
 
 #include <iostream>
 #include <string>
-
-bool getAutoCorrect(const std::string &input, std::string &output) {
-  output = input;
-  return false;
-}
-
-std::string fixInput(const std::string &input) {
-  return input;
-}
 
 namespace {
 bool ExpectEqual(const char *layout, const std::string &input, const std::string &expected,
@@ -33,13 +24,14 @@ bool ExpectEqual(const char *layout, const std::string &input, const std::string
 
 int main() {
   bool passed = true;
-  bornoPhonetic borno;
-  AvroPhonetic avro;
+  const suborno::engine::BornoPhonetic borno;
+  const suborno::engine::AvroPhonetic avro;
 
   passed &= ExpectEqual("Borno", "ami", "আমি", borno.Convert("ami"));
   passed &= ExpectEqual("Borno", "k", "ক", borno.Convert("k"));
   passed &= ExpectEqual("Borno", "bangla", "বাংলা", borno.Convert("bangla"));
-  passed &= ExpectEqual("Borno UTF-8 kar replacement", "াি", "াই", RemoveConsecutiveKarSigns("াি"));
+  passed &= ExpectEqual("Borno UTF-8 kar replacement", "াি", "াই",
+                        suborno::engine::unicode::NormalizeConsecutiveKarsUtf8("াি"));
   passed &= ExpectEqual("Avro", "ami", "আমি", avro.Convert("ami"));
   passed &= ExpectEqual("Avro", "kh", "খ", avro.Convert("kh"));
   passed &= ExpectEqual("Avro", "amar", "আমার", avro.Convert("amar"));

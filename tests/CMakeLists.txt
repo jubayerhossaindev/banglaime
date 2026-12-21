@@ -64,6 +64,7 @@ add_executable(suborno_tests
   unit/phonetic/test_avro_phonetic.cpp
   unit/phonetic/test_avro_upstream_differential.cpp
   unit/phonetic/test_borno_phonetic.cpp
+  unit/phonetic/test_borno_upstream_differential.cpp
   unit/phonetic/test_khipro.cpp
   unit/phonetic/test_khipro_upstream_differential.cpp
   upstream_reference/khipro/mim_engine.cpp
@@ -72,6 +73,8 @@ add_executable(suborno_tests
   unit/layouts/test_fixed_layouts_upstream_differential.cpp
   unit/composition/test_composition.cpp
   unit/settings/test_settings_transaction.cpp
+  unit/settings/test_settings_persistence.cpp
+  unit/layouts/test_layout_editor_rules.cpp
   integration/test_ime_engine.cpp
   integration/test_golden_corpus.cpp
 )
@@ -109,7 +112,7 @@ if(SUBORNO_BUILD_FUZZERS)
   )
   target_link_options(suborno_tests PRIVATE -fsanitize=address,undefined)
 
-  add_executable(suborno_engine_fuzzer fuzz_engine.cpp)
+  add_executable(suborno_engine_fuzzer fuzz/fuzz_engine.cpp)
   target_link_libraries(suborno_engine_fuzzer PRIVATE suborno_engine)
   target_compile_options(suborno_engine_fuzzer PRIVATE
     -fsanitize=fuzzer-no-link,address,undefined

@@ -156,6 +156,46 @@ std::string NormalizeConsecutiveKarsUtf8(std::string_view utf8) {
   return Utf32ToUtf8(u32);
 }
 
+std::string NormalizeNuktaFormsUtf8(std::string_view utf8) {
+  // Fast path: U+09DC/U+09DD/U+09DF encode as E0 A7 9C / E0 A7 9D / E0 A7 9F.
+  bool needsWork = false;
+  for (size_t i = 0; i + 2 < utf8.size(); ++i) {
+    if (static_cast<unsigned char>(utf8[i]) == 0xE0 &&
+        static_cast<unsigned char>(utf8[i + 1]) == 0xA7) {
+      const unsigned char b2 = static_cast<unsigned char>(utf8[i + 2]);
+      if (b2 == 0x9C || b2 == 0x9D || b2 == 0x9F) {
+        needsWork = true;
+        break;
+      }
+    }
+  }
+  if (!needsWork) {
+    return std::string(utf8);
+  }
+  std::u32string out;
+  out.reserve(utf8.size());
+  for (char32_t cp : Utf8ToUtf32(utf8)) {
+    switch (cp) {
+    case 0x09DC: // ড় -> ড + ়
+      out.push_back(0x09A1);
+      out.push_back(kBengaliNukta);
+      break;
+    case 0x09DD: // ঢ় -> ঢ + ়
+      out.push_back(0x09A2);
+      out.push_back(kBengaliNukta);
+      break;
+    case 0x09DF: // য় -> য + ়
+      out.push_back(kBengaliYa);
+      out.push_back(kBengaliNukta);
+      break;
+    default:
+      out.push_back(cp);
+      break;
+    }
+  }
+  return Utf32ToUtf8(out);
+}
+
 std::vector<std::string> SplitGraphemeClustersUtf8(std::string_view utf8) {
   const std::u32string u32 = Utf8ToUtf32(utf8);
   std::vector<std::string> clusters;

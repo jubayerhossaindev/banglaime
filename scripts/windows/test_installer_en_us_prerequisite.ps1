@@ -50,100 +50,62 @@ function Get-RegistryValueState([string]$path, [string]$name) {
     $baseKey.Dispose()
   }
 }
-function Set-RegistryValue([string]$path, [string]$name, [object]$value,
-                           [Microsoft.Win32.RegistryValueKind]$kind) {
-  $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path)
-  try { $key.SetValue($name, $value, $kind) }
-  finally { $key.Dispose() }
-}
+function Invoke-InstallWithoutPrerequisiteCase([string]$caseName) {
+  $installDir = Join-Path $env:RUNNER_TEMP "Suborno no-prerequisite test $caseName"
+  $logPath = Join-Path $env:RUNNER_TEMP "suborno-no-prerequisite-$caseName.log"
+  $uninstallLogPath = Join-Path $env:RUNNER_TEMP "suborno-no-prerequisite-$caseName-uninstall.log"
+  if (Test-Path -LiteralPath $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force }
+  if (Test-Path -LiteralPath $logPath) { Remove-Item -LiteralPath $logPath -Force }
+  if (Test-Path -LiteralPath $uninstallLogPath) { Remove-Item -LiteralPath $uninstallLogPath -Force }
 
-function Remove-RegistryValue([string]$path, [string]$name) {
-  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($path, $true)
-  if ($null -eq $key) { return }
-  try { $key.DeleteValue($name, $false) }
-  finally { $key.Dispose() }
-}
+  $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' +
+               $installDir + '" /LOG="' + $logPath + '"'
+  $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+  if ($process.ExitCode -ne 0) {
+    if (Test-Path -LiteralPath $logPath) { Get-Content -LiteralPath $logPath }
+    throw "$caseName installer run failed (exit=$($process.ExitCode)); installation must not require en-US or the standard US keyboard."
+  }
+  $log = Get-Content -LiteralPath $logPath -Raw
+  if ($log -notmatch [regex]::Escape("No Windows language prerequisite")) {
+    throw "$caseName installer log did not record the no-prerequisite note."
+  }
 
-function Remove-NewEmptyKey([string]$path, [bool]$existedBefore) {
-  if ($existedBefore) { return }
-  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($path, $false)
-  if ($null -eq $key) { return }
-  try { $isEmpty = ($key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0) }
-  finally { $key.Dispose() }
-  if ($isEmpty) { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($path, $false) }
-}
-
-function Restore-RegistryState {
-  if ($script:languagesState.Exists) {
-    Set-RegistryValue $profilePath "Languages" $script:languagesState.Value $script:languagesState.Kind
-  } else {
-    Remove-RegistryValue $profilePath "Languages"
-  }
-  if ($script:tipState.Exists) {
-    Set-RegistryValue $tipPath $tipName $script:tipState.Value $script:tipState.Kind
-  } else {
-    Remove-RegistryValue $tipPath $tipName
-  }
-  Remove-NewEmptyKey $tipPath $script:tipState.KeyExisted
-  Remove-NewEmptyKey $profilePath $script:languagesState.KeyExisted
-}
-
-function Assert-NoInstallationSideEffects([string]$caseName, [string]$installDir) {
-  if (Test-Path -LiteralPath $installDir) {
-    throw "$caseName unexpectedly created the installation directory: $installDir"
-  }
-  $uninstallKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($uninstallPath, $false)
-  if ($uninstallKey) {
-    $uninstallKey.Dispose()
-    throw "$caseName unexpectedly wrote the Suborno uninstall registry key."
-  }
-  $comKey = [Microsoft.Win32.Registry]::ClassesRoot.OpenSubKey($clsidPath, $false)
-  if ($comKey) {
-    $comKey.Dispose()
-    throw "$caseName unexpectedly registered the Suborno COM CLSID."
-  }
-  # The TSF API may leave an empty parent CLSID/LanguageProfile key after
-  # unregistering profiles. Only the five actual registered profile GUID keys
-  # represent an installation side effect.
+  # All five TSF profiles must be registered under 0x0409 even though the
+  # user language list has no en-US entry / standard US keyboard.
   $profileBasePath = "$profileRegistrationPath\LanguageProfile\0x00000409"
+  foreach ($profileGuid in $subornoProfileGuids) {
+    $profileKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
+      "$profileBasePath\$profileGuid", $false)
+    if (-not $profileKey) {
+      throw "$caseName did not register Suborno TSF profile $profileGuid."
+    }
+    $profileKey.Dispose()
+  }
+
+  # Record (do not fail on) the language list: Setup must not modify it, but
+  # Windows TSF profile enablement behaviour is reported for evidence.
+  $languagesAfter = @(Get-WinUserLanguageList | ForEach-Object { [string]$_.LanguageTag })
+  Write-Host "[INFO] ${caseName}: user languages after install: $($languagesAfter -join ', ')"
+
+  $uninstaller = Join-Path $installDir "unins000.exe"
+  if (-not (Test-Path -LiteralPath $uninstaller)) {
+    throw "$caseName uninstaller was not created: $uninstaller"
+  }
+  $uninstallArguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLogPath + '"'
+  $uninstallProcess = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArguments -Wait -PassThru
+  if ($uninstallProcess.ExitCode -ne 0) {
+    if (Test-Path -LiteralPath $uninstallLogPath) { Get-Content -LiteralPath $uninstallLogPath }
+    throw "$caseName uninstall failed (exit=$($uninstallProcess.ExitCode))."
+  }
   foreach ($profileGuid in $subornoProfileGuids) {
     $profileKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
       "$profileBasePath\$profileGuid", $false)
     if ($profileKey) {
       $profileKey.Dispose()
-      throw "$caseName unexpectedly registered Suborno TSF profile $profileGuid."
+      throw "$caseName uninstall left Suborno TSF profile $profileGuid registered."
     }
   }
-}
-
-function Invoke-BlockedInstallCase([string]$caseName, [string]$expectedLogText) {
-  $installDir = Join-Path $env:RUNNER_TEMP "Suborno prerequisite test $caseName"
-  $logPath = Join-Path $env:RUNNER_TEMP "suborno-prerequisite-$caseName.log"
-  if (Test-Path -LiteralPath $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force }
-  if (Test-Path -LiteralPath $logPath) { Remove-Item -LiteralPath $logPath -Force }
-
-  $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' +
-               $installDir + '" /LOG="' + $logPath + '"'
-  $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
-  if ($process.ExitCode -eq 0) {
-    throw "$caseName installer run unexpectedly succeeded; missing prerequisite was not enforced."
-  }
-  if (-not (Test-Path -LiteralPath $logPath)) {
-    throw "$caseName installer did not produce its setup log."
-  }
-  $log = Get-Content -LiteralPath $logPath -Raw
-  if ($log -notmatch [regex]::Escape($expectedLogText)) {
-    throw "$caseName installer log did not report the expected prerequisite failure."
-  }
-  try {
-    Assert-NoInstallationSideEffects $caseName $installDir
-  }
-  catch {
-    Write-Host "[FAIL] Unexpected installer side effects. Full Inno Setup log follows:"
-    Get-Content -LiteralPath $logPath
-    throw
-  }
-  Write-Host "[PASS] ${caseName}: installer blocked setup (exit=$($process.ExitCode)); no installation side effects."
+  Write-Host "[PASS] ${caseName}: installer succeeded without the en-US prerequisite, profiles registered under 0x0409, uninstall removed them."
 }
 
 function Wait-ForLanguageRegistryUpdate {
@@ -203,10 +165,10 @@ $originalEnglish = $originalLanguageList |
   Select-Object -First 1
 
 if ($null -eq $originalEnglish) {
-  throw "CI runner must start with English (United States) configured before prerequisite negative tests."
+  throw "CI runner must start with English (United States) configured before no-prerequisite tests."
 }
 if (@($originalEnglish.InputMethodTips) -notcontains $tipName) {
-  throw "CI runner must start with standard US keyboard TIP $tipName before prerequisite negative tests."
+  throw "CI runner must start with standard US keyboard TIP $tipName before no-prerequisite tests."
 }
 
 Write-Host "[INFO] Original Windows user languages: $($originalLanguageTags -join ', ')"
@@ -234,7 +196,7 @@ try {
   Wait-ForLanguageRegistryUpdate
   Assert-EnglishLanguageAbsent
 
-  Invoke-BlockedInstallCase "missing-en-us" "Blocked setup: configure English (United States) with the standard US keyboard"
+  Invoke-InstallWithoutPrerequisiteCase "missing-en-us"
 
   # Case 2: Keep en-US but replace the standard US keyboard with US-Dvorak.
   # A valid alternate input method remains, while 0409:00000409 is absent.
@@ -256,9 +218,9 @@ try {
   Wait-ForLanguageRegistryUpdate
   Assert-StandardUsKeyboardAbsent
 
-  Invoke-BlockedInstallCase "missing-us-keyboard" "English (United States) standard keyboard TIP 0409:00000409 is not configured"
+  Invoke-InstallWithoutPrerequisiteCase "missing-us-keyboard"
 
-  Write-Host "[PASS] Both missing-English prerequisite negative cases were rejected without installation side effects."
+  Write-Host "[PASS] Installation succeeded in both no-en-US-prerequisite cases and uninstall cleaned up."
 }
 finally {
   # Restore the original Windows language list and all input-method TIPs.

@@ -72,7 +72,7 @@ SUBORNO_TEST(ImeEngine, CandidateGenerationAndSelection) {
   }
   const auto cands = ime.BuildCandidates();
   EXPECT_TRUE(cands.size() >= 3);
-  EXPECT_EQ(cands[0], "ওয়াইফাই"); // Auto-correct primary
+  EXPECT_EQ(cands[0], "ওয়াইফাই"); // Auto-correct primary
   EXPECT_EQ(cands[1], "ওইফি");    // Direct phonetic
   EXPECT_EQ(cands[2], "wifi");    // Raw ASCII
 
@@ -124,7 +124,7 @@ SUBORNO_TEST(ImeEngine, CandidateChoiceLearningAndNextWordPrediction) {
   // Clearing candidate choices restores default dictionary primary first
   ime.ClearCandidateChoices();
   const auto resetCands = ime.BuildCandidates();
-  EXPECT_EQ(resetCands[0], "ওয়াইফাই");
+  EXPECT_EQ(resetCands[0], "ওয়াইফাই");
   ime.ProcessCancel();
 
   // Next-word predictions

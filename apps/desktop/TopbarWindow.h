@@ -40,6 +40,16 @@ private:
   void RecalcLayout();
   Zone HitTest(POINT pt) const noexcept;
   void HandleZoneClick(Zone z);
+  // Keyboard focus model (BUG-008), following SettingsWindow: the four
+  // zones form a Tab order with a visible focus ring and Enter/Space
+  // activation. The window stays WS_EX_NOACTIVATE so mouse use never
+  // steals focus from the typing application; keyboard focus enters
+  // only through an explicit UIA SetFocus request, and Escape hands
+  // focus back to the window that had it before.
+  void SetFocusZone(Zone z, bool keyboard);
+  void MoveFocus(int direction);
+  bool OnKeyDown(WPARAM key);
+  void RestorePreviousFocus();
   void SetOpacityPercent(int pct);
   void ResetIdleTimer();
 
@@ -54,6 +64,9 @@ private:
   RECT zoneRects_[4]{};
   Zone hoverZone_ = Zone::None;
   Zone downZone_ = Zone::None;
+  Zone focusZone_ = Zone::Shield;
+  bool focusRingVisible_ = false;
+  HWND previousFocus_ = nullptr;
   bool dragging_ = false;
   bool movedDuringDrag_ = false;
   POINT dragStartCursor_{};

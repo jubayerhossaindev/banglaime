@@ -408,6 +408,61 @@ void TopbarWindow::HandleZoneClick(Zone z) {
   }
 }
 
+void TopbarWindow::SetFocusZone(Zone z, bool keyboard) {
+  focusZone_ = z;
+  focusRingVisible_ = keyboard;
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void TopbarWindow::MoveFocus(int direction) {
+  const int index = (static_cast<int>(focusZone_) + direction + 4) % 4;
+  SetFocusZone(static_cast<Zone>(index), true);
+}
+
+void TopbarWindow::RestorePreviousFocus() {
+  focusRingVisible_ = false;
+  InvalidateRect(hwnd_, nullptr, FALSE);
+  if (previousFocus_ && IsWindow(previousFocus_)) {
+    HWND root = GetAncestor(previousFocus_, GA_ROOT);
+    if (root) {
+      SetForegroundWindow(root);
+    }
+    SetFocus(previousFocus_);
+  }
+}
+
+bool TopbarWindow::OnKeyDown(WPARAM key) {
+  const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+  switch (key) {
+  case VK_TAB:
+    MoveFocus(shift ? -1 : 1);
+    return true;
+  case VK_LEFT:
+  case VK_UP:
+    MoveFocus(-1);
+    return true;
+  case VK_RIGHT:
+  case VK_DOWN:
+    MoveFocus(1);
+    return true;
+  case VK_HOME:
+    SetFocusZone(Zone::Shield, true);
+    return true;
+  case VK_END:
+    SetFocusZone(Zone::Close, true);
+    return true;
+  case VK_RETURN:
+  case VK_SPACE:
+    HandleZoneClick(focusZone_);
+    return true;
+  case VK_ESCAPE:
+    RestorePreviousFocus();
+    return true;
+  default:
+    return false;
+  }
+}
+
 void TopbarWindow::OnPaint(HWND hwnd) {
   PAINTSTRUCT ps{};
   HDC screenDc = BeginPaint(hwnd, &ps);
@@ -427,6 +482,21 @@ void TopbarWindow::OnPaint(HWND hwnd) {
       RECT inner{hr.left + 2, hr.top + 2, hr.right - 2, hr.bottom - 2};
       draw::FillRoundRect(hdc, inner, draw::DpiScale(8, dpi_), pal.surfaceHover, pal.surfaceHover,
                           0);
+    }
+
+    // Keyboard focus ring (BUG-008): accent outline around the focused
+    // zone, shown only for keyboard navigation while we hold focus.
+    if (focusRingVisible_ && GetFocus() == hwnd) {
+      RECT ring = zoneRects_[static_cast<int>(focusZone_)];
+      InflateRect(&ring, -1, -1);
+      HPEN pen = CreatePen(PS_SOLID, std::max(1, draw::DpiScale(2, dpi_)), pal.accent);
+      HGDIOBJ oldPen = SelectObject(hdc, pen);
+      HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+      RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, draw::DpiScale(8, dpi_),
+                draw::DpiScale(8, dpi_));
+      SelectObject(hdc, oldBrush);
+      SelectObject(hdc, oldPen);
+      DeleteObject(pen);
     }
 
     // Zone 0: Blue shield / ব badge
@@ -481,12 +551,16 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
           reinterpret_cast<TopbarWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
         return {};
       }
-      const std::vector<AccessibilityElement> elements{
+      std::vector<AccessibilityElement> elements{
           {1, L"Toggle Bangla input mode", self->zoneRects_[0], UIA_ButtonControlTypeId},
           {2, L"Select keyboard layout", self->zoneRects_[1], UIA_ButtonControlTypeId},
           {3, L"Open tools menu", self->zoneRects_[2], UIA_ButtonControlTypeId},
           {4, L"Open exit menu", self->zoneRects_[3], UIA_ButtonControlTypeId},
       };
+      for (auto &element : elements) {
+        element.keyboardFocusable = true;
+        element.hasKeyboardFocus = element.id - 1 == static_cast<int>(self->focusZone_);
+      }
       return elements;
     };
     LRESULT result = 0;
@@ -576,17 +650,52 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
     POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
     const Zone upZ = self->HitTest(pt);
     if (upZ != Zone::None && upZ == self->downZone_) {
+      // Mirror the click in the virtual focus model without taking
+      // real keyboard focus away from the typing application.
+      self->SetFocusZone(upZ, false);
       self->HandleZoneClick(upZ);
     }
     self->downZone_ = Zone::None;
     return 0;
   }
+  case WM_KEYDOWN:
+    if (self->OnKeyDown(wParam)) {
+      return 0;
+    }
+    break;
+  case WM_SETFOCUS:
+    if (reinterpret_cast<HWND>(wParam) != hwnd) {
+      self->previousFocus_ = reinterpret_cast<HWND>(wParam);
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  case WM_KILLFOCUS:
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  case kAccessibilitySetFocusMessage:
+    // WM_SETFOCUS may carry no previous window when UIA SetFocus came
+    // from another thread's queue; the foreground window is then the
+    // best record of where focus should return to.
+    if (!self->previousFocus_ || !IsWindow(self->previousFocus_)) {
+      HWND foreground = GetForegroundWindow();
+      if (foreground && foreground != hwnd) {
+        self->previousFocus_ = foreground;
+      }
+    }
+    {
+      const int id = static_cast<int>(wParam);
+      if (id >= 1 && id <= 4) {
+        self->SetFocusZone(static_cast<Zone>(id - 1), true);
+      }
+      return 0;
+    }
   case WM_PAINT:
     self->OnPaint(hwnd);
     return 0;
   default:
-    return DefWindowProcW(hwnd, msg, wParam, lParam);
+    break;
   }
+  return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
 } // namespace suborno::app

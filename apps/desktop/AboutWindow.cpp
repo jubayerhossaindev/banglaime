@@ -8,6 +8,9 @@
 #include "tsf/Define.h"
 #include "tsf/Globals.h"
 
+#include <commctrl.h>
+
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -17,6 +20,26 @@ namespace suborno::app {
 namespace {
 constexpr wchar_t kAboutClassName[] = L"SubornoModernAboutWindow";
 constexpr wchar_t kViewerClassName[] = L"SubornoLicenseViewerWindow";
+
+// The viewer is not a dialog, so no dialog manager routes Tab or Escape
+// for its read-only edit (BUG-008). The edit is the only Tab stop: Tab
+// keeps focus on it instead of beeping or inserting, Escape closes the
+// viewer like the other surfaces.
+LRESULT CALLBACK ViewerEditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
+                                        UINT_PTR /*subclassId*/, DWORD_PTR refData) {
+  if (msg == WM_KEYDOWN && wParam == VK_TAB) {
+    return 0;
+  }
+  if (msg == WM_KEYDOWN && wParam == VK_ESCAPE) {
+    ShowWindow(GetParent(hwnd), SW_HIDE);
+    return 0;
+  }
+  if (msg == WM_NCDESTROY) {
+    RemoveWindowSubclass(hwnd, ViewerEditSubclassProc, 1);
+  }
+  (void)refData;
+  return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
 } // namespace
 
 AboutWindow::AboutWindow(HINSTANCE hInst) : hInst_(hInst) {}
@@ -93,9 +116,68 @@ void AboutWindow::Show(suborno::engine::ThemeId theme, bool openLicenseDirectly)
   rcLicenseBtn_ = {bx, by, bx + btnW, by + btnH};
   rcOssBtn_ = {bx + btnW + gap, by, bx + btnW + gap + btnW, by + btnH};
 
+  focusId_ = 2;
+  focusRingVisible_ = true;
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   SetForegroundWindow(hwnd_);
+  SetFocus(hwnd_);
   InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void AboutWindow::Activate(int id) {
+  switch (id) {
+  case 1:
+    ShowWindow(hwnd_, SW_HIDE);
+    break;
+  case 2:
+    checkedUpdates_ = true;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    break;
+  case 3:
+    OpenTextViewer(L"GNU General Public License v3.0", LoadLicenseFileText(false));
+    break;
+  case 4:
+    OpenTextViewer(L"Open Source Licenses & Attribution", LoadLicenseFileText(true));
+    break;
+  default:
+    break;
+  }
+}
+
+void AboutWindow::SetFocusId(int id, bool keyboard) {
+  if (id < 1 || id > 4) {
+    return;
+  }
+  focusId_ = id;
+  focusRingVisible_ = keyboard;
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+bool AboutWindow::OnKeyDown(WPARAM key) {
+  if (key == VK_TAB) {
+    // Tab order: Check for Updates, License, Open Source Licenses, Close.
+    const int order[4] = {2, 3, 4, 1};
+    const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    int index = 0;
+    for (int i = 0; i < 4; ++i) {
+      if (order[i] == focusId_) {
+        index = i;
+        break;
+      }
+    }
+    index = (index + (shift ? 3 : 1)) % 4;
+    SetFocusId(order[index], true);
+    return true;
+  }
+  if (key == VK_ESCAPE) {
+    ShowWindow(hwnd_, SW_HIDE);
+    return true;
+  }
+  if (key == VK_RETURN || key == VK_SPACE) {
+    Activate(focusId_);
+    return true;
+  }
+  return false;
 }
 
 void AboutWindow::Destroy() {
@@ -229,6 +311,7 @@ void AboutWindow::OpenTextViewer(const wchar_t *title, const std::wstring &body)
                                       8, 30, crc.right - 16, crc.bottom - 38, hwndViewer_, nullptr,
                                       hInst_, nullptr);
     SendMessageW(hwndViewerEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(fontSmall_), TRUE);
+    SetWindowSubclass(hwndViewerEdit_, ViewerEditSubclassProc, 1, 0);
   } else {
     SetWindowTextW(hwndViewer_, title);
   }
@@ -236,6 +319,9 @@ void AboutWindow::OpenTextViewer(const wchar_t *title, const std::wstring &body)
   SetWindowTextW(hwndViewerEdit_, body.c_str());
   ShowWindow(hwndViewer_, SW_SHOWNORMAL);
   SetForegroundWindow(hwndViewer_);
+  // The read-only edit is the viewer's only Tab stop (BUG-008): focus it
+  // so keyboard and screen-reader users land on the document text.
+  SetFocus(hwndViewerEdit_);
   InvalidateRect(hwndViewer_, nullptr, TRUE);
 }
 
@@ -329,6 +415,23 @@ void AboutWindow::OnPaint(HWND hwnd) {
                         pal.border, 1);
     DrawTextW(hdc, L"Open Source Licenses", -1, &rcOssBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
+    // Keyboard focus ring (BUG-008): accent outline around the focused
+    // virtual button, shown only for keyboard navigation.
+    if (focusRingVisible_ && GetFocus() == hwnd) {
+      RECT ring = focusId_ == 1   ? rcClose_
+                  : focusId_ == 2 ? rcCheckUpdate_
+                  : focusId_ == 3 ? rcLicenseBtn_
+                                  : rcOssBtn_;
+      InflateRect(&ring, s(2), s(2));
+      HPEN pen = CreatePen(PS_SOLID, std::max(1, s(2)), pal.accent);
+      HGDIOBJ oldPen = SelectObject(hdc, pen);
+      HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+      RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, s(8), s(8));
+      SelectObject(hdc, oldBrush);
+      SelectObject(hdc, oldPen);
+      DeleteObject(pen);
+    }
+
     SelectObject(hdc, oldF);
   }
   EndPaint(hwnd, &ps);
@@ -354,7 +457,7 @@ LRESULT CALLBACK AboutWindow::ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
           reinterpret_cast<AboutWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
         return {};
       }
-      const std::vector<AccessibilityElement> elements{
+      std::vector<AccessibilityElement> elements{
           {6101,
            L"Document contents",
            {},
@@ -372,6 +475,10 @@ LRESULT CALLBACK AboutWindow::ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
            self->hwndViewerEdit_,
            6101},
       };
+      // The edit is a real native Tab stop (WS_TABSTOP, focused on open);
+      // the label is not focusable. HasKeyboardFocus for the edit comes
+      // from the provider's native-child focus path.
+      elements[1].keyboardFocusable = true;
       return elements;
     };
     LRESULT result = 0;
@@ -456,12 +563,17 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
           reinterpret_cast<AboutWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
         return {};
       }
-      const std::vector<AccessibilityElement> elements{
+      std::vector<AccessibilityElement> elements{
           {1, L"Close About", self->rcClose_, UIA_ButtonControlTypeId},
           {2, L"Check for Updates", self->rcCheckUpdate_, UIA_ButtonControlTypeId},
           {3, L"Open GNU General Public License", self->rcLicenseBtn_, UIA_ButtonControlTypeId},
           {4, L"Open Open Source Licenses", self->rcOssBtn_, UIA_ButtonControlTypeId},
       };
+      // All four buttons are really in the window's Tab order (BUG-008).
+      for (auto &element : elements) {
+        element.keyboardFocusable = true;
+        element.hasKeyboardFocus = element.id == self->focusId_;
+      }
       return elements;
     };
     LRESULT result = 0;
@@ -539,21 +651,15 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     return 0;
   case WM_LBUTTONDOWN: {
     POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
-    if (PtInRect(&self->rcClose_, pt)) {
-      ShowWindow(hwnd, SW_HIDE);
-      return 0;
-    }
-    if (PtInRect(&self->rcCheckUpdate_, pt)) {
-      self->checkedUpdates_ = true;
-      InvalidateRect(hwnd, nullptr, FALSE);
-      return 0;
-    }
-    if (PtInRect(&self->rcLicenseBtn_, pt)) {
-      self->OpenTextViewer(L"GNU General Public License v3.0", self->LoadLicenseFileText(false));
-      return 0;
-    }
-    if (PtInRect(&self->rcOssBtn_, pt)) {
-      self->OpenTextViewer(L"Open Source Licenses & Attribution", self->LoadLicenseFileText(true));
+    const int hitId = PtInRect(&self->rcClose_, pt)         ? 1
+                      : PtInRect(&self->rcCheckUpdate_, pt) ? 2
+                      : PtInRect(&self->rcLicenseBtn_, pt)  ? 3
+                      : PtInRect(&self->rcOssBtn_, pt)      ? 4
+                                                            : 0;
+    if (hitId != 0) {
+      SetFocus(hwnd);
+      self->SetFocusId(hitId, false);
+      self->Activate(hitId);
       return 0;
     }
     if (pt.y <= draw::DpiScale(44, self->dpi_)) {
@@ -573,11 +679,17 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     }
     return 0;
   case WM_KEYDOWN:
-    if (wParam == VK_ESCAPE) {
-      ShowWindow(hwnd, SW_HIDE);
+    if (self->OnKeyDown(wParam)) {
       return 0;
     }
     break;
+  case WM_SETFOCUS:
+  case WM_KILLFOCUS:
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  case kAccessibilitySetFocusMessage:
+    self->SetFocusId(static_cast<int>(wParam), true);
+    return 0;
   case WM_CLOSE:
     ShowWindow(hwnd, SW_HIDE);
     return 0;

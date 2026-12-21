@@ -9,6 +9,7 @@
 #include "tsf/SettingsStore.h"
 
 #include <algorithm>
+#include <commctrl.h>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -328,6 +329,128 @@ void LayoutEditorWindow::SaveCustomRule() {
   }
   UpdateLivePreview();
 }
+
+void LayoutEditorWindow::SetFocusId(int id, bool keyboard) {
+  focusId_ = id;
+  focusRingVisible_ = keyboard;
+  // Native edits take real focus (caret, selection); virtual controls
+  // keep focus on the parent window and show the ring instead.
+  HWND native = id == 30 ? edtInput_ : id == 32 ? edtRuleKey_ : id == 34 ? edtRuleVal_ : nullptr;
+  if (native) {
+    focusRingVisible_ = false;
+    SetFocus(native);
+  } else if (GetFocus() != hwnd_) {
+    SetFocus(hwnd_);
+  }
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void LayoutEditorWindow::MoveFocus(int direction) {
+  // Tab order: layout pills, live-preview input, rule key, rule
+  // replacement, Add Rule, Set Active Layout, Close.
+  static constexpr int kOrder[] = {10, 11, 12, 13, 14, 30, 32, 34, 20, 21, 1};
+  constexpr int kCount = static_cast<int>(sizeof(kOrder) / sizeof(kOrder[0]));
+  int index = 0;
+  for (int i = 0; i < kCount; ++i) {
+    if (kOrder[i] == focusId_) {
+      index = i;
+      break;
+    }
+  }
+  index = (index + direction + kCount) % kCount;
+  SetFocusId(kOrder[index], true);
+}
+
+RECT LayoutEditorWindow::FocusRect(int id) const {
+  if (id == 1) {
+    return rcClose_;
+  }
+  if (id >= 10 && id <= 14) {
+    return rcLayoutPills_[id - 10];
+  }
+  if (id == 20) {
+    return rcAddRuleBtn_;
+  }
+  if (id == 21) {
+    return rcUseLayoutBtn_;
+  }
+  return {};
+}
+
+void LayoutEditorWindow::ActivateId(int id) {
+  if (id == 1) {
+    ShowWindow(hwnd_, SW_HIDE);
+    return;
+  }
+  if (id >= 10 && id <= 14) {
+    settings_.currentLayout = kLayoutIds[id - 10];
+    engine_.SetSettings(settings_);
+    UpdateLivePreview();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    return;
+  }
+  if (id == 20) {
+    SaveCustomRule();
+    return;
+  }
+  if (id == 21) {
+    if (controller_) {
+      controller_->SetLayoutAndStyle(settings_.currentLayout, settings_.typingStyle);
+    }
+    ShowWindow(hwnd_, SW_HIDE);
+  }
+}
+
+bool LayoutEditorWindow::OnKeyDown(WPARAM key) {
+  const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+  if (key == VK_TAB) {
+    MoveFocus(shift ? -1 : 1);
+    return true;
+  }
+  if (key == VK_ESCAPE) {
+    ShowWindow(hwnd_, SW_HIDE);
+    return true;
+  }
+  // Arrow keys move within the layout-pill radio group and select,
+  // matching the Settings sidebar tabs.
+  if (focusId_ >= 10 && focusId_ <= 14 && (key == VK_LEFT || key == VK_RIGHT)) {
+    const int next = std::clamp(focusId_ + (key == VK_RIGHT ? 1 : -1), 10, 14);
+    SetFocusId(next, true);
+    ActivateId(next);
+    return true;
+  }
+  if ((key == VK_RETURN || key == VK_SPACE) && FocusRect(focusId_).right != 0) {
+    ActivateId(focusId_);
+    return true;
+  }
+  return false;
+}
+
+LRESULT CALLBACK LayoutEditorWindow::EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam,
+                                                      LPARAM lParam, UINT_PTR /*subclassId*/,
+                                                      DWORD_PTR refData) {
+  auto *self = reinterpret_cast<LayoutEditorWindow *>(refData);
+  if (self && msg == WM_KEYDOWN) {
+    // Without a dialog manager the edit would swallow Tab; route
+    // Tab/Escape (and Enter in the rule fields, as Add Rule) through
+    // the window's focus model instead.
+    if (wParam == VK_TAB || wParam == VK_ESCAPE) {
+      self->OnKeyDown(wParam);
+      return 0;
+    }
+    if (wParam == VK_RETURN && (hwnd == self->edtRuleKey_ || hwnd == self->edtRuleVal_)) {
+      self->ActivateId(20);
+      return 0;
+    }
+  }
+  if (self && msg == WM_SETFOCUS) {
+    self->focusId_ = hwnd == self->edtInput_ ? 30 : hwnd == self->edtRuleKey_ ? 32 : 34;
+    self->focusRingVisible_ = false;
+    InvalidateRect(self->hwnd_, nullptr, FALSE);
+  }
+  return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
 void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
   settings_ = st;
   statusText_.clear();
@@ -397,6 +520,10 @@ void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
                                   hInst_, nullptr);
     SendMessageW(edtRuleVal_, WM_SETFONT, reinterpret_cast<WPARAM>(fontBangla_), TRUE);
 
+    SetWindowSubclass(edtInput_, EditSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
+    SetWindowSubclass(edtRuleKey_, EditSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
+    SetWindowSubclass(edtRuleVal_, EditSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
+
     rcAddRuleBtn_ = {s(438), s(296), width_ - s(24), s(326)};
     rcUseLayoutBtn_ = {width_ - s(172), height_ - s(48), width_ - s(24), height_ - s(16)};
 
@@ -411,6 +538,7 @@ void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
   LoadEngineAndRules();
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   SetForegroundWindow(hwnd_);
+  SetFocusId(30, false);
   InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
@@ -531,6 +659,22 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
     DrawTextW(hdc, L"Set Active Layout", -1, &rcUseLayoutBtn_,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
+    // Keyboard focus ring (BUG-008): accent outline around the focused
+    // virtual control, shown only for keyboard navigation.
+    if (focusRingVisible_ && GetFocus() == hwnd) {
+      RECT ring = FocusRect(focusId_);
+      if (!IsRectEmpty(&ring)) {
+        InflateRect(&ring, s(2), s(2));
+        HPEN pen = CreatePen(PS_SOLID, std::max(1, s(2)), pal.accent);
+        HGDIOBJ oldPen = SelectObject(hdc, pen);
+        HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, s(8), s(8));
+        SelectObject(hdc, oldBrush);
+        SelectObject(hdc, oldPen);
+        DeleteObject(pen);
+      }
+    }
+
     SelectObject(hdc, oldF);
   }
   EndPaint(hwnd, &ps);
@@ -584,6 +728,12 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
         pill.selectable = true;
         pill.isSelected = self->settings_.currentLayout == kLayoutIds[i];
         elements.push_back(std::move(pill));
+      }
+      for (auto &element : elements) {
+        // Static labels (31, 33) are not focusable; every other
+        // control is in the Tab order.
+        element.keyboardFocusable = element.id != 31 && element.id != 33;
+        element.hasKeyboardFocus = element.id == self->focusId_;
       }
       return elements;
     };
@@ -701,28 +851,24 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
     return 0;
   case WM_LBUTTONDOWN: {
     POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    int hitId = 0;
     if (PtInRect(&self->rcClose_, pt)) {
-      ShowWindow(hwnd, SW_HIDE);
-      return 0;
-    }
-    for (int i = 0; i < 5; ++i) {
-      if (PtInRect(&self->rcLayoutPills_[i], pt)) {
-        self->settings_.currentLayout = kLayoutIds[i];
-        self->engine_.SetSettings(self->settings_);
-        self->UpdateLivePreview();
-        return 0;
+      hitId = 1;
+    } else if (PtInRect(&self->rcAddRuleBtn_, pt)) {
+      hitId = 20;
+    } else if (PtInRect(&self->rcUseLayoutBtn_, pt)) {
+      hitId = 21;
+    } else {
+      for (int i = 0; i < 5; ++i) {
+        if (PtInRect(&self->rcLayoutPills_[i], pt)) {
+          hitId = 10 + i;
+          break;
+        }
       }
     }
-    if (PtInRect(&self->rcAddRuleBtn_, pt)) {
-      self->SaveCustomRule();
-      return 0;
-    }
-    if (PtInRect(&self->rcUseLayoutBtn_, pt)) {
-      if (self->controller_) {
-        self->controller_->SetLayoutAndStyle(self->settings_.currentLayout,
-                                             self->settings_.typingStyle);
-      }
-      ShowWindow(hwnd, SW_HIDE);
+    if (hitId != 0) {
+      self->SetFocusId(hitId, false);
+      self->ActivateId(hitId);
       return 0;
     }
     if (pt.y <= draw::DpiScale(42, self->dpi_)) {
@@ -742,11 +888,17 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
     }
     return 0;
   case WM_KEYDOWN:
-    if (wParam == VK_ESCAPE) {
-      ShowWindow(hwnd, SW_HIDE);
+    if (self->OnKeyDown(wParam)) {
       return 0;
     }
     break;
+  case WM_SETFOCUS:
+  case WM_KILLFOCUS:
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  case kAccessibilitySetFocusMessage:
+    self->SetFocusId(static_cast<int>(wParam), true);
+    return 0;
   case WM_CLOSE:
     ShowWindow(hwnd, SW_HIDE);
     return 0;

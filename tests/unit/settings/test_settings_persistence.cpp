@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Suborno IME Authors
+
+#include "Types.h"
+#include "test_framework.h"
+
+#include <cstdint>
+
+// BUG-013: registry persistence itself needs Windows, but the portable half
+// of the save/load path is ClampSettings, which both SettingsStore::Load and
+// SettingsStore::Save run. These tests pin its boundary and invalid-value
+// behavior so a corrupted or legacy persisted value can never resurrect an
+// out-of-range setting after restart.
+
+using namespace suborno::engine;
+
+namespace {
+template <typename Enum> Enum InvalidEnum(uint32_t raw) {
+  return static_cast<Enum>(raw); // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+}
+} // namespace
+
+SUBORNO_TEST(SettingsPersistence, DefaultsAreAlreadyValid) {
+  SettingsState st;
+  const SettingsState before = st;
+  ClampSettings(st);
+  EXPECT_EQ(st.currentLayout, before.currentLayout);
+  EXPECT_EQ(st.enabledLayouts.size(), before.enabledLayouts.size());
+  EXPECT_EQ(st.idleOpacityPercent, before.idleOpacityPercent);
+  EXPECT_EQ(st.idleTimeSeconds, before.idleTimeSeconds);
+  EXPECT_EQ(st.theme, before.theme);
+  EXPECT_EQ(st.layoutShortcut, before.layoutShortcut);
+}
+
+SUBORNO_TEST(SettingsPersistence, SliderBoundariesAreKeptAndClamped) {
+  SettingsState st;
+  st.idleOpacityPercent = 10;
+  st.idleTimeSeconds = 1;
+  ClampSettings(st);
+  EXPECT_EQ(st.idleOpacityPercent, 10);
+  EXPECT_EQ(st.idleTimeSeconds, 1);
+
+  st.idleOpacityPercent = 100;
+  st.idleTimeSeconds = 60;
+  ClampSettings(st);
+  EXPECT_EQ(st.idleOpacityPercent, 100);
+  EXPECT_EQ(st.idleTimeSeconds, 60);
+
+  st.idleOpacityPercent = 9;
+  st.idleTimeSeconds = 0;
+  ClampSettings(st);
+  EXPECT_EQ(st.idleOpacityPercent, 10);
+  EXPECT_EQ(st.idleTimeSeconds, 1);
+
+  st.idleOpacityPercent = 101;
+  st.idleTimeSeconds = 61;
+  ClampSettings(st);
+  EXPECT_EQ(st.idleOpacityPercent, 100);
+  EXPECT_EQ(st.idleTimeSeconds, 60);
+
+  st.idleOpacityPercent = -50;
+  st.idleTimeSeconds = -5;
+  ClampSettings(st);
+  EXPECT_EQ(st.idleOpacityPercent, 10);
+  EXPECT_EQ(st.idleTimeSeconds, 1);
+}
+
+SUBORNO_TEST(SettingsPersistence, InvalidEnumsFallBackToDefaults) {
+  SettingsState st;
+  st.typingStyle = InvalidEnum<TypingStyle>(99);
+  st.theme = InvalidEnum<ThemeId>(99);
+  st.startAs = InvalidEnum<StartAsMode>(99);
+  st.orientation = InvalidEnum<CandidateOrientation>(99);
+  st.layoutShortcut = InvalidEnum<LayoutShortcut>(99);
+  ClampSettings(st);
+  EXPECT_EQ(st.typingStyle, TypingStyle::Normal);
+  EXPECT_EQ(st.theme, ThemeId::Default);
+  EXPECT_EQ(st.startAs, StartAsMode::LastState);
+  EXPECT_EQ(st.orientation, CandidateOrientation::Vertical);
+  EXPECT_EQ(st.layoutShortcut, LayoutShortcut::F10);
+}
+
+SUBORNO_TEST(SettingsPersistence, ValidEnumExtremesSurvive) {
+  SettingsState st;
+  st.typingStyle = TypingStyle::Traditional;
+  st.theme = ThemeId::Silk;
+  st.startAs = StartAsMode::Bangla;
+  st.orientation = CandidateOrientation::Horizontal;
+  st.layoutShortcut = LayoutShortcut::CtrlAltB;
+  ClampSettings(st);
+  EXPECT_EQ(st.typingStyle, TypingStyle::Traditional);
+  EXPECT_EQ(st.theme, ThemeId::Silk);
+  EXPECT_EQ(st.startAs, StartAsMode::Bangla);
+  EXPECT_EQ(st.orientation, CandidateOrientation::Horizontal);
+  EXPECT_EQ(st.layoutShortcut, LayoutShortcut::CtrlAltB);
+}
+
+SUBORNO_TEST(SettingsPersistence, EmptyOrAllInvalidEnabledLayoutsRestoreBorno) {
+  SettingsState st;
+  st.enabledLayouts = {};
+  st.currentLayout = LayoutId::Probhat;
+  ClampSettings(st);
+  EXPECT_EQ(st.enabledLayouts.size(), std::size_t{1});
+  EXPECT_EQ(st.enabledLayouts.front(), LayoutId::BornoPhonetic);
+  EXPECT_EQ(st.currentLayout, LayoutId::BornoPhonetic);
+
+  st.enabledLayouts = {InvalidEnum<LayoutId>(0), InvalidEnum<LayoutId>(4),
+                       InvalidEnum<LayoutId>(99)};
+  st.currentLayout = InvalidEnum<LayoutId>(99);
+  ClampSettings(st);
+  EXPECT_EQ(st.enabledLayouts.size(), std::size_t{1});
+  EXPECT_EQ(st.currentLayout, LayoutId::BornoPhonetic);
+}
+
+SUBORNO_TEST(SettingsPersistence, EnabledLayoutsDeduplicatedInOrder) {
+  SettingsState st;
+  st.enabledLayouts = {LayoutId::Probhat, LayoutId::Khipro, LayoutId::Probhat,
+                       LayoutId::AvroPhonetic, LayoutId::Khipro};
+  st.currentLayout = LayoutId::Khipro;
+  ClampSettings(st);
+  EXPECT_EQ(st.enabledLayouts.size(), std::size_t{3});
+  EXPECT_EQ(st.enabledLayouts.at(0), LayoutId::Probhat);
+  EXPECT_EQ(st.enabledLayouts.at(1), LayoutId::Khipro);
+  EXPECT_EQ(st.enabledLayouts.at(2), LayoutId::AvroPhonetic);
+  EXPECT_EQ(st.currentLayout, LayoutId::Khipro);
+}
+
+SUBORNO_TEST(SettingsPersistence, CurrentLayoutOutsideEnabledSetMovesToFront) {
+  SettingsState st;
+  st.enabledLayouts = {LayoutId::National, LayoutId::Probhat};
+  st.currentLayout = LayoutId::AvroPhonetic;
+  ClampSettings(st);
+  EXPECT_EQ(st.currentLayout, LayoutId::National);
+}
+
+SUBORNO_TEST(SettingsPersistence, LegacyPerAppSwitchingModeIsDiscarded) {
+  SettingsState st;
+  st.switchingMode = SwitchingMode::PerApp;
+  ClampSettings(st);
+  EXPECT_EQ(st.switchingMode, SwitchingMode::Global);
+}
+
+SUBORNO_TEST(SettingsPersistence, ClampIsIdempotentForSaveLoadRoundTrip) {
+  SettingsState st;
+  st.currentLayout = LayoutId::Khipro;
+  st.enabledLayouts = {LayoutId::Khipro, LayoutId::BornoPhonetic};
+  st.theme = ThemeId::Mist;
+  st.idleOpacityPercent = 33;
+  st.idleTimeSeconds = 17;
+  st.layoutShortcut = LayoutShortcut::CtrlAltB;
+  ClampSettings(st);
+  const SettingsState saved = st;
+  // Simulating save -> restart -> load: clamping the persisted state again
+  // must not drift any value.
+  ClampSettings(st);
+  EXPECT_EQ(st.currentLayout, saved.currentLayout);
+  EXPECT_EQ(st.enabledLayouts.size(), saved.enabledLayouts.size());
+  EXPECT_EQ(st.theme, saved.theme);
+  EXPECT_EQ(st.idleOpacityPercent, saved.idleOpacityPercent);
+  EXPECT_EQ(st.idleTimeSeconds, saved.idleTimeSeconds);
+  EXPECT_EQ(st.layoutShortcut, saved.layoutShortcut);
+}

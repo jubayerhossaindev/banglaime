@@ -144,9 +144,16 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
   }
   ++pos;
 
+  bool seenEntry = false;
   while (pos < jsonContent.size()) {
     SkipWhitespace(jsonContent, pos);
     if (pos < jsonContent.size() && jsonContent[pos] == ',') {
+      // A comma is only valid between entries: reject leading and doubled
+      // commas instead of silently accepting malformed JSON (BUG-015).
+      if (!seenEntry) {
+        return false;
+      }
+      seenEntry = false;
       ++pos;
       SkipWhitespace(jsonContent, pos);
       if (pos >= jsonContent.size() || jsonContent[pos] == '}') {
@@ -189,6 +196,7 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
     // Older releases appended custom-rule overrides as duplicate object keys.
     // Preserve their last-value-wins behavior when loading existing user data.
     parsed[std::move(key)] = std::move(val);
+    seenEntry = true;
     SkipWhitespace(jsonContent, pos);
     if (pos >= jsonContent.size())
       return false;

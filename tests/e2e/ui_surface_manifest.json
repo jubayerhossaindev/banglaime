@@ -387,14 +387,17 @@
         "Start As/orientation/shortcut dropdown Escape dismissal",
         "Global (All Windows) fixed read-only switching-mode display and noninteractive assertion",
         "Topbar slider endpoint clicks",
-        "Cancel dismissal"
+        "Cancel dismissal",
+        "Save persists a changed preference in HKCU registry (RememberLastLayout readback)",
+        "saved preference verified after application process restart"
       ],
       "osk": [
         "window screenshot",
         "minus/plus controls",
         "ENG/Bangla mode pills",
         "source-derived hover sweep across all visible key hit targets",
-        "representative key sequence in test-owned Notepad with Bengali Unicode clipboard readback",
+        "representative Bangla key sequence in test-owned Notepad with Unicode clipboard readback",
+        "all 47 printable keys clicked individually in ENG mode with exact Notepad text readback, plus Backspace and Space separately verified",
         "Shift/Caps/Ctrl paired modifier clicks",
         "close dismissal"
       ],
@@ -411,7 +414,8 @@
       ],
       "synctype": [
         "window screenshot",
-        "Copy IP click with IPv4 clipboard readback",
+        "clipboard-busy copy failure: clipboard contents unchanged while another process owns it, failure-state screenshot",
+        "Copy IP click with IPv4 clipboard readback after busy-clipboard retry",
         "Escape dismissal"
       ],
       "about-license": [
@@ -428,22 +432,19 @@
         "seven app-surface launches with process ownership and --quit shutdown assertion"
       ],
       "themed-menu": [
-        "Top Bar layout/tools/close menu open, capture and Escape dismissal"
-      ],
-      "themedMenu": [
         "Top Bar layout/tools/close menu open, capture and Escape dismissal",
         "root keyboard Down+Enter selection, focus acquisition and restoration to previous input window"
       ]
     },
     "not_yet_executed": [
-      "Every single Settings, OSK, Top Bar and menu interaction listed in this manifest",
-      "OSK per-key output assertion for every physical key; current runner has full hover matrix and representative real-output sequence",
+      "Every single Settings, Top Bar and menu interaction listed in this manifest (Settings Save/restart persistence for one preference is executed; full control-by-control persistence is not)",
+      "OSK per-key Bangla-mode output and modifier-combination output for every key (ENG-mode 47 printable keys, Backspace and Space are executed)",
       "Topbar quick-theme selection of all ten themes and theme propagation across every window",
-      "All supported custom Layout Editor persistence and successful CRUD paths",
-      "SyncType network failure/offline variants and copy failure paths",
+      "Layout Editor rule deletion (not implemented in UI) and remaining CRUD/negative paths beyond executed add/update/validation",
+      "SyncType offline/network-unavailable variants (clipboard-busy copy failure is executed)",
       "Manual screenshot review and approved visual regression baselines",
       "125%, 150%, 200% DPI matrix and multi-monitor placement",
-      "Runtime verification of control-by-control accessibility names and UIA patterns (Invoke/Toggle/SelectionItem/ExpandCollapse/RangeValue implemented; exact-commit Windows evidence pending), screen-reader review and full keyboard-only focus order for virtual controls",
+      "Runtime verification of control-by-control accessibility names and UIA patterns (Invoke/Toggle/SelectionItem/ExpandCollapse/RangeValue and live element source implemented; exact-commit Windows evidence pending), screen-reader review and full keyboard-only focus order for virtual controls",
       "Installer lifecycle is covered by separate workflow steps, not this UI driver",
       "Submenu switching, outside-click dismissal and monitor-edge menu placement still need dedicated runtime assertions."
     ],

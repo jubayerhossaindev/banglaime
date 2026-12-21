@@ -336,13 +336,21 @@ public:
     } else if (propertyId == UIA_IsOffscreenPropertyId) {
       value->vt = VT_BOOL;
       value->boolVal = IsWindowVisible(hwnd_) ? VARIANT_FALSE : VARIANT_TRUE;
-    } else if (propertyId == UIA_IsKeyboardFocusablePropertyId ||
-               propertyId == UIA_HasKeyboardFocusPropertyId) {
-      // Virtual controls are operable through UIA patterns, but they do not
-      // yet participate in the window's keyboard focus order. Report that
-      // honestly instead of claiming focusability that does not exist.
+    } else if (propertyId == UIA_IsKeyboardFocusablePropertyId) {
+      // True only where the producer's window really implements a Tab
+      // order for the control (BUG-008); false elsewhere, honestly.
       value->vt = VT_BOOL;
-      value->boolVal = VARIANT_FALSE;
+      value->boolVal =
+          element != nullptr && element->keyboardFocusable ? VARIANT_TRUE : VARIANT_FALSE;
+    } else if (propertyId == UIA_HasKeyboardFocusPropertyId) {
+      value->vt = VT_BOOL;
+      // Virtual controls report focus only while the host window holds
+      // it; native child controls (element->hwnd) hold focus themselves.
+      value->boolVal = element != nullptr && element->hasKeyboardFocus &&
+                               (::GetFocus() == hwnd_ ||
+                                (element->hwnd != nullptr && ::GetFocus() == element->hwnd))
+                           ? VARIANT_TRUE
+                           : VARIANT_FALSE;
     } else if (propertyId == UIA_ToggleToggleStatePropertyId && CanToggle()) {
       value->vt = VT_I4;
       value->lVal = element->toggleState ? ToggleState_On : ToggleState_Off;
@@ -532,6 +540,14 @@ public:
       ::SetFocus(element->hwnd);
       return ::GetFocus() == element->hwnd ? S_OK : UIA_E_INVALIDOPERATION;
     }
+    if (element != nullptr && element->keyboardFocusable && IsWindow(hwnd_)) {
+      // Virtual control: the window owns the focus model, so ask it to
+      // move its virtual focus to this element (BUG-008).
+      ::SetFocus(hwnd_);
+      return PostMessageW(hwnd_, kAccessibilitySetFocusMessage, static_cast<WPARAM>(element->id), 0)
+                 ? S_OK
+                 : UIA_E_INVALIDOPERATION;
+    }
     return UIA_E_INVALIDOPERATION;
   }
 
@@ -594,6 +610,14 @@ public:
       return S_OK;
     }
     const auto *elements = Elements();
+    if (focused == hwnd_) {
+      // Virtual keyboard focus inside this window (BUG-008).
+      for (size_t i = 0; i < elements->size(); ++i) {
+        if ((*elements)[i].hasKeyboardFocus) {
+          return CreateElement(static_cast<int>(i), value);
+        }
+      }
+    }
     for (size_t i = 0; i < elements->size(); ++i) {
       const HWND child = (*elements)[i].hwnd;
       if (child != nullptr && (focused == child || IsChild(child, focused))) {

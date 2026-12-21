@@ -40,7 +40,7 @@ The canonical test targets are declared by the root tests/CMakeLists.txt and tes
 - Verify x64 COM exports in the staged TSF server.
 - Verify that the registered COM server path points to the installed versioned DLL.
 - Verify all five Suborno profile GUIDs are registered under the existing English (US) LANGID 0x0409.
-- Verify that the installer checks for the existing en-US language and standard US keyboard input method 0409:00000409, and refuses installation when either prerequisite is absent.
+- Verify that the installer installs and uninstalls cleanly when the en-US language and standard US keyboard input method 0409:00000409 are absent from the user language list, without modifying that list or the display language.
 - Verify that no Bengali Windows language or Bengali language pack is installed by Suborno.
 - Install, upgrade/reinstall and uninstall the application.
 - Verify Restart Manager behavior when a process holds the TSF DLL; installation must fail safely when a file cannot be released and must not force-close unrelated applications.

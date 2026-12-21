@@ -33,6 +33,18 @@ SUBORNO_TEST(Unicode, NormalizeConsecutiveKarsBugFix) {
   EXPECT_EQ(u::NormalizeConsecutiveKarsUtf8("কিু"), "কিউ");
 }
 
+SUBORNO_TEST(Unicode, NormalizeNuktaFormsToNfc) {
+  // U+09DF/U+09DC/U+09DD are Full_Composition_Exclusions: NFC decomposes them.
+  EXPECT_EQ(u::NormalizeNuktaFormsUtf8("\u09DF"), "\u09AF\u09BC"); // য় -> য + ়
+  EXPECT_EQ(u::NormalizeNuktaFormsUtf8("\u09DC"), "\u09A1\u09BC"); // ড় -> ড + ়
+  EXPECT_EQ(u::NormalizeNuktaFormsUtf8("\u09DD"), "\u09A2\u09BC"); // ঢ় -> ঢ + ়
+  EXPECT_EQ(u::NormalizeNuktaFormsUtf8("তোমা\u09DF"), "তোমা\u09AF\u09BC");
+  // Already-NFC and unrelated text pass through unchanged; idempotent.
+  EXPECT_EQ(u::NormalizeNuktaFormsUtf8("তোমা\u09AF\u09BC"), "তোমা\u09AF\u09BC");
+  EXPECT_EQ(u::NormalizeNuktaFormsUtf8("বাংলা"), "বাংলা");
+  EXPECT_EQ(u::NormalizeNuktaFormsUtf8(""), "");
+}
+
 SUBORNO_TEST(Unicode, GraphemeClustersAndConjuncts) {
   // "ক্ষমা" = [ক্ষ] [মা] -> 2 grapheme clusters despite 5 code points
   const std::string word = "ক্ষমা";

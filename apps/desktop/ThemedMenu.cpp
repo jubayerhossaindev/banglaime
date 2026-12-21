@@ -44,6 +44,9 @@ struct MenuState {
   int pendingSubItemIdx = -1;
   HWND previousForeground = nullptr;
   bool restoreForegroundOnDismiss = true;
+  // True while navigation is keyboard-driven, so the focused row gets a
+  // visible accent outline in addition to the hover fill (BUG-008).
+  bool keyboardNav = false;
 };
 
 void CloseLevelsFrom(MenuState &st, size_t fromDepth) {
@@ -165,6 +168,30 @@ MenuLevel *CreateMenuLevel(MenuState &st, const std::vector<ThemedMenuItem> &ite
 
 void OpenSubmenuIfNeeded(MenuLevel *lvl, int idx);
 
+// Moves real Win32 focus to the deepest open level so UIA
+// HasKeyboardFocus (which requires GetFocus() == the element's window)
+// tells the truth about the keyboard-focused row (BUG-008). Optionally
+// focuses the first selectable row, as native menus do when a submenu
+// is opened from the keyboard.
+void FocusDeepestLevel(MenuState &st, bool selectFirst) {
+  if (st.levels.empty()) {
+    return;
+  }
+  MenuLevel *deepest = st.levels.back().get();
+  if (selectFirst && deepest->hoveredIdx < 0) {
+    for (size_t i = 0; i < deepest->items->size(); ++i) {
+      if (!(*deepest->items)[i].separator) {
+        deepest->hoveredIdx = static_cast<int>(i);
+        break;
+      }
+    }
+  }
+  if (deepest->hwnd) {
+    SetFocus(deepest->hwnd);
+    InvalidateRect(deepest->hwnd, nullptr, FALSE);
+  }
+}
+
 bool HandleMenuKey(MenuState &st, UINT key) {
   if (key == VK_ESCAPE) {
     st.running = false;
@@ -174,11 +201,15 @@ bool HandleMenuKey(MenuState &st, UINT key) {
   if (st.levels.empty()) {
     return false;
   }
+  st.keyboardNav = true;
 
   MenuLevel *active = st.levels.back().get();
   const int count = static_cast<int>(active->items->size());
-  if ((key == VK_DOWN || key == VK_UP) && count > 0) {
-    const int step = (key == VK_DOWN) ? 1 : -1;
+  // Tab/Shift+Tab walk the same order as Down/Up (BUG-008).
+  const bool tabDown = key == VK_TAB && (GetKeyState(VK_SHIFT) & 0x8000) == 0;
+  const bool tabUp = key == VK_TAB && !tabDown;
+  if ((key == VK_DOWN || key == VK_UP || tabDown || tabUp) && count > 0) {
+    const int step = (key == VK_DOWN || tabDown) ? 1 : -1;
     int next = active->hoveredIdx;
     for (int k = 0; k < count; ++k) {
       next = (next + step + count) % count;
@@ -193,7 +224,11 @@ bool HandleMenuKey(MenuState &st, UINT key) {
 
   if (key == VK_RIGHT) {
     if (active->hoveredIdx >= 0) {
+      const size_t before = st.levels.size();
       OpenSubmenuIfNeeded(active, active->hoveredIdx);
+      if (st.levels.size() > before) {
+        FocusDeepestLevel(st, true);
+      }
     }
     return true;
   }
@@ -201,15 +236,20 @@ bool HandleMenuKey(MenuState &st, UINT key) {
   if (key == VK_LEFT) {
     if (st.levels.size() > 1) {
       CloseLevelsFrom(st, st.levels.size() - 1);
+      FocusDeepestLevel(st, false);
     }
     return true;
   }
 
-  if (key == VK_RETURN) {
+  if (key == VK_RETURN || key == VK_SPACE) {
     if (active->hoveredIdx >= 0 && active->hoveredIdx < count) {
       const auto &item = (*active->items)[static_cast<size_t>(active->hoveredIdx)];
       if (!item.children.empty()) {
+        const size_t before = st.levels.size();
         OpenSubmenuIfNeeded(active, active->hoveredIdx);
+        if (st.levels.size() > before) {
+          FocusDeepestLevel(st, true);
+        }
       } else {
         st.selectedId = item.id;
         st.running = false;
@@ -281,8 +321,18 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
           if (item.separator) {
             continue;
           }
-          AccessibilityElement element{static_cast<int>(item.id), item.text, lvl->itemRects[i],
-                                       UIA_MenuItemControlTypeId, true,      true};
+          // Submenu parents carry command id 0; encode their row index
+          // negatively so the UIA SetFocus message can still name them.
+          const int elementId = item.id != 0 ? static_cast<int>(item.id) : -static_cast<int>(i) - 1;
+          AccessibilityElement element{
+              elementId, item.text, lvl->itemRects[i], UIA_MenuItemControlTypeId, true, true};
+          // Every row is reachable by keyboard (arrows/Tab) in the
+          // deepest open level; that level's hovered row is the
+          // keyboard-focused one (BUG-008). Parent levels keep their
+          // hovered row for the open submenu but do not claim focus.
+          element.keyboardFocusable = true;
+          element.hasKeyboardFocus = !st.levels.empty() && st.levels.back().get() == lvl &&
+                                     static_cast<int>(i) == lvl->hoveredIdx;
           // Checked/radio items and submenu parents must expose their state,
           // not just their label: Toggle for check marks, SelectionItem for
           // radio groups, ExpandCollapse for items that open a submenu.
@@ -318,10 +368,30 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
   case WM_MOUSEACTIVATE:
     return lvl->depth == 0 ? MA_ACTIVATE : MA_NOACTIVATE;
   case WM_KEYDOWN:
-    if (lvl->depth == 0 && HandleMenuKey(st, static_cast<UINT>(wParam))) {
+    // Focus moves to the deepest level when a submenu opens from the
+    // keyboard, so keys can arrive at any level (BUG-008).
+    if (HandleMenuKey(st, static_cast<UINT>(wParam))) {
       return 0;
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
+  case kAccessibilitySetFocusMessage: {
+    // UIA SetFocus on a row: make it this level's keyboard-focused row
+    // and close deeper levels, without activating or expanding it.
+    const int wantedId = static_cast<int>(wParam);
+    for (size_t i = 0; i < lvl->items->size(); ++i) {
+      const auto &item = (*lvl->items)[i];
+      const int elementId = item.id != 0 ? static_cast<int>(item.id) : -static_cast<int>(i) - 1;
+      if (!item.separator && elementId == wantedId) {
+        CloseLevelsFrom(st, static_cast<size_t>(lvl->depth + 1));
+        lvl->hoveredIdx = static_cast<int>(i);
+        st.keyboardNav = true;
+        SetFocus(hwnd);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        break;
+      }
+    }
+    return 0;
+  }
   case WM_ERASEBKGND:
     return 1;
   case WM_MOUSEMOVE: {
@@ -335,6 +405,7 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     }
     if (newHover != lvl->hoveredIdx) {
       lvl->hoveredIdx = newHover;
+      st.keyboardNav = false;
       InvalidateRect(hwnd, nullptr, FALSE);
       st.pendingSubParentDepth = lvl->depth;
       st.pendingSubItemIdx = newHover;
@@ -428,6 +499,17 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         const bool hovered = (static_cast<int>(i) == lvl->hoveredIdx);
         if (hovered) {
           draw::FillRoundRect(hdc, ir, rItem, pal.surfaceHover, pal.surfaceHover, 0);
+          // Keyboard focus ring (BUG-008): accent outline so the focused
+          // row is distinguishable from a merely hovered one.
+          if (st.keyboardNav && !st.levels.empty() && st.levels.back().get() == lvl) {
+            HPEN ringPen = CreatePen(PS_SOLID, std::max(1, draw::DpiScale(2, st.dpi)), pal.accent);
+            HPEN oldRingPen = static_cast<HPEN>(SelectObject(hdc, ringPen));
+            HBRUSH oldRingBr = static_cast<HBRUSH>(SelectObject(hdc, GetStockObject(NULL_BRUSH)));
+            RoundRect(hdc, ir.left, ir.top, ir.right, ir.bottom, rItem * 2, rItem * 2);
+            SelectObject(hdc, oldRingBr);
+            SelectObject(hdc, oldRingPen);
+            DeleteObject(ringPen);
+          }
         }
 
         if (item.checked || item.radio) {
@@ -532,7 +614,15 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
     PostQuitMessage(static_cast<int>(msg.wParam));
   }
 
-  const bool menuHadForeground = GetForegroundWindow() == root->hwnd;
+  // Focus may sit in a submenu level opened from the keyboard (BUG-008),
+  // so any open level counts as the menu holding the foreground.
+  bool menuHadForeground = false;
+  for (const auto &lvl : st.levels) {
+    if (lvl && lvl->hwnd && GetForegroundWindow() == lvl->hwnd) {
+      menuHadForeground = true;
+      break;
+    }
+  }
   const HWND previousForeground = st.previousForeground;
   CloseLevelsFrom(st, 0);
   if (menuHadForeground && st.restoreForegroundOnDismiss && previousForeground &&

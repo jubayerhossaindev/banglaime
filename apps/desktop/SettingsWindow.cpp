@@ -113,8 +113,11 @@ void SettingsWindow::Show(HWND /*parent*/) {
   }
 
   BuildHitZones();
+  focusZoneId_ = Z_TAB_GENERAL + static_cast<int>(activeTab_);
+  focusRingVisible_ = true;
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   SetForegroundWindow(hwnd_);
+  SetFocus(hwnd_);
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -279,6 +282,7 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
   InvalidateRect(hwnd_, nullptr, FALSE);
   const UINT picked = ThemedMenu::Track(hInst_, hwnd_, anchor, items, pal, false, boxW);
   openDropdownId_ = 0;
+  SetFocus(hwnd_);
 
   if (picked >= 100 && picked <= 102) {
     draft_.startAs = static_cast<suborno::engine::StartAsMode>(picked - 100);
@@ -313,6 +317,11 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
     return;
   }
 
+  if (hitId != 0) {
+    SetFocus(hwnd_);
+    SetFocusZone(hitId, false);
+  }
+
   if (hitId == Z_SLIDER_OPACITY || hitId == Z_SLIDER_TIME) {
     draggingSliderId_ = hitId;
     SetCapture(hwnd_);
@@ -320,6 +329,10 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
     return;
   }
 
+  ActivateZone(hitId, hitRc);
+}
+
+void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
   switch (hitId) {
   case Z_CLOSE:
   case Z_BTN_CANCEL:
@@ -394,6 +407,94 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
     break;
   }
   InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void SettingsWindow::SetFocusZone(int zoneId, bool keyboard) {
+  focusZoneId_ = zoneId;
+  focusRingVisible_ = keyboard;
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void SettingsWindow::MoveFocus(int direction) {
+  // Tab order: sidebar tabs, active-tab controls in layout order, then
+  // Save, Cancel, and finally Close.
+  std::vector<int> order;
+  for (int i = 0; i < 4; ++i) {
+    order.push_back(Z_TAB_GENERAL + i);
+  }
+  for (const auto &zone : zones_) {
+    if (zone.id >= 100) {
+      order.push_back(zone.id);
+    }
+  }
+  order.push_back(Z_BTN_SAVE);
+  order.push_back(Z_BTN_CANCEL);
+  order.push_back(Z_CLOSE);
+
+  const auto it = std::find(order.begin(), order.end(), focusZoneId_);
+  int index = it == order.end() ? 0 : static_cast<int>(std::distance(order.begin(), it));
+  index = (index + direction + static_cast<int>(order.size())) % static_cast<int>(order.size());
+  SetFocusZone(order[static_cast<size_t>(index)], true);
+}
+
+bool SettingsWindow::OnKeyDown(WPARAM key) {
+  const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+  if (key == VK_TAB) {
+    MoveFocus(shift ? -1 : 1);
+    return true;
+  }
+  if (key == VK_ESCAPE) {
+    ShowWindow(hwnd_, SW_HIDE);
+    return true;
+  }
+
+  const auto zoneIt = std::find_if(zones_.begin(), zones_.end(),
+                                   [this](const ClickZone &z) { return z.id == focusZoneId_; });
+  if (zoneIt == zones_.end()) {
+    return false;
+  }
+  const RECT focusRc = zoneIt->rc;
+
+  // Arrow keys: move between sidebar tabs, adjust sliders.
+  if (focusZoneId_ >= Z_TAB_GENERAL && focusZoneId_ <= Z_TAB_INPUT &&
+      (key == VK_UP || key == VK_DOWN)) {
+    const int next = std::clamp(focusZoneId_ + (key == VK_DOWN ? 1 : -1),
+                                static_cast<int>(Z_TAB_GENERAL), static_cast<int>(Z_TAB_INPUT));
+    SetFocusZone(next, true);
+    ActivateZone(next, focusRc);
+    return true;
+  }
+  if (focusZoneId_ == Z_SLIDER_OPACITY || focusZoneId_ == Z_SLIDER_TIME) {
+    const int step = 1;
+    const int large = focusZoneId_ == Z_SLIDER_OPACITY ? 10 : 5;
+    int delta = 0;
+    if (key == VK_LEFT || key == VK_DOWN) {
+      delta = -step;
+    } else if (key == VK_RIGHT || key == VK_UP) {
+      delta = step;
+    } else if (key == VK_PRIOR) {
+      delta = large;
+    } else if (key == VK_NEXT) {
+      delta = -large;
+    } else if (key == VK_HOME || key == VK_END) {
+      delta = key == VK_HOME ? -1000 : 1000;
+    }
+    if (delta != 0) {
+      if (focusZoneId_ == Z_SLIDER_OPACITY) {
+        draft_.idleOpacityPercent = std::clamp(draft_.idleOpacityPercent + delta, 10, 100);
+      } else {
+        draft_.idleTimeSeconds = std::clamp(draft_.idleTimeSeconds + delta, 1, 60);
+      }
+      InvalidateRect(hwnd_, nullptr, FALSE);
+      return true;
+    }
+  }
+
+  if (key == VK_RETURN || key == VK_SPACE) {
+    ActivateZone(focusZoneId_, focusRc);
+    return true;
+  }
+  return false;
 }
 
 void SettingsWindow::OnMouseMove(POINT pt) {
@@ -630,6 +731,25 @@ void SettingsWindow::OnPaint(HWND hwnd) {
     drawBtn(Z_BTN_SAVE, L"Save");
     drawBtn(Z_BTN_CANCEL, L"Cancel");
 
+    // Keyboard focus ring (BUG-008): accent outline around the focused
+    // virtual control, shown only for keyboard navigation.
+    if (focusRingVisible_ && GetFocus() == hwnd) {
+      const auto focusIt = std::find_if(zones_.begin(), zones_.end(), [this](const ClickZone &z) {
+        return z.id == focusZoneId_;
+      });
+      if (focusIt != zones_.end()) {
+        RECT ring = focusIt->rc;
+        InflateRect(&ring, s(2), s(2));
+        HPEN pen = CreatePen(PS_SOLID, std::max(1, s(2)), pal.accent);
+        HGDIOBJ oldPen = SelectObject(hdc, pen);
+        HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, s(8), s(8));
+        SelectObject(hdc, oldBrush);
+        SelectObject(hdc, oldPen);
+        DeleteObject(pen);
+      }
+    }
+
     SelectObject(hdc, oldF);
   }
   EndPaint(hwnd, &ps);
@@ -775,6 +895,8 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
           break;
         }
         AccessibilityElement element{zone.id, name, zone.rc, type};
+        element.keyboardFocusable = true;
+        element.hasKeyboardFocus = zone.id == self->focusZoneId_;
         // Expose the real draft state through the pattern that matches the
         // control type, so assistive technology can read (and change) it
         // instead of only seeing a named rectangle.
@@ -926,11 +1048,17 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     self->OnLButtonUp({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
     return 0;
   case WM_KEYDOWN:
-    if (wParam == VK_ESCAPE) {
-      ShowWindow(hwnd, SW_HIDE);
+    if (self->OnKeyDown(wParam)) {
       return 0;
     }
     break;
+  case WM_SETFOCUS:
+  case WM_KILLFOCUS:
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  case kAccessibilitySetFocusMessage:
+    self->SetFocusZone(static_cast<int>(wParam), true);
+    return 0;
   case WM_CLOSE:
     ShowWindow(hwnd, SW_HIDE);
     return 0;

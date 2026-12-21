@@ -400,7 +400,10 @@ function Select-Layout-FromTopbar($p) {
   # Encoding, and Keyboard Layout Editor. National and Probhat each open a
   # child menu; this test selects their Normal mode through a second physical
   # mouse click instead of bypassing the Top Bar with the TSF activator.
-  $rowIndex = switch($p.Name) {
+  # Full-sentence clones carry a " full-sentence" suffix on the profile name;
+  # the Top Bar menu row is chosen by the underlying layout name.
+  $layoutName = $p.Name -replace ' full-sentence$',''
+  $rowIndex = switch($layoutName) {
     "Borno Phonetic" { 0; break }
     "Avro Phonetic" { 1; break }
     "Khipro" { 2; break }
@@ -417,7 +420,7 @@ function Select-Layout-FromTopbar($p) {
   Write-TopbarProgress "Clicking $($p.Name) menu row $rowIndex at screen ($menuX,$menuY), menu DPI $menuDpi."
   [SubornoPhysicalKeyboard]::ClickScreen($menuX,$menuY)
 
-  if($p.Name -in @("National (Jatiyo)","Probhat")) {
+  if($layoutName -in @("National (Jatiyo)","Probhat")) {
     $until = [DateTime]::UtcNow.AddSeconds(10)
     $submenu = [IntPtr]::Zero
     do {
@@ -581,41 +584,102 @@ function Type-Text($text) {
   Start-Sleep -Milliseconds 350
 }
 
-function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
-  $phraseProfile = $profiles | Where-Object { $_.Name -eq "Avro Phonetic" } | Select-Object -First 1
-  if (-not $phraseProfile) {
-    throw "Avro Phonetic profile is required for the full-sentence .txt typing test."
-  }
 
-  $inputText = "amar sOnar bangla ami tOmay valobasi "
-  # Avro's current transliteration rules map lowercase "valo" to "ভাল", the
-  # final "y" to U+09DF ("য়"), and "si" (not "shi") to "সি". Keep the expected
-  # output explicit so that this is a real behavioral assertion, not a
-  # self-confirming conversion.
-  $expectedText = "আমার সোনার বাংলা আমি তোমায় ভালবাসি "
+function Get-CodepointList([string]$Text) {
+  if ($null -eq $Text) { return "<null>" }
+  return (($Text.ToCharArray() | ForEach-Object { "U+{0:X4}" -f [int]$_ }) -join " ")
+}
+
+# Full-sentence typing case used in every desktop app below (WordPad, Chrome,
+# Edge, VS Code, Windows Terminal, Word, Firefox when present). The expected
+# text is built from explicit codepoints so it is exactly
+# "আমার সোনার বাংলা আমি তোমায় ভালোবাসি " in NFC form (য় = U+09AF U+09BC,
+# ভালোবাসি with ো-kar U+09CB), independent of this file's encoding.
+# Engine probe (ConvertString, Avro and Borno): input
+# "amar sOnar bangla ami tOmay valObasi" produces exactly this sentence;
+# "valobasi" would give ভালবাসি without the ো-kar.
+$script:FullSentenceInput = "amar sOnar bangla ami tOmay valObasi "
+$script:FullSentenceExpected = -join (@(
+  0x0986,0x09AE,0x09BE,0x09B0,0x0020,
+  0x09B8,0x09CB,0x09A8,0x09BE,0x09B0,0x0020,
+  0x09AC,0x09BE,0x0982,0x09B2,0x09BE,0x0020,
+  0x0986,0x09AE,0x09BF,0x0020,
+  0x09A4,0x09CB,0x09AE,0x09BE,0x09AF,0x09BC,0x0020,
+  0x09AD,0x09BE,0x09B2,0x09CB,0x09AC,0x09BE,0x09B8,0x09BF,0x0020
+) | ForEach-Object { [char]$_ })
+
+function Get-FullSentenceProfiles([object[]]$SelectedProfiles) {
+  # Clone the Avro/Borno entries with the full-sentence input so every app
+  # test that already loops over profiles also types the whole sentence
+  # with exact readback, without changing the single-word cases.
+  $clones = @()
+  foreach ($p in $SelectedProfiles) {
+    if ($p.Name -eq "Avro Phonetic" -or $p.Name -eq "Borno Phonetic") {
+      $clones += @{Name="$($p.Name) full-sentence";Guid=$p.Guid;Input=$script:FullSentenceInput;Expected=$script:FullSentenceExpected}
+    }
+  }
+  return $clones
+}
+
+function Assert-ExactTypedText([string]$Label, [string]$Expected, [string]$Actual) {
+  if ($Actual.TrimEnd() -cne $Expected.TrimEnd()) {
+    throw "$Label typing mismatch. Expected '$($Expected.TrimEnd())' (codepoints: $(Get-CodepointList $Expected.TrimEnd())); got '$($Actual.TrimEnd())' (codepoints: $(Get-CodepointList $Actual.TrimEnd()))."
+  }
+}
+
+function Assert-TxtFileBytesExact([string]$File, [string]$ExpectedText, [string]$Label) {
+  # Byte-exact UTF-8 check (optional BOM tolerated, nothing else): catches
+  # normalization drift (e.g. U+09DF vs U+09AF U+09BC), trailing newline or
+  # space loss, and encoding changes that a text comparison might hide.
+  $bytes = [IO.File]::ReadAllBytes($File)
+  $offset = 0
+  if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+    $offset = 3
+  }
+  $expectedBytes = [Text.UTF8Encoding]::new($false).GetBytes($ExpectedText)
+  $actualLength = $bytes.Length - $offset
+  $firstDiff = -1
+  $limit = [Math]::Min($actualLength, $expectedBytes.Length)
+  for ($i = 0; $i -lt $limit; $i++) {
+    if ($bytes[$offset + $i] -ne $expectedBytes[$i]) { $firstDiff = $i; break }
+  }
+  if ($firstDiff -lt 0 -and $actualLength -ne $expectedBytes.Length) { $firstDiff = $limit }
+  if ($firstDiff -ge 0) {
+    $actualText = [Text.UTF8Encoding]::new($false, $false).GetString($bytes, $offset, $actualLength)
+    throw "$Label .txt byte mismatch at byte $firstDiff (expected $($expectedBytes.Length) UTF-8 bytes, got $actualLength). Expected '$ExpectedText' (codepoints: $(Get-CodepointList $ExpectedText)); got '$actualText' (codepoints: $(Get-CodepointList $actualText))."
+  }
+}
+
+function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [string]$ExpectedText, [string]$FileName, [string]$Label, [switch]$KeepCurrentProfile) {
+  $phraseProfile = $profiles | Where-Object { $_.Name -eq $ProfileName } | Select-Object -First 1
+  if (-not $phraseProfile) {
+    throw "$ProfileName profile is required for the $Label .txt typing test."
+  }
+  $inputText = $InputText
+  $expectedText = $ExpectedText
   $artifactDirectory = Join-Path $env:RUNNER_TEMP "suborno-native-ui-audit\text-file-typing"
   New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
-  $file = Join-Path $artifactDirectory "suborno-avro-full-sentence.txt"
+  $file = Join-Path $artifactDirectory $FileName
   if (Test-Path -LiteralPath $file) {
     Remove-Item -LiteralPath $file -Force
   }
   [IO.File]::WriteAllText($file, "", [Text.UTF8Encoding]::new($false))
 
   if ($KeepCurrentProfile) {
-    Wait-ForActiveProfile -Profile $phraseProfile -Context "Full-sentence .txt typing"
+    Wait-ForActiveProfile -Profile $phraseProfile -Context "$Label .txt typing"
   } else {
     Activate-Profile $phraseProfile
   }
 
   $exe = Join-Path $env:WINDIR "System32\notepad.exe"
   if (-not (Test-Path -LiteralPath $exe)) {
-    throw "Notepad.exe is unavailable for the full-sentence .txt typing test."
+    throw "Notepad.exe is unavailable for the $Label .txt typing test."
   }
   $leaf = [IO.Path]::GetFileName($file)
   $window = $null
 
   try {
-    Write-TopbarProgress "Avro full-sentence .txt test: opening a new file and sending real keys."
+    Write-TopbarProgress "$Label .txt test: opening a new file and sending real keys."
     $null = Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
     $windowDeadline = [DateTime]::UtcNow.AddSeconds(20)
     do {
@@ -632,7 +696,7 @@ function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
     Start-Sleep -Milliseconds 200
     Type-Text $inputText
     [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
-    Write-TopbarProgress "Avro full-sentence .txt test: saved typed text; validating UTF-8 bytes and exact Unicode."
+    Write-TopbarProgress "$Label .txt test: saved typed text; validating UTF-8 bytes and exact Unicode."
 
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
     $savedText = $null
@@ -667,12 +731,12 @@ function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
     }
     if ($savedText -cne $expectedText) {
       $actual = if ($null -eq $savedText) { "<empty or unreadable>" } else { $savedText }
-      $actualCodepoints = (($actual.ToCharArray() | ForEach-Object { "U+{0:X4}" -f [int]$_ }) -join " ")
-      throw "Avro full-sentence .txt typing mismatch. Expected '$expectedText'; got '$actual' (actual codepoints: $actualCodepoints)."
+      throw "$Label .txt typing mismatch. Expected '$expectedText' (codepoints: $(Get-CodepointList $expectedText)); got '$actual' (codepoints: $(Get-CodepointList $actual))."
     }
     $savedHash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
-    Write-Host "[PASS] New .txt file saved as $encodingLabel with exact Avro Bengali Unicode text."
-    Write-TopbarProgress "Avro full-sentence .txt test: exact text and strict UTF-8 validation PASS."
+    Assert-TxtFileBytesExact -File $file -ExpectedText $expectedText -Label $Label
+    Write-Host "[PASS] New .txt file saved as $encodingLabel with exact $ProfileName Bengali Unicode text (byte-exact UTF-8)."
+    Write-TopbarProgress "$Label .txt test: exact text and strict UTF-8 validation PASS."
 
     # Close the editor, reopen the saved .txt file, and verify the text inside
     # the reopened Notepad document through a real Select All / Copy operation.
@@ -689,7 +753,7 @@ function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
       throw "Notepad did not close the saved .txt document before the reopen test."
     }
 
-    Write-TopbarProgress "Avro full-sentence .txt test: reopening the saved file for editor readback."
+    Write-TopbarProgress "$Label .txt test: reopening the saved file for editor readback."
     $null = Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
     $window = $null
     $reopenDeadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -727,7 +791,7 @@ function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
 
     if ($clipboardText -cne $expectedText) {
       $actual = if ($null -eq $clipboardText) { "<clipboard unavailable>" } else { $clipboardText }
-      throw "Reopened Notepad .txt content mismatch. Expected '$expectedText'; copied '$actual'."
+      throw "Reopened Notepad .txt content mismatch ($Label). Expected '$expectedText' (codepoints: $(Get-CodepointList $expectedText)); copied '$actual' (codepoints: $(Get-CodepointList $actual))."
     }
 
     $reopenedHash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
@@ -735,14 +799,40 @@ function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
       throw "The .txt file changed after reopen/readback; saved hash $savedHash, reopened hash $reopenedHash."
     }
 
-    $report.Add("[PASS] Notepad .txt full sentence round-trip - Avro Phonetic - $expectedText")
-    $report.Add("[PASS] Notepad .txt UTF-8 save/reopen/clipboard readback - $encodingLabel - SHA256 $savedHash")
-    Write-Host "[PASS] Notepad .txt full sentence round-trip - Avro Phonetic"
-    Write-TopbarProgress "Avro full-sentence .txt test: save, close, reopen, clipboard readback and hash stability PASS."
+    Assert-TxtFileBytesExact -File $file -ExpectedText $expectedText -Label "$Label reopened"
+    $report.Add("[PASS] Notepad .txt round-trip - $Label - $ProfileName - $expectedText")
+    $report.Add("[PASS] Notepad .txt UTF-8 byte-exact save/reopen/clipboard readback - $Label - $encodingLabel - SHA256 $savedHash")
+    Write-Host "[PASS] Notepad .txt round-trip - $Label - $ProfileName"
+    Write-TopbarProgress "$Label .txt test: save, close, reopen, clipboard readback and hash stability PASS."
   } finally {
     Get-Process notepad -ErrorAction SilentlyContinue |
       Where-Object { $_.MainWindowTitle -like "*$leaf*" } |
       Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+}
+
+
+function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
+  # Avro's transliteration maps lowercase "valo" to "ভাল", the final "y" to
+  # য় in NFC form (U+09AF U+09BC; U+09DF is a composition exclusion, so NFC
+  # and Notepad both use য + ়), and "si" (not "shi") to "সি". Expected
+  # output stays explicit: a real behavioral assertion, not self-confirming.
+  Test-NotepadTxtRoundTrip -ProfileName "Avro Phonetic" `
+    -InputText "amar sOnar bangla ami tOmay valobasi " `
+    -ExpectedText "আমার সোনার বাংলা আমি তোমায় ভালবাসি " `
+    -FileName "suborno-avro-full-sentence.txt" `
+    -Label "Avro full-sentence" -KeepCurrentProfile:$KeepCurrentProfile
+
+  # Second layout, long sentence (conjuncts ক্ষ/জ্ঞ/শিক্ষা, রেফ সুবর্ণ, NFC য়).
+  # Skipped in the KeepCurrentProfile session-retention sequence, where
+  # activating another profile would invalidate its activation-count proof;
+  # it runs in the main all-layouts Notepad pass of the same CI job.
+  if (-not $KeepCurrentProfile) {
+    Test-NotepadTxtRoundTrip -ProfileName "Borno Phonetic" `
+      -InputText "amar sOnar bangla ami tOmay valobasi shikkha bijNGan kkhomota suborrNo kotha " `
+      -ExpectedText "আমার সোনার বাংলা আমি তোমায় ভালবাসি শিক্ষা বিজ্ঞান ক্ষমতা সুবর্ণ কথা " `
+      -FileName "suborno-borno-long-sentence.txt" `
+      -Label "Borno long-sentence"
   }
 }
 
@@ -869,7 +959,7 @@ function Test-Browser(
     [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
     Start-Sleep -Milliseconds 250
 
-    foreach($p in $SelectedProfiles) {
+    foreach($p in @($SelectedProfiles) + @(Get-FullSentenceProfiles $SelectedProfiles)) {
       Write-TopbarProgress "${browser}: starting profile $($p.Name)."
       if(!$KeepCurrentProfile){Activate-Profile $p}
       foreach($field in @(@{Css="#tsf-input";Name="input"},@{Css="#tsf-area";Name="textarea"})) {
@@ -904,7 +994,7 @@ function Test-Browser(
         Type-Text $p.Input
         $result=WD $base "GET" "/session/$session/element/$element/property/value"
         $actual=[string]$result.value
-        if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "$browser $($field.Name) $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
+        Assert-ExactTypedText "$browser $($field.Name) $($p.Name)" $p.Expected $actual
         $report.Add("[PASS] $browser $($field.Name) - $($p.Name) - $actual")
         Write-TopbarProgress "$browser $($field.Name): PASS for $($p.Name)."
         Write-Host "[PASS] $browser $($field.Name) - $($p.Name)"
@@ -947,7 +1037,7 @@ function Test-WordPad([string]$wordPadExe) {
     Write-Warning "BLOCKED: WordPad is not installed on this Windows runner."
     return "BLOCKED"
   }
-  foreach($p in $profiles) {
+  foreach($p in @($profiles) + @(Get-FullSentenceProfiles $profiles)) {
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-WordPad-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".rtf")
     $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }"
     [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
@@ -983,9 +1073,7 @@ function Test-WordPad([string]$wordPadExe) {
       Start-Sleep -Milliseconds 500
       $actual = Read-WordPadDocumentText $file
       $actualText = $actual.TrimEnd([char]13,[char]10,[char]7)
-      if($actualText.TrimEnd() -cne $p.Expected.TrimEnd()){
-        throw "WordPad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actualText.TrimEnd())'."
-      }
+      Assert-ExactTypedText "WordPad $($p.Name)" $p.Expected $actualText
       $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
       Write-Host "[PASS] WordPad - $($p.Name)"
     } finally {
@@ -1023,7 +1111,7 @@ function Test-VSCode(
     return "BLOCKED"
   }
 
-  foreach($p in $SelectedProfiles) {
+  foreach($p in @($SelectedProfiles) + @(Get-FullSentenceProfiles $SelectedProfiles)) {
     Write-TopbarProgress "VS Code: starting profile $($p.Name)."
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-VSCode-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
@@ -1069,9 +1157,7 @@ function Test-VSCode(
         }
         if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
       } while($actual.TrimEnd() -cne $p.Expected.TrimEnd() -and [DateTime]::UtcNow -lt $until)
-      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){
-        throw "VS Code $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."
-      }
+      Assert-ExactTypedText "VS Code $($p.Name)" $p.Expected $actual
       $report.Add("[PASS] VS Code .txt - $($p.Name) - $actual")
       Write-TopbarProgress "VS Code: PASS for $($p.Name)."
       Write-Host "[PASS] VS Code .txt - $($p.Name)"
@@ -1114,7 +1200,7 @@ function Test-WindowsTerminal(
     return "BLOCKED"
   }
 
-  foreach($p in $SelectedProfiles) {
+  foreach($p in @($SelectedProfiles) + @(Get-FullSentenceProfiles $SelectedProfiles)) {
     Write-TopbarProgress "Windows Terminal: starting profile $($p.Name)."
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     if(Test-Path $file){Remove-Item -LiteralPath $file -Force}
@@ -1267,6 +1353,85 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 }
 
 
+function Find-FirefoxExe {
+  $paths=@(
+    (Join-Path $env:ProgramFiles "Mozilla Firefox\firefox.exe"),
+    (Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) "Mozilla Firefox\firefox.exe"),
+    (Join-Path $env:LOCALAPPDATA "Mozilla Firefox\firefox.exe")
+  )
+  foreach($path in $paths){if($path -and (Test-Path $path)){return $path}}
+  $command=Get-Command firefox.exe -ErrorAction SilentlyContinue
+  if($command){return $command.Source}
+  return $null
+}
+
+function Test-FirefoxFullSentence {
+  # Optional: GitHub-hosted runners may not ship Firefox. When it is absent
+  # this records a BLOCKED note and returns; it never fails the job. When
+  # present, the full sentence is typed with real keys into a local page and
+  # read back exactly through Select All / Copy.
+  $firefoxExe = Find-FirefoxExe
+  if(!$firefoxExe){
+    $report.Add("[BLOCKED] Firefox full-sentence - firefox.exe is not installed on this runner; skipped.")
+    Write-Warning "BLOCKED: Firefox is not installed on this runner; full-sentence test skipped."
+    return "BLOCKED"
+  }
+  $title="Suborno TSF Firefox Typing Validation"
+  $htmlPath=Join-Path $env:RUNNER_TEMP "suborno-firefox-typing.html"
+  $html=@"
+<!doctype html><html><head><meta charset="utf-8"><title>$title</title></head><body>
+<label for="tsf-input">Suborno TSF input</label>
+<input id="tsf-input" aria-label="Suborno TSF input" autofocus style="width:90%;height:120px;font-size:24px">
+</body></html>
+"@
+  [IO.File]::WriteAllText($htmlPath,$html,[Text.UTF8Encoding]::new($false))
+  $profileDir=Join-Path $env:RUNNER_TEMP ("suborno-firefox-"+[guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Path $profileDir -Force|Out-Null
+  $startedAt=Get-Date
+  try {
+    foreach($p in Get-FullSentenceProfiles $profiles) {
+      $arguments='-no-remote -profile "'+$profileDir+'" "'+([Uri]::new($htmlPath)).AbsoluteUri+'"'
+      $null=Start-Process -FilePath $firefoxExe -ArgumentList $arguments
+      $until=[DateTime]::UtcNow.AddSeconds(30);$window=$null
+      do {
+        $window=Get-Process -Name firefox -ErrorAction SilentlyContinue |
+          Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2) -and $_.MainWindowTitle -like "*$title*"} |
+          Select-Object -First 1
+        if(!$window){Start-Sleep -Milliseconds 300}
+      } while(!$window -and [DateTime]::UtcNow -lt $until)
+      if(!$window){throw "Firefox window was not found for $($p.Name) full-sentence test."}
+      Activate-Profile $p
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      Start-Sleep -Milliseconds 300
+      Type-Text $p.Input
+      if([Threading.Thread]::CurrentThread.GetApartmentState() -ne [Threading.ApartmentState]::STA){
+        throw "Clipboard readback requires the Windows PowerShell STA thread."
+      }
+      [System.Windows.Forms.Clipboard]::Clear()
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x43)
+      $actual=$null
+      $clipboardDeadline=[DateTime]::UtcNow.AddSeconds(10)
+      do {
+        try{$actual=[System.Windows.Forms.Clipboard]::GetText()}catch{$actual=$null}
+        if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 200}
+      } while(($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()) -and [DateTime]::UtcNow -lt $clipboardDeadline)
+      Assert-ExactTypedText "Firefox $($p.Name)" $p.Expected ([string]$actual)
+      $report.Add("[PASS] Firefox input - $($p.Name) - $($actual.TrimEnd())")
+      Write-Host "[PASS] Firefox input - $($p.Name)"
+      Get-Process -Name firefox -ErrorAction SilentlyContinue |
+        Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-2)} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+      Start-Sleep -Milliseconds 500
+    }
+    return "PASS"
+  } finally {
+    Get-Process -Name firefox -ErrorAction SilentlyContinue |
+      Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-2)} |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+}
+
 function Find-WordExe {
   $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
   $paths=@(
@@ -1290,7 +1455,7 @@ function Test-Word([string]$wordExe) {
   try {
     $word=New-Object -ComObject Word.Application
     $word.Visible=$true;$word.DisplayAlerts=0
-    foreach($p in $profiles) {
+    foreach($p in @($profiles) + @(Get-FullSentenceProfiles $profiles)) {
       $doc=$word.Documents.Add()
       Activate-Profile $p
       $selection=$word.Selection
@@ -1300,7 +1465,7 @@ function Test-Word([string]$wordExe) {
       [SubornoPhysicalKeyboard]::Type($p.Input,$hkl)
       Start-Sleep -Milliseconds 400
       $actual=([string]$doc.Content.Text).TrimEnd([char]13,[char]7)
-      if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Word $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
+      Assert-ExactTypedText "Word $($p.Name)" $p.Expected $actual
       $docx=Join-Path $env:RUNNER_TEMP ("Suborno-Word-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".docx")
       $doc.SaveAs2($docx,16)
       if(!(Test-Path $docx)){throw "Word failed to save $docx"}
@@ -1376,6 +1541,9 @@ try {
     if($terminalStatus -ne "PASS") { throw "Windows Terminal Top Bar typing returned $terminalStatus." }
     $report.Add("[PASS] Top Bar click-to-real-typing completed through all five layouts in Notepad, Chrome, Edge, VS Code and Windows Terminal.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    $firefoxStatus=Test-FirefoxFullSentence
+    $report.Add("Firefox full-sentence: $firefoxStatus")
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
     Write-TopbarProgress "All five applications and all five layouts passed. Stopping Top Bar host."
     Stop-SubornoTopbarHost
     Write-TopbarProgress "Top Bar host cleanup completed."
@@ -1445,7 +1613,8 @@ try {
 
   $wordPadStatus=Test-WordPad (Find-WordPadExe)
   $wordStatus=Test-Word (Find-WordExe)
-  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("VS Code: $codeStatus");$report.Add("Windows Terminal: $terminalStatus");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus")
+  $firefoxStatus=Test-FirefoxFullSentence
+  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("VS Code: $codeStatus");$report.Add("Windows Terminal: $terminalStatus");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus");$report.Add("Firefox full-sentence: $firefoxStatus")
   $report.Add("Session-wide layout after one activation: $sessionStatus")
   if($terminalStatus -eq "PASS" -and $sessionStatus -eq "PASS"){
     $report.Add("Overall: PASS - Notepad, Chrome, Edge, VS Code and Windows Terminal; session-wide layout retention PASS; Word Desktop: $wordStatus")

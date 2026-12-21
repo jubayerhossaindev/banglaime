@@ -151,10 +151,13 @@ CompositionUpdate ImeEngine::SelectCandidate(size_t index) {
 void ImeEngine::RecordCandidateChoice(std::string_view rawKeys, std::string_view chosenUtf8) {
   if (rawKeys.empty() || chosenUtf8.empty())
     return;
-  learntChoices_[std::string(rawKeys)] = std::string(chosenUtf8);
+  learntChoices_[std::string(rawKeys)] = unicode::NormalizeNuktaFormsUtf8(chosenUtf8);
 }
 
 void ImeEngine::SetLearntChoices(std::unordered_map<std::string, std::string> choices) {
+  for (auto &[rawKeys, chosen] : choices) {
+    chosen = unicode::NormalizeNuktaFormsUtf8(chosen);
+  }
   learntChoices_ = std::move(choices);
 }
 
@@ -171,45 +174,54 @@ std::vector<std::string> ImeEngine::PredictNextWords(std::string_view previousWo
   if (!settings_.nextWordPrediction || previousWordUtf8.empty()) {
     return {};
   }
+  std::vector<std::string> predictions;
   const auto it = learntNextWords_.find(std::string(previousWordUtf8));
   if (it != learntNextWords_.end() && !it->second.empty()) {
-    return it->second;
+    predictions = it->second;
+  } else if (previousWordUtf8 == "আমি") {
+    // Built-in lightweight deterministic Bengali bigram suggestions
+    predictions = {"বাংলায়", "ভালো", "তোমাকে", "বাড়ি"};
+  } else if (previousWordUtf8 == "আমার") {
+    predictions = {"সোনার", "বাংলা", "দেশ", "নাম"};
+  } else if (previousWordUtf8 == "বাংলা") {
+    predictions = {"ভাষা", "লিখছি", "টাইপ", "সফটওয়্যার"};
+  } else if (previousWordUtf8 == "শুভ") {
+    predictions = {"সকাল", "রাত্রি", "সন্ধ্যা", "জন্মদিন"};
   }
-
-  // Built-in lightweight deterministic Bengali bigram suggestions
-  if (previousWordUtf8 == "আমি") {
-    return {"বাংলায়", "ভালো", "তোমাকে", "বাড়ি"};
+  for (std::string &word : predictions) {
+    word = unicode::NormalizeNuktaFormsUtf8(word);
   }
-  if (previousWordUtf8 == "আমার") {
-    return {"সোনার", "বাংলা", "দেশ", "নাম"};
-  }
-  if (previousWordUtf8 == "বাংলা") {
-    return {"ভাষা", "লিখছি", "টাইপ", "সফটওয়্যার"};
-  }
-  if (previousWordUtf8 == "শুভ") {
-    return {"সকাল", "রাত্রি", "সন্ধ্যা", "জন্মদিন"};
-  }
-  return {};
+  return predictions;
 }
 
 std::string ImeEngine::ConvertString(std::string_view input, bool withAutoCorrect) const {
   if (input.empty())
     return "";
   const bool useAc = withAutoCorrect && settings_.phoneticAutoCorrect;
+  std::string converted;
   switch (settings_.currentLayout) {
   case LayoutId::BornoPhonetic:
-    return borno_.Convert(input, &dict_, useAc);
+    converted = borno_.Convert(input, &dict_, useAc);
+    break;
   case LayoutId::AvroPhonetic:
-    return avro_.Convert(input, &dict_, useAc);
+    converted = avro_.Convert(input, &dict_, useAc);
+    break;
   case LayoutId::Khipro:
-    return khipro_.Convert(input);
+    converted = khipro_.Convert(input);
+    break;
   case LayoutId::National:
-    return FixedLayouts::ConvertNational(input, settings_.typingStyle);
+    converted = FixedLayouts::ConvertNational(input, settings_.typingStyle);
+    break;
   case LayoutId::Probhat:
-    return FixedLayouts::ConvertProbhat(input, settings_.typingStyle);
+    converted = FixedLayouts::ConvertProbhat(input, settings_.typingStyle);
+    break;
   default:
-    return borno_.Convert(input, &dict_, useAc);
+    converted = borno_.Convert(input, &dict_, useAc);
+    break;
   }
+  // Layout parsers keep upstream parity (precomposed য়/ড়/ঢ়); product output
+  // is NFC for every layout. See unicode::NormalizeNuktaFormsUtf8.
+  return unicode::NormalizeNuktaFormsUtf8(converted);
 }
 
 std::vector<std::string> ImeEngine::BuildCandidates() const {
@@ -217,7 +229,9 @@ std::vector<std::string> ImeEngine::BuildCandidates() const {
   if (rawKeys_.empty())
     return candidates;
 
-  auto pushUnique = [&](const std::string &item) {
+  auto pushUnique = [&](const std::string &rawItem) {
+    // Learnt choices persisted by older builds may hold precomposed forms.
+    const std::string item = unicode::NormalizeNuktaFormsUtf8(rawItem);
     if (!item.empty() &&
         std::find(candidates.begin(), candidates.end(), item) == candidates.end()) {
       candidates.push_back(item);

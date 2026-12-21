@@ -33,7 +33,7 @@ The release candidate must pass the required checks for the exact candidate comm
 3. Windows x64 MSVC build and CTest.
 4. Windows x64 Clang build and CTest.
 5. Security workflow and CodeQL.
-6. English (US) prerequisite negative tests.
+6. No-en-US-prerequisite install/uninstall tests (missing en-US, missing standard US keyboard).
 7. x64 COM export and all-five-profile registration/activation checks.
 8. Installer compilation without warnings.
 9. Fresh-install, upgrade/reinstall and uninstall tests.
@@ -54,9 +54,9 @@ Record the actual compiler/toolchain versions, CTest results, installer build ou
 
 ## 5. TSF language and layout acceptance
 
-Suborno registers five TSF profiles under the user's existing English (United States) language identity (LANGID 0x0409). Before release, verify:
+Suborno registers five TSF profiles under the built-in English (United States) language identity (LANGID 0x0409). Before release, verify:
 
-- The existing en-US language and standard US keyboard input method 0409:00000409 are present.
+- Installation succeeds with no en-US entry and no standard US keyboard in the user language list, without modifying that list.
 - All five profile GUIDs register and can be activated under 0x0409.
 - The Top Bar, tray menu and Suborno Language Bar can select Borno, Avro, Khipro, National and Probhat.
 - No Bengali Windows language or language pack is installed.
@@ -66,7 +66,7 @@ Do not introduce the old 0x0845 profile identity or require Win + Space for Subo
 
 ## 6. Installer lifecycle and user-data protection
 
-Use clean Windows test accounts/VMs to verify fresh installation, in-place upgrade, reinstall, silent operation, and uninstall. Verify Restart Manager behavior when a Suborno DLL is locked. The installer must never force-close unrelated programs. In-place upgrades must fail closed when the TSF DLL cannot be released. Uninstall may queue the already-unregistered versioned TSF DLL for deletion at the next restart when Windows TSF hosts still hold it; CI must verify the `PendingFileRenameOperations` entry and successful COM/profile removal.
+Use clean Windows test accounts/VMs to verify fresh installation, in-place upgrade, reinstall, silent operation, and uninstall. Verify Restart Manager behavior when a Suborno DLL is locked. The installer must never force-close unrelated programs. In-place upgrades must fail closed when the TSF DLL cannot be released. Uninstall renames the already-unregistered versioned TSF DLL to a unique `*.dll.delete-<random>` name, deletes it immediately when possible, and otherwise queues only that unique name for deletion at the next restart, so reinstalling without a restart is safe; CI must verify the original DLL name is gone, the `PendingFileRenameOperations` entry targets only the renamed leftover, and COM/profile removal succeeded.
 
 The elevated machine-wide uninstaller must preserve per-user preferences, custom dictionaries and AppData. It removes only the `SubornoIME` Run value when it exactly matches this installation's `Suborno.exe --tray` command; values for other installations and unrelated startup programs must remain unchanged. Verify COM/TSF registrations are removed and application files are cleaned up.
 

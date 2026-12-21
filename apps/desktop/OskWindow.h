@@ -56,6 +56,23 @@ private:
   void RebuildFonts();
   void SendVirtualKeyClick(const KeyDef &kd);
   std::wstring ComputeKeyLegend(const KeyDef &kd) const;
+  // Keyboard focus model (BUG-008), following SettingsWindow: header
+  // buttons, mode pills, and every key form one Tab order (ids match
+  // the accessibility element ids: 1..5 header, 100+i keys) with a
+  // visible focus ring, arrow-key grid navigation, and Enter/Space
+  // activation. The window stays WS_EX_NOACTIVATE so mouse use never
+  // steals focus from the typing application; keyboard focus enters
+  // only through an explicit UIA SetFocus request. Activating a
+  // character key first hands focus back to the previous window so
+  // the synthesized keystroke lands in the typing application, not
+  // in this window.
+  void SetFocusId(int id, bool keyboard);
+  void MoveFocus(int direction);
+  void MoveFocusGrid(int dx, int dy);
+  bool ActivateId(int id, bool fromKeyboard);
+  bool OnKeyDown(WPARAM key);
+  void RestorePreviousFocus();
+  RECT FocusRect(int id) const;
 
   HINSTANCE hInst_ = nullptr;
   IAppController *controller_ = nullptr;
@@ -87,6 +104,9 @@ private:
   std::vector<KeyBox> keyBoxes_;
   int hoverButtonId_ = 0; // -1 minus, -2 plus, -3 close, -4 eng, -5 bn, >= 100 keyBox index
   int pressedKeyBox_ = -1;
+  int focusId_ = 100; // accessibility id of the virtually focused control
+  bool focusRingVisible_ = false;
+  HWND previousFocus_ = nullptr;
   bool dragging_ = false;
   POINT dragStartCursor_{};
   POINT dragStartWin_{};

@@ -49,6 +49,13 @@ struct AccessibilityElement {
   double rangeMaximum = 0.0;
   double rangeSmallChange = 1.0;
   double rangeLargeChange = 10.0;
+  // Keyboard focus participation (BUG-008). A producer may only set
+  // keyboardFocusable when the window really puts the control in its
+  // Tab order and activates it from the keyboard; hasKeyboardFocus must
+  // mirror the window's current virtual focus. The provider reports
+  // these verbatim through IsKeyboardFocusable/HasKeyboardFocus.
+  bool keyboardFocusable = false;
+  bool hasKeyboardFocus = false;
 };
 
 // Builds the window's current accessibility elements on demand. The
@@ -58,6 +65,12 @@ struct AccessibilityElement {
 // on the window's own thread; it must still guard against the window object
 // having been destroyed (check IsWindow and GWLP_USERDATA identity) because
 // a provider can outlive the window.
+// Posted by the provider's SetFocus() for a virtual control: wParam is
+// the AccessibilityElement id the window should move its virtual
+// keyboard focus to. The window owns the focus model; the provider only
+// forwards the request.
+inline constexpr UINT kAccessibilitySetFocusMessage = WM_APP + 0x1F0;
+
 using AccessibilityElementSource = std::function<std::vector<AccessibilityElement>()>;
 
 // Returns true only when hwnd received a UIA root-object request. The caller

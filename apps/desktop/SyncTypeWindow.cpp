@@ -326,9 +326,47 @@ void SyncTypeWindow::Show(suborno::engine::ThemeId theme) {
   rcClose_ = {width_ - s(38), s(4), width_ - s(6), s(36)};
   rcCopyBtn_ = {width_ / 2 - s(56), height_ - s(46), width_ / 2 + s(56), height_ - s(16)};
 
+  focusId_ = 2;
+  focusRingVisible_ = true;
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   SetForegroundWindow(hwnd_);
+  SetFocus(hwnd_);
   InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void SyncTypeWindow::Activate(int id) {
+  if (id == 1) {
+    ShowWindow(hwnd_, SW_HIDE);
+  } else if (id == 2) {
+    CopyIpToClipboard();
+  }
+}
+
+void SyncTypeWindow::SetFocusId(int id, bool keyboard) {
+  if (id != 1 && id != 2) {
+    return;
+  }
+  focusId_ = id;
+  focusRingVisible_ = keyboard;
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+bool SyncTypeWindow::OnKeyDown(WPARAM key) {
+  if (key == VK_TAB) {
+    // Tab order: Copy IP, then Close, wrapping around.
+    // Two stops, so Tab and Shift+Tab both move to the other button.
+    SetFocusId(focusId_ == 2 ? 1 : 2, true);
+    return true;
+  }
+  if (key == VK_ESCAPE) {
+    ShowWindow(hwnd_, SW_HIDE);
+    return true;
+  }
+  if (key == VK_RETURN || key == VK_SPACE) {
+    Activate(focusId_);
+    return true;
+  }
+  return false;
 }
 
 void SyncTypeWindow::Destroy() {
@@ -454,6 +492,20 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
                                                      : L"Copy IP";
     DrawTextW(hdc, copyLabel, -1, &rcCopyBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
+    // Keyboard focus ring (BUG-008): accent outline around the focused
+    // virtual button, shown only for keyboard navigation.
+    if (focusRingVisible_ && GetFocus() == hwnd) {
+      RECT ring = focusId_ == 1 ? rcClose_ : rcCopyBtn_;
+      InflateRect(&ring, s(2), s(2));
+      HPEN pen = CreatePen(PS_SOLID, std::max(1, s(2)), pal.accent);
+      HGDIOBJ oldPen = SelectObject(hdc, pen);
+      HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+      RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, s(8), s(8));
+      SelectObject(hdc, oldBrush);
+      SelectObject(hdc, oldPen);
+      DeleteObject(pen);
+    }
+
     SelectObject(hdc, oldF);
   }
   EndPaint(hwnd, &ps);
@@ -489,7 +541,7 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
                                   : self->copiedFeedback_ ? L"IP address copied"
                                   : self->copyFailedFeedback_ ? L"Copy failed"
                                                               : L"Copy IP address ready";
-      const std::vector<AccessibilityElement> elements{
+      std::vector<AccessibilityElement> elements{
           {1, L"Close SyncType", self->rcClose_, UIA_ButtonControlTypeId},
           {2, L"Copy local IP address", self->rcCopyBtn_, UIA_ButtonControlTypeId},
           {3,
@@ -506,6 +558,12 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
            true,
            false},
       };
+      // Both buttons are really in the window's Tab order (BUG-008);
+      // the text elements are not focusable.
+      elements[0].keyboardFocusable = true;
+      elements[0].hasKeyboardFocus = self->focusId_ == 1;
+      elements[1].keyboardFocusable = true;
+      elements[1].hasKeyboardFocus = self->focusId_ == 2;
       return elements;
     };
     LRESULT result = 0;
@@ -574,11 +632,15 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
   case WM_LBUTTONDOWN: {
     POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
     if (PtInRect(&self->rcClose_, pt)) {
-      ShowWindow(hwnd, SW_HIDE);
+      SetFocus(hwnd);
+      self->SetFocusId(1, false);
+      self->Activate(1);
       return 0;
     }
     if (PtInRect(&self->rcCopyBtn_, pt)) {
-      self->CopyIpToClipboard();
+      SetFocus(hwnd);
+      self->SetFocusId(2, false);
+      self->Activate(2);
       return 0;
     }
     if (pt.y <= draw::DpiScale(40, self->dpi_)) {
@@ -598,11 +660,17 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     }
     return 0;
   case WM_KEYDOWN:
-    if (wParam == VK_ESCAPE) {
-      ShowWindow(hwnd, SW_HIDE);
+    if (self->OnKeyDown(wParam)) {
       return 0;
     }
     break;
+  case WM_SETFOCUS:
+  case WM_KILLFOCUS:
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  case kAccessibilitySetFocusMessage:
+    self->SetFocusId(static_cast<int>(wParam), true);
+    return 0;
   case WM_CLOSE:
     ShowWindow(hwnd, SW_HIDE);
     return 0;
