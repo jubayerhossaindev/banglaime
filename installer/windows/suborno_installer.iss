@@ -202,47 +202,27 @@ begin
     Exit;
   end;
 
+  { Single-profile contract: only ...E501 is registered; legacy per-layout
+    profiles ...E502-...E505 must be absent (upgrade cleanup). }
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then
   begin
     if IsFinalVerification then
-      Log('ERROR: Borno Phonetic profile is missing after explicit registration.')
+      Log('ERROR: Single Suborno profile is missing after explicit registration.')
     else
-      Log('INFO: Borno Phonetic profile is not registered yet; explicit registration will be attempted.');
+      Log('INFO: Single Suborno profile is not registered yet; explicit registration will be attempted.');
     Exit;
   end;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then
+  if IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
   begin
     if IsFinalVerification then
-      Log('ERROR: Avro Phonetic profile is missing after explicit registration.')
+      Log('ERROR: Legacy per-layout profile remains registered after explicit registration.')
     else
-      Log('INFO: Avro Phonetic profile is not registered yet; explicit registration will be attempted.');
+      Log('INFO: Legacy per-layout profile present; explicit registration will clean it up.');
     Exit;
   end;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then
-  begin
-    if IsFinalVerification then
-      Log('ERROR: Khipro profile is missing after explicit registration.')
-    else
-      Log('INFO: Khipro profile is not registered yet; explicit registration will be attempted.');
-    Exit;
-  end;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then
-  begin
-    if IsFinalVerification then
-      Log('ERROR: National (Jatiyo) profile is missing after explicit registration.')
-    else
-      Log('INFO: National (Jatiyo) profile is not registered yet; explicit registration will be attempted.');
-    Exit;
-  end;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
-  begin
-    if IsFinalVerification then
-      Log('ERROR: Probhat profile is missing after explicit registration.')
-    else
-      Log('INFO: Probhat profile is not registered yet; explicit registration will be attempted.');
-    Exit;
-  end;
-
 
   Result := True;
 end;
