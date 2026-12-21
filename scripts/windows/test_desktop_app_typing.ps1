@@ -509,10 +509,14 @@ function Wait-ForActiveProfile(
 ) {
   $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
   $lastDiagnostic = "No verification attempt completed."
+  $verifierPath = if($UseTopbar) { $profileVerifier } else { $activator }
+  if([string]::IsNullOrWhiteSpace($verifierPath) -or -not (Test-Path -LiteralPath $verifierPath)) {
+    throw "$($Context): the read-only TSF profile verifier path is unavailable."
+  }
 
   while([DateTime]::UtcNow -lt $deadline) {
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
-    $startInfo.FileName = $activator
+    $startInfo.FileName = $verifierPath
     $startInfo.Arguments = '--verify-active "' + $Profile.Guid + '"'
     $startInfo.UseShellExecute = $false
     $startInfo.CreateNoWindow = $true
