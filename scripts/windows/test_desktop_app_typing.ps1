@@ -813,13 +813,14 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
 
 
 function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
-  # Avro's transliteration maps lowercase "valo" to "ভাল", the final "y" to
-  # য় in NFC form (U+09AF U+09BC; U+09DF is a composition exclusion, so NFC
-  # and Notepad both use য + ়), and "si" (not "shi") to "সি". Expected
-  # output stays explicit: a real behavioral assertion, not self-confirming.
+  # The .txt round-trip types exactly the shared full sentence
+  # "আমার সোনার বাংলা আমি তোমায় ভালোবাসি " (ভালোবাসি with ো-kar; input
+  # "valObasi", not "valobasi" which would give ভালবাসি). Expected text is
+  # the codepoint-built NFC form above (য় = U+09AF U+09BC), so the byte-exact
+  # .txt assertion does not depend on this file's encoding.
   Test-NotepadTxtRoundTrip -ProfileName "Avro Phonetic" `
-    -InputText "amar sOnar bangla ami tOmay valobasi " `
-    -ExpectedText "আমার সোনার বাংলা আমি তোমায় ভালবাসি " `
+    -InputText $script:FullSentenceInput `
+    -ExpectedText $script:FullSentenceExpected `
     -FileName "suborno-avro-full-sentence.txt" `
     -Label "Avro full-sentence" -KeepCurrentProfile:$KeepCurrentProfile
 
@@ -829,8 +830,8 @@ function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
   # it runs in the main all-layouts Notepad pass of the same CI job.
   if (-not $KeepCurrentProfile) {
     Test-NotepadTxtRoundTrip -ProfileName "Borno Phonetic" `
-      -InputText "amar sOnar bangla ami tOmay valobasi shikkha bijNGan kkhomota suborrNo kotha " `
-      -ExpectedText "আমার সোনার বাংলা আমি তোমায় ভালবাসি শিক্ষা বিজ্ঞান ক্ষমতা সুবর্ণ কথা " `
+      -InputText "amar sOnar bangla ami tOmay valObasi shikkha bijNGan kkhomota suborrNo kotha " `
+      -ExpectedText "আমার সোনার বাংলা আমি তোমায় ভালোবাসি শিক্ষা বিজ্ঞান ক্ষমতা সুবর্ণ কথা " `
       -FileName "suborno-borno-long-sentence.txt" `
       -Label "Borno long-sentence"
   }
