@@ -695,8 +695,13 @@ public:
     if (FAILED(result)) {
       return result;
     }
-    *value = static_cast<IRawElementProviderSimple *>(root);
-    return S_OK;
+    // IRawElementProviderFragment and IRawElementProviderSimple both derive
+    // directly from IUnknown, so the container must be obtained through
+    // QueryInterface rather than a static_cast between sibling interfaces.
+    const HRESULT queryResult =
+        root->QueryInterface(__uuidof(IRawElementProviderSimple), reinterpret_cast<void **>(value));
+    root->Release();
+    return queryResult;
   }
 
   IFACEMETHODIMP Expand() override {
