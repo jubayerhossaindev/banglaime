@@ -173,6 +173,14 @@ public static class BanglaAuditNative {
   List<BanglaAuditWindow>a=new List<BanglaAuditWindow>();
   EnumWindows(delegate(IntPtr h,IntPtr d){StringBuilder c=new StringBuilder(256);GetClassName(h,c,c.Capacity);if(c.ToString()!=cls)return true;RECT r;if(!GetWindowRect(h,out r))r=new RECT();uint p=0;GetWindowThreadProcessId(h,out p);StringBuilder t=new StringBuilder(512);GetWindowText(h,t,t.Capacity);a.Add(new BanglaAuditWindow{Hwnd=h.ToInt64(),Pid=(int)p,Title=t.ToString(),ClassName=c.ToString(),Visible=IsWindowVisible(h),Left=r.Left,Top=r.Top,Right=r.Right,Bottom=r.Bottom});return true;},IntPtr.Zero);return a.ToArray();
  }
+ public static BanglaAuditWindow WindowForHandle(long handle){
+  IntPtr h=new IntPtr(handle);RECT r;
+  if(handle==0||!GetWindowRect(h,out r))throw new InvalidOperationException("Window handle is no longer valid: "+handle);
+  uint p=0;GetWindowThreadProcessId(h,out p);
+  StringBuilder t=new StringBuilder(1024),c=new StringBuilder(256);
+  GetWindowText(h,t,t.Capacity);GetClassName(h,c,c.Capacity);
+  return new BanglaAuditWindow{Hwnd=handle,Pid=(int)p,Title=t.ToString(),ClassName=c.ToString(),Visible=IsWindowVisible(h),Left=r.Left,Top=r.Top,Right=r.Right,Bottom=r.Bottom};
+ }
  public static bool HasInputDesktop(){IntPtr desktop=OpenInputDesktop(0,false,1);if(desktop==IntPtr.Zero)return false;CloseDesktop(desktop);return true;}
  public static int Dpi(long h){uint d=GetDpiForWindow(new IntPtr(h));return d==0?96:(int)d;}
  public static void Move(int x,int y){if(!SetCursorPos(x,y))throw new InvalidOperationException("SetCursorPos failed.");}
@@ -256,7 +264,13 @@ function Convert-AuditText([string]$Value){
  return [regex]::Replace($Value,"\r\n?","`n")
 }
 function Save-WindowShot($w,[string]$name){
- $rect=New-Object System.Drawing.Rectangle([int]$w.Left,[int]$w.Top,[int]$w.Width,[int]$w.Height)
+ # Re-read the live window rectangle at capture time. The snapshot taken when
+ # the window was first enumerated can be stale if the window moved, resized
+ # or was still settling into its final geometry (the Top Bar is only
+ # 216x38 DIP, so a stale or clipped rect is a large relative error).
+ $fresh=[BanglaAuditNative]::WindowForHandle([long]$w.Hwnd)
+ if(-not $fresh.Visible){throw "Window is not visible at screenshot time: $name ($($fresh.Title))."}
+ $rect=New-Object System.Drawing.Rectangle([int]$fresh.Left,[int]$fresh.Top,[int]$fresh.Width,[int]$fresh.Height)
  if($rect.Width -le 0 -or $rect.Height -le 0){throw "Invalid screenshot bounds for $name."}
  $bmp=New-Object System.Drawing.Bitmap($rect.Width,$rect.Height);$g=[System.Drawing.Graphics]::FromImage($bmp)
  $file=Join-Path (Join-Path $ArtifactDirectory "screenshots") $name
@@ -268,6 +282,19 @@ function Save-WindowShot($w,[string]$name){
    throw "Screenshot dimensions do not match the captured window for $name (image=$($image.Width)x$($image.Height), expected=$($rect.Width)x$($rect.Height))."
   }
   if($image.Width -le 0 -or $image.Height -le 0){throw "Screenshot has invalid decoded dimensions: $name"}
+  # A correctly sized but blank/solid capture is not evidence the surface
+  # rendered. File size is not a valid proxy (a 216x38 Top Bar PNG is
+  # legitimately tiny), so sample decoded pixels for real content instead.
+  $bitmap=[System.Drawing.Bitmap]$image
+  $colors=[System.Collections.Generic.HashSet[int]]::new()
+  for($y=0;$y -lt $bitmap.Height;$y+=2){
+   for($x=0;$x -lt $bitmap.Width;$x+=2){
+    [void]$colors.Add($bitmap.GetPixel($x,$y).ToArgb())
+    if($colors.Count -ge 4){break}
+   }
+   if($colors.Count -ge 4){break}
+  }
+  if($colors.Count -lt 4){throw "Screenshot appears blank or solid ($($colors.Count) sampled colors): $name"}
  }finally{$image.Dispose()}
  Add-Event "screenshot" $file
  return $file
@@ -1044,6 +1071,21 @@ function Invoke-AboutAudit($w){
  [BanglaAuditNative]::Focus([long]$w.Hwnd)|Out-Null;[BanglaAuditNative]::FocusControl([long]$w.Hwnd);[BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 100;$n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoModernAboutWindow" -and $_.Visible}).Count;if($n){throw "Escape did not hide About."}
  Add-Result "ABOUT-ESCAPE" "About Escape dismissal" "PASS" "Escape hid About."
 }
+function Invoke-LicenseAudit($w){
+ # The direct --license view must contain the complete GPL text, not the
+ # shorter open-source notices document. Verify exact content, not length.
+ $edit=[BanglaAuditNative]::FirstEdit([long]$w.Hwnd)
+ if($edit -eq [IntPtr]::Zero){throw "Direct GPL viewer has no standard read-only EDIT child."}
+ $txt=[BanglaAuditNative]::GetText($edit.ToInt64())
+ $repositoryRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..\.."))
+ $expectedLicensePath=Join-Path $repositoryRoot "LICENSE"
+ if(-not (Test-Path -LiteralPath $expectedLicensePath)){throw "Repository GPL source file is missing: $expectedLicensePath"}
+ $expectedLicense=[IO.File]::ReadAllText($expectedLicensePath)
+ if((Convert-AuditText $txt) -cne (Convert-AuditText $expectedLicense)){
+  throw "Direct GPL viewer text does not exactly match the complete repository LICENSE (viewer=$($txt.Length) chars, expected=$($expectedLicense.Length) chars)."
+ }
+ Add-Result "LICENSE-GPL-CONTENT" "Direct GPL viewer content" "PASS" "Exact full repository LICENSE read back from the direct --license viewer ($($txt.Length) characters)."
+}
 function Invoke-TopbarAudit($w){
  $s=Save-WindowShot $w "topbar-default.png";Add-Result "TOPBAR-DEFAULT" "Top Bar initial state" "PASS" "Visible Top Bar captured." 0 @($s)
  Invoke-DipClick $w 22 19;Invoke-DipClick $w 22 19;Add-Result "TOPBAR-SHIELD" "Top Bar shield toggle" "PASS" "Shield was clicked twice to restore initial state."
@@ -1130,7 +1172,7 @@ if($script:DesktopReady){
  Invoke-Scenario "LAYOUT-EDITOR" "--layout-editor" "Suborno Keyboard Layout Editor" {param($w) Invoke-LayoutEditorAudit $w}
  Invoke-Scenario "SYNCTYPE" "--synctype" "Suborno SyncType" {param($w) Invoke-SyncTypeAudit $w}
  Invoke-Scenario "ABOUT" "--about" "About Suborno" {param($w) Invoke-AboutAudit $w}
- Invoke-Scenario "LICENSE" "--license" "GNU General Public License" $null
+ Invoke-Scenario "LICENSE" "--license" "GNU General Public License" {param($w) Invoke-LicenseAudit $w}
 }else{
  foreach($surface in @("TOPBAR","SETTINGS","OSK","LAYOUT-EDITOR","SYNCTYPE","ABOUT","LICENSE")){
   Add-Result ("$surface-RUNTIME") ("$surface native runtime scenario") "BLOCKED" "No interactive input desktop; no UI was launched or simulated."

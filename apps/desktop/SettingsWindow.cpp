@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 
 namespace suborno::app {
 
@@ -765,7 +766,118 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
       default:
         break;
       }
-      elements.push_back({zone.id, name, zone.rc, type});
+      AccessibilityElement element{zone.id, name, zone.rc, type};
+      // Expose the real draft state through the pattern that matches the
+      // control type, so assistive technology can read (and change) it
+      // instead of only seeing a named rectangle.
+      switch (zone.id) {
+      case Z_TAB_GENERAL:
+      case Z_TAB_INTERFACE:
+      case Z_TAB_TOPBAR:
+      case Z_TAB_INPUT:
+        element.selectable = true;
+        element.isSelected = static_cast<int>(self->activeTab_) == zone.id - Z_TAB_GENERAL;
+        break;
+      case Z_CHK_REMEMBER_LAYOUT:
+        element.toggleable = true;
+        element.toggleState = self->draft_.rememberLastLayout;
+        break;
+      case Z_CHK_START_WITH_WIN:
+        element.toggleable = true;
+        element.toggleState = self->draftAutoStart_;
+        break;
+      case Z_CHK_SHOW_CAND:
+        element.toggleable = true;
+        element.toggleState = self->draft_.showCandidateWindow;
+        break;
+      case Z_CHK_NEXT_WORD:
+        element.toggleable = true;
+        element.toggleState = self->draft_.nextWordPrediction;
+        break;
+      case Z_CHK_FIXED_HEIGHT:
+        element.toggleable = true;
+        element.toggleState = self->draft_.fixedHeight;
+        break;
+      case Z_CHK_OS_BANGLA_FONT:
+        element.toggleable = true;
+        element.toggleState = self->draft_.useOsDefaultBanglaFont;
+        break;
+      case Z_CHK_SLIDING_EFFECT:
+        element.toggleable = true;
+        element.toggleState = self->draft_.enableSlidingEffect;
+        break;
+      case Z_CHK_FOLLOW_MOUSE:
+        element.toggleable = true;
+        element.toggleState = self->draft_.followMousePointer;
+        break;
+      case Z_CHK_REMEMBER_TOPBAR:
+        element.toggleable = true;
+        element.toggleState = self->draft_.rememberTopbarPosition;
+        break;
+      case Z_CHK_IDLE_DIM:
+        element.toggleable = true;
+        element.toggleState = self->draft_.enableIdleDimming;
+        break;
+      case Z_CHK_DISABLE_ENC_SC:
+        element.toggleable = true;
+        element.toggleState = self->draft_.disableEncodingShortcut;
+        break;
+      case Z_CHK_NUMPAD_BN:
+        element.toggleable = true;
+        element.toggleState = self->draft_.mapNumpadToBanglaNumbers;
+        break;
+      case Z_CHK_LOCALE_BNBD:
+        element.toggleable = true;
+        element.toggleState = self->draft_.changeLocaleToBnBD;
+        break;
+      case Z_CHK_IGNORE_CAPS:
+        element.toggleable = true;
+        element.toggleState = self->draft_.ignoreCapsLock;
+        break;
+      case Z_CHK_NUM_SELECT:
+        element.toggleable = true;
+        element.toggleState = self->draft_.selectCandidateWithNumbers;
+        break;
+      case Z_DD_START_AS:
+        element.expandable = true;
+        element.name +=
+            L": " + draw::Utf8ToWide(suborno::engine::StartAsDisplayName(self->draft_.startAs));
+        break;
+      case Z_DD_THEME:
+        element.expandable = true;
+        element.name +=
+            L": " + draw::Utf8ToWide(suborno::engine::ThemeDisplayName(self->draft_.theme));
+        break;
+      case Z_DD_ORIENTATION:
+        element.expandable = true;
+        element.name +=
+            L": " +
+            draw::Utf8ToWide(suborno::engine::OrientationDisplayName(self->draft_.orientation));
+        break;
+      case Z_DD_SHORTCUT:
+        element.expandable = true;
+        element.name +=
+            L": " +
+            draw::Utf8ToWide(suborno::engine::ShortcutDisplayName(self->draft_.layoutShortcut));
+        break;
+      case Z_SLIDER_OPACITY:
+        element.rangeValue = self->draft_.idleOpacityPercent;
+        element.rangeMinimum = 10;
+        element.rangeMaximum = 100;
+        element.rangeSmallChange = 1;
+        element.rangeLargeChange = 10;
+        break;
+      case Z_SLIDER_TIME:
+        element.rangeValue = self->draft_.idleTimeSeconds;
+        element.rangeMinimum = 1;
+        element.rangeMaximum = 60;
+        element.rangeSmallChange = 1;
+        element.rangeLargeChange = 5;
+        break;
+      default:
+        break;
+      }
+      elements.push_back(std::move(element));
     }
     LRESULT result = 0;
     if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Settings", elements, result)) {

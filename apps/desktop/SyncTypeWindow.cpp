@@ -446,9 +446,28 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
   if (msg == WM_GETOBJECT) {
+    // The IP address and copy feedback are owner-drawn text; without Text
+    // elements a screen reader user cannot read the address they are meant
+    // to type, nor learn whether copying succeeded.
+    auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
+    const std::wstring status = self->copiedFeedback_       ? L"IP address copied"
+                                : self->copyFailedFeedback_ ? L"Copy failed"
+                                                            : L"Copy IP address ready";
     const std::vector<AccessibilityElement> elements{
         {1, L"Close SyncType", self->rcClose_, UIA_ButtonControlTypeId},
         {2, L"Copy local IP address", self->rcCopyBtn_, UIA_ButtonControlTypeId},
+        {3,
+         L"Local IP address " + self->localIp_,
+         {s(20), s(98), self->width_ - s(20), s(126)},
+         UIA_TextControlTypeId,
+         true,
+         false},
+        {4,
+         status,
+         {s(20), self->height_ - s(74), self->width_ - s(20), self->height_ - s(50)},
+         UIA_TextControlTypeId,
+         true,
+         false},
     };
     LRESULT result = 0;
     if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno SyncType", elements, result)) {

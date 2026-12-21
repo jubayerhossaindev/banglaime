@@ -417,6 +417,7 @@
       "about-license": [
         "About screenshot and offline update control",
         "GPL and third-party viewer edit text readback",
+        "direct --license viewer exact GPL text readback",
         "Escape dismissal"
       ],
       "theme-rendering": [
@@ -442,7 +443,7 @@
       "SyncType network failure/offline variants and copy failure paths",
       "Manual screenshot review and approved visual regression baselines",
       "125%, 150%, 200% DPI matrix and multi-monitor placement",
-      "Control-by-control accessibility names, UIA patterns and full keyboard-only focus order",
+      "Runtime verification of control-by-control accessibility names and UIA patterns (Invoke/Toggle/SelectionItem/ExpandCollapse/RangeValue implemented; exact-commit Windows evidence pending), screen-reader review and full keyboard-only focus order for virtual controls",
       "Installer lifecycle is covered by separate workflow steps, not this UI driver",
       "Submenu switching, outside-click dismissal and monitor-edge menu placement still need dedicated runtime assertions."
     ],

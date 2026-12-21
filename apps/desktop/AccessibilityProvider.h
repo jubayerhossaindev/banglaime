@@ -30,6 +30,20 @@ struct AccessibilityElement {
   // Native HWND child; Windows supplies its built-in control patterns.
   HWND hwnd = nullptr;
   int labeledById = 0;
+  // Pattern state for virtual (owner-drawn) controls. The provider exposes
+  // Toggle/SelectionItem/ExpandCollapse/RangeValue only when the matching
+  // flag or control type says the control really has that semantics.
+  bool toggleable = false;
+  bool toggleState = false;
+  bool selectable = false;
+  bool isSelected = false;
+  bool expandable = false;
+  ExpandCollapseState expandState = ExpandCollapseState_Collapsed;
+  double rangeValue = 0.0;
+  double rangeMinimum = 0.0;
+  double rangeMaximum = 0.0;
+  double rangeSmallChange = 1.0;
+  double rangeLargeChange = 10.0;
 };
 
 // Returns true only when hwnd received a UIA root-object request. The caller

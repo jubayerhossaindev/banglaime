@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 namespace suborno::app {
 
@@ -269,8 +270,17 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         if (item.separator) {
           continue;
         }
-        elements.push_back({static_cast<int>(item.id), item.text, lvl->itemRects[i],
-                            UIA_MenuItemControlTypeId, true, true});
+        AccessibilityElement element{static_cast<int>(item.id), item.text, lvl->itemRects[i],
+                                     UIA_MenuItemControlTypeId, true,      true};
+        // Checked/radio items and submenu parents must expose their state,
+        // not just their label: Toggle for check marks, SelectionItem for
+        // radio groups, ExpandCollapse for items that open a submenu.
+        element.toggleable = item.checked && !item.radio;
+        element.toggleState = item.checked;
+        element.selectable = item.radio;
+        element.isSelected = item.radio && item.checked;
+        element.expandable = !item.children.empty();
+        elements.push_back(std::move(element));
       }
     }
     LRESULT result = 0;

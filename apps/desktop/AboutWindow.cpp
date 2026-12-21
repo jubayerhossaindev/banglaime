@@ -44,7 +44,10 @@ void AboutWindow::Show(suborno::engine::ThemeId theme, bool openLicenseDirectly)
   checkedUpdates_ = false;
 
   if (openLicenseDirectly) {
-    OpenTextViewer(L"GNU General Public License v3.0 & Credits", LoadLicenseFileText(true));
+    // LoadLicenseFileText(true) is the open-source notices document, not
+    // the GPL. The direct license view must show the complete GPL text
+    // from the packaged LICENSE file, exactly like the About button does.
+    OpenTextViewer(L"GNU General Public License v3.0", LoadLicenseFileText(false));
     return;
   }
 

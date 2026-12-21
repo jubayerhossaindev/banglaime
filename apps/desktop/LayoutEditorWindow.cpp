@@ -515,13 +515,8 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
   if (msg == WM_GETOBJECT) {
-    const std::vector<AccessibilityElement> elements{
+    std::vector<AccessibilityElement> elements{
         {1, L"Close Layout Editor", self->rcClose_, UIA_ButtonControlTypeId},
-        {10, L"Borno layout", self->rcLayoutPills_[0], UIA_ButtonControlTypeId},
-        {11, L"Avro layout", self->rcLayoutPills_[1], UIA_ButtonControlTypeId},
-        {12, L"Khipro layout", self->rcLayoutPills_[2], UIA_ButtonControlTypeId},
-        {13, L"National layout", self->rcLayoutPills_[3], UIA_ButtonControlTypeId},
-        {14, L"Probhat layout", self->rcLayoutPills_[4], UIA_ButtonControlTypeId},
         {30, L"Live preview input", {}, UIA_EditControlTypeId, true, false, self->edtInput_, 0},
         {31, L"Roman key", {}, UIA_TextControlTypeId, true, false, self->lblRuleKey_, 0},
         {32, L"Roman key", {}, UIA_EditControlTypeId, true, false, self->edtRuleKey_, 31},
@@ -530,6 +525,17 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
         {20, L"Add custom rule", self->rcAddRuleBtn_, UIA_ButtonControlTypeId},
         {21, L"Set active layout", self->rcUseLayoutBtn_, UIA_ButtonControlTypeId},
     };
+    // The layout pills are a single-selection radio group, not plain
+    // buttons: expose which layout is active through SelectionItem.
+    const wchar_t *pillNames[5] = {L"Borno layout", L"Avro layout", L"Khipro layout",
+                                   L"National layout", L"Probhat layout"};
+    for (int i = 0; i < 5; ++i) {
+      AccessibilityElement pill{10 + i, pillNames[i], self->rcLayoutPills_[i],
+                                UIA_RadioButtonControlTypeId};
+      pill.selectable = true;
+      pill.isSelected = self->settings_.currentLayout == kLayoutIds[i];
+      elements.push_back(std::move(pill));
+    }
     LRESULT result = 0;
     if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Keyboard Layout Editor",
                                      elements, result)) {

@@ -56,6 +56,10 @@ class WindowAutomationProvider final : public IRawElementProviderSimple,
                                        public IRawElementProviderFragment,
                                        public IRawElementProviderFragmentRoot,
                                        public IInvokeProvider,
+                                       public IToggleProvider,
+                                       public ISelectionItemProvider,
+                                       public IExpandCollapseProvider,
+                                       public IRangeValueProvider,
                                        public IRawElementProviderHwndOverride {
 public:
   WindowAutomationProvider(HWND hwnd, std::wstring windowName,
@@ -78,6 +82,14 @@ public:
       *object = static_cast<IRawElementProviderFragmentRoot *>(this);
     } else if (riid == __uuidof(IInvokeProvider) && CanInvoke()) {
       *object = static_cast<IInvokeProvider *>(this);
+    } else if (riid == __uuidof(IToggleProvider) && CanToggle()) {
+      *object = static_cast<IToggleProvider *>(this);
+    } else if (riid == __uuidof(ISelectionItemProvider) && CanSelect()) {
+      *object = static_cast<ISelectionItemProvider *>(this);
+    } else if (riid == __uuidof(IExpandCollapseProvider) && CanExpandCollapse()) {
+      *object = static_cast<IExpandCollapseProvider *>(this);
+    } else if (riid == __uuidof(IRangeValueProvider) && CanRangeValue()) {
+      *object = static_cast<IRangeValueProvider *>(this);
     } else if (riid == __uuidof(IRawElementProviderHwndOverride) && IsRoot()) {
       *object = static_cast<IRawElementProviderHwndOverride *>(this);
     } else {
@@ -208,6 +220,18 @@ public:
     if (CanInvoke() && patternId == UIA_InvokePatternId) {
       *value = static_cast<IInvokeProvider *>(this);
       AddRef();
+    } else if (CanToggle() && patternId == UIA_TogglePatternId) {
+      *value = static_cast<IToggleProvider *>(this);
+      AddRef();
+    } else if (CanSelect() && patternId == UIA_SelectionItemPatternId) {
+      *value = static_cast<ISelectionItemProvider *>(this);
+      AddRef();
+    } else if (CanExpandCollapse() && patternId == UIA_ExpandCollapsePatternId) {
+      *value = static_cast<IExpandCollapseProvider *>(this);
+      AddRef();
+    } else if (CanRangeValue() && patternId == UIA_RangeValuePatternId) {
+      *value = static_cast<IRangeValueProvider *>(this);
+      AddRef();
     }
     return S_OK;
   }
@@ -311,6 +335,37 @@ public:
       value->boolVal = IsWindowVisible(hwnd_) ? VARIANT_FALSE : VARIANT_TRUE;
     } else if (propertyId == UIA_IsKeyboardFocusablePropertyId ||
                propertyId == UIA_HasKeyboardFocusPropertyId) {
+      // Virtual controls are operable through UIA patterns, but they do not
+      // yet participate in the window's keyboard focus order. Report that
+      // honestly instead of claiming focusability that does not exist.
+      value->vt = VT_BOOL;
+      value->boolVal = VARIANT_FALSE;
+    } else if (propertyId == UIA_ToggleToggleStatePropertyId && CanToggle()) {
+      value->vt = VT_I4;
+      value->lVal = element->toggleState ? ToggleState_On : ToggleState_Off;
+    } else if (propertyId == UIA_SelectionItemIsSelectedPropertyId && CanSelect()) {
+      value->vt = VT_BOOL;
+      value->boolVal = element->isSelected ? VARIANT_TRUE : VARIANT_FALSE;
+    } else if (propertyId == UIA_ExpandCollapseExpandCollapseStatePropertyId &&
+               CanExpandCollapse()) {
+      value->vt = VT_I4;
+      value->lVal = element->expandState;
+    } else if (propertyId == UIA_RangeValueValuePropertyId && CanRangeValue()) {
+      value->vt = VT_R8;
+      value->dblVal = element->rangeValue;
+    } else if (propertyId == UIA_RangeValueMinimumPropertyId && CanRangeValue()) {
+      value->vt = VT_R8;
+      value->dblVal = element->rangeMinimum;
+    } else if (propertyId == UIA_RangeValueMaximumPropertyId && CanRangeValue()) {
+      value->vt = VT_R8;
+      value->dblVal = element->rangeMaximum;
+    } else if (propertyId == UIA_RangeValueSmallChangePropertyId && CanRangeValue()) {
+      value->vt = VT_R8;
+      value->dblVal = element->rangeSmallChange;
+    } else if (propertyId == UIA_RangeValueLargeChangePropertyId && CanRangeValue()) {
+      value->vt = VT_R8;
+      value->dblVal = element->rangeLargeChange;
+    } else if (propertyId == UIA_RangeValueIsReadOnlyPropertyId && CanRangeValue()) {
       value->vt = VT_BOOL;
       value->boolVal = VARIANT_FALSE;
     }
@@ -571,19 +626,147 @@ public:
   }
 
   IFACEMETHODIMP Invoke() override {
-    const AccessibilityElement *element = Element();
-    if (element == nullptr || !element->invoke || element->hwnd != nullptr || !IsWindow(hwnd_)) {
+    if (!CanInvoke()) {
       return UIA_E_ELEMENTNOTAVAILABLE;
     }
+    return ClickElementCenter();
+  }
 
-    const int x = element->bounds.left + (element->bounds.right - element->bounds.left) / 2;
-    const int y = element->bounds.top + (element->bounds.bottom - element->bounds.top) / 2;
-    const LPARAM position = MAKELPARAM(x, y);
-    if (!PostMessageW(hwnd_, WM_LBUTTONDOWN, MK_LBUTTON, position) ||
-        !PostMessageW(hwnd_, WM_LBUTTONUP, 0, position)) {
-      return HRESULT_FROM_WIN32(GetLastError());
+  IFACEMETHODIMP Toggle() override {
+    if (!CanToggle()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
     }
+    return ClickElementCenter();
+  }
+
+  IFACEMETHODIMP get_ToggleState(ToggleState *value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    if (!CanToggle()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    *value = Element()->toggleState ? ToggleState_On : ToggleState_Off;
     return S_OK;
+  }
+
+  IFACEMETHODIMP Select() override {
+    if (!CanSelect()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    return Element()->isSelected ? S_OK : ClickElementCenter();
+  }
+
+  IFACEMETHODIMP AddToSelection() override {
+    // These are single-selection controls (tabs, radio pills, radio menu
+    // items), so adding to the selection is the same as selecting.
+    return Select();
+  }
+
+  IFACEMETHODIMP RemoveFromSelection() override {
+    if (!CanSelect()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    // A single-selection control cannot be left with no selection.
+    return Element()->isSelected ? UIA_E_INVALIDOPERATION : S_OK;
+  }
+
+  IFACEMETHODIMP get_IsSelected(BOOL *value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    if (!CanSelect()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    *value = Element()->isSelected ? TRUE : FALSE;
+    return S_OK;
+  }
+
+  IFACEMETHODIMP get_SelectionContainer(IRawElementProviderSimple **value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = nullptr;
+    if (!CanSelect()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    IRawElementProviderFragment *root = nullptr;
+    const HRESULT result = CreateRoot(&root);
+    if (FAILED(result)) {
+      return result;
+    }
+    *value = static_cast<IRawElementProviderSimple *>(root);
+    return S_OK;
+  }
+
+  IFACEMETHODIMP Expand() override {
+    if (!CanExpandCollapse()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    return Element()->expandState == ExpandCollapseState_Expanded ? S_OK : ClickElementCenter();
+  }
+
+  IFACEMETHODIMP Collapse() override {
+    if (!CanExpandCollapse()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    return Element()->expandState == ExpandCollapseState_Collapsed ? S_OK : ClickElementCenter();
+  }
+
+  IFACEMETHODIMP get_ExpandCollapseState(ExpandCollapseState *value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    if (!CanExpandCollapse()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    *value = Element()->expandState;
+    return S_OK;
+  }
+
+  IFACEMETHODIMP SetValue(double value) override {
+    if (!CanRangeValue()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    const AccessibilityElement *element = Element();
+    const double clamped = std::clamp(value, element->rangeMinimum, element->rangeMaximum);
+    const double span = element->rangeMaximum - element->rangeMinimum;
+    const double fraction = span > 0.0 ? (clamped - element->rangeMinimum) / span : 0.0;
+    const int width = std::max(1L, element->bounds.right - element->bounds.left);
+    const int x = element->bounds.left + static_cast<int>(fraction * width);
+    const int y = element->bounds.top + (element->bounds.bottom - element->bounds.top) / 2;
+    return ClickElementAt(x, y);
+  }
+
+  IFACEMETHODIMP get_Value(double *value) override {
+    return RangeProperty(value, &AccessibilityElement::rangeValue);
+  }
+
+  IFACEMETHODIMP get_IsReadOnly(BOOL *value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    if (!CanRangeValue()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    *value = FALSE;
+    return S_OK;
+  }
+
+  IFACEMETHODIMP get_Minimum(double *value) override {
+    return RangeProperty(value, &AccessibilityElement::rangeMinimum);
+  }
+
+  IFACEMETHODIMP get_Maximum(double *value) override {
+    return RangeProperty(value, &AccessibilityElement::rangeMaximum);
+  }
+
+  IFACEMETHODIMP get_LargeChange(double *value) override {
+    return RangeProperty(value, &AccessibilityElement::rangeLargeChange);
+  }
+
+  IFACEMETHODIMP get_SmallChange(double *value) override {
+    return RangeProperty(value, &AccessibilityElement::rangeSmallChange);
   }
 
 private:
@@ -596,6 +779,70 @@ private:
   bool CanInvoke() const noexcept {
     const AccessibilityElement *element = Element();
     return element != nullptr && element->invoke && element->hwnd == nullptr;
+  }
+
+  bool IsVirtualElement() const noexcept {
+    const AccessibilityElement *element = Element();
+    return element != nullptr && element->hwnd == nullptr && IsWindow(hwnd_);
+  }
+
+  bool CanToggle() const noexcept {
+    const AccessibilityElement *element = Element();
+    return IsVirtualElement() &&
+           (element->toggleable || element->controlType == UIA_CheckBoxControlTypeId);
+  }
+
+  bool CanSelect() const noexcept {
+    const AccessibilityElement *element = Element();
+    return IsVirtualElement() &&
+           (element->selectable || element->controlType == UIA_TabItemControlTypeId ||
+            element->controlType == UIA_RadioButtonControlTypeId ||
+            element->controlType == UIA_ListItemControlTypeId);
+  }
+
+  bool CanExpandCollapse() const noexcept {
+    const AccessibilityElement *element = Element();
+    return IsVirtualElement() &&
+           (element->expandable || element->controlType == UIA_ComboBoxControlTypeId);
+  }
+
+  bool CanRangeValue() const noexcept {
+    const AccessibilityElement *element = Element();
+    return IsVirtualElement() && element->controlType == UIA_SliderControlTypeId &&
+           element->rangeMaximum > element->rangeMinimum;
+  }
+
+  HRESULT ClickElementAt(int x, int y) noexcept {
+    if (!IsWindow(hwnd_)) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    const LPARAM position = MAKELPARAM(x, y);
+    if (!PostMessageW(hwnd_, WM_LBUTTONDOWN, MK_LBUTTON, position) ||
+        !PostMessageW(hwnd_, WM_LBUTTONUP, 0, position)) {
+      return HRESULT_FROM_WIN32(GetLastError());
+    }
+    return S_OK;
+  }
+
+  HRESULT ClickElementCenter() noexcept {
+    const AccessibilityElement *element = Element();
+    if (element == nullptr) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    const int x = element->bounds.left + (element->bounds.right - element->bounds.left) / 2;
+    const int y = element->bounds.top + (element->bounds.bottom - element->bounds.top) / 2;
+    return ClickElementAt(x, y);
+  }
+
+  HRESULT RangeProperty(double *value, double AccessibilityElement::*member) noexcept {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    if (!CanRangeValue()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    *value = Element()->*member;
+    return S_OK;
   }
 
   bool IsHwndOverrideElement() const noexcept {
