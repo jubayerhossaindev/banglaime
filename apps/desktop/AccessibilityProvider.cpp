@@ -44,7 +44,7 @@ void WriteProviderTrace(const std::wstring &message) noexcept {
   for (const wchar_t character : message) {
     line.push_back(character >= 0x20 && character <= 0x7E ? static_cast<char>(character) : '?');
   }
-  line.append("\\r\\n");
+  line.append("\r\n");
 
   DWORD written = 0;
   const DWORD bytes = static_cast<DWORD>(line.size());
