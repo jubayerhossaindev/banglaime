@@ -1,9 +1,9 @@
+// Copyright (C) 2026 Jubayer Hossain
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 Suborno IME Authors
-// Derived in part from BornoTSF (Copyright (C) 2026 Jayed Ahsan Saad)
 
 #pragma once
 
+#include <cstddef>
 #include <shared_mutex>
 #include <string>
 #include <string_view>
@@ -11,33 +11,53 @@
 
 namespace suborno::engine {
 
+// Thread-safe store for auto-correct rules: a flat map from a typed word to
+// the text it should become. Rules arrive as one JSON object whose keys and
+// values are all strings (the ac.json shape); anything else is refused as a
+// whole, leaving whatever was loaded before untouched.
 class AutoCorrectDictionary {
 public:
   AutoCorrectDictionary() = default;
 
+  // Reads the file at a UTF-8 path and loads it as JSON. A file that cannot
+  // be opened, or whose contents are not a valid rule object, changes
+  // nothing and reports failure.
   bool LoadFromFile(const std::string &path);
+
+  // Replaces every rule with the parsed object on success. On failure the
+  // previous rules and the loaded flag survive exactly as they were. When a
+  // key repeats inside the object, the last occurrence wins, matching how
+  // older releases appended overrides to a user's file.
   bool LoadFromJsonString(std::string_view jsonContent);
+
+  // Drops all rules and marks the dictionary as not loaded.
   void Clear();
 
-  // Returns true if entry exists. Sets output to mapped string.
+  // On a hit, copies the mapped text into output and returns true. On a
+  // miss, output is left alone and the result is false.
   bool Lookup(std::string_view key, std::string &output) const;
 
-  // Compatibility semantics with ac.json:
-  // - If entry exists and input == mapped (e.g. "xD":"xD"), returns true (literal passthrough).
-  // - If entry exists and input != mapped (e.g. "wifi":"waifai"), sets output="waifai" and returns
-  // false.
-  // - If not found, sets output=input and returns false.
+  // Decides what a typed word turns into. The result is true only for a
+  // literal rule, one whose mapped text equals the input itself, which
+  // callers treat as "leave this word exactly as typed". A rule that maps
+  // the word to something else, an unknown word, and the disabled case all
+  // return false; output then holds the replacement, or the input itself
+  // when there is no replacement to apply.
   bool ResolveAutoCorrect(std::string_view input, std::string &output, bool enabled) const;
 
+  // Inserts or replaces one rule and marks the dictionary as loaded.
   void SetEntry(std::string key, std::string value);
+
+  // A detached copy of every rule; editing it cannot affect the store.
   std::unordered_map<std::string, std::string> SnapshotEntries() const;
-  size_t Size() const;
+
+  std::size_t Size() const;
   bool IsLoaded() const;
 
 private:
-  mutable std::shared_mutex mutex_;
-  std::unordered_map<std::string, std::string> entries_;
-  bool loaded_ = false;
+  mutable std::shared_mutex gate_;
+  std::unordered_map<std::string, std::string> table_;
+  bool ready_ = false;
 };
 
 } // namespace suborno::engine

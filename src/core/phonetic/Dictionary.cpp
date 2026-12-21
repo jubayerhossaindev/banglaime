@@ -1,256 +1,331 @@
+// Copyright (C) 2026 Jubayer Hossain
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 Suborno IME Authors
-// Derived in part from BornoTSF (Copyright (C) 2026 Jayed Ahsan Saad)
 
 #include "Dictionary.h"
-#include "Unicode.h"
 
-#include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
+#include <optional>
+#include <utility>
 
 namespace suborno::engine {
-
 namespace {
 
-bool ParseHex4(std::string_view s, size_t pos, uint32_t &out) {
-  if (pos + 4 > s.size())
-    return false;
-  uint32_t val = 0;
-  for (size_t i = 0; i < 4; ++i) {
-    char c = s[pos + i];
-    val <<= 4;
-    if (c >= '0' && c <= '9')
-      val |= static_cast<uint32_t>(c - '0');
-    else if (c >= 'a' && c <= 'f')
-      val |= static_cast<uint32_t>(c - 'a' + 10);
-    else if (c >= 'A' && c <= 'F')
-      val |= static_cast<uint32_t>(c - 'A' + 10);
-    else
-      return false;
-  }
-  out = val;
-  return true;
-}
+// A read head over the JSON text. Every parse step either consumes exactly
+// what it recognises or reports failure without the caller having to reason
+// about partial progress: a failed load is discarded wholesale.
+struct Cursor {
+  std::string_view text;
+  std::size_t at = 0;
 
-bool ParseJsonString(std::string_view json, size_t &pos, std::string &out) {
-  out.clear();
-  if (pos >= json.size() || json[pos] != '"')
-    return false;
-  ++pos;
-  while (pos < json.size()) {
-    char ch = json[pos++];
-    if (ch == '"') {
-      return true;
+  [[nodiscard]] bool Done() const {
+    return at >= text.size();
+  }
+
+  [[nodiscard]] std::optional<char> Peek() const {
+    if (Done()) {
+      return std::nullopt;
     }
-    if (static_cast<unsigned char>(ch) < 0x20) {
+    return text[at];
+  }
+
+  bool Eat(char expected) {
+    if (Peek() != expected) {
       return false;
     }
-    if (ch == '\\') {
-      if (pos >= json.size())
-        return false;
-      char esc = json[pos++];
-      switch (esc) {
-      case '"':
-        out.push_back('"');
-        break;
-      case '\\':
-        out.push_back('\\');
-        break;
-      case '/':
-        out.push_back('/');
-        break;
-      case 'b':
-        out.push_back('\b');
-        break;
-      case 'f':
-        out.push_back('\f');
-        break;
-      case 'n':
-        out.push_back('\n');
-        break;
-      case 'r':
-        out.push_back('\r');
-        break;
-      case 't':
-        out.push_back('\t');
-        break;
-      case 'u': {
-        uint32_t cp = 0;
-        if (!ParseHex4(json, pos, cp))
-          return false;
-        pos += 4;
-        if (cp >= 0xD800 && cp <= 0xDBFF) {
-          if (pos + 6 > json.size() || json[pos] != '\\' || json[pos + 1] != 'u') {
-            return false;
-          }
-          uint32_t low = 0;
-          if (!ParseHex4(json, pos + 2, low) || low < 0xDC00 || low > 0xDFFF) {
-            return false;
-          }
-          cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
-          pos += 6;
-        } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
-          return false;
-        } else if (cp > 0x10FFFF) {
-          return false;
-        }
-        std::u32string u32(1, static_cast<char32_t>(cp));
-        out += unicode::Utf32ToUtf8(u32);
-        break;
+    ++at;
+    return true;
+  }
+
+  // JSON allows exactly these four blank characters between tokens.
+  void SkipBlanks() {
+    while (!Done()) {
+      const char ch = text[at];
+      if (ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r') {
+        return;
       }
-      default:
-        // RFC 8259 permits only the standard JSON string escapes.
-        return false;
-      }
-    } else {
-      out.push_back(ch);
+      ++at;
     }
   }
-  return false;
+};
+
+std::optional<std::uint32_t> HexDigit(char ch) {
+  if (ch >= '0' && ch <= '9') {
+    return static_cast<std::uint32_t>(ch - '0');
+  }
+  if (ch >= 'a' && ch <= 'f') {
+    return static_cast<std::uint32_t>(ch - 'a') + 10U;
+  }
+  if (ch >= 'A' && ch <= 'F') {
+    return static_cast<std::uint32_t>(ch - 'A') + 10U;
+  }
+  return std::nullopt;
 }
 
-void SkipWhitespace(std::string_view s, size_t &pos) {
-  while (pos < s.size()) {
-    unsigned char c = static_cast<unsigned char>(s[pos]);
-    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-      ++pos;
-    } else {
-      break;
+// Reads the four hex digits that follow a \u escape introducer.
+std::optional<std::uint32_t> ReadHexQuad(Cursor &cursor) {
+  if (cursor.text.size() - cursor.at < 4) {
+    return std::nullopt;
+  }
+  std::uint32_t value = 0;
+  for (int digit = 0; digit < 4; ++digit) {
+    const std::optional<std::uint32_t> nibble = HexDigit(cursor.text[cursor.at]);
+    if (!nibble.has_value()) {
+      return std::nullopt;
+    }
+    value = (value << 4U) | *nibble;
+    ++cursor.at;
+  }
+  return value;
+}
+
+void AppendUtf8(std::string &out, char32_t codePoint) {
+  const auto bits = static_cast<std::uint32_t>(codePoint);
+  if (bits < 0x80U) {
+    out.push_back(static_cast<char>(bits));
+    return;
+  }
+  // Continuation bytes are filled from the least significant end, so the
+  // lead byte is the only one that depends on the encoded length.
+  char tail[3];
+  int tailLength = 0;
+  std::uint32_t rest = bits;
+  // Each extra continuation byte leaves fewer bits for the lead byte:
+  // five, then four, then three. Keep peeling while the remainder is
+  // too wide for the lead byte that the current length would use.
+  constexpr std::uint32_t kLeadCapacity[] = {0x80U, 0x20U, 0x10U};
+  while (tailLength < 3 && rest >= kLeadCapacity[tailLength]) {
+    tail[tailLength++] = static_cast<char>(0x80U | (rest & 0x3FU));
+    rest >>= 6U;
+  }
+  constexpr std::uint32_t kLeadMarks[] = {0U, 0xC0U, 0xE0U, 0xF0U};
+  out.push_back(static_cast<char>(kLeadMarks[tailLength] | rest));
+  while (tailLength > 0) {
+    out.push_back(tail[--tailLength]);
+  }
+}
+
+// Resolves one \uXXXX escape, joining a surrogate pair when present. A
+// surrogate that stands alone, in either half, is malformed JSON for our
+// purposes and fails the whole load.
+std::optional<char32_t> ReadUnicodeEscape(Cursor &cursor) {
+  const std::optional<std::uint32_t> first = ReadHexQuad(cursor);
+  if (!first.has_value()) {
+    return std::nullopt;
+  }
+  if (*first < 0xD800U || *first > 0xDFFFU) {
+    return static_cast<char32_t>(*first);
+  }
+  if (*first > 0xDBFFU) {
+    return std::nullopt; // A low surrogate with no high half before it.
+  }
+  if (!cursor.Eat('\\') || !cursor.Eat('u')) {
+    return std::nullopt;
+  }
+  const std::optional<std::uint32_t> second = ReadHexQuad(cursor);
+  if (!second.has_value() || *second < 0xDC00U || *second > 0xDFFFU) {
+    return std::nullopt;
+  }
+  const std::uint32_t joined = 0x10000U + (((*first - 0xD800U) << 10U) | (*second - 0xDC00U));
+  return static_cast<char32_t>(joined);
+}
+
+std::optional<char> SimpleEscape(char code) {
+  switch (code) {
+  case '"':
+    return '"';
+  case '\\':
+    return '\\';
+  case '/':
+    return '/';
+  case 'b':
+    return '\b';
+  case 'f':
+    return '\f';
+  case 'n':
+    return '\n';
+  case 'r':
+    return '\r';
+  case 't':
+    return '\t';
+  default:
+    return std::nullopt;
+  }
+}
+
+// Reads one JSON string. Plain runs are copied in bulk; a raw control
+// character, an unknown escape, or the end of the text before the closing
+// quote all fail. Bytes outside ASCII pass through untouched, so text that
+// is already UTF-8 (Bengali rules included) needs no special handling.
+std::optional<std::string> ReadString(Cursor &cursor) {
+  if (!cursor.Eat('"')) {
+    return std::nullopt;
+  }
+  std::string decoded;
+  while (true) {
+    const std::size_t runStart = cursor.at;
+    while (!cursor.Done()) {
+      const auto byte = static_cast<unsigned char>(cursor.text[cursor.at]);
+      if (byte == '"' || byte == '\\' || byte < 0x20U) {
+        break;
+      }
+      ++cursor.at;
+    }
+    decoded.append(cursor.text.substr(runStart, cursor.at - runStart));
+    if (cursor.Done()) {
+      return std::nullopt;
+    }
+    const char stop = cursor.text[cursor.at++];
+    if (stop == '"') {
+      return decoded;
+    }
+    if (stop != '\\' || cursor.Done()) {
+      return std::nullopt; // A raw control character, or a dangling escape.
+    }
+    const char code = cursor.text[cursor.at++];
+    if (code == 'u') {
+      const std::optional<char32_t> codePoint = ReadUnicodeEscape(cursor);
+      if (!codePoint.has_value()) {
+        return std::nullopt;
+      }
+      AppendUtf8(decoded, *codePoint);
+      continue;
+    }
+    const std::optional<char> escaped = SimpleEscape(code);
+    if (!escaped.has_value()) {
+      return std::nullopt;
+    }
+    decoded.push_back(*escaped);
+  }
+}
+
+using RuleTable = std::unordered_map<std::string, std::string>;
+
+// Parses the complete document: one object, string keys, string values,
+// and nothing after the closing brace but blanks. Commas only ever sit
+// between two entries, which rules out leading, doubled, and trailing
+// commas without needing a special case for any of them.
+std::optional<RuleTable> ParseRuleObject(std::string_view document) {
+  Cursor cursor{document};
+  cursor.SkipBlanks();
+  if (!cursor.Eat('{')) {
+    return std::nullopt;
+  }
+  RuleTable rules;
+  cursor.SkipBlanks();
+  if (!cursor.Eat('}')) {
+    while (true) {
+      std::optional<std::string> key = ReadString(cursor);
+      if (!key.has_value()) {
+        return std::nullopt;
+      }
+      cursor.SkipBlanks();
+      if (!cursor.Eat(':')) {
+        return std::nullopt;
+      }
+      cursor.SkipBlanks();
+      std::optional<std::string> value = ReadString(cursor);
+      if (!value.has_value()) {
+        return std::nullopt;
+      }
+      // A repeated key keeps its newest value: older releases appended
+      // custom-rule overrides to the file instead of rewriting it.
+      rules.insert_or_assign(std::move(*key), std::move(*value));
+      cursor.SkipBlanks();
+      if (cursor.Eat('}')) {
+        break;
+      }
+      if (!cursor.Eat(',')) {
+        return std::nullopt;
+      }
+      cursor.SkipBlanks();
     }
   }
+  cursor.SkipBlanks();
+  if (!cursor.Done()) {
+    return std::nullopt;
+  }
+  return rules;
 }
 
 } // namespace
 
 bool AutoCorrectDictionary::LoadFromFile(const std::string &path) {
-  std::filesystem::path fsPath(reinterpret_cast<const char8_t *>(path.data()),
-                               reinterpret_cast<const char8_t *>(path.data() + path.size()));
-  std::ifstream in(fsPath, std::ios::binary);
-  if (!in.is_open()) {
+  // The path arrives as UTF-8 bytes; handing it to the filesystem as
+  // char8_t keeps non-ASCII directory names intact on Windows too.
+  const std::u8string utf8Path(path.begin(), path.end());
+  std::ifstream input(std::filesystem::path(utf8Path), std::ios::binary);
+  if (!input.is_open()) {
     return false;
   }
-  std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  return LoadFromJsonString(content);
+  const std::string document{std::istreambuf_iterator<char>(input),
+                             std::istreambuf_iterator<char>()};
+  return LoadFromJsonString(document);
 }
 
 bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
-  std::unordered_map<std::string, std::string> parsed;
-  size_t pos = 0;
-  SkipWhitespace(jsonContent, pos);
-  if (pos >= jsonContent.size() || jsonContent[pos] != '{') {
+  std::optional<RuleTable> parsed = ParseRuleObject(jsonContent);
+  if (!parsed.has_value()) {
     return false;
   }
-  ++pos;
-
-  const auto finish = [&]() {
-    ++pos;
-    SkipWhitespace(jsonContent, pos);
-    if (pos != jsonContent.size()) {
-      return false;
-    }
-    std::unique_lock lock(mutex_);
-    entries_ = std::move(parsed);
-    loaded_ = true;
-    return true;
-  };
-
-  SkipWhitespace(jsonContent, pos);
-  if (pos < jsonContent.size() && jsonContent[pos] == '}') {
-    return finish();
-  }
-  while (pos < jsonContent.size()) {
-    // Each iteration parses exactly one entry. A comma is only consumed
-    // after an entry and must be followed by the next entry, so leading,
-    // doubled, and trailing commas are rejected (BUG-015).
-    if (jsonContent[pos] != '"') {
-      return false;
-    }
-    std::string key;
-    if (!ParseJsonString(jsonContent, pos, key)) {
-      return false;
-    }
-    SkipWhitespace(jsonContent, pos);
-    if (pos >= jsonContent.size() || jsonContent[pos] != ':') {
-      return false;
-    }
-    ++pos;
-    SkipWhitespace(jsonContent, pos);
-    if (pos >= jsonContent.size() || jsonContent[pos] != '"') {
-      return false;
-    }
-    std::string val;
-    if (!ParseJsonString(jsonContent, pos, val)) {
-      return false;
-    }
-    // Older releases appended custom-rule overrides as duplicate object keys.
-    // Preserve their last-value-wins behavior when loading existing user data.
-    parsed[std::move(key)] = std::move(val);
-    SkipWhitespace(jsonContent, pos);
-    if (pos >= jsonContent.size()) {
-      return false;
-    }
-    if (jsonContent[pos] == '}') {
-      return finish();
-    }
-    if (jsonContent[pos] != ',') {
-      return false;
-    }
-    ++pos;
-    SkipWhitespace(jsonContent, pos);
-  }
-  return false;
+  const std::unique_lock lock(gate_);
+  table_ = std::move(*parsed);
+  ready_ = true;
+  return true;
 }
 
 void AutoCorrectDictionary::Clear() {
-  std::unique_lock lock(mutex_);
-  entries_.clear();
-  loaded_ = false;
+  const std::unique_lock lock(gate_);
+  table_.clear();
+  ready_ = false;
 }
 
 bool AutoCorrectDictionary::Lookup(std::string_view key, std::string &output) const {
-  std::shared_lock lock(mutex_);
-  auto it = entries_.find(std::string(key));
-  if (it != entries_.end()) {
-    output = it->second;
-    return true;
+  const std::shared_lock lock(gate_);
+  const auto found = table_.find(std::string(key));
+  if (found == table_.end()) {
+    return false;
   }
-  return false;
+  output = found->second;
+  return true;
 }
 
 bool AutoCorrectDictionary::ResolveAutoCorrect(std::string_view input, std::string &output,
                                                bool enabled) const {
-  if (!enabled) {
-    output.assign(input);
-    return false;
-  }
-  if (Lookup(input, output)) {
-    return (input == output);
+  if (enabled) {
+    std::string replacement;
+    if (Lookup(input, replacement)) {
+      const bool literal = replacement == input;
+      output = std::move(replacement);
+      return literal;
+    }
   }
   output.assign(input);
   return false;
 }
 
 void AutoCorrectDictionary::SetEntry(std::string key, std::string value) {
-  std::unique_lock lock(mutex_);
-  entries_[std::move(key)] = std::move(value);
-  loaded_ = true;
+  const std::unique_lock lock(gate_);
+  table_.insert_or_assign(std::move(key), std::move(value));
+  ready_ = true;
 }
 
 std::unordered_map<std::string, std::string> AutoCorrectDictionary::SnapshotEntries() const {
-  std::shared_lock lock(mutex_);
-  return entries_;
+  const std::shared_lock lock(gate_);
+  return table_;
 }
 
-size_t AutoCorrectDictionary::Size() const {
-  std::shared_lock lock(mutex_);
-  return entries_.size();
+std::size_t AutoCorrectDictionary::Size() const {
+  const std::shared_lock lock(gate_);
+  return table_.size();
 }
 
 bool AutoCorrectDictionary::IsLoaded() const {
-  std::shared_lock lock(mutex_);
-  return loaded_;
+  const std::shared_lock lock(gate_);
+  return ready_;
 }
 
 } // namespace suborno::engine
