@@ -49,10 +49,7 @@ STDMETHODIMP_(ULONG) LangBarItemButton::AddRef() {
 STDMETHODIMP_(ULONG) LangBarItemButton::Release() {
   const LONG cr = InterlockedDecrement(&refCount_);
   if (cr == 0) {
-    if (sink_) {
-      sink_->Release();
-      sink_ = nullptr;
-    }
+    sink_.reset();
     DllRelease();
     delete this;
   }
@@ -253,7 +250,8 @@ STDMETHODIMP LangBarItemButton::AdviseSink(_In_ REFIID riid, _In_ IUnknown *punk
   if (sink_)
     return CONNECT_E_ADVISELIMIT;
 
-  HRESULT hr = punk->QueryInterface(IID_ITfLangBarItemSink, reinterpret_cast<void **>(&sink_));
+  const com::ComPtr<IUnknown> punkRef(punk);
+  HRESULT hr = punkRef.QueryInterface(IID_ITfLangBarItemSink, sink_);
   if (SUCCEEDED(hr)) {
     *pdwCookie = 1;
   }
@@ -263,8 +261,7 @@ STDMETHODIMP LangBarItemButton::AdviseSink(_In_ REFIID riid, _In_ IUnknown *punk
 STDMETHODIMP LangBarItemButton::UnadviseSink(DWORD dwCookie) {
   if (dwCookie != 1 || !sink_)
     return CONNECT_E_NOCONNECTION;
-  sink_->Release();
-  sink_ = nullptr;
+  sink_.reset();
   return S_OK;
 }
 
