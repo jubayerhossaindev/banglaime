@@ -770,7 +770,62 @@ function Stop-AppScenario {
  $script:CurrentProcess=$null
 }
 
+function ConvertTo-RegistrySnapshotText($value){
+ if($null -eq $value){return "<null>"}
+ if($value -is [byte[]]){return [Convert]::ToBase64String($value)}
+ if($value -is [string[]]){return ($value -join [string][char]31)}
+ return [Convert]::ToString($value,[Globalization.CultureInfo]::InvariantCulture)
+}
+function Get-SubornoRegistrySnapshot{
+ # Capture every value under HKCU\Software\Suborno (including subkeys, value
+ # kind and raw data) so a later snapshot can prove byte-for-byte that an
+ # action persisted nothing. A missing key is recorded explicitly, so even
+ # creating an empty key counts as a change.
+ $entries=@{}
+ $root=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Suborno",$false)
+ if($null -eq $root){
+  $entries["<key>"]="absent"
+  return $entries
+ }
+ $entries["<key>"]="present"
+ $pending=[System.Collections.Generic.Stack[object]]::new()
+ $pending.Push(@{Key=$root;Path=""})
+ while($pending.Count -gt 0){
+  $item=$pending.Pop()
+  $key=$item.Key
+  try{
+   foreach($name in @($key.GetValueNames())){
+    $kind=$key.GetValueKind($name)
+    $raw=$key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $label=if([string]::IsNullOrEmpty($name)){"(default)"}else{$name}
+    $entries[$item.Path+"\"+$label]=[string]$kind+"|"+(ConvertTo-RegistrySnapshotText $raw)
+   }
+   foreach($subName in @($key.GetSubKeyNames())){
+    $subKey=$key.OpenSubKey($subName,$false)
+    if($null -ne $subKey){$pending.Push(@{Key=$subKey;Path=$item.Path+"\"+$subName})}
+   }
+  }finally{$key.Dispose()}
+ }
+ return $entries
+}
+function Compare-SubornoRegistrySnapshot($before,$after){
+ $differences=[System.Collections.Generic.List[string]]::new()
+ $names=@(@($before.Keys)+@($after.Keys)|Sort-Object -Unique)
+ foreach($name in $names){
+  if(-not $before.ContainsKey($name)){
+   $differences.Add("added "+$name+" = "+$after[$name])
+  }elseif(-not $after.ContainsKey($name)){
+   $differences.Add("removed "+$name+" (was "+$before[$name]+")")
+  }elseif($before[$name] -cne $after[$name]){
+   $differences.Add("changed "+$name+": "+$before[$name]+" -> "+$after[$name])
+  }
+ }
+ return $differences
+}
 function Invoke-SettingsAudit($w){
+ # Snapshot before any draft interaction: Cancel must leave the whole
+ # HKCU\Software\Suborno key exactly as it was, not merely hide the window.
+ $registryBeforeCancel=Get-SubornoRegistrySnapshot
  $tabs=@(@{n="General";x=74;y=70},@{n="Interface";x=74;y=114},@{n="Topbar";x=74;y=158},@{n="Input";x=74;y=202})
  foreach($t in $tabs){
   Invoke-DipClick $w $t.x $t.y
@@ -813,10 +868,34 @@ function Invoke-SettingsAudit($w){
  Invoke-DipClick $w 74 70;foreach($p in @(@(250,114),@(490,114))){Invoke-DipClick $w $p[0] $p[1];Invoke-DipClick $w $p[0] $p[1]}
  Invoke-DipClick $w 74 202;foreach($p in @(@(250,160),@(500,160),@(300,202),@(300,244),@(300,318))){Invoke-DipClick $w $p[0] $p[1];Invoke-DipClick $w $p[0] $p[1]}
  Add-Result "SETTINGS-GENERAL-INPUT-TOGGLES" "Settings General and Input toggle hit zones" "PASS" "Seven checkbox hit zones received reversible paired clicks."
+ # Leave a provably non-reversible draft before Cancel: flip one toggle once,
+ # pick a theme different from the persisted one and move the opacity slider
+ # to the endpoint furthest from the persisted value. A Cancel that wrongly
+ # saved the draft would change the registry snapshot taken above.
+ $persistedTheme=0
+ if($registryBeforeCancel.ContainsKey("\Theme") -and $registryBeforeCancel["\Theme"] -match '\|(-?\d+)$'){$persistedTheme=[int]$Matches[1]}
+ if($persistedTheme -lt 0 -or $persistedTheme -gt 9){$persistedTheme=0}
+ $cancelThemeIndex=($persistedTheme+1)%10
+ $persistedOpacity=40
+ if($registryBeforeCancel.ContainsKey("\IdleOpacityPercent") -and $registryBeforeCancel["\IdleOpacityPercent"] -match '\|(-?\d+)$'){$persistedOpacity=[int]$Matches[1]}
+ if($persistedOpacity -lt 10 -or $persistedOpacity -gt 100){$persistedOpacity=40}
+ $cancelSliderX=if($persistedOpacity -ge 55){310}else{414}
+ Invoke-DipClick $w 74 70;Invoke-DipClick $w 250 114
+ Invoke-DipClick $w 74 114;Invoke-DipClick $w 305 112
+ $cancelMenu=Wait-Menu $script:CurrentProcess.Id;$cancelDpi=[BanglaAuditNative]::Dpi([long]$cancelMenu.Hwnd)
+ $cancelMenuX=[int]($cancelMenu.Left+[Math]::Floor($cancelMenu.Width/2));$cancelMenuY=[int]($cancelMenu.Top+(Convert-DipToPixel (19+30*$cancelThemeIndex) $cancelDpi))
+ Invoke-ScreenClick $cancelMenuX $cancelMenuY;Wait-NoMenu $script:CurrentProcess.Id
+ Invoke-DipClick $w 74 158;Invoke-DipClick $w $cancelSliderX 163
  Invoke-DipClick $w 593 482;Start-Sleep -Milliseconds 150
  $still=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoModernSettingsWindow" -and $_.Visible}).Count
  if($still){throw "Cancel did not hide Settings."}
- Add-Result "SETTINGS-CANCEL" "Settings Cancel behaviour" "PASS" "Cancel hid the settings window after reversible draft interactions."
+ Add-Result "SETTINGS-CANCEL" "Settings Cancel behaviour" "PASS" "Cancel hid the settings window after a non-reversible draft (toggle flipped once, theme changed, slider moved)."
+ $registryAfterCancel=Get-SubornoRegistrySnapshot
+ $cancelDifferences=@(Compare-SubornoRegistrySnapshot $registryBeforeCancel $registryAfterCancel)
+ if($cancelDifferences.Count){
+  throw ("Settings Cancel changed HKCU:\Software\Suborno instead of discarding the draft: "+($cancelDifferences -join "; "))
+ }
+ Add-Result "SETTINGS-CANCEL-REGISTRY" "Settings Cancel leaves registry unchanged" "PASS" "All $($registryBeforeCancel.Count) HKCU:\Software\Suborno snapshot entries (key presence, value kinds and data, including subkeys) were identical after Cancel discarded a non-reversible draft."
 
   # Exercise a real Save path and verify a changed preference in the current
   # Windows user's registry instead of treating a button click as persistence.
