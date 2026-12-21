@@ -62,15 +62,14 @@ int main() {
 add_executable(suborno_tests
   "${CMAKE_CURRENT_BINARY_DIR}/test_main.cpp"
   unit/phonetic/test_avro_phonetic.cpp
-  unit/phonetic/test_avro_upstream_differential.cpp
+  unit/phonetic/test_avro_golden.cpp
   unit/phonetic/test_borno_phonetic.cpp
-  unit/phonetic/test_borno_upstream_differential.cpp
+  unit/phonetic/test_borno_golden.cpp
   unit/phonetic/test_khipro.cpp
-  unit/phonetic/test_khipro_upstream_differential.cpp
-  upstream_reference/khipro/mim_engine.cpp
+  unit/phonetic/test_khipro_golden.cpp
   unit/unicode/test_unicode.cpp
   unit/layouts/test_fixed_layouts.cpp
-  unit/layouts/test_fixed_layouts_upstream_differential.cpp
+  unit/layouts/test_fixed_layouts_golden.cpp
   unit/composition/test_composition.cpp
   unit/settings/test_settings_transaction.cpp
   unit/settings/test_settings_persistence.cpp
