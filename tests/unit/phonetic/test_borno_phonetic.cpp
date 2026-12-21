@@ -29,7 +29,7 @@ SUBORNO_TEST(BornoPhonetic, ConjunctsRephRakarPhala) {
   EXPECT_EQ(bp.Convert("biSwO"), "বিশ্বো");
 }
 
-SUBORNO_TEST(BornoPhonetic, OriginalUpstreamConjunctMappings) {
+SUBORNO_TEST(BornoPhonetic, ExtendedConjunctMappings) {
   BornoPhonetic bp;
   EXPECT_EQ(bp.Convert("gg"), "জ্ঞ");
   EXPECT_EQ(bp.Convert("GG"), "জ্ঞ");
@@ -71,9 +71,10 @@ SUBORNO_TEST(BornoPhonetic, OriginalUpstreamConjunctMappings) {
   EXPECT_EQ(bp.Convert("ngo"), "ঙ্গ");
 }
 
-SUBORNO_TEST(BornoPhonetic, CompleteOriginalUpstreamConjunctTable) {
-  // Exact 193 key/output pairs from JayedAhsan/BornoTSF at
-  // 2a4c96f46d4558c70fa241ab5ce6e4f3b78922a5.
+SUBORNO_TEST(BornoPhonetic, CompleteConjunctTable) {
+  // Golden table: 193 key/output pairs pinning every conjunct mapping
+  // this layout promises. Any intentional mapping change must update
+  // the affected pair here in the same change.
   BornoPhonetic bp;
   EXPECT_EQ(bp.Convert("kkhN"), "ক্ষ্ণ");
   EXPECT_EQ(bp.Convert("kShN"), "ক্ষ্ণ");

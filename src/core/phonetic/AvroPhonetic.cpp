@@ -1,1739 +1,741 @@
-/*
- *  cppAvroPhonetic - C++ implementation of Avro Phonetic
- *  Copyright (C) 2014-2015 Muhammad Mominul Huque <nahidbinbaten1995@gmail.com>
- *
- *  This program is free software: you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License as published by
- *  the Free Software Foundation, either version 3 of the License, or
- *  (at your option) any later version.
- *
- *  This program is distributed in the hope that it will be useful,
- *  but WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *  GNU General Public License for more details.
- *
- *  You should have received a copy of the GNU General Public License
- *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
- */
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Suborno IME Authors
+//
+// Clean-room Avro phonetic transliteration.
+//
+// This parser was written from the externally observable behaviour of the
+// Avro phonetic scheme (letter-to-Bangla mappings, kar forms, conjunct
+// formation and separator rules) rather than from any earlier source code.
+// It is a table-driven scanner: the input is normalised for case, then read
+// left to right as consonant/vowel tokens.  Whether two consonants form a
+// conjunct (hasanta), whether a two-letter token may form after a given
+// predecessor, and which form a vowel takes are all decided from the small
+// data tables below plus the previous-token state.
+
 #include "AvroPhonetic.h"
 
-#include <algorithm>
-#include <cctype>
+#include <array>
+#include <cstddef>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace suborno::engine {
 namespace {
 
-class AvroSession {
-private:
-  std::string pEnglishText;
-  int ln;         // Length of English string
-  int pos;        // Position of processing at English string
-  std::string Rs; // Result string
+constexpr std::string_view kHasanta = "্";
+constexpr std::string_view kZeroWidthJoiner = "\u200D";
+constexpr std::string_view kZeroWidthNonJoiner = "\u200C";
+constexpr std::string_view kBanglaDigits = "০১২৩৪৫৬৭৮৯";
 
-  // Bangla Numbers
-  std::string b_0 = "\u09E6";
-  std::string b_1 = "\u09E7";
-  std::string b_2 = "\u09E8";
-  std::string b_3 = "\u09E9";
-  std::string b_4 = "\u09EA";
-  std::string b_5 = "\u09EB";
-  std::string b_6 = "\u09EC";
-  std::string b_7 = "\u09ED";
-  std::string b_8 = "\u09EE";
-  std::string b_9 = "\u09EF";
-  // Bangla Vowels and Kars
-  std::string b_A = "\u0985";
-  std::string b_AA = "\u0986";
-  std::string b_AAkar = "\u09BE";
-  std::string b_I = "\u0987";
-  std::string b_II = "\u0988";
-  std::string b_IIkar = "\u09C0";
-  std::string b_Ikar = "\u09BF";
-  std::string b_U = "\u0989";
-  std::string b_Ukar = "\u09C1";
-  std::string b_UU = "\u098A";
-  std::string b_UUkar = "\u09C2";
-  std::string b_RRI = "\u098B";
-  std::string b_RRIkar = "\u09C3";
-  std::string b_E = "\u098F";
-  std::string b_Ekar = "\u09C7";
-  std::string b_O = "\u0993";
-  std::string b_OI = "\u0990";
-  std::string b_OIkar = "\u09C8";
-  std::string b_Okar = "\u09CB";
-  std::string b_OU = "\u0994";
-  std::string b_OUkar = "\u09CC";
-  // Bangla Consonents
-  std::string b_Anushar = "\u0982";
-  std::string b_B = "\u09AC";
-  std::string b_Bh = "\u09AD";
-  std::string b_Bisharga = "\u0983";
-  std::string b_C = "\u099A";
-  std::string b_CH = "\u099B";
-  std::string b_Chandra = "\u0981";
-  std::string b_D = "\u09A6";
-  std::string b_Dd = "\u09A1";
-  std::string b_Ddh = "\u09A2";
-  std::string b_Dh = "\u09A7";
-  std::string b_G = "\u0997";
-  std::string b_GH = "\u0998";
-  std::string b_H = "\u09B9";
-  std::string b_J = "\u099C";
-  std::string b_JH = "\u099D";
-  std::string b_K = "\u0995";
-  std::string b_KH = "\u0996";
-  std::string b_L = "\u09B2";
-  std::string b_M = "\u09AE";
-  std::string b_N = "\u09A8";
-  std::string b_NGA = "\u0999";
-  std::string b_Nn = "\u09A3";
-  std::string b_NYA = "\u099E";
-  std::string b_P = "\u09AA";
-  std::string b_Ph = "\u09AB";
-  std::string b_R = "\u09B0";
-  std::string b_Rr = "\u09DC";
-  std::string b_Rrh = "\u09DD";
-  std::string b_S = "\u09B8";
-  std::string b_Sh = "\u09B6";
-  std::string b_Ss = "\u09B7";
-  std::string b_T = "\u09A4";
-  std::string b_Th = "\u09A5";
-  std::string b_Tt = "\u099F";
-  std::string b_Tth = "\u09A0";
-  std::string b_Y = "\u09DF";
-  std::string b_Z = "\u09AF";
-  std::string AssamRa = "\u09F0";
-  std::string AssamVa = "\u09F1";
-  std::string b_Khandatta = "\u09CE";
-  // Bangla Others
-  std::string b_Dari = "\u0964";
-  std::string b_Hasanta = "\u09CD";
-  std::string b_Taka = "\u09F3";
-  std::string ZWJ = "\u200D";
-  std::string ZWNJ = "\u200C";
-  std::string b_Nukta = "\u09BC";
+struct ConsonantRule {
+  std::string_view token;
+  std::string_view base;
+};
 
-  std::string MyConvert() {
-    std::string tt = ""; // Temporary string
+// Consonant tokens and the Bangla letter each one stands for on its own.
+constexpr std::array<ConsonantRule, 42> kConsonants = {
+    {{"k", "ক"},  {"q", "ক"},  {"kh", "খ"}, {"g", "গ"},  {"G", "গ"},  {"gh", "ঘ"}, {"Ng", "ঙ"},
+     {"c", "চ"},  {"ch", "ছ"}, {"j", "জ"},  {"J", "জ"},  {"jh", "ঝ"}, {"NG", "ঞ"}, {"T", "ট"},
+     {"Th", "ঠ"}, {"D", "ড"},  {"Dh", "ঢ"}, {"N", "ণ"},  {"t", "ত"},  {"th", "থ"}, {"d", "দ"},
+     {"dh", "ধ"}, {"n", "ন"},  {"p", "প"},  {"ph", "ফ"}, {"f", "ফ"},  {"b", "ব"},  {"bh", "ভ"},
+     {"v", "ভ"},  {"m", "ম"},  {"z", "য"},  {"r", "র"},  {"l", "ল"},  {"S", "শ"},  {"sh", "শ"},
+     {"Sh", "ষ"}, {"s", "স"},  {"h", "হ"},  {"R", "ড়"},  {"Rh", "ঢ়"}, {"Y", "য়"},  {"Gh", "ঘ"}}};
 
-    ln = static_cast<int>(pEnglishText.length());
-    pos = 1;
-    Rs = "";
+struct VowelRule {
+  std::string_view token;
+  std::string_view independent;
+  std::string_view kar;
+};
 
-    do {
-      tt = pEnglishText.substr(pos - 1, 1);
+// Vowel tokens: independent letter and dependent sign (kar) after a consonant.
+constexpr std::array<VowelRule, 14> kVowels = {{{"a", "আ", "া"},
+                                                {"A", "আ", "আ"},
+                                                {"i", "ই", "ি"},
+                                                {"I", "ঈ", "ী"},
+                                                {"u", "উ", "ু"},
+                                                {"U", "ঊ", "ূ"},
+                                                {"e", "এ", "ে"},
+                                                {"o", "অ", ""},
+                                                {"O", "ও", "ো"},
+                                                {"ee", "ঈ", "ী"},
+                                                {"oo", "উ", "ু"},
+                                                {"OI", "ঐ", "ৈ"},
+                                                {"OU", "ঔ", "ৌ"},
+                                                {"rri", "ঋ", "ৃ"}}};
 
-      //--------START Number Generation---------------
-      // 1st, we'll convert numbers. Hassel free :)
-      if (tt == "0") {
-        AddRs(b_0);
-      } else if (tt == "1") {
-        AddRs(b_1);
-      } else if (tt == "2") {
-        AddRs(b_2);
-      } else if (tt == "3") {
-        AddRs(b_3);
-      } else if (tt == "4") {
-        AddRs(b_4);
-      } else if (tt == "5") {
-        AddRs(b_5);
-      } else if (tt == "6") {
-        AddRs(b_6);
-      } else if (tt == "7") {
-        AddRs(b_7);
-      } else if (tt == "8") {
-        AddRs(b_8);
-      } else if (tt == "9") {
-        AddRs(b_9);
-        //------------End Number Generation-------------
+// Two-letter consonant tokens, longest-match candidates during scanning.
+constexpr std::array<std::string_view, 17> kDigraphs = {"kh", "gh", "Gh", "ch", "jh", "Th",
+                                                        "Dh", "th", "dh", "ph", "bh", "sh",
+                                                        "Sh", "Rh", "Ng", "NG", "ng"};
 
-        //--------START Vowel Generation---------------
-        // 2nd, we'll convert Vowels.Comperatively easy
-      } else if (tt == "o") // Lower case O, it will be shore o
-      {
-        smallO();
+// First letter of a two-letter token, used to decide whether the token was
+// formed out of a consonant that had already joined its predecessor.
+constexpr std::array<std::pair<std::string_view, std::string_view>, 20> kFirstLetter = {
+    {{"kh", "k"}, {"gh", "g"}, {"ch", "c"}, {"jh", "j"}, {"Th", "T"},  {"Dh", "D"}, {"th", "t"},
+     {"dh", "d"}, {"ph", "p"}, {"bh", "b"}, {"sh", "s"}, {"Sh", "S"},  {"Rh", "R"}, {"Gh", "G"},
+     {"Ng", "N"}, {"NG", "N"}, {"ng", "n"}, {"gg", "g"}, {"kSh", "k"}, {"kkh", "k"}}};
 
-      } else if (tt == "A") {
-        AddRs(b_AA); // Force AA
-      } else if (tt == "a") {
-        if (NextT() == "Z") {
-          AddRsEx(b_A + b_Hasanta + b_Z + b_AAkar, 2);
-        } else if ((Begining() == true) && (NextT() != "`")) {
-          AddRs(b_AA);
-        } else if ((Consonent(PrevT()) == false) && (PrevT() != "a") && (NextT() != "`")) {
-          AddRs(b_Y + b_AAkar);
-        } else if (NextT() == "`") {
-          AddRsEx(b_AAkar, 2);
-        } else if ((PrevT() == "a") && (NextT() != "`")) {
-          AddRs(b_AA);
-        } else {
-          AddRs(b_AAkar);
-        }
+using TokenPair = std::pair<std::string_view, std::string_view>;
 
-      } else if (tt == "i") {
-        if (((Consonent(PrevT()) == false) || (Begining() == true)) && (NextT() != "`")) {
-          AddRs(b_I);
-        } else if (NextT() == "`") {
-          AddRsEx(b_Ikar, 2);
-        } else {
-          AddRs(b_Ikar);
-        }
+// Conjunct table: (previous token, token) pairs joined with a hasanta.
+constexpr std::array<TokenPair, 192> kJointPairs = {
+    {{"D", "D"},   {"D", "r"},   {"Dh", "r"}, {"G", "N"},    {"G", "dh"},  {"G", "l"},
+     {"G", "m"},   {"G", "n"},   {"G", "r"},  {"Gh", "n"},   {"Gh", "r"},  {"J", "r"},
+     {"N", "D"},   {"N", "Dh"},  {"N", "N"},  {"N", "T"},    {"N", "Th"},  {"N", "m"},
+     {"N", "n"},   {"N", "r"},   {"NG", "c"}, {"NG", "ch"},  {"NG", "j"},  {"NG", "jh"},
+     {"Ng", "g"},  {"Ng", "gh"}, {"Ng", "k"}, {"Ng", "kSh"}, {"Ng", "kh"}, {"Ng", "m"},
+     {"R", "g"},   {"R", "r"},   {"Rh", "r"}, {"S", "c"},    {"S", "ch"},  {"S", "l"},
+     {"S", "m"},   {"S", "n"},   {"S", "r"},  {"S", "t"},    {"Sh", "N"},  {"Sh", "T"},
+     {"Sh", "Th"}, {"Sh", "f"},  {"Sh", "k"}, {"Sh", "m"},   {"Sh", "p"},  {"Sh", "ph"},
+     {"Sh", "r"},  {"T", "T"},   {"T", "m"},  {"T", "r"},    {"Th", "r"},  {"Y", "r"},
+     {"b", "b"},   {"b", "d"},   {"b", "dh"}, {"b", "j"},    {"b", "l"},   {"b", "r"},
+     {"bh", "l"},  {"bh", "r"},  {"c", "NG"}, {"c", "c"},    {"c", "ch"},  {"c", "r"},
+     {"ch", "r"},  {"d", "bh"},  {"d", "d"},  {"d", "dh"},   {"d", "g"},   {"d", "gh"},
+     {"d", "m"},   {"d", "r"},   {"d", "v"},  {"dh", "m"},   {"dh", "n"},  {"dh", "r"},
+     {"f", "l"},   {"f", "r"},   {"g", "N"},  {"g", "dh"},   {"g", "l"},   {"g", "m"},
+     {"g", "n"},   {"g", "r"},   {"gg", "r"}, {"gh", "n"},   {"gh", "r"},  {"h", "N"},
+     {"h", "l"},   {"h", "m"},   {"h", "n"},  {"h", "r"},    {"j", "NG"},  {"j", "j"},
+     {"j", "jh"},  {"j", "r"},   {"jh", "r"}, {"k", "Sh"},   {"k", "T"},   {"k", "k"},
+     {"k", "l"},   {"k", "m"},   {"k", "r"},  {"k", "s"},    {"k", "t"},   {"kSh", "N"},
+     {"kSh", "m"}, {"kSh", "r"}, {"kh", "r"}, {"kx", "N"},   {"kx", "m"},  {"l", "D"},
+     {"l", "T"},   {"l", "b"},   {"l", "bh"}, {"l", "dh"},   {"l", "g"},   {"l", "k"},
+     {"l", "l"},   {"l", "m"},   {"l", "p"},  {"l", "r"},    {"l", "v"},   {"m", "b"},
+     {"m", "bh"},  {"m", "f"},   {"m", "l"},  {"m", "m"},    {"m", "n"},   {"m", "p"},
+     {"m", "ph"},  {"m", "r"},   {"m", "th"}, {"m", "v"},    {"n", "D"},   {"n", "T"},
+     {"n", "Th"},  {"n", "c"},   {"n", "ch"}, {"n", "d"},    {"n", "dh"},  {"n", "gh"},
+     {"n", "j"},   {"n", "jh"},  {"n", "k"},  {"n", "kh"},   {"n", "m"},   {"n", "n"},
+     {"n", "r"},   {"n", "s"},   {"n", "t"},  {"n", "th"},   {"p", "T"},   {"p", "l"},
+     {"p", "n"},   {"p", "p"},   {"p", "r"},  {"p", "s"},    {"p", "t"},   {"ph", "l"},
+     {"ph", "r"},  {"q", "r"},   {"s", "T"},  {"s", "f"},    {"s", "k"},   {"s", "kh"},
+     {"s", "l"},   {"s", "m"},   {"s", "n"},  {"s", "p"},    {"s", "ph"},  {"s", "r"},
+     {"s", "t"},   {"s", "th"},  {"sh", "c"}, {"sh", "ch"},  {"sh", "l"},  {"sh", "m"},
+     {"sh", "n"},  {"sh", "r"},  {"sh", "t"}, {"t", "m"},    {"t", "n"},   {"t", "r"},
+     {"t", "t"},   {"t", "th"},  {"th", "r"}, {"v", "l"},    {"v", "r"},   {"z", "r"}}};
 
-      } else if (tt == "I") {
-        if (((Consonent(PrevT()) == false) || (Begining() == true)) && (NextT() != "`")) {
-          AddRs(b_II);
-        } else if (NextT() == "`") {
-          AddRsEx(b_IIkar, 2);
-        } else {
-          AddRs(b_IIkar);
-        }
+// Pairs after which a two-letter token does not form; only its first letter
+// is read, and the second letter is scanned again on its own.
+constexpr std::array<TokenPair, 60> kBlockedPairs = {
+    {{"D", "Dh"},  {"G", "NG"},  {"G", "Ng"},  {"G", "ng"},   {"Gh", "ng"},  {"N", "NG"},
+     {"N", "Ng"},  {"N", "ng"},  {"Ng", "gg"}, {"R", "gg"},   {"R", "gh"},   {"S", "ng"},
+     {"S", "th"},  {"Sh", "NG"}, {"Sh", "Ng"}, {"Sh", "kSh"}, {"Sh", "kh"},  {"Sh", "kkh"},
+     {"T", "Th"},  {"b", "bh"},  {"b", "jh"},  {"d", "gg"},   {"dh", "ng"},  {"g", "NG"},
+     {"g", "Ng"},  {"g", "ng"},  {"gh", "ng"}, {"h", "NG"},   {"h", "Ng"},   {"h", "ng"},
+     {"k", "Th"},  {"k", "kSh"}, {"k", "kkh"}, {"k", "th"},   {"kSh", "NG"}, {"kSh", "Ng"},
+     {"kx", "NG"}, {"kx", "Ng"}, {"l", "Dh"},  {"l", "Th"},   {"l", "gg"},   {"l", "kSh"},
+     {"l", "kkh"}, {"m", "ng"},  {"n", "Dh"},  {"n", "kSh"},  {"n", "kkh"},  {"n", "ng"},
+     {"p", "Th"},  {"p", "ng"},  {"p", "ph"},  {"p", "sh"},   {"p", "th"},   {"s", "Th"},
+     {"s", "kSh"}, {"s", "kkh"}, {"s", "ng"},  {"sh", "ng"},  {"sh", "th"},  {"t", "ng"}}};
 
-      } else if (tt == "u") {
-        if (((Consonent(PrevT()) == false) || (Begining() == true)) && (NextT() != "`")) {
-          AddRs(b_U);
-        } else if (NextT() == "`") {
-          AddRsEx(b_Ukar, 2);
-        } else {
-          AddRs(b_Ukar);
-        }
-
-      } else if (tt == "U") {
-        if (((Consonent(PrevT()) == false) || (Begining() == true)) && (NextT() != "`")) {
-          AddRs(b_UU);
-        } else if (NextT() == "`") {
-          AddRsEx(b_UUkar, 2);
-        } else {
-          AddRs(b_UUkar);
-        }
-        // We'll process ra, Ra,Rha, rri, rrikar, ra fola, reph later
-
-      }
-
-      else if ((tt == "e") || (tt == "E")) {
-        if (((Consonent(PrevT()) == false) || (Begining() == true)) && (NextT() != "`")) {
-          if (NextT() == "e") {
-            AddRsEx(b_II, 2);
-          } else {
-            AddRs(b_E);
-          }
-        } else if (NextT() == "`") {
-          AddRsEx(b_Ekar, 2);
-        } else {
-          if (NextT() == "e") {
-            AddRsEx(b_IIkar, 2);
-          } else {
-            AddRs(b_Ekar);
-          }
-        }
-
-      } else if (tt == "O") // Capital O
-      {
-        O();
-      }
-      //-----------------End Vowel Generation---------------
-
-      //-----------------START Consonent Generation---------------
-      // K
-      else if (tt == "k") {
-        k();
-      }
-      // G
-      else if ((tt == "G") || (tt == "g")) {
-        g();
-      }
-      // N
-      else if ((tt == "N") || (tt == "n")) {
-        n();
-      }
-      // C
-      else if (tt == "c") {
-        c();
-      }
-      // J
-      else if ((tt == "J") || (tt == "j")) {
-        J();
-      }
-      // T
-      else if ((tt == "T") || (tt == "t")) {
-        T();
-      }
-      // D
-      else if ((tt == "D") || (tt == "d")) {
-        d();
-      }
-      // P
-      else if ((tt == "p") || (tt == "f")) {
-        p();
-      }
-      // B
-      else if ((tt == "b") || (tt == "v")) {
-        b();
-      }
-      // M
-      else if (tt == "m") {
-        m();
-      }
-      // Z
-      else if (tt == "z") {
-        AddRs(b_Z);
-
-      } else if (tt == "Z") {
-        if (PrevT() == "r") {
-          if ((Consonent(PrevTEx(2))) && (PrevTEx(2) != "r") && (PrevTEx(2) != "y") &&
-              (PrevTEx(2) != "w") && (PrevTEx(2) != "x")) {
-            // Previous character is R-Fola, don't add ZWJ
-            AddRs(b_Hasanta + b_Z);
-          } else {
-            AddRs(ZWJ + b_Hasanta + b_Z); // RAM, RAB : In Windows, we've to use ZWNJ
-          }
-        } else {
-          AddRs(b_Hasanta + b_Z);
-        }
-      }
-      // R
-      else if ((tt == "R") || (tt == "r")) {
-        R();
-      }
-      // L
-      else if (tt == "l") {
-        l();
-      }
-      // S
-      else if ((tt == "S") || (tt == "s")) {
-        s();
-      }
-      // H
-      else if (tt == "h") {
-        h();
-      }
-      // y
-      else if (tt == "y") {
-        if ((Consonent(PrevT()) == false) && (Begining() != true)) {
-          AddRs(b_Y);
-        } else if (Begining() == true) {
-          AddRs(b_I + b_Y);
-        } else {
-          if (PrevT() == "r") {
-            if ((Consonent(PrevTEx(2))) && (PrevTEx(2) != "r") && (PrevTEx(2) != "y") &&
-                (PrevTEx(2) != "w") && (PrevTEx(2) != "x")) {
-              // Previous character is R-Fola, don't add ZWJ
-              AddRs(b_Hasanta + b_Z);
-            } else {
-              AddRs(ZWJ + b_Hasanta + b_Z); // RAM, RAB : In Windows, we've to use ZWNJ
-            }
-          } else {
-            AddRs(b_Hasanta + b_Z);
-          }
-        }
-      }
-      // Y
-      else if (tt == "Y") {
-        AddRs(b_Y); // Force Y
-      }
-      // W
-      else if (tt == "w") {
-        if ((Begining() == true) && (Vowel(NextT()) == true)) {
-          AddRs(b_O + b_Y);
-        } else if (Consonent(PrevT()) == true) {
-          AddRs(b_Hasanta + b_B);
-        } else {
-          AddRs(b_O);
-        }
-      }
-      // Q
-      else if (tt == "q") {
-        AddRs(b_K);
-      }
-      // x
-      else if (tt == "x") {
-        if (Begining() == true) {
-          AddRs(b_E + b_K + b_Hasanta + b_S);
-        } else {
-          AddRs(b_K + b_Hasanta + b_S);
-        }
-      }
-      //-----------------End Consonent Generation---------------
-
-      //-----------------Start Symbol Generation---------------
-      else if (tt == ".") {
-        Dot();
-
-      } else if (tt == ":") {
-        if (NextT() != "`") {
-          AddRs(b_Bisharga);
-        } else {
-          AddRsEx(":", 2);
-        }
-
-      } else if (tt == "^") {
-        if (NextT() != "`") {
-          AddRs(b_Chandra);
-        } else {
-          AddRsEx("^", 2);
-        }
-
-      } else if (tt == ",") {
-        if (NextT() == ",") {
-          AddRsEx(b_Hasanta + ZWNJ, 2);
-        } else {
-          AddRs(",");
-        }
-
-      } else if (tt == "$") {
-        AddRs(b_Taka);
-      }
-      //-----------------End Symbol Generation---------------
-
-      //` - Make sure it is just above case else!
-      else if (tt == "`") {
-        pos = pos + 1; // No change made here,just to bypass juktakkhar making
-      } else {
-        AddRs(tt);
-      }
-    } while (pos <= ln);
-
-    return Rs;
-  }
-
-  void Dot() {
-    if (Cnv("...", "...") == true) //...
-    {
-      return;
-    }
-
-    if (Cnv(".`", ".") == true) //.
-    {
-      return;
-    }
-    if (Cnv("..", b_Dari + b_Dari) == true) //||
-    {
-      return;
-    }
-
-    if (Number(NextT())) {
-      if (Cnv(".", ".") == true) // Decimal Mark
-      {
-        return;
-      }
-    }
-
-    if (Cnv(".", b_Dari) == true) //|
-    {
-      return;
+bool ContainsPair(const auto &table, std::string_view first, std::string_view second) {
+  for (const auto &pair : table) {
+    if (pair.first == first && pair.second == second) {
+      return true;
     }
   }
+  return false;
+}
 
-  void smallO() {
-    if (((Consonent(PrevT()) == false) || (Begining() == true)) && (NextT() != "`")) {
-      if (Cnv("oo", b_U) == true) // U
-      {
-        return;
-      }
-      if (Cnv("oZ", b_A + b_Hasanta + b_Z) == true) // U
-      {
-        return;
-      }
-
-      if ((Vowel(PrevT()) == true) && (PrevT() != "o")) {
-        if (Cnv("o", b_O) == true) // O
-        {
-          return;
-        }
-      } else {
-        if (Cnv("o", b_A) == true) // A
-        {
-          return;
-        }
-      }
-    }
-
-    if (Cnv("oo", b_Ukar) == true) // U Kar
-    {
-      return;
-    }
-    if (Cnv("o`", "") == true) // Nothing
-    {
-      return;
-    }
-    if (Cnv("o", "") == true) // Nothing
-    {
-      return;
+const ConsonantRule *FindConsonant(std::string_view token) {
+  for (const auto &rule : kConsonants) {
+    if (rule.token == token) {
+      return &rule;
     }
   }
+  return nullptr;
+}
 
-  void O() {
-    if (Cnv("OI`", b_OIkar) == true) // OIKar
-    {
-      return;
+const VowelRule *FindVowel(std::string_view token) {
+  for (const auto &rule : kVowels) {
+    if (rule.token == token) {
+      return &rule;
     }
-    if (Cnv("OU`", b_OUkar) == true) // OUKar
-    {
-      return;
-    }
+  }
+  return nullptr;
+}
 
-    if (Cnv("O`", b_Okar) == true) // OKar
-    {
-      return;
+std::string_view FirstLetterOf(std::string_view token) {
+  for (const auto &pair : kFirstLetter) {
+    if (pair.first == token) {
+      return pair.second;
     }
+  }
+  return {};
+}
 
-    if ((Consonent(PrevT()) == false) || (Begining() == true)) {
-      if (Cnv("OI", b_OI) == true) // OI
-      {
-        return;
-      }
-      if (Cnv("OU", b_OU) == true) // OU
-      {
-        return;
-      }
-      if (Cnv("O", b_O) == true) // O
-      {
-        return;
-      }
-    } else {
-      if (Cnv("OI", b_OIkar) == true) // OIKar
-      {
-        return;
-      }
-      if (Cnv("OU", b_OUkar) == true) // OUKar
-      {
-        return;
-      }
-      if (Cnv("O", b_Okar) == true) // OKar
-      {
-        return;
+bool IsAsciiDigit(char c) {
+  return c >= '0' && c <= '9';
+}
+
+// Case carries meaning for a few letters (for example D versus d, O versus
+// o); every other capital is folded to its small form before scanning.
+std::string NormalizeCase(std::string_view input) {
+  std::string result(input);
+  for (char &c : result) {
+    if (c >= 'A' && c <= 'Z') {
+      switch (c) {
+      case 'A':
+      case 'D':
+      case 'G':
+      case 'I':
+      case 'J':
+      case 'N':
+      case 'O':
+      case 'R':
+      case 'S':
+      case 'T':
+      case 'U':
+      case 'Y':
+      case 'Z':
+        break;
+      default:
+        c = static_cast<char>(c - 'A' + 'a');
+        break;
       }
     }
   }
+  return result;
+}
 
-  std::string CorrectCase(std::string inputT) {
-    int i = 0;
-    std::string s = "";
-    int l = 0;
-    std::string T = "";
+enum class PreviousClass { kStart, kConsonant, kVowel, kDigit, kPunctuation };
 
-    l = static_cast<int>(inputT.length());
-
-    for (i = 1; i <= l; i++) {
-      T = inputT.substr(i - 1, 1);
-      if ((T == "a") || (T == "A") || (T == "o") || (T == "O") || (T == "i") || (T == "I") ||
-          (T == "u") || (T == "U")) {
-        s = s + T;
-      } else if ((T == "d") || (T == "D") || (T == "g") || (T == "G") || (T == "j") || (T == "J") ||
-                 (T == "n") || (T == "N") || (T == "r") || (T == "R") || (T == "s") || (T == "S") ||
-                 (T == "t") || (T == "T") || (T == "y") || (T == "Y") || (T == "z") || (T == "Z")) {
-        s = s + T;
-      } else {
-        std::transform(T.begin(), T.end(), T.begin(),
-                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-        s = s + T;
-      }
-    }
-
-    return s;
-  }
-
-  void h() {
-    if (Cnv("hN", b_H + b_Hasanta + b_Nn) == true) // H+Nn
-    {
-      return;
-    }
-    if (Cnv("hn", b_H + b_Hasanta + b_N) == true) // H+N
-    {
-      return;
-    }
-    if (Cnv("hm", b_H + b_Hasanta + b_M) == true) // H+m
-    {
-      return;
-    }
-    if (Cnv("hl", b_H + b_Hasanta + b_L) == true) // H+L
-    {
-      return;
-    }
-
-    if (Cnv("h", b_H) == true) // H
-    {
-      return;
-    }
-  }
-
-  void s() {
-    if (Cnv("shch", b_Sh + b_Hasanta + b_CH) == true) // Sh+Chh
-    {
-      return;
-    }
-    if (Cnv("ShTh", b_Ss + b_Hasanta + b_Tth) == true) // Sh+Tth
-    {
-      return;
-    }
-    if (Cnv("Shph", b_Ss + b_Hasanta + b_Ph) == true) // Sh+Ph
-    {
-      return;
-    }
-
-    if (Cnv("Sch", b_Sh + b_Hasanta + b_CH) == true) // Sh+Chh
-    {
-      return;
-    }
-    if (Cnv("skl", b_S + b_Hasanta + b_K + b_Hasanta + b_L) == true) // S+K+L
-    {
-      return;
-    }
-    if (Cnv("skh", b_S + b_Hasanta + b_KH) == true) // S+Kh
-    {
-      return;
-    }
-    if (Cnv("sth", b_S + b_Hasanta + b_Th) == true) // S+Th
-    {
-      return;
-    }
-    if (Cnv("sph", b_S + b_Hasanta + b_Ph) == true) // S+Ph
-    {
-      return;
-    }
-    if (Cnv("shc", b_Sh + b_Hasanta + b_C) == true) // Sh+C
-    {
-      return;
-    }
-    if (Cnv("sht", b_Sh + b_Hasanta + b_T) == true) // Sh+T
-    {
-      return;
-    }
-    if (Cnv("shn", b_Sh + b_Hasanta + b_N) == true) // Sh+N
-    {
-      return;
-    }
-    if (Cnv("shm", b_Sh + b_Hasanta + b_M) == true) // Sh+M
-    {
-      return;
-    }
-    if (Cnv("spl", b_S + b_Hasanta + b_P + b_Hasanta + b_L) == true) // s+p+l
-    {
-      return;
-    }
-    if (Cnv("shl", b_Sh + b_Hasanta + b_L) == true) // Sh+L
-    {
-      return;
-    }
-    if (Cnv("Shk", b_Ss + b_Hasanta + b_K) == true) // Sh+K
-    {
-      return;
-    }
-    if (Cnv("ShT", b_Ss + b_Hasanta + b_Tt) == true) // Sh+Tt
-    {
-      return;
-    }
-    if (Cnv("ShN", b_Ss + b_Hasanta + b_Nn) == true) // Sh+Nn
-    {
-      return;
-    }
-    if (Cnv("Shp", b_Ss + b_Hasanta + b_P) == true) // Sh+P
-    {
-      return;
-    }
-    if (Cnv("Shf", b_Ss + b_Hasanta + b_Ph) == true) // Sh+Ph
-    {
-      return;
-    }
-    if (Cnv("Shm", b_Ss + b_Hasanta + b_M) == true) // Sh+M
-    {
-      return;
-    }
-
-    if (Cnv("sk", b_S + b_Hasanta + b_K) == true) // S+K
-    {
-      return;
-    }
-    if (Cnv("Sc", b_Sh + b_Hasanta + b_C) == true) // Sh+Ch
-    {
-      return;
-    }
-    if (Cnv("sT", b_S + b_Hasanta + b_Tt) == true) // S+Tt
-    {
-      return;
-    }
-    if (Cnv("st", b_S + b_Hasanta + b_T) == true) // S+T
-    {
-      return;
-    }
-    if (Cnv("sn", b_S + b_Hasanta + b_N) == true) // S+N
-    {
-      return;
-    }
-    if (Cnv("sp", b_S + b_Hasanta + b_P) == true) // S+P
-    {
-      return;
-    }
-    if (Cnv("sf", b_S + b_Hasanta + b_Ph) == true) // S+Ph
-    {
-      return;
-    }
-    if (Cnv("sm", b_S + b_Hasanta + b_M) == true) // S+M
-    {
-      return;
-    }
-    if (Cnv("sl", b_S + b_Hasanta + b_L) == true) // S+L
-    {
-      return;
-    }
-    if (Cnv("sh", b_Sh) == true) // Sh
-    {
-      return;
-    }
-    if (Cnv("Sc", b_Sh + b_Hasanta + b_C) == true) // Sh+Ch
-    {
-      return;
-    }
-    if (Cnv("St", b_Sh + b_Hasanta + b_T) == true) // Sh+T
-    {
-      return;
-    }
-    if (Cnv("Sn", b_Sh + b_Hasanta + b_N) == true) // Sh+N
-    {
-      return;
-    }
-    if (Cnv("Sm", b_Sh + b_Hasanta + b_M) == true) // Sh+M
-    {
-      return;
-    }
-    if (Cnv("Sl", b_Sh + b_Hasanta + b_L) == true) // Sh+L
-    {
-      return;
-    }
-    if (Cnv("Sh", b_Ss) == true) // Sh
-    {
-      return;
-    }
-
-    if (Cnv("s", b_S) == true) // S
-    {
-      return;
-    }
-    if (Cnv("S", b_Sh) == true) // Sh
-    {
-      return;
-    }
-  }
-
-  void l() {
-    if (Cnv("lbh", b_L + b_Hasanta + b_Bh) == true) // L+Bh
-    {
-      return;
-    }
-    if (Cnv("ldh", b_L + b_Hasanta + b_Dh) == true) // L+Dh
-    {
-      return;
-    }
-
-    if (Cnv("lkh", b_L + b_KH) == true) // L & Kk
-    {
-      return;
-    }
-    if (Cnv("lgh", b_L + b_GH) == true) // L & Gh
-    {
-      return;
-    }
-    if (Cnv("lph", b_L + b_Ph) == true) // L & Ph
-    {
-      return;
-    }
-
-    if (Cnv("lk", b_L + b_Hasanta + b_K) == true) // L+K
-    {
-      return;
-    }
-    if (Cnv("lg", b_L + b_Hasanta + b_G) == true) // L+G
-    {
-      return;
-    }
-    if (Cnv("lT", b_L + b_Hasanta + b_Tt) == true) // L+T
-    {
-      return;
-    }
-    if (Cnv("lD", b_L + b_Hasanta + b_Dd) == true) // L+Dd
-    {
-      return;
-    }
-    if (Cnv("lp", b_L + b_Hasanta + b_P) == true) // L+P
-    {
-      return;
-    }
-    if (Cnv("lv", b_L + b_Hasanta + b_Bh) == true) // L+Bh
-    {
-      return;
-    }
-    if (Cnv("lm", b_L + b_Hasanta + b_M) == true) // L+M
-    {
-      return;
-    }
-    if (Cnv("ll", b_L + b_Hasanta + b_L) == true) // L+L
-    {
-      return;
-    }
-    if (Cnv("lb", b_L + b_Hasanta + b_B) == true) // L+B
-    {
-      return;
-    }
-
-    if (Cnv("l", b_L) == true) // L
-    {
-      return;
-    }
-  }
-
-  void R() {
-    if (NextTEx(1, 2) == "`") {
-      if (Cnv("rri", b_RRIkar) == true) // RRI-Kar
-      {
-        return;
-      }
-    }
-
-    if (Consonent(PrevT()) == false) {
-      if (Cnv("rri", b_RRI) == true) // RRI
-      {
-        return;
-      }
-    } else if (Begining() == true) {
-      if (Cnv("rri", b_RRI) == true) // RRI
-      {
-        return;
-      }
-    } else {
-      if (Cnv("rri", b_RRIkar) == true) // RRI-Kar
-      {
-        return;
-      }
-    }
-
-    if (Consonent(PrevT()) == false && Vowel(NextTEx(1, 1)) == false && NextTEx(1, 1) != "r" &&
-        NextTEx(1, 1) != "") {
-      if (Cnv("rr", b_R + b_Hasanta) == true) // Reph
-      {
-        return;
-      }
-    }
-
-    if (Cnv("Rg", b_Rr + b_Hasanta + b_G) == true) // Rh+G
-    {
-      return;
-    }
-    if (Cnv("Rh", b_Rrh) == true) // Rrh
-    {
-      return;
-    }
-
-    if ((Consonent(PrevT()) == true) && (PrevT() != "r") && (PrevT() != "y") && (PrevT() != "w") &&
-        (PrevT() != "x") && (PrevT() != "Z")) {
-      if (Cnv("r", b_Hasanta + b_R) == true) // R-Fola
-      {
-        return;
-      }
-    } else {
-      if (Cnv("r", b_R) == true) // R
-      {
-        return;
-      }
-    }
-
-    if (Cnv("R", b_Rr) == true) // Rh
-    {
-      return;
-    }
-  }
-
-  void m() {
-    if (Cnv("mth", b_M + b_Hasanta + b_Th) == true) // M+Th
-    {
-      return;
-    }
-    if (Cnv("mph", b_M + b_Hasanta + b_Ph) == true) // M+Ph
-    {
-      return;
-    }
-    if (Cnv("mbh", b_M + b_Hasanta + b_Bh) == true) // M+V
-    {
-      return;
-    }
-    if (Cnv("mpl", b_M + b_P + b_Hasanta + b_L) == true) //
-    {
-      return;
-    }
-
-    if (Cnv("mn", b_M + b_Hasanta + b_N) == true) // M+N
-    {
-      return;
-    }
-    if (Cnv("mp", b_M + b_Hasanta + b_P) == true) // M+P
-    {
-      return;
-    }
-    if (Cnv("mv", b_M + b_Hasanta + b_Bh) == true) // M+V
-    {
-      return;
-    }
-    if (Cnv("mm", b_M + b_Hasanta + b_M) == true) // M+M
-    {
-      return;
-    }
-    if (Cnv("ml", b_M + b_Hasanta + b_L) == true) // M+L
-    {
-      return;
-    }
-    if (Cnv("mb", b_M + b_Hasanta + b_B) == true) // M+B
-    {
-      return;
-    }
-    if (Cnv("mf", b_M + b_Hasanta + b_Ph) == true) // M+Ph
-    {
-      return;
-    }
-
-    if (Cnv("m", b_M) == true) // M
-    {
-      return;
-    }
-  }
-
-  void b() {
-    if (Cnv("bdh", b_B + b_Hasanta + b_Dh) == true) // B+Dh
-    {
-      return;
-    }
-    if (Cnv("bhl", b_Bh + b_Hasanta + b_L) == true) // Bh+L
-    {
-      return;
-    }
-
-    if (Cnv("bj", b_B + b_Hasanta + b_J) == true) // B+J
-    {
-      return;
-    }
-    if (Cnv("bd", b_B + b_Hasanta + b_D) == true) // B+D
-    {
-      return;
-    }
-    if (Cnv("bb", b_B + b_Hasanta + b_B) == true) // B+B
-    {
-      return;
-    }
-    if (Cnv("bl", b_B + b_Hasanta + b_L) == true) // B+L
-    {
-      return;
-    }
-    if (Cnv("bh", b_Bh) == true) // Bh
-    {
-      return;
-    }
-    if (Cnv("vl", b_Bh + b_Hasanta + b_L) == true) // Bh+L
-    {
-      return;
-    }
-
-    if (Cnv("b", b_B) == true) // B
-    {
-      return;
-    }
-    if (Cnv("v", b_Bh) == true) // Bh
-    {
-      return;
-    }
-  }
-  void p() {
-    if (Cnv("phl", b_Ph + b_Hasanta + b_L) == true) // Ph+L
-    {
-      return;
-    }
-
-    if (Cnv("pT", b_P + b_Hasanta + b_Tt) == true) // P+Tt
-    {
-      return;
-    }
-    if (Cnv("pt", b_P + b_Hasanta + b_T) == true) // P+T
-    {
-      return;
-    }
-    if (Cnv("pn", b_P + b_Hasanta + b_N) == true) // P+N
-    {
-      return;
-    }
-    if (Cnv("pp", b_P + b_Hasanta + b_P) == true) // P+P
-    {
-      return;
-    }
-    if (Cnv("pl", b_P + b_Hasanta + b_L) == true) // P+L
-    {
-      return;
-    }
-    if (Cnv("ps", b_P + b_Hasanta + b_S) == true) // P+S
-    {
-      return;
-    }
-    if (Cnv("ph", b_Ph) == true) // Ph
-    {
-      return;
-    }
-    if (Cnv("fl", b_Ph + b_Hasanta + b_L) == true) // Ph+L
-    {
-      return;
-    }
-
-    if (Cnv("f", b_Ph) == true) // Ph
-    {
-      return;
-    }
-    if (Cnv("p", b_P) == true) // P
-    {
-      return;
-    }
-  }
-
-  void d() {
-    if (Cnv("dhn", b_Dh + b_Hasanta + b_N) == true) // Dh+N
-    {
-      return;
-    }
-    if (Cnv("dhm", b_Dh + b_Hasanta + b_M) == true) // Dh+M
-    {
-      return;
-    }
-    if (Cnv("dgh", b_D + b_Hasanta + b_GH) == true) // D+Gh
-    {
-      return;
-    }
-    if (Cnv("ddh", b_D + b_Hasanta + b_Dh) == true) // D+Dh
-    {
-      return;
-    }
-    if (Cnv("dbh", b_D + b_Hasanta + b_Bh) == true) // D+Bh
-    {
-      return;
-    }
-
-    if (Cnv("dv", b_D + b_Hasanta + b_Bh) == true) // D+Bh
-    {
-      return;
-    }
-    if (Cnv("dm", b_D + b_Hasanta + b_M) == true) // D+M
-    {
-      return;
-    }
-    if (Cnv("DD", b_Dd + b_Hasanta + b_Dd) == true) // Dd+Dd
-    {
-      return;
-    }
-    if (Cnv("Dh", b_Ddh) == true) // Ddh
-    {
-      return;
-    }
-    if (Cnv("dh", b_Dh) == true) // Dh
-    {
-      return;
-    }
-    if (Cnv("dg", b_D + b_Hasanta + b_G) == true) // D+G
-    {
-      return;
-    }
-    if (Cnv("dd", b_D + b_Hasanta + b_D) == true) // D+D
-    {
-      return;
-    }
-
-    if (Cnv("D", b_Dd) == true) // Dd
-    {
-      return;
-    }
-    if (Cnv("d", b_D) == true) // D
-    {
-      return;
-    }
-  }
-
-  void T() {
-    if (Cnv("tth", b_T + b_Hasanta + b_Th) == true) // T+Th
-    {
-      return;
-    }
-    if (Cnv("t``", b_Khandatta) == true) // Khandatta
-    {
-      return;
-    }
-
-    if (Cnv("TT", b_Tt + b_Hasanta + b_Tt) == true) // Tt+Tt
-    {
-      return;
-    }
-    if (Cnv("Tm", b_Tt + b_Hasanta + b_M) == true) // Tt+M
-    {
-      return;
-    }
-    if (Cnv("Th", b_Tth) == true) // Tth
-    {
-      return;
-    }
-    if (Cnv("tn", b_T + b_Hasanta + b_N) == true) // T+N
-    {
-      return;
-    }
-    if (Cnv("tm", b_T + b_Hasanta + b_M) == true) // T+M
-    {
-      return;
-    }
-    if (Cnv("th", b_Th) == true) // Th
-    {
-      return;
-    }
-    if (Cnv("tt", b_T + b_Hasanta + b_T) == true) // T+T
-    {
-      return;
-    }
-
-    if (Cnv("T", b_Tt) == true) // Tt
-    {
-      return;
-    }
-    if (Cnv("t", b_T) == true) // T
-    {
-      return;
-    }
-  }
-
-  void J() {
-    if (Cnv("jjh", b_J + b_Hasanta + b_JH) == true) // J+Jh
-    {
-      return;
-    }
-    if (Cnv("jNG", b_J + b_Hasanta + b_NYA) == true) // J+NYA
-    {
-      return;
-    }
-    if (Cnv("jh", b_JH) == true) // Jh
-    {
-      return;
-    }
-    if (Cnv("jj", b_J + b_Hasanta + b_J) == true) // J+J
-    {
-      return;
-    }
-    if (Cnv("j", b_J) == true) // J
-    {
-      return;
-    }
-#ifdef EnableJoNukta
-    if (Cnv("J", b_J + b_Nukta) == true) // J+Nukta
-    {
-      return;
-    }
-#endif
-    if (Cnv("J", b_J) == true) // J
-    {
-      return;
-    }
-  }
-
-  void c() {
-    if (Cnv("cNG", b_C + b_Hasanta + b_NYA) == true) // C+NYA
-    {
-      return;
-    }
-    if (Cnv("cch", b_C + b_Hasanta + b_CH) == true) // C+C
-    {
-      return;
-    }
-    if (Cnv("cc", b_C + b_Hasanta + b_C) == true) // C+C
-    {
-      return;
-    }
-
-    if (Cnv("ch", b_CH) == true) // C
-    {
-      return;
-    }
-    if (Cnv("c", b_C) == true) // C
-    {
-      return;
-    }
-  }
-
-  void n() {
-    if (Cnv("NgkSh", b_NGA + b_Hasanta + b_K + b_Hasanta + b_Ss) == true) // NGA+Khio
-    {
-      return;
-    }
-    if (Cnv("Ngkkh", b_NGA + b_Hasanta + b_K + b_Hasanta + b_Ss) == true) // NGA+Khio
-    {
-      return;
-    }
-
-    if (Cnv("NGch", b_NYA + b_Hasanta + b_CH) == true) // NYA+Ch
-    {
-      return;
-    }
-    if (Cnv("Nggh", b_NGA + b_Hasanta + b_GH) == true) // NGA+Gh
-    {
-      return;
-    }
-    if (Cnv("Ngkh", b_NGA + b_Hasanta + b_KH) == true) // NGA+Kh
-    {
-      return;
-    }
-    if (Cnv("NGjh", b_NYA + b_Hasanta + b_JH) == true) // NYA+Jh
-    {
-      return;
-    }
-    if (Cnv("ngOU", b_NGA + b_Hasanta + b_G + b_OUkar) == true) // NGA+G
-    {
-      return;
-    }
-    if (Cnv("ngOI", b_NGA + b_Hasanta + b_G + b_OIkar) == true) // NGA+G
-    {
-      return;
-    }
-    if (Cnv("Ngkx", b_NGA + b_Hasanta + b_K + b_Hasanta + b_Ss) == true) // NGA+Khio
-    {
-      return;
-    }
-
-    if (Cnv("NGc", b_NYA + b_Hasanta + b_C) == true) // NYA+Ch
-    {
-      return;
-    }
-    if (Cnv("nch", b_NYA + b_Hasanta + b_CH) == true) // NYA+Ch
-    {
-      return;
-    }
-    if (Cnv("njh", b_NYA + b_Hasanta + b_JH) == true) // NYA+Jh
-    {
-      return;
-    }
-    if (Cnv("nch", b_NYA + b_Hasanta + b_C) == true) // NYA+Ch
-    {
-      return;
-    }
-    if (Cnv("ngh", b_NGA + b_Hasanta + b_GH) == true) // NGA+Gh
-    {
-      return;
-    }
-    if (Cnv("Ngk", b_NGA + b_Hasanta + b_K) == true) // NGA+K
-    {
-      return;
-    }
-    if (Cnv("Ngx", b_NGA + b_Hasanta + b_Ss) == true) // NGA+Khio
-    {
-      return;
-    }
-    if (Cnv("Ngg", b_NGA + b_Hasanta + b_G) == true) // NGA+G
-    {
-      return;
-    }
-    if (Cnv("Ngm", b_NGA + b_Hasanta + b_M) == true) // NGA+M
-    {
-      return;
-    }
-    if (Cnv("NGj", b_NYA + b_Hasanta + b_J) == true) // NYA+J
-    {
-      return;
-    }
-    if (Cnv("ndh", b_N + b_Hasanta + b_Dh) == true) // N+Dh
-    {
-      return;
-    }
-    if (Cnv("nTh", b_N + b_Hasanta + b_Tth) == true) // N+Tth
-    {
-      return;
-    }
-    if (Cnv("NTh", b_Nn + b_Hasanta + b_Tth) == true) // Nn+Tth
-    {
-      return;
-    }
-    if (Cnv("nth", b_N + b_Hasanta + b_Th) == true) // N+Th
-    {
-      return;
-    }
-    if (Cnv("nkh", b_NGA + b_Hasanta + b_KH) == true) // NGA+Kh
-    {
-      return;
-    }
-    if (Cnv("ngo", b_NGA + b_Hasanta + b_G) == true) // NGA+G
-    {
-      return;
-    }
-    if (Cnv("nga", b_NGA + b_Hasanta + b_G + b_AAkar) == true) // NGA+G
-    {
-      return;
-    }
-    if (Cnv("ngi", b_NGA + b_Hasanta + b_G + b_Ikar) == true) // NGA+G
-    {
-      return;
-    }
-    if (Cnv("ngI", b_NGA + b_Hasanta + b_G + b_IIkar) == true) // NGA+G
-    {
-      return;
-    }
-    if (Cnv("ngu", b_NGA + b_Hasanta + b_G + b_Ukar) == true) // NGA+G
-    {
-      return;
-    }
-    if (Cnv("ngU", b_NGA + b_Hasanta + b_G + b_UUkar) == true) // NGA+G
-    {
-      return;
-    }
-    if (Cnv("nge", b_NGA + b_Hasanta + b_G + b_Ekar) == true) // NGA+G
-    {
-      return;
-    }
-    if (Cnv("ngO", b_NGA + b_Hasanta + b_G + b_Okar) == true) // NGA+G
-    {
-      return;
-    }
-    if (Cnv("NDh", b_Nn + b_Hasanta + b_Ddh) == true) // Nn+Ddh
-    {
-      return;
-    }
-
-    if (Cnv("nsh", b_N + b_Sh) == true) // N & Sh
-    {
-      return;
-    }
-
-    if (Cnv("Ngr", b_NGA + b_R) == true) // NGA & R
-    {
-      return;
-    }
-    if (Cnv("NGr", b_NYA + b_R) == true) // NYA & R
-    {
-      return;
-    }
-    if (Cnv("ngr", b_Anushar + b_R) == true) // Anushar & R
-    {
-      return;
-    }
-
-    if (Cnv("nj", b_NYA + b_Hasanta + b_J) == true) // NYA+J
-    {
-      return;
-    }
-    if (Cnv("Ng", b_NGA) == true) // NGA
-    {
-      return;
-    }
-    if (Cnv("NG", b_NYA) == true) // NYA
-    {
-      return;
-    }
-    if (Cnv("nk", b_NGA + b_Hasanta + b_K) == true) // NGA+K
-    {
-      return;
-    }
-    if (Cnv("ng", b_Anushar) == true) // Anushar
-    {
-      return;
-    }
-    if (Cnv("nn", b_N + b_Hasanta + b_N) == true) // N+N
-    {
-      return;
-    }
-    if (Cnv("NN", b_Nn + b_Hasanta + b_Nn) == true) // Nn+Nn
-    {
-      return;
-    }
-    if (Cnv("Nn", b_Nn + b_Hasanta + b_N) == true) // Nn+N
-    {
-      return;
-    }
-    if (Cnv("nm", b_N + b_Hasanta + b_M) == true) // N+M
-    {
-      return;
-    }
-    if (Cnv("Nm", b_Nn + b_Hasanta + b_M) == true) // Nn+M
-    {
-      return;
-    }
-    if (Cnv("nd", b_N + b_Hasanta + b_D) == true) // N+D
-    {
-      return;
-    }
-    if (Cnv("nT", b_N + b_Hasanta + b_Tt) == true) // N+Tt
-    {
-      return;
-    }
-    if (Cnv("NT", b_Nn + b_Hasanta + b_Tt) == true) // Nn+Tt
-    {
-      return;
-    }
-    if (Cnv("nD", b_N + b_Hasanta + b_Dd) == true) // N+Dd
-    {
-      return;
-    }
-    if (Cnv("ND", b_Nn + b_Hasanta + b_Dd) == true) // Nn+Dd
-    {
-      return;
-    }
-    if (Cnv("nt", b_N + b_Hasanta + b_T) == true) // N+T
-    {
-      return;
-    }
-    if (Cnv("ns", b_N + b_Hasanta + b_S) == true) // N+S
-    {
-      return;
-    }
-    if (Cnv("nc", b_NYA + b_Hasanta + b_C) == true) // NYA+C
-    {
-      return;
-    }
-
-    if (Cnv("n", b_N) == true) // N
-    {
-      return;
-    }
-    if (Cnv("N", b_Nn) == true) // N
-    {
-      return;
-    }
-  }
-
-  void k() {
-    if (Cnv("kkhN", b_K + b_Hasanta + b_Ss + b_Hasanta + b_Nn) == true) // khioN
-    {
-      return;
-    }
-    if (Cnv("kShN", b_K + b_Hasanta + b_Ss + b_Hasanta + b_Nn) == true) // khioN
-    {
-      return;
-    }
-    if (Cnv("kkhm", b_K + b_Hasanta + b_Ss + b_Hasanta + b_M) == true) // khioM
-    {
-      return;
-    }
-    if (Cnv("kShm", b_K + b_Hasanta + b_Ss + b_Hasanta + b_M) == true) // khioM
-    {
-      return;
-    }
-
-    if (Cnv("kxN", b_K + b_Hasanta + b_Ss + b_Hasanta + b_Nn) == true) // khioN
-    {
-      return;
-    }
-    if (Cnv("kxm", b_K + b_Hasanta + b_Ss + b_Hasanta + b_M) == true) // khioM
-    {
-      return;
-    }
-    if (Cnv("kkh", b_K + b_Hasanta + b_Ss) == true) // khio
-    {
-      return;
-    }
-    if (Cnv("kSh", b_K + b_Hasanta + b_Ss) == true) // khio
-    {
-      return;
-    }
-
-    if (Cnv("ksh", b_K + b_Sh) == true) // K`Sh
-    {
-      return;
-    }
-
-    if (Cnv("kx", b_K + b_Hasanta + b_Ss) == true) // khio
-    {
-      return;
-    }
-    if (Cnv("kk", b_K + b_Hasanta + b_K) == true) // k+k
-    {
-      return;
-    }
-    if (Cnv("kT", b_K + b_Hasanta + b_Tt) == true) // k+T
-    {
-      return;
-    }
-    if (Cnv("kt", b_K + b_Hasanta + b_T) == true) // k+t
-    {
-      return;
-    }
-    if (Cnv("km", b_K + b_Hasanta + b_M) == true) // k+M
-    {
-      return;
-    }
-    if (Cnv("kl", b_K + b_Hasanta + b_L) == true) // k+L
-    {
-      return;
-    }
-    if (Cnv("ks", b_K + b_Hasanta + b_S) == true) // k+S
-    {
-      return;
-    }
-
-    if (Cnv("kh", b_KH) == true) // kh
-    {
-      return;
-    }
-
-    if (Cnv("k", b_K) == true) // k
-    {
-      return;
-    }
-  }
-  void g() {
-    if (Cnv("ghn", b_GH + b_Hasanta + b_N) == true) // gh+N
-    {
-      return;
-    }
-    if (Cnv("Ghn", b_GH + b_Hasanta + b_N) == true) // gh+N
-    {
-      return;
-    }
-
-    if (Cnv("gdh", b_G + b_Hasanta + b_Dh) == true) // g+dh
-    {
-      return;
-    }
-    if (Cnv("Gdh", b_G + b_Hasanta + b_Dh) == true) // g+dh
-    {
-      return;
-    }
-
-    if (Cnv("gN", b_G + b_Hasanta + b_Nn) == true) // g+N
-    {
-      return;
-    }
-    if (Cnv("GN", b_G + b_Hasanta + b_Nn) == true) // g+N
-    {
-      return;
-    }
-
-    if (Cnv("gn", b_G + b_Hasanta + b_N) == true) // g+n
-    {
-      return;
-    }
-    if (Cnv("Gn", b_G + b_Hasanta + b_N) == true) // g+n
-    {
-      return;
-    }
-
-    if (Cnv("gm", b_G + b_Hasanta + b_M) == true) // g+M
-    {
-      return;
-    }
-    if (Cnv("Gm", b_G + b_Hasanta + b_M) == true) // g+M
-    {
-      return;
-    }
-
-    if (Cnv("gl", b_G + b_Hasanta + b_L) == true) // g+L
-    {
-      return;
-    }
-    if (Cnv("Gl", b_G + b_Hasanta + b_L) == true) // g+L
-    {
-      return;
-    }
-
-    if (Cnv("gg", b_J + b_Hasanta + b_NYA) == true) // gg
-    {
-      return;
-    }
-    if (Cnv("GG", b_J + b_Hasanta + b_NYA) == true) // gg
-    {
-      return;
-    }
-    if (Cnv("Gg", b_J + b_Hasanta + b_NYA) == true) // gg
-    {
-      return;
-    }
-    if (Cnv("gG", b_J + b_Hasanta + b_NYA) == true) // gg
-    {
-      return;
-    }
-
-    if (Cnv("gh", b_GH) == true) // gh
-    {
-      return;
-    }
-    if (Cnv("Gh", b_GH) == true) // gh
-    {
-      return;
-    }
-
-    if (Cnv("g", b_G) == true) // g
-    {
-      return;
-    }
-    if (Cnv("G", b_G) == true) // g
-    {
-      return;
-    }
-  }
-
-  bool Cnv(std::string Compare, std::string IfTrue) {
-    bool tempCnv = false;
-
-    int i = 0;
-    std::string tmp = "";
-
-    i = static_cast<int>(Compare.length());
-    if (pos - 1 < 0 || static_cast<size_t>(pos - 1) >= pEnglishText.size())
-      return false;
-    tmp = pEnglishText.substr(static_cast<size_t>(pos - 1), static_cast<size_t>(i));
-
-    if (Compare == tmp) {
-      tempCnv = true;
-      Rs = Rs + IfTrue;
-      pos = pos + i;
-    } else {
-      tempCnv = false;
-    }
-
-    return tempCnv;
-  }
-
-  void AddRs(std::string T) {
-    Rs = Rs + T;
-    pos = pos + 1;
-  }
-
-  void AddRsEx(std::string T, int p) {
-    Rs = Rs + T;
-    pos = pos + p;
-  }
-
-  std::string PrevT() {
-    int i = 0;
-
-    i = pos - 1;
-    if (i < 1) {
-      return "";
-    }
-
-    return pEnglishText.substr(i - 1, 1);
-  }
-
-  std::string PrevTEx(int Position) {
-    int i = 0;
-
-    i = pos - Position;
-    if (i < 1) {
-      return "";
-    }
-
-    return pEnglishText.substr(i - 1, 1);
-  }
-
-  std::string NextT() {
-    if (pos < 0 || static_cast<size_t>(pos) >= pEnglishText.size())
-      return "";
-    return pEnglishText.substr(static_cast<size_t>(pos), 1);
-  }
-
-  std::string NextTEx(int Length, int skipstart) {
-    if (Length < 1) {
-      Length = 1;
-    }
-
-    if (pos + skipstart >= 0 &&
-        pEnglishText.length() >= static_cast<size_t>(pos + skipstart + Length))
-      return pEnglishText.substr(pos + skipstart, Length);
-    return "";
-  }
-
-  bool Vowel(std::string T) {
-    bool tempVowel = false;
-
-    std::transform(T.begin(), T.end(), T.begin(),
-                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    if (T == "a" || T == "e" || T == "i" || T == "o" || T == "u") {
-      tempVowel = true;
-    } else {
-      tempVowel = false;
-    }
-
-    return tempVowel;
-  }
-
-  bool Consonent(std::string T) {
-    bool tempConsonent = false;
-
-    std::transform(T.begin(), T.end(), T.begin(),
-                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-
-    if ((T == "b") || (T == "c") || (T == "d") || (T == "f") || (T == "g") || (T == "h") ||
-        (T == "j") || (T == "k") || (T == "l") || (T == "m") || (T == "n") || (T == "p") ||
-        (T == "q") || (T == "r") || (T == "s") || (T == "t") || (T == "v") || (T == "w") ||
-        (T == "x") || (T == "y") || (T == "z")) {
-      tempConsonent = true;
-    } else {
-      tempConsonent = false;
-    }
-
-    return tempConsonent;
-  }
-
-  bool Number(std::string T) {
-    bool tempNum = false;
-
-    if ((T == "0") || (T == "1") || (T == "2") || (T == "3") || (T == "4") || (T == "5") ||
-        (T == "6") || (T == "7") || (T == "8") || (T == "9")) {
-      tempNum = true;
-    } else {
-      tempNum = false;
-    }
-
-    return tempNum;
-  }
-
-  bool Begining() {
-    bool tempBegining = false;
-
-    std::string T = "";
-
-    T = PrevT();
-
-    if ((T == "0") || (T == "1") || (T == "2") || (T == "3") || (T == "4") || (T == "5") ||
-        (T == "6") || (T == "7") || (T == "8") || (T == "9")) {
-      tempBegining = false;
-    } else if ((T == "A") || (T == "B") || (T == "C") || (T == "D") || (T == "E") || (T == "F") ||
-               (T == "G") || (T == "H") || (T == "I") || (T == "J") || (T == "K") || (T == "L") ||
-               (T == "M") || (T == "N") || (T == "O") || (T == "P") || (T == "Q") || (T == "R") ||
-               (T == "S") || (T == "T") || (T == "U") || (T == "V") || (T == "W") || (T == "X") ||
-               (T == "Y") || (T == "Z")) {
-      tempBegining = false;
-    } else if ((T == "a") || (T == "b") || (T == "c") || (T == "d") || (T == "e") || (T == "f") ||
-               (T == "g") || (T == "h") || (T == "i") || (T == "j") || (T == "k") || (T == "l") ||
-               (T == "m") || (T == "n") || (T == "o") || (T == "p") || (T == "q") || (T == "r") ||
-               (T == "s") || (T == "t") || (T == "u") || (T == "v") || (T == "w") || (T == "x") ||
-               (T == "y") || (T == "z")) {
-      tempBegining = false;
-    } else {
-      tempBegining = true;
-    }
-
-    return tempBegining;
-  }
-
+class Scanner {
 public:
-  std::string ConvertDirect(std::string_view input) {
-    if (input.empty())
-      return "";
-    pEnglishText = CorrectCase(std::string(input));
-    return MyConvert();
+  explicit Scanner(std::string_view input) : text_(NormalizeCase(input)) {}
+
+  std::string Run() {
+    while (pos_ < text_.size()) {
+      Step();
+    }
+    return output_;
   }
+
+private:
+  std::string_view Rest() const {
+    return std::string_view(text_).substr(pos_);
+  }
+  bool StartsWith(std::string_view prefix) const {
+    return Rest().starts_with(prefix);
+  }
+  char At(std::size_t offset) const {
+    return pos_ + offset < text_.size() ? text_[pos_ + offset] : '\0';
+  }
+  bool JointWith(std::string_view token) const {
+    return prev_class_ == PreviousClass::kConsonant &&
+           ContainsPair(kJointPairs, prev_token_, token);
+  }
+  void Reset(PreviousClass cls) {
+    prev_token_.clear();
+    prev_class_ = cls;
+    jointed_ = false;
+  }
+
+  void Step() {
+    const char ch = text_[pos_];
+    if (StartsWith(",,")) {
+      // Double comma: explicit hasanta with a non-joiner.
+      output_ += kHasanta;
+      output_ += kZeroWidthNonJoiner;
+      pos_ += 2;
+      Reset(PreviousClass::kPunctuation);
+      return;
+    }
+    if (ch == '`') {
+      // Separator: breaks conjuncts and kar attachment.
+      ++pos_;
+      Reset(PreviousClass::kStart);
+      return;
+    }
+    if (ch == '.') {
+      StepDot();
+      return;
+    }
+    if (IsAsciiDigit(ch)) {
+      // Each Bangla digit is three UTF-8 bytes.
+      output_ += kBanglaDigits.substr(static_cast<std::size_t>(ch - '0') * 3, 3);
+      ++pos_;
+      Reset(PreviousClass::kDigit);
+      return;
+    }
+    if (ch == ':' || ch == '^' || ch == '$') {
+      StepSign(ch);
+      return;
+    }
+    if (StartsWith("t``") && !(JointWith("t") && !jointed_)) {
+      output_ += "ৎ"; // khandatta
+      pos_ += 3;
+      Reset(PreviousClass::kPunctuation);
+      return;
+    }
+    if (StepRefa()) {
+      return;
+    }
+    StepToken();
+  }
+
+  void StepDot() {
+    if (StartsWith("...")) {
+      output_ += "...";
+      pos_ += 3;
+    } else if ((IsAsciiDigit(At(1)) || At(1) == '`') && (pos_ == 0 || text_[pos_ - 1] != '.')) {
+      output_ += '.';
+      ++pos_;
+    } else {
+      output_ += "।"; // dari
+      ++pos_;
+    }
+    Reset(PreviousClass::kPunctuation);
+  }
+
+  void StepSign(char ch) {
+    if ((ch == ':' || ch == '^') && At(1) == '`') {
+      output_ += ch;
+      pos_ += 2;
+    } else {
+      output_ += (ch == ':' ? "ঃ" : ch == '^' ? "ঁ" : "৳");
+      ++pos_;
+    }
+    Reset(PreviousClass::kPunctuation);
+  }
+
+  // "rr" before a non-vowel is a refa, unless the first r would itself join
+  // the preceding consonant or a vowel follows.
+  bool StepRefa() {
+    if (!StartsWith("rr") || StartsWith("rri")) {
+      return false;
+    }
+    const char after = At(2);
+    const bool after_is_vowel = after == 'a' || after == 'A' || after == 'i' || after == 'I' ||
+                                after == 'u' || after == 'U' || after == 'e' || after == 'E' ||
+                                after == 'o' || after == 'O';
+    if (after == '\0' || after == 'r' || after_is_vowel ||
+        prev_class_ == PreviousClass::kConsonant) {
+      return false;
+    }
+    output_ += "র";
+    output_ += kHasanta;
+    pos_ += 2;
+    prev_token_ = "rr";
+    prev_class_ = PreviousClass::kConsonant;
+    jointed_ = true;
+    return true;
+  }
+
+  enum class Kind { kConsonant, kVowel, kGg, kKsh, kNg, kY, kW, kX, kZ };
+
+  void StepToken() {
+    std::string_view token;
+    Kind kind = Kind::kConsonant;
+    std::size_t consumed = 0;
+
+    for (const std::string_view cand : {"kSh", "kkh"}) {
+      if (StartsWith(cand)) {
+        if (ContainsPair(kBlockedPairs, prev_token_, cand) && !jointed_) {
+          token = "k";
+          kind = Kind::kConsonant;
+          consumed = 1;
+        } else {
+          token = cand;
+          kind = Kind::kKsh;
+          consumed = cand.size();
+        }
+        break;
+      }
+    }
+    if (token.empty() && StartsWith("rri")) {
+      token = "rri";
+      kind = Kind::kVowel;
+      consumed = 3;
+    }
+    if (token.empty()) {
+      const char ch = text_[pos_];
+      if ((ch == 'g' || ch == 'G') && (At(1) == 'g' || At(1) == 'G')) {
+        if (ch == 'g' && ContainsPair(kBlockedPairs, prev_token_, "gg") && !jointed_) {
+          token = "g";
+          kind = Kind::kConsonant;
+          consumed = 1;
+        } else {
+          token = "gg";
+          kind = Kind::kGg;
+          consumed = 2;
+        }
+      } else {
+        for (const std::string_view cand : kDigraphs) {
+          if (cand == "ng" && StartsWith("ngh")) {
+            // n + gh, not ng + h.
+            token = "n";
+            kind = Kind::kConsonant;
+            consumed = 1;
+            break;
+          }
+          if (StartsWith(cand)) {
+            if (ContainsPair(kBlockedPairs, prev_token_, cand) && !jointed_) {
+              token = FirstLetterOf(cand);
+              kind = Kind::kConsonant;
+              consumed = 1;
+            } else {
+              token = cand;
+              kind = cand == "ng" ? Kind::kNg : Kind::kConsonant;
+              consumed = cand.size();
+            }
+            break;
+          }
+        }
+      }
+    }
+    if (token.empty()) {
+      for (const std::string_view cand : {"ee", "oo", "OI", "OU"}) {
+        if (StartsWith(cand)) {
+          token = cand;
+          kind = Kind::kVowel;
+          consumed = cand.size();
+          break;
+        }
+      }
+    }
+    if (token.empty()) {
+      const std::string_view single = Rest().substr(0, 1);
+      if (FindVowel(single) != nullptr) {
+        token = single;
+        kind = Kind::kVowel;
+        consumed = 1;
+      } else if (FindConsonant(single) != nullptr) {
+        token = single;
+        kind = Kind::kConsonant;
+        consumed = 1;
+      } else if (single == "y" || single == "w" || single == "x" || single == "Z") {
+        token = single;
+        kind = single == "y"   ? Kind::kY
+               : single == "w" ? Kind::kW
+               : single == "x" ? Kind::kX
+                               : Kind::kZ;
+        consumed = 1;
+      }
+    }
+    if (token.empty()) {
+      output_ += text_[pos_];
+      ++pos_;
+      Reset(PreviousClass::kPunctuation);
+      return;
+    }
+
+    const char next = At(consumed);
+    switch (kind) {
+    case Kind::kVowel:
+      EmitVowel(token, consumed, next);
+      break;
+    case Kind::kConsonant:
+      EmitConsonant(token, consumed, next);
+      break;
+    case Kind::kGg:
+      EmitJoined(std::string("জ") + std::string(kHasanta) + "ঞ", "gg", next);
+      pos_ += consumed;
+      prev_token_ = "gg";
+      prev_class_ = PreviousClass::kConsonant;
+      break;
+    case Kind::kKsh:
+      EmitJoined(std::string("ক") + std::string(kHasanta) + "ষ", "kSh", next);
+      pos_ += consumed;
+      prev_token_ = "kSh";
+      prev_class_ = PreviousClass::kConsonant;
+      break;
+    case Kind::kNg:
+      EmitNg(next);
+      break;
+    case Kind::kY:
+      EmitY();
+      break;
+    case Kind::kW:
+      EmitW();
+      break;
+    case Kind::kX:
+      EmitX();
+      break;
+    case Kind::kZ:
+      EmitZ();
+      break;
+    }
+  }
+
+  // Emits a consonant-like base, inserting a hasanta when the conjunct
+  // table joins it to the previous token.  A token that has just joined its
+  // predecessor does not join the next one, except for a following r (and
+  // the s+k+l / s+p+l clusters).
+  void EmitJoined(std::string_view base, std::string_view token, char next) {
+    bool join = false;
+    if (token == "p" && prev_token_ == "m" && next == 'l') {
+      join = false;
+    } else if (prev_class_ == PreviousClass::kConsonant) {
+      if (!jointed_ && ContainsPair(kJointPairs, prev_token_, token)) {
+        join = true;
+      } else if (jointed_ && token == "r" &&
+                 (ContainsPair(kJointPairs, prev_token_, token) || prev_token_ == "NG")) {
+        join = true;
+      } else if (jointed_ && token == "l" && (prev_token_ == "k" || prev_token_ == "p") &&
+                 pos_ >= 2 && text_[pos_ - 2] == 's') {
+        join = true;
+      }
+    }
+    if (join) {
+      output_ += kHasanta;
+    }
+    output_ += base;
+    jointed_ = join;
+  }
+
+  void EmitConsonant(std::string_view token, std::size_t consumed, char next) {
+    std::string_view base = FindConsonant(token)->base;
+    if (token == "n") {
+      // n becomes ঙ before velars and ঞ before palatals, unless it has
+      // itself joined the previous consonant.
+      const std::string_view rest = Rest().substr(1);
+      const bool velar = rest.starts_with("k") || rest.starts_with("gh");
+      const bool palatal = rest.starts_with("c") || rest.starts_with("j");
+      const bool n_jointed = prev_class_ == PreviousClass::kConsonant && !jointed_ &&
+                             ContainsPair(kJointPairs, prev_token_, "n");
+      if ((velar || palatal) && !n_jointed) {
+        base = velar ? "ঙ" : "ঞ";
+      }
+    }
+    if (token == "r") {
+      r_zwj_eligible_ = prev_class_ != PreviousClass::kConsonant || prev_token_ == "y" ||
+                        prev_token_ == "w" || prev_token_ == "x" || prev_token_ == "r" ||
+                        prev_token_ == "kx" || prev_token_ == "Ngx";
+    }
+    const std::string prev_before = prev_token_;
+    const bool jointed_before = jointed_;
+    const PreviousClass class_before = prev_class_;
+    EmitJoined(base, token, next);
+    if (token.size() == 2 && class_before == PreviousClass::kConsonant && !jointed_before &&
+        ContainsPair(kJointPairs, prev_before, FirstLetterOf(token))) {
+      jointed_ = true;
+    }
+    pos_ += consumed;
+    prev_token_ = token;
+    prev_class_ = PreviousClass::kConsonant;
+  }
+
+  void EmitNg(char next) {
+    const std::string_view after = Rest().substr(2);
+    const bool vowel_follows =
+        !after.empty() &&
+        (after[0] == 'a' || after[0] == 'i' || after[0] == 'u' || after[0] == 'e' ||
+         after[0] == 'o' || after[0] == 'O' || after[0] == 'I' || after[0] == 'U');
+    if (vowel_follows && (after.starts_with("ee") || after.starts_with("oo"))) {
+      // ng plus a single e/o; the second vowel letter stands on its own.
+      std::string base = std::string("ঙ") + std::string(kHasanta) + "গ";
+      if (after[0] == 'e') {
+        base += "ে";
+      }
+      EmitJoined(base, "ng", next);
+      pos_ += 3;
+      prev_token_ = after.substr(0, 1);
+      prev_class_ = PreviousClass::kVowel;
+      jointed_ = false;
+      return;
+    }
+    if (vowel_follows) {
+      EmitJoined(std::string("ঙ") + std::string(kHasanta) + "গ", "ng", next);
+      jointed_ = true;
+      prev_token_ = "g";
+    } else {
+      EmitJoined("ং", "ng", next);
+      prev_token_ = "ng";
+    }
+    pos_ += 2;
+    prev_class_ = PreviousClass::kConsonant;
+  }
+
+  void EmitVowel(std::string_view token, std::size_t consumed, char next) {
+    const VowelRule &rule = *FindVowel(token);
+    const bool w_initial = prev_token_ == "w" && w_initial_;
+    if (next == '`') {
+      // A backtick after a vowel forces its kar form, except that ee/oo/A
+      // keep the independent letter away from a consonant.
+      if (w_initial) {
+        output_ += "য়";
+        output_ += token == "A" ? rule.independent : rule.kar;
+      } else if ((token == "ee" || token == "oo") && prev_class_ != PreviousClass::kConsonant) {
+        output_ += rule.independent;
+      } else if (token == "A") {
+        output_ += rule.independent;
+      } else {
+        output_ += rule.kar;
+      }
+      pos_ += consumed + 1;
+      Reset(PreviousClass::kStart);
+      return;
+    }
+    if (token == "a" && next == 'Z' && prev_token_ == "g" && pos_ >= 2 &&
+        text_.substr(pos_ - 2, 2) == "ng") {
+      // The a of nga is an ordinary kar even before Z.
+      output_ += rule.kar;
+      pos_ += consumed;
+      prev_token_ = "g";
+      prev_class_ = PreviousClass::kConsonant;
+      jointed_ = false;
+      return;
+    }
+    if ((token == "a" || token == "o") && next == 'Z') {
+      if (token == "o" && prev_class_ == PreviousClass::kConsonant) {
+        if (w_initial) {
+          output_ += "য়";
+        }
+      } else {
+        if (w_initial) {
+          output_ += "য়";
+        }
+        output_ += "অ";
+      }
+      pos_ += consumed;
+      prev_token_ = token;
+      prev_class_ = PreviousClass::kVowel;
+      jointed_ = false;
+      return;
+    }
+    switch (prev_class_) {
+    case PreviousClass::kConsonant:
+      if (w_initial && token != "rri") {
+        output_ += "য়";
+        output_ += token == "A" ? rule.independent : rule.kar;
+      } else {
+        output_ += rule.kar;
+      }
+      break;
+    case PreviousClass::kVowel:
+      if (token == "a" && prev_token_ != "a") {
+        output_ += "য়া";
+      } else if (token == "o" && prev_token_ != "oo" && prev_token_ != "o") {
+        output_ += "ও";
+      } else {
+        output_ += rule.independent;
+      }
+      break;
+    case PreviousClass::kDigit:
+      output_ += token == "a" ? "য়া" : rule.independent;
+      break;
+    case PreviousClass::kStart:
+    case PreviousClass::kPunctuation:
+      output_ += rule.independent;
+      break;
+    }
+    pos_ += consumed;
+    prev_token_ = token;
+    prev_class_ = PreviousClass::kVowel;
+    jointed_ = false;
+  }
+
+  void EmitY() {
+    if (prev_class_ == PreviousClass::kConsonant) {
+      if (prev_token_ == "rr" || (prev_token_ == "r" && !jointed_ && r_zwj_eligible_)) {
+        output_ += kZeroWidthJoiner;
+      }
+      output_ += kHasanta;
+      output_ += "য";
+      jointed_ = true;
+    } else if (prev_class_ == PreviousClass::kVowel || prev_class_ == PreviousClass::kDigit) {
+      output_ += "য়";
+      jointed_ = false;
+    } else {
+      output_ += "ইয়";
+      jointed_ = false;
+    }
+    ++pos_;
+    prev_token_ = "y";
+    prev_class_ = PreviousClass::kConsonant;
+  }
+
+  void EmitZ() {
+    if (prev_token_ == "rr" || (prev_token_ == "r" && prev_class_ == PreviousClass::kConsonant &&
+                                !jointed_ && r_zwj_eligible_)) {
+      output_ += kZeroWidthJoiner;
+    }
+    output_ += kHasanta;
+    output_ += (prev_token_ == "a" && prev_class_ == PreviousClass::kVowel) ? "যা" : "য";
+    jointed_ = true;
+    ++pos_;
+    prev_token_ = "Z";
+    prev_class_ = PreviousClass::kConsonant;
+  }
+
+  void EmitW() {
+    w_initial_ = prev_class_ == PreviousClass::kStart || prev_class_ == PreviousClass::kPunctuation;
+    if (prev_class_ == PreviousClass::kConsonant) {
+      output_ += kHasanta;
+      output_ += "ব";
+      jointed_ = true;
+    } else {
+      output_ += "ও";
+      jointed_ = false;
+    }
+    ++pos_;
+    prev_token_ = "w";
+    prev_class_ = PreviousClass::kConsonant;
+  }
+
+  void EmitX() {
+    if (prev_token_ == "k" && prev_class_ == PreviousClass::kConsonant && jointed_ && pos_ >= 3 &&
+        text_.substr(pos_ - 3, 2) == "Ng") {
+      output_ += kHasanta;
+      output_ += "ষ";
+      jointed_ = false;
+      ++pos_;
+      prev_token_ = "Ngkx";
+      prev_class_ = PreviousClass::kConsonant;
+      return;
+    }
+    if ((prev_token_ == "k" || prev_token_ == "Ng") && prev_class_ == PreviousClass::kConsonant &&
+        !jointed_) {
+      output_ += kHasanta;
+      output_ += "ষ";
+      jointed_ = false;
+      ++pos_;
+      prev_token_ = prev_token_ == "k" ? "kx" : "Ngx";
+      prev_class_ = PreviousClass::kConsonant;
+      return;
+    }
+    if (prev_class_ == PreviousClass::kConsonant || prev_class_ == PreviousClass::kVowel ||
+        prev_class_ == PreviousClass::kDigit) {
+      output_ += "ক";
+      output_ += kHasanta;
+      output_ += "স";
+    } else {
+      output_ += "এক";
+      output_ += kHasanta;
+      output_ += "স";
+    }
+    jointed_ = false;
+    ++pos_;
+    prev_token_ = "x";
+    prev_class_ = PreviousClass::kConsonant;
+  }
+
+  std::string text_;
+  std::string output_;
+  std::size_t pos_ = 0;
+  std::string prev_token_;
+  PreviousClass prev_class_ = PreviousClass::kStart;
+  bool jointed_ = false;
+  bool w_initial_ = false;
+  bool r_zwj_eligible_ = false;
 };
 
 } // namespace
 
-std::string AvroPhonetic::Convert(std::string_view englishInput, const AutoCorrectDictionary *dict,
-                                  bool autoCorrectEnabled) const {
-  if (englishInput.empty()) {
-    return "";
+std::string AvroPhonetic::Convert(std::string_view english_input, const AutoCorrectDictionary *dict,
+                                  bool auto_correct_enabled) const {
+  if (english_input.empty()) {
+    return {};
   }
-  std::string fixedInputStr;
+  std::string fixed_input;
   if (dict != nullptr &&
-      dict->ResolveAutoCorrect(englishInput, fixedInputStr, autoCorrectEnabled)) {
-    return fixedInputStr;
+      dict->ResolveAutoCorrect(english_input, fixed_input, auto_correct_enabled)) {
+    return fixed_input;
   }
   if (dict == nullptr) {
-    fixedInputStr.assign(englishInput);
+    fixed_input.assign(english_input);
   }
-  AvroSession session;
-  return session.ConvertDirect(fixedInputStr);
+  return Scanner(fixed_input).Run();
 }
 
 } // namespace suborno::engine

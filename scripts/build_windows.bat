@@ -1,5 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
+rem SPDX-License-Identifier: GPL-3.0-or-later
+rem Copyright (C) Jubayer Hossain
 
 echo =======================================================
 echo   Suborno IME - Windows x64 Release Build ^& Staging
