@@ -244,7 +244,7 @@ Remaining contract scope includes:
 - 🧭 **Top Bar and menus:** Every action, submenu entry, keyboard path, outside-click dismissal, focus/hit target and theme propagation.
 - ⚙️ **Settings:** Every control, validation state, Save/Cancel/close path and persisted readback after restart.
 - ⌨️ **On-Screen Keyboard:** Actual output for every visible key, modifier combinations, mode switching and lifecycle.
-- 🧩 **Layout Editor:** Valid rule CRUD, duplicate and malformed-rule rejection, preview correctness and persisted state.
+- 🧩 **Layout Editor:** Valid rule CRUD, duplicate-rule update (re-adding a Roman key updates its value), malformed-rule rejection, preview correctness and persisted state.
 - 🔄 **SyncType:** Offline/network failures, clipboard failure, accessible feedback and data-leakage checks.
 - 📜 **About and License:** Complete GPL and third-party notice content, scrolling, links, version correctness and honest offline-update status.
 - 🎨 **Themed menus and theme rendering:** Keyboard navigation, submenu placement, all ten themes, contrast, font fallback, clipping and baseline comparison.

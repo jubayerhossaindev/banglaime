@@ -167,7 +167,7 @@
         "invalid-input",
         "preview-updated",
         "rule-added",
-        "rule-duplicate",
+        "rule-duplicate-updates-existing",
         "layout-selected",
         "reopened"
       ],
@@ -177,7 +177,7 @@
         "add-valid-rule",
         "reject-empty-rule",
         "reject-invalid-rule",
-        "reject-duplicate-rule",
+        "update-duplicate-rule",
         "set-active-layout",
         "close-reopen"
       ],

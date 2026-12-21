@@ -13,6 +13,7 @@
 
 #include "../../src/core/common/Types.h"
 #include "AppController.h"
+#include "ThemeDraw.h"
 
 namespace suborno::app {
 
@@ -38,6 +39,7 @@ private:
   void OnTimer(UINT_PTR id);
   void OnDpiChanged(UINT newDpi);
   void RecalcLayout();
+  void RefreshTooltips();
   Zone HitTest(POINT pt) const noexcept;
   void HandleZoneClick(Zone z);
   // Keyboard focus model (BUG-008), following SettingsWindow: the four
@@ -63,6 +65,7 @@ private:
 
   RECT zoneRects_[4]{};
   Zone hoverZone_ = Zone::None;
+  draw::HoverTooltip tooltip_;
   Zone downZone_ = Zone::None;
   Zone focusZone_ = Zone::Shield;
   bool focusRingVisible_ = false;

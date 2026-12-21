@@ -75,6 +75,7 @@ add_executable(suborno_tests
   unit/settings/test_settings_transaction.cpp
   unit/settings/test_settings_persistence.cpp
   unit/layouts/test_layout_editor_rules.cpp
+  unit/theme/test_theme_contrast.cpp
   integration/test_ime_engine.cpp
   integration/test_golden_corpus.cpp
 )
@@ -86,6 +87,7 @@ target_include_directories(suborno_tests PRIVATE
 )
 target_compile_definitions(suborno_tests PRIVATE
   SUBORNO_ASSETS_DIR="${CMAKE_SOURCE_DIR}/resources"
+  SUBORNO_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 suborno_configure_cpp_target(suborno_tests)
 suborno_enable_sanitizers(suborno_tests)

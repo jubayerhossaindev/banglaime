@@ -59,6 +59,7 @@ private:
   RECT rcClose_{};
   RECT rcCopyBtn_{};
   int hoverId_ = 0; // 1 close, 2 copy
+  int pressedId_ = 0;
   int focusId_ = 2; // 1 close, 2 copy; Copy is the primary action
   bool focusRingVisible_ = false;
   bool dragging_ = false;
