@@ -1454,6 +1454,8 @@ try {
     # Start on Avro (3), then the first physical Top Bar selection is Borno (1).
     # This guarantees a real profile transition while the persisted mode is closed.
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 3 -Force|Out-Null
+    # Returning-user precondition: the first-run welcome must not steal focus from this typing E2E.
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -PropertyType DWord -Value 1 -Force|Out-Null
     $disabledSettings=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs,ImeEnabled,CurrentLayout -ErrorAction Stop
     if([int]$disabledSettings.StartAs -ne 1 -or [int]$disabledSettings.ImeEnabled -ne 0 -or
        [int]$disabledSettings.CurrentLayout -ne 3){

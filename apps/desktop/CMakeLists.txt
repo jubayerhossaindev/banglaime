@@ -12,10 +12,31 @@ add_executable(Suborno WIN32
   LayoutEditorWindow.cpp
   SyncTypeWindow.cpp
   AboutWindow.cpp
-  SubornoApp.rc
+  WelcomeWindow.cpp
+  "${CMAKE_CURRENT_BINARY_DIR}/SubornoApp.rc"
 )
 
+# The origami স app icon is generated at build time from embedded PNG
+# renders of resources/icons/suborno.svg (text-only repository tooling
+# cannot commit the binary .ico). Tray, window and installer icons all
+# come from this one generated file.
+set(SUBORNO_ICON_PATH "${CMAKE_BINARY_DIR}/generated/suborno.ico")
+add_custom_command(
+  OUTPUT "${SUBORNO_ICON_PATH}"
+  COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass
+          -File "${CMAKE_SOURCE_DIR}/scripts/windows/generate_suborno_icon.ps1"
+          -OutputPath "${SUBORNO_ICON_PATH}"
+  DEPENDS "${CMAKE_SOURCE_DIR}/scripts/windows/generate_suborno_icon.ps1"
+          "${CMAKE_SOURCE_DIR}/resources/icons/suborno.svg"
+  COMMENT "Generating Suborno origami icon"
+  VERBATIM
+)
+add_custom_target(SubornoIcon DEPENDS "${SUBORNO_ICON_PATH}")
+file(TO_CMAKE_PATH "${SUBORNO_ICON_PATH}" SUBORNO_ICON_PATH_RC)
+configure_file(SubornoApp.rc "${CMAKE_CURRENT_BINARY_DIR}/SubornoApp.rc" @ONLY)
+
 target_include_directories(Suborno PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
   "${CMAKE_SOURCE_DIR}/src/platform/windows"
   "${CMAKE_SOURCE_DIR}/src/platform/windows/registry"
   "${CMAKE_SOURCE_DIR}/src/core"
@@ -40,3 +61,5 @@ install(TARGETS Suborno RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 if(MSVC)
   set_target_properties(Suborno PROPERTIES LINK_FLAGS "/MANIFEST:NO")
 endif()
+
+add_dependencies(Suborno SubornoIcon)

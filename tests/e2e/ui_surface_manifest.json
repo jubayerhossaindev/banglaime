@@ -353,6 +353,37 @@
         "tray-icon-lifecycle"
       ],
       "execution_status": "PARTIAL_AUTOMATION"
+    },
+    {
+      "id": "welcome",
+      "source": [
+        "apps/desktop/WelcomeWindow.cpp",
+        "apps/desktop/WelcomeWindow.h"
+      ],
+      "states": [
+        "first-launch-visible",
+        "hidden-after-start",
+        "hidden-after-later",
+        "layout-selected",
+        "typing-box-focused",
+        "dpi-change"
+      ],
+      "interactions": [
+        "layout-pill-select",
+        "typing-box-type",
+        "start",
+        "later",
+        "close",
+        "escape-dismissal",
+        "keyboard-tab-order"
+      ],
+      "assertions": [
+        "welcome-shown-marker-persisted",
+        "layout-persistence",
+        "uia-snapshot",
+        "focus-and-hit-targets"
+      ],
+      "execution_status": "PARTIAL_AUTOMATION"
     }
   ],
   "global_gates": [

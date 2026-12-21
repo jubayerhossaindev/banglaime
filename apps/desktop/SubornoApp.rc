@@ -2,7 +2,7 @@
 #include <windows.h>
 #include "app_resource.h"
 
-IDI_APP_ICON ICON "../../resources/icons/BornoTSF.ico"
+IDI_APP_ICON ICON "@SUBORNO_ICON_PATH_RC@"
 
 1 24 "Suborno.exe.manifest"
 
