@@ -1,19 +1,42 @@
+# Copyright (C) 2026 Jubayer Hossain
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Build definition for the TSF text-service DLL and its test doubles.
+# Everything here is Windows-only; on other platforms the directory is a
+# no-op so the portable engine and tests configure unchanged.
+
 if(NOT WIN32)
   return()
 endif()
 
-add_library(suborno_tsf_support INTERFACE)
-target_include_directories(suborno_tsf_support INTERFACE
+# Header search paths shared by consumers of the TSF support headers.
+# The DLL itself additionally sees the Unicode helpers.
+set(tsf_support_include_dirs
   "${CMAKE_CURRENT_SOURCE_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/display"
   "${CMAKE_CURRENT_SOURCE_DIR}/languagebar"
+  "${CMAKE_SOURCE_DIR}/src/platform/windows"
   "${CMAKE_SOURCE_DIR}/src/platform/windows/registry"
   "${CMAKE_SOURCE_DIR}/src/core"
   "${CMAKE_SOURCE_DIR}/src/core/common"
   "${CMAKE_SOURCE_DIR}/src/core/phonetic"
 )
+set(tsf_include_dirs
+  ${tsf_support_include_dirs}
+  "${CMAKE_SOURCE_DIR}/src/core/unicode"
+)
 
-set(SUBORNO_TSF_SOURCES
+# Header-only target other Windows code links to pick up the paths above.
+add_library(suborno_tsf_support INTERFACE)
+target_include_directories(suborno_tsf_support INTERFACE
+  ${tsf_support_include_dirs}
+)
+
+# One source list feeds both the shipping DLL and its failure-injection
+# twin, so the twin can never drift from the code it stands in for. The
+# resource script and module-definition file ride along: icons and the
+# version block from the former, the four COM exports from the latter.
+set(tsf_sources
   DllMain.cpp
   Globals.cpp
   Register.cpp
@@ -28,59 +51,66 @@ set(SUBORNO_TSF_SOURCES
   languagebar/LanguageBar.cpp
 )
 
-set(SUBORNO_TSF_LIBRARIES
+# Engine first, then the Windows libraries the text service calls: COM,
+# windowing, shell, registry and common controls.
+set(tsf_link_libraries
   suborno_engine
   ole32 oleaut32 user32 gdi32 shell32 advapi32 comctl32 uuid
 )
 
-set(SUBORNO_TSF_INCLUDE_DIRS
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${CMAKE_CURRENT_SOURCE_DIR}/display"
-  "${CMAKE_CURRENT_SOURCE_DIR}/languagebar"
-  "${CMAKE_SOURCE_DIR}/src/platform/windows/registry"
-  "${CMAKE_SOURCE_DIR}/src/core"
-  "${CMAKE_SOURCE_DIR}/src/core/common"
-  "${CMAKE_SOURCE_DIR}/src/core/phonetic"
-  "${CMAKE_SOURCE_DIR}/src/core/unicode"
-)
-
-add_library(SubornoTSF SHARED ${SUBORNO_TSF_SOURCES})
-target_link_libraries(SubornoTSF PRIVATE ${SUBORNO_TSF_LIBRARIES})
-target_compile_definitions(SubornoTSF PRIVATE
+# Defines every TSF binary is built with: Unicode, no min/max macros,
+# Windows 10 API surface, and the CRT's secure-function warnings muted.
+set(tsf_compile_definitions
   UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00 _CRT_SECURE_NO_WARNINGS
 )
-target_include_directories(SubornoTSF PRIVATE ${SUBORNO_TSF_INCLUDE_DIRS})
-set_target_properties(SubornoTSF PROPERTIES
-  PREFIX ""
-  OUTPUT_NAME "SubornoTSF"
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
-)
-suborno_configure_cpp_target(SubornoTSF)
 
-# CI-only copy of the COM server with deterministic unregister failure
-# injection. It is EXCLUDE_FROM_ALL and is never installed or packaged.
-add_library(SubornoTSFFailureTest SHARED EXCLUDE_FROM_ALL ${SUBORNO_TSF_SOURCES})
-target_link_libraries(SubornoTSFFailureTest PRIVATE ${SUBORNO_TSF_LIBRARIES})
-target_compile_definitions(SubornoTSFFailureTest PRIVATE
-  UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00
-  _CRT_SECURE_NO_WARNINGS SUBORNO_TSF_ENABLE_FAILURE_INJECTION=1
-)
-target_include_directories(SubornoTSFFailureTest PRIVATE ${SUBORNO_TSF_INCLUDE_DIRS})
-set_target_properties(SubornoTSFFailureTest PROPERTIES
-  PREFIX ""
-  OUTPUT_NAME "SubornoTSFFailureTest"
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
-)
-suborno_configure_cpp_target(SubornoTSFFailureTest)
+# Creates one flavour of the text-service DLL. Options:
+#   EXCLUDE_FROM_ALL      build only when asked for by name
+#   EXTRA_DEFINITIONS ... defines beyond the shared set above
+# The output file is named explicitly with no prefix, and lands in the
+# build root where the installer and the tests look for it.
+function(suborno_add_tsf_library target output_name)
+  cmake_parse_arguments(PARSE_ARGV 2 arg "EXCLUDE_FROM_ALL" "" "EXTRA_DEFINITIONS")
 
-# Exercise unregister failure propagation, partial cleanup, retry and
-# idempotency against the isolated failure-injection DLL.
+  set(exclusion "")
+  if(arg_EXCLUDE_FROM_ALL)
+    set(exclusion EXCLUDE_FROM_ALL)
+  endif()
+
+  add_library(${target} SHARED ${exclusion} ${tsf_sources})
+  target_link_libraries(${target} PRIVATE ${tsf_link_libraries})
+  target_compile_definitions(${target} PRIVATE
+    ${tsf_compile_definitions} ${arg_EXTRA_DEFINITIONS}
+  )
+  target_include_directories(${target} PRIVATE ${tsf_include_dirs})
+  set_target_properties(${target} PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "${output_name}"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+  )
+  suborno_configure_cpp_target(${target})
+endfunction()
+
+# The shipping text service.
+suborno_add_tsf_library(SubornoTSF "SubornoTSF")
+
+# CI-only twin with deterministic unregister-failure injection, used to
+# prove partial cleanup, retry and idempotency. Built on demand only;
+# never installed or packaged.
+suborno_add_tsf_library(SubornoTSFFailureTest "SubornoTSFFailureTest"
+  EXCLUDE_FROM_ALL
+  EXTRA_DEFINITIONS SUBORNO_TSF_ENABLE_FAILURE_INJECTION=1
+)
+
+# Driver that exercises the failure-injection DLL. It links the globals
+# translation unit directly for the shared state it inspects, and only
+# the Windows libraries it calls itself.
 add_executable(suborno_tsf_unregister_failure_test EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tests/windows/windows_tsf_unregister_failure.cpp"
   Globals.cpp
 )
 target_include_directories(suborno_tsf_unregister_failure_test PRIVATE
-  ${SUBORNO_TSF_INCLUDE_DIRS}
+  ${tsf_include_dirs}
 )
 target_link_libraries(suborno_tsf_unregister_failure_test PRIVATE
   ole32 oleaut32 user32 advapi32 shell32 uuid
@@ -90,6 +120,9 @@ set_target_properties(suborno_tsf_unregister_failure_test PROPERTIES
 )
 suborno_configure_cpp_target(suborno_tsf_unregister_failure_test)
 
+# Install layout: the DLL in the binary directory, with the dictionary,
+# keyboard layout, icons and Bengali font in the asset folders the
+# runtime resolves relative to it.
 install(TARGETS SubornoTSF RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES
   "${CMAKE_SOURCE_DIR}/resources/dictionaries/ac.json"

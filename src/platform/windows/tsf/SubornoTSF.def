@@ -1,3 +1,9 @@
+; Copyright (C) 2026 Jubayer Hossain
+; SPDX-License-Identifier: GPL-3.0-or-later
+;
+; The DLL's entire public surface is the standard in-process COM server
+; quartet: class-object lookup, unload permission, and self-registration
+; in both directions. Nothing else is exported.
 LIBRARY SubornoTSF.dll
 EXPORTS
     DllGetClassObject

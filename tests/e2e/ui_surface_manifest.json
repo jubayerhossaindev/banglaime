@@ -387,7 +387,8 @@
         "Start As/orientation/shortcut dropdown Escape dismissal",
         "Global (All Windows) fixed read-only switching-mode display and noninteractive assertion",
         "Topbar slider endpoint clicks",
-        "Cancel dismissal",
+        "Cancel dismissal after a non-reversible draft (toggle flipped once, theme changed from persisted value, opacity slider moved to far endpoint)",
+        "Cancel leaves every HKCU\\Software\\Suborno registry value unchanged (full snapshot comparison including subkeys, value kinds and data)",
         "Save persists a changed preference in HKCU registry (RememberLastLayout readback)",
         "saved preference verified after application process restart"
       ],
@@ -398,6 +399,7 @@
         "source-derived hover sweep across all visible key hit targets",
         "representative Bangla key sequence in test-owned Notepad with Unicode clipboard readback",
         "all 47 printable keys clicked individually in ENG mode with exact Notepad text readback, plus Backspace and Space separately verified",
+        "all 47 printable keys clicked individually in Bangla mode with Borno layout pinned by registry, Space commit and exact Notepad text readback",
         "Shift/Caps/Ctrl paired modifier clicks",
         "close dismissal"
       ],
@@ -433,12 +435,16 @@
       ],
       "themed-menu": [
         "Top Bar layout/tools/close menu open, capture and Escape dismissal",
-        "root keyboard Down+Enter selection, focus acquisition and restoration to previous input window"
+        "root keyboard Down+Enter selection, focus acquisition and restoration to previous input window",
+        "submenu hover-open inside virtual screen and hover switching between National and Probhat submenus",
+        "submenu item selection with registry readback, all-level dismissal, focus restoration and Borno restore",
+        "outside left-click and right-click dismissal with open submenu, no command execution and click delivery to receiver pinned",
+        "keyboard Right/Enter submenu open, Left return to root, and Escape all-level dismissal pinned as current behaviour"
       ]
     },
     "not_yet_executed": [
-      "Every single Settings, Top Bar and menu interaction listed in this manifest (Settings Save/restart persistence for one preference is executed; full control-by-control persistence is not)",
-      "OSK per-key Bangla-mode output and modifier-combination output for every key (ENG-mode 47 printable keys, Backspace and Space are executed)",
+      "Every single Settings, Top Bar and menu interaction listed in this manifest (Settings Cancel registry-unchanged snapshot and Save/restart persistence for one preference are executed; full control-by-control persistence is not)",
+      "OSK modifier-combination output for every key and Shift-layer per-key output (ENG-mode and Bangla-mode 47 printable keys, Backspace and Space are executed)",
       "Topbar quick-theme selection of all ten themes and theme propagation across every window",
       "Layout Editor rule deletion (not implemented in UI) and remaining CRUD/negative paths beyond executed add/update/validation",
       "SyncType offline/network-unavailable variants (clipboard-busy copy failure is executed)",
@@ -446,7 +452,7 @@
       "125%, 150%, 200% DPI matrix and multi-monitor placement",
       "Runtime verification of control-by-control accessibility names and UIA patterns (Invoke/Toggle/SelectionItem/ExpandCollapse/RangeValue and live element source implemented; exact-commit Windows evidence pending), screen-reader review and full keyboard-only focus order for virtual controls",
       "Installer lifecycle is covered by separate workflow steps, not this UI driver",
-      "Submenu switching, outside-click dismissal and monitor-edge menu placement still need dedicated runtime assertions."
+      "Monitor-edge and multi-monitor menu placement still need dedicated runtime assertions (submenu switching and outside-click dismissal are executed on a single monitor)."
     ],
     "result_policy": "PASS requires a runtime assertion and evidence from the exact commit. BLOCKED/NOT RUN are not PASS. This runner may report PARTIALLY VERIFIED."
   }

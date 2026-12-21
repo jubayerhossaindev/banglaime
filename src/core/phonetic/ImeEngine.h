@@ -20,6 +20,10 @@ namespace suborno::engine {
 
 class ImeEngine {
 public:
+  // Hard cap on the candidate list. Number keys 1-6 select from it, so
+  // every shown candidate stays reachable from the keyboard.
+  static constexpr size_t kMaxCandidates = 6;
+
   ImeEngine();
 
   bool LoadAutoCorrectDictionary(const std::string &path);
