@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace suborno::engine {
 
@@ -34,9 +35,20 @@ public:
   size_t Size() const;
   bool IsLoaded() const;
 
+  // Keys strictly longer than `prefix` that start with it, ranked by
+  // (key length, lexicographic order) so the closest completions come
+  // first, truncated to `maxResults`. The exact key itself is excluded:
+  // it is already the primary candidate. Backed by a sorted key index,
+  // so lookup is O(log n + matches) instead of a full dictionary scan
+  // on every keystroke. Returns empty for an empty prefix.
+  std::vector<std::string> FindKeysWithPrefix(std::string_view prefix, size_t maxResults) const;
+
 private:
   mutable std::shared_mutex mutex_;
   std::unordered_map<std::string, std::string> entries_;
+  // Sorted mirror of entries_ keys for prefix range lookup. Kept in
+  // sync under mutex_ by LoadFromJsonString, SetEntry, and Clear.
+  std::vector<std::string> sortedKeys_;
   bool loaded_ = false;
 };
 

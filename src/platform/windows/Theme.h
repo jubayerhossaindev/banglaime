@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../core/common/Types.h"
+#include "../core/common/Types.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN

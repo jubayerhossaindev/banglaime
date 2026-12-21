@@ -5,6 +5,7 @@
 #pragma once
 
 #include "Private.h"
+#include "com/ComPtr.h"
 
 namespace suborno::tsf {
 
@@ -43,7 +44,7 @@ public:
 private:
   SubornoTSF *owner_ = nullptr;
   TF_LANGBARITEMINFO info_{};
-  ITfLangBarItemSink *sink_ = nullptr;
+  com::ComPtr<ITfLangBarItemSink> sink_;
   DWORD status_ = 0;
   LONG refCount_ = 1;
 };
