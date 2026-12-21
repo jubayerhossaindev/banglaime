@@ -294,8 +294,7 @@ public:
     // Layout switch on the single profile: refresh an already-active
     // profile so running apps re-read CurrentLayout instead of keeping the
     // previous internal layout.
-    const HRESULT activationResult =
-        suborno::tsf::ActivateLayoutProfile(layout, true, true);
+    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout, true, true);
     if (activationResult == S_OK) {
       lastForeground_ = nullptr;
       return;
