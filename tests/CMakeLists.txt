@@ -62,19 +62,19 @@ int main() {
 add_executable(suborno_tests
   "${CMAKE_CURRENT_BINARY_DIR}/test_main.cpp"
   unit/phonetic/test_avro_phonetic.cpp
-  unit/phonetic/test_avro_upstream_differential.cpp
+  unit/phonetic/test_avro_golden.cpp
   unit/phonetic/test_borno_phonetic.cpp
-  unit/phonetic/test_borno_upstream_differential.cpp
+  unit/phonetic/test_borno_golden.cpp
   unit/phonetic/test_khipro.cpp
-  unit/phonetic/test_khipro_golden_keyspace.cpp
-  unit/phonetic/test_autocorrect_stub.cpp
+  unit/phonetic/test_khipro_golden.cpp
   unit/unicode/test_unicode.cpp
   unit/layouts/test_fixed_layouts.cpp
-  unit/layouts/test_fixed_layouts_upstream_differential.cpp
+  unit/layouts/test_fixed_layouts_golden.cpp
   unit/composition/test_composition.cpp
   unit/settings/test_settings_transaction.cpp
   unit/settings/test_settings_persistence.cpp
   unit/layouts/test_layout_editor_rules.cpp
+  unit/com/test_com_ptr.cpp
   integration/test_ime_engine.cpp
   integration/test_golden_corpus.cpp
 )
@@ -83,9 +83,7 @@ target_link_libraries(suborno_tests PRIVATE suborno_engine)
 target_include_directories(suborno_tests PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}"
-  # Suborno's own test support headers (e.g. the autocorrect stub the
-  # remaining reference headers include by bare file name).
-  "${CMAKE_CURRENT_SOURCE_DIR}/support"
+  "${CMAKE_SOURCE_DIR}/src/platform/windows"
 )
 target_compile_definitions(suborno_tests PRIVATE
   SUBORNO_ASSETS_DIR="${CMAKE_SOURCE_DIR}/resources"
