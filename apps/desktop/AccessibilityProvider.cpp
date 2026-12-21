@@ -53,6 +53,308 @@ void WriteProviderTrace(const std::wstring &message) noexcept {
   CloseHandle(file);
 }
 
+// Minimal ITextRangeProvider over a native Edit HWND. The host provider
+// for these Edit children exposes neither TextPattern nor ValuePattern,
+// so the fragment provider supplies both (audit requires Text+Value).
+class EditTextRangeProvider final : public ITextRangeProvider {
+public:
+  EditTextRangeProvider(HWND edit, IRawElementProviderSimple *enclosing, int start, int end)
+      : edit_(edit), enclosing_(enclosing), start_(start), end_(end) {
+    if (enclosing_ != nullptr) {
+      enclosing_->AddRef();
+    }
+  }
+
+  IFACEMETHODIMP QueryInterface(REFIID riid, void **object) override {
+    if (object == nullptr) {
+      return E_POINTER;
+    }
+    *object = nullptr;
+    if (riid == __uuidof(IUnknown) || riid == __uuidof(ITextRangeProvider)) {
+      *object = static_cast<ITextRangeProvider *>(this);
+      AddRef();
+      return S_OK;
+    }
+    return E_NOINTERFACE;
+  }
+
+  IFACEMETHODIMP_(ULONG) AddRef() override {
+    return static_cast<ULONG>(InterlockedIncrement(&references_));
+  }
+
+  IFACEMETHODIMP_(ULONG) Release() override {
+    const LONG remaining = InterlockedDecrement(&references_);
+    if (remaining == 0) {
+      delete this;
+    }
+    return static_cast<ULONG>(remaining);
+  }
+
+  IFACEMETHODIMP Clone(ITextRangeProvider **range) override {
+    if (range == nullptr) {
+      return E_POINTER;
+    }
+    *range = new (std::nothrow) EditTextRangeProvider(edit_, enclosing_, start_, end_);
+    return *range != nullptr ? S_OK : E_OUTOFMEMORY;
+  }
+
+  IFACEMETHODIMP Compare(ITextRangeProvider *range, BOOL *same) override {
+    if (same == nullptr) {
+      return E_POINTER;
+    }
+    *same = FALSE;
+    auto *other = dynamic_cast<EditTextRangeProvider *>(range);
+    if (other != nullptr && other->edit_ == edit_ && other->start_ == start_ &&
+        other->end_ == end_) {
+      *same = TRUE;
+    }
+    return S_OK;
+  }
+
+  IFACEMETHODIMP CompareEndpoints(TextPatternRangeEndpoint endpoint, ITextRangeProvider *target,
+                                  TextPatternRangeEndpoint targetEndpoint, int *result) override {
+    if (result == nullptr) {
+      return E_POINTER;
+    }
+    auto *other = dynamic_cast<EditTextRangeProvider *>(target);
+    if (other == nullptr || other->edit_ != edit_) {
+      return E_INVALIDARG;
+    }
+    const int mine = endpoint == TextPatternRangeEndpoint_Start ? start_ : end_;
+    const int theirs =
+        targetEndpoint == TextPatternRangeEndpoint_Start ? other->start_ : other->end_;
+    *result = mine < theirs ? -1 : (mine > theirs ? 1 : 0);
+    return S_OK;
+  }
+
+  IFACEMETHODIMP ExpandToEnclosingUnit(TextUnit unit) override {
+    if (unit == TextUnit_Document) {
+      start_ = 0;
+      end_ = TextLength();
+    }
+    return S_OK;
+  }
+
+  IFACEMETHODIMP FindAttribute(TEXTATTRIBUTEID, VARIANT, BOOL,
+                               ITextRangeProvider **range) override {
+    if (range == nullptr) {
+      return E_POINTER;
+    }
+    *range = nullptr;
+    return S_OK;
+  }
+
+  IFACEMETHODIMP FindText(BSTR text, BOOL backward, BOOL ignoreCase,
+                          ITextRangeProvider **range) override {
+    if (range == nullptr) {
+      return E_POINTER;
+    }
+    *range = nullptr;
+    if (text == nullptr || SysStringLen(text) == 0) {
+      return S_OK;
+    }
+    std::wstring haystack = Text();
+    std::wstring needle(text, SysStringLen(text));
+    if (ignoreCase != FALSE) {
+      CharLowerBuffW(haystack.data(), static_cast<DWORD>(haystack.size()));
+      CharLowerBuffW(needle.data(), static_cast<DWORD>(needle.size()));
+    }
+    const size_t found = backward != FALSE ? haystack.rfind(needle) : haystack.find(needle);
+    if (found == std::wstring::npos) {
+      return S_OK;
+    }
+    *range = new (std::nothrow) EditTextRangeProvider(edit_, enclosing_, static_cast<int>(found),
+                                                      static_cast<int>(found + needle.size()));
+    return *range != nullptr ? S_OK : E_OUTOFMEMORY;
+  }
+
+  IFACEMETHODIMP GetAttributeValue(TEXTATTRIBUTEID, VARIANT *value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    VariantInit(value);
+    return UiaGetReservedNotSupportedValue(&value->punkVal) == S_OK ? (value->vt = VT_UNKNOWN, S_OK)
+                                                                    : E_FAIL;
+  }
+
+  IFACEMETHODIMP GetBoundingRectangles(SAFEARRAY **rectangles) override {
+    if (rectangles == nullptr) {
+      return E_POINTER;
+    }
+    *rectangles = nullptr;
+    RECT bounds{};
+    if (!IsWindow(edit_) || !GetWindowRect(edit_, &bounds)) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    SAFEARRAYBOUND bound{4, 0};
+    *rectangles = SafeArrayCreate(VT_R8, 1, &bound);
+    if (*rectangles == nullptr) {
+      return E_OUTOFMEMORY;
+    }
+    double values[4] = {static_cast<double>(bounds.left), static_cast<double>(bounds.top),
+                        static_cast<double>(bounds.right - bounds.left),
+                        static_cast<double>(bounds.bottom - bounds.top)};
+    for (LONG index = 0; index < 4; ++index) {
+      (void)SafeArrayPutElement(*rectangles, &index, &values[index]);
+    }
+    return S_OK;
+  }
+
+  IFACEMETHODIMP GetEnclosingElement(IRawElementProviderSimple **element) override {
+    if (element == nullptr) {
+      return E_POINTER;
+    }
+    *element = enclosing_;
+    if (*element != nullptr) {
+      (*element)->AddRef();
+    }
+    return S_OK;
+  }
+
+  IFACEMETHODIMP GetText(int maxLength, BSTR *text) override {
+    if (text == nullptr) {
+      return E_POINTER;
+    }
+    *text = nullptr;
+    std::wstring all = Text();
+    const int begin = std::clamp(start_, 0, static_cast<int>(all.size()));
+    const int finish = std::clamp(end_, begin, static_cast<int>(all.size()));
+    std::wstring slice =
+        all.substr(static_cast<size_t>(begin), static_cast<size_t>(finish - begin));
+    if (maxLength >= 0 && static_cast<int>(slice.size()) > maxLength) {
+      slice.resize(static_cast<size_t>(maxLength));
+    }
+    *text = SysAllocStringLen(slice.data(), static_cast<UINT>(slice.size()));
+    return *text != nullptr || slice.empty() ? S_OK : E_OUTOFMEMORY;
+  }
+
+  IFACEMETHODIMP Move(TextUnit unit, int count, int *moved) override {
+    if (moved == nullptr) {
+      return E_POINTER;
+    }
+    *moved = 0;
+    if (unit == TextUnit_Character) {
+      const int length = TextLength();
+      const int next = std::clamp(start_ + count, 0, length);
+      *moved = next - start_;
+      start_ = end_ = next;
+    } else if (unit == TextUnit_Document) {
+      start_ = 0;
+      end_ = TextLength();
+    }
+    return S_OK;
+  }
+
+  IFACEMETHODIMP MoveEndpointByUnit(TextPatternRangeEndpoint endpoint, TextUnit unit, int count,
+                                    int *moved) override {
+    if (moved == nullptr) {
+      return E_POINTER;
+    }
+    *moved = 0;
+    if (unit == TextUnit_Character) {
+      int &target = endpoint == TextPatternRangeEndpoint_Start ? start_ : end_;
+      const int next = std::clamp(target + count, 0, TextLength());
+      *moved = next - target;
+      target = next;
+      if (start_ > end_) {
+        std::swap(start_, end_);
+      }
+    } else if (unit == TextUnit_Document) {
+      if (endpoint == TextPatternRangeEndpoint_Start) {
+        start_ = 0;
+      } else {
+        end_ = TextLength();
+      }
+    }
+    return S_OK;
+  }
+
+  IFACEMETHODIMP MoveEndpointByRange(TextPatternRangeEndpoint endpoint, ITextRangeProvider *target,
+                                     TextPatternRangeEndpoint targetEndpoint) override {
+    auto *other = dynamic_cast<EditTextRangeProvider *>(target);
+    if (other == nullptr || other->edit_ != edit_) {
+      return E_INVALIDARG;
+    }
+    const int value =
+        targetEndpoint == TextPatternRangeEndpoint_Start ? other->start_ : other->end_;
+    if (endpoint == TextPatternRangeEndpoint_Start) {
+      start_ = value;
+    } else {
+      end_ = value;
+    }
+    if (start_ > end_) {
+      std::swap(start_, end_);
+    }
+    return S_OK;
+  }
+
+  IFACEMETHODIMP Select() override {
+    if (!IsWindow(edit_)) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    ::SetFocus(edit_);
+    SendMessageW(edit_, EM_SETSEL, static_cast<WPARAM>(start_), static_cast<LPARAM>(end_));
+    return S_OK;
+  }
+
+  IFACEMETHODIMP AddToSelection() override {
+    return Select();
+  }
+
+  IFACEMETHODIMP RemoveFromSelection() override {
+    if (!IsWindow(edit_)) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    SendMessageW(edit_, EM_SETSEL, static_cast<WPARAM>(end_), static_cast<LPARAM>(end_));
+    return S_OK;
+  }
+
+  IFACEMETHODIMP ScrollIntoView(BOOL) override {
+    if (!IsWindow(edit_)) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    SendMessageW(edit_, EM_SCROLLCARET, 0, 0);
+    return S_OK;
+  }
+
+  IFACEMETHODIMP GetChildren(SAFEARRAY **children) override {
+    if (children == nullptr) {
+      return E_POINTER;
+    }
+    SAFEARRAYBOUND bound{0, 0};
+    *children = SafeArrayCreate(VT_UNKNOWN, 1, &bound);
+    return *children != nullptr ? S_OK : E_OUTOFMEMORY;
+  }
+
+private:
+  ~EditTextRangeProvider() {
+    if (enclosing_ != nullptr) {
+      enclosing_->Release();
+    }
+  }
+
+  int TextLength() const {
+    return IsWindow(edit_) ? std::max(GetWindowTextLengthW(edit_), 0) : 0;
+  }
+
+  std::wstring Text() const {
+    if (!IsWindow(edit_)) {
+      return {};
+    }
+    const int length = GetWindowTextLengthW(edit_);
+    std::wstring text(static_cast<size_t>(std::max(length, 0)) + 1, L'\0');
+    const int copied = GetWindowTextW(edit_, text.data(), static_cast<int>(text.size()));
+    text.resize(static_cast<size_t>(std::max(copied, 0)));
+    return text;
+  }
+
+  HWND edit_ = nullptr;
+  IRawElementProviderSimple *enclosing_ = nullptr;
+  int start_ = 0;
+  int end_ = 0;
+  LONG references_ = 1;
+};
+
 class WindowAutomationProvider final : public IRawElementProviderSimple,
                                        public IRawElementProviderFragment,
                                        public IRawElementProviderFragmentRoot,
@@ -62,6 +364,7 @@ class WindowAutomationProvider final : public IRawElementProviderSimple,
                                        public IExpandCollapseProvider,
                                        public IRangeValueProvider,
                                        public IValueProvider,
+                                       public ITextProvider,
                                        public IRawElementProviderHwndOverride {
 public:
   WindowAutomationProvider(HWND hwnd, std::wstring windowName,
@@ -95,6 +398,8 @@ public:
       *object = static_cast<IRangeValueProvider *>(this);
     } else if (riid == __uuidof(IValueProvider) && CanValue()) {
       *object = static_cast<IValueProvider *>(this);
+    } else if (riid == __uuidof(ITextProvider) && CanValue()) {
+      *object = static_cast<ITextProvider *>(this);
     } else if (riid == __uuidof(IRawElementProviderHwndOverride) && IsRoot()) {
       *object = static_cast<IRawElementProviderHwndOverride *>(this);
     } else {
@@ -218,6 +523,9 @@ public:
       }
       if (hostPattern != nullptr) {
         *value = hostPattern;
+      } else if (patternId == UIA_TextPatternId && CanValue()) {
+        *value = static_cast<ITextProvider *>(this);
+        AddRef();
       } else if (patternId == UIA_ValuePatternId && CanValue()) {
         // The native Edit host provider does not expose ValuePattern for
         // these controls; supply it from the HWND text so screen readers
@@ -918,7 +1226,94 @@ public:
     return *value != nullptr || text.empty() ? S_OK : E_OUTOFMEMORY;
   }
 
+  // ITextProvider for native Edit children (see EditTextRangeProvider).
+  IFACEMETHODIMP GetSelection(SAFEARRAY **ranges) override {
+    if (ranges == nullptr) {
+      return E_POINTER;
+    }
+    *ranges = nullptr;
+    if (!CanValue()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    DWORD selectionStart = 0;
+    DWORD selectionEnd = 0;
+    SendMessageW(Element()->hwnd, EM_GETSEL, reinterpret_cast<WPARAM>(&selectionStart),
+                 reinterpret_cast<LPARAM>(&selectionEnd));
+    return MakeRangeArray(ranges, static_cast<int>(selectionStart), static_cast<int>(selectionEnd));
+  }
+
+  IFACEMETHODIMP GetVisibleRanges(SAFEARRAY **ranges) override {
+    return get_DocumentRangeArray(ranges);
+  }
+
+  IFACEMETHODIMP RangeFromChild(IRawElementProviderSimple *, ITextRangeProvider **range) override {
+    if (range == nullptr) {
+      return E_POINTER;
+    }
+    *range = nullptr;
+    return E_INVALIDARG;
+  }
+
+  IFACEMETHODIMP RangeFromPoint(UiaPoint, ITextRangeProvider **range) override {
+    return get_DocumentRange(range);
+  }
+
+  IFACEMETHODIMP get_DocumentRange(ITextRangeProvider **range) override {
+    if (range == nullptr) {
+      return E_POINTER;
+    }
+    *range = nullptr;
+    if (!CanValue()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    HWND edit = Element()->hwnd;
+    const int length = std::max(GetWindowTextLengthW(edit), 0);
+    *range = new (std::nothrow)
+        EditTextRangeProvider(edit, static_cast<IRawElementProviderSimple *>(this), 0, length);
+    return *range != nullptr ? S_OK : E_OUTOFMEMORY;
+  }
+
+  IFACEMETHODIMP get_SupportedTextSelection(SupportedTextSelection *selection) override {
+    if (selection == nullptr) {
+      return E_POINTER;
+    }
+    *selection = SupportedTextSelection_Single;
+    return S_OK;
+  }
+
 private:
+  HRESULT MakeRangeArray(SAFEARRAY **ranges, int start, int end) {
+    SAFEARRAYBOUND bound{1, 0};
+    *ranges = SafeArrayCreate(VT_UNKNOWN, 1, &bound);
+    if (*ranges == nullptr) {
+      return E_OUTOFMEMORY;
+    }
+    ITextRangeProvider *range = new (std::nothrow) EditTextRangeProvider(
+        Element()->hwnd, static_cast<IRawElementProviderSimple *>(this), start, end);
+    if (range == nullptr) {
+      SafeArrayDestroy(*ranges);
+      *ranges = nullptr;
+      return E_OUTOFMEMORY;
+    }
+    LONG index = 0;
+    IUnknown *unknown = static_cast<IUnknown *>(range);
+    const HRESULT result = SafeArrayPutElement(*ranges, &index, unknown);
+    range->Release();
+    return result;
+  }
+
+  HRESULT get_DocumentRangeArray(SAFEARRAY **ranges) {
+    if (ranges == nullptr) {
+      return E_POINTER;
+    }
+    *ranges = nullptr;
+    if (!CanValue()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    const int length = std::max(GetWindowTextLengthW(Element()->hwnd), 0);
+    return MakeRangeArray(ranges, 0, length);
+  }
+
   ~WindowAutomationProvider() = default;
 
   bool IsRoot() const noexcept {
