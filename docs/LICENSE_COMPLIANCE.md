@@ -17,7 +17,7 @@ legal advice.
 | **Auto-correct dictionary** (`resources/dictionaries/ac.json`, duplicate at `resources/entries/ac.json`) | Claimed in earlier revisions of this document to come from BornoTSF / the Avro community dictionary | Claimed `GPL-3.0-or-later` | **UNVERIFIED** — see §3 |
 | **Noto Sans Bengali** (`resources/fonts/NotoSansBengali.ttf`) | Copyright 2022 The Noto Project Authors (`https://github.com/notofonts/bengali`) | SIL Open Font License 1.1 (`resources/fonts/OFL.txt`; see also `LICENSES/FONT_LICENSES.md`) | PASS — original license included and installed |
 | **Standard C++23 STL & Windows SDK headers** | System / toolchain libraries | System Library Exception under GPLv3 Section 1 | PASS |
-| **Boost (`boost::regex`)** | Previously required by BornoTSF | **Removed** (replaced with a zero-dependency C++23 implementation) | NOT APPLICABLE |
+| **Boost (`boost::regex`)** | Previously used upstream | **Removed** (replaced with a zero-dependency C++23 implementation) | NOT APPLICABLE |
 
 No code, model, or dataset from Saadestion (CC BY-NC 4.0) is included in
 Suborno. CC BY-NC material must not be merged into this GPL-3.0-or-later
@@ -35,7 +35,7 @@ reimplementation; see the project license audit for details.
 - The MIT-licensed Khipro MIM specification is compatible with distribution
   as part of this GPL-3.0-or-later work; its copyright and permission
   notice are preserved in `resources/layouts/phonetic/bn-khipro.mim`.
-- The GPL-3.0 borno-lite files and the GPL-3.0-or-later BornoTSF and
+- The GPL-3.0 borno-lite files and the GPL-3.0-or-later upstream
   cppAvroPhonetic material are compatible with Suborno's
   GPL-3.0-or-later distribution.
 - The root `LICENSE` file contains the full verbatim text of the GNU

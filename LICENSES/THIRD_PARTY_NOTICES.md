@@ -52,8 +52,8 @@ compatibility notes and open items, is in `docs/LICENSE_COMPLIANCE.md`.
 - **What:** `resources/dictionaries/ac.json`, with a duplicate copy at
   `resources/entries/ac.json`.
 - **Origin:** Not proven. Earlier documentation attributed it to
-  BornoTSF / the Avro community dictionary under GPL-3.0-or-later, but
-  no upstream source, commit, or in-file license note has been recorded
+  an upstream GPL dictionary source, but no upstream repository,
+  commit, or in-file license note has been recorded
   to verify that claim. Its status is **UNVERIFIED**; see
   `docs/LICENSE_COMPLIANCE.md` §3 for the required follow-up before a
   public release.
@@ -70,5 +70,5 @@ compatibility notes and open items, is in `docs/LICENSE_COMPLIANCE.md`.
 
 The C++23 standard library and Windows SDK headers are system libraries
 under the GPLv3 Section 1 System Library Exception. Boost was previously
-required by BornoTSF and has been removed; Suborno has no third-party
+previously used and has been removed; Suborno has no third-party
 C++ library dependencies (`vcpkg.json` declares none).
