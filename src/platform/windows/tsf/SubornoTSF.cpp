@@ -321,6 +321,7 @@ void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
   const auto *pathData = reinterpret_cast<const char16_t *>(dictionaryPath.data());
   const std::u16string utf16Path(pathData, dictionaryPath.size());
   const std::string utf8Path = suborno::engine::unicode::Utf16ToUtf8(utf16Path);
+  const bool dictionaryWasLoaded = autoCorrectDictionaryFingerprintValid_;
   if (!engine_.LoadAutoCorrectDictionary(utf8Path)) {
     // Do not cache failed attempts. The dictionary parser preserves the last
     // valid in-memory entries, and a later key event retries the changed file.
@@ -328,6 +329,13 @@ void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
     return;
   }
 
+  if (dictionaryWasLoaded) {
+    // Explicit dictionary edit: a learnt choice for an edited key would
+    // otherwise shadow the updated rule indefinitely.
+    for (const std::string &key : engine_.PruneLearntChoicesConflictingWithDictionary()) {
+      SettingsStore::RemoveLearntChoice(key);
+    }
+  }
   autoCorrectDictionaryPath_ = dictionaryPath;
   autoCorrectDictionaryWriteTime_ = writeTime;
   autoCorrectDictionarySize_ = fileSize;

@@ -170,6 +170,21 @@ void ImeEngine::ClearCandidateChoices() {
   learntChoices_.clear();
 }
 
+std::vector<std::string> ImeEngine::PruneLearntChoicesConflictingWithDictionary() {
+  std::vector<std::string> removed;
+  for (auto it = learntChoices_.begin(); it != learntChoices_.end();) {
+    std::string dictionaryValue;
+    if (dict_.Lookup(it->first, dictionaryValue) &&
+        unicode::NormalizeNuktaFormsUtf8(dictionaryValue) != it->second) {
+      removed.push_back(it->first);
+      it = learntChoices_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  return removed;
+}
+
 std::vector<std::string> ImeEngine::PredictNextWords(std::string_view previousWordUtf8) const {
   if (!settings_.nextWordPrediction || previousWordUtf8.empty()) {
     return {};

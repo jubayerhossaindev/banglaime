@@ -348,6 +348,25 @@ void SettingsStore::SaveLearntChoice(const std::string &rawKeysUtf8,
   }
 }
 
+void SettingsStore::RemoveLearntChoice(const std::string &rawKeysUtf8) {
+  auto map = LoadLearntChoices();
+  if (map.erase(rawKeysUtf8) == 0) {
+    return;
+  }
+  const std::wstring dir = GetUserSubornoDir();
+  if (dir.empty()) {
+    return;
+  }
+  const std::filesystem::path path = std::filesystem::path(dir) / L"learnt_choices.tsv";
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  if (!out.is_open()) {
+    return;
+  }
+  for (const auto &[k, v] : map) {
+    out << k << '\t' << v << '\n';
+  }
+}
+
 void SettingsStore::ClearLearntWords() {
   const std::wstring dir = GetUserSubornoDir();
   if (!dir.empty()) {

@@ -134,6 +134,21 @@ SUBORNO_TEST(ImeEngine, CandidateChoiceLearningAndNextWordPrediction) {
   EXPECT_EQ(ime.LastCommittedWord(), "");
 }
 
+SUBORNO_TEST(ImeEngine, PruneLearntChoicesConflictingWithDictionary) {
+  ImeEngine ime;
+  ime.Dictionary().SetEntry("zqvrule", "পরীক্ষা-সংশোধিত");
+  ime.SetLearntChoices({{"zqvrule", "পরীক্ষা"}, {"otherkey", "অন্য"}});
+  const auto removed = ime.PruneLearntChoicesConflictingWithDictionary();
+  EXPECT_EQ(removed.size(), 1u);
+  EXPECT_EQ(removed[0], "zqvrule");
+  for (char c : std::string("zqvrule"))
+    ime.ProcessChar(c);
+  const auto cands = ime.BuildCandidates();
+  EXPECT_TRUE(!cands.empty());
+  EXPECT_EQ(cands[0], "পরীক্ষা-সংশোধিত");
+  ime.ProcessCancel();
+}
+
 SUBORNO_TEST(ImeEngine, UiSettingsClampingAndHelpers) {
   SettingsState st;
   st.idleOpacityPercent = 2;

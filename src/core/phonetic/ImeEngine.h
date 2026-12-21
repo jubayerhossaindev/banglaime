@@ -59,6 +59,11 @@ public:
   }
   void ClearLearntWords();
   void ClearCandidateChoices();
+  // Drop learnt choices that conflict with current dictionary entries and
+  // return their keys. Called after a dictionary reload caused by an
+  // explicit user edit, so an updated rule is not shadowed by the stale
+  // learnt value for the same key.
+  std::vector<std::string> PruneLearntChoicesConflictingWithDictionary();
   std::vector<std::string> PredictNextWords(std::string_view previousWordUtf8) const;
   const std::string &LastCommittedWord() const noexcept {
     return lastCommittedWord_;

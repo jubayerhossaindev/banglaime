@@ -61,6 +61,7 @@ class WindowAutomationProvider final : public IRawElementProviderSimple,
                                        public ISelectionItemProvider,
                                        public IExpandCollapseProvider,
                                        public IRangeValueProvider,
+                                       public IValueProvider,
                                        public IRawElementProviderHwndOverride {
 public:
   WindowAutomationProvider(HWND hwnd, std::wstring windowName,
@@ -92,6 +93,8 @@ public:
       *object = static_cast<IExpandCollapseProvider *>(this);
     } else if (riid == __uuidof(IRangeValueProvider) && CanRangeValue()) {
       *object = static_cast<IRangeValueProvider *>(this);
+    } else if (riid == __uuidof(IValueProvider) && CanValue()) {
+      *object = static_cast<IValueProvider *>(this);
     } else if (riid == __uuidof(IRawElementProviderHwndOverride) && IsRoot()) {
       *object = static_cast<IRawElementProviderHwndOverride *>(this);
     } else {
@@ -215,6 +218,12 @@ public:
       }
       if (hostPattern != nullptr) {
         *value = hostPattern;
+      } else if (patternId == UIA_ValuePatternId && CanValue()) {
+        // The native Edit host provider does not expose ValuePattern for
+        // these controls; supply it from the HWND text so screen readers
+        // can read (and, when editable, set) the value.
+        *value = static_cast<IValueProvider *>(this);
+        AddRef();
       }
       return S_OK;
     }
@@ -847,6 +856,11 @@ public:
     if (value == nullptr) {
       return E_POINTER;
     }
+    if (CanValue()) {
+      const LONG style = GetWindowLongW(Element()->hwnd, GWL_STYLE);
+      *value = (style & ES_READONLY) != 0 ? TRUE : FALSE;
+      return S_OK;
+    }
     if (!CanRangeValue()) {
       return UIA_E_ELEMENTNOTAVAILABLE;
     }
@@ -868,6 +882,40 @@ public:
 
   IFACEMETHODIMP get_SmallChange(double *value) override {
     return RangeProperty(value, &AccessibilityElement::rangeSmallChange);
+  }
+
+  // IValueProvider for native Edit children whose host provider omits
+  // ValuePattern. Value is read live from the HWND; SetValue writes back
+  // unless the control is read-only.
+  IFACEMETHODIMP SetValue(LPCWSTR value) override {
+    if (!CanValue()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!IsActionEnabled()) {
+      return UIA_E_ELEMENTNOTENABLED;
+    }
+    HWND edit = Element()->hwnd;
+    if ((GetWindowLongW(edit, GWL_STYLE) & ES_READONLY) != 0) {
+      return UIA_E_ELEMENTNOTENABLED;
+    }
+    return SetWindowTextW(edit, value != nullptr ? value : L"") ? S_OK : E_FAIL;
+  }
+
+  IFACEMETHODIMP get_Value(BSTR *value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = nullptr;
+    if (!CanValue()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    HWND edit = Element()->hwnd;
+    const int length = GetWindowTextLengthW(edit);
+    std::wstring text(static_cast<size_t>(std::max(length, 0)) + 1, L'\0');
+    const int copied = GetWindowTextW(edit, text.data(), static_cast<int>(text.size()));
+    text.resize(static_cast<size_t>(std::max(copied, 0)));
+    *value = SysAllocStringLen(text.data(), static_cast<UINT>(text.size()));
+    return *value != nullptr || text.empty() ? S_OK : E_OUTOFMEMORY;
   }
 
 private:
@@ -911,6 +959,12 @@ private:
     const AccessibilityElement *element = Element();
     return IsVirtualElement() && element->controlType == UIA_SliderControlTypeId &&
            element->rangeMaximum > element->rangeMinimum;
+  }
+
+  bool CanValue() const noexcept {
+    const AccessibilityElement *element = Element();
+    return element != nullptr && element->hwnd != nullptr &&
+           element->controlType == UIA_EditControlTypeId;
   }
 
   // A disabled element (or a disabled host window) must reject pattern
