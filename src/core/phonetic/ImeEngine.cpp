@@ -279,8 +279,7 @@ std::vector<std::string> ImeEngine::BuildCandidates() const {
     // keys. One slot is reserved for the raw keys below, so the raw
     // escape hatch is never pushed out of the list.
     const bool plainWordPrefix =
-        rawKeys_.size() >= 2 &&
-        std::all_of(rawKeys_.begin(), rawKeys_.end(), [](unsigned char c) {
+        rawKeys_.size() >= 2 && std::all_of(rawKeys_.begin(), rawKeys_.end(), [](unsigned char c) {
           return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
         });
     if (settings_.phoneticAutoCorrect && plainWordPrefix &&

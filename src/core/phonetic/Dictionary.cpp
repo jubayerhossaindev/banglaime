@@ -262,10 +262,9 @@ std::vector<std::string> AutoCorrectDictionary::FindKeysWithPrefix(std::string_v
   // Rank pointers into the index and copy only the winners, so a wide
   // prefix range does not allocate a string per matching key.
   std::vector<const std::string *> ranked;
-  auto it = std::lower_bound(sortedKeys_.begin(), sortedKeys_.end(), prefix,
-                             [](const std::string &key, std::string_view value) {
-                               return std::string_view(key) < value;
-                             });
+  auto it = std::lower_bound(
+      sortedKeys_.begin(), sortedKeys_.end(), prefix,
+      [](const std::string &key, std::string_view value) { return std::string_view(key) < value; });
   for (; it != sortedKeys_.end(); ++it) {
     if (!it->starts_with(prefix)) {
       break;
