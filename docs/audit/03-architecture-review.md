@@ -1,5 +1,7 @@
 # 03 — Architecture Review
 
+> **Archive নোট (২২ ডিসেম্বর ২০২৬):** এই নথি ১৪ ডিসেম্বর ২০২৬-এর audit snapshot। তখনকার tree-তে থাকা legacy প্রকল্প ও নামের উল্লেখ ঐতিহাসিক evidence হিসেবে রাখা হয়েছে; বর্তমান পণ্য **Suborno IME**, এবং এই উল্লেখগুলো বর্তমান architecture, কোডের উৎস বা attribution-এর দাবি নয়। নির্দিষ্ট file path/script নাম যাচাইযোগ্যতার জন্য অপরিবর্তিত; বাধ্যতামূলক license/attribution নথি এই হালনাগাদে ছোঁয়া হয়নি।
+
 ## বিকল্পের মূল্যায়ন
 
 - **Modular Monolith — নির্বাচিত:** একই installer/product ও release process রেখে engine, TSF adapter, UI এবং tests-কে আলাদা build targets করা যায়। IME-এর deployment/use case-এর সঙ্গে মেলে।
@@ -12,7 +14,7 @@
 
 ## বর্তমান সীমা
 
-বর্তমান CMake codebase modular-এর দিকে: `suborno_engine`, `SubornoTSF`, `Suborno` targets। কিন্তু engine API `src/` include root-এ, app TSF private source/header ব্যবহার করে; legacy TSF/VB parallel implementation। Root `BornoTSF.slnx` ও `BornoLite.sln` আলাদা product graph।
+বর্তমান CMake codebase modular-এর দিকে: `suborno_engine`, `SubornoTSF`, `Suborno` targets। কিন্তু engine API `src/` include root-এ, app TSF private source/header ব্যবহার করে; legacy TSF/VB parallel implementation। Legacy solution ফাইল দুটি (`BornoTSF.slnx`, `BornoLite.sln`) আলাদা product graph।
 
 ## নির্বাচিত boundary
 
