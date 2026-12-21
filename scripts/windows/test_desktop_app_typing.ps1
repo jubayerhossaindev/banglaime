@@ -587,10 +587,11 @@ function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
     throw "Avro Phonetic profile is required for the full-sentence .txt typing test."
   }
 
-  $inputText = "amar sOnar bangla ami tOmay valobashi "
-  # Avro's current transliteration rules map lowercase "valo" to "ভাল" and
-  # the final "y" to U+09DF ("য়"). Keep the expected output explicit so that
-  # this is a real behavioral assertion, not a self-confirming conversion.
+  $inputText = "amar sOnar bangla ami tOmay valobasi "
+  # Avro's current transliteration rules map lowercase "valo" to "ভাল", the
+  # final "y" to U+09DF ("য়"), and "si" (not "shi") to "সি". Keep the expected
+  # output explicit so that this is a real behavioral assertion, not a
+  # self-confirming conversion.
   $expectedText = "আমার সোনার বাংলা আমি তোমায় ভালবাসি "
   $artifactDirectory = Join-Path $env:RUNNER_TEMP "suborno-native-ui-audit\text-file-typing"
   New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
