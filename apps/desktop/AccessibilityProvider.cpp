@@ -215,8 +215,8 @@ public:
     if (IsRoot()) {
       if (direction == NavigateDirection_FirstChild || direction == NavigateDirection_LastChild) {
         const int index = direction == NavigateDirection_FirstChild
-                      ? FirstVirtualElementIndex()
-                      : LastVirtualElementIndex();
+                          ? FirstVirtualElementIndex()
+                          : LastVirtualElementIndex();
         return index >= 0 ? CreateElement(index, value) : S_OK;
       }
       return S_OK;
