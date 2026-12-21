@@ -16,23 +16,9 @@ add_executable(Suborno WIN32
   "${CMAKE_CURRENT_BINARY_DIR}/SubornoApp.rc"
 )
 
-# The origami স app icon is generated at build time from embedded PNG
-# renders of resources/icons/suborno.svg (text-only repository tooling
-# cannot commit the binary .ico). Tray, window and installer icons all
-# come from this one generated file.
-set(SUBORNO_ICON_PATH "${CMAKE_BINARY_DIR}/generated/suborno.ico")
-add_custom_command(
-  OUTPUT "${SUBORNO_ICON_PATH}"
-  COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass
-          -File "${CMAKE_SOURCE_DIR}/scripts/windows/generate_suborno_icon.ps1"
-          -OutputPath "${SUBORNO_ICON_PATH}"
-  DEPENDS "${CMAKE_SOURCE_DIR}/scripts/windows/generate_suborno_icon.ps1"
-          "${CMAKE_SOURCE_DIR}/resources/icons/suborno.svg"
-  COMMENT "Generating Suborno origami icon"
-  VERBATIM
-)
-add_custom_target(SubornoIcon DEPENDS "${SUBORNO_ICON_PATH}")
-file(TO_CMAKE_PATH "${SUBORNO_ICON_PATH}" SUBORNO_ICON_PATH_RC)
+# Tray, window and installer icons come from the one generated origami
+# স icon (see cmake/SubornoIcon.cmake).
+include("${CMAKE_SOURCE_DIR}/cmake/SubornoIcon.cmake")
 configure_file(SubornoApp.rc "${CMAKE_CURRENT_BINARY_DIR}/SubornoApp.rc" @ONLY)
 
 target_include_directories(Suborno PRIVATE

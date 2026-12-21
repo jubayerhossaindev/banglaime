@@ -5,7 +5,8 @@
 | Component / Source | Origin | License | Status |
 |---|---|---|---|
 | **Suborno IME** (`engine/*`, `platform/windows/tsf/*`, `apps/desktop/*`, `installer/windows/*`) | Original Suborno architecture + BornoTSF derivative work | **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** | PASS |
-| **BornoTSF** foundation (TSF structure, `BornoPhonetic`, `National`, `Probhat`, `DictionaryLoader`, icons) | Copyright (C) 2026 Jayed Ahsan Saad (`https://github.com/JayedAhsan/BornoTSF`) | `GPL-3.0-or-later` | PASS — attribution & copyright notices preserved |
+| **BornoTSF** foundation (TSF structure, `BornoPhonetic`, `National`, `Probhat`, `DictionaryLoader`, per-layout icons `resources/icons/{avro,borno,jatiyo,khipro,probhat}.ico`) | Copyright (C) 2026 Jayed Ahsan Saad (`https://github.com/JayedAhsan/BornoTSF`) | `GPL-3.0-or-later` | PASS — attribution & copyright notices preserved |
+| **Suborno origami স icon** (`resources/icons/suborno.svg`; `suborno.ico` generated at build time) | Original Suborno artwork; used for the desktop app/tray, TSF language-bar/profile and installer icons, replacing the former BornoTSF-derived `BornoTSF.ico` (removed) | `GPL-3.0-or-later` | PASS — per-icon provenance in `resources/icons/README.md` |
 | **cppAvroPhonetic** (`AvroPhonetic` transliteration rules) | Copyright (C) 2014-2015 Muhammad Mominul Huque, based on Avro Phonetic by Dr. Mehdi Hasan Khan / OmicronLab | `GPL-3.0-or-later` | PASS — copyright header preserved verbatim |
 | **Khipro MIM specification & engine** (`resources/layouts/bn-khipro.mim`, `KhiproEngine`) | Khipro Team (`bn-khipro.mim`) & BornoTSF `khipro-port` | `GPL-3.0-or-later` | PASS — attribution preserved |
 | **Auto-correct dictionary** (`resources/dictionaries/ac.json`) | BornoTSF / Avro community dictionary | `GPL-3.0-or-later` | PASS |

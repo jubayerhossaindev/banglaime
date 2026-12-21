@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <windows.h>
-#include "Define.h"
+#include "@CMAKE_CURRENT_SOURCE_DIR@/Define.h"
 
-IDIS_SUBORNO      ICON "../../../../resources/icons/BornoTSF.ico"
-IDI_IME_MODE_ON   ICON "../../../../resources/icons/BornoTSF.ico"
-IDI_ICON_BORNO    ICON "../../../../resources/icons/borno.ico"
-IDI_ICON_AVRO     ICON "../../../../resources/icons/avro.ico"
-IDI_ICON_KHIPRO   ICON "../../../../resources/icons/khipro.ico"
-IDI_ICON_JATIYO   ICON "../../../../resources/icons/jatiyo.ico"
-IDI_ICON_PROBHAT  ICON "../../../../resources/icons/probhat.ico"
+IDIS_SUBORNO      ICON "@SUBORNO_ICON_PATH_RC@"
+IDI_IME_MODE_ON   ICON "@SUBORNO_ICON_PATH_RC@"
+IDI_ICON_BORNO    ICON "@CMAKE_SOURCE_DIR@/resources/icons/borno.ico"
+IDI_ICON_AVRO     ICON "@CMAKE_SOURCE_DIR@/resources/icons/avro.ico"
+IDI_ICON_KHIPRO   ICON "@CMAKE_SOURCE_DIR@/resources/icons/khipro.ico"
+IDI_ICON_JATIYO   ICON "@CMAKE_SOURCE_DIR@/resources/icons/jatiyo.ico"
+IDI_ICON_PROBHAT  ICON "@CMAKE_SOURCE_DIR@/resources/icons/probhat.ico"
 
 1 VERSIONINFO
  FILEVERSION 1,0,8,0

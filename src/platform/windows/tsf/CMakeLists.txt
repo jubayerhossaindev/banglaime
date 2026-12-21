@@ -13,6 +13,14 @@ target_include_directories(suborno_tsf_support INTERFACE
   "${CMAKE_SOURCE_DIR}/src/core/phonetic"
 )
 
+# Language-bar / profile icons (IDIS_SUBORNO, IDI_IME_MODE_ON) use the
+# same generated origami স icon as the desktop app and installer (see
+# cmake/SubornoIcon.cmake); the per-layout icons stay as committed .ico
+# files. The .rc is configured into the binary directory so it can
+# reference the generated icon by absolute path.
+include("${CMAKE_SOURCE_DIR}/cmake/SubornoIcon.cmake")
+configure_file(SubornoTSF.rc "${CMAKE_CURRENT_BINARY_DIR}/SubornoTSF.rc" @ONLY)
+
 set(SUBORNO_TSF_SOURCES
   DllMain.cpp
   Globals.cpp
@@ -20,7 +28,7 @@ set(SUBORNO_TSF_SOURCES
   Server.cpp
   SettingsStore.cpp
   SubornoTSF.cpp
-  SubornoTSF.rc
+  "${CMAKE_CURRENT_BINARY_DIR}/SubornoTSF.rc"
   SubornoTSF.def
   "${CMAKE_SOURCE_DIR}/src/platform/windows/registry/RegKey.cpp"
   display/CandidateWindow.cpp
@@ -56,6 +64,7 @@ set_target_properties(SubornoTSF PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
 suborno_configure_cpp_target(SubornoTSF)
+add_dependencies(SubornoTSF SubornoIcon)
 
 # CI-only copy of the COM server with deterministic unregister failure
 # injection. It is EXCLUDE_FROM_ALL and is never installed or packaged.
@@ -72,6 +81,7 @@ set_target_properties(SubornoTSFFailureTest PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
 suborno_configure_cpp_target(SubornoTSFFailureTest)
+add_dependencies(SubornoTSFFailureTest SubornoIcon)
 
 # Exercise unregister failure propagation, partial cleanup, retry and
 # idempotency against the isolated failure-injection DLL.
@@ -102,6 +112,9 @@ install(FILES
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/resources/icons/"
   DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/icons"
   FILES_MATCHING PATTERN "*.ico"
+)
+install(FILES "${SUBORNO_ICON_PATH}"
+  DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/icons"
 )
 install(FILES
   "${CMAKE_SOURCE_DIR}/resources/fonts/NotoSansBengali.ttf"
