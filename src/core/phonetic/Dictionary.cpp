@@ -5,6 +5,7 @@
 #include "Dictionary.h"
 #include "Unicode.h"
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -150,8 +151,15 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
     if (pos != jsonContent.size()) {
       return false;
     }
+    std::vector<std::string> sortedKeys;
+    sortedKeys.reserve(parsed.size());
+    for (const auto &entry : parsed) {
+      sortedKeys.push_back(entry.first);
+    }
+    std::sort(sortedKeys.begin(), sortedKeys.end());
     std::unique_lock lock(mutex_);
     entries_ = std::move(parsed);
+    sortedKeys_ = std::move(sortedKeys);
     loaded_ = true;
     return true;
   };
@@ -206,6 +214,7 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
 void AutoCorrectDictionary::Clear() {
   std::unique_lock lock(mutex_);
   entries_.clear();
+  sortedKeys_.clear();
   loaded_ = false;
 }
 
@@ -234,8 +243,57 @@ bool AutoCorrectDictionary::ResolveAutoCorrect(std::string_view input, std::stri
 
 void AutoCorrectDictionary::SetEntry(std::string key, std::string value) {
   std::unique_lock lock(mutex_);
+  if (entries_.find(key) == entries_.end()) {
+    const auto it = std::lower_bound(sortedKeys_.begin(), sortedKeys_.end(), key);
+    sortedKeys_.insert(it, key);
+  }
   entries_[std::move(key)] = std::move(value);
   loaded_ = true;
+}
+
+std::vector<std::string> AutoCorrectDictionary::FindKeysWithPrefix(std::string_view prefix,
+                                                                   size_t maxResults) const {
+  std::vector<std::string> matches;
+  if (prefix.empty() || maxResults == 0) {
+    return matches;
+  }
+  std::shared_lock lock(mutex_);
+  // All keys with this prefix form one contiguous range in sortedKeys_.
+  // Rank pointers into the index and copy only the winners, so a wide
+  // prefix range does not allocate a string per matching key.
+  std::vector<const std::string *> ranked;
+  auto it = std::lower_bound(sortedKeys_.begin(), sortedKeys_.end(), prefix,
+                             [](const std::string &key, std::string_view value) {
+                               return std::string_view(key) < value;
+                             });
+  for (; it != sortedKeys_.end(); ++it) {
+    if (!it->starts_with(prefix)) {
+      break;
+    }
+    if (it->size() > prefix.size()) {
+      ranked.push_back(&*it);
+    }
+  }
+  // Closest completions first: shorter keys before longer ones, with
+  // lexicographic order as the deterministic tie-break.
+  const auto byRank = [](const std::string *a, const std::string *b) {
+    if (a->size() != b->size()) {
+      return a->size() < b->size();
+    }
+    return *a < *b;
+  };
+  if (ranked.size() > maxResults) {
+    std::partial_sort(ranked.begin(), ranked.begin() + static_cast<std::ptrdiff_t>(maxResults),
+                      ranked.end(), byRank);
+    ranked.resize(maxResults);
+  } else {
+    std::sort(ranked.begin(), ranked.end(), byRank);
+  }
+  matches.reserve(ranked.size());
+  for (const std::string *key : ranked) {
+    matches.push_back(*key);
+  }
+  return matches;
 }
 
 std::unordered_map<std::string, std::string> AutoCorrectDictionary::SnapshotEntries() const {

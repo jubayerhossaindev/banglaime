@@ -243,27 +243,63 @@ std::vector<std::string> ImeEngine::BuildCandidates() const {
   std::vector<std::string> candidates;
   if (rawKeys_.empty())
     return candidates;
+  candidates.reserve(kMaxCandidates);
 
-  auto pushUnique = [&](const std::string &rawItem) {
-    // Learnt choices persisted by older builds may hold precomposed forms.
-    const std::string item = unicode::NormalizeNuktaFormsUtf8(rawItem);
-    if (!item.empty() &&
+  // ConvertString output is already normalized; only learnt choices
+  // (persisted by older builds in precomposed form) need the pass.
+  auto pushUnique = [&](const std::string &rawItem, bool alreadyNormalized = false) {
+    const std::string item =
+        alreadyNormalized ? rawItem : unicode::NormalizeNuktaFormsUtf8(rawItem);
+    if (!item.empty() && candidates.size() < kMaxCandidates &&
         std::find(candidates.begin(), candidates.end(), item) == candidates.end()) {
       candidates.push_back(item);
     }
   };
 
-  // Promote previously learnt user choice first if present
+  // Ranking: learnt choice > exact rule conversion (auto-correct
+  // primary, then direct phonetic) > dictionary prefix completions >
+  // raw keys. The first entry is unchanged from the previous
+  // three-candidate behavior, so commit-on-space is unaffected.
   if (const auto it = learntChoices_.find(rawKeys_); it != learntChoices_.end()) {
     pushUnique(it->second);
   }
 
   const std::string primary = ConvertString(rawKeys_, true);
-  pushUnique(primary);
+  pushUnique(primary, true);
 
   if (IsPhoneticLayout(settings_.currentLayout)) {
     const std::string direct = ConvertString(rawKeys_, false);
-    pushUnique(direct);
+    pushUnique(direct, true);
+
+    // Dictionary prefix completions: entries whose key extends the raw
+    // keys (e.g. "wi" -> "wifi"), shown as their full conversion.
+    // Skipped for a single typed character (too noisy), when the user
+    // disabled auto-correct (the dictionary is the auto-correct
+    // dictionary), and for non-alphanumeric input such as emoticon
+    // keys. One slot is reserved for the raw keys below, so the raw
+    // escape hatch is never pushed out of the list.
+    const bool plainWordPrefix =
+        rawKeys_.size() >= 2 &&
+        std::all_of(rawKeys_.begin(), rawKeys_.end(), [](unsigned char c) {
+          return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        });
+    if (settings_.phoneticAutoCorrect && plainWordPrefix &&
+        candidates.size() + 1 < kMaxCandidates) {
+      // Ask for more keys than there are slots: some convert to a
+      // candidate already listed and are dropped as duplicates.
+      constexpr size_t kPrefixKeysToConsider = 16;
+      for (const std::string &key : dict_.FindKeysWithPrefix(rawKeys_, kPrefixKeysToConsider)) {
+        if (candidates.size() + 1 >= kMaxCandidates) {
+          break;
+        }
+        const bool plainKey = std::all_of(key.begin(), key.end(), [](unsigned char c) {
+          return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        });
+        if (plainKey) {
+          pushUnique(ConvertString(key, true), true);
+        }
+      }
+    }
     pushUnique(rawKeys_);
   }
   return candidates;
