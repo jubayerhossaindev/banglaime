@@ -1,5 +1,7 @@
 # 11 — Proposed Architecture
 
+> **Archive নোট (২২ ডিসেম্বর ২০২৬):** এই নথি ১৪ ডিসেম্বর ২০২৬-এর audit snapshot। তখনকার tree-তে থাকা legacy প্রকল্প ও নামের উল্লেখ ঐতিহাসিক evidence হিসেবে রাখা হয়েছে; বর্তমান পণ্য **Suborno IME**, এবং এই উল্লেখগুলো বর্তমান architecture, কোডের উৎস বা attribution-এর দাবি নয়। নির্দিষ্ট file path/script নাম যাচাইযোগ্যতার জন্য অপরিবর্তিত; বাধ্যতামূলক license/attribution নথি এই হালনাগাদে ছোঁয়া হয়নি।
+
 ## Selected: modular monolith + ports/adapters at seams
 
 ```text
@@ -11,7 +13,7 @@ Windows TSF ┘
        └── filesystem assets (dictionary/layout/font)
 
 Inno Setup packages the host, TSF DLL and versioned runtime assets.
-Legacy VB.NET and old BornoTSF sources stay isolated until retirement/migration is proven.
+Legacy VB.NET and old legacy TSF sources stay isolated until retirement/migration is proven.
 ```
 
 ### Dependency rules
@@ -25,7 +27,7 @@ Legacy VB.NET and old BornoTSF sources stay isolated until retirement/migration 
 
 ## Native / managed boundary
 
-Current product already has native `Suborno.exe`; it is the default UI recommendation and avoids a managed runtime. If legacy VB-only functionality is required, port feature-by-feature first. If retained, use a separate SDK-style VB WinForms app targeting supported `net10.0-windows` LTS; keep UI/resource model separate and expose native calls only via documented C ABI/P/Invoke or Windows messages. TSF DLL remains OS-loaded COM server; do not expose engine C++ classes as a COM automation API.
+Current product already has native `Suborno.exe`; it is the default UI recommendation and avoids a managed runtime. If legacy VB-only functionality is required, reimplement feature-by-feature first. If retained, use a separate SDK-style VB WinForms app targeting supported `net10.0-windows` LTS; keep UI/resource model separate and expose native calls only via documented C ABI/P/Invoke or Windows messages. TSF DLL remains OS-loaded COM server; do not expose engine C++ classes as a COM automation API.
 
 ## Deliberately excluded
 

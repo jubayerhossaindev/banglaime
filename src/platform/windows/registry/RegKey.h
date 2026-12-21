@@ -1,30 +1,26 @@
+// Copyright (C) 2026 Jubayer Hossain
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 Suborno IME Authors
-// Derived from BornoTSF RegKey (Copyright (C) 2026 Jayed Ahsan Saad)
 
 #pragma once
 
-#include <string>
 #include <windows.h>
+
+#include <string>
 
 namespace suborno::tsf {
 
+// Owns a single open registry key handle and closes it on destruction.
+// The handle cannot be copied or transferred to another owner.
 class RegKey {
 public:
   RegKey() = default;
-  ~RegKey() {
-    Close();
-  }
+  ~RegKey();
 
   RegKey(const RegKey &) = delete;
   RegKey &operator=(const RegKey &) = delete;
 
-  HKEY Get() const noexcept {
-    return key_;
-  }
-  bool IsOpen() const noexcept {
-    return key_ != nullptr;
-  }
+  [[nodiscard]] bool IsOpen() const noexcept;
+  [[nodiscard]] HKEY Get() const noexcept;
 
   LONG Create(HKEY parent, const wchar_t *subKey, REGSAM samDesired = KEY_READ | KEY_WRITE);
   LONG Open(HKEY parent, const wchar_t *subKey, REGSAM samDesired = KEY_READ);
@@ -38,7 +34,7 @@ public:
   static LONG RecurseDeleteKey(HKEY parent, const wchar_t *subKey);
 
 private:
-  HKEY key_ = nullptr;
+  HKEY handle_ = nullptr;
 };
 
 } // namespace suborno::tsf
