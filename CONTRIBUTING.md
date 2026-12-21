@@ -7,7 +7,7 @@ Thank you for contributing to **Suborno IME**. All contributions must preserve c
 1. **License & SPDX Headers**:
    - Every new C++, header, `.rc`, `.iss`, or build file must carry:
      `// SPDX-License-Identifier: GPL-3.0-or-later` (or `; SPDX-License-Identifier: GPL-3.0-or-later` in `.iss`).
-   - Never strip upstream copyright notices or third-party attributions (`BornoTSF`, `cppAvroPhonetic`, `bn-khipro.mim`).
+   - Never strip upstream copyright notices or third-party attributions (see `docs/LICENSE_COMPLIANCE.md` for the full attribution list).
 2. **Engine Separation**:
    - Keep `engine/` 100% portable C++23 with zero `<windows.h>` includes so unit and golden-corpus tests compile and run cleanly on both Windows MSVC and Linux `g++`/`clang++`.
    - Put TSF/COM code in `platform/windows/tsf/` and host UI code in `apps/desktop/`.

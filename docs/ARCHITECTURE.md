@@ -32,7 +32,7 @@ Suborno IME separates **pure Bangla Unicode text processing** from **Windows TSF
 +-------------------------------------------------------------------+
 ```
 
-## 2. Key Architectural Improvements Over BornoTSF
+## 2. Key Architectural Features
 
 1. **Zero External Third-Party Dependencies**: Replaced `boost::wregex` in `National` and `Probhat` with a fast deterministic C++23 Unicode longest-match & Bengali kar/reph/phala reordering engine (`FixedLayouts.cpp`).
 2. **Testable Portable Core (`engine/`)**: All Bangla phonetic transliteration, fixed layout mapping, Khipro MIM state machine, Unicode grapheme cluster handling, dictionary lookup, and composition state transitions compile cleanly with both MSVC (`/std:c++23`) and GCC (`g++ -std=c++23`) without Windows headers.
@@ -47,7 +47,7 @@ Suborno IME separates **pure Bangla Unicode text processing** from **Windows TSF
 - **Language ID**: `TEXTSERVICE_LANGID` resolves to English (United States), `0x0409`. All five Suborno TSF profiles are registered only under this existing Windows language.
 - **Keyboard mapping**: The built-in English (US) keyboard HKL is used for physical-key translation. It does not install or register any additional Windows language.
 - **Registration scope**: Registration, profile-state inspection, and unregistration operate only on the five Suborno profiles under `0x0409`; no cross-language migration or legacy-language cleanup is performed.
-- **Profile GUIDs** (five independent TSF profiles, same model as BornoTSF):
+- **Profile GUIDs** (five independent TSF profiles):
   - Borno Phonetic: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`
   - Avro Phonetic: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}`
   - Khipro: `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}`

@@ -11,7 +11,7 @@
 | **Auto-correct dictionary** (`resources/dictionaries/ac.json`) | BornoTSF / Avro community dictionary | `GPL-3.0-or-later` | PASS |
 | **Standard C++23 STL & Windows SDK headers** | System / Toolchain libraries | System Library Exception under GPLv3 Section 1 | PASS |
 | **Noto Sans Bengali** (`resources/fonts/NotoSansBengali.ttf`) | Google Fonts / Noto Project Authors | SIL Open Font License 1.1 (`resources/fonts/OFL.txt`) | PASS — original license included |
-| **Boost (`boost::regex`)** | Previously required by BornoTSF | **Removed** (replaced with zero-dependency C++23 implementation) | NOT APPLICABLE |
+| **Boost (`boost::regex`)** | Previously required by the upstream codebase | **Removed** (replaced with zero-dependency C++23 implementation) | NOT APPLICABLE |
 
 ---
 

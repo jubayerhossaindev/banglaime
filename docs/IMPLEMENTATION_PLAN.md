@@ -4,7 +4,7 @@ This plan separates source implementation from successful platform verification.
 
 | Phase | Scope | Source status | Verification status |
 |---|---|---|---|
-| 1–4 | Workspace, BornoTSF audit, GPL attribution and architecture | Implemented | PASS (documented audit) |
+| 1–4 | Workspace, upstream-source audit, GPL attribution and architecture | Implemented | PASS (documented audit) |
 | 5–8 | Portable C++23 engine, Unicode, phonetic layouts, Khipro and dictionaries | Implemented | PASS: Linux CI 23/23 |
 | 9–11 | Windows TSF/COM DLL and native Win32 host | Implemented | PASS: MSVC x64 build, CTest, COM exports and tray lifecycle (run #19) |
 | 12 | Inno Setup x64 packaging and build scripts | Implemented | PASS: installer build, silent install and uninstall (run #19) |
