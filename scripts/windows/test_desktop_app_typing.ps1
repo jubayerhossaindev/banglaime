@@ -590,6 +590,23 @@ function Get-CodepointList([string]$Text) {
   return (($Text.ToCharArray() | ForEach-Object { "U+{0:X4}" -f [int]$_ }) -join " ")
 }
 
+function Get-Sha256Hex([string]$File) {
+  # .NET SHA256 directly: the Get-FileHash cmdlet lives in the
+  # Microsoft.PowerShell.Utility module, which was not discoverable in the
+  # Top Bar E2E step's PowerShell session on the CI runner (seen in CI:
+  # "The term 'Get-FileHash' is not recognized"). Returns the same uppercase
+  # hex string Get-FileHash -Algorithm SHA256 would report.
+  $sha256 = [Security.Cryptography.SHA256]::Create()
+  $stream = [IO.File]::OpenRead($File)
+  try {
+    $hashBytes = $sha256.ComputeHash($stream)
+  } finally {
+    $stream.Dispose()
+    $sha256.Dispose()
+  }
+  return ([BitConverter]::ToString($hashBytes)).Replace("-", "")
+}
+
 # Full-sentence typing case used in every desktop app below (WordPad, Chrome,
 # Edge, VS Code, Windows Terminal, Word). The expected
 # text is built from explicit codepoints so it is exactly
@@ -755,7 +772,7 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
       $actual = if ($null -eq $savedText) { "<empty or unreadable>" } else { $savedText }
       throw "$Label .txt typing mismatch. Expected '$expectedText' (codepoints: $(Get-CodepointList $expectedText)); got '$actual' (codepoints: $(Get-CodepointList $actual))."
     }
-    $savedHash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    $savedHash = Get-Sha256Hex $file
     Assert-TxtFileBytesExact -File $file -ExpectedText $expectedText -Label $Label
     Write-Host "[PASS] New .txt file saved as $encodingLabel with exact $ProfileName Bengali Unicode text (byte-exact UTF-8)."
     Write-TopbarProgress "$Label .txt test: exact text and strict UTF-8 validation PASS."
@@ -816,7 +833,7 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
       throw "Reopened Notepad .txt content mismatch ($Label). Expected '$expectedText' (codepoints: $(Get-CodepointList $expectedText)); copied '$actual' (codepoints: $(Get-CodepointList $actual))."
     }
 
-    $reopenedHash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    $reopenedHash = Get-Sha256Hex $file
     if ($reopenedHash -cne $savedHash) {
       throw "The .txt file changed after reopen/readback; saved hash $savedHash, reopened hash $reopenedHash."
     }
