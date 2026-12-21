@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Native Restart Manager helper used for in-place Suborno upgrades/replacements.
 // It fails closed when an active process still maps a Suborno TSF DLL. During
-// explicit uninstall (--rename-dlls-for-uninstall) it renames each already
-// unregistered TSF DLL to a unique *.dll.delete-<random> name, deletes it
+// explicit uninstall (--rename-dlls-for-uninstall) it moves each already
+// unregistered TSF DLL out of the install directory to a unique
+// *.dll.delete-<random> name (in %TEMP% when on the same volume, otherwise
+// beside the install directory, otherwise renamed in place), deletes it
 // immediately when possible, and otherwise queues only that unique name for
 // deletion at the next restart, so the original DLL name is free at once and
 // reinstalling before a restart can never lose the new DLL to a stale
@@ -324,22 +326,37 @@ DWORD DeleteSubornoTsfDlls(const std::filesystem::path &directory) {
   return ERROR_SUCCESS;
 }
 
-// Builds a collision-free sibling name: <filename>.delete-<pid>-<tick>-<n>.
-// The unique name is what may be queued for restart deletion; it can never
-// match a future installed file, unlike the original versioned DLL name.
-std::filesystem::path UniqueDeleteName(const std::filesystem::path &filePath,
+// Builds a collision-free unique name in the given directory:
+// <filename>.delete-<pid>-<tick>-<n>. The unique name is what may be queued
+// for restart deletion; it can never match a future installed file, unlike
+// the original versioned DLL name.
+std::filesystem::path UniqueDeleteName(const std::filesystem::path &directory,
+                                       const std::filesystem::path &filePath,
                                        unsigned int counter) {
   const std::wstring suffix = L".delete-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
                               std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(counter);
-  std::filesystem::path renamed = filePath;
+  std::filesystem::path renamed = directory / filePath.filename();
   renamed += suffix;
   return renamed;
+}
+
+// The uninstaller's %TEMP% directory, or an empty path when unavailable.
+std::filesystem::path TempDirectory() {
+  std::vector<WCHAR> buffer(MAX_PATH + 1);
+  const DWORD length = GetTempPathW(static_cast<DWORD>(buffer.size()), buffer.data());
+  if (length == 0 || length >= buffer.size()) {
+    return {};
+  }
+  return std::filesystem::path(std::wstring(buffer.data(), length));
 }
 
 // Best-effort sweep of renamed leftovers from an earlier uninstall whose
 // restart has not happened yet. Files still mapped stay queued under their
 // unique names; anything deletable now is removed so nothing accumulates.
 void SweepRenamedLeftovers(const std::filesystem::path &directory) {
+  if (directory.empty()) {
+    return;
+  }
   std::error_code error;
   std::filesystem::directory_iterator iterator(directory, error);
   if (error) {
@@ -367,8 +384,11 @@ void SweepRenamedLeftovers(const std::filesystem::path &directory) {
 
 // Uninstall path (BUG-020/028): the TSF server is already unregistered, so no
 // new process can map these DLLs. A mapped DLL cannot be deleted but can be
-// renamed within the same directory; after the rename the original name is
-// free immediately, which is what makes reinstall without a restart safe.
+// renamed on the same volume. Moving it out of the install directory (to
+// %TEMP%, or beside the install directory when %TEMP% is on another volume)
+// leaves the install directory empty; renaming in place is the last
+// fallback. After the move the original name is free immediately, which is
+// what makes reinstall without a restart safe.
 DWORD RenameDllsForUninstall(const std::filesystem::path &directory) {
   std::vector<std::wstring> filePaths;
   DWORD status = FindSubornoTsfDlls(directory, filePaths);
@@ -377,32 +397,57 @@ DWORD RenameDllsForUninstall(const std::filesystem::path &directory) {
   }
 
   SweepRenamedLeftovers(directory);
+  SweepRenamedLeftovers(TempDirectory());
+  SweepRenamedLeftovers(directory.parent_path());
 
-  bool queuedAnyForRestart = false;
+  bool queuedInPlaceForRestart = false;
   unsigned int counter = 0;
   for (const std::wstring &filePath : filePaths) {
     const std::filesystem::path original(filePath);
+    // Candidate destinations, best first: %TEMP% keeps the leftover out of
+    // sight, the install directory's parent is guaranteed to be on the same
+    // volume (a mapped image can only be renamed within one volume), and
+    // renaming in place always works as the last resort.
+    std::vector<std::filesystem::path> destinations;
+    const std::filesystem::path tempDirectory = TempDirectory();
+    if (!tempDirectory.empty()) {
+      destinations.push_back(tempDirectory);
+    }
+    if (!directory.parent_path().empty()) {
+      destinations.push_back(directory.parent_path());
+    }
+    destinations.push_back(directory);
+
     std::filesystem::path renamed;
     bool renamedOk = false;
-    for (unsigned int attempt = 0; attempt < 16 && !renamedOk; ++attempt) {
-      renamed = UniqueDeleteName(original, counter++);
-      std::error_code error;
-      if (std::filesystem::exists(renamed, error)) {
-        continue;
+    DWORD renameError = ERROR_SUCCESS;
+    for (const std::filesystem::path &destination : destinations) {
+      for (unsigned int attempt = 0; attempt < 16 && !renamedOk; ++attempt) {
+        renamed = UniqueDeleteName(destination, original, counter++);
+        std::error_code error;
+        if (std::filesystem::exists(renamed, error)) {
+          continue;
+        }
+        // MoveFileExW without REPLACE_EXISTING or COPY_ALLOWED: a mapped
+        // image can be renamed on the same volume even though it cannot be
+        // deleted. Cross-volume moves fail with ERROR_NOT_SAME_DEVICE and
+        // fall through to the next destination.
+        renamedOk = MoveFileExW(original.c_str(), renamed.c_str(), 0) != FALSE;
+        if (!renamedOk) {
+          renameError = GetLastError();
+          if (renameError != ERROR_ALREADY_EXISTS && renameError != ERROR_FILE_EXISTS) {
+            break;
+          }
+        }
       }
-      // MoveFileExW without REPLACE_EXISTING: a mapped image can be renamed
-      // in the same directory even though it cannot be deleted.
-      renamedOk = MoveFileExW(original.c_str(), renamed.c_str(), 0) != FALSE;
-      if (!renamedOk && GetLastError() != ERROR_ALREADY_EXISTS &&
-          GetLastError() != ERROR_FILE_EXISTS) {
+      if (renamedOk) {
         break;
       }
     }
     if (!renamedOk) {
-      const DWORD error = GetLastError();
-      std::wcerr << L"Could not rename TSF DLL for uninstall: " << filePath << L" (" << error
+      std::wcerr << L"Could not rename TSF DLL for uninstall: " << filePath << L" (" << renameError
                  << L")\n";
-      return error == ERROR_SUCCESS ? ERROR_ACCESS_DENIED : error;
+      return renameError == ERROR_SUCCESS ? ERROR_ACCESS_DENIED : renameError;
     }
     std::wcout << L"Renamed unregistered TSF DLL for removal: " << filePath << L" -> "
                << renamed.native() << L"\n";
@@ -436,12 +481,14 @@ DWORD RenameDllsForUninstall(const std::filesystem::path &directory) {
       }
       return error == ERROR_SUCCESS ? ERROR_ACCESS_DENIED : error;
     }
-    queuedAnyForRestart = true;
+    if (renamed.parent_path() == directory) {
+      queuedInPlaceForRestart = true;
+    }
     std::wcout << L"Queued renamed TSF DLL for deletion at next restart: " << renamed.native()
                << L"\n";
   }
 
-  if (queuedAnyForRestart) {
+  if (queuedInPlaceForRestart) {
     // Queue the install directory itself after the renamed files (pending
     // operations run in order at boot). If Suborno is reinstalled into the
     // same directory before the restart, the directory is non-empty and

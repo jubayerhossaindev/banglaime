@@ -688,7 +688,7 @@ begin
   Result := True;
 end;
 
-procedure SweepRenamedTsfDllLeftovers();
+procedure SweepRenamedTsfDllLeftoversIn(const Directory: String);
 var
   FindRec: TFindRec;
   LeftoverPath: String;
@@ -698,15 +698,19 @@ begin
   { Final sweep after all program files are gone: a renamed leftover whose
     mapping process has since released the handle can be deleted right now
     instead of waiting for the queued restart deletion. Anything still
-    mapped stays under its unique queued name, which is safe by design. }
+    mapped stays under its unique queued name, which is safe by design.
+    The helper moves leftovers to %TEMP% (or beside the install directory
+    when %TEMP% is on another volume), so sweep those places too. }
+  if Directory = '' then
+    Exit;
   for Attempt := 1 to 20 do
   begin
     Remaining := False;
-    if FindFirst(ExpandConstant('{app}\SubornoTSF*.dll.delete-*'), FindRec) then
+    if FindFirst(AddBackslash(Directory) + 'SubornoTSF*.dll.delete-*', FindRec) then
     begin
       try
         repeat
-          LeftoverPath := ExpandConstant('{app}\') + FindRec.Name;
+          LeftoverPath := AddBackslash(Directory) + FindRec.Name;
           if DeleteFile(LeftoverPath) then
             Log('Removed renamed Suborno TSF DLL leftover immediately: ' + LeftoverPath)
           else
@@ -729,7 +733,9 @@ begin
   if CurUninstallStep <> usPostUninstall then
     Exit;
 
-  SweepRenamedTsfDllLeftovers();
+  SweepRenamedTsfDllLeftoversIn(ExpandConstant('{app}'));
+  SweepRenamedTsfDllLeftoversIn(ExpandConstant('{%TEMP}'));
+  SweepRenamedTsfDllLeftoversIn(ExtractFileDir(ExpandConstant('{app}')));
 
   { BUG-020/028 policy: the helper already renamed the DLL to a unique
     *.dll.delete-<random> name before file removal. If that unique name is

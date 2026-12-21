@@ -78,20 +78,21 @@ try {
     }
   }
 
-  # BUG-020/028 contract: the helper renames the unregistered, still-mapped
-  # DLL to a unique *.dll.delete-<random> name before file removal. The
-  # original name must be free immediately so Suborno can be reinstalled
-  # without a restart, and only the unique renamed name may be queued in
-  # PendingFileRenameOperations -- never the original DLL name, which a
-  # same-version reinstall would reuse.
+  # BUG-020/028 contract: the helper moves the unregistered, still-mapped
+  # DLL out of the install directory to a unique *.dll.delete-<random> name
+  # (%TEMP%, or beside the install directory when %TEMP% is on another
+  # volume; in place only as a last resort). The original name must be free
+  # immediately so Suborno can be reinstalled without a restart, the install
+  # directory must hold no DLL leftover, and only the unique renamed name
+  # may be queued in PendingFileRenameOperations -- never the original DLL
+  # name, which a same-version reinstall would reuse.
   if (Test-Path -LiteralPath $dllPath) {
     throw "The original TSF DLL name still exists after uninstall; reinstall without a restart would collide with it: $dllPath"
   }
-  $renamedDlls = @(Get-ChildItem -LiteralPath $installDir -Filter "SubornoTSF-1.0.8.dll.delete-*" -File -ErrorAction SilentlyContinue)
-  if ($renamedDlls.Count -ne 1) {
-    throw "Expected exactly one renamed TSF DLL leftover (SubornoTSF-1.0.8.dll.delete-*), found $($renamedDlls.Count)."
+  $installLeftovers = @(Get-ChildItem -LiteralPath $installDir -Filter "SubornoTSF*.dll*" -File -ErrorAction SilentlyContinue)
+  if ($installLeftovers.Count -ne 0) {
+    throw "TSF DLL leftovers remain in the installation directory after uninstall: $($installLeftovers.Name -join ', ')"
   }
-  $renamedDllPath = $renamedDlls[0].FullName
 
   $pending = Get-ItemProperty -LiteralPath $pendingOperationsKey -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue
   $pendingEntries = if ($pending) { @($pending.PendingFileRenameOperations) } else { @() }
@@ -107,9 +108,16 @@ try {
   if ($queuedDeleteSources -contains $dllPath) {
     throw "The original DLL name is queued in PendingFileRenameOperations; a reinstall before restart would lose its new DLL."
   }
-  if (-not ($queuedDeleteSources -contains $renamedDllPath)) {
-    throw "The renamed TSF DLL leftover is not queued for deletion at the next restart: $renamedDllPath"
+  $queuedRenamed = @($queuedDeleteSources | Where-Object {
+    [IO.Path]::GetFileName($_) -like "SubornoTSF-1.0.8.dll.delete-*"
+  })
+  if ($queuedRenamed.Count -ne 1) {
+    throw "Expected exactly one queued renamed TSF DLL leftover (SubornoTSF-1.0.8.dll.delete-*), found $($queuedRenamed.Count): $($queuedRenamed -join ', ')"
   }
+  if (-not (Test-Path -LiteralPath $queuedRenamed[0])) {
+    throw "The queued renamed TSF DLL leftover does not exist: $($queuedRenamed[0])"
+  }
+  Write-Host "[PASS] Renamed leftover is queued outside the installation directory: $($queuedRenamed[0])"
 
   Write-Host "[PASS] Silent uninstall completed while the TSF DLL was still mapped."
   Write-Host "[PASS] Lock-holder remained alive; no unrelated process was terminated."
