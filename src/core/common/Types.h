@@ -1,10 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
-// Derived in part from BornoTSF (Copyright (C) 2026 Jayed Ahsan Saad)
+//
+// Shared vocabulary for the Suborno engine: the identifiers that name a
+// keyboard layout, a visual theme and the various user-facing modes, the
+// persisted settings record, the result of feeding one key through a
+// composition session, and the small pure helpers that label those values
+// for the UI and repair a settings record read back from storage.
+//
+// The numeric values of every enumerator below are part of the on-disk
+// settings format. They must never be renumbered; new values are appended
+// with fresh numbers instead.
 
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -12,19 +23,25 @@
 
 namespace suborno::engine {
 
+// Which keyboard layout produces Bangla text. The gaps in the numbering are
+// historical: retired layouts keep their numbers reserved so that an old
+// settings file can never be misread as a different layout.
 enum class LayoutId : uint32_t {
-  BornoPhonetic = 1,
-  Khipro = 2,
-  AvroPhonetic = 3,
-  National = 5,
-  Probhat = 6,
+  BornoPhonetic = 1, // Roman-letter phonetic typing, Borno flavour
+  Khipro = 2,        // Fixed layout
+  AvroPhonetic = 3,  // Roman-letter phonetic typing, Avro flavour
+  National = 5,      // Fixed layout (Jatiyo)
+  Probhat = 6,       // Fixed layout
 };
 
+// Order in which a pre-base vowel sign (kar) is keyed relative to its
+// consonant in the fixed layouts.
 enum class TypingStyle : uint32_t {
-  Normal = 0,      // Modern Unicode post-base kar order
-  Traditional = 1, // Pre-base kar reordering (ি, ে, ৈ typed before consonant)
+  Normal = 0,      // Consonant first, then the kar (Unicode logical order)
+  Traditional = 1, // Kar keyed before its consonant, as on a typewriter
 };
 
+// Colour scheme for the candidate window and the floating topbar.
 enum class ThemeId : uint32_t {
   Default = 0,
   Air = 1,
@@ -38,22 +55,28 @@ enum class ThemeId : uint32_t {
   Silk = 9,
 };
 
+// Input mode the IME starts in when a session begins.
 enum class StartAsMode : uint32_t {
-  LastState = 0,
+  LastState = 0, // Whatever mode was active when the session last ended
   English = 1,
   Bangla = 2,
 };
 
+// Whether the Bangla/English toggle is shared by every application or kept
+// separately per application. Persisted for compatibility; see
+// ClampSettings, which always normalises this to Global.
 enum class SwitchingMode : uint32_t {
   PerApp = 0,
   Global = 1,
 };
 
+// Direction in which the candidate list grows.
 enum class CandidateOrientation : uint32_t {
   Vertical = 0,
   Horizontal = 1,
 };
 
+// Key combination the user can assign to cycle through the enabled layouts.
 enum class LayoutShortcut : uint32_t {
   F1 = 0,
   F2 = 1,
@@ -67,23 +90,25 @@ enum class LayoutShortcut : uint32_t {
   CtrlAltB = 9,
 };
 
+// Everything the settings UI can change, in one plain record. The defaults
+// here are what a first run (or a deleted settings file) starts from, and
+// the field order is relied on by aggregate initialisation at call sites,
+// so fields are only ever appended within their group.
 struct SettingsState {
-  // Core layout & IME state
   LayoutId currentLayout = LayoutId::BornoPhonetic;
   TypingStyle typingStyle = TypingStyle::Normal;
   bool phoneticAutoCorrect = true;
   bool imeEnabled = true;
+  // Layouts offered for cycling, in cycle order.
   std::vector<LayoutId> enabledLayouts = {
       LayoutId::BornoPhonetic, LayoutId::AvroPhonetic, LayoutId::Khipro,
       LayoutId::National,      LayoutId::Probhat,
   };
 
-  // General tab
   bool rememberLastLayout = true;
   StartAsMode startAs = StartAsMode::LastState;
   SwitchingMode switchingMode = SwitchingMode::Global;
 
-  // Interface tab
   ThemeId theme = ThemeId::Default;
   bool showCandidateWindow = true;
   bool nextWordPrediction = true;
@@ -94,15 +119,13 @@ struct SettingsState {
   bool followMousePointer = true;
   bool rememberTopbarPosition = true;
 
-  // Topbar tab & persisted geometry
   bool topbarVisible = true;
-  int32_t topbarX = -1;
+  int32_t topbarX = -1; // -1: no remembered position yet
   int32_t topbarY = -1;
   bool enableIdleDimming = true;
   int32_t idleOpacityPercent = 50;
   int32_t idleTimeSeconds = 10;
 
-  // Input tab
   LayoutShortcut layoutShortcut = LayoutShortcut::F10;
   bool disableEncodingShortcut = false;
   bool mapNumpadToBanglaNumbers = true;
@@ -111,6 +134,11 @@ struct SettingsState {
   bool selectCandidateWithNumbers = true;
 };
 
+// Outcome of offering one keystroke to the composition engine. All text is
+// UTF-8. `handled` says the key was consumed; `composing` says an unfinished
+// composition is on screen; `committedUtf8` is finalised text the host
+// should insert, while `composedUtf8` is the in-progress preview and
+// `candidatesUtf8` the alternatives for it.
 struct CompositionUpdate {
   bool handled = false;
   bool composing = false;
@@ -120,206 +148,168 @@ struct CompositionUpdate {
   std::vector<std::string> candidatesUtf8;
 };
 
-inline const char *LayoutDisplayName(LayoutId id) noexcept {
-  switch (id) {
-  case LayoutId::BornoPhonetic:
-    return "Borno Phonetic";
-  case LayoutId::AvroPhonetic:
-    return "Avro Phonetic";
-  case LayoutId::Khipro:
-    return "Khipro";
-  case LayoutId::National:
-    return "National (Jatiyo)";
-  case LayoutId::Probhat:
-    return "Probhat";
-  default:
-    return "Borno Phonetic";
+namespace detail {
+
+// Label lookup for enumerations whose values run contiguously from zero:
+// the label sits at the index equal to the enumerator's numeric value, and
+// any value outside the table (for example one written by a newer build)
+// falls back to `fallback`.
+template <typename Enum, std::size_t Count>
+constexpr const char *LabelAt(const std::array<const char *, Count> &labels, Enum value,
+                              const char *fallback) noexcept {
+  const auto index = static_cast<std::size_t>(static_cast<uint32_t>(value));
+  return index < Count ? labels[index] : fallback;
+}
+
+// Label lookup for enumerations with gaps in their numbering, where each
+// label is paired with the exact value it belongs to.
+template <typename Enum, std::size_t Count>
+constexpr const char *LabelFor(const std::array<std::pair<Enum, const char *>, Count> &entries,
+                               Enum value, const char *fallback) noexcept {
+  for (const auto &[candidate, label] : entries) {
+    if (candidate == value) {
+      return label;
+    }
   }
+  return fallback;
+}
+
+} // namespace detail
+
+inline const char *LayoutDisplayName(LayoutId id) noexcept {
+  constexpr std::array<std::pair<LayoutId, const char *>, 5> kNames{{
+      {LayoutId::BornoPhonetic, "Borno Phonetic"},
+      {LayoutId::AvroPhonetic, "Avro Phonetic"},
+      {LayoutId::Khipro, "Khipro"},
+      {LayoutId::National, "National (Jatiyo)"},
+      {LayoutId::Probhat, "Probhat"},
+  }};
+  return detail::LabelFor(kNames, id, "Borno Phonetic");
 }
 
 inline const char *LayoutShortName(LayoutId id) noexcept {
-  switch (id) {
-  case LayoutId::BornoPhonetic:
-    return "Borno";
-  case LayoutId::AvroPhonetic:
-    return "Avro";
-  case LayoutId::Khipro:
-    return "Khipro";
-  case LayoutId::National:
-    return "National";
-  case LayoutId::Probhat:
-    return "Probhat";
-  default:
-    return "Borno";
-  }
+  constexpr std::array<std::pair<LayoutId, const char *>, 5> kNames{{
+      {LayoutId::BornoPhonetic, "Borno"},
+      {LayoutId::AvroPhonetic, "Avro"},
+      {LayoutId::Khipro, "Khipro"},
+      {LayoutId::National, "National"},
+      {LayoutId::Probhat, "Probhat"},
+  }};
+  return detail::LabelFor(kNames, id, "Borno");
 }
 
 inline const char *ThemeDisplayName(ThemeId id) noexcept {
-  switch (id) {
-  case ThemeId::Default:
-    return "Suborno";
-  case ThemeId::Air:
-    return "Suborno Air";
-  case ThemeId::Blue:
-    return "Suborno Blue";
-  case ThemeId::Classic:
-    return "Suborno Classic";
-  case ThemeId::Cream:
-    return "Suborno Cream";
-  case ThemeId::Glass:
-    return "Suborno Glass";
-  case ThemeId::Light:
-    return "Suborno Light";
-  case ThemeId::Mist:
-    return "Suborno Mist";
-  case ThemeId::Pearl:
-    return "Suborno Pearl";
-  case ThemeId::Silk:
-    return "Suborno Silk";
-  default:
-    return "Suborno";
-  }
+  constexpr std::array<const char *, 10> kNames{
+      "Suborno",       "Suborno Air",   "Suborno Blue", "Suborno Classic", "Suborno Cream",
+      "Suborno Glass", "Suborno Light", "Suborno Mist", "Suborno Pearl",   "Suborno Silk",
+  };
+  return detail::LabelAt(kNames, id, "Suborno");
 }
 
 inline const char *StartAsDisplayName(StartAsMode mode) noexcept {
-  switch (mode) {
-  case StartAsMode::LastState:
-    return "Last State";
-  case StartAsMode::English:
-    return "English";
-  case StartAsMode::Bangla:
-    return "Bangla";
-  default:
-    return "Last State";
-  }
+  constexpr std::array<const char *, 3> kNames{"Last State", "English", "Bangla"};
+  return detail::LabelAt(kNames, mode, "Last State");
 }
 
 inline const char *SwitchingModeDisplayName(SwitchingMode mode) noexcept {
-  switch (mode) {
-  case SwitchingMode::PerApp:
-    return "Per Application/Window";
-  case SwitchingMode::Global:
-    return "Global (All Windows)";
-  default:
-    return "Per Application/Window";
-  }
+  constexpr std::array<const char *, 2> kNames{"Per Application/Window", "Global (All Windows)"};
+  return detail::LabelAt(kNames, mode, "Per Application/Window");
 }
 
 inline const char *OrientationDisplayName(CandidateOrientation ori) noexcept {
-  switch (ori) {
-  case CandidateOrientation::Vertical:
-    return "Vertical";
-  case CandidateOrientation::Horizontal:
-    return "Horizontal";
-  default:
-    return "Vertical";
-  }
+  constexpr std::array<const char *, 2> kNames{"Vertical", "Horizontal"};
+  return detail::LabelAt(kNames, ori, "Vertical");
 }
 
 inline const char *ShortcutDisplayName(LayoutShortcut sc) noexcept {
-  switch (sc) {
-  case LayoutShortcut::F1:
-    return "F1";
-  case LayoutShortcut::F2:
-    return "F2";
-  case LayoutShortcut::F3:
-    return "F3";
-  case LayoutShortcut::F4:
-    return "F4";
-  case LayoutShortcut::F10:
-    return "F10 (Default)";
-  case LayoutShortcut::F12:
-    return "F12";
-  case LayoutShortcut::CtrlSpace:
-    return "Ctrl + Space";
-  case LayoutShortcut::AltShift:
-    return "Alt + Shift";
-  case LayoutShortcut::WinSpace:
-    return "Win + Space";
-  case LayoutShortcut::CtrlAltB:
-    return "Ctrl + Alt + B";
-  default:
-    return "F10 (Default)";
-  }
+  constexpr std::array<const char *, 10> kNames{
+      "F1",  "F2",           "F3",          "F4",          "F10 (Default)",
+      "F12", "Ctrl + Space", "Alt + Shift", "Win + Space", "Ctrl + Alt + B",
+  };
+  return detail::LabelAt(kNames, sc, "F10 (Default)");
 }
 
+// True for the layouts where Bangla is typed with Roman letters and
+// transliterated, as opposed to the fixed key-to-character layouts.
 inline bool IsPhoneticLayout(LayoutId id) noexcept {
   return id == LayoutId::BornoPhonetic || id == LayoutId::AvroPhonetic;
 }
 
+// UTF-8 spelling of the Bangla digit matching an ASCII digit, or nullptr
+// when the character is not a digit at all.
 inline const char *MapAsciiDigitToBanglaUtf8(char asciiDigit) noexcept {
-  switch (asciiDigit) {
-  case '0':
-    return "০";
-  case '1':
-    return "১";
-  case '2':
-    return "২";
-  case '3':
-    return "৩";
-  case '4':
-    return "৪";
-  case '5':
-    return "৫";
-  case '6':
-    return "৬";
-  case '7':
-    return "৭";
-  case '8':
-    return "৮";
-  case '9':
-    return "৯";
-  default:
+  constexpr std::array<const char *, 10> kDigits{"০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"};
+  if (asciiDigit < '0' || asciiDigit > '9') {
     return nullptr;
+  }
+  return kDigits[static_cast<std::size_t>(asciiDigit - '0')];
+}
+
+namespace detail {
+
+// Repair one persisted enumeration: a numeric value past the largest known
+// enumerator cannot be trusted, so the field returns to `fallback`.
+template <typename Enum>
+constexpr void ResetIfBeyond(Enum &value, Enum largestKnown, Enum fallback) noexcept {
+  if (static_cast<uint32_t>(value) > static_cast<uint32_t>(largestKnown)) {
+    value = fallback;
   }
 }
 
+constexpr bool IsKnownLayout(LayoutId id) noexcept {
+  switch (id) {
+  case LayoutId::BornoPhonetic:
+  case LayoutId::Khipro:
+  case LayoutId::AvroPhonetic:
+  case LayoutId::National:
+  case LayoutId::Probhat:
+    return true;
+  }
+  return false;
+}
+
+} // namespace detail
+
+// Bring a settings record back inside the ranges this build understands.
+// Applied after loading from storage, where the values may have been
+// written by another version or edited by hand: unknown or repeated
+// layouts are dropped (keeping the user's order), at least one layout
+// always stays enabled and the current layout is always among them,
+// out-of-range enumerations return to their defaults, and the numeric
+// topbar settings are clamped to the span the UI offers.
 inline void ClampSettings(SettingsState &st) noexcept {
-  std::vector<LayoutId> validLayouts;
-  validLayouts.reserve(st.enabledLayouts.size());
+  std::vector<LayoutId> kept;
+  kept.reserve(st.enabledLayouts.size());
   for (const LayoutId layout : st.enabledLayouts) {
-    switch (layout) {
-    case LayoutId::BornoPhonetic:
-    case LayoutId::AvroPhonetic:
-    case LayoutId::Khipro:
-    case LayoutId::National:
-    case LayoutId::Probhat:
-      if (std::find(validLayouts.begin(), validLayouts.end(), layout) == validLayouts.end()) {
-        validLayouts.push_back(layout);
-      }
-      break;
-    default:
-      break;
+    const bool alreadyKept = std::find(kept.begin(), kept.end(), layout) != kept.end();
+    if (detail::IsKnownLayout(layout) && !alreadyKept) {
+      kept.push_back(layout);
     }
   }
-  if (validLayouts.empty()) {
-    validLayouts.push_back(LayoutId::BornoPhonetic);
+  if (kept.empty()) {
+    kept.push_back(LayoutId::BornoPhonetic);
   }
-  st.enabledLayouts = std::move(validLayouts);
-  if (std::find(st.enabledLayouts.begin(), st.enabledLayouts.end(), st.currentLayout) ==
-      st.enabledLayouts.end()) {
+  st.enabledLayouts = std::move(kept);
+
+  const bool currentIsEnabled = std::find(st.enabledLayouts.begin(), st.enabledLayouts.end(),
+                                          st.currentLayout) != st.enabledLayouts.end();
+  if (!currentIsEnabled) {
     st.currentLayout = st.enabledLayouts.front();
   }
-  if (static_cast<uint32_t>(st.typingStyle) > static_cast<uint32_t>(TypingStyle::Traditional)) {
-    st.typingStyle = TypingStyle::Normal;
-  }
+
+  detail::ResetIfBeyond(st.typingStyle, TypingStyle::Traditional, TypingStyle::Normal);
+  detail::ResetIfBeyond(st.theme, ThemeId::Silk, ThemeId::Default);
+  detail::ResetIfBeyond(st.startAs, StartAsMode::Bangla, StartAsMode::LastState);
+  detail::ResetIfBeyond(st.orientation, CandidateOrientation::Horizontal,
+                        CandidateOrientation::Vertical);
+  detail::ResetIfBeyond(st.layoutShortcut, LayoutShortcut::CtrlAltB, LayoutShortcut::F10);
+
+  // The TSF profile is activated for the whole desktop session, so a
+  // per-application choice stored by an older build has no meaning now.
+  st.switchingMode = SwitchingMode::Global;
+
   st.idleOpacityPercent = std::clamp(st.idleOpacityPercent, 10, 100);
   st.idleTimeSeconds = std::clamp(st.idleTimeSeconds, 1, 60);
-  if (static_cast<uint32_t>(st.theme) > static_cast<uint32_t>(ThemeId::Silk)) {
-    st.theme = ThemeId::Default;
-  }
-  if (static_cast<uint32_t>(st.startAs) > static_cast<uint32_t>(StartAsMode::Bangla)) {
-    st.startAs = StartAsMode::LastState;
-  }
-  // TSF profile activation is desktop-session global; discard legacy per-app mode.
-  st.switchingMode = SwitchingMode::Global;
-  if (static_cast<uint32_t>(st.orientation) >
-      static_cast<uint32_t>(CandidateOrientation::Horizontal)) {
-    st.orientation = CandidateOrientation::Vertical;
-  }
-  if (static_cast<uint32_t>(st.layoutShortcut) > static_cast<uint32_t>(LayoutShortcut::CtrlAltB)) {
-    st.layoutShortcut = LayoutShortcut::F10;
-  }
 }
 
 } // namespace suborno::engine
