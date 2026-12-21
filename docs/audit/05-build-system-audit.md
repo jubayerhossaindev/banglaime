@@ -1,12 +1,14 @@
 # 05 — Build System Audit
 
+> **Archive নোট (২২ ডিসেম্বর ২০২৬):** এই নথি ১৪ ডিসেম্বর ২০২৬-এর audit snapshot। তখনকার tree-তে থাকা legacy প্রকল্প ও নামের উল্লেখ ঐতিহাসিক evidence হিসেবে রাখা হয়েছে; বর্তমান পণ্য **Suborno IME**, এবং এই উল্লেখগুলো বর্তমান architecture, কোডের উৎস বা attribution-এর দাবি নয়। নির্দিষ্ট file path/script নাম যাচাইযোগ্যতার জন্য অপরিবর্তিত; বাধ্যতামূলক license/attribution নথি এই হালনাগাদে ছোঁয়া হয়নি।
+
 ## বর্তমান
 
 - Root [CMakeLists.txt](../../CMakeLists.txt): C++23 engine, tests, Windows TSF DLL ও Win32 host; target-based, static CRT policy, optional ASan/UBSan ও coverage.
 - [CMakePresets.json](../../CMakePresets.json): Windows Ninja Debug/Release, Linux Makefiles Release; CI আবার আলাদা Ninja command চালায়।
 - `tests/CMakeLists.txt`: আলাদা standalone project—root CTest-এ অন্তর্ভুক্ত নয়।
-- [BornoTSF.vcxproj](../../BornoTSF.vcxproj) / `.slnx`: legacy native TSF, source list ও Boost include root; CMake source set নয়।
-- [BornoLite.vbproj](../../BornoLite.vbproj) / `.sln`: legacy .NET Framework 4.5.2 app; native solution reference নেই।
+- [legacy native TSF `.vcxproj`](../../BornoTSF.vcxproj) / `.slnx`: legacy native TSF, source list ও Boost include root; CMake source set নয়।
+- [legacy managed UI `.vbproj`](../../BornoLite.vbproj) / `.sln`: legacy .NET Framework 4.5.2 app; native solution reference নেই।
 - `.bat` scripts CMake/VS environment ও Inno Setup package চালায়।
 
 ## Findings

@@ -1,6 +1,8 @@
 # Final Architecture & Technology Audit
 
-**Project:** BornoLite / BornoTSF (current CMake product brands itself Suborno IME)  
+> **Archive নোট (২২ ডিসেম্বর ২০২৬):** এই নথি ১৪ ডিসেম্বর ২০২৬-এর audit snapshot। তখনকার tree-তে থাকা legacy প্রকল্প ও নামের উল্লেখ ঐতিহাসিক evidence হিসেবে রাখা হয়েছে; বর্তমান পণ্য **Suborno IME**, এবং এই উল্লেখগুলো বর্তমান architecture, কোডের উৎস বা attribution-এর দাবি নয়। নির্দিষ্ট file path/script নাম যাচাইযোগ্যতার জন্য অপরিবর্তিত; বাধ্যতামূলক license/attribution নথি এই হালনাগাদে ছোঁয়া হয়নি।
+
+**Project:** Suborno IME (audit snapshot-এ legacy `BornoLite`/`BornoTSF` প্রকল্পসহ তখনকার tree)  
 **Audit date:** 14 December 2026  
 **Overall health:** **AMBER — viable C++23 foundation, but parallel legacy stacks and unverified Windows/managed paths prevent a clean production-ready claim.**
 
@@ -8,7 +10,7 @@
 
 ## Executive summary
 
-The current CMake tree already separates a portable C++23 engine, Windows TSF COM DLL and native Win32 host. That is the right foundation. The largest structural risk is not a lack of modern folder names: it is that the checkout also contains an independent legacy BornoTSF Visual Studio TSF source tree and a VB.NET Framework 4.5.2 WinForms UI. The two native TSF paths compile different sources and use different packaging/registration conventions. The legacy VB project references a `libcpphonetic.dll` absent from the source inventory. These should be preserved until owners choose the supported product and feature parity is established.
+The current CMake tree already separates a portable C++23 engine, Windows TSF COM DLL and native Win32 host. That is the right foundation. The largest structural risk is not a lack of modern folder names: it is that the checkout also contains an independent legacy native TSF Visual Studio source tree and a VB.NET Framework 4.5.2 WinForms UI. The two native TSF paths compile different sources and use different packaging/registration conventions. The legacy VB project references a `libcpphonetic.dll` absent from the source inventory. These should be preserved until owners choose the supported product and feature parity is established.
 
 Recommended architecture is a **modular monolith** with selective Clean/Hexagonal boundaries: portable engine; Windows TSF adapter; native host; one CMake target graph; one release/installer pipeline. Keep C++23 and use supported MSVC for Windows; Clang for portable analysis. No plugin ABI, microservices, modules or new dependency manager is justified today.
 

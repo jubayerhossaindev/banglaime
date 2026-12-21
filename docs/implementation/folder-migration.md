@@ -1,5 +1,7 @@
 # Folder Migration
 
+> **Archive নোট (২২ ডিসেম্বর ২০২৬):** এটি সম্পন্ন folder migration-এর ঐতিহাসিক record। Legacy প্রকল্পের নাম ও পুরনো path তখনকার অবস্থার evidence হিসেবে রাখা হয়েছে; বর্তমান পণ্য **Suborno IME**, এবং এই উল্লেখগুলো বর্তমান architecture, কোডের উৎস বা attribution-এর দাবি নয়। বাধ্যতামূলক license/attribution নথি এই হালনাগাদে ছোঁয়া হয়নি।
+
 ## Completed source moves
 
 | আগের অবস্থান | বর্তমান অবস্থান | পদক্ষেপ / দায়িত্ব |
@@ -23,7 +25,7 @@ The root CMake project owns the current engine, layouts, Windows TSF adapter, de
 
 ## Retained at repository root
 
-The VB.NET source, `My Project/`, `BornoLite.vbproj`, solution files, and legacy registration scripts remain at the root because they are separate legacy build/deployment entry points and are not part of the current CMake product graph. They have not been ported into CMake or modernized. The old Visual Studio project and the VB.NET app require Windows/MSBuild validation; their compatibility after path changes is **Not Verified** on this Linux host.
+The VB.NET source, `My Project/`, `BornoLite.vbproj`, solution files, and legacy registration scripts remain at the root because they are separate legacy build/deployment entry points and are not part of the current CMake product graph. They were not brought into the CMake graph or modernized as part of that migration. The old Visual Studio project and the VB.NET app require Windows/MSBuild validation; their compatibility after path changes is **Not Verified** on this Linux host.
 
 ## Verification gate
 
