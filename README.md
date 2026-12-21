@@ -209,7 +209,7 @@ Additional verification gaps from the same report:
 - **Multi-monitor — NOT RUN:** Placement and monitor-edge behavior have not been verified across a multi-monitor topology.
 - **Keyboard-only accessibility — NOT RUN:** Complete focus order and screen-reader behavior remain unverified.
 - **Latest PR uninstall — SKIPPED:** The native UI audit failed, so the subsequent uninstall and cleanup steps in that PR run were skipped. The earlier successful main-branch uninstall run does not replace a passing run for the PR head.
-- **Installer cleanup policy needs reconciliation:** The installer currently uses Inno Setup's `uninsrestartdelete` flag for the versioned TSF DLL, while a nearby installer comment says no Suborno file is queued for reboot deletion. The installation/uninstallation documentation describes deletion at restart, and [PR #9](https://github.com/jubayerhossaindev/banglaime/pull/9) proposes a different immediate-cleanup policy. Select and document one tested contract before release.
+- **Installer cleanup policy (reconciled in source, E2E rerun pending):** The tested contract is that in-place upgrades fail closed while an old TSF DLL is still mapped, and only during explicit uninstall may Inno Setup's `uninsrestartdelete` flag queue the already-unregistered versioned TSF DLL for deletion at the next Windows restart. The installer comment, installation/uninstallation documentation and release process now describe this same policy. [PR #9](https://github.com/jubayerhossaindev/banglaime/pull/9) proposes a different immediate-cleanup policy and must not be merged without superseding this contract and its CI evidence.
 
 ### 🗺️ Remaining Roadmap
 
