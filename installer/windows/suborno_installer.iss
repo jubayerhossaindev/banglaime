@@ -738,8 +738,8 @@ procedure LogRemainingInstallEntries;
 var
   FindRec: TFindRec;
 begin
-  { Diagnostic only: name anything left in {app} after uninstall so a
-    cleanup regression is identifiable from the uninstall log alone. }
+  { Diagnostic only: name anything left in the install directory after
+    uninstall so a cleanup regression is identifiable from the log alone. }
   if FindFirst(ExpandConstant('{app}\*'), FindRec) then
   begin
     try
