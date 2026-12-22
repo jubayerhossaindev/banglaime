@@ -66,9 +66,11 @@ std::wstring GetModuleDirectory(HINSTANCE hInst);
 std::wstring ResolveAssetPath(HINSTANCE hInst, const wchar_t *relativeSubPath);
 // Activates the single Suborno profile (GuidProfileSuborno) for the session,
 // whatever internal layout is selected; the layout itself comes from the
-// registry settings. When requestForegroundActivation is true, the profile's
-// HKL is also requested in the current foreground window so the profile takes
-// effect there immediately even in per-app input-method mode. Pass false when
+// registry settings. When requestForegroundActivation is true, Suborno is
+// also made the user's default input method (InstallLayoutOrTip +
+// SetDefaultLayoutOrTip) so a newly started app thread begins on this
+// profile even in per-app input-method mode; a text service has no HKL, so
+// WM_INPUTLANGCHANGEREQUEST cannot name it. Pass false when
 // Bangla mode is off and the foreground app must not be pulled away from its
 // current input method. When refreshIfAlreadyActive is true (a layout switch,
 // not a focus/startup restore) and the single profile is already the active

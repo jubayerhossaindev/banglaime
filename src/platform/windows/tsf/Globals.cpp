@@ -104,30 +104,83 @@ HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
 // then makes it the default a new app thread starts with. Bangla/English
 // stays an internal mode, so defaulting to Suborno does not force Bangla
 // typing. Failures must not fail activation itself.
+//
+// This runs on every foreground change while Bangla mode is on, so it must
+// be a no-op once Suborno already is the default: InstallLayoutOrTip
+// rewrites the user's whole input-method configuration, and doing that on
+// every focus change can lose changes other processes just made (the
+// asynchronous behaviour Keyman's Windows layout-registration notes warn
+// about). EnumEnabledLayoutOrTip (same input.dll, formerly documented on
+// MSDN) reports the enabled items and which one is the default
+// (LOT_DEFAULT); only rewrite when Suborno is not already that default.
+struct LayoutOrTipProfile {
+  DWORD dwProfileType;
+  LANGID langid;
+  CLSID clsid;
+  GUID guidProfile;
+  GUID catid;
+  DWORD dwSubstituteLayout;
+  DWORD dwFlags;
+  WCHAR szId[MAX_PATH];
+};
+
+bool SubornoIsAlreadyDefaultTip(HMODULE inputDll) noexcept {
+  using EnumEnabledFn = UINT(WINAPI *)(LPCWSTR, LPCWSTR, LPCWSTR, LayoutOrTipProfile *, UINT);
+  const auto enumEnabled =
+      reinterpret_cast<EnumEnabledFn>(GetProcAddress(inputDll, "EnumEnabledLayoutOrTip"));
+  if (enumEnabled == nullptr) {
+    return false;
+  }
+  const UINT count = enumEnabled(nullptr, nullptr, nullptr, nullptr, 0);
+  if (count == 0 || count > 256) {
+    return false;
+  }
+  std::vector<LayoutOrTipProfile> profiles(count);
+  const UINT copied = enumEnabled(nullptr, nullptr, nullptr, profiles.data(), count);
+  constexpr DWORD kLotDefault = 0x0001;
+  constexpr DWORD kLotDisabled = 0x0002;
+  for (UINT i = 0; i < copied && i < count; ++i) {
+    const LayoutOrTipProfile &profile = profiles[i];
+    if (IsEqualCLSID(profile.clsid, SubornoTSFCLSID) &&
+        IsEqualGUID(profile.guidProfile, GuidProfileSuborno) &&
+        profile.langid == TEXTSERVICE_LANGID && (profile.dwFlags & kLotDefault) != 0 &&
+        (profile.dwFlags & kLotDisabled) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void EnsureSubornoIsDefaultTip() noexcept {
   using LayoutOrTipFn = BOOL(WINAPI *)(LPCWSTR, DWORD);
   const HMODULE inputDll = LoadLibraryExW(L"input.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (inputDll == nullptr) {
     return;
   }
-  const auto installLayoutOrTip =
-      reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
-  const auto setDefaultLayoutOrTip =
-      reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "SetDefaultLayoutOrTip"));
-  if (installLayoutOrTip != nullptr && setDefaultLayoutOrTip != nullptr) {
-    std::array<wchar_t, 64> clsidText{};
-    std::array<wchar_t, 64> profileText{};
-    if (StringFromGUID2(SubornoTSFCLSID, clsidText.data(), static_cast<int>(clsidText.size())) > 0 &&
-        StringFromGUID2(GuidProfileSuborno, profileText.data(),
-                        static_cast<int>(profileText.size())) > 0) {
-      std::array<wchar_t, 160> tip{};
-      // Format per Microsoft Learn IME requirements:
-      // "<LangID>:{CLSID}{ProfileGUID}".
-      const int written = _snwprintf_s(tip.data(), tip.size(), _TRUNCATE, L"%04X:%s%s",
-                                       TEXTSERVICE_LANGID, clsidText.data(), profileText.data());
-      if (written > 0) {
-        installLayoutOrTip(tip.data(), 0);
-        setDefaultLayoutOrTip(tip.data(), 0);
+  if (!SubornoIsAlreadyDefaultTip(inputDll)) {
+    const auto installLayoutOrTip =
+        reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
+    const auto setDefaultLayoutOrTip =
+        reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "SetDefaultLayoutOrTip"));
+    if (installLayoutOrTip != nullptr && setDefaultLayoutOrTip != nullptr) {
+      std::array<wchar_t, 64> clsidText{};
+      std::array<wchar_t, 64> profileText{};
+      if (StringFromGUID2(SubornoTSFCLSID, clsidText.data(), static_cast<int>(clsidText.size())) >
+              0 &&
+          StringFromGUID2(GuidProfileSuborno, profileText.data(),
+                          static_cast<int>(profileText.size())) > 0) {
+        std::array<wchar_t, 160> tip{};
+        // Format per Microsoft Learn IME requirements:
+        // "<LangID>:{CLSID}{ProfileGUID}", with the LangID in the same
+        // 0x-prefixed hex form as the HKLM CTF LanguageProfile key.
+        const int written = _snwprintf_s(tip.data(), tip.size(), _TRUNCATE, L"0x%04X:%s%s",
+                                         TEXTSERVICE_LANGID, clsidText.data(), profileText.data());
+        // SetDefaultLayoutOrTip fails for an item that is not enabled yet,
+        // so the install step must succeed first; a failure here leaves the
+        // previous default untouched and the next focus change retries.
+        if (written > 0 && installLayoutOrTip(tip.data(), 0) != FALSE) {
+          setDefaultLayoutOrTip(tip.data(), 0);
+        }
       }
     }
   }

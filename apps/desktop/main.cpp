@@ -701,9 +701,10 @@ private:
 
   // In per-app input-method mode each app keeps its own input method, so
   // activating the single Suborno profile for the session is not enough:
-  // when focus moves to another app while Bangla mode is on, request the
-  // profile in that app too (ActivateLayoutProfile posts
-  // WM_INPUTLANGCHANGEREQUEST to the foreground window). This is a WinEvent
+  // when focus moves to another app while Bangla mode is on, re-assert
+  // Suborno as the default input method so that app's thread starts on it
+  // (ActivateLayoutProfile does this via InstallLayoutOrTip +
+  // SetDefaultLayoutOrTip; a TIP has no HKL to post). This is a WinEvent
   // hook, not a keyboard hook; WINEVENT_SKIPOWNPROCESS keeps Suborno's own
   // windows out, and the pid check below is belt-and-braces.
   void InstallForegroundHook() {
