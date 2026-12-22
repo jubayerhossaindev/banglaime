@@ -49,9 +49,7 @@ enum TopbarMenuCmd : UINT {
 TopbarWindow::TopbarWindow(HINSTANCE hInst, IAppController *controller)
     : hInst_(hInst), controller_(controller) {}
 
-TopbarWindow::~TopbarWindow() {
-  Destroy();
-}
+TopbarWindow::~TopbarWindow() { Destroy(); }
 
 bool TopbarWindow::Create() {
   if (hwnd_)
@@ -68,9 +66,10 @@ bool TopbarWindow::Create() {
 
   settings_ = suborno::tsf::SettingsStore::Load();
 
-  hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
-                          kTopbarClassName, L"Suborno Topbar", WS_POPUP, 0, 0, width_, height_,
-                          nullptr, nullptr, hInst_, this);
+  hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE |
+                              WS_EX_LAYERED,
+                          kTopbarClassName, L"Suborno Topbar", WS_POPUP, 0, 0,
+                          width_, height_, nullptr, nullptr, hInst_, this);
   if (!hwnd_)
     return false;
 
@@ -85,13 +84,15 @@ bool TopbarWindow::Create() {
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
   int x = wa.left + ((wa.right - wa.left - width_) / 2);
   int y = wa.top + draw::DpiScale(6, dpi_);
-  if (settings_.rememberTopbarPosition && settings_.topbarX >= 0 && settings_.topbarY >= 0) {
+  if (settings_.rememberTopbarPosition && settings_.topbarX >= 0 &&
+      settings_.topbarY >= 0) {
     x = settings_.topbarX;
     y = settings_.topbarY;
   }
   RECT rc{x, y, x + width_, y + height_};
   draw::ClampRectToMonitorWorkArea(rc);
-  SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
+  SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_,
+               SWP_NOACTIVATE);
   draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(12, dpi_));
 
   SetOpacityPercent(100);
@@ -131,7 +132,8 @@ bool TopbarWindow::IsVisible() const noexcept {
   return hwnd_ && IsWindowVisible(hwnd_);
 }
 
-void TopbarWindow::UpdateFromSettings(const suborno::engine::SettingsState &st) {
+void TopbarWindow::UpdateFromSettings(
+    const suborno::engine::SettingsState &st) {
   settings_ = st;
   if (hwnd_) {
     Show(settings_.topbarVisible);
@@ -179,7 +181,8 @@ void TopbarWindow::OnDpiChanged(UINT newDpi) {
     DeleteObject(font_);
   font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
   RecalcLayout();
-  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
+  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_,
+               SWP_NOMOVE | SWP_NOACTIVATE);
   draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(12, dpi_));
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -225,7 +228,8 @@ void TopbarWindow::OnTimer(UINT_PTR id) {
   }
 
   const ULONGLONG elapsedMs = GetTickCount64() - lastActivityTick_;
-  if (elapsedMs >= static_cast<ULONGLONG>(settings_.idleTimeSeconds) * 1000ULL) {
+  if (elapsedMs >=
+      static_cast<ULONGLONG>(settings_.idleTimeSeconds) * 1000ULL) {
     SetOpacityPercent(settings_.idleOpacityPercent);
   }
 }
@@ -254,44 +258,52 @@ void TopbarWindow::HandleZoneClick(Zone z) {
 
     std::vector<ThemedMenuItem> items{
         ThemedMenuItem::Action(CMD_LAYOUT_BORNO, L"Borno", false,
-                               settings_.currentLayout == LayoutId::BornoPhonetic),
+                               settings_.currentLayout ==
+                                   LayoutId::BornoPhonetic),
         ThemedMenuItem::Action(CMD_LAYOUT_AVRO, L"Avro", false,
-                               settings_.currentLayout == LayoutId::AvroPhonetic),
+                               settings_.currentLayout ==
+                                   LayoutId::AvroPhonetic),
         ThemedMenuItem::Action(CMD_LAYOUT_KHIPRO, L"Khipro", false,
                                settings_.currentLayout == LayoutId::Khipro),
         ThemedMenuItem::Submenu(
             L"National",
             {
-                ThemedMenuItem::Action(CMD_LAYOUT_NAT_NORMAL, L"Normal", false, isNat && !isTrad),
-                ThemedMenuItem::Action(CMD_LAYOUT_NAT_TRAD, L"Traditional", false, isNat && isTrad),
+                ThemedMenuItem::Action(CMD_LAYOUT_NAT_NORMAL, L"Normal", false,
+                                       isNat && !isTrad),
+                ThemedMenuItem::Action(CMD_LAYOUT_NAT_TRAD, L"Traditional",
+                                       false, isNat && isTrad),
             }),
         ThemedMenuItem::Submenu(
             L"Probhat",
             {
-                ThemedMenuItem::Action(CMD_LAYOUT_PROB_NORMAL, L"Normal", false, isProb && !isTrad),
-                ThemedMenuItem::Action(CMD_LAYOUT_PROB_TRAD, L"Traditional", false,
-                                       isProb && isTrad),
+                ThemedMenuItem::Action(CMD_LAYOUT_PROB_NORMAL, L"Normal", false,
+                                       isProb && !isTrad),
+                ThemedMenuItem::Action(CMD_LAYOUT_PROB_TRAD, L"Traditional",
+                                       false, isProb && isTrad),
             }),
         ThemedMenuItem::Submenu(
             L"Encoding",
             {
-                ThemedMenuItem::Action(CMD_ENC_UNICODE, L"Unicode", false, true),
+                ThemedMenuItem::Action(CMD_ENC_UNICODE, L"Unicode", false,
+                                       true),
             }),
         ThemedMenuItem::Action(CMD_LAYOUT_EDITOR, L"Keyboard Layout Editor"),
     };
 
     menuOpen_ = true;
-    const UINT cmd =
-        ThemedMenu::Track(hInst_, hwnd_, anchor, items, pal, false, draw::DpiScale(185, dpi_));
+    const UINT cmd = ThemedMenu::Track(hInst_, hwnd_, anchor, items, pal, false,
+                                       draw::DpiScale(185, dpi_));
     menuOpen_ = false;
     ResetIdleTimer();
 
     switch (cmd) {
     case CMD_LAYOUT_BORNO:
-      controller_->SetLayoutAndStyle(LayoutId::BornoPhonetic, TypingStyle::Normal);
+      controller_->SetLayoutAndStyle(LayoutId::BornoPhonetic,
+                                     TypingStyle::Normal);
       break;
     case CMD_LAYOUT_AVRO:
-      controller_->SetLayoutAndStyle(LayoutId::AvroPhonetic, TypingStyle::Normal);
+      controller_->SetLayoutAndStyle(LayoutId::AvroPhonetic,
+                                     TypingStyle::Normal);
       break;
     case CMD_LAYOUT_KHIPRO:
       controller_->SetLayoutAndStyle(LayoutId::Khipro, TypingStyle::Normal);
@@ -300,13 +312,15 @@ void TopbarWindow::HandleZoneClick(Zone z) {
       controller_->SetLayoutAndStyle(LayoutId::National, TypingStyle::Normal);
       break;
     case CMD_LAYOUT_NAT_TRAD:
-      controller_->SetLayoutAndStyle(LayoutId::National, TypingStyle::Traditional);
+      controller_->SetLayoutAndStyle(LayoutId::National,
+                                     TypingStyle::Traditional);
       break;
     case CMD_LAYOUT_PROB_NORMAL:
       controller_->SetLayoutAndStyle(LayoutId::Probhat, TypingStyle::Normal);
       break;
     case CMD_LAYOUT_PROB_TRAD:
-      controller_->SetLayoutAndStyle(LayoutId::Probhat, TypingStyle::Traditional);
+      controller_->SetLayoutAndStyle(LayoutId::Probhat,
+                                     TypingStyle::Traditional);
       break;
     case CMD_LAYOUT_EDITOR:
       controller_->ShowLayoutEditor();
@@ -320,15 +334,19 @@ void TopbarWindow::HandleZoneClick(Zone z) {
   if (z == Zone::Wrench) {
     RECT r = zoneRects_[2];
     MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT *>(&r), 2);
-    POINT anchor{r.left - draw::DpiScale(4, dpi_), r.bottom + draw::DpiScale(4, dpi_)};
+    POINT anchor{r.left - draw::DpiScale(4, dpi_),
+                 r.bottom + draw::DpiScale(4, dpi_)};
 
     std::vector<ThemedMenuItem> themeItems;
-    for (int i = 0; i <= static_cast<int>(suborno::engine::ThemeId::Silk); ++i) {
+    for (int i = 0; i <= static_cast<int>(suborno::engine::ThemeId::Silk);
+         ++i) {
       const auto tid = static_cast<suborno::engine::ThemeId>(i);
       std::wstring label =
-          (i == 0) ? L"Suborno Default" : draw::Utf8ToWide(suborno::engine::ThemeDisplayName(tid));
-      themeItems.push_back(ThemedMenuItem::Action(static_cast<UINT>(CMD_THEME_BASE + i),
-                                                  std::move(label), false, settings_.theme == tid));
+          (i == 0) ? L"Suborno Default"
+                   : draw::Utf8ToWide(suborno::engine::ThemeDisplayName(tid));
+      themeItems.push_back(ThemedMenuItem::Action(
+          static_cast<UINT>(CMD_THEME_BASE + i), std::move(label), false,
+          settings_.theme == tid));
     }
 
     std::vector<ThemedMenuItem> items{
@@ -340,14 +358,17 @@ void TopbarWindow::HandleZoneClick(Zone z) {
             {
                 ThemedMenuItem::Toggle(CMD_SUGG_SHOW, L"Show Suggestion Bar",
                                        settings_.showCandidateWindow),
-                ThemedMenuItem::Toggle(CMD_SUGG_NEXT_WORD, L"Next Word Prediction",
+                ThemedMenuItem::Toggle(CMD_SUGG_NEXT_WORD,
+                                       L"Next Word Prediction",
                                        settings_.nextWordPrediction),
             }),
         ThemedMenuItem::Submenu(
             L"Learning...",
             {
-                ThemedMenuItem::Action(CMD_LEARN_CLEAR_WORDS, L"Clear Learnt Words"),
-                ThemedMenuItem::Action(CMD_LEARN_CLEAR_CHOICES, L"Clear Candidate Choices"),
+                ThemedMenuItem::Action(CMD_LEARN_CLEAR_WORDS,
+                                       L"Clear Learnt Words"),
+                ThemedMenuItem::Action(CMD_LEARN_CLEAR_CHOICES,
+                                       L"Clear Candidate Choices"),
             }),
         ThemedMenuItem::Separator(),
         ThemedMenuItem::Action(CMD_TOOLS_DOCS, L"Documentation"),
@@ -356,13 +377,14 @@ void TopbarWindow::HandleZoneClick(Zone z) {
     };
 
     menuOpen_ = true;
-    const UINT cmd =
-        ThemedMenu::Track(hInst_, hwnd_, anchor, items, pal, false, draw::DpiScale(195, dpi_));
+    const UINT cmd = ThemedMenu::Track(hInst_, hwnd_, anchor, items, pal, false,
+                                       draw::DpiScale(195, dpi_));
     menuOpen_ = false;
     ResetIdleTimer();
 
     if (cmd >= CMD_THEME_BASE && cmd <= CMD_THEME_BASE + 9) {
-      controller_->SetTheme(static_cast<suborno::engine::ThemeId>(cmd - CMD_THEME_BASE));
+      controller_->SetTheme(
+          static_cast<suborno::engine::ThemeId>(cmd - CMD_THEME_BASE));
       return;
     }
     switch (cmd) {
@@ -410,8 +432,8 @@ void TopbarWindow::HandleZoneClick(Zone z) {
     };
 
     menuOpen_ = true;
-    const UINT cmd =
-        ThemedMenu::Track(hInst_, hwnd_, anchor, items, pal, false, draw::DpiScale(175, dpi_));
+    const UINT cmd = ThemedMenu::Track(hInst_, hwnd_, anchor, items, pal, false,
+                                       draw::DpiScale(175, dpi_));
     menuOpen_ = false;
     ResetIdleTimer();
 
@@ -489,7 +511,8 @@ void TopbarWindow::OnPaint(HWND hwnd) {
     HDC hdc = bp.Dc();
     const auto &pal = suborno::tsf::GetThemePalette(settings_.theme);
 
-    draw::FillRoundRect(hdc, rc, draw::DpiScale(12, dpi_), pal.windowBg, pal.border, 1);
+    draw::FillRoundRect(hdc, rc, draw::DpiScale(12, dpi_), pal.windowBg,
+                        pal.border, 1);
 
     // Zone hover highlight; while the mouse button is held on a zone
     // (and the bar is not being dragged) the pressed zone uses the
@@ -500,7 +523,8 @@ void TopbarWindow::OnPaint(HWND hwnd) {
       const Zone shown = pressedZone != Zone::None ? pressedZone : hoverZone_;
       const RECT &hr = zoneRects_[static_cast<int>(shown)];
       RECT inner{hr.left + 2, hr.top + 2, hr.right - 2, hr.bottom - 2};
-      const COLORREF bg = pressedZone != Zone::None ? pal.surfaceActive : pal.surfaceHover;
+      const COLORREF bg =
+          pressedZone != Zone::None ? pal.surfaceActive : pal.surfaceHover;
       draw::FillRoundRect(hdc, inner, draw::DpiScale(8, dpi_), bg, bg, 0);
     }
 
@@ -509,11 +533,12 @@ void TopbarWindow::OnPaint(HWND hwnd) {
     if (focusRingVisible_ && GetFocus() == hwnd) {
       RECT ring = zoneRects_[static_cast<int>(focusZone_)];
       InflateRect(&ring, -1, -1);
-      HPEN pen = CreatePen(PS_SOLID, std::max(1, draw::DpiScale(2, dpi_)), pal.accent);
+      HPEN pen =
+          CreatePen(PS_SOLID, std::max(1, draw::DpiScale(2, dpi_)), pal.accent);
       HGDIOBJ oldPen = SelectObject(hdc, pen);
       HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-      RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, draw::DpiScale(8, dpi_),
-                draw::DpiScale(8, dpi_));
+      RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom,
+                draw::DpiScale(8, dpi_), draw::DpiScale(8, dpi_));
       SelectObject(hdc, oldBrush);
       SelectObject(hdc, oldPen);
       DeleteObject(pen);
@@ -525,12 +550,16 @@ void TopbarWindow::OnPaint(HWND hwnd) {
     draw::DrawShieldBornoBadge(hdc, shieldRc, pal.accent, settings_.imeEnabled);
 
     // Zone 1: Mode or layout name
+    // Bangla mode off must be unmistakable (real-PC proof: the plain
+    // "English" label was missed and typing silently stayed Roman).
     const std::wstring label =
         settings_.imeEnabled
-            ? draw::Utf8ToWide(suborno::engine::LayoutShortName(settings_.currentLayout))
-            : L"English";
+            ? draw::Utf8ToWide(
+                  suborno::engine::LayoutShortName(settings_.currentLayout))
+            : L"\u09AC\u09BE\u0982\u09B2\u09BE \u09AC\u09A8\u09CD\u09A7!";
     SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, pal.textPrimary);
+    SetTextColor(hdc,
+                 settings_.imeEnabled ? pal.textPrimary : RGB(200, 40, 40));
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, font_));
     DrawTextW(hdc, label.c_str(), -1, &zoneRects_[1],
               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -550,14 +579,16 @@ void TopbarWindow::OnPaint(HWND hwnd) {
   EndPaint(hwnd, &ps);
 }
 
-LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
+                                       LPARAM lParam) {
   TopbarWindow *self = nullptr;
   if (msg == WM_NCCREATE) {
     auto *cs = reinterpret_cast<CREATESTRUCTW *>(lParam);
     self = static_cast<TopbarWindow *>(cs->lpCreateParams);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
   } else {
-    self = reinterpret_cast<TopbarWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    self = reinterpret_cast<TopbarWindow *>(
+        GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   }
   if (!self)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -567,25 +598,28 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
     // on every getter, so state never goes stale. The guard keeps a
     // provider that outlives the window from touching freed state.
     auto buildElements = [hwnd, self]() -> std::vector<AccessibilityElement> {
-      if (!IsWindow(hwnd) ||
-          reinterpret_cast<TopbarWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != self) {
+      if (!IsWindow(hwnd) || reinterpret_cast<TopbarWindow *>(GetWindowLongPtrW(
+                                 hwnd, GWLP_USERDATA)) != self) {
         return {};
       }
       std::vector<AccessibilityElement> elements{
-          {1, L"Toggle Bangla input mode", self->zoneRects_[0], UIA_ButtonControlTypeId},
-          {2, L"Select keyboard layout", self->zoneRects_[1], UIA_ButtonControlTypeId},
+          {1, L"Toggle Bangla input mode", self->zoneRects_[0],
+           UIA_ButtonControlTypeId},
+          {2, L"Select keyboard layout", self->zoneRects_[1],
+           UIA_ButtonControlTypeId},
           {3, L"Open tools menu", self->zoneRects_[2], UIA_ButtonControlTypeId},
           {4, L"Open exit menu", self->zoneRects_[3], UIA_ButtonControlTypeId},
       };
       for (auto &element : elements) {
         element.keyboardFocusable = true;
-        element.hasKeyboardFocus = element.id - 1 == static_cast<int>(self->focusZone_);
+        element.hasKeyboardFocus =
+            element.id - 1 == static_cast<int>(self->focusZone_);
       }
       return elements;
     };
     LRESULT result = 0;
-    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Topbar", buildElements,
-                                     result)) {
+    if (HandleAccessibilityGetObject(hwnd, wParam, lParam, L"Suborno Topbar",
+                                     buildElements, result)) {
       return result;
     }
   }
@@ -619,11 +653,13 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                 self->dragStartWin_.x + dx + self->width_,
                 self->dragStartWin_.y + dy + self->height_};
         draw::ClampRectToMonitorWorkArea(rc);
-        SetWindowPos(hwnd, HWND_TOPMOST, rc.left, rc.top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(hwnd, HWND_TOPMOST, rc.left, rc.top, 0, 0,
+                     SWP_NOSIZE | SWP_NOACTIVATE);
       }
       return 0;
     }
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{static_cast<short>(LOWORD(lParam)),
+             static_cast<short>(HIWORD(lParam))};
     const Zone z = self->HitTest(pt);
     if (z != self->hoverZone_) {
       self->hoverZone_ = z;
@@ -641,7 +677,8 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
     return 0;
   case WM_LBUTTONDOWN: {
     self->ResetIdleTimer();
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{static_cast<short>(LOWORD(lParam)),
+             static_cast<short>(HIWORD(lParam))};
     self->downZone_ = self->HitTest(pt);
     InvalidateRect(hwnd, nullptr, FALSE);
     self->dragging_ = true;
@@ -672,7 +709,8 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
         return 0;
       }
     }
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{static_cast<short>(LOWORD(lParam)),
+             static_cast<short>(HIWORD(lParam))};
     const Zone upZ = self->HitTest(pt);
     if (upZ != Zone::None && upZ == self->downZone_) {
       // Mirror the click in the virtual focus model without taking

@@ -433,7 +433,12 @@ function Start-SubornoTopbarHost {
   # /VERYSILENT and its postinstall launch is explicitly skipped, so there is
   # no Suborno instance to stop here. Avoid spawning a separate --quit process:
   # RequestApplicationShutdown can wait on an existing UI thread indefinitely.
-  $existingHostWindows = [SubornoPhysicalKeyboard]::GetWindowsForClassIncludingHidden("SubornoIME_TrayHostWindow")
+  $existingUntil = [DateTime]::UtcNow.AddSeconds(10)
+  do {
+    $existingHostWindows = [SubornoPhysicalKeyboard]::GetWindowsForClassIncludingHidden("SubornoIME_TrayHostWindow")
+    if($existingHostWindows.Count -eq 0){break}
+    Start-Sleep -Milliseconds 250
+  } while([DateTime]::UtcNow -lt $existingUntil)
   if($existingHostWindows.Count -gt 0) {
     throw "Unexpected pre-existing Suborno tray host detected in the fresh installer E2E job."
   }
@@ -477,9 +482,21 @@ function Stop-SubornoTopbarHost {
     }
     Write-TopbarProgress "The test-owned Suborno.exe host process has exited."
   } catch {
-    Write-Warning "Could not cleanly stop the test-owned Suborno Top Bar host: $($_.Exception.Message)"
+    $script:SubornoTopbarProcess = $null
+    throw "Could not cleanly stop the test-owned Suborno Top Bar host: $($_.Exception.Message)"
   }
   $script:SubornoTopbarProcess = $null
+  # The next Start must not race a dying instance (single-instance exit or
+  # a stale tray host window): wait until both are really gone.
+  $goneUntil = [DateTime]::UtcNow.AddSeconds(10)
+  do {
+    $remaining = [SubornoPhysicalKeyboard]::GetWindowsForClassIncludingHidden("SubornoIME_TrayHostWindow")
+    if($remaining.Count -eq 0){break}
+    Start-Sleep -Milliseconds 250
+  } while([DateTime]::UtcNow -lt $goneUntil)
+  if($remaining.Count -gt 0) {
+    throw "Suborno tray host window still present 10 seconds after stop; refusing to restart over it."
+  }
 }
 
 function Select-Layout-FromTopbar($p) {
@@ -1752,9 +1769,15 @@ public static class SubornoDefaultTipProbe {
   Remove-ItemProperty -LiteralPath $key -Name "DefaultTipConfigured" -ErrorAction SilentlyContinue
   Set-ItemProperty -LiteralPath $key -Name "PreviousInputConfiguration" -Value @($usItem) -Type MultiString
   Set-ItemProperty -LiteralPath $key -Name "PreviousDefaultInputMethod" -Value $usItem -Type String
+  Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
   Start-SubornoTopbarHost
-  Start-Sleep -Seconds 3
-  $defaultLeg0 = [SubornoDefaultTipProbe]::DefaultItem()
+  $defaultLeg0 = $null
+  $leg0Until = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $defaultLeg0 = [SubornoDefaultTipProbe]::DefaultItem()
+    if($defaultLeg0 -ceq $subornoItem){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg0Until)
   $stepLeg0 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
   if($defaultLeg0 -cne $subornoItem) {
     throw "Marker regression leg 0: marker-absent PC state was not repaired on startup; default is '$defaultLeg0', expected exact '$subornoItem', DefaultTipLastResult=$stepLeg0."
@@ -1770,9 +1793,15 @@ public static class SubornoDefaultTipProbe {
     throw "Marker regression setup: could not set US layout as default."
   }
   Set-ItemProperty -LiteralPath $key -Name "DefaultTipConfigured" -Value 1 -Type DWord
+  Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
   Start-SubornoTopbarHost
-  Start-Sleep -Seconds 3
-  $defaultAfterUpgrade = [SubornoDefaultTipProbe]::DefaultItem()
+  $defaultAfterUpgrade = $null
+  $leg1Until = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $defaultAfterUpgrade = [SubornoDefaultTipProbe]::DefaultItem()
+    if($defaultAfterUpgrade -ceq $subornoItem){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg1Until)
   if($defaultAfterUpgrade -cne $subornoItem) {
     throw "Marker regression: stale DefaultTipConfigured=1 with US default was not repaired on upgrade startup; default is '$defaultAfterUpgrade', expected exact '$subornoItem'."
   }
@@ -1787,8 +1816,17 @@ public static class SubornoDefaultTipProbe {
   if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
     throw "Marker regression setup: could not set US layout as user-chosen default."
   }
+  Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
   Start-SubornoTopbarHost
-  Start-Sleep -Seconds 3
+  $leg2Until = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $stepLeg2 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+    if($null -ne $stepLeg2){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg2Until)
+  if($null -eq $stepLeg2) {
+    throw "Marker regression leg 2: startup recorded no DefaultTipLastResult within 20 seconds; cannot prove the user choice was evaluated."
+  }
   $defaultAfterUserChoice = [SubornoDefaultTipProbe]::DefaultItem()
   if($defaultAfterUserChoice -cne $usItem) {
     throw "Marker regression: same-version user default choice was overridden on startup; default is '$defaultAfterUserChoice', expected '$usItem'."
@@ -1797,7 +1835,13 @@ public static class SubornoDefaultTipProbe {
   # Restore Suborno default via explicit layout selection for later steps.
   $avro = $profiles | Where-Object { $_.Name -eq "Avro Phonetic" } | Select-Object -First 1
   Activate-Profile $avro
-  $restored = [SubornoDefaultTipProbe]::DefaultItem()
+  $restored = $null
+  $cleanupUntil = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $restored = [SubornoDefaultTipProbe]::DefaultItem()
+    if($restored -ceq $subornoItem){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $cleanupUntil)
   if($restored -cne $subornoItem) {
     throw "Marker regression cleanup: explicit layout selection did not restore exact Suborno default; default is '$restored'."
   }

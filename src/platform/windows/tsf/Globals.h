@@ -12,8 +12,9 @@
 
 // The single Suborno profile is registered under English (United States);
 // the layout choice is carried by registry settings, never by the language id.
-static_assert(TEXTSERVICE_LANGID == 0x0409,
-              "All Suborno TSF profiles must use English (United States) only.");
+static_assert(
+    TEXTSERVICE_LANGID == 0x0409,
+    "All Suborno TSF profiles must use English (United States) only.");
 
 // DLL-wide COM lifetime counters, defined by the server translation unit.
 void DllAddRef();
@@ -91,9 +92,15 @@ ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept;
 // Bangla mode is off and the foreground app must not be pulled away from
 // its current input method. refreshIfAlreadyActive is kept for call-site
 // compatibility; a layout switch never cycles the profile.
+// explicitUserAction is true only when the user personally picked a
+// layout/mode in the Top Bar (or an equivalent explicit command): that
+// choice repairs the default input method even when the version marker
+// already matches. Startup and foreground-watcher calls pass false, so a
+// deliberate later user default choice is respected.
 HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
                               bool requestForegroundActivation = true,
-                              bool refreshIfAlreadyActive = false) noexcept;
+                              bool refreshIfAlreadyActive = false,
+                              bool explicitUserAction = false) noexcept;
 // Explicit, separately labelled GLOBAL recovery command: activate Suborno
 // on every thread of the current desktop (TF_IPPMF_FORSESSION). This is
 // NOT a target-application activation mechanism and may replace other
@@ -108,13 +115,13 @@ HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept;
 HRESULT RefreshActiveSubornoProfile() noexcept;
 // Enable the single Suborno profile for the user and set it as the default
 // input method: InstallLayoutOrTip(classicList, 0) installs the complete
-// captured classic LANGID/KLID/TIP configuration, then SetDefaultLayoutOrTip(exact profile, 0)
-// selects the default (documented psz format
-// "0x0409:{CLSID}{ProfileGUID}"; no ILOT_DEFPROFILE multi-item ordering
+// captured classic LANGID/KLID/TIP configuration, then
+// SetDefaultLayoutOrTip(exact profile, 0) selects the default (documented psz
+// format "0x0409:{CLSID}{ProfileGUID}"; no ILOT_DEFPROFILE multi-item ordering
 // assumption; Mozc-inspired separation, Suborno's complete captured classic
-// LANGID/KLID/TIP list is its own adaptation). Default selection is an installation
-// preference applied until configured once, or an explicit user action
-// (explicitUserAction); a later deliberate user choice of another
+// LANGID/KLID/TIP list is its own adaptation). Default selection is an
+// installation preference applied until configured once, or an explicit user
+// action (explicitUserAction); a later deliberate user choice of another
 // default is respected on automatic calls. False when Suborno is not
 // the default afterwards.
 bool EnsureSubornoIsDefaultTip(bool explicitUserAction = false) noexcept;

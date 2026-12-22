@@ -26,7 +26,8 @@ UINT g_wmSettingsChanged = 0;
 std::atomic<bool> g_isImeEnabled{true};
 std::atomic<bool> g_phoneticCorrection{true};
 std::atomic<DWORD> g_typingStyle{0};
-std::atomic<DWORD> g_currentLayout{static_cast<DWORD>(suborno::engine::LayoutId::BornoPhonetic)};
+std::atomic<DWORD> g_currentLayout{
+    static_cast<DWORD>(suborno::engine::LayoutId::BornoPhonetic)};
 
 namespace {
 
@@ -34,7 +35,10 @@ namespace {
 // final byte, so they are minted from that byte instead of being spelled
 // out field by field.
 constexpr GUID FamilyGuid(unsigned char tag) noexcept {
-  return GUID{0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, tag}};
+  return GUID{0x8c1f4a20,
+              0x6d4e,
+              0x4b12,
+              {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, tag}};
 }
 
 // TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is deliberately NOT in the base
@@ -65,9 +69,7 @@ public:
   [[nodiscard]] bool usable() const noexcept {
     return owned_ || result_ == RPC_E_CHANGED_MODE;
   }
-  [[nodiscard]] HRESULT result() const noexcept {
-    return result_;
-  }
+  [[nodiscard]] HRESULT result() const noexcept { return result_; }
 
 private:
   HRESULT result_;
@@ -81,15 +83,16 @@ struct ProfileMgrDeleter {
     }
   }
 };
-using ProfileMgrPtr = std::unique_ptr<ITfInputProcessorProfileMgr, ProfileMgrDeleter>;
+using ProfileMgrPtr =
+    std::unique_ptr<ITfInputProcessorProfileMgr, ProfileMgrDeleter>;
 
 // Create the TSF profile manager. A success code with no object back is
 // treated as E_UNEXPECTED, matching what callers have always observed.
 HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
   ITfInputProcessorProfileMgr *raw = nullptr;
-  const HRESULT hr =
-      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                       IID_ITfInputProcessorProfileMgr, reinterpret_cast<void **>(&raw));
+  const HRESULT hr = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfileMgr, reinterpret_cast<void **>(&raw));
   out.reset(raw);
   if (SUCCEEDED(hr) && out == nullptr) {
     return E_UNEXPECTED;
@@ -122,19 +125,21 @@ HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
 // example on that page. Installation and default selection are kept
 // separate (Mozc-inspired sequence; Mozc itself passes one single-profile
 // string to both APIs and then activates FORPROCESS|FORSESSION, while
-// Suborno's complete captured classic LANGID/KLID/TIP list is its own adaptation needing separate
-// preservation/regression testing): InstallLayoutOrTip(exactSubornoProfile, 0) installs
-// only the Suborno item (complete-list rebuilds proved fragile on
-// consumer Windows), then the documented
-// SetDefaultLayoutOrTip(exactSubornoProfile, 0) selects the default item.
-// ILOT_DEFPROFILE is deliberately NOT combined with a multi-item list:
+// Suborno's complete captured classic LANGID/KLID/TIP list is its own
+// adaptation needing separate preservation/regression testing):
+// InstallLayoutOrTip(exactSubornoProfile, 0) installs only the Suborno item
+// (complete-list rebuilds proved fragile on consumer Windows), then the
+// documented SetDefaultLayoutOrTip(exactSubornoProfile, 0) selects the default
+// item. ILOT_DEFPROFILE is deliberately NOT combined with a multi-item list:
 // Microsoft does not document which item of such a list becomes default,
-// so relying on list ordering would be undocumented behaviour. There is no import library for
-// either API, so both are resolved with LoadLibrary/GetProcAddress; input.dll is loaded by full
-// System32 path, as that page warns loading the wrong DLL compromises the application (DLL search
-// order). Bangla/English stays an internal mode, so defaulting to Suborno does not force Bangla
-// typing. Returns true when Suborno already is, or Windows accepted it as, the default; activation
-// callers may ignore it, app startup verifies it.
+// so relying on list ordering would be undocumented behaviour. There is no
+// import library for either API, so both are resolved with
+// LoadLibrary/GetProcAddress; input.dll is loaded by full System32 path, as
+// that page warns loading the wrong DLL compromises the application (DLL search
+// order). Bangla/English stays an internal mode, so defaulting to Suborno does
+// not force Bangla typing. Returns true when Suborno already is, or Windows
+// accepted it as, the default; activation callers may ignore it, app startup
+// verifies it.
 //
 // This runs on every foreground change while Bangla mode is on, so it must
 // be a no-op once Suborno already is the default: InstallLayoutOrTip
@@ -163,8 +168,8 @@ HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
 
 HMODULE LoadSystem32Library(const wchar_t *fileName) noexcept {
   std::array<wchar_t, MAX_PATH> systemDirectory{};
-  const UINT length =
-      GetSystemDirectoryW(systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
+  const UINT length = GetSystemDirectoryW(
+      systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
   if (length == 0 || length >= systemDirectory.size()) {
     return nullptr;
   }
@@ -197,7 +202,8 @@ constexpr DWORD kLotDisabled = 0x0002;
 // deliberate user choice of another default is respected.
 constexpr DWORD kDefaultTipConfiguredGeneration =
     (static_cast<DWORD>(SUBORNO_VERSION_MAJOR) << 16) |
-    (static_cast<DWORD>(SUBORNO_VERSION_MINOR) << 8) | static_cast<DWORD>(SUBORNO_VERSION_PATCH);
+    (static_cast<DWORD>(SUBORNO_VERSION_MINOR) << 8) |
+    static_cast<DWORD>(SUBORNO_VERSION_PATCH);
 constexpr wchar_t kPreviousDefaultInputMethod[] = L"PreviousDefaultInputMethod";
 constexpr wchar_t kPreviousInputConfiguration[] = L"PreviousInputConfiguration";
 
@@ -224,8 +230,8 @@ enum class DefaultTipStep : DWORD {
 
 void RecordDefaultTipStep(DefaultTipStep step) noexcept {
   const DWORD value = static_cast<DWORD>(step);
-  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipLastResult", REG_DWORD,
-                  &value, sizeof(value));
+  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno",
+                  L"DefaultTipLastResult", REG_DWORD, &value, sizeof(value));
   std::array<wchar_t, 128> message{};
   _snwprintf_s(message.data(), message.size(), _TRUNCATE,
                L"Suborno diagnostic: default-TIP step result %lu.\n", value);
@@ -241,28 +247,35 @@ std::wstring FormatLayoutOrTipItem(const LayoutOrTipProfile &profile) noexcept {
   const GUID nullGuid{};
   std::array<wchar_t, 192> item{};
   int written = 0;
-  if (!IsEqualGUID(profile.clsid, nullGuid) && !IsEqualGUID(profile.guidProfile, nullGuid)) {
+  if (!IsEqualGUID(profile.clsid, nullGuid) &&
+      !IsEqualGUID(profile.guidProfile, nullGuid)) {
     std::array<wchar_t, 64> clsidText{};
     std::array<wchar_t, 64> profileText{};
-    if (StringFromGUID2(profile.clsid, clsidText.data(), static_cast<int>(clsidText.size())) <= 0 ||
+    if (StringFromGUID2(profile.clsid, clsidText.data(),
+                        static_cast<int>(clsidText.size())) <= 0 ||
         StringFromGUID2(profile.guidProfile, profileText.data(),
                         static_cast<int>(profileText.size())) <= 0) {
       return {};
     }
-    written = _snwprintf_s(item.data(), item.size(), _TRUNCATE, L"0x%04X:%s%s", profile.langid,
-                           clsidText.data(), profileText.data());
+    written =
+        _snwprintf_s(item.data(), item.size(), _TRUNCATE, L"0x%04X:%s%s",
+                     profile.langid, clsidText.data(), profileText.data());
   } else {
-    const DWORD layoutId =
-        profile.dwSubstituteLayout != 0 ? profile.dwSubstituteLayout : profile.langid;
-    written = _snwprintf_s(item.data(), item.size(), _TRUNCATE, L"0x%04X:0x%08X", profile.langid,
-                           layoutId);
+    const DWORD layoutId = profile.dwSubstituteLayout != 0
+                               ? profile.dwSubstituteLayout
+                               : profile.langid;
+    written = _snwprintf_s(item.data(), item.size(), _TRUNCATE,
+                           L"0x%04X:0x%08X", profile.langid, layoutId);
   }
-  return written > 0 ? std::wstring(item.data(), static_cast<size_t>(written)) : std::wstring{};
+  return written > 0 ? std::wstring(item.data(), static_cast<size_t>(written))
+                     : std::wstring{};
 }
 
-bool SameLayoutOrTipItem(const LayoutOrTipProfile &a, const LayoutOrTipProfile &b) noexcept {
+bool SameLayoutOrTipItem(const LayoutOrTipProfile &a,
+                         const LayoutOrTipProfile &b) noexcept {
   return a.dwProfileType == b.dwProfileType && a.langid == b.langid &&
-         IsEqualCLSID(a.clsid, b.clsid) && IsEqualGUID(a.guidProfile, b.guidProfile) &&
+         IsEqualCLSID(a.clsid, b.clsid) &&
+         IsEqualGUID(a.guidProfile, b.guidProfile) &&
          a.dwSubstituteLayout == b.dwSubstituteLayout;
 }
 
@@ -281,12 +294,12 @@ bool SameLayoutOrTipItem(const LayoutOrTipProfile &a, const LayoutOrTipProfile &
 // Transient BCP-47 language profiles (Windows 8+) are not represented by
 // this LANGID-based snapshot; that preservation gap is documented in
 // docs/PER_APP_ROOT_CAUSE.md and must be validated on real Windows.
-std::optional<std::vector<LayoutOrTipProfile>>
-VerifiedEnabledProfiles(const std::vector<LayoutOrTipProfile> &profiles) noexcept {
+std::optional<std::vector<LayoutOrTipProfile>> VerifiedEnabledProfiles(
+    const std::vector<LayoutOrTipProfile> &profiles) noexcept {
   ITfInputProcessorProfiles *tsfProfiles = nullptr;
-  const HRESULT hr =
-      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                       IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&tsfProfiles));
+  const HRESULT hr = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&tsfProfiles));
   if (FAILED(hr) || tsfProfiles == nullptr) {
     return std::nullopt;
   }
@@ -296,7 +309,8 @@ VerifiedEnabledProfiles(const std::vector<LayoutOrTipProfile> &profiles) noexcep
     if ((profile.dwFlags & kLotDisabled) != 0 || IsSubornoProfile(profile)) {
       continue;
     }
-    if (!IsEqualGUID(profile.clsid, nullGuid) && !IsEqualGUID(profile.guidProfile, nullGuid)) {
+    if (!IsEqualGUID(profile.clsid, nullGuid) &&
+        !IsEqualGUID(profile.guidProfile, nullGuid)) {
       // Consumer Windows enumerates non-keyboard TIPs (handwriting,
       // speech) for the same LANGID; they are not keyboard input
       // methods, must not enter the captured configuration, and a
@@ -307,10 +321,11 @@ VerifiedEnabledProfiles(const std::vector<LayoutOrTipProfile> &profiles) noexcep
         continue;
       }
       BOOL enabled = FALSE;
-      if (FAILED(tsfProfiles->IsEnabledLanguageProfile(profile.clsid, profile.langid,
-                                                       profile.guidProfile, &enabled))) {
-        OutputDebugStringW(L"Suborno diagnostic: IsEnabledLanguageProfile failed for an "
-                           L"enumerated TIP; skipping it instead of aborting.\n");
+      if (FAILED(tsfProfiles->IsEnabledLanguageProfile(
+              profile.clsid, profile.langid, profile.guidProfile, &enabled))) {
+        OutputDebugStringW(
+            L"Suborno diagnostic: IsEnabledLanguageProfile failed for an "
+            L"enumerated TIP; skipping it instead of aborting.\n");
         continue;
       }
       if (enabled == FALSE) {
@@ -325,17 +340,19 @@ VerifiedEnabledProfiles(const std::vector<LayoutOrTipProfile> &profiles) noexcep
   return verified;
 }
 
-bool CapturePreviousInputConfiguration(const std::vector<LayoutOrTipProfile> &profiles) noexcept {
+bool CapturePreviousInputConfiguration(
+    const std::vector<LayoutOrTipProfile> &profiles) noexcept {
   HKEY key = nullptr;
-  if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, nullptr, 0, KEY_READ | KEY_WRITE,
-                      nullptr, &key, nullptr) != ERROR_SUCCESS) {
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, nullptr, 0,
+                      KEY_READ | KEY_WRITE, nullptr, &key,
+                      nullptr) != ERROR_SUCCESS) {
     return false;
   }
   DWORD existingType = 0;
   DWORD existingBytes = 0;
   const bool alreadyCaptured =
-      RegQueryValueExW(key, kPreviousInputConfiguration, nullptr, &existingType, nullptr,
-                       &existingBytes) == ERROR_SUCCESS &&
+      RegQueryValueExW(key, kPreviousInputConfiguration, nullptr, &existingType,
+                       nullptr, &existingBytes) == ERROR_SUCCESS &&
       existingType == REG_MULTI_SZ && existingBytes > sizeof(wchar_t);
   if (alreadyCaptured) {
     RegCloseKey(key);
@@ -367,15 +384,18 @@ bool CapturePreviousInputConfiguration(const std::vector<LayoutOrTipProfile> &pr
   const bool saved =
       RegSetValueExW(key, kPreviousInputConfiguration, 0, REG_MULTI_SZ,
                      reinterpret_cast<const BYTE *>(multi.data()),
-                     static_cast<DWORD>(multi.size() * sizeof(wchar_t))) == ERROR_SUCCESS;
+                     static_cast<DWORD>(multi.size() * sizeof(wchar_t))) ==
+      ERROR_SUCCESS;
   RegCloseKey(key);
   return saved;
 }
 
-std::vector<LayoutOrTipProfile> EnabledLayoutOrTipProfiles(HMODULE inputDll) noexcept {
-  using EnumEnabledFn = UINT(WINAPI *)(LPCWSTR, LPCWSTR, LPCWSTR, LayoutOrTipProfile *, UINT);
-  const auto enumEnabled =
-      reinterpret_cast<EnumEnabledFn>(GetProcAddress(inputDll, "EnumEnabledLayoutOrTip"));
+std::vector<LayoutOrTipProfile>
+EnabledLayoutOrTipProfiles(HMODULE inputDll) noexcept {
+  using EnumEnabledFn =
+      UINT(WINAPI *)(LPCWSTR, LPCWSTR, LPCWSTR, LayoutOrTipProfile *, UINT);
+  const auto enumEnabled = reinterpret_cast<EnumEnabledFn>(
+      GetProcAddress(inputDll, "EnumEnabledLayoutOrTip"));
   if (enumEnabled == nullptr) {
     return {};
   }
@@ -384,7 +404,8 @@ std::vector<LayoutOrTipProfile> EnabledLayoutOrTipProfiles(HMODULE inputDll) noe
     return {};
   }
   std::vector<LayoutOrTipProfile> profiles(count);
-  const UINT copied = enumEnabled(nullptr, nullptr, nullptr, profiles.data(), count);
+  const UINT copied =
+      enumEnabled(nullptr, nullptr, nullptr, profiles.data(), count);
   profiles.resize(copied < count ? copied : count);
   return profiles;
 }
@@ -395,7 +416,8 @@ bool IsSubornoProfile(const LayoutOrTipProfile &profile) noexcept {
          profile.langid == TEXTSERVICE_LANGID;
 }
 
-bool SubornoIsAlreadyDefaultTip(const std::vector<LayoutOrTipProfile> &profiles) noexcept {
+bool SubornoIsAlreadyDefaultTip(
+    const std::vector<LayoutOrTipProfile> &profiles) noexcept {
   for (const LayoutOrTipProfile &profile : profiles) {
     if (IsSubornoProfile(profile) && (profile.dwFlags & kLotDefault) != 0 &&
         (profile.dwFlags & kLotDisabled) == 0) {
@@ -413,17 +435,19 @@ bool SubornoIsAlreadyDefaultTip(const std::vector<LayoutOrTipProfile> &profiles)
 // (ambiguous; never guess), or when the value cannot be saved. Silently
 // replacing an unknown previous default with the US layout at uninstall
 // would not be a restore, so the destructive step is not taken.
-bool CapturePreviousDefaultInputMethod(const std::vector<LayoutOrTipProfile> &profiles) noexcept {
+bool CapturePreviousDefaultInputMethod(
+    const std::vector<LayoutOrTipProfile> &profiles) noexcept {
   HKEY key = nullptr;
-  if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, nullptr, 0, KEY_READ | KEY_WRITE,
-                      nullptr, &key, nullptr) != ERROR_SUCCESS) {
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, nullptr, 0,
+                      KEY_READ | KEY_WRITE, nullptr, &key,
+                      nullptr) != ERROR_SUCCESS) {
     return false;
   }
   DWORD existingType = 0;
   DWORD existingBytes = 0;
   const bool alreadyCaptured =
-      RegQueryValueExW(key, kPreviousDefaultInputMethod, nullptr, &existingType, nullptr,
-                       &existingBytes) == ERROR_SUCCESS &&
+      RegQueryValueExW(key, kPreviousDefaultInputMethod, nullptr, &existingType,
+                       nullptr, &existingBytes) == ERROR_SUCCESS &&
       existingType == REG_SZ && existingBytes > sizeof(wchar_t);
   if (alreadyCaptured) {
     RegCloseKey(key);
@@ -432,8 +456,8 @@ bool CapturePreviousDefaultInputMethod(const std::vector<LayoutOrTipProfile> &pr
 
   const LayoutOrTipProfile *previous = nullptr;
   for (const LayoutOrTipProfile &profile : profiles) {
-    if ((profile.dwFlags & kLotDefault) == 0 || (profile.dwFlags & kLotDisabled) != 0 ||
-        IsSubornoProfile(profile)) {
+    if ((profile.dwFlags & kLotDefault) == 0 ||
+        (profile.dwFlags & kLotDisabled) != 0 || IsSubornoProfile(profile)) {
       continue;
     }
     if (previous != nullptr) {
@@ -450,10 +474,11 @@ bool CapturePreviousDefaultInputMethod(const std::vector<LayoutOrTipProfile> &pr
   const std::wstring item = FormatLayoutOrTipItem(*previous);
   bool saved = false;
   if (!item.empty()) {
-    saved =
-        RegSetValueExW(key, kPreviousDefaultInputMethod, 0, REG_SZ,
-                       reinterpret_cast<const BYTE *>(item.c_str()),
-                       static_cast<DWORD>((item.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+    saved = RegSetValueExW(
+                key, kPreviousDefaultInputMethod, 0, REG_SZ,
+                reinterpret_cast<const BYTE *>(item.c_str()),
+                static_cast<DWORD>((item.size() + 1) * sizeof(wchar_t))) ==
+            ERROR_SUCCESS;
   }
   RegCloseKey(key);
   return saved;
@@ -462,6 +487,21 @@ bool CapturePreviousDefaultInputMethod(const std::vector<LayoutOrTipProfile> &pr
 } // namespace
 
 bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
+  // Language-switch latency (real-PC report): foreground/layout paths call
+  // this on every focus change, and each call loaded input.dll and
+  // enumerated every enabled layout/TIP. A non-explicit call shortly after
+  // a verified-default result in this process can trust it; explicit user
+  // action always re-verifies, and the window is short enough that an
+  // external default change is picked up within seconds.
+  static std::atomic<ULONGLONG> lastVerifiedDefaultTick{0};
+  constexpr ULONGLONG kVerifiedDefaultCacheMs = 5000;
+  if (!explicitUserAction) {
+    const ULONGLONG last =
+        lastVerifiedDefaultTick.load(std::memory_order_relaxed);
+    if (last != 0 && GetTickCount64() - last < kVerifiedDefaultCacheMs) {
+      return true;
+    }
+  }
   using LayoutOrTipFn = BOOL(WINAPI *)(LPCWSTR, DWORD);
   const HMODULE inputDll = LoadSystem32Library(L"input.dll");
   if (inputDll == nullptr) {
@@ -474,7 +514,8 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
     FreeLibrary(inputDll);
     return false;
   }
-  const std::vector<LayoutOrTipProfile> profiles = EnabledLayoutOrTipProfiles(inputDll);
+  const std::vector<LayoutOrTipProfile> profiles =
+      EnabledLayoutOrTipProfiles(inputDll);
   if (profiles.empty()) {
     RecordDefaultTipStep(DefaultTipStep::EnumerationEmpty);
     FreeLibrary(inputDll);
@@ -493,8 +534,9 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
     // yet, so repair proceeds once below.
     DWORD configured = 0;
     DWORD bytes = sizeof(configured);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured",
-                     RRF_RT_REG_DWORD, nullptr, &configured, &bytes) == ERROR_SUCCESS &&
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno",
+                     L"DefaultTipConfigured", RRF_RT_REG_DWORD, nullptr,
+                     &configured, &bytes) == ERROR_SUCCESS &&
         configured == kDefaultTipConfiguredGeneration) {
       RecordDefaultTipStep(DefaultTipStep::MarkerRespected);
       FreeLibrary(inputDll);
@@ -511,10 +553,10 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
     } else if (!CapturePreviousDefaultInputMethod(*verified)) {
       RecordDefaultTipStep(DefaultTipStep::CaptureDefaultFailed);
     } else {
-      const auto installLayoutOrTip =
-          reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
-      const auto setDefaultLayoutOrTip =
-          reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "SetDefaultLayoutOrTip"));
+      const auto installLayoutOrTip = reinterpret_cast<LayoutOrTipFn>(
+          GetProcAddress(inputDll, "InstallLayoutOrTip"));
+      const auto setDefaultLayoutOrTip = reinterpret_cast<LayoutOrTipFn>(
+          GetProcAddress(inputDll, "SetDefaultLayoutOrTip"));
       std::array<wchar_t, 64> clsidText{};
       std::array<wchar_t, 64> profileText{};
       std::array<wchar_t, 160> tip{};
@@ -525,8 +567,9 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
                                  static_cast<int>(clsidText.size())) <= 0 ||
                  StringFromGUID2(GuidProfileSuborno, profileText.data(),
                                  static_cast<int>(profileText.size())) <= 0 ||
-                 (written = _snwprintf_s(tip.data(), tip.size(), _TRUNCATE, L"0x%04X:%s%s",
-                                         TEXTSERVICE_LANGID, clsidText.data(),
+                 (written = _snwprintf_s(tip.data(), tip.size(), _TRUNCATE,
+                                         L"0x%04X:%s%s", TEXTSERVICE_LANGID,
+                                         clsidText.data(),
                                          profileText.data())) <= 0) {
         RecordDefaultTipStep(DefaultTipStep::GuidFormatFailed);
       } else if (installLayoutOrTip(tip.data(), 0) == FALSE) {
@@ -542,23 +585,26 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
       } else if (setDefaultLayoutOrTip(tip.data(), 0) == FALSE) {
         RecordDefaultTipStep(DefaultTipStep::SetDefaultFailed);
       } else {
-        const auto droppedItems = [&verified](const std::vector<LayoutOrTipProfile> &after) {
-          std::vector<LayoutOrTipProfile> dropped;
-          for (const LayoutOrTipProfile &before : *verified) {
-            bool present = false;
-            for (const LayoutOrTipProfile &now : after) {
-              if (SameLayoutOrTipItem(before, now) && (now.dwFlags & kLotDisabled) == 0) {
-                present = true;
-                break;
+        const auto droppedItems =
+            [&verified](const std::vector<LayoutOrTipProfile> &after) {
+              std::vector<LayoutOrTipProfile> dropped;
+              for (const LayoutOrTipProfile &before : *verified) {
+                bool present = false;
+                for (const LayoutOrTipProfile &now : after) {
+                  if (SameLayoutOrTipItem(before, now) &&
+                      (now.dwFlags & kLotDisabled) == 0) {
+                    present = true;
+                    break;
+                  }
+                }
+                if (!present) {
+                  dropped.push_back(before);
+                }
               }
-            }
-            if (!present) {
-              dropped.push_back(before);
-            }
-          }
-          return dropped;
-        };
-        std::vector<LayoutOrTipProfile> after = EnabledLayoutOrTipProfiles(inputDll);
+              return dropped;
+            };
+        std::vector<LayoutOrTipProfile> after =
+            EnabledLayoutOrTipProfiles(inputDll);
         std::vector<LayoutOrTipProfile> dropped = droppedItems(after);
         if (!dropped.empty()) {
           for (const LayoutOrTipProfile &item : dropped) {
@@ -589,9 +635,13 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
     // default, so a deliberate later user choice in this version is
     // respected by the automatic paths above.
     const DWORD configured = kDefaultTipConfiguredGeneration;
-    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured", REG_DWORD,
-                    &configured, sizeof(configured));
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno",
+                    L"DefaultTipConfigured", REG_DWORD, &configured,
+                    sizeof(configured));
     RecordDefaultTipStep(DefaultTipStep::Ok);
+    lastVerifiedDefaultTick.store(GetTickCount64(), std::memory_order_relaxed);
+  } else {
+    lastVerifiedDefaultTick.store(0, std::memory_order_relaxed);
   }
   FreeLibrary(inputDll);
   return isDefault;
@@ -601,7 +651,8 @@ namespace {
 
 bool IsRegularFile(const std::wstring &path) noexcept {
   const DWORD attrs = GetFileAttributesW(path.c_str());
-  return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0;
+  return attrs != INVALID_FILE_ATTRIBUTES &&
+         (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0;
 }
 
 std::optional<std::wstring> KnownFolder(int csidl) {
@@ -616,7 +667,10 @@ std::optional<std::wstring> KnownFolder(int csidl) {
 
 // {7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}
 const CLSID SubornoTSFCLSID = {
-    0x7e4a2d19, 0x5b3c, 0x489f, {0x9a, 0x14, 0xc2, 0xe8, 0xf1, 0xa0, 0x7b, 0x32}};
+    0x7e4a2d19,
+    0x5b3c,
+    0x489f,
+    {0x9a, 0x14, 0xc2, 0xe8, 0xf1, 0xa0, 0x7b, 0x32}};
 
 // {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501} — the single registered profile.
 const GUID GuidProfileSuborno = FamilyGuid(0x01);
@@ -646,7 +700,8 @@ bool IsSubornoIdentity(const TF_INPUTPROCESSORPROFILE &active) noexcept {
   // application's thread is proven by typing readback in that application,
   // never by querying from a controller/installer process.
   return active.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
-         active.langid == TEXTSERVICE_LANGID && IsEqualCLSID(active.clsid, SubornoTSFCLSID) &&
+         active.langid == TEXTSERVICE_LANGID &&
+         IsEqualCLSID(active.clsid, SubornoTSFCLSID) &&
          IsEqualGUID(active.guidProfile, GuidProfileSuborno) &&
          (active.dwFlags & (TF_IPP_FLAG_ACTIVE | TF_IPP_FLAG_ENABLED)) ==
              (TF_IPP_FLAG_ACTIVE | TF_IPP_FLAG_ENABLED);
@@ -665,21 +720,21 @@ bool ActiveProfileIsSuborno(ITfInputProcessorProfileMgr *manager) noexcept {
 // ITfInputProcessorProfiles entry points for this state.
 bool EnsureSubornoProfileEnabledForUser() noexcept {
   ITfInputProcessorProfiles *profiles = nullptr;
-  const HRESULT hr =
-      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                       IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&profiles));
+  const HRESULT hr = CoCreateInstance(
+      CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+      IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&profiles));
   if (FAILED(hr) || profiles == nullptr) {
     return false;
   }
   BOOL enabled = FALSE;
-  HRESULT result = profiles->IsEnabledLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID,
-                                                      GuidProfileSuborno, &enabled);
+  HRESULT result = profiles->IsEnabledLanguageProfile(
+      SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno, &enabled);
   if (SUCCEEDED(result) && enabled == FALSE) {
-    result = profiles->EnableLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID,
-                                             GuidProfileSuborno, TRUE);
+    result = profiles->EnableLanguageProfile(
+        SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno, TRUE);
     if (SUCCEEDED(result)) {
-      result = profiles->IsEnabledLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID,
-                                                  GuidProfileSuborno, &enabled);
+      result = profiles->IsEnabledLanguageProfile(
+          SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno, &enabled);
     }
   }
   profiles->Release();
@@ -690,9 +745,10 @@ bool EnsureSubornoProfileEnabledForUser() noexcept {
 // with GetActiveProfile. One retry covers a transient race with another
 // input-method switch; a still-mismatched active profile is reported as
 // failure instead of being claimed as activated.
-HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
-  const LANGID currentLangId =
-      static_cast<LANGID>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) & 0xFFFF);
+HRESULT
+ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
+  const LANGID currentLangId = static_cast<LANGID>(
+      reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) & 0xFFFF);
   DWORD flags = kActivateFlags;
   if (currentLangId != TEXTSERVICE_LANGID) {
     // LANGID mismatch: DONTCARE only marks deferred activation (Microsoft);
@@ -700,26 +756,32 @@ HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) no
     // is reported as failure, never as immediate activation.
     flags |= TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
     std::array<wchar_t, 192> message{};
-    _snwprintf_s(message.data(), message.size(), _TRUNCATE,
-                 L"Suborno diagnostic: current input LANGID 0x%04X != profile LANGID 0x%04X; "
-                 L"TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is deferred activation only.\n",
-                 currentLangId, TEXTSERVICE_LANGID);
+    _snwprintf_s(
+        message.data(), message.size(), _TRUNCATE,
+        L"Suborno diagnostic: current input LANGID 0x%04X != profile LANGID "
+        L"0x%04X; "
+        L"TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is deferred activation only.\n",
+        currentLangId, TEXTSERVICE_LANGID);
     OutputDebugStringW(message.data());
   }
-  HRESULT hr = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
-                                        SubornoTSFCLSID, GuidProfileSuborno, nullptr, flags);
+  HRESULT hr = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR,
+                                        TEXTSERVICE_LANGID, SubornoTSFCLSID,
+                                        GuidProfileSuborno, nullptr, flags);
   if (FAILED(hr)) {
     return hr;
   }
   if (ActiveProfileIsSuborno(manager)) {
     return S_OK;
   }
-  hr = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
+  hr = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR,
+                                TEXTSERVICE_LANGID, SubornoTSFCLSID,
                                 GuidProfileSuborno, nullptr, flags);
   if (FAILED(hr)) {
     return hr;
   }
-  return ActiveProfileIsSuborno(manager) ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+  return ActiveProfileIsSuborno(manager)
+             ? S_OK
+             : HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
 }
 
 } // namespace
@@ -734,9 +796,11 @@ ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept {
     return ActiveProfileDiagnosis::QueryFailed;
   }
   TF_INPUTPROCESSORPROFILE active{};
-  const HRESULT hr = manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
+  const HRESULT hr =
+      manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
   if (hr == S_FALSE) {
-    OutputDebugStringW(L"Suborno diagnostic: no active keyboard profile (S_FALSE).\n");
+    OutputDebugStringW(
+        L"Suborno diagnostic: no active keyboard profile (S_FALSE).\n");
     return ActiveProfileDiagnosis::NoActiveProfile;
   }
   if (hr != S_OK) {
@@ -744,7 +808,8 @@ ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept {
     return ActiveProfileDiagnosis::QueryFailed;
   }
   if (IsSubornoIdentity(active)) {
-    OutputDebugStringW(L"Suborno diagnostic: Suborno TIP is the active profile.\n");
+    OutputDebugStringW(
+        L"Suborno diagnostic: Suborno TIP is the active profile.\n");
     return ActiveProfileDiagnosis::SubornoActive;
   }
   // Case A of the final directive: another profile (typically the US
@@ -752,21 +817,26 @@ ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept {
   // selection/default problem, not an internal layout problem.
   std::array<wchar_t, 64> clsidText{};
   std::array<wchar_t, 64> profileText{};
-  StringFromGUID2(active.clsid, clsidText.data(), static_cast<int>(clsidText.size()));
-  StringFromGUID2(active.guidProfile, profileText.data(), static_cast<int>(profileText.size()));
+  StringFromGUID2(active.clsid, clsidText.data(),
+                  static_cast<int>(clsidText.size()));
+  StringFromGUID2(active.guidProfile, profileText.data(),
+                  static_cast<int>(profileText.size()));
   std::array<wchar_t, 256> message{};
   _snwprintf_s(message.data(), message.size(), _TRUNCATE,
-               L"Suborno diagnostic: other profile active (type=%lu langid=0x%04X clsid=%s "
+               L"Suborno diagnostic: other profile active (type=%lu "
+               L"langid=0x%04X clsid=%s "
                L"profile=%s flags=0x%08lX).\n",
-               active.dwProfileType, active.langid, clsidText.data(), profileText.data(),
-               active.dwFlags);
+               active.dwProfileType, active.langid, clsidText.data(),
+               profileText.data(), active.dwFlags);
   OutputDebugStringW(message.data());
   return ActiveProfileDiagnosis::OtherProfileActive;
 }
 
 HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
                               bool requestForegroundActivation,
-                              bool /*refreshIfAlreadyActive*/) noexcept {
+                              bool /*refreshIfAlreadyActive*/,
+                              bool explicitUserAction) noexcept {
+  const ULONGLONG startedAt = GetTickCount64();
   // Single-profile design: every internal layout uses GuidProfileSuborno.
   // The layout argument is kept for call-site clarity; TSF instances reload
   // the selected layout from HKCU on focus, on registry change, and before
@@ -785,7 +855,8 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
   if (!requestForegroundActivation) {
     // Bangla mode off: diagnose only, never pull the foreground app away
     // from its current input method and never rewrite the default item.
-    return DiagnoseActiveKeyboardProfile() == ActiveProfileDiagnosis::QueryFailed
+    return DiagnoseActiveKeyboardProfile() ==
+                   ActiveProfileDiagnosis::QueryFailed
                ? HRESULT_FROM_WIN32(ERROR_INVALID_STATE)
                : S_OK;
   }
@@ -800,7 +871,16 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
   // another input method. Global session activation exists only as the
   // separate explicit command below.
   const bool enabledForUser = EnsureSubornoProfileEnabledForUser();
-  const bool defaultTipReady = EnsureSubornoIsDefaultTip();
+  const bool defaultTipReady = EnsureSubornoIsDefaultTip(explicitUserAction);
+  {
+    std::array<wchar_t, 160> timing{};
+    _snwprintf_s(
+        timing.data(), timing.size(), _TRUNCATE,
+        L"Suborno timing: ActivateLayoutProfile explicit=%d took %llu ms.\n",
+        explicitUserAction ? 1 : 0,
+        static_cast<unsigned long long>(GetTickCount64() - startedAt));
+    OutputDebugStringW(timing.data());
+  }
   if (!enabledForUser) {
     return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
   }
@@ -824,7 +904,8 @@ HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept {
   if (FAILED(hr)) {
     return hr;
   }
-  if (!EnsureSubornoProfileEnabledForUser() || !EnsureSubornoIsDefaultTip(true)) {
+  if (!EnsureSubornoProfileEnabledForUser() ||
+      !EnsureSubornoIsDefaultTip(true)) {
     return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
   }
   return ActivateSubornoProfileAndVerify(manager.get());
@@ -855,12 +936,14 @@ bool CLSIDToString(REFGUID refGUID, wchar_t *pchA, size_t cchMax) {
 
 std::wstring GetModuleDirectory(HINSTANCE hInst) {
   std::array<wchar_t, MAX_PATH> path{};
-  const DWORD length = GetModuleFileNameW(hInst, path.data(), static_cast<DWORD>(path.size()));
+  const DWORD length =
+      GetModuleFileNameW(hInst, path.data(), static_cast<DWORD>(path.size()));
   if (length == 0 || length >= path.size()) {
     return {};
   }
   std::wstring directory(path.data(), length);
-  if (const size_t slash = directory.find_last_of(L"\\/"); slash != std::wstring::npos) {
+  if (const size_t slash = directory.find_last_of(L"\\/");
+      slash != std::wstring::npos) {
     directory.resize(slash);
   }
   return directory;
@@ -877,7 +960,8 @@ std::wstring ResolveAssetPath(HINSTANCE hInst, const wchar_t *relativeSubPath) {
   if (const auto appData = KnownFolder(CSIDL_APPDATA)) {
     candidates.push_back(*appData + L"\\Suborno\\" + relativeSubPath);
   }
-  if (const std::wstring moduleDir = GetModuleDirectory(hInst); !moduleDir.empty()) {
+  if (const std::wstring moduleDir = GetModuleDirectory(hInst);
+      !moduleDir.empty()) {
     candidates.push_back(moduleDir + L"\\assets\\" + relativeSubPath);
     candidates.push_back(moduleDir + L"\\" + relativeSubPath);
   }

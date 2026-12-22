@@ -59,7 +59,8 @@ int RequestApplicationShutdown() {
     return 0;
 
   DWORD processId = 0;
-  if (GetWindowThreadProcessId(existingWindow, &processId) == 0 || processId == 0) {
+  if (GetWindowThreadProcessId(existingWindow, &processId) == 0 ||
+      processId == 0) {
     return IsWindow(existingWindow) ? 1 : 0;
   }
 
@@ -71,7 +72,8 @@ int RequestApplicationShutdown() {
   }
 
   if (processHandle) {
-    const DWORD waitResult = WaitForSingleObject(processHandle, kApplicationShutdownTimeoutMs);
+    const DWORD waitResult =
+        WaitForSingleObject(processHandle, kApplicationShutdownTimeoutMs);
     CloseHandle(processHandle);
     return waitResult == WAIT_OBJECT_0 ? 0 : 1;
   }
@@ -82,7 +84,8 @@ int RequestApplicationShutdown() {
   }
   return IsWindow(existingWindow) ? 1 : 0;
 }
-constexpr wchar_t kRunRegPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t kRunRegPath[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValueName[] = L"SubornoIME";
 
 class AppHost final : public suborno::app::IAppController {
@@ -100,8 +103,9 @@ public:
     wc.lpszClassName = kTrayClassName;
     RegisterClassExW(&wc);
 
-    hwndHost_ = CreateWindowExW(0, kTrayClassName, L"Suborno IME Host", WS_OVERLAPPEDWINDOW, 0, 0,
-                                0, 0, nullptr, nullptr, hInst_, this);
+    hwndHost_ = CreateWindowExW(0, kTrayClassName, L"Suborno IME Host",
+                                WS_OVERLAPPEDWINDOW, 0, 0, 0, 0, nullptr,
+                                nullptr, hInst_, this);
     if (!hwndHost_)
       return false;
 
@@ -119,7 +123,8 @@ public:
     topbar_ = std::make_unique<suborno::app::TopbarWindow>(hInst_, this);
     settingsWin_ = std::make_unique<suborno::app::SettingsWindow>(hInst_, this);
     oskWin_ = std::make_unique<suborno::app::OskWindow>(hInst_, this);
-    layoutWin_ = std::make_unique<suborno::app::LayoutEditorWindow>(hInst_, this);
+    layoutWin_ =
+        std::make_unique<suborno::app::LayoutEditorWindow>(hInst_, this);
     syncTypeWin_ = std::make_unique<suborno::app::SyncTypeWindow>(hInst_);
     aboutWin_ = std::make_unique<suborno::app::AboutWindow>(hInst_);
     welcomeWin_ = std::make_unique<suborno::app::WelcomeWindow>(hInst_, this);
@@ -128,14 +133,16 @@ public:
     EnsureAutoStartConfigured();
     // Indicator hidden by default (user decision, no consent prompt); the
     // installer already applied it, this covers a different UAC account.
-    SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator);
+    SettingsStore::ApplyLanguageIndicatorSetting(
+        settings_.hideLanguageIndicator);
     InstallForegroundHook();
     // Restore the session profile at startup, but only pull the foreground
     // app onto Suborno when Bangla mode is on.
-    const HRESULT activationResult =
-        suborno::tsf::ActivateLayoutProfile(settings_.currentLayout, settings_.imeEnabled);
+    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(
+        settings_.currentLayout, settings_.imeEnabled);
     if (activationResult != S_OK) {
-      OutputDebugStringW(L"Suborno: failed to restore the selected TSF profile at startup.\n");
+      OutputDebugStringW(
+          L"Suborno: failed to restore the selected TSF profile at startup.\n");
     }
     return true;
   }
@@ -195,7 +202,8 @@ public:
     } else {
       settings_.topbarVisible = true;
       if (!PersistAndSync()) {
-        // PersistAndSync restores the last-known-good state and informs the user.
+        // PersistAndSync restores the last-known-good state and informs the
+        // user.
       }
       if (topbar_ && settings_.topbarVisible)
         topbar_->Show(true);
@@ -208,22 +216,25 @@ public:
 
   bool WelcomeAlreadyShown() {
     RegKey settingsKey;
-    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) != ERROR_SUCCESS)
+    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) !=
+        ERROR_SUCCESS)
       return true; // cannot persist the marker; do not nag on every launch
     DWORD shown = 0;
-    return settingsKey.QueryDword(L"WelcomeShown", shown) == ERROR_SUCCESS && shown != 0;
+    return settingsKey.QueryDword(L"WelcomeShown", shown) == ERROR_SUCCESS &&
+           shown != 0;
   }
 
   void ShowWelcome() {
     if (!welcomeWin_)
       return;
-    welcomeWin_->Show(settings_.theme, settings_.currentLayout, settings_.typingStyle, [] {
-      RegKey settingsKey;
-      if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) ==
-          ERROR_SUCCESS) {
-        settingsKey.SetDword(L"WelcomeShown", 1);
-      }
-    });
+    welcomeWin_->Show(
+        settings_.theme, settings_.currentLayout, settings_.typingStyle, [] {
+          RegKey settingsKey;
+          if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY,
+                                 KEY_READ | KEY_WRITE) == ERROR_SUCCESS) {
+            settingsKey.SetDword(L"WelcomeShown", 1);
+          }
+        });
   }
 
   // IAppController
@@ -232,7 +243,8 @@ public:
     SettingsState candidate = newState;
     suborno::engine::ClampSettings(candidate);
     if (!SettingsStore::Save(candidate)) {
-      const bool preferencesRestored = SettingsStore::Save(lastPersistedSettings_);
+      const bool preferencesRestored =
+          SettingsStore::Save(lastPersistedSettings_);
       if (preferencesRestored) {
         settings_ = lastPersistedSettings_;
       } else {
@@ -241,14 +253,17 @@ public:
       }
       SettingsStore::NotifySettingsChanged();
       BroadcastRefreshToWindows();
-      MessageBoxW(
-          hwndHost_,
-          preferencesRestored
-              ? L"Suborno could not save your preferences. The previous saved preferences were "
-                L"restored; the Settings window will remain open so you can retry or cancel."
-              : L"Suborno could not save your preferences or restore the previous registry values. "
-                L"The current Windows user profile has been reloaded; please review Settings.",
-          L"Suborno - Settings Not Saved", MB_OK | MB_ICONERROR);
+      MessageBoxW(hwndHost_,
+                  preferencesRestored
+                      ? L"Suborno could not save your preferences. The "
+                        L"previous saved preferences were "
+                        L"restored; the Settings window will remain open so "
+                        L"you can retry or cancel."
+                      : L"Suborno could not save your preferences or restore "
+                        L"the previous registry values. "
+                        L"The current Windows user profile has been reloaded; "
+                        L"please review Settings.",
+                  L"Suborno - Settings Not Saved", MB_OK | MB_ICONERROR);
       return false;
     }
 
@@ -256,8 +271,10 @@ public:
     lastPersistedSettings_ = settings_;
     if (updateAutoStart && !SetAutoStartEnabled(autoStartEnabled)) {
       MessageBoxW(hwndHost_,
-                  L"Your other preferences were saved, but Windows could not update Suborno's "
-                  L"startup registration. The Settings window will remain open so you can retry "
+                  L"Your other preferences were saved, but Windows could not "
+                  L"update Suborno's "
+                  L"startup registration. The Settings window will remain open "
+                  L"so you can retry "
                   L"or cancel.",
                   L"Suborno - Startup Settings", MB_OK | MB_ICONERROR);
       SettingsStore::NotifySettingsChanged();
@@ -282,6 +299,13 @@ public:
   void ToggleImeEnabled() override {
     settings_.imeEnabled = !settings_.imeEnabled;
     PersistAndSync();
+    if (settings_.imeEnabled) {
+      // Turning Bangla mode on from the Top Bar is an explicit user
+      // action: repair the default input method as well.
+      suborno::tsf::ActivateLayoutProfile(settings_.currentLayout, true, false,
+                                          true);
+      lastForeground_ = nullptr;
+    }
   }
 
   void SetLayoutAndStyle(LayoutId layout, TypingStyle style) override {
@@ -304,15 +328,16 @@ public:
       lastPersistedSettings_ = settings_;
       SettingsStore::NotifySettingsChanged();
       BroadcastRefreshToWindows();
-      MessageBoxW(
-          hwndHost_,
-          restored
-              ? L"Suborno could not save the selected layout. Your previous saved preferences "
-                L"were restored; no layout switch was attempted."
-              : L"Suborno could not save the selected layout or restore every previous setting. "
-                L"The current Windows user settings have been reloaded. Please review Settings "
-                L"before continuing.",
-          L"Suborno - Layout Not Saved", MB_OK | MB_ICONERROR);
+      MessageBoxW(hwndHost_,
+                  restored ? L"Suborno could not save the selected layout. "
+                             L"Your previous saved preferences "
+                             L"were restored; no layout switch was attempted."
+                           : L"Suborno could not save the selected layout or "
+                             L"restore every previous setting. "
+                             L"The current Windows user settings have been "
+                             L"reloaded. Please review Settings "
+                             L"before continuing.",
+                  L"Suborno - Layout Not Saved", MB_OK | MB_ICONERROR);
       return;
     }
 
@@ -326,7 +351,8 @@ public:
     // (registry watcher, OnSetFocus, per-keystroke reload). Ordinary
     // layout selection must never trigger TF_IPPMF_FORSESSION or cycle
     // the profile; this call only verifies enablement/default state.
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout, true, true);
+    const HRESULT activationResult =
+        suborno::tsf::ActivateLayoutProfile(layout, true, true, true);
     if (activationResult == S_OK) {
       lastForeground_ = nullptr;
       return;
@@ -340,15 +366,18 @@ public:
     SettingsStore::NotifySettingsChanged();
     BroadcastRefreshToWindows();
 
-    const HRESULT profileRestoreResult =
-        suborno::tsf::ActivateLayoutProfile(settings_.currentLayout, settings_.imeEnabled);
-    std::wstring message = L"Windows could not activate the selected Suborno keyboard layout. ";
+    const HRESULT profileRestoreResult = suborno::tsf::ActivateLayoutProfile(
+        settings_.currentLayout, settings_.imeEnabled);
+    std::wstring message =
+        L"Windows could not activate the selected Suborno keyboard layout. ";
     message += settingsRestored
                    ? L"The previous saved preferences were restored. "
-                   : L"Windows could not fully restore the previous saved preferences. ";
-    message += (profileRestoreResult == S_OK)
-                   ? L"The previously saved TSF profile is active again."
-                   : L"Windows also failed to reactivate the saved TSF profile.";
+                   : L"Windows could not fully restore the previous saved "
+                     L"preferences. ";
+    message +=
+        (profileRestoreResult == S_OK)
+            ? L"The previously saved TSF profile is active again."
+            : L"Windows also failed to reactivate the saved TSF profile.";
     message += L"\n\nActivation HRESULT (decimal): ";
     message += std::to_wstring(static_cast<long>(activationResult));
     if (profileRestoreResult != S_OK) {
@@ -374,9 +403,7 @@ public:
     PersistAndSync();
   }
 
-  void ClearLearntWords() override {
-    SettingsStore::ClearLearntWords();
-  }
+  void ClearLearntWords() override { SettingsStore::ClearLearntWords(); }
 
   void ClearCandidateChoices() override {
     SettingsStore::ClearCandidateChoices();
@@ -421,7 +448,8 @@ public:
     };
     for (const auto &p : docPaths) {
       if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        ShellExecuteW(nullptr, L"open", p.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        ShellExecuteW(nullptr, L"open", p.c_str(), nullptr, nullptr,
+                      SW_SHOWNORMAL);
         return;
       }
     }
@@ -433,18 +461,18 @@ public:
     PersistAndSync();
   }
 
-  void ExitApp() override {
-    PostQuitMessage(0);
-  }
+  void ExitApp() override { PostQuitMessage(0); }
 
 private:
   bool WriteAutoStartRegistration(bool enable) {
     RegKey runKey;
-    if (runKey.Create(HKEY_CURRENT_USER, kRunRegPath, KEY_READ | KEY_WRITE) != ERROR_SUCCESS)
+    if (runKey.Create(HKEY_CURRENT_USER, kRunRegPath, KEY_READ | KEY_WRITE) !=
+        ERROR_SUCCESS)
       return false;
     if (enable) {
       wchar_t exePath[MAX_PATH] = {};
-      const DWORD length = GetModuleFileNameW(nullptr, exePath, ARRAYSIZE(exePath));
+      const DWORD length =
+          GetModuleFileNameW(nullptr, exePath, ARRAYSIZE(exePath));
       if (length == 0 || length >= ARRAYSIZE(exePath))
         return false;
       const std::wstring command = std::wstring(L"\"") + exePath + L"\" --tray";
@@ -458,36 +486,41 @@ private:
     if (!WriteAutoStartRegistration(enable))
       return false;
     RegKey settingsKey;
-    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) !=
-        ERROR_SUCCESS)
+    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY,
+                           KEY_READ | KEY_WRITE) != ERROR_SUCCESS)
       return false;
     return settingsKey.SetDword(L"AutoStartConfigured", 1) == ERROR_SUCCESS;
   }
 
   void EnsureAutoStartConfigured() {
     RegKey settingsKey;
-    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) !=
-        ERROR_SUCCESS) {
-      OutputDebugStringW(L"Suborno: cannot open per-user settings to configure startup.\n");
+    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY,
+                           KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
+      OutputDebugStringW(
+          L"Suborno: cannot open per-user settings to configure startup.\n");
       return;
     }
     DWORD configured = 0;
-    const LONG queryResult = settingsKey.QueryDword(L"AutoStartConfigured", configured);
+    const LONG queryResult =
+        settingsKey.QueryDword(L"AutoStartConfigured", configured);
     if (queryResult == ERROR_SUCCESS) {
       // Respect a user's explicit opt-out; refresh the path only when enabled.
       if (IsAutoStartEnabled() && !WriteAutoStartRegistration(true)) {
-        OutputDebugStringW(L"Suborno: failed to refresh the existing startup entry.\n");
+        OutputDebugStringW(
+            L"Suborno: failed to refresh the existing startup entry.\n");
       }
       return;
     }
     if (queryResult != ERROR_FILE_NOT_FOUND) {
-      OutputDebugStringW(L"Suborno: cannot read the startup preference marker.\n");
+      OutputDebugStringW(
+          L"Suborno: cannot read the startup preference marker.\n");
       return;
     }
     // First launch: enable startup once and persist the marker only on success.
     if (WriteAutoStartRegistration(true)) {
       if (settingsKey.SetDword(L"AutoStartConfigured", 1) != ERROR_SUCCESS) {
-        OutputDebugStringW(L"Suborno: failed to persist startup preference marker.\n");
+        OutputDebugStringW(
+            L"Suborno: failed to persist startup preference marker.\n");
       }
     } else {
       OutputDebugStringW(L"Suborno: failed to create default startup entry.\n");
@@ -498,7 +531,8 @@ private:
     if (!SettingsStore::Save(settings_)) {
       // Save writes multiple registry values. A failure may leave a partial
       // snapshot, so restore the last known-good values in HKCU as well.
-      const bool preferencesRestored = SettingsStore::Save(lastPersistedSettings_);
+      const bool preferencesRestored =
+          SettingsStore::Save(lastPersistedSettings_);
       if (preferencesRestored) {
         settings_ = lastPersistedSettings_;
       } else {
@@ -508,14 +542,16 @@ private:
         lastPersistedSettings_ = settings_;
       }
       SettingsStore::NotifySettingsChanged();
-      MessageBoxW(
-          hwndHost_,
-          preferencesRestored
-              ? L"Suborno could not save this preference. The previous saved preferences were "
-                L"restored in the current Windows user profile."
-              : L"Suborno could not save this preference or restore the previous registry values. "
-                L"The current Windows user profile has been reloaded; please review Settings.",
-          L"Suborno - Preference Not Saved", MB_OK | MB_ICONERROR);
+      MessageBoxW(hwndHost_,
+                  preferencesRestored
+                      ? L"Suborno could not save this preference. The previous "
+                        L"saved preferences were "
+                        L"restored in the current Windows user profile."
+                      : L"Suborno could not save this preference or restore "
+                        L"the previous registry values. "
+                        L"The current Windows user profile has been reloaded; "
+                        L"please review Settings.",
+                  L"Suborno - Preference Not Saved", MB_OK | MB_ICONERROR);
       BroadcastRefreshToWindows();
       return false;
     }
@@ -544,11 +580,11 @@ private:
   }
 
   void UpdateTrayTooltip() {
-    const std::wstring layoutName =
-        suborno::app::draw::Utf8ToWide(suborno::engine::LayoutDisplayName(settings_.currentLayout));
+    const std::wstring layoutName = suborno::app::draw::Utf8ToWide(
+        suborno::engine::LayoutDisplayName(settings_.currentLayout));
     const std::wstring tip = std::wstring(L"Suborno IME - ") +
-                             (settings_.imeEnabled ? L"Bangla" : L"English") + L" (" + layoutName +
-                             L")";
+                             (settings_.imeEnabled ? L"Bangla" : L"English") +
+                             L" (" + layoutName + L")";
     wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &nid_);
   }
@@ -586,46 +622,55 @@ private:
             L"Keyboard Layout",
             {
                 suborno::app::ThemedMenuItem::Action(
-                    T_BORNO, L"Borno", false, settings_.currentLayout == LayoutId::BornoPhonetic),
+                    T_BORNO, L"Borno", false,
+                    settings_.currentLayout == LayoutId::BornoPhonetic),
                 suborno::app::ThemedMenuItem::Action(
-                    T_AVRO, L"Avro", false, settings_.currentLayout == LayoutId::AvroPhonetic),
+                    T_AVRO, L"Avro", false,
+                    settings_.currentLayout == LayoutId::AvroPhonetic),
                 suborno::app::ThemedMenuItem::Action(T_KHIPRO, L"Khipro", false,
-                                                     settings_.currentLayout == LayoutId::Khipro),
+                                                     settings_.currentLayout ==
+                                                         LayoutId::Khipro),
                 suborno::app::ThemedMenuItem::Submenu(
                     L"National",
                     {
-                        suborno::app::ThemedMenuItem::Action(T_NAT_NORM, L"Normal", false,
-                                                             isNat && !isTrad),
-                        suborno::app::ThemedMenuItem::Action(T_NAT_TRAD, L"Traditional", false,
-                                                             isNat && isTrad),
+                        suborno::app::ThemedMenuItem::Action(
+                            T_NAT_NORM, L"Normal", false, isNat && !isTrad),
+                        suborno::app::ThemedMenuItem::Action(
+                            T_NAT_TRAD, L"Traditional", false, isNat && isTrad),
                     }),
                 suborno::app::ThemedMenuItem::Submenu(
                     L"Probhat",
                     {
-                        suborno::app::ThemedMenuItem::Action(T_PROB_NORM, L"Normal", false,
-                                                             isProb && !isTrad),
-                        suborno::app::ThemedMenuItem::Action(T_PROB_TRAD, L"Traditional", false,
-                                                             isProb && isTrad),
+                        suborno::app::ThemedMenuItem::Action(
+                            T_PROB_NORM, L"Normal", false, isProb && !isTrad),
+                        suborno::app::ThemedMenuItem::Action(
+                            T_PROB_TRAD, L"Traditional", false,
+                            isProb && isTrad),
                     }),
             }),
         suborno::app::ThemedMenuItem::Submenu(
             L"Encoding",
             {
-                suborno::app::ThemedMenuItem::Action(T_ENC_UNI, L"Unicode", false, true),
+                suborno::app::ThemedMenuItem::Action(T_ENC_UNI, L"Unicode",
+                                                     false, true),
             }),
-        suborno::app::ThemedMenuItem::Action(T_LAYOUT_EDITOR, L"Keyboard Layout Editor"),
+        suborno::app::ThemedMenuItem::Action(T_LAYOUT_EDITOR,
+                                             L"Keyboard Layout Editor"),
         suborno::app::ThemedMenuItem::Separator(),
         suborno::app::ThemedMenuItem::Submenu(
             L"Suggestion Bar",
             {
-                suborno::app::ThemedMenuItem::Toggle(T_SUGG_BAR, L"Show Suggestion Bar",
-                                                     settings_.showCandidateWindow),
-                suborno::app::ThemedMenuItem::Toggle(T_NEXT_WORD, L"Next Word Prediction",
-                                                     settings_.nextWordPrediction),
+                suborno::app::ThemedMenuItem::Toggle(
+                    T_SUGG_BAR, L"Show Suggestion Bar",
+                    settings_.showCandidateWindow),
+                suborno::app::ThemedMenuItem::Toggle(
+                    T_NEXT_WORD, L"Next Word Prediction",
+                    settings_.nextWordPrediction),
             }),
         suborno::app::ThemedMenuItem::Action(T_SETTINGS, L"Settings..."),
         suborno::app::ThemedMenuItem::Action(T_OSK, L"On-Screen Keyboard"),
-        suborno::app::ThemedMenuItem::Action(T_LICENSE, L"License & Credits..."),
+        suborno::app::ThemedMenuItem::Action(T_LICENSE,
+                                             L"License & Credits..."),
         suborno::app::ThemedMenuItem::Separator(),
         suborno::app::ThemedMenuItem::Action(T_EXIT, L"Exit"),
     };
@@ -633,7 +678,8 @@ private:
     POINT pt{};
     GetCursorPos(&pt);
     const auto &pal = suborno::tsf::GetThemePalette(settings_.theme);
-    const UINT cmd = suborno::app::ThemedMenu::Track(hInst_, hwndHost_, pt, items, pal, true, 210);
+    const UINT cmd = suborno::app::ThemedMenu::Track(hInst_, hwndHost_, pt,
+                                                     items, pal, true, 210);
 
     switch (cmd) {
     case T_SHOW_TOPBAR:
@@ -704,18 +750,22 @@ private:
   // belt-and-braces.
   void InstallForegroundHook() {
     s_instance_ = this;
-    foregroundHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
-                                      &AppHost::ForegroundEventProc, 0, 0,
-                                      WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    foregroundHook_ =
+        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+                        nullptr, &AppHost::ForegroundEventProc, 0, 0,
+                        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     if (!foregroundHook_) {
-      OutputDebugStringW(L"Suborno: failed to install the foreground WinEvent hook.\n");
+      OutputDebugStringW(
+          L"Suborno: failed to install the foreground WinEvent hook.\n");
     }
   }
 
-  static void CALLBACK ForegroundEventProc(HWINEVENTHOOK /*hook*/, DWORD event, HWND hwnd,
-                                           LONG idObject, LONG idChild, DWORD /*eventThread*/,
+  static void CALLBACK ForegroundEventProc(HWINEVENTHOOK /*hook*/, DWORD event,
+                                           HWND hwnd, LONG idObject,
+                                           LONG idChild, DWORD /*eventThread*/,
                                            DWORD /*eventTime*/) {
-    if (event != EVENT_SYSTEM_FOREGROUND || idObject != OBJID_WINDOW || idChild != CHILDID_SELF)
+    if (event != EVENT_SYSTEM_FOREGROUND || idObject != OBJID_WINDOW ||
+        idChild != CHILDID_SELF)
       return;
     if (s_instance_)
       s_instance_->OnForegroundChanged(hwnd);
@@ -737,7 +787,8 @@ private:
     }
     const ULONGLONG now = GetTickCount64();
     if (foreground == lastForeground_ &&
-        now - lastForegroundActivationTick_ < kForegroundReactivationDebounceMs) {
+        now - lastForegroundActivationTick_ <
+            kForegroundReactivationDebounceMs) {
       return;
     }
     lastForeground_ = foreground;
@@ -745,21 +796,25 @@ private:
     // Guard against re-entry if the COM activation pumps messages and a
     // queued foreground event is delivered inside the call.
     reactivatingForeground_ = true;
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
+    const HRESULT activationResult =
+        suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
     reactivatingForeground_ = false;
     if (activationResult != S_OK) {
-      OutputDebugStringW(L"Suborno: failed to reactivate the TSF profile on focus change.\n");
+      OutputDebugStringW(
+          L"Suborno: failed to reactivate the TSF profile on focus change.\n");
     }
   }
 
-  static LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+  static LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
+                                      LPARAM lParam) {
     AppHost *self = nullptr;
     if (msg == WM_NCCREATE) {
       auto *cs = reinterpret_cast<CREATESTRUCTW *>(lParam);
       self = static_cast<AppHost *>(cs->lpCreateParams);
       SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
     } else {
-      self = reinterpret_cast<AppHost *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+      self =
+          reinterpret_cast<AppHost *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     }
     if (!self)
       return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -826,7 +881,8 @@ AppHost *AppHost::s_instance_ = nullptr;
 
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, int /*nCmdShow*/) {
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine,
+                    int /*nCmdShow*/) {
   const std::wstring cmdLine = lpCmdLine ? lpCmdLine : L"";
 
   if (cmdLine == L"--quit") {
@@ -838,7 +894,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     // of the current desktop and may replace other applications' active
     // input method. Never invoked by layout selection, mode switching,
     // startup, or foreground handling.
-    return SUCCEEDED(suborno::tsf::ActivateSubornoForWholeDesktopExplicitly()) ? 0 : 1;
+    return SUCCEEDED(suborno::tsf::ActivateSubornoForWholeDesktopExplicitly())
+               ? 0
+               : 1;
   }
 
   HANDLE hMutex = CreateMutexW(nullptr, TRUE, SUBORNO_SINGLE_MUTEX);
@@ -853,15 +911,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     return 0;
   }
 
-  const HRESULT comInitializationResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  const HRESULT comInitializationResult =
+      CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   if (FAILED(comInitializationResult)) {
-    MessageBoxW(nullptr, L"Suborno could not initialize its Windows Text Services COM apartment.",
+    MessageBoxW(nullptr,
+                L"Suborno could not initialize its Windows Text Services COM "
+                L"apartment.",
                 L"Suborno", MB_OK | MB_ICONERROR);
     CloseHandle(hMutex);
     return 1;
   }
 
-  INITCOMMONCONTROLSEX icc{sizeof(INITCOMMONCONTROLSEX), ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES};
+  INITCOMMONCONTROLSEX icc{sizeof(INITCOMMONCONTROLSEX),
+                           ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES};
   InitCommonControlsEx(&icc);
 
   AppHost host(hInstance);
