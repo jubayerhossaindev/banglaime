@@ -116,10 +116,18 @@ function Save-CheckpointScreenshot([string]$CheckpointLabel) {
     $bitmap.Dispose()
   }
   foreach ($path in @($fullPath, $taskbarPath)) {
-    $bytes = [IO.File]::ReadAllBytes($path)
-    if ($bytes.Length -lt 1024 -or $bytes[0] -ne 0x89 -or $bytes[1] -ne 0x50 -or
-        $bytes[2] -ne 0x4E -or $bytes[3] -ne 0x47) {
-      throw "Human evidence screenshot is missing or not a valid PNG: $path"
+    # Header-only check: reading whole PNGs back just to verify the magic
+    # bytes wasted runner I/O; length plus signature is the same assertion.
+    $stream = [IO.File]::OpenRead($path)
+    try {
+      $header = New-Object byte[] 8
+      $read = $stream.Read($header, 0, 8)
+      if ($stream.Length -lt 1024 -or $read -ne 8 -or $header[0] -ne 0x89 -or
+          $header[1] -ne 0x50 -or $header[2] -ne 0x4E -or $header[3] -ne 0x47) {
+        throw "Human evidence screenshot is missing or not a valid PNG: $path"
+      }
+    } finally {
+      $stream.Dispose()
     }
   }
   Write-EvidenceEvent "checkpoint" "$CheckpointLabel full=$fullPath taskbar=$taskbarPath"
@@ -128,11 +136,14 @@ function Save-CheckpointScreenshot([string]$CheckpointLabel) {
 function Save-VideoFrame([string]$Path, [DateTime]$StartedUtc) {
   $source = New-DesktopBitmap
   try {
-    $targetWidth = [Math]::Min(1280, $source.Width)
+    # 960px wide is plenty to read the typed text in evidence video and
+    # roughly halves resize/JPEG CPU versus 1280px on the shared runner.
+    $targetWidth = [Math]::Min(960, $source.Width)
     if (($targetWidth % 2) -ne 0) { $targetWidth-- }
     $targetHeight = [int][Math]::Round($source.Height * $targetWidth / $source.Width)
     if (($targetHeight % 2) -ne 0) { $targetHeight++ }
-    $frame = New-Object System.Drawing.Bitmap($targetWidth, $targetHeight)
+    $frame = New-Object System.Drawing.Bitmap($targetWidth, $targetHeight,
+      [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
     try {
       $graphics = [System.Drawing.Graphics]::FromImage($frame)
       try {
@@ -160,14 +171,19 @@ function Save-VideoFrame([string]$Path, [DateTime]$StartedUtc) {
         $graphics.Dispose()
       }
 
-      $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() |
-        Where-Object { $_.MimeType -eq "image/jpeg" } |
-        Select-Object -First 1
+      # Encoder enumeration is not free; resolve it once per recorder
+      # process instead of on every captured frame.
+      if (-not $script:JpegCodec) {
+        $script:JpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() |
+          Where-Object { $_.MimeType -eq "image/jpeg" } |
+          Select-Object -First 1
+      }
+      $codec = $script:JpegCodec
       if (-not $codec) { throw "Human evidence: JPEG encoder is unavailable." }
       $parameters = New-Object System.Drawing.Imaging.EncoderParameters(1)
       try {
         $parameters.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter(
-          [System.Drawing.Imaging.Encoder]::Quality, [long]62)
+          [System.Drawing.Imaging.Encoder]::Quality, [long]55)
         $frame.Save($Path, $codec, $parameters)
       } finally {
         $parameters.Dispose()
@@ -439,22 +455,43 @@ function Stop-EvidenceRecorder {
     throw "Human evidence recorder stopped producing frames before typing finished; last frame was $lastFrameTimestamp."
   }
   foreach ($frame in $frames) {
-    $bytes = [IO.File]::ReadAllBytes($frame.FullName)
-    if ($bytes.Length -lt 1024 -or $bytes[0] -ne 0xFF -or $bytes[1] -ne 0xD8 -or
-        $bytes[$bytes.Length - 2] -ne 0xFF -or $bytes[$bytes.Length - 1] -ne 0xD9) {
-      throw "Human evidence frame is not a valid JPEG: $($frame.FullName)"
+    # Seek to the JPEG SOI/EOI markers instead of reading every frame in
+    # full; the marker assertion is unchanged, the I/O is not.
+    $stream = [IO.File]::OpenRead($frame.FullName)
+    try {
+      $markers = New-Object byte[] 4
+      if ($stream.Length -lt 1024 -or $stream.Read($markers, 0, 2) -ne 2 -or
+          $markers[0] -ne 0xFF -or $markers[1] -ne 0xD8) {
+        throw "Human evidence frame is not a valid JPEG: $($frame.FullName)"
+      }
+      [void]$stream.Seek(-2, [IO.SeekOrigin]::End)
+      if ($stream.Read($markers, 2, 2) -ne 2 -or
+          $markers[2] -ne 0xFF -or $markers[3] -ne 0xD9) {
+        throw "Human evidence frame is not a valid JPEG: $($frame.FullName)"
+      }
+    } finally {
+      $stream.Dispose()
     }
   }
 
   New-MotionJpegAvi $frames ([int]$state.width) ([int]$state.height)
-  $videoBytes = [IO.File]::ReadAllBytes($script:VideoPath)
-  $riff = [Text.Encoding]::ASCII.GetString($videoBytes, 0, 4)
-  $avi = [Text.Encoding]::ASCII.GetString($videoBytes, 8, 4)
-  if ($videoBytes.Length -lt 4096 -or $riff -ne "RIFF" -or $avi -ne "AVI ") {
+  $videoStream = [IO.File]::OpenRead($script:VideoPath)
+  try {
+    $videoLength = $videoStream.Length
+    $videoHeader = New-Object byte[] 12
+    if ($videoStream.Read($videoHeader, 0, 12) -ne 12) {
+      throw "Human evidence video failed RIFF/AVI validation: $script:VideoPath"
+    }
+  } finally {
+    $videoStream.Dispose()
+  }
+  $riff = [Text.Encoding]::ASCII.GetString($videoHeader, 0, 4)
+  $avi = [Text.Encoding]::ASCII.GetString($videoHeader, 8, 4)
+  if ($videoLength -lt 4096 -or $riff -ne "RIFF" -or $avi -ne "AVI ") {
     throw "Human evidence video failed RIFF/AVI validation: $script:VideoPath"
   }
-  $declaredRiffSize = [BitConverter]::ToUInt32($videoBytes, 4)
-  if (($declaredRiffSize + 8) -ne $videoBytes.Length) {
+  $declaredRiffSize = [BitConverter]::ToUInt32($videoHeader, 4)
+  if (($declaredRiffSize + 8) -ne $videoLength) {
     throw "Human evidence video size does not match its RIFF header."
   }
 
@@ -491,7 +528,7 @@ function Stop-EvidenceRecorder {
     video = [ordered]@{
       name = [IO.Path]::GetFileName($script:VideoPath)
       format = "Motion JPEG AVI"
-      bytes = $videoBytes.Length
+      bytes = $videoLength
       sha256 = Get-Sha256Hex $script:VideoPath
     }
     screenshots = $screenshots
@@ -501,7 +538,7 @@ function Stop-EvidenceRecorder {
   [IO.File]::WriteAllText($script:ManifestPath,
     ($manifest | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
   Write-EvidenceEvent "recording-finalized" `
-    "video=$script:VideoPath frames=$($frames.Count) bytes=$($videoBytes.Length) sha256=$($manifest.video.sha256)"
+    "video=$script:VideoPath frames=$($frames.Count) bytes=$videoLength sha256=$($manifest.video.sha256)"
 
   Remove-Item -LiteralPath $script:FramesDirectory -Recurse -Force
   Remove-Item -LiteralPath @($script:ReadyPath, $script:StopPath, $script:StatePath) `
