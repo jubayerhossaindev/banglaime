@@ -224,7 +224,10 @@ int wmain(int argc, wchar_t **argv) {
   // itself, ensures per-user enablement and the default TIP, and leaves
   // already-open application threads on their current input method.
   // Fresh application threads started afterwards inherit the default.
-  hr = suborno::tsf::ActivateLayoutProfile(layout, true, true);
+  // Explicit user action, mirroring a Top Bar layout click: a current
+  // marker must not block default repair here (WordPad CI leg: verifier
+  // saw the plain US layout, type=0x2, because this call was non-explicit).
+  hr = suborno::tsf::ActivateLayoutProfile(layout, true, true, true);
   if (hr != S_OK) {
     std::wcerr << L"FAIL: activation HRESULT=0x" << std::hex << static_cast<unsigned long>(hr)
                << L"\n";
