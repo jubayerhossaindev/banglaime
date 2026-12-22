@@ -787,7 +787,13 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
           if (!utf8.empty()) {
             RunEditSession(pTopCtx, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
                            [this, pTopCtx, utf8](TfEditCookie ec) {
-                             return DoEditSessionDirectUtf8(ec, pTopCtx, utf8 + " ");
+                             const HRESULT hr = DoEditSessionDirectUtf8(ec, pTopCtx, utf8 + " ");
+                             if (SUCCEEDED(hr)) {
+                               TraceKeyStage("stage8 commit", pTopCtx, 0,
+                                             "next-word-prediction-inserted");
+                               FlushTsfDiagnostics();
+                             }
+                             return hr;
                            });
           }
           pTopCtx->Release();
@@ -1136,7 +1142,13 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
                        if (IsComposing()) {
                          DoEditSessionCommit(ec, pContext, false);
                        }
-                       return DoEditSessionDirectUtf8(ec, pContext, utf8);
+                       const HRESULT hr = DoEditSessionDirectUtf8(ec, pContext, utf8);
+                       if (SUCCEEDED(hr)) {
+                         TraceKeyStage("stage8 commit", pContext, 0,
+                                       "numpad-digit-bengali-unicode-inserted");
+                         FlushTsfDiagnostics();
+                       }
+                       return hr;
                      });
     }
     break;
@@ -1189,21 +1201,26 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
     break;
   }
   case KeyAction::CandidateSelect:
-    RunEditSession(pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
-                   [this, pContext, candIdx](TfEditCookie ec) {
-                     if (showingNextWordPredictions_) {
-                       const std::wstring wCand =
-                           CandidateWindow::GetInstance().GetCandidate(candIdx);
-                       const std::string utf8 = WideToUtf8(wCand);
-                       showingNextWordPredictions_ = false;
-                       CandidateWindow::GetInstance().ClearCandidates();
-                       if (!utf8.empty()) {
-                         return DoEditSessionDirectUtf8(ec, pContext, utf8 + " ");
-                       }
-                       return S_OK;
-                     }
-                     return DoEditSessionCandidateSelect(ec, pContext, candIdx, false);
-                   });
+    RunEditSession(
+        pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
+        [this, pContext, candIdx](TfEditCookie ec) {
+          if (showingNextWordPredictions_) {
+            const std::wstring wCand = CandidateWindow::GetInstance().GetCandidate(candIdx);
+            const std::string utf8 = WideToUtf8(wCand);
+            showingNextWordPredictions_ = false;
+            CandidateWindow::GetInstance().ClearCandidates();
+            if (!utf8.empty()) {
+              const HRESULT hr = DoEditSessionDirectUtf8(ec, pContext, utf8 + " ");
+              if (SUCCEEDED(hr)) {
+                TraceKeyStage("stage8 commit", pContext, 0, "next-word-prediction-inserted");
+                FlushTsfDiagnostics();
+              }
+              return hr;
+            }
+            return S_OK;
+          }
+          return DoEditSessionCandidateSelect(ec, pContext, candIdx, false);
+        });
     break;
   case KeyAction::CandidateNext:
     CandidateWindow::GetInstance().SelectNext();
@@ -1772,6 +1789,7 @@ HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext *pContext,
   const auto upd = engine_.ProcessCommit();
   TraceKeyStage("stage8 commit", pContext, 0,
                 committedUtf8.empty() ? "empty" : "bengali-unicode-inserted");
+  FlushTsfDiagnostics();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
   EndComposition(ec, pContext);
@@ -1802,6 +1820,13 @@ HRESULT SubornoTSF::DoEditSessionCandidateSelect(TfEditCookie ec, ITfContext *pC
   }
 
   const auto upd = engine_.SelectCandidate(idx);
+  // Stage 8 evidence on EVERY commit path: space with a visible candidate
+  // window commits here, not in DoEditSessionCommit (CI leg 9: exact text
+  // passed, 'stage8 commit' missing inside the Notepad pid).
+  TraceKeyStage("stage8 commit", pContext, 0,
+                chosenUtf8.empty() ? "candidate-select-empty"
+                                   : "candidate-select-bengali-unicode-inserted");
+  FlushTsfDiagnostics();
   if (!rawKeys.empty() && !upd.committedUtf8.empty() && idx > 0) {
     SettingsStore::SaveLearntChoice(rawKeys, upd.committedUtf8);
   }
