@@ -123,8 +123,9 @@ HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
 // separate (Mozc-inspired sequence; Mozc itself passes one single-profile
 // string to both APIs and then activates FORPROCESS|FORSESSION, while
 // Suborno's complete captured classic LANGID/KLID/TIP list is its own adaptation needing separate
-// preservation/regression testing): InstallLayoutOrTip(classicList, 0) installs
-// the complete captured classic LANGID/KLID/TIP configuration, then the documented
+// preservation/regression testing): InstallLayoutOrTip(exactSubornoProfile, 0) installs
+// only the Suborno item (complete-list rebuilds proved fragile on
+// consumer Windows), then the documented
 // SetDefaultLayoutOrTip(exactSubornoProfile, 0) selects the default item.
 // ILOT_DEFPROFILE is deliberately NOT combined with a multi-item list:
 // Microsoft does not document which item of such a list becomes default,
@@ -200,6 +201,37 @@ constexpr DWORD kDefaultTipConfiguredGeneration =
 constexpr wchar_t kPreviousDefaultInputMethod[] = L"PreviousDefaultInputMethod";
 constexpr wchar_t kPreviousInputConfiguration[] = L"PreviousInputConfiguration";
 
+// Every default-TIP attempt records its outcome step in
+// HKCU\Software\Suborno\DefaultTipLastResult (and OutputDebugString), so
+// a failure on a real PC is diagnosable from one registry query instead
+// of being a silent return. 0 = Suborno is the verified default.
+enum class DefaultTipStep : DWORD {
+  Ok = 0,
+  InputDllLoadFailed = 1,
+  ComUnavailable = 2,
+  EnumerationEmpty = 3,
+  MarkerRespected = 4,
+  VerifiedProfilesFailed = 5,
+  CaptureConfigurationFailed = 6,
+  CaptureDefaultFailed = 7,
+  ProcAddressFailed = 8,
+  GuidFormatFailed = 9,
+  InstallFailed = 10,
+  SetDefaultFailed = 11,
+  PreservationFailed = 12,
+  ReadbackNotDefault = 13,
+};
+
+void RecordDefaultTipStep(DefaultTipStep step) noexcept {
+  const DWORD value = static_cast<DWORD>(step);
+  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipLastResult", REG_DWORD,
+                  &value, sizeof(value));
+  std::array<wchar_t, 128> message{};
+  _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+               L"Suborno diagnostic: default-TIP step result %lu.\n", value);
+  OutputDebugStringW(message.data());
+}
+
 // Documented InstallLayoutOrTip item string for one enumerated profile:
 // "0x<LangID>:{CLSID}{ProfileGUID}" for a TIP, "0x<LangID>:0x<KLID>" for a
 // keyboard layout. Empty when the profile cannot be named safely.
@@ -265,18 +297,27 @@ VerifiedEnabledProfiles(const std::vector<LayoutOrTipProfile> &profiles) noexcep
       continue;
     }
     if (!IsEqualGUID(profile.clsid, nullGuid) && !IsEqualGUID(profile.guidProfile, nullGuid)) {
+      // Consumer Windows enumerates non-keyboard TIPs (handwriting,
+      // speech) for the same LANGID; they are not keyboard input
+      // methods, must not enter the captured configuration, and a
+      // failed enablement query for one must never abort the default
+      // repair (the suspected real-PC silent abort: Server CI has no
+      // such TIPs, Windows 10 does).
+      if (!IsEqualGUID(profile.catid, GUID_TFCAT_TIP_KEYBOARD)) {
+        continue;
+      }
       BOOL enabled = FALSE;
       if (FAILED(tsfProfiles->IsEnabledLanguageProfile(profile.clsid, profile.langid,
                                                        profile.guidProfile, &enabled))) {
-        tsfProfiles->Release();
-        return std::nullopt;
+        OutputDebugStringW(L"Suborno diagnostic: IsEnabledLanguageProfile failed for an "
+                           L"enumerated TIP; skipping it instead of aborting.\n");
+        continue;
       }
       if (enabled == FALSE) {
         continue; // Enumerated but not enabled: do not reinstall it.
       }
     } else if (FormatLayoutOrTipItem(profile).empty()) {
-      tsfProfiles->Release();
-      return std::nullopt;
+      continue; // Unformattable layout entry: skip, never abort the repair.
     }
     verified.push_back(profile);
   }
@@ -284,36 +325,7 @@ VerifiedEnabledProfiles(const std::vector<LayoutOrTipProfile> &profiles) noexcep
   return verified;
 }
 
-// REG_MULTI_SZ is only the backup serialization format. The documented
-// InstallLayoutOrTip input is a semicolon-separated item list, rebuilt
-// here as the complete intended configuration -- never a partial list
-// that could replace the user's existing configuration.
-std::wstring JoinLayoutOrTipItems(const std::vector<LayoutOrTipProfile> &profiles,
-                                  const std::wstring &extraItem) noexcept {
-  std::wstring list;
-  for (const LayoutOrTipProfile &profile : profiles) {
-    const std::wstring item = FormatLayoutOrTipItem(profile);
-    if (item.empty()) {
-      return {};
-    }
-    if (!list.empty()) {
-      list.push_back(L';');
-    }
-    list += item;
-  }
-  if (!extraItem.empty()) {
-    if (!list.empty()) {
-      list.push_back(L';');
-    }
-    list += extraItem;
-  }
-  return list;
-}
-
 bool CapturePreviousInputConfiguration(const std::vector<LayoutOrTipProfile> &profiles) noexcept {
-  if (profiles.empty()) {
-    return false; // Enumeration failed/unknown: do not rewrite blind.
-  }
   HKEY key = nullptr;
   if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, nullptr, 0, KEY_READ | KEY_WRITE,
                       nullptr, &key, nullptr) != ERROR_SUCCESS) {
@@ -328,6 +340,10 @@ bool CapturePreviousInputConfiguration(const std::vector<LayoutOrTipProfile> &pr
   if (alreadyCaptured) {
     RegCloseKey(key);
     return true;
+  }
+  if (profiles.empty()) {
+    RegCloseKey(key);
+    return false; // Nothing verified to capture: do not rewrite blind.
   }
   std::wstring multi;
   for (const LayoutOrTipProfile &profile : profiles) {
@@ -449,14 +465,21 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
   using LayoutOrTipFn = BOOL(WINAPI *)(LPCWSTR, DWORD);
   const HMODULE inputDll = LoadSystem32Library(L"input.dll");
   if (inputDll == nullptr) {
+    RecordDefaultTipStep(DefaultTipStep::InputDllLoadFailed);
     return false;
   }
   const ComApartment com;
   if (!com.usable()) {
+    RecordDefaultTipStep(DefaultTipStep::ComUnavailable);
     FreeLibrary(inputDll);
     return false;
   }
   const std::vector<LayoutOrTipProfile> profiles = EnabledLayoutOrTipProfiles(inputDll);
+  if (profiles.empty()) {
+    RecordDefaultTipStep(DefaultTipStep::EnumerationEmpty);
+    FreeLibrary(inputDll);
+    return false;
+  }
   bool isDefault = SubornoIsAlreadyDefaultTip(profiles);
   if (!isDefault && !explicitUserAction) {
     // User-preference preservation: default selection is an installation
@@ -465,98 +488,98 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
     // (layout/mode selection). When the marker already holds the current
     // generation, a later non-default state means the user deliberately
     // chose another input method; automatic startup / foreground
-    // verification must not silently force Suborno back. A stale marker
-    // (legacy 1, or an older version) means this install has not applied
-    // its preference yet, so repair proceeds once below.
+    // verification must not silently force Suborno back. A stale or
+    // absent marker means this install has not applied its preference
+    // yet, so repair proceeds once below.
     DWORD configured = 0;
     DWORD bytes = sizeof(configured);
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured",
                      RRF_RT_REG_DWORD, nullptr, &configured, &bytes) == ERROR_SUCCESS &&
         configured == kDefaultTipConfiguredGeneration) {
+      RecordDefaultTipStep(DefaultTipStep::MarkerRespected);
       FreeLibrary(inputDll);
       return false; // Respect the user's later choice; not an error to repair.
     }
   }
-  const std::optional<std::vector<LayoutOrTipProfile>> verified =
-      isDefault ? std::nullopt : VerifiedEnabledProfiles(profiles);
-  // Capture the complete configuration AND the previous default before any
-  // rewrite; either capture failing aborts the rewrite (user configuration
-  // is never risked for a default change). This runs in the actual
-  // interactive user's context (app startup / focus repair), so HKCU here
-  // is that user's hive, not an elevated installer's.
-  if (!isDefault && verified.has_value() && CapturePreviousInputConfiguration(*verified) &&
-      CapturePreviousDefaultInputMethod(*verified)) {
-    const auto installLayoutOrTip =
-        reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
-    const auto setDefaultLayoutOrTip =
-        reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "SetDefaultLayoutOrTip"));
-    if (installLayoutOrTip != nullptr && setDefaultLayoutOrTip != nullptr) {
+  if (!isDefault) {
+    const std::optional<std::vector<LayoutOrTipProfile>> verified =
+        VerifiedEnabledProfiles(profiles);
+    if (!verified.has_value()) {
+      RecordDefaultTipStep(DefaultTipStep::VerifiedProfilesFailed);
+    } else if (!CapturePreviousInputConfiguration(*verified)) {
+      RecordDefaultTipStep(DefaultTipStep::CaptureConfigurationFailed);
+    } else if (!CapturePreviousDefaultInputMethod(*verified)) {
+      RecordDefaultTipStep(DefaultTipStep::CaptureDefaultFailed);
+    } else {
+      const auto installLayoutOrTip =
+          reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
+      const auto setDefaultLayoutOrTip =
+          reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "SetDefaultLayoutOrTip"));
       std::array<wchar_t, 64> clsidText{};
       std::array<wchar_t, 64> profileText{};
-      if (StringFromGUID2(SubornoTSFCLSID, clsidText.data(), static_cast<int>(clsidText.size())) >
-              0 &&
-          StringFromGUID2(GuidProfileSuborno, profileText.data(),
-                          static_cast<int>(profileText.size())) > 0) {
-        std::array<wchar_t, 160> tip{};
-        const int written = _snwprintf_s(tip.data(), tip.size(), _TRUNCATE, L"0x%04X:%s%s",
-                                         TEXTSERVICE_LANGID, clsidText.data(), profileText.data());
-        // Rebuild the complete intended configuration (every verified
-        // pre-existing item plus Suborno) as one semicolon-separated list;
-        // a partial list could replace the user's configuration. Install
-        // it with flags 0, then SetDefaultLayoutOrTip pinpoints the exact
-        // Suborno profile as the default item (separate responsibilities;
-        // no ILOT_DEFPROFILE ordering assumption).
-        // A failure leaves the previous default untouched and the next
-        // focus change or app startup retries.
-        const std::wstring classicList =
-            written > 0 ? JoinLayoutOrTipItems(
-                              *verified, std::wstring(tip.data(), static_cast<size_t>(written)))
-                        : std::wstring{};
-        if (!classicList.empty() && installLayoutOrTip(classicList.c_str(), 0) != FALSE &&
-            setDefaultLayoutOrTip(tip.data(), 0) != FALSE) {
-          // Preservation check: InstallLayoutOrTip rewrites the whole
-          // current-user configuration (Keyman), so verify every
-          // pre-existing enabled item survived; re-install any that the
-          // rewrite dropped, then re-confirm Suborno as default. A
-          // successful InstallLayoutOrTip call alone is not proof.
-          const auto allPreserved = [&verified](const std::vector<LayoutOrTipProfile> &after) {
-            for (const LayoutOrTipProfile &before : *verified) {
-              bool present = false;
-              for (const LayoutOrTipProfile &now : after) {
-                if (SameLayoutOrTipItem(before, now) && (now.dwFlags & kLotDisabled) == 0) {
-                  present = true;
-                  break;
-                }
-              }
-              if (!present) {
-                return false;
+      std::array<wchar_t, 160> tip{};
+      int written = 0;
+      if (installLayoutOrTip == nullptr || setDefaultLayoutOrTip == nullptr) {
+        RecordDefaultTipStep(DefaultTipStep::ProcAddressFailed);
+      } else if (StringFromGUID2(SubornoTSFCLSID, clsidText.data(),
+                                 static_cast<int>(clsidText.size())) <= 0 ||
+                 StringFromGUID2(GuidProfileSuborno, profileText.data(),
+                                 static_cast<int>(profileText.size())) <= 0 ||
+                 (written = _snwprintf_s(tip.data(), tip.size(), _TRUNCATE, L"0x%04X:%s%s",
+                                         TEXTSERVICE_LANGID, clsidText.data(),
+                                         profileText.data())) <= 0) {
+        RecordDefaultTipStep(DefaultTipStep::GuidFormatFailed);
+      } else if (installLayoutOrTip(tip.data(), 0) == FALSE) {
+        // Single-item install (the Mozc sequence): passing a rebuilt
+        // complete list lets one unformattable or stale enumerated item
+        // fail the whole call on consumer Windows, which is exactly the
+        // state the real PC was in (profile enabled, US default, marker
+        // absent, yet no repair). Installing only the Suborno item is
+        // idempotent and leaves every other item untouched; preservation
+        // is verified below and any dropped item is re-installed
+        // individually before the default is re-confirmed.
+        RecordDefaultTipStep(DefaultTipStep::InstallFailed);
+      } else if (setDefaultLayoutOrTip(tip.data(), 0) == FALSE) {
+        RecordDefaultTipStep(DefaultTipStep::SetDefaultFailed);
+      } else {
+        const auto droppedItems = [&verified](const std::vector<LayoutOrTipProfile> &after) {
+          std::vector<LayoutOrTipProfile> dropped;
+          for (const LayoutOrTipProfile &before : *verified) {
+            bool present = false;
+            for (const LayoutOrTipProfile &now : after) {
+              if (SameLayoutOrTipItem(before, now) && (now.dwFlags & kLotDisabled) == 0) {
+                present = true;
+                break;
               }
             }
-            return true;
-          };
-          std::vector<LayoutOrTipProfile> after = EnabledLayoutOrTipProfiles(inputDll);
-          if (!allPreserved(after)) {
-            // Repair by rebuilding the complete intended configuration
-            // again -- never by passing one missing item to an API that
-            // rewrites the full list.
-            if (installLayoutOrTip(classicList.c_str(), 0) == FALSE ||
-                setDefaultLayoutOrTip(tip.data(), 0) == FALSE) {
-              after.clear();
-            } else {
-              after = EnabledLayoutOrTipProfiles(inputDll);
+            if (!present) {
+              dropped.push_back(before);
             }
           }
-          // Independent readback: an InstallLayoutOrTip TRUE alone is not
-          // acceptance. The LOT_DEFAULT entry must be the exact Suborno
-          // identity and every verified item must still be present;
-          // enablement and runtime activation are verified separately
-          // (EnsureSubornoProfileEnabledForUser / GetActiveProfile).
-          isDefault = allPreserved(after) && SubornoIsAlreadyDefaultTip(after);
-          if (isDefault) {
-            const DWORD configured = kDefaultTipConfiguredGeneration;
-            RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured",
-                            REG_DWORD, &configured, sizeof(configured));
+          return dropped;
+        };
+        std::vector<LayoutOrTipProfile> after = EnabledLayoutOrTipProfiles(inputDll);
+        std::vector<LayoutOrTipProfile> dropped = droppedItems(after);
+        if (!dropped.empty()) {
+          for (const LayoutOrTipProfile &item : dropped) {
+            const std::wstring itemText = FormatLayoutOrTipItem(item);
+            if (!itemText.empty()) {
+              installLayoutOrTip(itemText.c_str(), 0);
+            }
           }
+          setDefaultLayoutOrTip(tip.data(), 0);
+          after = EnabledLayoutOrTipProfiles(inputDll);
+          dropped = droppedItems(after);
+        }
+        // Independent readback: an InstallLayoutOrTip TRUE alone is not
+        // acceptance. The LOT_DEFAULT entry must be the exact Suborno
+        // identity and every verified item must still be present.
+        if (!dropped.empty()) {
+          RecordDefaultTipStep(DefaultTipStep::PreservationFailed);
+        } else if (!SubornoIsAlreadyDefaultTip(after)) {
+          RecordDefaultTipStep(DefaultTipStep::ReadbackNotDefault);
+        } else {
+          isDefault = true;
         }
       }
     }
@@ -568,6 +591,7 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
     const DWORD configured = kDefaultTipConfiguredGeneration;
     RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured", REG_DWORD,
                     &configured, sizeof(configured));
+    RecordDefaultTipStep(DefaultTipStep::Ok);
   }
   FreeLibrary(inputDll);
   return isDefault;

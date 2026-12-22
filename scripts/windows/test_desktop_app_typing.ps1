@@ -1742,6 +1742,27 @@ public static class SubornoDefaultTipProbe {
   $subornoItem = "0x0409:" + $script:SubornoClsid + $script:SubornoProfileGuid
   $usItem = "0x0409:0x00000409"
   $key = "HKCU:\Software\Suborno"
+  # Leg 0: exact real-PC state (Windows 10): marker absent, previous
+  # configuration captured as US only, Suborno profile enabled, US still
+  # default. Host startup must repair the default and record step 0.
+  Stop-SubornoTopbarHost
+  if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
+    throw "Marker regression setup: could not set US layout as default (leg 0)."
+  }
+  Remove-ItemProperty -LiteralPath $key -Name "DefaultTipConfigured" -ErrorAction SilentlyContinue
+  Set-ItemProperty -LiteralPath $key -Name "PreviousInputConfiguration" -Value @($usItem) -Type MultiString
+  Set-ItemProperty -LiteralPath $key -Name "PreviousDefaultInputMethod" -Value $usItem -Type String
+  Start-SubornoTopbarHost
+  Start-Sleep -Seconds 3
+  $defaultLeg0 = [SubornoDefaultTipProbe]::DefaultItem()
+  $stepLeg0 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+  if($defaultLeg0 -cne $subornoItem) {
+    throw "Marker regression leg 0: marker-absent PC state was not repaired on startup; default is '$defaultLeg0', expected exact '$subornoItem', DefaultTipLastResult=$stepLeg0."
+  }
+  if($stepLeg0 -ne 0) {
+    throw "Marker regression leg 0: DefaultTipLastResult=$stepLeg0, expected 0 after verified repair."
+  }
+  $report.Add("[PASS] Default-TIP PC state: marker absent + previous config US only + US default repaired to exact Suborno default on startup; step result 0.")
   # Leg 1: stale legacy marker + US default (post-uninstall state), then a
   # fresh host start (upgrade) must repair the default to exact Suborno.
   Stop-SubornoTopbarHost
