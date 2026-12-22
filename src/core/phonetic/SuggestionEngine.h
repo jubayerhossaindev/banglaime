@@ -5,7 +5,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <shared_mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -57,12 +59,22 @@ public:
   // weight, because Dijkstra decoding requires non-negative weights.
   bool AddArc(Arc arc);
   bool SetFinal(int state, double weight);
+  // Sorts each (state, first-byte) arc list by weight so beam decode
+  // can take only the cheapest matching arcs. Call after building.
+  void Finalize();
 
   // Best distinct outputs for the whole input, best first. At most
   // maxResults are returned; the search expands at most maxExpansions
   // paths so a pathological model cannot stall a keystroke.
   std::vector<Suggestion> Decode(std::string_view input, std::size_t maxResults,
                                  std::size_t maxExpansions = 20000) const;
+
+  // Position-wise beam decode: at most beamWidth hypotheses survive at
+  // each input position (epsilon arcs are closed within a position).
+  // This is the keystroke path for large models, where exact Dijkstra
+  // n-best is too slow; Decode remains the exact reference.
+  std::vector<Suggestion> DecodeBeam(std::string_view input, std::size_t maxResults,
+                                     std::size_t beamWidth = 256) const;
 
   std::size_t ArcCount() const noexcept {
     return arcs_.size();
@@ -129,6 +141,23 @@ public:
   // therefore yields its Bangla forms best-first.
   WeightedTransducer BuildTransducer() const;
 
+  // Snapshot of the loaded lexicon (for WFST training and packing).
+  std::vector<LexiconEntry> Entries() const;
+
+  // Binary lexicon pack ("SUBDAT1"), built offline from the source
+  // TSV: a double-array trie over Roman keys, a front-coded Bangla
+  // string pool, and one quantized weight byte per entry. The pack is
+  // designed for memory mapping: LoadLexiconPack over a mapped span
+  // keeps the caller's mapping alive (owner) and answers Complete /
+  // Correct directly from the mapped bytes with no parse step and no
+  // per-entry allocation. The string_view overload copies the bytes
+  // into owned storage first. Loads are atomic: a corrupt or
+  // truncated pack changes nothing.
+  std::string SerializeLexiconPack() const;
+  bool LoadLexiconPack(std::string_view pack);
+  bool LoadLexiconPack(std::span<const std::byte> pack, std::shared_ptr<const void> owner);
+  bool HasMappedLexicon() const;
+
   std::size_t LexiconSize() const;
   std::size_t BigramContextCount() const;
   std::size_t TrigramContextCount() const;
@@ -148,6 +177,33 @@ private:
 
   void InsertEntryLocked(LexiconEntry entry);
   const TrieNode *FindNodeLocked(std::string_view romanKey) const;
+
+  // Zero-copy view over a memory-mapped SUBDAT1 pack. All offsets are
+  // validated at load; queries read straight from the mapping.
+  struct MappedLexicon {
+    std::shared_ptr<const void> owner;
+    const std::byte *data = nullptr;
+    std::size_t size = 0;
+    std::uint32_t entryCount = 0;
+    std::uint32_t nodeCount = 0;
+    std::uint32_t poolCount = 0;
+    std::uint32_t terminalCount = 0;
+    std::size_t nodesOffset = 0;
+    std::size_t terminalsOffset = 0;
+    std::size_t entriesOffset = 0;
+    std::size_t poolBlocksOffset = 0;
+    std::size_t poolOffset = 0;
+    float maxScore = 0.0f;
+  };
+  std::shared_ptr<const MappedLexicon> mapped_;
+  static std::string MappedPoolString(const MappedLexicon &mapped, std::uint32_t poolIndex);
+  static std::int64_t MappedWalk(const MappedLexicon &mapped, std::string_view roman);
+  static void MappedTerminalSuggestions(const MappedLexicon &mapped, std::uint32_t node,
+                                        double bonus, std::vector<Suggestion> &results);
+  std::vector<Suggestion> MappedComplete(const MappedLexicon &mapped, const std::string &prefix,
+                                         std::size_t maxResults) const;
+  std::vector<Suggestion> MappedCorrect(const MappedLexicon &mapped, const std::string &input,
+                                        std::size_t maxResults) const;
 
   mutable std::shared_mutex gate_;
   std::vector<LexiconEntry> entries_;

@@ -46,7 +46,8 @@ public:
   bool Train(std::span<const TransliterationPair> pairs);
 
   // Ranked Bangla candidates for a Roman input, best first.
-  std::vector<Suggestion> Decode(std::string_view romanInput, std::size_t maxResults) const;
+  std::vector<Suggestion> Decode(std::string_view romanInput, std::size_t maxResults,
+                                 std::size_t maxExpansions = 64) const;
 
   const WeightedTransducer &Transducer() const noexcept {
     return transducer_;

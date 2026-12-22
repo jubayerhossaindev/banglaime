@@ -49,8 +49,12 @@ def normalize_bangla(word: str) -> str:
 
 
 def valid_word(word: str) -> bool:
+    # ZWJ/ZWNJ are format characters (category Cf) but legitimate inside
+    # Bangla words; every other control/format character is rejected.
     return bool(word) and len(word) <= 256 and not any(
-        unicodedata.category(ch).startswith("C") or ch.isspace() for ch in word
+        (unicodedata.category(ch).startswith("C") and ch not in "\u200c\u200d")
+        or ch.isspace()
+        for ch in word
     )
 
 

@@ -72,3 +72,19 @@ The C++23 standard library and Windows SDK headers are system libraries
 under the GPLv3 Section 1 System Library Exception. Boost was previously
 previously used and has been removed; Suborno has no third-party
 C++ library dependencies (`vcpkg.json` declares none).
+
+## Suggestion lexicon data
+
+- **AI4Bharat Aksharantar** (Bengali, manually collected AK-Freq rows):
+  Creative Commons Attribution 4.0 (CC BY 4.0).
+  https://huggingface.co/datasets/ai4bharat/Aksharantar
+  Citation: Madhani et al., "Aksharantar: Towards building open
+  transliteration tools for the next billion users", 2022.
+- **BanglaTLit** (aggregated word-pair and next-word counts only; raw
+  sentences are not redistributed): MIT License, Copyright (c) 2024
+  Aplycaebous. https://github.com/farhanishmam/BanglaTLit
+- Wikidata transliteration rows via Aksharantar: CC0.
+
+Derived tables: `resources/suggestion/lexicon.tsv`,
+`resources/suggestion/nextword.tsv` (provenance and upstream hashes in
+`resources/suggestion/provenance.json`).

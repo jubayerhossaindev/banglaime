@@ -206,3 +206,42 @@ SUBORNO_TEST(JointSequenceModel, InvalidTrainingKeepsPreviousModel) {
   const std::vector<Suggestion> decoded = model.Decode("ami", 6);
   EXPECT_EQ(decoded.front().text, "আমি");
 }
+
+SUBORNO_TEST(SuggestionEngine, LexiconPackRoundTripAndCorruption) {
+  SuggestionEngine engine;
+  MakeEngine(engine);
+  const std::string pack = engine.SerializeLexiconPack();
+  EXPECT_TRUE(!pack.empty());
+
+  SuggestionEngine restored;
+  EXPECT_TRUE(restored.LoadLexiconPack(pack));
+  EXPECT_EQ(restored.LexiconSize(), engine.LexiconSize());
+  const std::vector<Suggestion> ami = restored.Correct("ami", 6);
+  EXPECT_EQ(ami.front().text, "আমি");
+
+  // Corruption and truncation are rejected atomically.
+  std::string corrupt = pack;
+  corrupt[corrupt.size() / 2] = static_cast<char>(corrupt[corrupt.size() / 2] ^ 0x5a);
+  EXPECT_FALSE(restored.LoadLexiconPack(corrupt));
+  EXPECT_EQ(restored.LexiconSize(), engine.LexiconSize());
+  EXPECT_FALSE(restored.LoadLexiconPack(pack.substr(0, pack.size() - 3)));
+  EXPECT_FALSE(restored.LoadLexiconPack("not a pack"));
+  EXPECT_EQ(restored.LexiconSize(), engine.LexiconSize());
+}
+
+SUBORNO_TEST(SuggestionEngine, MappedPackQueriesMatchInMemory) {
+  SuggestionEngine engine;
+  MakeEngine(engine);
+  const std::string pack = engine.SerializeLexiconPack();
+  SuggestionEngine mapped;
+  EXPECT_TRUE(mapped.LoadLexiconPack(pack));
+  EXPECT_TRUE(mapped.HasMappedLexicon());
+  EXPECT_EQ(mapped.LexiconSize(), engine.LexiconSize());
+  const std::vector<Suggestion> complete = mapped.Complete("ban", 6);
+  EXPECT_TRUE(Contains(complete, "বাংলা"));
+  const std::vector<Suggestion> correct = mapped.Correct("ami", 6);
+  EXPECT_EQ(correct.front().text, "আমি");
+  EXPECT_EQ(mapped.Entries().size(), engine.LexiconSize());
+  // Serialising a mapped lexicon returns the pack unchanged.
+  EXPECT_EQ(mapped.SerializeLexiconPack(), pack);
+}

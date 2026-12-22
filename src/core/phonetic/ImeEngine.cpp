@@ -18,6 +18,52 @@ bool ImeEngine::LoadKhiproSpec(const std::string &mimPath) {
   return khipro_.LoadFromFile(mimPath);
 }
 
+bool ImeEngine::LoadSuggestionPack(std::span<const std::byte> lexiconPack,
+                                   std::shared_ptr<const void> owner,
+                                   std::string_view nextWordTsv) {
+  auto candidate = std::make_unique<SuggestionEngine>();
+  if (!candidate->LoadLexiconPack(lexiconPack, std::move(owner)) || candidate->LexiconSize() == 0) {
+    return false;
+  }
+  if (!nextWordTsv.empty() && !candidate->LoadNextWordTsv(nextWordTsv)) {
+    return false;
+  }
+  std::vector<TransliterationPair> pairs;
+  pairs.reserve(candidate->LexiconSize());
+  for (const LexiconEntry &entry : candidate->Entries()) {
+    pairs.push_back(TransliterationPair{entry.roman, entry.bangla, entry.frequency});
+  }
+  JointSequenceModel model;
+  if (!model.Train(pairs)) {
+    return false;
+  }
+  suggestion_ = std::move(candidate);
+  wfst_ = std::move(model);
+  return true;
+}
+
+bool ImeEngine::LoadSuggestionData(std::string_view lexiconTsv, std::string_view nextWordTsv) {
+  auto candidate = std::make_unique<SuggestionEngine>();
+  if (!candidate->LoadLexiconTsv(lexiconTsv) || candidate->LexiconSize() == 0) {
+    return false;
+  }
+  if (!nextWordTsv.empty() && !candidate->LoadNextWordTsv(nextWordTsv)) {
+    return false;
+  }
+  std::vector<TransliterationPair> pairs;
+  pairs.reserve(candidate->LexiconSize());
+  for (const LexiconEntry &entry : candidate->Entries()) {
+    pairs.push_back(TransliterationPair{entry.roman, entry.bangla, entry.frequency});
+  }
+  JointSequenceModel model;
+  if (!model.Train(pairs)) {
+    return false;
+  }
+  suggestion_ = std::move(candidate);
+  wfst_ = std::move(model);
+  return true;
+}
+
 void ImeEngine::SetSettings(const SettingsState &settings) {
   settings_ = settings;
   ClampSettings(settings_);
@@ -193,6 +239,19 @@ std::vector<std::string> ImeEngine::PredictNextWords(std::string_view previousWo
   const auto it = learntNextWords_.find(std::string(previousWordUtf8));
   if (it != learntNextWords_.end() && !it->second.empty()) {
     predictions = it->second;
+  } else if (settings_.suggestionCandidates && HasSuggestionData()) {
+    for (const Suggestion &suggestion : suggestion_->PredictNext(previousWordUtf8, 5)) {
+      predictions.push_back(suggestion.text);
+    }
+    if (predictions.empty() && previousWordUtf8 == "আমি") {
+      predictions = {"বাংলায়", "ভালো", "তোমাকে", "বাড়ি"};
+    } else if (predictions.empty() && previousWordUtf8 == "আমার") {
+      predictions = {"সোনার", "বাংলা", "দেশ", "নাম"};
+    } else if (predictions.empty() && previousWordUtf8 == "বাংলা") {
+      predictions = {"ভাষা", "লিখছি", "টাইপ", "সফটওয়্যার"};
+    } else if (predictions.empty() && previousWordUtf8 == "শুভ") {
+      predictions = {"সকাল", "রাত্রি", "সন্ধ্যা", "জন্মদিন"};
+    }
   } else if (previousWordUtf8 == "আমি") {
     // Built-in lightweight deterministic Bengali bigram suggestions
     predictions = {"বাংলায়", "ভালো", "তোমাকে", "বাড়ি"};
@@ -278,6 +337,42 @@ std::vector<std::string> ImeEngine::BuildCandidates() const {
     // dictionary), and for non-alphanumeric input such as emoticon
     // keys. One slot is reserved for the raw keys below, so the raw
     // escape hatch is never pushed out of the list.
+    // Suggestion layer: lexicon correction/completion and WFST n-best
+    // fill slots below learnt + rule conversion. They can never
+    // displace the primary conversion, so a wrong suggestion is a
+    // visible alternative, not a silent autocorrect (false-correction
+    // guard). One slot stays reserved for the raw keys.
+    const bool plainSuggestionInput =
+        rawKeys_.size() >= 2 && std::all_of(rawKeys_.begin(), rawKeys_.end(), [](unsigned char c) {
+          return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        });
+    if (settings_.suggestionCandidates && plainSuggestionInput && HasSuggestionData()) {
+      std::string lowered = rawKeys_;
+      for (char &c : lowered) {
+        if (c >= 'A' && c <= 'Z') {
+          c = static_cast<char>(c - 'A' + 'a');
+        }
+      }
+      for (const Suggestion &suggestion : suggestion_->Correct(lowered, kMaxCandidates)) {
+        if (candidates.size() + 1 >= kMaxCandidates) {
+          break;
+        }
+        pushUnique(suggestion.text);
+      }
+      for (const Suggestion &suggestion : wfst_.Decode(lowered, kMaxCandidates)) {
+        if (candidates.size() + 1 >= kMaxCandidates) {
+          break;
+        }
+        pushUnique(suggestion.text);
+      }
+      for (const Suggestion &suggestion : suggestion_->Complete(lowered, kMaxCandidates)) {
+        if (candidates.size() + 1 >= kMaxCandidates) {
+          break;
+        }
+        pushUnique(suggestion.text);
+      }
+    }
+
     const bool plainWordPrefix =
         rawKeys_.size() >= 2 && std::all_of(rawKeys_.begin(), rawKeys_.end(), [](unsigned char c) {
           return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');

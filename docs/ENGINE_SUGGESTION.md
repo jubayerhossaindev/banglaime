@@ -1,9 +1,12 @@
 # Engine suggestion layer: trie, smart correction, next-word, WFST
 
-Status: core library implemented and unit-tested; **not yet wired into
-the typing path**. Integration is gated on a licence-verified lexicon
-and held-out accuracy numbers (below). Nothing in this layer changes
-current typing behaviour until that gate passes.
+Status: **wired into the typing path** behind the
+`suggestionCandidates` setting (default on, registry
+`SuggestionCandidates`). The shipped lexicon is built from the
+licence-verified sources below; held-out numbers are measured, not
+claimed. Suggestions rank below the learnt choice and the rule
+conversion, so the primary conversion and commit-on-space behaviour
+are unchanged (false-correction rate 0 on the held-out set).
 
 ## Why
 
@@ -106,34 +109,67 @@ Outputs `lexicon.tsv` (`roman<TAB>bangla<TAB>frequency`),
 `nextword.tsv` (bigram/trigram counts), and `provenance.json`.
 Identical inputs produce byte-identical outputs.
 
-## Measured so far (local, synthetic)
+## Shipped data
 
-Linux x86-64, `-O2`, shared VM — indicative only, not a Windows
-latency claim:
+Built by `scripts/prepare_suggestion_sources.py` (licence source
+filter) followed by `scripts/build_suggestion_data.py`; provenance
+with upstream SHA-256 in `resources/suggestion/provenance.json`:
 
-- 100,000-entry synthetic lexicon: load ≈ 112 ms; broad-prefix
-  completion ≈ 16 µs/query; smart correction ≈ 63 µs/query.
-- Joint-sequence model trained on 40 hand-written pairs, tested on 10
-  held-out compound combinations: top-1 9/10, top-6 10/10,
-  decode ≈ 180 µs/query. This proves the mechanism, not accuracy on
-  real data.
+- `lexicon.tsv`: 38,657 entries (34,284 Roman keys, 31,544 Bangla
+  forms) from Aksharantar AK-Freq (CC BY) + Wikidata rows and
+  BanglaTLit (MIT) aggregated word pairs seen at least twice.
+  Dakshina, Samanantar, IndicCorp and "Existing" rows are excluded.
+- `nextword.tsv`: 20,886 bigram + 6,839 trigram rows (count >= 3)
+  aggregated from BanglaTLit Bangla sentences; raw sentences are
+  never shipped.
+- Held-out sets (never trained on): `tests/data/suggestion_heldout.tsv`
+  (4,855 Aksharantar test AK-* pairs) and
+  `tests/data/nextword_heldout.txt` (2,000 BanglaTLit test sentences).
 
-## Integration gates (in order)
+## Runtime model format
 
-1. Build a real lexicon (target ≥ 30k surface forms) from the verified
-   sources above; record provenance and attribution.
-2. Held-out evaluation harness: phonetic top-1/top-6 and MRR@6,
-   correction success and **false-correction rate**, next-word
-   top-1/top-5, per layout; latency p50/p95/p99 on Windows.
-3. Wire into `ImeEngine::BuildCandidates()` behind a setting:
-   learnt choice first, rule-based conversion preserved, suggestion
-   candidates fill the remaining slots up to six. No silent
-   autocorrect: a correction may rank first only past a measured
-   score margin.
-4. Next-word from the same tables, replacing the hand-written
-   bigrams; personal learnt bigrams keep priority and stay local.
-5. Compact binary model pack (versioned, checksummed, memory-mapped)
-   once table sizes justify it; TSV loading is the interim format.
+The source TSV is packed at build time by `suborno_pack_lexicon` into
+`lexicon.pack` (SUBDAT1): a **double-array trie** over Roman keys, a
+**front-coded Bangla string pool**, and one **quantized weight byte**
+per entry, with an FNV-1a checksum. The TSF runtime **memory-maps**
+the pack (`CreateFileMapping`/`MapViewOfFile`) and answers completion
+and correction directly from the mapped bytes — no parse step, no
+per-entry allocation, and no JSON at runtime. The pack is larger
+than the TSV (1.96 MB vs 1.30 MB on the shipped lexicon); the trade
+is zero-copy load and flat query cost. WFST training still runs once
+at load from the mapped entries (~0.5 s on the eval machine, Linux).
 
-Each step is separately mergeable and separately disableable. A step
-without held-out numbers is not done.
+## Measured (held-out, real data)
+
+Linux x86-64, Release, shared VM — indicative, not a Windows latency
+claim. Reproduce with `suborno_suggestion_eval` (see its header):
+
+| Metric | Result |
+|---|---|
+| Lexicon correction top-1 / top-6 / MRR@6 | 0.45% / 0.95% / 0.006 |
+| WFST beam decode top-1 / top-6 / MRR@6 | 12.05% / 23.21% / 0.160 |
+| Combined candidates top-1 / top-6 / MRR@6 | 9.64% / 26.32% / 0.160 |
+| False correction (displaced correct conversion) | 0 / 468 (0%) |
+| Next-word top-1 / top-5 / MRR | 14.31% / 28.23% / 0.194 |
+| Query latency p50 / p95 / p99 | 1.03 ms / 2.36 ms / 3.12 ms |
+| Load (lexicon + next-word + WFST train) | ~0.50 s |
+| Model size | lexicon.tsv 1.30 MB, lexicon.pack 1.96 MB, nextword.tsv 0.88 MB |
+
+The lexicon-correction row is low because held-out pairs are by
+construction absent from the lexicon; the WFST generalises to them.
+Combined top-1 is mostly the rule conversion itself. Exact Dijkstra
+decode measured 25 ms/query on this model and is kept only as the
+reference; the keystroke path uses position-wise beam decode
+(width 64).
+
+## Remaining gates
+
+1. Windows latency p50/p95/p99 and load time on real hardware.
+2. Larger licence-clean training pairs (the AK-Freq + Wikidata filter
+   caps the lexicon; IndicCorp rows stay excluded until their
+   underlying-text licence is verified).
+3. Next-word binary section in the pack (nextword.tsv is still parsed
+   as text at load) and a pre-trained WFST section so load does not
+   retrain.
+4. Accuracy tuning: beam width, correction margin, per-layout
+   evaluation.

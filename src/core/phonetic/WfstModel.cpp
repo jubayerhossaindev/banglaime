@@ -278,6 +278,7 @@ bool JointSequenceModel::Train(std::span<const TransliterationPair> pairs) {
     transducer.AddArc(std::move(backoff));
   }
 
+  transducer.Finalize();
   transducer_ = std::move(transducer);
   jointTokenCount_ = vocabulary.size();
   trainingPairCount_ = pairs.size();
@@ -285,12 +286,13 @@ bool JointSequenceModel::Train(std::span<const TransliterationPair> pairs) {
 }
 
 std::vector<Suggestion> JointSequenceModel::Decode(std::string_view romanInput,
-                                                   std::size_t maxResults) const {
+                                                   std::size_t maxResults,
+                                                   std::size_t maxExpansions) const {
   std::string roman;
   if (!IsTrained() || !NormalizeRoman(romanInput, roman)) {
     return {};
   }
-  return transducer_.Decode(roman, maxResults);
+  return transducer_.DecodeBeam(roman, maxResults, maxExpansions);
 }
 
 } // namespace suborno::engine

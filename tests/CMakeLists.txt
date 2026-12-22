@@ -99,6 +99,14 @@ suborno_enable_sanitizers(suborno_tests)
 suborno_enable_coverage(suborno_tests)
 add_test(NAME SubornoUnitAndRegression COMMAND suborno_tests)
 
+# Held-out suggestion evaluation harness (manual; not a CTest gate).
+add_executable(suborno_suggestion_eval eval/eval_suggestion.cpp)
+add_executable(suborno_pack_lexicon eval/pack_lexicon.cpp)
+target_link_libraries(suborno_pack_lexicon PRIVATE suborno_engine)
+suborno_configure_cpp_target(suborno_pack_lexicon)
+target_link_libraries(suborno_suggestion_eval PRIVATE suborno_engine)
+suborno_configure_cpp_target(suborno_suggestion_eval)
+
 add_subdirectory(portable-layout)
 
 add_test(

@@ -52,6 +52,7 @@ if errorlevel 1 (
 set STAGING=dist\staging-x64
 if exist "%STAGING%" rmdir /s /q "%STAGING%"
 mkdir "%STAGING%\assets\dictionaries"
+mkdir "%STAGING%\assets\suggestion"
 mkdir "%STAGING%\assets\layouts"
 mkdir "%STAGING%\assets\icons"
 mkdir "%STAGING%\assets\fonts"
@@ -74,6 +75,10 @@ if errorlevel 1 exit /b 1
 copy /y "docs\LICENSE_COMPLIANCE.md" "%STAGING%\docs\LICENSE_COMPLIANCE.md" >nul
 if errorlevel 1 exit /b 1
 copy /y "resources\dictionaries\ac.json" "%STAGING%\assets\dictionaries\ac.json" >nul
+"build\windows-msvc-release\tests\suborno_pack_lexicon.exe" "resources\suggestion\lexicon.tsv" "%STAGING%\assets\suggestion\lexicon.pack"
+if errorlevel 1 exit /b 1
+copy /y "resources\suggestion\nextword.tsv" "%STAGING%\assets\suggestion\nextword.tsv" >nul
+copy /y "resources\suggestion\provenance.json" "%STAGING%\assets\suggestion\provenance.json" >nul
 if errorlevel 1 exit /b 1
 copy /y "resources\layouts\phonetic\bn-khipro.mim" "%STAGING%\assets\layouts\bn-khipro.mim" >nul
 if errorlevel 1 exit /b 1
