@@ -87,7 +87,10 @@ function Save-CheckpointScreenshot([string]$CheckpointLabel) {
   New-Item -ItemType Directory -Path $script:ScreenshotsDirectory -Force | Out-Null
   $existing = @(Get-ChildItem -LiteralPath $script:ScreenshotsDirectory -Filter "*.png" `
       -ErrorAction SilentlyContinue)
-  $sequence = [Math]::Floor($existing.Count / 2) + 1
+  # [Math]::Floor returns [double]; the D2 format specifier requires an
+  # integral type, so cast before formatting or PowerShell throws
+  # "Format specifier was invalid" and the recorder never starts.
+  $sequence = [int]([Math]::Floor($existing.Count / 2) + 1)
   $prefix = "{0:D2}-{1}" -f $sequence, (Get-SafeLabel $CheckpointLabel)
   $fullPath = Join-Path $script:ScreenshotsDirectory ($prefix + "-full.png")
   $taskbarPath = Join-Path $script:ScreenshotsDirectory ($prefix + "-taskbar.png")
