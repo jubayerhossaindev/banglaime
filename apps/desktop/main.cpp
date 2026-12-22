@@ -30,6 +30,7 @@
 #include "ThemeDraw.h"
 #include "ThemedMenu.h"
 #include "TopbarWindow.h"
+#include "WelcomeWindow.h"
 #include "app_resource.h"
 #include "registry/RegKey.h"
 #include "tsf/Define.h"
@@ -121,6 +122,7 @@ public:
     layoutWin_ = std::make_unique<suborno::app::LayoutEditorWindow>(hInst_, this);
     syncTypeWin_ = std::make_unique<suborno::app::SyncTypeWindow>(hInst_);
     aboutWin_ = std::make_unique<suborno::app::AboutWindow>(hInst_);
+    welcomeWin_ = std::make_unique<suborno::app::WelcomeWindow>(hInst_, this);
 
     topbar_->Create();
     EnsureAutoStartConfigured();
@@ -157,6 +159,8 @@ public:
       syncTypeWin_->Destroy();
     if (aboutWin_)
       aboutWin_->Destroy();
+    if (welcomeWin_)
+      welcomeWin_->Destroy();
     Shell_NotifyIconW(NIM_DELETE, &nid_);
     // Destroy the hidden tray host as well. This makes the window-based
     // shutdown fallback observable when PROCESS_SYNCHRONIZE access is denied.
@@ -170,7 +174,9 @@ public:
     // Dedicated launch switches let the isolated Windows UI audit open every
     // existing native surface without relying on tray coordinates or changing
     // application settings. These switches expose existing windows only.
-    if (cmdLine.find(L"--settings") != std::wstring::npos) {
+    if (cmdLine.find(L"--welcome") != std::wstring::npos) {
+      ShowWelcome();
+    } else if (cmdLine.find(L"--settings") != std::wstring::npos) {
       ShowSettings();
     } else if (cmdLine.find(L"--osk") != std::wstring::npos) {
       ShowOsk();
@@ -193,7 +199,31 @@ public:
       }
       if (topbar_ && settings_.topbarVisible)
         topbar_->Show(true);
+      // First launch only: --tray autostart and the audit switches above
+      // never show the welcome surface.
+      if (!WelcomeAlreadyShown())
+        ShowWelcome();
     }
+  }
+
+  bool WelcomeAlreadyShown() {
+    RegKey settingsKey;
+    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) != ERROR_SUCCESS)
+      return true; // cannot persist the marker; do not nag on every launch
+    DWORD shown = 0;
+    return settingsKey.QueryDword(L"WelcomeShown", shown) == ERROR_SUCCESS && shown != 0;
+  }
+
+  void ShowWelcome() {
+    if (!welcomeWin_)
+      return;
+    welcomeWin_->Show(settings_.theme, settings_.currentLayout, settings_.typingStyle, [] {
+      RegKey settingsKey;
+      if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) ==
+          ERROR_SUCCESS) {
+        settingsKey.SetDword(L"WelcomeShown", 1);
+      }
+    });
   }
 
   // IAppController
@@ -788,6 +818,7 @@ private:
   std::unique_ptr<suborno::app::LayoutEditorWindow> layoutWin_;
   std::unique_ptr<suborno::app::SyncTypeWindow> syncTypeWin_;
   std::unique_ptr<suborno::app::AboutWindow> aboutWin_;
+  std::unique_ptr<suborno::app::WelcomeWindow> welcomeWin_;
 };
 
 AppHost *AppHost::s_instance_ = nullptr;
