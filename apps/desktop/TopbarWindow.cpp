@@ -77,7 +77,7 @@ bool TopbarWindow::Create() {
   dpi_ = GetDpiForWindow(hwnd_);
   if (dpi_ == 0)
     dpi_ = 96;
-  font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
+  font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Nirmala UI");
   RecalcLayout();
 
   // Position top-center or restore saved position
@@ -177,7 +177,7 @@ void TopbarWindow::OnDpiChanged(UINT newDpi) {
   dpi_ = newDpi;
   if (font_)
     DeleteObject(font_);
-  font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
+  font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Nirmala UI");
   RecalcLayout();
   SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
   draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(12, dpi_));

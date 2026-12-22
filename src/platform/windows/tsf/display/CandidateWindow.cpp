@@ -170,6 +170,32 @@ void CandidateWindow::Destroy() {
   shown_ = false;
 }
 
+namespace {
+// Bangla candidate font chain: bundled Noto Sans Bengali first, then the
+// Windows built-in Nirmala UI. Checked once per process.
+const wchar_t *BanglaCandidateFace() {
+  static const wchar_t *face = []() -> const wchar_t * {
+    LOGFONTW lf{};
+    lf.lfCharSet = DEFAULT_CHARSET;
+    lstrcpynW(lf.lfFaceName, L"Noto Sans Bengali", LF_FACESIZE);
+    bool found = false;
+    HDC dc = GetDC(nullptr);
+    if (dc != nullptr) {
+      EnumFontFamiliesExW(
+          dc, &lf,
+          [](const LOGFONTW *, const TEXTMETRICW *, DWORD, LPARAM param) -> int {
+            *reinterpret_cast<bool *>(param) = true;
+            return 0;
+          },
+          reinterpret_cast<LPARAM>(&found), 0);
+      ReleaseDC(nullptr, dc);
+    }
+    return found ? L"Noto Sans Bengali" : L"Nirmala UI";
+  }();
+  return face;
+}
+} // namespace
+
 void CandidateWindow::RebuildFont() {
   if (font_ != nullptr) {
     DeleteObject(font_);
@@ -179,7 +205,7 @@ void CandidateWindow::RebuildFont() {
   const int height = -MulDiv(11, static_cast<int>(dpi_), 72);
   font_ = CreateFontW(height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                      DEFAULT_PITCH | FF_DONTCARE, osFont_ ? L"Nirmala UI" : L"Segoe UI");
+                      DEFAULT_PITCH | FF_DONTCARE, osFont_ ? BanglaCandidateFace() : L"Segoe UI");
 }
 
 void CandidateWindow::AdoptDpi(UINT dpi) {

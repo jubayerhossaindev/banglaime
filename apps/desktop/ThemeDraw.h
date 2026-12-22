@@ -25,9 +25,37 @@ inline int DpiScale(int px, UINT dpi) noexcept {
   return MulDiv(px, static_cast<int>(dpi ? dpi : 96), 96);
 }
 
+// Bangla UI font chain: our bundled Noto Sans Bengali (installed by the
+// installer) first, then the Windows built-in Nirmala UI. Checked once.
+inline const wchar_t *BanglaUiFace() {
+  static const wchar_t *face = []() -> const wchar_t * {
+    LOGFONTW lf{};
+    lf.lfCharSet = DEFAULT_CHARSET;
+    lstrcpynW(lf.lfFaceName, L"Noto Sans Bengali", LF_FACESIZE);
+    bool found = false;
+    HDC dc = GetDC(nullptr);
+    if (dc != nullptr) {
+      EnumFontFamiliesExW(
+          dc, &lf,
+          [](const LOGFONTW *, const TEXTMETRICW *, DWORD, LPARAM param) -> int {
+            *reinterpret_cast<bool *>(param) = true;
+            return 0;
+          },
+          reinterpret_cast<LPARAM>(&found), 0);
+      ReleaseDC(nullptr, dc);
+    }
+    return found ? L"Noto Sans Bengali" : L"Nirmala UI";
+  }();
+  return face;
+}
+
 inline HFONT CreateUiFont(UINT dpi, int ptSize, int weight = FW_NORMAL,
                           const wchar_t *face = L"Segoe UI") {
   const int lfHeight = -MulDiv(ptSize, static_cast<int>(dpi ? dpi : 96), 72);
+  // A Nirmala UI request means "Bangla text": resolve through the chain.
+  if (face != nullptr && lstrcmpW(face, L"Nirmala UI") == 0) {
+    face = BanglaUiFace();
+  }
   return CreateFontW(lfHeight, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                      DEFAULT_PITCH | FF_DONTCARE, face);

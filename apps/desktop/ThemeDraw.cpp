@@ -130,7 +130,7 @@ void DrawShieldBornoBadge(HDC hdc, const RECT &rc, COLORREF badgeCol, bool activ
     const int fontPx = std::max(10, (s * 62) / 100);
     HFONT f = CreateFontW(-fontPx, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                          DEFAULT_PITCH | FF_DONTCARE, L"Nirmala UI");
+                          DEFAULT_PITCH | FF_DONTCARE, BanglaUiFace());
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, f));
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, RGB(255, 255, 255));
