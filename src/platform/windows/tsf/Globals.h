@@ -77,41 +77,42 @@ enum class ActiveProfileDiagnosis {
 };
 ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept;
 
-// State-aware repair, not routine activation. When
+// State-aware verification, not routine activation. When
 // requestForegroundActivation is true: verify the single profile is
 // enabled for this user (EnableLanguageProfile when needed), make Suborno
 // the default input method (EnsureSubornoIsDefaultTip, a no-op when it
 // already is) so newly started app threads begin on this profile even in
-// per-app input-method mode, then diagnose the active profile.
-// ActivateProfile(TF_IPPMF_FORSESSION) affects every thread on the
-// desktop and OtherProfileActive is not automatically a failure (the
-// user may have chosen another input method), so session repair runs
-// only when explicitSessionRepair marks an explicit user action
-// (layout/mode selection), followed by GetActiveProfile verification of
-// the exact Suborno identity. FORSESSION is never run on every app
-// switch or layout change: the internal layout is registry state that TSF
-// instances reload on focus (ITfKeyEventSink::OnSetFocus), on registry
-// change notification, and before each keystroke. Pass
-// requestForegroundActivation=false when Bangla mode is off and the
-// foreground app must not be pulled away from its current input method.
-// refreshIfAlreadyActive is kept for call-site compatibility; a layout
-// switch no longer cycles the profile.
+// per-thread (Local) input-method mode, then diagnose the active profile.
+// Ordinary internal layout selection, mode switching, application startup
+// and foreground changes MUST NEVER trigger TF_IPPMF_FORSESSION: layout
+// is HKCU registry state that TSF instances reload on focus
+// (ITfKeyEventSink::OnSetFocus), on registry change notification, and
+// before each keystroke. Pass requestForegroundActivation=false when
+// Bangla mode is off and the foreground app must not be pulled away from
+// its current input method. refreshIfAlreadyActive is kept for call-site
+// compatibility; a layout switch never cycles the profile.
 HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
                               bool requestForegroundActivation = true,
-                              bool refreshIfAlreadyActive = false,
-                              bool explicitSessionRepair = false) noexcept;
+                              bool refreshIfAlreadyActive = false) noexcept;
+// Explicit, separately labelled GLOBAL recovery command: activate Suborno
+// on every thread of the current desktop (TF_IPPMF_FORSESSION). This is
+// NOT a target-application activation mechanism and may replace other
+// applications' active input method, so it is never called from layout
+// selection, mode switching, startup, or foreground handling -- only from
+// the explicit --activate-suborno-whole-desktop command.
+HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept;
 // Layout-editor refresh: diagnose only. When Suborno is active, instances
 // pick the new configuration up via registry notification/focus/keystroke
 // reload, so no deactivate/reactivate cycle is performed. S_FALSE when
 // another input method is active (session left untouched).
 HRESULT RefreshActiveSubornoProfile() noexcept;
 // Enable the single Suborno profile for the user and set it as the default
-// input method: InstallLayoutOrTip(completeList, 0) installs the complete
-// merged configuration, then SetDefaultLayoutOrTip(exact profile, 0)
+// input method: InstallLayoutOrTip(classicList, 0) installs the complete
+// captured classic LANGID/KLID/TIP configuration, then SetDefaultLayoutOrTip(exact profile, 0)
 // selects the default (documented psz format
 // "0x0409:{CLSID}{ProfileGUID}"; no ILOT_DEFPROFILE multi-item ordering
-// assumption; Mozc-inspired separation, Suborno's complete merged list
-// is its own adaptation). Default selection is an installation
+// assumption; Mozc-inspired separation, Suborno's complete captured classic
+// LANGID/KLID/TIP list is its own adaptation). Default selection is an installation
 // preference applied until configured once, or an explicit user action
 // (explicitUserAction); a later deliberate user choice of another
 // default is respected on automatic calls. False when Suborno is not

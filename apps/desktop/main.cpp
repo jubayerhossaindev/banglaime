@@ -323,12 +323,10 @@ public:
 
     // Layout switch on the single profile: HKCU + NotifySettingsChanged
     // above already carry the new internal layout to running instances
-    // (registry watcher, OnSetFocus, per-keystroke reload). This call is
-    // explicit user action, so controlled session repair is allowed:
-    // enablement/default verification, and session activation solely
-    // when Suborno is not already active. It never cycles the profile
-    // for a layout change.
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout, true, true, true);
+    // (registry watcher, OnSetFocus, per-keystroke reload). Ordinary
+    // layout selection must never trigger TF_IPPMF_FORSESSION or cycle
+    // the profile; this call only verifies enablement/default state.
+    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout, true, true);
     if (activationResult == S_OK) {
       lastForeground_ = nullptr;
       return;
@@ -833,6 +831,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
 
   if (cmdLine == L"--quit") {
     return RequestApplicationShutdown();
+  }
+
+  if (cmdLine == L"--activate-suborno-whole-desktop") {
+    // Explicit global recovery command: activates Suborno on every thread
+    // of the current desktop and may replace other applications' active
+    // input method. Never invoked by layout selection, mode switching,
+    // startup, or foreground handling.
+    return SUCCEEDED(suborno::tsf::ActivateSubornoForWholeDesktopExplicitly()) ? 0 : 1;
   }
 
   HANDLE hMutex = CreateMutexW(nullptr, TRUE, SUBORNO_SINGLE_MUTEX);

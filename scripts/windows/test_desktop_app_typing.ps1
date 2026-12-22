@@ -1518,11 +1518,11 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 
 function Test-PerAppForegroundActivation {
   param([bool]$SessionRepair = $false)
-  # Session-activation isolation: the default-only leg runs with
-  # TF_IPPMF_FORSESSION completely disabled in the desktop host (test-only
-  # registry gate), so persistent default-TIP configuration alone must
-  # start the fresh app thread on Suborno. The session-repair leg is a
-  # separate, explicitly global-desktop-scope test without the gate.
+  # Session-activation isolation: ordinary layout selection, startup and
+  # foreground handling never run TF_IPPMF_FORSESSION, so the default-only
+  # leg proves persistent default-TIP configuration alone. The
+  # session-repair leg separately invokes the explicit global command
+  # --activate-suborno-whole-desktop (whole-desktop scope).
   $legLabel = if($SessionRepair) { "session-repair" } else { "default-only" }
   # Per-app regression: with Windows per-app-window input enabled
   # (thread-local input settings), a newly opened app starts on the default
@@ -1547,13 +1547,19 @@ function Test-PerAppForegroundActivation {
   $notepadLeaf = $null
   try {
     if(-not $SessionRepair) {
-      New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "DisableSessionRepairForTest" -Value 1 -PropertyType DWord -Force | Out-Null
-      $report.Add("[PASS] Per-app default-only leg: TF_IPPMF_FORSESSION disabled via test gate; only persistent default TIP configuration is under test.")
+      $report.Add("[PASS] Per-app default-only leg: no session activation in normal paths; only persistent default TIP configuration is under test.")
     }
     # Bangla mode on, Avro layout selected, before per-app mode is enabled:
     # afterwards a read-only profile query from a new process would only
     # describe that process thread, so layout selection must happen first.
     Activate-Profile $avro
+    if($SessionRepair) {
+      # Explicit global recovery command only; layout selection above must
+      # not trigger TF_IPPMF_FORSESSION by itself.
+      $repair = Start-Process -FilePath $SubornoExePath -ArgumentList "--activate-suborno-whole-desktop" -Wait -PassThru
+      if($repair.ExitCode -ne 0) { throw "Explicit whole-desktop activation command failed with exit code $($repair.ExitCode)." }
+      $report.Add("[PASS] Session-repair leg: explicit --activate-suborno-whole-desktop global command succeeded.")
+    }
     try {
       $originalThreadLocal = [SubornoPhysicalKeyboard]::GetThreadLocalInputSettings()
       [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings($true)
@@ -1634,7 +1640,6 @@ function Test-PerAppForegroundActivation {
         Where-Object { $_.MainWindowTitle -like "*$wordPadLeaf*" } |
         Stop-Process -Force -ErrorAction SilentlyContinue
     }
-    Remove-ItemProperty -Path "HKCU:\Software\Suborno" -Name "DisableSessionRepairForTest" -ErrorAction SilentlyContinue
     if($null -ne $originalThreadLocal) {
       try {
         # Restore the runner's original per-app setting even after failure,

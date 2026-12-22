@@ -122,9 +122,9 @@ HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
 // example on that page. Installation and default selection are kept
 // separate (Mozc-inspired sequence; Mozc itself passes one single-profile
 // string to both APIs and then activates FORPROCESS|FORSESSION, while
-// Suborno's complete merged list is its own adaptation needing separate
-// preservation/regression testing): InstallLayoutOrTip(completeList, 0) installs
-// the complete merged configuration, then the documented
+// Suborno's complete captured classic LANGID/KLID/TIP list is its own adaptation needing separate
+// preservation/regression testing): InstallLayoutOrTip(classicList, 0) installs
+// the complete captured classic LANGID/KLID/TIP configuration, then the documented
 // SetDefaultLayoutOrTip(exactSubornoProfile, 0) selects the default item.
 // ILOT_DEFPROFILE is deliberately NOT combined with a multi-item list:
 // Microsoft does not document which item of such a list becomes default,
@@ -494,11 +494,11 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
         // no ILOT_DEFPROFILE ordering assumption).
         // A failure leaves the previous default untouched and the next
         // focus change or app startup retries.
-        const std::wstring completeList =
+        const std::wstring classicList =
             written > 0 ? JoinLayoutOrTipItems(
                               *verified, std::wstring(tip.data(), static_cast<size_t>(written)))
                         : std::wstring{};
-        if (!completeList.empty() && installLayoutOrTip(completeList.c_str(), 0) != FALSE &&
+        if (!classicList.empty() && installLayoutOrTip(classicList.c_str(), 0) != FALSE &&
             setDefaultLayoutOrTip(tip.data(), 0) != FALSE) {
           // Preservation check: InstallLayoutOrTip rewrites the whole
           // current-user configuration (Keyman), so verify every
@@ -525,7 +525,7 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
             // Repair by rebuilding the complete intended configuration
             // again -- never by passing one missing item to an API that
             // rewrites the full list.
-            if (installLayoutOrTip(completeList.c_str(), 0) == FALSE ||
+            if (installLayoutOrTip(classicList.c_str(), 0) == FALSE ||
                 setDefaultLayoutOrTip(tip.data(), 0) == FALSE) {
               after.clear();
             } else {
@@ -719,8 +719,8 @@ ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept {
 }
 
 HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
-                              bool requestForegroundActivation, bool /*refreshIfAlreadyActive*/,
-                              bool explicitSessionRepair) noexcept {
+                              bool requestForegroundActivation,
+                              bool /*refreshIfAlreadyActive*/) noexcept {
   // Single-profile design: every internal layout uses GuidProfileSuborno.
   // The layout argument is kept for call-site clarity; TSF instances reload
   // the selected layout from HKCU on focus, on registry change, and before
@@ -744,48 +744,44 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
                : S_OK;
   }
 
-  // Session-activation isolation for CI: when the test-only registry
-  // value DisableSessionRepairForTest is set, TF_IPPMF_FORSESSION is
-  // completely disabled so the default-TIP regression cannot be masked
-  // by session-wide activation. Production never sets this value; the
-  // separate session-repair regression runs without it.
-  const bool sessionRepairDisabledForTest = [] {
-    DWORD value = 0;
-    DWORD bytes = sizeof(value);
-    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DisableSessionRepairForTest",
-                        RRF_RT_REG_DWORD, nullptr, &value, &bytes) == ERROR_SUCCESS &&
-           value != 0;
-  }();
-
   // Final directive sequence: per-user enablement first, then the default
   // item (state-aware no-op when Suborno already is the default, so the
-  // user's whole input configuration is not rewritten on focus changes),
-  // then diagnosis. TF_IPPMF_FORSESSION affects every thread on the
-  // current desktop, and OtherProfileActive is NOT automatically a
-  // failure -- the user may intentionally have selected another input
-  // method. Session repair therefore runs only for an explicit user
-  // action (layout/mode selection, explicitSessionRepair), never merely
-  // because one application reports a different active profile, and
-  // never as a routine per-app-switch message.
+  // user's whole input configuration is not rewritten on focus changes).
+  // TF_IPPMF_FORSESSION is never run here: ordinary layout selection,
+  // mode switching, startup and foreground changes must not replace other
+  // applications' active input method. OtherProfileActive is NOT
+  // automatically a failure -- the user may intentionally have selected
+  // another input method. Global session activation exists only as the
+  // separate explicit command below.
   const bool enabledForUser = EnsureSubornoProfileEnabledForUser();
-  const bool defaultTipReady = EnsureSubornoIsDefaultTip(explicitSessionRepair);
-  if (explicitSessionRepair &&
-      DiagnoseActiveKeyboardProfile() != ActiveProfileDiagnosis::SubornoActive &&
-      !sessionRepairDisabledForTest) {
-    hr = ActivateSubornoProfileAndVerify(manager.get());
-    if (FAILED(hr)) {
-      return hr;
-    }
-  }
-  if (!enabledForUser || (explicitSessionRepair && !defaultTipReady)) {
-    // Explicit repair could not confirm enablement/default, so a
-    // later-started per-app thread is not guaranteed to begin on
-    // Suborno. Report incomplete rather than success. On the automatic
-    // path a non-default state may be the user's deliberate later
-    // choice, which is respected instead of reported as a failure.
+  const bool defaultTipReady = EnsureSubornoIsDefaultTip();
+  if (!enabledForUser) {
     return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
   }
+  // A non-default state on this automatic path may be the user's
+  // deliberate later choice, which is respected instead of reported as a
+  // failure; defaultTipReady is therefore not a success condition here.
+  (void)defaultTipReady;
   return S_OK;
+}
+
+HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept {
+  // Explicit global recovery only (see Globals.h): FORSESSION affects
+  // every thread on the current desktop and may replace other
+  // applications' active input method.
+  const ComApartment com;
+  if (!com.usable()) {
+    return com.result();
+  }
+  ProfileMgrPtr manager;
+  const HRESULT hr = CreateProfileMgr(manager);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  if (!EnsureSubornoProfileEnabledForUser() || !EnsureSubornoIsDefaultTip(true)) {
+    return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+  }
+  return ActivateSubornoProfileAndVerify(manager.get());
 }
 
 HRESULT RefreshActiveSubornoProfile() noexcept {

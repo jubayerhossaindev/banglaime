@@ -677,7 +677,7 @@ int CloseTsfDllUsers(const std::filesystem::path &directory, bool silent, bool g
 
 // Uninstall restore for the default input method. While installed, Suborno
 // sets itself as the user's default input method (InstallLayoutOrTip
-// (completeList, 0) then SetDefaultLayoutOrTip(exact profile, 0)) so
+// (classicList, 0) then SetDefaultLayoutOrTip(exact profile, 0)) so
 // per-app mode starts new app threads on its profile.
 // Before doing so it captures the previous default item once in
 // HKCU\Software\Suborno\PreviousDefaultInputMethod and the complete
@@ -808,8 +808,8 @@ DWORD RestoreDefaultInputMethod() {
       // captured default. An API TRUE alone is not acceptance, but the
       // uninstaller has no TSF thread context for GetActiveProfile; the
       // next sign-in/app start is the runtime verification.
-      const std::wstring completeList = joinItems(captured, previous);
-      restored = installLayoutOrTip(completeList.c_str(), 0) != FALSE &&
+      const std::wstring classicList = joinItems(captured, previous);
+      restored = installLayoutOrTip(classicList.c_str(), 0) != FALSE &&
                          setDefaultLayoutOrTip(previous.c_str(), 0) != FALSE
                      ? TRUE
                      : FALSE;
@@ -821,8 +821,8 @@ DWORD RestoreDefaultInputMethod() {
       // are still preserved in the complete list.
       std::wcerr << L"Warning: no captured previous default input method; exceptional "
                     L"recovery to the US layout (not a configuration restore).\n";
-      const std::wstring completeList = joinItems(captured, kUsLayout);
-      restored = installLayoutOrTip(completeList.c_str(), 0) != FALSE &&
+      const std::wstring classicList = joinItems(captured, kUsLayout);
+      restored = installLayoutOrTip(classicList.c_str(), 0) != FALSE &&
                          setDefaultLayoutOrTip(kUsLayout, 0) != FALSE
                      ? TRUE
                      : FALSE;
