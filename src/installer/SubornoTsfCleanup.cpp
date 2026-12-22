@@ -681,13 +681,15 @@ int CloseTsfDllUsers(const std::filesystem::path &directory, bool silent, bool g
 // Before doing so it captures the previous default item once in
 // HKCU\Software\Suborno\PreviousDefaultInputMethod and the complete
 // enumerated configuration in PreviousInputConfiguration (REG_MULTI_SZ).
-// Uninstall re-installs every captured item, then restores the captured
-// default. Only when nothing was captured (or the captured item can no
-// longer be enabled, e.g. that IME was removed) does it fall back to the
-// US layout -- that is documented exceptional recovery, NOT a restore of
-// the user's earlier configuration, and it is logged as such. Forcing US
-// unconditionally would not be a restore. The Suborno TIP is disabled with
-// ILOT_UNINSTALL (0x00000001, documented as the same as ILOT_DISABLED)
+// Uninstall rebuilds the complete captured configuration as one
+// semicolon-separated InstallLayoutOrTip list (REG_MULTI_SZ is only the
+// backup serialization format), then restores the captured default with
+// SetDefaultLayoutOrTip. Items are never re-installed one by one: a
+// partial list could replace the user's whole configuration. Only when nothing was captured (or the
+// captured item can no longer be enabled, e.g. that IME was removed) does it fall back to the US
+// layout -- that is documented exceptional recovery, NOT a restore of the user's earlier
+// configuration, and it is logged as such. Forcing US unconditionally would not be a restore. The
+// Suborno TIP is disabled with ILOT_UNINSTALL (0x00000001, documented as the same as ILOT_DISABLED)
 // after a replacement default is in place, so the default never points at
 // a removed text service. psz uses the documented InstallLayoutOrTip
 // format "0x<LangID>:{CLSID}{ProfileGUID}" or "0x<LangID>:0x<KLID>"; the
@@ -778,27 +780,52 @@ DWORD RestoreDefaultInputMethod() {
   using InstallLayoutOrTipFn = BOOL(WINAPI *)(LPCWSTR, DWORD);
   const auto installLayoutOrTip =
       reinterpret_cast<InstallLayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
+  const auto setDefaultLayoutOrTip =
+      reinterpret_cast<InstallLayoutOrTipFn>(GetProcAddress(inputDll, "SetDefaultLayoutOrTip"));
   DWORD result = ERROR_PROC_NOT_FOUND;
-  if (installLayoutOrTip != nullptr) {
-    // Re-install the complete captured configuration first so no enabled
-    // layout/TIP the user had is lost, then restore the captured default.
-    for (const std::wstring &item : CapturedPreviousInputConfiguration()) {
-      if (installLayoutOrTip(item.c_str(), 0) == FALSE) {
-        std::wcerr << L"Warning: could not re-install captured input item " << item << L"\n";
-      }
-    }
+  if (installLayoutOrTip != nullptr && setDefaultLayoutOrTip != nullptr) {
+    const std::vector<std::wstring> captured = CapturedPreviousInputConfiguration();
     const std::wstring previous = CapturedPreviousDefaultInputMethod();
+    const auto joinItems = [](const std::vector<std::wstring> &items, const std::wstring &extra) {
+      std::wstring list;
+      for (const std::wstring &item : items) {
+        if (!list.empty()) {
+          list.push_back(L';');
+        }
+        list += item;
+      }
+      if (!extra.empty() && std::find(items.begin(), items.end(), extra) == items.end()) {
+        if (!list.empty()) {
+          list.push_back(L';');
+        }
+        list += extra;
+      }
+      return list;
+    };
     BOOL restored = FALSE;
     if (!previous.empty()) {
-      restored = installLayoutOrTip(previous.c_str(), kIlotDefProfile);
+      // Complete intended configuration in one call, then pinpoint the
+      // captured default. An API TRUE alone is not acceptance, but the
+      // uninstaller has no TSF thread context for GetActiveProfile; the
+      // next sign-in/app start is the runtime verification.
+      const std::wstring completeList = joinItems(captured, previous);
+      restored = installLayoutOrTip(completeList.c_str(), kIlotDefProfile) != FALSE &&
+                         setDefaultLayoutOrTip(previous.c_str(), 0) != FALSE
+                     ? TRUE
+                     : FALSE;
     }
     if (restored == FALSE) {
       // Exceptional recovery only: no captured default (or it can no
       // longer be enabled). This is not a restore of the user's previous
-      // configuration and must not be reported as one.
+      // configuration and must not be reported as one. Any captured items
+      // are still preserved in the complete list.
       std::wcerr << L"Warning: no captured previous default input method; exceptional "
                     L"recovery to the US layout (not a configuration restore).\n";
-      restored = installLayoutOrTip(kUsLayout, kIlotDefProfile);
+      const std::wstring completeList = joinItems(captured, kUsLayout);
+      restored = installLayoutOrTip(completeList.c_str(), kIlotDefProfile) != FALSE &&
+                         setDefaultLayoutOrTip(kUsLayout, 0) != FALSE
+                     ? TRUE
+                     : FALSE;
     }
     const BOOL disabled = installLayoutOrTip(kSubornoTip, kIlotUninstall);
     result = (disabled != FALSE && restored != FALSE) ? ERROR_SUCCESS : ERROR_FUNCTION_FAILED;

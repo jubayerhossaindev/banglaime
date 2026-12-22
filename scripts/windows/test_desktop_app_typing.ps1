@@ -186,16 +186,21 @@ public static class SubornoPhysicalKeyboard {
   static extern bool SystemParametersInfoGet(uint action, uint param, ref int value, uint flags);
   [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", SetLastError=true)]
   static extern bool SystemParametersInfoSet(uint action, uint param, IntPtr value, uint flags);
+  // SPI_GETTHREADLOCALINPUTSETTINGS = 0x104E, SPI_SETTHREADLOCALINPUTSETTINGS
+  // = 0x104F (Microsoft Learn, SystemParametersInfo). TRUE = Local
+  // (per-thread) scope, FALSE = Global (session) scope.
+  const uint SpiGetThreadLocalInputSettings = 0x104E;
+  const uint SpiSetThreadLocalInputSettings = 0x104F;
   public static bool GetThreadLocalInputSettings() {
     int value = 0;
-    if(!SystemParametersInfoGet(0x104E, 0, ref value, 0))
+    if(!SystemParametersInfoGet(SpiGetThreadLocalInputSettings, 0, ref value, 0))
       throw new InvalidOperationException("SPI_GETTHREADLOCALINPUTSETTINGS failed: "+Marshal.GetLastWin32Error());
     return value != 0;
   }
   public static void SetThreadLocalInputSettings(bool enabled) {
     // SPI_SETTHREADLOCALINPUTSETTINGS takes the BOOL cast to PVOID.
     // SPIF_UPDATEINIFILE | SPIF_SENDCHANGE persists and broadcasts it.
-    if(!SystemParametersInfoSet(0x104F, 0, new IntPtr(enabled ? 1 : 0), 0x0003))
+    if(!SystemParametersInfoSet(SpiSetThreadLocalInputSettings, 0, new IntPtr(enabled ? 1 : 0), 0x0003))
       throw new InvalidOperationException("SPI_SETTHREADLOCALINPUTSETTINGS failed: "+Marshal.GetLastWin32Error());
   }
   public static void ClickClientCenter(IntPtr h) {
@@ -1620,7 +1625,12 @@ function Test-PerAppForegroundActivation {
     }
     if($null -ne $originalThreadLocal) {
       try {
+        # Restore the runner's original per-app setting even after failure,
+        # and GET-read it back (SPI_GETTHREADLOCALINPUTSETTINGS = 0x104E).
         [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings([bool]$originalThreadLocal)
+        if([SubornoPhysicalKeyboard]::GetThreadLocalInputSettings() -ne [bool]$originalThreadLocal) {
+          Write-Warning "Per-app input setting restore readback mismatch."
+        }
       } catch {
         Write-Warning "Could not restore the original per-app input setting: $($_.Exception.Message)"
       }

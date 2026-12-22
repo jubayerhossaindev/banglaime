@@ -13,19 +13,18 @@
 
 - ব্যবহারকারীর PC-তে "প্রতি app-এর জন্য আলাদা input method" চালু।
 - CI runner-এ এটা বন্ধ ছিল, তাই CI pass হলেও PC-তে fail — CI ফাঁক।
-- Explorer thread-এ Suborno আগে থেকেই active ছিল, তাই rename কাজ করত।
-- নতুন Notepad/WordPad/Chrome thread US keyboard দিয়ে শুরু হতো।
+- Hypothesis (target-thread evidence ছাড়া প্রমাণিত নয়): Explorer thread-এ Suborno আগে থেকেই active ছিল, তাই rename কাজ করত; নতুন Notepad/WordPad/Chrome thread US keyboard দিয়ে শুরু হতো। Video-তে বাংলা/Roman output দেখা যায়, কিন্তু শুধু video থেকে active TSF profile-এর identity নিশ্চিত হয় না — নিচের evidence table দরকার।
 - Microsoft Learn: `SPI_SETTHREADLOCALINPUTSETTINGS` TRUE হলে Local (per-thread) scope — https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow
 
-## কারণ ২: `hkl` NULL
+## কারণ ২: TIP-কে ভুলভাবে HKL হিসেবে পরিচালনা করা
 
-- Microsoft Learn অনুযায়ী text service-এর `TF_INPUTPROCESSORPROFILE::hkl` সবসময় NULL — https://learn.microsoft.com/en-us/windows/win32/api/msctf/ns-msctf-tf_inputprocessorprofile
-- Code `hkl` পড়ে NULL পেয়ে activation request (`WM_INPUTLANGCHANGEREQUEST`) না পাঠিয়েই ফিরে যেত।
+- Microsoft Learn অনুযায়ী text service-এর `TF_INPUTPROCESSORPROFILE::hkl` NULL — https://learn.microsoft.com/en-us/windows/win32/api/msctf/ns-msctf-tf_inputprocessorprofile । এই NULL নিজে কোনো error নয়, প্রত্যাশিত।
+- ভুল ছিল: code `hkl` পড়ে NULL পেয়ে সঠিক TSF activation path-এ না গিয়ে function থেকে return করত (activation request `WM_INPUTLANGCHANGEREQUEST` পাঠানো হতো না, আর সেই message দিয়ে TIP activate-ও হয় না)।
 - তাই অন্য app thread-এ Suborno কখনো activate হতো না।
 
 ## কারণ ৩: `hklSubstitute` ভুল পথ
 
-- পরে `hklSubstitute` post করা হয়েছিল; সেটা plain US layout, Suborno TIP নয়।
+- পরে `hklSubstitute` post করা হয়েছিল; সেটা আলাদা substitute keyboard-layout handle, Suborno TIP-এর CLSID/ProfileGUID নয়। এই ক্ষেত্রে runtime-এ সেটা US layout ছিল বলে CI-তে Roman এসেছে — তবে সব TIP-এর substitute US হয় না, প্রকৃত runtime value/resolved KLID যাচাই ছাড়া ধরে নেওয়া যাবে না।
 - CI per-app test-এ Roman `bangla` এসে আসল bug reproduce হয় (expected `বাংলা`)।
 
 ## Indicator কেন দেখাত
@@ -39,7 +38,7 @@
 - Format `0x0409:{CLSID}{ProfileGUID}`; IME guidance: https://learn.microsoft.com/en-us/windows/apps/develop/input/input-method-editor-requirements — format ঠিক হলেই identity প্রমাণিত নয়: registered LANGID `0x0409`, CLSID ও ProfileGUID code-এর constant থেকেই বসে এবং CI registration assert দিয়ে যাচাই হয়।
 - `input.dll` System32 full path থেকে load; already-default হলে rewrite নয় (`EnumEnabledLayoutOrTip` যাচাই)।
 - App startup-এ default TIP যাচাই (installer অন্য account-এ চললেও ঠিক হয়)।
-- Suborno default করার আগে আগের default item (`HKCU\Software\Suborno\PreviousDefaultInputMethod`) ও সম্পূর্ণ enabled input configuration (`PreviousInputConfiguration`, REG_MULTI_SZ) একবার capture; capture সম্ভব না হলে বা `LOT_DEFAULT` ambiguous হলে rewrite abort। Rewrite-এর পর প্রতিটি আগের item আছে কিনা যাচাই, হারালে re-install করে আবার Suborno default নিশ্চিত করা হয়। Uninstall-এ captured সব item re-install করে captured default restore; capture না থাকলে/সেই item আর enable করা না গেলে US layout `0x0409:0x00000409` শুধু documented exceptional recovery, প্রকৃত restore নয় (`--restore-default-input`)।
+- Suborno default করার আগে আগের default item (`HKCU\Software\Suborno\PreviousDefaultInputMethod`) ও সম্পূর্ণ enabled input configuration (`PreviousInputConfiguration`, REG_MULTI_SZ — শুধু backup serialization format; `InstallLayoutOrTip`-এর documented input semicolon-separated item list, backup থেকে সেই format তৈরি করে পাঠানো হয়) একবার capture; capture সম্ভব না হলে বা `LOT_DEFAULT` ambiguous হলে rewrite abort। Enumeration-এর প্রতিটি TIP আলাদা `IsEnabledLanguageProfile` (CLSID/LANGID/ProfileGUID) দিয়ে যাচাই হয়, keyboard layout আলাদাভাবে; enumerated কিন্তু enabled নয় এমন IME অন্ধভাবে reinstall হয় না। Rewrite হয় complete intended list (verified আগের item + Suborno) এক call-এ, partial list নয়; পরে `LOT_DEFAULT` exact identity readback + প্রতিটি আগের item preservation যাচাই, হারালে complete list আবার rebuild (একটা item আলাদা পাঠানো নয়)। সীমাবদ্ধতা: Windows 8+ transient BCP-47 language profile LANGID-only snapshot-এ সংরক্ষিত হয় কিনা আলাদা real-Windows পরীক্ষা বাকি। Uninstall-এ captured সব item re-install করে captured default restore; capture না থাকলে/সেই item আর enable করা না গেলে US layout `0x0409:0x00000409` শুধু documented exceptional recovery, প্রকৃত restore নয় (`--restore-default-input`)।
 - Indicator hidden প্রতিবার re-assert (`ShowStatus=3` + legacy language bar), তবে এতে taskbar ENG অদৃশ্য থাকার official নিশ্চয়তা নেই — নিচে সীমাবদ্ধতা দেখো।
 
 ## Hybrid architecture (প্রয়োগ করা)
@@ -90,7 +89,7 @@
 ### CI ফাঁক কেন হয়েছিল, এখন কীভাবে বন্ধ
 
 - আগে CI runner-এ per-app mode বন্ধ ছিল; test শুধু global mode প্রমাণ করত।
-- এখন CI-তে `SPI_SETTHREADLOCALINPUTSETTINGS` দিয়ে per-app mode চালু করে read-back যাচাই; চালু না হলে BLOCKED নয়, সরাসরি FAIL।
+- এখন CI-তে `SPI_SETTHREADLOCALINPUTSETTINGS = 0x104F` দিয়ে per-app mode চালু করে `SPI_GETTHREADLOCALINPUTSETTINGS = 0x104E` GET-readback যাচাই; চালু না হলে BLOCKED নয়, সরাসরি FAIL। Runner-এর আগের setting সংরক্ষণ করে test শেষে (failure হলেও) restore + readback।
 - Fresh Notepad `.txt`: layout আবার না বেছে পূর্ণ বাক্য, Ctrl+S, exact text + byte-exact UTF-8 readback।
 - Fresh Chrome input + textarea: শব্দ + পূর্ণ বাক্য, exact DOM readback।
 - Fresh WordPad (windows-2022): পূর্ণ বাক্য, save, exact RTF readback; WordPad না থাকলে BLOCKED, PASS নয়।
@@ -118,10 +117,10 @@
 - দুই স্তর আলাদা: Windows ঠিক করে কোন TIP thread-এ active (এক CLSID, এক ProfileGUID, LANGID `0x0409`); Suborno ঠিক করে ভেতরের পাঁচ layout-এর কোনটি (HKCU `CurrentLayout`)। Layout বদলে profile identity বদলায় না।
 - Per-user enablement: `IsEnabledLanguageProfile` যাচাই, দরকার হলে `EnableLanguageProfile` — machine registration, enablement, default তিনটি আলাদা অবস্থা।
 - Default TIP: `InstallLayoutOrTip` + `ILOT_DEFPROFILE` / `SetDefaultLayoutOrTip`, কিন্তু state-aware — Suborno ইতিমধ্যে default হলে rewrite নয় (পুরো user input configuration পুনর্লেখার ঝুঁকি এড়াতে, Keyman সতর্কতা); সম্পূর্ণ আগের configuration + default capture, rewrite-পরবর্তী preservation যাচাই, uninstall-এ restore। Per-user repair actual interactive user-এর HKCU-তে চলে (app startup), elevated installer-এর HKCU target user-এর ধরা হয় না।
-- LANGID `0x0409` justification: profile English (US) identity-তে registered যাতে Bengali language pack/language-list entry লাগে না; পাঁচ layout internal state। Current input language `0x0409` না হলে `DONTCARECURRENTINPUTLANGUAGE` deferred activation তৈরি করতে পারে — সেটি immediate activation হিসেবে গণ্য নয়, CI-তে একই constant assert করলেই language association প্রমাণিত নয়।
+- LANGID `0x0409` justification: এটি deliberate product compatibility decision, Microsoft-এর বাধ্যতামূলক recommendation নয়। উদ্দেশ্য Bengali language pack/language-list entry এড়ানো, কিন্তু সেটি Microsoft-verified fact হিসেবে দাবি করা যাবে না। `0x0409` (English US) বনাম `0x0845` (Bangla Bangladesh) / `0x0445` (Bangla India) তুলনা বাকি: language-list integration, spelling association (input profile-এর language component spelling/hyphenation/touch prediction-এ ব্যবহৃত হয়), default TIP persistence, fresh-app activation, candidate/composition, Windows 10/11 compatibility। বাংলা input কাজ করা আর Windows-এর কাছে profile সঠিক ভাষার হিসেবে পরিচিত হওয়া আলাদা বিষয়; এখনই LANGID বদলানো হচ্ছে না, পাঁচ layout internal state। Current input language `0x0409` না হলে `DONTCARECURRENTINPUTLANGUAGE` deferred activation তৈরি করতে পারে — সেটি immediate activation হিসেবে গণ্য নয়, CI-তে একই constant assert করলেই language association প্রমাণিত নয়।
 - `TF_IPPMF_FORSESSION` নিয়মিত নয়: শুধু `GetActiveProfile` diagnosis-এ Suborno active না থাকলে controlled session repair। App switch/layout switch-এ profile cycle বা FORSESSION চালানো হয় না।
 - Diagnostic: `DiagnoseActiveKeyboardProfile()` — SubornoActive / OtherProfileActive / NoActiveProfile / QueryFailed, অন্য profile হলে type/LANGID/CLSID/ProfileGUID/flags log। Case A (অন্য profile) = TIP selection সমস্যা; Case B (Suborno active তবু Roman) = key-event/composition সমস্যা, default repair-এ সারবে না।
-- Focus synchronization: `ITfKeyEventSink::OnSetFocus(TRUE)`, `ITfThreadMgrEventSink::OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*)`, `ITfThreadFocusSink::OnSetThreadFocus()` — প্রতিটিতে `ReloadSettings` দিয়ে সর্বশেষ internal layout/mode load; advise/unadvise lifecycle যাচাইসহ।
+- Focus synchronization: `ITfKeyEventSink::OnSetFocus(TRUE)`, `ITfThreadMgrEventSink::OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*)`, `ITfThreadFocusSink::OnSetThreadFocus()` — প্রতিটিতে `ReloadSettings` দিয়ে সর্বশেষ internal layout/mode load। Sink lifecycle code-এ যাচাই করা: `ITfKeystrokeMgr::AdviseKeyEventSink`/`UnadviseKeyEventSink`, thread-manager ও thread-focus sink-এর জন্য `ITfSource::AdviseSink`/`UnadviseSink` (cookie TF_INVALID_COOKIE-তে reset, duplicate advice নয়)।
 - Registry notification: প্রতি TSF instance-এ `RegNotifyChangeKeyValue(HKCU\Software\Suborno)` watcher thread; thread শুধু message-only window-তে `PostMessage` করে, `ReloadSettings` চলে owning TSF thread-এ — watcher COM/engine ছোঁয় না। Top Bar বদল HKCU + broadcast notify দিয়েই পৌঁছায়।
 - নিষিদ্ধ পথ অপরিবর্তিত: `WM_INPUTLANGCHANGEREQUEST` দিয়ে TIP activate নয়, `hklSubstitute` identity নয়, `hkl == NULL`-এ return নয়, hook/injection নয়।
 - Indicator: legacy language bar লুকানো আর modern taskbar Input Indicator আলাদা; official নিশ্চয়তা নেই, আসল PC screenshot-ই প্রমাণ।
@@ -130,7 +129,7 @@
 
 ## Status (আলাদা করে)
 
-- PR #57 implementation: complete (এই নথির সংশোধনসহ)।
+- PR #57 implementation: complete (agent-reported, independently unverified; এই নথির সংশোধনসহ)।
 - CI: pending — নতুন head-এর ফলই প্রমাণ।
 - Real-PC acceptance: pending — per-app mode চালু রেখে আসল PC typing + indicator screenshot ছাড়া নয়।
 
@@ -151,3 +150,66 @@
 13. CI must preserve and restore the runner's original per-app input setting.
 14. Final acceptance requires successful real Windows PC typing with per-app input settings enabled.
 15. No undocumented behavior, registry assumption, successful HRESULT or screenshot alone may be presented as proof of complete product functionality.
+
+## ADDITIONAL FINAL CORRECTIONS — IMPLEMENTATION SAFETY
+
+### A. HKL and substitute handling
+
+- A NULL hkl is expected for TF_PROFILETYPE_INPUTPROCESSOR; it is not itself an error.
+- Never return early merely because the text-service profile's hkl is NULL.
+- Treat hklSubstitute as a separate keyboard-layout handle.
+- Verify its actual runtime value and resolved KLID; never assume every TIP uses US layout.
+
+### B. Complete input configuration preservation
+
+- REG_MULTI_SZ is only the application's backup serialization format.
+- Convert the captured entries into the documented semicolon-separated string before calling InstallLayoutOrTip.
+- Verify each returned TIP individually using IsEnabledLanguageProfile with its CLSID, LANGID and ProfileGUID.
+- Verify keyboard layouts independently.
+- Do not assume EnumEnabledLayoutOrTip enumeration count or presence proves individual IME enablement.
+- Validate preservation of Windows 8+ transient BCP-47 input configurations.
+- Never reinstall every enumerated IME blindly.
+- Rebuild the complete intended configuration whenever a correction is necessary; never repair by passing only one missing item to an API that rewrites the full list.
+
+### C. Default profile verification
+
+- After ILOT_DEFPROFILE, independently verify the intended Suborno item using LOT_DEFAULT.
+- Verify its exact LANGID, CLSID and ProfileGUID.
+- Verify enablement and runtime activation separately.
+- An API TRUE return alone is not a successful acceptance assertion.
+
+### D. LANGID decision
+
+- Explicitly document 0x0409 as an intentional product compatibility choice, not a mandatory Microsoft recommendation.
+- Compare 0x0409 against the appropriate Bangla locale, including 0x0845 for Bangladesh.
+- Test language-list integration, spelling association, default persistence, activation and candidate/composition behavior.
+- Do not claim that choosing 0x0409 is required to avoid a Bengali language pack without supporting evidence.
+
+### E. Root-cause evidence
+
+- Treat Explorer-thread activation and fresh-app US initialization as hypotheses until verified by actual target-thread TSF evidence.
+- Correlate GetActiveProfile, process/thread identity, foreground focus, selected layout and exact typing output.
+- Distinguish wrong active TIP from correct active TIP with broken internal key-event processing.
+
+| Application | Active profile | CLSID/ProfileGUID | Exact output |
+| --- | --- | --- | --- |
+| Explorer rename | Readback (pending) | Readback (pending) | বাংলা (video) |
+| Notepad | Readback (pending) | Readback (pending) | বাংলা/Roman |
+| WordPad | Readback (pending) | Readback (pending) | বাংলা/Roman |
+| Chrome | Readback (pending) | Readback (pending) | বাংলা/Roman |
+
+`GetActiveProfile()` must run in the relevant application's TSF thread context; `S_OK` only (`S_FALSE` = profile not found/not active, never PASS), with `TF_IPP_FLAG_ACTIVE` and `TF_IPP_FLAG_ENABLED` both checked.
+
+### F. Event sink lifecycle
+
+- Verify ITfKeystrokeMgr::AdviseKeyEventSink and UnadviseKeyEventSink.
+- Verify ITfSource::AdviseSink and UnadviseSink for thread-manager and thread-focus sinks.
+- Prevent duplicate advice and stale COM references.
+- Verify OnTestKeyDown, OnKeyDown, OnKeyUp and composition processing in the actual failing application scenario.
+
+### G. Final verification
+
+- CI must GET-read back the per-thread setting after SET.
+- Preserve the runner's original setting and restore it even after failure.
+- Treat CI, actual Windows-user acceptance and taskbar indicator acceptance as separate statuses.
+- Record all unresolved LANGID, Windows-version and configuration-preservation limitations explicitly.

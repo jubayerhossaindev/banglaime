@@ -12,11 +12,17 @@
 #define SUBORNO_VERSION_SHORT L"1.0.8"
 
 #define TEXTSERVICE_MODEL L"Apartment"
-// LANGID decision (documented, not accidental): the single Suborno profile
-// is registered under English (United States) 0x0409, not a Bengali LANGID,
-// so no Bengali Windows language pack / language-list entry is required and
-// the profile lives under the language users already have. The five Bangla
-// layouts are internal state, not Windows language profiles. Consequence:
+// LANGID decision (deliberate product compatibility choice, NOT a
+// Microsoft-mandated recommendation): the single Suborno profile is
+// registered under English (United States) 0x0409, not a Bengali LANGID
+// (0x0845 Bangla (Bangladesh) / 0x0445 Bangla (India)). The intent is that
+// no Bengali Windows language pack / language-list entry is needed, but
+// that is a design assumption to validate, not a Microsoft-verified fact:
+// 0x0409 vs 0x0845 still needs comparison for language-list integration,
+// spelling association, default-TIP persistence, fresh-app activation and
+// candidate/composition on Windows 10/11 (docs/PER_APP_ROOT_CAUSE.md).
+// The five Bangla layouts are internal state, not Windows language
+// profiles. Consequence:
 // when the current input language is not 0x0409, ActivateProfile with
 // TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE only marks deferred activation
 // (see Globals.cpp); immediate activation is never claimed from that flag.
