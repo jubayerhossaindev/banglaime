@@ -553,8 +553,10 @@ void OskWindow::OnPaint(HWND hwnd) {
 
     // -, +, X buttons
     auto drawSysBtn = [&](const RECT &br, int id, int kind) {
-      if (hoverButtonId_ == id) {
-        draw::FillRoundRect(hdc, br, 4, pal.surfaceHover, pal.surfaceHover, 0);
+      // Header ids are positive (1..3); hover ids are negative (-1..-3).
+      if (pressedButtonId_ == -id || hoverButtonId_ == id) {
+        const COLORREF bg = pressedButtonId_ == -id ? pal.surfaceActive : pal.surfaceHover;
+        draw::FillRoundRect(hdc, br, 4, bg, bg, 0);
       }
       RECT ir = br;
       InflateRect(&ir, -draw::DpiScale(9, dpi_), -draw::DpiScale(9, dpi_));
@@ -570,18 +572,24 @@ void OskWindow::OnPaint(HWND hwnd) {
     drawSysBtn(rcBtnClose_, -3, 2);
 
     // ENG / বাংলা pills matching Screenshot 14
-    auto drawModePill = [&](const RECT &pr, const wchar_t *lbl, bool active, bool hov) {
-      const COLORREF bg = active ? pal.surfaceActive : (hov ? pal.surfaceHover : pal.surfaceBg);
+    auto drawModePill = [&](const RECT &pr, const wchar_t *lbl, bool active, bool hov,
+                            bool pressed) {
+      // Pressed uses accent (like OSK keys) so it is not confused
+      // with the active pill's surfaceActive fill.
+      const COLORREF bg = pressed  ? pal.accent
+                          : active ? pal.surfaceActive
+                                   : (hov ? pal.surfaceHover : pal.surfaceBg);
       const COLORREF bd = active ? pal.border : pal.subtleBorder;
       draw::FillRoundRect(hdc, pr, draw::DpiScale(5, dpi_), bg, bd, 1);
-      SetTextColor(hdc, pal.textPrimary);
+      SetTextColor(hdc, pressed ? pal.accentText : pal.textPrimary);
       RECT tr = pr;
       DrawTextW(hdc, lbl, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     };
-    drawModePill(rcBtnEng_, L"ENG", !settings_.imeEnabled, hoverButtonId_ == -4);
+    drawModePill(rcBtnEng_, L"ENG", !settings_.imeEnabled, hoverButtonId_ == -4,
+                 pressedButtonId_ == 4);
     SelectObject(hdc, fontBangla_);
     drawModePill(rcBtnBangla_, L"\u09AC\u09BE\u0982\u09B2\u09BE", settings_.imeEnabled,
-                 hoverButtonId_ == -5);
+                 hoverButtonId_ == -5, pressedButtonId_ == 5);
 
     // Key Grid
     const int rad = draw::DpiScale(5, dpi_);
@@ -735,9 +743,10 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     return 0;
   }
   case WM_MOUSELEAVE:
-    if (self->hoverButtonId_ != 0) {
+    if (self->hoverButtonId_ != 0 || self->pressedButtonId_ != 0) {
       self->hoverButtonId_ = 0;
       self->pressedKeyBox_ = -1;
+      self->pressedButtonId_ = 0;
       InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;
@@ -763,6 +772,10 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
       }
     }
     if (hitId != 0) {
+      if (hitId >= 1 && hitId <= 5) {
+        self->pressedButtonId_ = hitId;
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
       // Mirror the click in the virtual focus model without taking
       // real keyboard focus away from the typing application.
       self->SetFocusId(hitId, false);
@@ -784,8 +797,9 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
       ReleaseCapture();
       self->dragging_ = false;
     }
-    if (self->pressedKeyBox_ != -1) {
+    if (self->pressedKeyBox_ != -1 || self->pressedButtonId_ != 0) {
       self->pressedKeyBox_ = -1;
+      self->pressedButtonId_ = 0;
       InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;

@@ -148,3 +148,27 @@ SUBORNO_TEST(LayoutEditorRules, ClearDropsEntriesAndLoadedFlag) {
   std::string value;
   EXPECT_FALSE(dictionary.Lookup("wifi", value));
 }
+
+SUBORNO_TEST(LayoutEditorRules, DuplicateRuleUpdatesExistingValue) {
+  // BUG-023 specification: adding a rule whose Roman key already
+  // exists updates that rule in place (last value wins). It is not
+  // rejected, and it must not create a duplicate JSON key. This is
+  // the behavior SaveCustomRule implements (mergedEntries[key] = val)
+  // and the UI surface manifest now names "update-duplicate-rule".
+  AutoCorrectDictionary dictionary;
+  LoadFixture(dictionary);
+  const std::size_t sizeBefore = dictionary.Size();
+
+  dictionary.SetEntry("wifi", "ওয়াইফাই");
+  std::string value;
+  EXPECT_TRUE(dictionary.Lookup("wifi", value));
+  EXPECT_EQ(value, "ওয়াইফাই");
+  EXPECT_EQ(dictionary.Size(), sizeBefore);
+
+  // The merged snapshot the editor serializes keeps exactly one entry
+  // for the duplicated key, carrying the newest value.
+  auto merged = dictionary.SnapshotEntries();
+  merged["wifi"] = "waifai-updated";
+  EXPECT_EQ(merged.size(), sizeBefore);
+  EXPECT_EQ(merged.at("wifi"), "waifai-updated");
+}

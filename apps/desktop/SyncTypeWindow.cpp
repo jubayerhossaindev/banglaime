@@ -326,7 +326,8 @@ void SyncTypeWindow::Show(suborno::engine::ThemeId theme) {
   rcClose_ = {width_ - s(38), s(4), width_ - s(6), s(36)};
   rcCopyBtn_ = {width_ / 2 - s(56), height_ - s(46), width_ / 2 + s(56), height_ - s(16)};
 
-  focusId_ = 2;
+  pressedId_ = 0;
+  focusId_ = localIp_.empty() ? 1 : 2;
   focusRingVisible_ = true;
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   SetForegroundWindow(hwnd_);
@@ -337,7 +338,10 @@ void SyncTypeWindow::Show(suborno::engine::ThemeId theme) {
 void SyncTypeWindow::Activate(int id) {
   if (id == 1) {
     ShowWindow(hwnd_, SW_HIDE);
-  } else if (id == 2) {
+  } else if (id == 2 && !localIp_.empty()) {
+    // Offline the Copy button is disabled (painted with the disabled
+    // tokens and reported enabled=false through UIA); activating it
+    // must not touch the clipboard.
     CopyIpToClipboard();
   }
 }
@@ -353,9 +357,13 @@ void SyncTypeWindow::SetFocusId(int id, bool keyboard) {
 
 bool SyncTypeWindow::OnKeyDown(WPARAM key) {
   if (key == VK_TAB) {
-    // Tab order: Copy IP, then Close, wrapping around.
-    // Two stops, so Tab and Shift+Tab both move to the other button.
-    SetFocusId(focusId_ == 2 ? 1 : 2, true);
+    // Tab order: Copy IP, then Close, wrapping around. Offline the
+    // Copy button is disabled, so Close is the only stop.
+    if (!localIp_.empty()) {
+      SetFocusId(focusId_ == 2 ? 1 : 2, true);
+    } else {
+      SetFocusId(1, true);
+    }
     return true;
   }
   if (key == VK_ESCAPE) {
@@ -420,8 +428,9 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
     DrawTextW(hdc, L"Suborno SyncType - Voice Typing", -1, &titleRc,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    if (hoverId_ == 1) {
-      draw::FillRoundRect(hdc, rcClose_, s(6), pal.surfaceHover, pal.surfaceHover, 0);
+    if (pressedId_ == 1 || hoverId_ == 1) {
+      const COLORREF bg = pressedId_ == 1 ? pal.surfaceActive : pal.surfaceHover;
+      draw::FillRoundRect(hdc, rcClose_, s(6), bg, bg, 0);
     }
     RECT xr = rcClose_;
     InflateRect(&xr, -s(9), -s(9));
@@ -482,10 +491,15 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
     }
     DeleteObject(blackBr);
 
-    // Copy IP pill button
+    // Copy IP pill button. Offline it is disabled: flat disabled
+    // surface, muted text, and no hover/pressed response.
     SelectObject(hdc, fontBody_);
-    draw::FillRoundRect(hdc, rcCopyBtn_, s(6), (hoverId_ == 2) ? pal.surfaceHover : pal.surfaceBg,
-                        pal.border, 1);
+    const COLORREF copyBg = offline           ? pal.surfaceDisabled
+                            : pressedId_ == 2 ? pal.surfaceActive
+                            : hoverId_ == 2   ? pal.surfaceHover
+                                              : pal.surfaceBg;
+    draw::FillRoundRect(hdc, rcCopyBtn_, s(6), copyBg, offline ? pal.subtleBorder : pal.border, 1);
+    SetTextColor(hdc, offline ? pal.textDisabled : pal.textPrimary);
     const wchar_t *copyLabel = offline               ? L"Offline"
                                : copiedFeedback_     ? L"Copied!"
                                : copyFailedFeedback_ ? L"Copy failed"
@@ -562,7 +576,8 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
       // the text elements are not focusable.
       elements[0].keyboardFocusable = true;
       elements[0].hasKeyboardFocus = self->focusId_ == 1;
-      elements[1].keyboardFocusable = true;
+      elements[1].enabled = !offline;
+      elements[1].keyboardFocusable = !offline;
       elements[1].hasKeyboardFocus = self->focusId_ == 2;
       return elements;
     };
@@ -624,22 +639,27 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     return 0;
   }
   case WM_MOUSELEAVE:
-    if (self->hoverId_ != 0) {
+    if (self->hoverId_ != 0 || self->pressedId_ != 0) {
       self->hoverId_ = 0;
+      self->pressedId_ = 0;
       InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;
   case WM_LBUTTONDOWN: {
     POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
     if (PtInRect(&self->rcClose_, pt)) {
+      self->pressedId_ = 1;
       SetFocus(hwnd);
       self->SetFocusId(1, false);
+      InvalidateRect(hwnd, nullptr, FALSE);
       self->Activate(1);
       return 0;
     }
-    if (PtInRect(&self->rcCopyBtn_, pt)) {
+    if (PtInRect(&self->rcCopyBtn_, pt) && !self->localIp_.empty()) {
+      self->pressedId_ = 2;
       SetFocus(hwnd);
       self->SetFocusId(2, false);
+      InvalidateRect(hwnd, nullptr, FALSE);
       self->Activate(2);
       return 0;
     }
@@ -657,6 +677,10 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     if (self->dragging_) {
       ReleaseCapture();
       self->dragging_ = false;
+    }
+    if (self->pressedId_ != 0) {
+      self->pressedId_ = 0;
+      InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;
   case WM_KEYDOWN:

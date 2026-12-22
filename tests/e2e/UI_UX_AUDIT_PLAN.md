@@ -50,7 +50,7 @@ The current automated driver does not yet prove full 100% UI/UX coverage. Outsta
 
 - Every individual Top Bar action, every submenu entry, and all theme-propagation paths.
 - Every OSK key's actual text output and all modifier combinations; current coverage is all-key hover plus a representative live output sequence.
-- Layout Editor duplicate/malformed rule rejection, rule deletion (not implemented in the current UI), full application restart persistence, and explicit disk-write failure feedback scenarios.
+- Layout Editor duplicate-rule update (BUG-023: re-adding an existing Roman key updates its value in place, last value wins, no duplicate JSON keys) and malformed-rule rejection, rule deletion (not implemented in the current UI), full application restart persistence, and explicit disk-write failure feedback scenarios.
 - SyncType offline/network-failure behavior, clipboard-open failure and feedback accessibility.
 - Submenu switching, outside-click dismissal, monitor-edge placement and full keyboard traversal of every submenu entry.
 - Manual visual review and approved screenshot baselines for all supported states and ten themes.

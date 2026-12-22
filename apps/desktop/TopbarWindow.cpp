@@ -105,6 +105,7 @@ bool TopbarWindow::Create() {
 }
 
 void TopbarWindow::Destroy() {
+  tooltip_.Destroy();
   if (hwnd_) {
     KillTimer(hwnd_, kIdleTimerId);
     DestroyWindow(hwnd_);
@@ -154,6 +155,20 @@ void TopbarWindow::RecalcLayout() {
   zoneRects_[1] = {z0W, 2, z0W + z1W, h - 2};
   zoneRects_[2] = {z0W + z1W, 2, z0W + z1W + z2W, h - 2};
   zoneRects_[3] = {z0W + z1W + z2W, 2, width_ - 2, h - 2};
+  RefreshTooltips();
+}
+
+void TopbarWindow::RefreshTooltips() {
+  if (!hwnd_) {
+    return;
+  }
+  static const wchar_t *const kTexts[4] = {
+      L"বাংলা / English — IME চালু বা বন্ধ করুন",
+      L"Layout — কীবোর্ড layout বেছে নিন",
+      L"Tools — Settings, On-Screen Keyboard ও Theme",
+      L"Close — Tray-তে যান বা Suborno বন্ধ করুন",
+  };
+  tooltip_.SetTools(hwnd_, hInst_, zoneRects_, kTexts, 4);
 }
 
 void TopbarWindow::OnDpiChanged(UINT newDpi) {
@@ -476,12 +491,17 @@ void TopbarWindow::OnPaint(HWND hwnd) {
 
     draw::FillRoundRect(hdc, rc, draw::DpiScale(12, dpi_), pal.windowBg, pal.border, 1);
 
-    // Subtle zone hover highlight
-    if (hoverZone_ != Zone::None) {
-      const RECT &hr = zoneRects_[static_cast<int>(hoverZone_)];
+    // Zone hover highlight; while the mouse button is held on a zone
+    // (and the bar is not being dragged) the pressed zone uses the
+    // stronger surfaceActive fill.
+    const Zone pressedZone =
+        (downZone_ != Zone::None && !movedDuringDrag_) ? downZone_ : Zone::None;
+    if (pressedZone != Zone::None || hoverZone_ != Zone::None) {
+      const Zone shown = pressedZone != Zone::None ? pressedZone : hoverZone_;
+      const RECT &hr = zoneRects_[static_cast<int>(shown)];
       RECT inner{hr.left + 2, hr.top + 2, hr.right - 2, hr.bottom - 2};
-      draw::FillRoundRect(hdc, inner, draw::DpiScale(8, dpi_), pal.surfaceHover, pal.surfaceHover,
-                          0);
+      const COLORREF bg = pressedZone != Zone::None ? pal.surfaceActive : pal.surfaceHover;
+      draw::FillRoundRect(hdc, inner, draw::DpiScale(8, dpi_), bg, bg, 0);
     }
 
     // Keyboard focus ring (BUG-008): accent outline around the focused
@@ -589,7 +609,10 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
       const int dx = cur.x - self->dragStartCursor_.x;
       const int dy = cur.y - self->dragStartCursor_.y;
       if (std::abs(dx) > 4 || std::abs(dy) > 4) {
-        self->movedDuringDrag_ = true;
+        if (!self->movedDuringDrag_) {
+          self->movedDuringDrag_ = true;
+          InvalidateRect(hwnd, nullptr, FALSE);
+        }
       }
       if (self->movedDuringDrag_) {
         RECT rc{self->dragStartWin_.x + dx, self->dragStartWin_.y + dy,
@@ -620,6 +643,7 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
     self->ResetIdleTimer();
     POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
     self->downZone_ = self->HitTest(pt);
+    InvalidateRect(hwnd, nullptr, FALSE);
     self->dragging_ = true;
     self->movedDuringDrag_ = false;
     GetCursorPos(&self->dragStartCursor_);
@@ -644,6 +668,7 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
         }
         self->movedDuringDrag_ = false;
         self->downZone_ = Zone::None;
+        InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
       }
     }
@@ -656,6 +681,7 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
       self->HandleZoneClick(upZ);
     }
     self->downZone_ = Zone::None;
+    InvalidateRect(hwnd, nullptr, FALSE);
     return 0;
   }
   case WM_KEYDOWN:
