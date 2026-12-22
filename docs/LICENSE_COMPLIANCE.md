@@ -10,7 +10,8 @@ legal advice.
 | Component / source | Origin | License | Status |
 |---|---|---|---|
 | **Suborno IME** (`src/`, `apps/`, `installer/windows/`) | Original Suborno architecture + BornoTSF derivative work | **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**; full text in the root `LICENSE` file | PASS |
-| **BornoTSF** foundation (TSF structure, layouts, dictionary loading, icons) | Copyright (C) 2026 Jayed Ahsan Saad (`https://github.com/JayedAhsan/BornoTSF`) | `GPL-3.0-or-later` | PASS — attribution and copyright notices preserved |
+| **BornoTSF** foundation (TSF structure, layouts, dictionary loading, per-layout icons `resources/icons/{avro,borno,jatiyo,khipro,probhat}.ico`) | Copyright (C) 2026 Jayed Ahsan Saad (`https://github.com/JayedAhsan/BornoTSF`) | `GPL-3.0-or-later` | PASS — attribution and copyright notices preserved |
+| **Suborno origami স icon** (`resources/icons/suborno.svg`; `suborno.ico` generated at build time) | Original Suborno artwork; used for the desktop app/tray, TSF language-bar/profile and installer icons, replacing the former BornoTSF-derived `BornoTSF.ico` (removed) | `GPL-3.0-or-later` | PASS — per-icon provenance in `resources/icons/README.md` |
 | **borno-lite** legacy layouts (`resources/layouts/legacy/Borno.kbl`, `Borno-Encoding.kbl`, `National.kbl`) and images (`resources/images/borno_lite.png`, `resources/images/close_icon.png`) | `https://github.com/JayedAhsan/borno-lite`; these files are byte-identical copies from borno-lite | `GPL-3.0` (borno-lite root `LICENSE`) | PASS — attribution recorded here, in `LICENSES/THIRD_PARTY_NOTICES.md`, and in the About dialog |
 | **cppAvroPhonetic** (Avro Phonetic transliteration rules; see also `tests/upstream_reference/AvroPhonetic.hpp`) | Copyright (C) 2014-2015 Muhammad Mominul Huque, based on Avro Phonetic by Dr. Mehdi Hasan Khan / OmicronLab | `GPL-3.0-or-later` (per the upstream source header; it is **not** Mozilla Public License) | PASS — copyright header preserved verbatim |
 | **Khipro MIM specification** (`resources/layouts/phonetic/bn-khipro.mim`) | Copyright (C) 2024 rank_coder (per the header inside the `.mim` file) | **MIT** (not GPL) | PASS — copyright and MIT permission notice preserved in the file header and recorded here; the `KhiproEngine` interpreter executing it is clean-room Suborno code under `GPL-3.0-or-later` |
@@ -49,8 +50,9 @@ reimplementation; see the project license audit for details.
   is tracked as a separate follow-up change; absence of a header does not
   change the license of a file, which is governed by the root `LICENSE`
   and any preserved upstream notices.
-- Per-icon provenance under `resources/icons/` is not yet documented
-  icon-by-icon; the icons are treated as BornoTSF-derived GPL material.
+- Per-icon provenance is documented in `resources/icons/README.md`:
+  the origami স icon is original Suborno artwork; the five per-layout
+  icons remain BornoTSF-derived GPL material with attribution.
 
 ## 3. Auto-correct dictionary provenance
 

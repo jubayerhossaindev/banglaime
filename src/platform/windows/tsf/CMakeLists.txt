@@ -32,6 +32,16 @@ target_include_directories(suborno_tsf_support INTERFACE
   ${tsf_support_include_dirs}
 )
 
+# Language-bar / profile icons (IDIS_SUBORNO, IDI_IME_MODE_ON) use the
+# same generated origami স icon as the desktop app and installer (see
+# cmake/SubornoIcon.cmake); the per-layout icons stay as committed .ico
+# files. The .rc is configured into the binary directory so it can
+# reference the generated icon by absolute path.
+include("${CMAKE_SOURCE_DIR}/cmake/SubornoIcon.cmake")
+configure_file(SubornoTSF.rc "${CMAKE_CURRENT_BINARY_DIR}/SubornoTSF.rc" @ONLY)
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/SubornoTSF.rc"
+  PROPERTIES OBJECT_DEPENDS "${SUBORNO_ICON_PATH}")
+
 # One source list feeds both the shipping DLL and its failure-injection
 # twin, so the twin can never drift from the code it stands in for. The
 # resource script and module-definition file ride along: icons and the
@@ -43,7 +53,7 @@ set(tsf_sources
   Server.cpp
   SettingsStore.cpp
   SubornoTSF.cpp
-  SubornoTSF.rc
+  "${CMAKE_CURRENT_BINARY_DIR}/SubornoTSF.rc"
   SubornoTSF.def
   "${CMAKE_SOURCE_DIR}/src/platform/windows/registry/RegKey.cpp"
   display/CandidateWindow.cpp
@@ -89,6 +99,7 @@ function(suborno_add_tsf_library target output_name)
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
   )
   suborno_configure_cpp_target(${target})
+  add_dependencies(${target} SubornoIcon)
 endfunction()
 
 # The shipping text service.
@@ -135,6 +146,9 @@ install(FILES
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/resources/icons/"
   DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/icons"
   FILES_MATCHING PATTERN "*.ico"
+)
+install(FILES "${SUBORNO_ICON_PATH}"
+  DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/icons"
 )
 install(FILES
   "${CMAKE_SOURCE_DIR}/resources/fonts/NotoSansBengali.ttf"
