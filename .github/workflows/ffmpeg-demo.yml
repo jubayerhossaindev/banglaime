@@ -52,7 +52,7 @@ jobs:
       - name: Screenshot 01 prepare
         if: always()
         shell: pwsh
-        run: & $env:SHOT_HELPER -Name "01-prepare"
+        run: '& $env:SHOT_HELPER -Name "01-prepare"'
       - name: Get FFmpeg (runner copy or BtbN build with SHA-256 check)
         shell: pwsh
         timeout-minutes: 8
@@ -103,7 +103,7 @@ jobs:
       - name: Screenshot 02 ffmpeg-ready
         if: always()
         shell: pwsh
-        run: & $env:SHOT_HELPER -Name "02-ffmpeg-ready"
+        run: '& $env:SHOT_HELPER -Name "02-ffmpeg-ready"'
       - name: FFmpeg version and gdigrab device check
         shell: pwsh
         run: |
@@ -117,7 +117,7 @@ jobs:
       - name: Screenshot 03 version-check
         if: always()
         shell: pwsh
-        run: & $env:SHOT_HELPER -Name "03-version-check"
+        run: '& $env:SHOT_HELPER -Name "03-version-check"'
       - name: Open demo Notepad window and screenshot
         shell: pwsh
         run: |
@@ -140,7 +140,7 @@ jobs:
       - name: Screenshot 04 notepad-open
         if: always()
         shell: pwsh
-        run: & $env:SHOT_HELPER -Name "04-notepad-open"
+        run: '& $env:SHOT_HELPER -Name "04-notepad-open"'
       - name: Record 10 seconds with gdigrab to MKV
         shell: pwsh
         timeout-minutes: 3
@@ -159,7 +159,7 @@ jobs:
       - name: Screenshot 05 after-record
         if: always()
         shell: pwsh
-        run: & $env:SHOT_HELPER -Name "05-after-record"
+        run: '& $env:SHOT_HELPER -Name "05-after-record"'
       - name: Convert MKV to MP4 and verify with ffprobe
         shell: pwsh
         timeout-minutes: 3
@@ -185,7 +185,7 @@ jobs:
       - name: Screenshot 06 after-convert
         if: always()
         shell: pwsh
-        run: & $env:SHOT_HELPER -Name "06-after-convert"
+        run: '& $env:SHOT_HELPER -Name "06-after-convert"'
       - name: Upload demo evidence artifact
         if: always()
         uses: actions/upload-artifact@v4
