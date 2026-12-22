@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Suborno IME Authors
+
+#include "SuggestionEngine.h"
+#include "WfstModel.h"
+#include "test_framework.h"
+
+#include <string>
+#include <vector>
+
+using namespace suborno::engine;
+
+namespace {
+
+void MakeEngine(SuggestionEngine &engine) {
+  const bool loaded = engine.LoadLexiconTsv("# roman\tbangla\tfrequency\n"
+                                            "ami\tআমি\t900\n"
+                                            "amar\tআমার\t850\n"
+                                            "amader\tআমাদের\t400\n"
+                                            "bangla\tবাংলা\t950\n"
+                                            "bangladesh\tবাংলাদেশ\t700\n"
+                                            "bhalo\tভালো\t600\n"
+                                            "valo\tভালো\t50\n"
+                                            "school\tস্কুল\t500\n"
+                                            "iskul\tস্কুল\t80\n"
+                                            "computer\tকম্পিউটার\t450\n"
+                                            "dhaka\tঢাকা\t650\n"
+                                            "shundor\tসুন্দর\t300\n"
+                                            "sundor\tসুন্দর\t120\n");
+  EXPECT_TRUE(loaded);
+}
+
+bool Contains(const std::vector<Suggestion> &suggestions, const std::string &text) {
+  for (const Suggestion &item : suggestions) {
+    if (item.text == text) {
+      return true;
+    }
+  }
+  return false;
+}
+
+} // namespace
+
+SUBORNO_TEST(SuggestionEngine, LexiconLoadAndPrefixCompletion) {
+  SuggestionEngine engine;
+  MakeEngine(engine);
+  EXPECT_EQ(engine.LexiconSize(), std::size_t{13});
+
+  const std::vector<Suggestion> completions = engine.Complete("ama", 6);
+  EXPECT_TRUE(completions.size() >= 2);
+  EXPECT_EQ(completions.front().text, "আমার");
+
+  // An exact key outranks its own longer completions.
+  const std::vector<Suggestion> exact = engine.Complete("bangla", 6);
+  EXPECT_EQ(exact.front().text, "বাংলা");
+  EXPECT_TRUE(Contains(exact, "বাংলাদেশ"));
+
+  EXPECT_TRUE(engine.Complete("zzz", 6).empty());
+  EXPECT_TRUE(engine.Complete("", 6).empty());
+  EXPECT_TRUE(engine.Complete("ami", 0).empty());
+}
+
+SUBORNO_TEST(SuggestionEngine, MalformedLexiconKeepsPreviousData) {
+  SuggestionEngine engine;
+  MakeEngine(engine);
+  EXPECT_FALSE(engine.LoadLexiconTsv("ami\tআমি\nbroken-line-without-tab\n"));
+  EXPECT_EQ(engine.LexiconSize(), std::size_t{13});
+  EXPECT_FALSE(engine.LoadLexiconTsv("ami\tআমি\tnot-a-count\n"));
+  EXPECT_FALSE(engine.LoadLexiconTsv("ami1\tআমি\t10\n"));
+  EXPECT_EQ(engine.LexiconSize(), std::size_t{13});
+}
+
+SUBORNO_TEST(SuggestionEngine, SmartCorrectionRanksExactAndEquivalences) {
+  SuggestionEngine engine;
+  MakeEngine(engine);
+
+  const std::vector<Suggestion> exact = engine.Correct("bangla", 6);
+  EXPECT_EQ(exact.front().text, "বাংলা");
+
+  // One deletion away from "bangla".
+  const std::vector<Suggestion> deleted = engine.Correct("bangl", 6);
+  EXPECT_TRUE(Contains(deleted, "বাংলা"));
+
+  // Transposed letters.
+  const std::vector<Suggestion> swapped = engine.Correct("amra", 6);
+  EXPECT_TRUE(Contains(swapped, "আমার"));
+
+  // Spelling equivalence: "valo" is in the lexicon, and the corrected
+  // form still surfaces ভালো first for the common "bhalo" spelling.
+  const std::vector<Suggestion> equivalence = engine.Correct("falo", 6);
+  EXPECT_TRUE(Contains(equivalence, "ভালো"));
+
+  EXPECT_TRUE(engine.Correct("qqqqqq", 6).empty());
+}
+
+SUBORNO_TEST(SuggestionEngine, NextWordBigramAndTrigramBackoff) {
+  SuggestionEngine engine;
+  MakeEngine(engine);
+  EXPECT_TRUE(engine.LoadNextWordTsv("আমি\tবাংলা\t80\n"
+                                     "আমি\tভালো\t40\n"
+                                     "আমার\tসোনার\t90\n"
+                                     "আমার\tসোনার\tবাংলা\t70\n"
+                                     "আমার\tসোনার\tদেশ\t20\n"));
+  EXPECT_EQ(engine.BigramContextCount(), std::size_t{2});
+  EXPECT_EQ(engine.TrigramContextCount(), std::size_t{1});
+
+  const std::vector<Suggestion> bigram = engine.PredictNext("আমি", 6);
+  EXPECT_EQ(bigram.size(), std::size_t{2});
+  EXPECT_EQ(bigram.front().text, "বাংলা");
+
+  const std::vector<Suggestion> trigram = engine.PredictNext("আমার", "সোনার", 6);
+  EXPECT_EQ(trigram.front().text, "বাংলা");
+  EXPECT_TRUE(Contains(trigram, "দেশ"));
+
+  // Unknown trigram context backs off to the bigram table.
+  const std::vector<Suggestion> backoff = engine.PredictNext("অজানা", "আমি", 6);
+  EXPECT_EQ(backoff.front().text, "বাংলা");
+
+  EXPECT_TRUE(engine.PredictNext("অজানা", 6).empty());
+  EXPECT_FALSE(engine.LoadNextWordTsv("আমি\tবাংলা\tzero\n"));
+  EXPECT_EQ(engine.BigramContextCount(), std::size_t{2});
+}
+
+SUBORNO_TEST(SuggestionEngine, TransducerDecodeIsFrequencyRanked) {
+  SuggestionEngine engine;
+  MakeEngine(engine);
+  const WeightedTransducer transducer = engine.BuildTransducer();
+  EXPECT_TRUE(transducer.ArcCount() > 0);
+
+  const std::vector<Suggestion> decoded = transducer.Decode("bangla", 6);
+  EXPECT_EQ(decoded.size(), std::size_t{1});
+  EXPECT_EQ(decoded.front().text, "বাংলা");
+
+  // Two Roman keys can share one Bangla word; each decodes on its own.
+  const std::vector<Suggestion> bhalo = transducer.Decode("bhalo", 6);
+  EXPECT_EQ(bhalo.front().text, "ভালো");
+  const std::vector<Suggestion> valo = transducer.Decode("valo", 6);
+  EXPECT_EQ(valo.front().text, "ভালো");
+  EXPECT_TRUE(transducer.Decode("unknown", 6).empty());
+  EXPECT_TRUE(transducer.Decode("bangl", 6).empty());
+}
+
+SUBORNO_TEST(WeightedTransducer, EpsilonArcsAndNBestOrder) {
+  WeightedTransducer transducer(0);
+  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{0, 1, 'a', "আ", 0.5, {}}));
+  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{0, 2, '\0', "", 0.1, {}}));
+  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{2, 3, 'a', "অ", 0.1, {}}));
+  EXPECT_TRUE(transducer.SetFinal(1, 0.0));
+  EXPECT_TRUE(transducer.SetFinal(3, 0.0));
+  EXPECT_FALSE(transducer.AddArc(WeightedTransducer::Arc{0, 1, 'a', "x", -1.0, {}}));
+
+  const std::vector<Suggestion> decoded = transducer.Decode("a", 6);
+  EXPECT_EQ(decoded.size(), std::size_t{2});
+  EXPECT_EQ(decoded.front().text, "অ");
+  EXPECT_EQ(decoded.back().text, "আ");
+}
+
+SUBORNO_TEST(SuggestionEngine, AddEntryMergesDuplicates) {
+  SuggestionEngine engine;
+  MakeEngine(engine);
+  EXPECT_TRUE(engine.AddLexiconEntry(LexiconEntry{"ami", "আমি", 100}));
+  EXPECT_EQ(engine.LexiconSize(), std::size_t{13});
+  EXPECT_TRUE(engine.AddLexiconEntry(LexiconEntry{"tumi", "তুমি", 800}));
+  EXPECT_EQ(engine.LexiconSize(), std::size_t{14});
+  const std::vector<Suggestion> tumi = engine.Complete("tum", 6);
+  EXPECT_EQ(tumi.front().text, "তুমি");
+  EXPECT_FALSE(engine.AddLexiconEntry(LexiconEntry{"bad key", "খারাপ", 1}));
+}
+
+SUBORNO_TEST(JointSequenceModel, TrainAndDecodeSeenAndUnseenCombinations) {
+  const std::vector<TransliterationPair> pairs = {
+      {"bangla", "বাংলা", 100}, {"bangladesh", "বাংলাদেশ", 80}, {"desh", "দেশ", 60},
+      {"amar", "আমার", 90},     {"tomar", "তোমার", 70},         {"shundor", "সুন্দর", 50},
+      {"shohor", "শহর", 40},    {"kemon", "কেমন", 55},          {"acho", "আছো", 45},
+  };
+  JointSequenceModel model;
+  EXPECT_FALSE(model.IsTrained());
+  EXPECT_TRUE(model.Decode("bangla", 6).empty());
+  EXPECT_TRUE(model.Train(pairs));
+  EXPECT_TRUE(model.IsTrained());
+  EXPECT_TRUE(model.JointTokenCount() > 0);
+  EXPECT_EQ(model.TrainingPairCount(), pairs.size());
+
+  const std::vector<Suggestion> seen = model.Decode("bangla", 6);
+  EXPECT_TRUE(!seen.empty());
+  EXPECT_EQ(seen.front().text, "বাংলা");
+
+  const std::vector<Suggestion> seenLong = model.Decode("bangladesh", 6);
+  EXPECT_EQ(seenLong.front().text, "বাংলাদেশ");
+
+  // Unseen combination of seen chunks: amar + desh.
+  const std::vector<Suggestion> unseen = model.Decode("amardesh", 6);
+  EXPECT_TRUE(Contains(unseen, "আমারদেশ"));
+
+  EXPECT_TRUE(model.Decode("", 6).empty());
+  EXPECT_TRUE(model.Decode("bangla1", 6).empty());
+}
+
+SUBORNO_TEST(JointSequenceModel, InvalidTrainingKeepsPreviousModel) {
+  JointSequenceModel model;
+  const std::vector<TransliterationPair> good = {{"ami", "আমি", 10}};
+  EXPECT_TRUE(model.Train(good));
+  const std::vector<TransliterationPair> bad = {{"ami1", "আমি", 10}};
+  EXPECT_FALSE(model.Train(bad));
+  EXPECT_EQ(model.TrainingPairCount(), std::size_t{1});
+  const std::vector<Suggestion> decoded = model.Decode("ami", 6);
+  EXPECT_EQ(decoded.front().text, "আমি");
+}
