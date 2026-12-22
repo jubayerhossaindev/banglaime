@@ -1745,10 +1745,22 @@ public static class SubornoDefaultTipProbe {
     for (uint i = 0; i < copied && i < count; i++) {
       var p = profiles[i];
       if ((p.dwFlags & 0x1) != 0 && (p.dwFlags & 0x2) == 0) {
-        return string.Format("0x{0:X4}:{1}{2}", p.langid,
-            p.clsid == Guid.Empty ? "0x" + p.dwSubstituteLayout.ToString("X8")
-                                  : p.clsid.ToString("B").ToUpperInvariant(),
-            p.clsid == Guid.Empty ? "" : p.guidProfile.ToString("B").ToUpperInvariant());
+        if (p.clsid != Guid.Empty) {
+          return string.Format("0x{0:X4}:{1}{2}", p.langid,
+              p.clsid.ToString("B").ToUpperInvariant(),
+              p.guidProfile.ToString("B").ToUpperInvariant());
+        }
+        // Keyboard layout: the KLID is in szId. dwSubstituteLayout is a
+        // TIP's substitute HKL and is 0 for a plain layout; formatting
+        // it here reported the US default as 0x0409:0x00000000 and
+        // failed leg 2 even though the user choice was respected.
+        uint klid;
+        if (!uint.TryParse(p.szId,
+                System.Globalization.NumberStyles.HexNumber, null, out klid)
+            || klid == 0) {
+          return "0x" + p.langid.ToString("X4") + ":unparsable-szId-" + p.szId;
+        }
+        return string.Format("0x{0:X4}:0x{1:X8}", p.langid, klid);
       }
     }
     return "";
@@ -1826,6 +1838,9 @@ public static class SubornoDefaultTipProbe {
   } while([DateTime]::UtcNow -lt $leg2Until)
   if($null -eq $stepLeg2) {
     throw "Marker regression leg 2: startup recorded no DefaultTipLastResult within 20 seconds; cannot prove the user choice was evaluated."
+  }
+  if($stepLeg2 -ne 4) {
+    throw "Marker regression leg 2: DefaultTipLastResult=$stepLeg2, expected 4 (MarkerRespected) when the same-version user default is evaluated on startup."
   }
   $defaultAfterUserChoice = [SubornoDefaultTipProbe]::DefaultItem()
   if($defaultAfterUserChoice -cne $usItem) {

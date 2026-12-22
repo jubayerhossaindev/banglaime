@@ -261,9 +261,35 @@ std::wstring FormatLayoutOrTipItem(const LayoutOrTipProfile &profile) noexcept {
         _snwprintf_s(item.data(), item.size(), _TRUNCATE, L"0x%04X:%s%s",
                      profile.langid, clsidText.data(), profileText.data());
   } else {
-    const DWORD layoutId = profile.dwSubstituteLayout != 0
-                               ? profile.dwSubstituteLayout
-                               : profile.langid;
+    // Keyboard layout: the KLID lives in szId ("KLID or TIP profile for
+    // string" in the LAYOUTORTIPPROFILE definition). dwSubstituteLayout
+    // is the substitute HKL of a TIP and is 0 for a plain layout, so
+    // reading it here produced the null KLID 0x00000000 seen in CI; the
+    // old LANGID fallback only coincidentally named the US layout
+    // (0x00000409) and would capture/reinstall the wrong item for any
+    // layout whose KLID differs from its LANGID (e.g. Dvorak
+    // 0x00010409 under 0x0409). Parse szId as hex; an unparsable or zero
+    // KLID cannot be named safely, so return empty and let the caller
+    // skip/abort instead of rewriting with a fabricated item.
+    DWORD layoutId = 0;
+    size_t digits = 0;
+    for (const wchar_t *p = profile.szId; *p != L'\0' && digits < 8; ++p) {
+      DWORD digit = 0;
+      if (*p >= L'0' && *p <= L'9') {
+        digit = static_cast<DWORD>(*p - L'0');
+      } else if (*p >= L'a' && *p <= L'f') {
+        digit = static_cast<DWORD>(*p - L'a') + 10;
+      } else if (*p >= L'A' && *p <= L'F') {
+        digit = static_cast<DWORD>(*p - L'A') + 10;
+      } else {
+        return {};
+      }
+      layoutId = (layoutId << 4) | digit;
+      ++digits;
+    }
+    if (digits == 0 || layoutId == 0 || profile.szId[digits] != L'\0') {
+      return {};
+    }
     written = _snwprintf_s(item.data(), item.size(), _TRUNCATE,
                            L"0x%04X:0x%08X", profile.langid, layoutId);
   }
@@ -273,10 +299,14 @@ std::wstring FormatLayoutOrTipItem(const LayoutOrTipProfile &profile) noexcept {
 
 bool SameLayoutOrTipItem(const LayoutOrTipProfile &a,
                          const LayoutOrTipProfile &b) noexcept {
+  // szId carries the KLID for a layout (dwSubstituteLayout is 0 there),
+  // so without it two different layouts under one LANGID (US vs Dvorak)
+  // would compare equal and preservation could pass with an item lost.
   return a.dwProfileType == b.dwProfileType && a.langid == b.langid &&
          IsEqualCLSID(a.clsid, b.clsid) &&
          IsEqualGUID(a.guidProfile, b.guidProfile) &&
-         a.dwSubstituteLayout == b.dwSubstituteLayout;
+         a.dwSubstituteLayout == b.dwSubstituteLayout &&
+         _wcsnicmp(a.szId, b.szId, MAX_PATH) == 0;
 }
 
 // Capture the complete pre-Suborno input configuration exactly once
