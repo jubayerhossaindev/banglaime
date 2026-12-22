@@ -213,6 +213,11 @@ SubornoTSF::CompartmentSnapshot SubornoTSF::ReadCompartments(ITfContext *pContex
 
 void SubornoTSF::TraceKeyStage(const char *stage, ITfContext *pContext, WPARAM wParam,
                                const char *detail) const {
+  // Opt-in only: compartment/registry reads on every keystroke slow the
+  // hot path enough to reorder async edit sessions against the sync
+  // space commit (CI: eaten keys, empty document). Zero cost when off.
+  if (DiagnosticPath().empty())
+    return;
   const CompartmentSnapshot compartments = ReadCompartments(pContext);
   // Registry vs memory vs compartment, side by side: persisted ImeEnabled
   // never proves this instance's g_isImeEnabled or the compartment state.
@@ -236,6 +241,8 @@ void SubornoTSF::TraceKeyStage(const char *stage, ITfContext *pContext, WPARAM w
 }
 
 void SubornoTSF::TraceActiveProfileIdentity(const char *stage) const {
+  if (DiagnosticPath().empty())
+    return;
   // Phase 3: complete active identity from THIS thread (the target
   // context), never from a controller/verifier process.
   ITfInputProcessorProfileMgr *manager = nullptr;
@@ -1100,9 +1107,12 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
     ToggleImeFromUi();
     break;
   case KeyAction::InputChar:
+    // Synchronous: async char sessions can lag behind the synchronous
+    // space commit, which then commits an empty composition and the
+    // document stays empty (CI Notepad Borno: expected text, got '').
     showingNextWordPredictions_ = false;
     RunEditSession(
-        pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+        pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
         [this, pContext, ch](TfEditCookie ec) { return DoEditSessionChar(ec, pContext, ch); });
     break;
   case KeyAction::NumpadDigit: {
@@ -1110,7 +1120,7 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
     if (bn) {
       showingNextWordPredictions_ = false;
       const std::string utf8(bn);
-      RunEditSession(pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+      RunEditSession(pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
                      [this, pContext, utf8](TfEditCookie ec) {
                        if (IsComposing()) {
                          DoEditSessionCommit(ec, pContext, false);
@@ -1122,17 +1132,17 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
   }
   case KeyAction::Backspace:
     RunEditSession(
-        pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+        pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
         [this, pContext](TfEditCookie ec) { return DoEditSessionBackspace(ec, pContext); });
     break;
   case KeyAction::Cancel:
     showingNextWordPredictions_ = false;
-    RunEditSession(pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+    RunEditSession(pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
                    [this, pContext](TfEditCookie ec) { return DoEditSessionCancel(ec, pContext); });
     break;
   case KeyAction::Commit:
     RunEditSession(
-        pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+        pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
         [this, pContext](TfEditCookie ec) { return DoEditSessionCommit(ec, pContext, false); });
     break;
   case KeyAction::CommitAndForward: {
@@ -1168,7 +1178,7 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
     break;
   }
   case KeyAction::CandidateSelect:
-    RunEditSession(pContext, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+    RunEditSession(pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
                    [this, pContext, candIdx](TfEditCookie ec) {
                      if (showingNextWordPredictions_) {
                        const std::wstring wCand =
