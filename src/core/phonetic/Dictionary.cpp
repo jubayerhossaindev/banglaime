@@ -23,7 +23,9 @@ struct Cursor {
   std::string_view text;
   std::size_t at = 0;
 
-  [[nodiscard]] bool Done() const { return at >= text.size(); }
+  [[nodiscard]] bool Done() const {
+    return at >= text.size();
+  }
 
   [[nodiscard]] std::optional<char> Peek() const {
     if (Done()) {
@@ -72,8 +74,7 @@ std::optional<std::uint32_t> ReadHexQuad(Cursor &cursor) {
   }
   std::uint32_t value = 0;
   for (int digit = 0; digit < 4; ++digit) {
-    const std::optional<std::uint32_t> nibble =
-        HexDigit(cursor.text[cursor.at]);
+    const std::optional<std::uint32_t> nibble = HexDigit(cursor.text[cursor.at]);
     if (!nibble.has_value()) {
       return std::nullopt;
     }
@@ -130,8 +131,7 @@ std::optional<char32_t> ReadUnicodeEscape(Cursor &cursor) {
   if (!second.has_value() || *second < 0xDC00U || *second > 0xDFFFU) {
     return std::nullopt;
   }
-  const std::uint32_t joined =
-      0x10000U + (((*first - 0xD800U) << 10U) | (*second - 0xDC00U));
+  const std::uint32_t joined = 0x10000U + (((*first - 0xD800U) << 10U) | (*second - 0xDC00U));
   return static_cast<char32_t>(joined);
 }
 
@@ -300,8 +300,7 @@ void AutoCorrectDictionary::Clear() {
   ready_ = false;
 }
 
-bool AutoCorrectDictionary::Lookup(std::string_view key,
-                                   std::string &output) const {
+bool AutoCorrectDictionary::Lookup(std::string_view key, std::string &output) const {
   const std::shared_lock lock(gate_);
   const auto found = table_.find(std::string(key));
   if (found == table_.end()) {
@@ -311,8 +310,7 @@ bool AutoCorrectDictionary::Lookup(std::string_view key,
   return true;
 }
 
-bool AutoCorrectDictionary::ResolveAutoCorrect(std::string_view input,
-                                               std::string &output,
+bool AutoCorrectDictionary::ResolveAutoCorrect(std::string_view input, std::string &output,
                                                bool enabled) const {
   if (enabled) {
     std::string replacement;
@@ -336,9 +334,8 @@ void AutoCorrectDictionary::SetEntry(std::string key, std::string value) {
   ready_ = true;
 }
 
-std::vector<std::string>
-AutoCorrectDictionary::FindKeysWithPrefix(std::string_view prefix,
-                                          std::size_t maxResults) const {
+std::vector<std::string> AutoCorrectDictionary::FindKeysWithPrefix(std::string_view prefix,
+                                                                   std::size_t maxResults) const {
   std::vector<std::string> matches;
   if (prefix.empty() || maxResults == 0) {
     return matches;
@@ -348,26 +345,22 @@ AutoCorrectDictionary::FindKeysWithPrefix(std::string_view prefix,
   // sorted index. Rank pointers into that stretch and copy only the
   // winners, so a wide prefix does not allocate a string per match.
   std::vector<const std::string *> ranked;
-  auto at =
-      std::lower_bound(keyIndex_.begin(), keyIndex_.end(), prefix,
-                       [](const std::string &key, std::string_view value) {
-                         return std::string_view(key) < value;
-                       });
+  auto at = std::lower_bound(
+      keyIndex_.begin(), keyIndex_.end(), prefix,
+      [](const std::string &key, std::string_view value) { return std::string_view(key) < value; });
   for (; at != keyIndex_.end() && at->starts_with(prefix); ++at) {
     if (at->size() > prefix.size()) {
       ranked.push_back(&*at);
     }
   }
-  const auto closerFirst = [](const std::string *left,
-                              const std::string *right) {
+  const auto closerFirst = [](const std::string *left, const std::string *right) {
     if (left->size() != right->size()) {
       return left->size() < right->size();
     }
     return *left < *right;
   };
   if (ranked.size() > maxResults) {
-    std::partial_sort(ranked.begin(),
-                      ranked.begin() + static_cast<std::ptrdiff_t>(maxResults),
+    std::partial_sort(ranked.begin(), ranked.begin() + static_cast<std::ptrdiff_t>(maxResults),
                       ranked.end(), closerFirst);
     ranked.resize(maxResults);
   } else {
@@ -380,8 +373,7 @@ AutoCorrectDictionary::FindKeysWithPrefix(std::string_view prefix,
   return matches;
 }
 
-std::unordered_map<std::string, std::string>
-AutoCorrectDictionary::SnapshotEntries() const {
+std::unordered_map<std::string, std::string> AutoCorrectDictionary::SnapshotEntries() const {
   const std::shared_lock lock(gate_);
   return table_;
 }

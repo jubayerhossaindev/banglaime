@@ -44,8 +44,7 @@ public:
   // the word to something else, an unknown word, and the disabled case all
   // return false; output then holds the replacement, or the input itself
   // when there is no replacement to apply.
-  bool ResolveAutoCorrect(std::string_view input, std::string &output,
-                          bool enabled) const;
+  bool ResolveAutoCorrect(std::string_view input, std::string &output, bool enabled) const;
 
   // Inserts or replaces one rule and marks the dictionary as loaded.
   void SetEntry(std::string key, std::string value);
