@@ -9,6 +9,7 @@
 #include <shlobj.h>
 
 #include <array>
+#include <cwchar>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -264,9 +265,27 @@ std::wstring FormatLayoutOrTipItem(const LayoutOrTipProfile &profile) noexcept {
     // 0x00010409 under 0x0409). Parse szId as hex; an unparsable or zero
     // KLID cannot be named safely, so return empty and let the caller
     // skip/abort instead of rewriting with a fabricated item.
+    // szId is documented only as "KLID or TIP profile for string"; in
+    // the wild it appears as a bare KLID ("00000409"), a 0x-prefixed
+    // KLID, or a full item string ("0x0409:0x00000409"). Accept all
+    // three: rejecting a formattable layout here emptied the verified
+    // set on a fresh runner, capture failed (step 6), and the whole
+    // Mozc enable/default sequence never ran.
+    const wchar_t *id = profile.szId;
+    if (id[0] == L'0' && (id[1] == L'x' || id[1] == L'X')) {
+      const wchar_t *colon = wcschr(id, L':');
+      if (colon != nullptr) {
+        id = colon + 1;
+        if (id[0] == L'0' && (id[1] == L'x' || id[1] == L'X')) {
+          id += 2;
+        }
+      } else {
+        id += 2;
+      }
+    }
     DWORD layoutId = 0;
     size_t digits = 0;
-    for (const wchar_t *p = profile.szId; *p != L'\0' && digits < 8; ++p) {
+    for (const wchar_t *p = id; *p != L'\0' && digits < 8; ++p) {
       DWORD digit = 0;
       if (*p >= L'0' && *p <= L'9') {
         digit = static_cast<DWORD>(*p - L'0');
@@ -280,7 +299,7 @@ std::wstring FormatLayoutOrTipItem(const LayoutOrTipProfile &profile) noexcept {
       layoutId = (layoutId << 4) | digit;
       ++digits;
     }
-    if (digits == 0 || layoutId == 0 || profile.szId[digits] != L'\0') {
+    if (digits == 0 || layoutId == 0 || id[digits] != L'\0') {
       return {};
     }
     written = _snwprintf_s(item.data(), item.size(), _TRUNCATE, L"0x%04X:0x%08X", profile.langid,
@@ -552,11 +571,24 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
         VerifiedEnabledProfiles(profiles);
     if (!verified.has_value()) {
       RecordDefaultTipStep(DefaultTipStep::VerifiedProfilesFailed);
-    } else if (!CapturePreviousInputConfiguration(*verified)) {
-      RecordDefaultTipStep(DefaultTipStep::CaptureConfigurationFailed);
-    } else if (!CapturePreviousDefaultInputMethod(*verified)) {
-      RecordDefaultTipStep(DefaultTipStep::CaptureDefaultFailed);
     } else {
+      // Capture is best-effort bookkeeping for uninstall restore; it
+      // must never gate the Mozc enable -> default sequence. Mozc does
+      // not capture a complete configuration before installing/setting
+      // its default, and its uninstall falls back to another enabled
+      // keyboard when no previous default is known. Gating on capture
+      // was the WordPad CI failure: step 6
+      // (CaptureConfigurationFailed) aborted before InstallLayoutOrTip
+      // ever ran, so Suborno never became default. Preservation of
+      // every verified item is still checked after the rewrite below.
+      if (!CapturePreviousInputConfiguration(*verified)) {
+        OutputDebugStringW(L"Suborno diagnostic: previous-configuration capture failed; "
+                           L"continuing with enable/default (step 6 is not fatal).\n");
+      }
+      if (!CapturePreviousDefaultInputMethod(*verified)) {
+        OutputDebugStringW(L"Suborno diagnostic: previous-default capture failed; "
+                           L"continuing with enable/default (step 7 is not fatal).\n");
+      }
       const auto installLayoutOrTip =
           reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
       const auto setDefaultLayoutOrTip =

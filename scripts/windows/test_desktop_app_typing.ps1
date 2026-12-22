@@ -1758,7 +1758,12 @@ public static class SubornoDefaultTipProbe {
         // it here reported the US default as 0x0409:0x00000000 and
         // failed leg 2 even though the user choice was respected.
         uint klid;
-        if (!uint.TryParse(p.szId,
+        string szId = p.szId == null ? "" : p.szId.Trim();
+        int colon = szId.IndexOf(':');
+        if (colon >= 0) szId = szId.Substring(colon + 1);
+        if (szId.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+          szId = szId.Substring(2);
+        if (!uint.TryParse(szId,
                 System.Globalization.NumberStyles.HexNumber, null, out klid)
             || klid == 0) {
           return "0x" + p.langid.ToString("X4") + ":unparsable-szId-" + p.szId;
