@@ -82,11 +82,13 @@ ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept;
 // enabled for this user (EnableLanguageProfile when needed), make Suborno
 // the default input method (EnsureSubornoIsDefaultTip, a no-op when it
 // already is) so newly started app threads begin on this profile even in
-// per-app input-method mode, then diagnose the active profile. Only when
-// Suborno is not already active is ActivateProfile(TF_IPPMF_FORSESSION)
-// used, as a controlled session-wide repair, followed by GetActiveProfile
-// verification of the exact Suborno identity; failure of any step is
-// reported, not claimed as success. FORSESSION is never run on every app
+// per-app input-method mode, then diagnose the active profile.
+// ActivateProfile(TF_IPPMF_FORSESSION) affects every thread on the
+// desktop and OtherProfileActive is not automatically a failure (the
+// user may have chosen another input method), so session repair runs
+// only when explicitSessionRepair marks an explicit user action
+// (layout/mode selection), followed by GetActiveProfile verification of
+// the exact Suborno identity. FORSESSION is never run on every app
 // switch or layout change: the internal layout is registry state that TSF
 // instances reload on focus (ITfKeyEventSink::OnSetFocus), on registry
 // change notification, and before each keystroke. Pass
@@ -96,7 +98,8 @@ ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept;
 // switch no longer cycles the profile.
 HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
                               bool requestForegroundActivation = true,
-                              bool refreshIfAlreadyActive = false) noexcept;
+                              bool refreshIfAlreadyActive = false,
+                              bool explicitSessionRepair = false) noexcept;
 // Layout-editor refresh: diagnose only. When Suborno is active, instances
 // pick the new configuration up via registry notification/focus/keystroke
 // reload, so no deactivate/reactivate cycle is performed. S_FALSE when
@@ -107,8 +110,12 @@ HRESULT RefreshActiveSubornoProfile() noexcept;
 // merged configuration, then SetDefaultLayoutOrTip(exact profile, 0)
 // selects the default (documented psz format
 // "0x0409:{CLSID}{ProfileGUID}"; no ILOT_DEFPROFILE multi-item ordering
-// assumption). False when Windows did not accept
-// it. Safe to call repeatedly; app startup verifies the result.
-bool EnsureSubornoIsDefaultTip() noexcept;
+// assumption; Mozc-inspired separation, Suborno's complete merged list
+// is its own adaptation). Default selection is an installation
+// preference applied until configured once, or an explicit user action
+// (explicitUserAction); a later deliberate user choice of another
+// default is respected on automatic calls. False when Suborno is not
+// the default afterwards.
+bool EnsureSubornoIsDefaultTip(bool explicitUserAction = false) noexcept;
 
 } // namespace suborno::tsf

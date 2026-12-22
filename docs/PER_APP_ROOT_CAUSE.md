@@ -34,7 +34,7 @@
 
 ## Fix (PR #57)
 
-- Installation ও default selection আলাদা (Mozc sequence): `InstallLayoutOrTip(completeList, 0)` দিয়ে complete merged configuration install, তারপর `SetDefaultLayoutOrTip(exactSubornoProfile, 0)` দিয়ে default নির্বাচন। একাধিক profile-সহ list-এ `ILOT_DEFPROFILE` দিলে কোন item default হবে Microsoft document করে না, তাই ordering assumption ব্যবহার হয় না — https://learn.microsoft.com/en-us/windows/win32/tsf/installlayoutortip
+- Installation ও default selection আলাদা (Mozc-inspired sequence; Mozc নিজে single-profile string দুই API-তেই দিয়ে তারপর `FORPROCESS | FORSESSION` activation করে, Suborno-র complete merged list নিজস্ব adaptation, আলাদা preservation/regression testing লাগে): `InstallLayoutOrTip(completeList, 0)` দিয়ে complete merged configuration install, তারপর `SetDefaultLayoutOrTip(exactSubornoProfile, 0)` দিয়ে default নির্বাচন। একাধিক profile-সহ list-এ `ILOT_DEFPROFILE` দিলে কোন item default হবে Microsoft document করে না, তাই ordering assumption ব্যবহার হয় না — https://learn.microsoft.com/en-us/windows/win32/tsf/installlayoutortip
 - Format `0x0409:{CLSID}{ProfileGUID}`; IME guidance: https://learn.microsoft.com/en-us/windows/apps/develop/input/input-method-editor-requirements — format ঠিক হলেই identity প্রমাণিত নয়: registered LANGID `0x0409`, CLSID ও ProfileGUID code-এর constant থেকেই বসে এবং CI registration assert দিয়ে যাচাই হয়।
 - `input.dll` System32 full path থেকে load; already-default হলে rewrite নয় (`EnumEnabledLayoutOrTip` যাচাই)।
 - App startup-এ default TIP যাচাই (installer অন্য account-এ চললেও ঠিক হয়)।
@@ -44,7 +44,7 @@
 ## Hybrid architecture (প্রয়োগ করা)
 
 1. **Default (persistent solution):** `InstallLayoutOrTip(completeList, 0)` + `SetDefaultLayoutOrTip(exactSubornoProfile, 0)` দিয়ে Suborno default item — পরে খোলা per-app thread Suborno দিয়ে শুরু হবে; তার আগে আগের default capture। এটাই নতুন thread-এর স্থায়ী সমাধান।
-2. **Session activation (পৃথক controlled operation, routine নয়):** শুধু `GetActiveProfile` diagnosis-এ Suborno active না থাকলে `ITfInputProcessorProfileMgr::ActivateProfile` with `TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE` — current desktop-এর সব thread-এ প্রভাব ফেলে। Application switch বা পাঁচ layout পরিবর্তনের সময় session-wide activation চলে না। CI-তে Default-only ও Session-repair test আলাদা (নিচে)। `TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE` শুধু current input LANGID profile LANGID (`0x0409`)-এর সঙ্গে না মিললে যোগ হয় (দুই LANGID logসহ) — Microsoft অনুযায়ী সেক্ষেত্রে এটি deferred activation, তখনই active হওয়ার প্রমাণ নয়; `GetActiveProfile` যাচাইই সিদ্ধান্ত।
+2. **Session activation (পৃথক controlled operation, routine নয়):** শুধু explicit user action-এ (layout/mode selection) diagnosis-এ Suborno active না থাকলে `ITfInputProcessorProfileMgr::ActivateProfile`; `OtherProfileActive` নিজে failure নয়, ব্যবহারকারী ইচ্ছা করে অন্য IME বেছে থাকতে পারেন, automatic foreground/startup-এ session repair চলে না with `TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE` — current desktop-এর সব thread-এ প্রভাব ফেলে। Application switch বা পাঁচ layout পরিবর্তনের সময় session-wide activation চলে না। CI-তে Default-only ও Session-repair test আলাদা (নিচে)। `TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE` শুধু current input LANGID profile LANGID (`0x0409`)-এর সঙ্গে না মিললে যোগ হয় (দুই LANGID logসহ) — Microsoft অনুযায়ী সেক্ষেত্রে এটি deferred activation, তখনই active হওয়ার প্রমাণ নয়; `GetActiveProfile` যাচাইই সিদ্ধান্ত।
 3. **Verify:** সংশ্লিষ্ট thread context-এ `GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD)` read-back: `S_OK` (S_FALSE কখনো PASS নয়), profile type, LANGID `0x0409`, CLSID, single ProfileGUID ও `TF_IPP_FLAG_ACTIVE`। অন্য process থেকে query করে Notepad-এর thread প্রমাণ হয় না — target app-এর exact typing readback-ই সেই প্রমাণ। Mismatch হলে একবার retry, তবু না মিললে failure report; শুধু `ActivateProfile` HRESULT success-কে প্রমাণ ধরা হয় না। Default বসানো ব্যর্থ হলেও hybrid incomplete হিসেবে failure, success দাবি নয়।
 
 ## প্রমাণের পথ
@@ -73,7 +73,7 @@
 ### ঝুঁকি ও সতর্কতা
 
 - `InstallLayoutOrTip` user-এর পুরো input-method configuration rewrite করে; প্রতি foreground change-এ ডাকলে অন্য process-এর সদ্য করা বদল হারাতে পারে (race)। তাই আগে `EnumEnabledLayoutOrTip` দিয়ে যাচাই — already default+enabled হলে কিছুই rewrite নয়। সতর্কতা: IME language-এর ক্ষেত্রে একটিমাত্র IME enabled থাকলেও এই API একাধিক IME ফেরত দিতে পারে, তাই count/presence দেখে individual IME enablement অনুমান করা হয় না; default শনাক্ত হয় `LAYOUTORTIPPROFILE.dwFlags`-এর `LOT_DEFAULT` দিয়ে (Mozc-ও তাই করে), enablement আলাদা `IsEnabledLanguageProfile` দিয়ে, active state `GetActiveProfile` দিয়ে। একাধিক non-Suborno `LOT_DEFAULT` দেখলে ambiguous ধরে rewrite abort করা হয়। সম্পূর্ণ configuration capture ছাড়া `InstallLayoutOrTip`-এ শুধু Suborno পাঠানো হয় না; rewrite-এর পর আগের প্রতিটি item যাচাই/re-install হয়।
-- `SetDefaultLayoutOrTip` Microsoft Learn-এ documented API — নির্দিষ্ট layout/text service-কে current user-এর default input item করে। `SetDefaultLayoutOrTipUserReg`-ও documented, flag `SDLOT_NOAPPLYTOCURRENTSESSION (0x00000001)` ও `SDLOT_APPLYTOCURRENTTHREAD (0x00000002)`। এখন Mozc sequence অনুসরণ হয়: install (`InstallLayoutOrTip(completeList, 0)`) ও default selection (`SetDefaultLayoutOrTip(exact, 0)`) আলাদা দায়িত্ব; multi-item list-এ `ILOT_DEFPROFILE`-এর undocumented ordering-এর ওপর নির্ভর করা হয় না। তবু `InstallLayoutOrTip` পুরো configuration rewrite করতে পারে (Keyman), তাই sequence নিলেই preservation নিশ্চিত নয় — complete merged list + readback লাগে।
+- `SetDefaultLayoutOrTip` Microsoft Learn-এ documented API — নির্দিষ্ট layout/text service-কে current user-এর default input item করে। `SetDefaultLayoutOrTipUserReg`-ও documented, flag `SDLOT_NOAPPLYTOCURRENTSESSION (0x00000001)` ও `SDLOT_APPLYTOCURRENTTHREAD (0x00000002)`। এখন Mozc-inspired installation/default-selection sequence অনুসরণ হয় (হুবহু copy নয়): install (`InstallLayoutOrTip(completeList, 0)`) ও default selection (`SetDefaultLayoutOrTip(exact, 0)`) আলাদা দায়িত্ব; multi-item list-এ `ILOT_DEFPROFILE`-এর undocumented ordering-এর ওপর নির্ভর করা হয় না। তবু `InstallLayoutOrTip` পুরো configuration rewrite করতে পারে (Keyman), তাই sequence নিলেই preservation নিশ্চিত নয় — complete merged list + readback লাগে।
 - `ILOT_CLEANINSTALL` কখনো নয় — সব layout/TIP disable করে দেয়।
 - Per-user setting: installer elevated অন্য account-এ চললে আসল user-এর তালিকায় যোগ হবে না; তাই app startup-এও যাচাই/বসানো হয়।
 - Uninstall restore: Suborno default হওয়ার আগে আগের default item একবার capture হয়; uninstall-এ সেটাই default ফেরত যায় এবং অন্য enabled layout/TIP অক্ষত থাকে। Capture না থাকলে, enumeration ambiguous হলে, বা আগের item আর enable করা না গেলে US layout fallback — সেটা প্রকৃত restore নয়, স্পষ্ট সীমাবদ্ধতা। Installer/uninstaller elevated অন্য account-এ চললে HKCU capture/restore সেই account-এর হবে; app startup capture আসল user-এর জন্য।
@@ -100,7 +100,7 @@
 ### সময়রেখা (২০২৬-১২-২২, Asia/Dhaka)
 
 - দুপুর: আগের সব PR merge, main CI ১৮/১৮ সবুজ — কিন্তু আসল PC-তে typing fail (video প্রমাণ)।
-- বিকেল: root cause প্রমাণ (`hkl` NULL, Microsoft docs), PR #57 তৈরি।
+- বিকেল: root-cause hypothesis (`hkl` NULL expected — Microsoft docs; early-return defect-এর source-level evidence ও target-thread runtime proof আলাদা করে pending), PR #57 তৈরি।
 - CI per-app test-এ Roman `bangla` reproduce — আসল bug ধরা পড়ল।
 - Fix: default TIP (`InstallLayoutOrTip(completeList, 0)` + `SetDefaultLayoutOrTip(exact, 0)`), indicator re-assert, uninstall restore।
 - Human-flow CI test + screenshot/video evidence যোগ; recorder FFmpeg MP4।
@@ -118,7 +118,7 @@
 - Per-user enablement: `IsEnabledLanguageProfile` যাচাই, দরকার হলে `EnableLanguageProfile` — machine registration, enablement, default তিনটি আলাদা অবস্থা।
 - Default TIP: `InstallLayoutOrTip(completeList, 0)` + `SetDefaultLayoutOrTip(exact, 0)` আলাদা ধাপে, state-aware — Suborno ইতিমধ্যে default হলে rewrite নয় (পুরো user input configuration পুনর্লেখার ঝুঁকি এড়াতে, Keyman সতর্কতা); সম্পূর্ণ আগের configuration + default capture, rewrite-পরবর্তী preservation যাচাই, uninstall-এ restore। Per-user repair actual interactive user-এর HKCU-তে চলে (app startup), elevated installer-এর HKCU target user-এর ধরা হয় না।
 - LANGID `0x0409` justification: এটি deliberate product compatibility decision, Microsoft-এর বাধ্যতামূলক recommendation নয়। উদ্দেশ্য Bengali language pack/language-list entry এড়ানো, কিন্তু সেটি Microsoft-verified fact হিসেবে দাবি করা যাবে না। `0x0409` (English US) বনাম `0x0845` (Bangla Bangladesh) / `0x0445` (Bangla India) তুলনা বাকি: language-list integration, spelling association (input profile-এর language component spelling/hyphenation/touch prediction-এ ব্যবহৃত হয়), default TIP persistence, fresh-app activation, candidate/composition, Windows 10/11 compatibility। বাংলা input কাজ করা আর Windows-এর কাছে profile সঠিক ভাষার হিসেবে পরিচিত হওয়া আলাদা বিষয়; এখনই LANGID বদলানো হচ্ছে না, পাঁচ layout internal state। Current input language `0x0409` না হলে `DONTCARECURRENTINPUTLANGUAGE` deferred activation তৈরি করতে পারে — সেটি immediate activation হিসেবে গণ্য নয়, CI-তে একই constant assert করলেই language association প্রমাণিত নয়।
-- `TF_IPPMF_FORSESSION` নিয়মিত নয়: শুধু `GetActiveProfile` diagnosis-এ Suborno active না থাকলে controlled session repair। App switch/layout switch-এ profile cycle বা FORSESSION চালানো হয় না।
+- `TF_IPPMF_FORSESSION` নিয়মিত নয়: শুধু explicit user action-এ controlled session repair; `OtherProfileActive` দেখলেই automatic repair নয়। App switch/layout switch-এ profile cycle বা FORSESSION চালানো হয় না।
 - Diagnostic: `DiagnoseActiveKeyboardProfile()` — SubornoActive / OtherProfileActive / NoActiveProfile / QueryFailed, অন্য profile হলে type/LANGID/CLSID/ProfileGUID/flags log। Case A (অন্য profile) = TIP selection সমস্যা; Case B (Suborno active তবু Roman) = key-event/composition সমস্যা, default repair-এ সারবে না।
 - Focus synchronization: `ITfKeyEventSink::OnSetFocus(TRUE)`, `ITfThreadMgrEventSink::OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*)`, `ITfThreadFocusSink::OnSetThreadFocus()` — প্রতিটিতে `ReloadSettings` দিয়ে সর্বশেষ internal layout/mode load। Sink lifecycle code-এ যাচাই করা: `ITfKeystrokeMgr::AdviseKeyEventSink`/`UnadviseKeyEventSink`, thread-manager ও thread-focus sink-এর জন্য `ITfSource::AdviseSink`/`UnadviseSink` (cookie TF_INVALID_COOKIE-তে reset, duplicate advice নয়)।
 - Registry notification: প্রতি TSF instance-এ `RegNotifyChangeKeyValue(HKCU\Software\Suborno)` watcher thread; thread শুধু message-only window-তে `PostMessage` করে, `ReloadSettings` চলে owning TSF thread-এ — watcher COM/engine ছোঁয় না। Top Bar বদল HKCU + broadcast notify দিয়েই পৌঁছায়।
@@ -261,3 +261,49 @@ CI বাস্তবায়ন: per-app regression দুই আলাদা 
 - Real-PC typing: pending until human acceptance.
 
 উপরের "verified" শব্দগুলো CI/real-Windows evidence পাওয়ার পরই প্রযোজ্য; evidence ছাড়া প্রতিটি status pending/blocked হিসেবেই রিপোর্ট হবে। MD architecture ঠিক হওয়া, source implementation ঠিক হওয়া এবং আসল PC-তে typing সফল হওয়া তিনটি আলাদা acceptance milestone।
+
+
+## FINAL REVIEW CORRECTIONS
+
+### 1. Mozc implementation comparison
+
+- Describe the installation/default-selection design as Mozc-inspired, not as an exact copy.
+- Mozc's current implementation uses a single profile string for InstallLayoutOrTip(profile, 0) and SetDefaultLayoutOrTip(profile, 0), followed by FORPROCESS | FORSESSION activation.
+- Suborno's complete merged-list adaptation requires independent preservation and regression testing.
+
+### 2. Session-repair safety
+
+- TF_IPPMF_FORSESSION affects every thread on the current desktop.
+- OtherProfileActive is not automatically a failure because the user may intentionally select another input method.
+- Do not trigger global session repair merely because one application reports a different active profile.
+- Make session repair an explicit, controlled recovery operation.
+- Keep default-only, fresh-process and session-repair tests independent.
+
+Code: `ActivateLayoutProfile(..., explicitSessionRepair)` — only the explicit layout-selection user action passes true; startup/foreground verification never runs FORSESSION.
+
+### 3. BCP-47 preservation blocker
+
+- Classic LANGID/KLID/TIP capture is not equivalent to a complete Windows 8+ BCP-47 language-list backup.
+- Do not claim complete configuration preservation while BCP-47 and transient profile restoration remain unverified.
+- Do not perform destructive input-configuration rewrites where existing language-list state cannot be safely preserved.
+- Keep classic restoration and BCP-47 restoration as separate acceptance requirements.
+
+Status: BCP-47/transient preservation remains a production blocker until tested on real Windows; classic snapshot is partially verified only.
+
+### 4. Root-cause evidence
+
+- Microsoft documentation establishes that a text-service profile's hkl is NULL by design.
+- Source-level evidence must independently establish the NULL-HKL early-return defect.
+- Runtime evidence must establish the actual active profile in each affected application.
+- Do not infer active-profile identity solely from Roman or Bangla output.
+- Record source file, function, line range, commit, process ID, thread ID and exact runtime profile identity.
+
+Evidence record (pending completion): source file/function/line/commit of the early-return path, and per-application PID/TID + GetActiveProfile identity, must be filled from the pre-fix commit and real Windows runs — not inferred.
+
+### 5. User preference preservation
+
+- Do not silently force Suborno as default every time the application starts if the user has deliberately selected another input method.
+- Define and document whether default selection is an installation preference, an explicit user action or an automatic repair.
+- Preserve subsequent user changes and restore the captured configuration on uninstall.
+
+Code: default selection is an installation preference applied until `DefaultTipConfigured` is set once, or an explicit user action; afterwards a deliberate user change of default is respected on automatic startup/foreground calls.

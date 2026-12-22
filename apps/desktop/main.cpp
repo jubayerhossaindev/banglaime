@@ -324,10 +324,12 @@ public:
     // Layout switch on the single profile: HKCU + NotifySettingsChanged
     // above already carry the new internal layout to running instances
     // (registry watcher, OnSetFocus, per-keystroke reload). This call is
-    // state-aware repair only -- enablement/default verification, and
-    // session activation solely when Suborno is not already active. It
-    // never cycles the profile for a layout change.
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout, true, true);
+    // explicit user action, so controlled session repair is allowed:
+    // enablement/default verification, and session activation solely
+    // when Suborno is not already active. It never cycles the profile
+    // for a layout change.
+    const HRESULT activationResult =
+        suborno::tsf::ActivateLayoutProfile(layout, true, true, true);
     if (activationResult == S_OK) {
       lastForeground_ = nullptr;
       return;
@@ -696,8 +698,10 @@ private:
   // configuration, not an activation message to the foreground app
   // (WM_INPUTLANGCHANGEREQUEST cannot name a TIP). On foreground change
   // while Bangla mode is on, ActivateLayoutProfile only verifies state:
-  // enablement, default item, and the active profile via GetActiveProfile,
-  // repairing with session activation only when Suborno is not active.
+  // enablement, default item, and the active profile via GetActiveProfile.
+  // Foreground change is not an explicit repair operation, so no
+  // session-wide activation runs here and another active input method
+  // (possibly the user's deliberate choice) is left untouched.
   // This is a WinEvent hook, not a keyboard hook; WINEVENT_SKIPOWNPROCESS
   // keeps Suborno's own windows out, and the pid check below is
   // belt-and-braces.
