@@ -229,7 +229,10 @@ SUBORNO_TEST(ImeEngine, DictionaryPrefixCandidatesRankingCapAndRawLast) {
   // Exact conversion first, dictionary prefix completions next, raw last.
   EXPECT_EQ(cands.size(), ImeEngine::kMaxCandidates);
   EXPECT_EQ(cands[0], ime.ConvertString("wi", true));
-  EXPECT_EQ(cands[1], "ওয়াইফাই"); // "wifi" completion
+  // Own-authored list (docs/AUTOCORRECT_WORDLIST.md): "wi" completions
+  // are win/wifi/windows/wikipedia, shortest first.
+  EXPECT_EQ(cands[1], "উইন");     // "win" completion
+  EXPECT_EQ(cands[2], "ওয়াইফাই"); // "wifi" completion
   EXPECT_EQ(cands.back(), "wi");
   for (size_t i = 0; i < cands.size(); ++i) {
     for (size_t j = i + 1; j < cands.size(); ++j) {
@@ -241,7 +244,7 @@ SUBORNO_TEST(ImeEngine, DictionaryPrefixCandidatesRankingCapAndRawLast) {
   // word, and the sixth candidate (raw) is selectable. Clear the
   // learnt choice each selection records before re-typing.
   auto prefixSel = ime.SelectCandidate(1);
-  EXPECT_EQ(prefixSel.committedUtf8, "ওয়াইফাই");
+  EXPECT_EQ(prefixSel.committedUtf8, "উইন");
   ime.ClearCandidateChoices();
   for (char c : std::string("wi"))
     ime.ProcessChar(c);
