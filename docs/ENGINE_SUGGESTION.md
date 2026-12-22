@@ -72,17 +72,27 @@ Candidate sources, verified 2026-12-22:
 
 | Source | Content | Licence | Use |
 |---|---|---|---|
-| AI4Bharat Aksharantar (`ben`) | ~1.34M Roman↔Bangla pairs | CC BY (manual part), CC0 (mined part) | **Primary training pairs.** Exclude any Dakshina-sourced rows to keep share-alike out |
-| BanglaTLit | 42.7k romanised chat samples | MIT (repository) | Casual spelling variants; audit upstream comment provenance before shipping derived data |
-| LibreOffice hunspell `bn_BD` | Bangla spelling dictionary | GPL-2.0-or-later | Bangla word inventory / spell-check lexicon (no Roman keys, no frequency) |
-| Bengali Wikipedia / Wiktionary | Text and entries | CC BY-SA 4.0 | Corpus frequency and next-word counts only if share-alike obligations for the derived tables are accepted and documented |
-| Google Dakshina | Romanisation lexicons + sentences | CC BY-SA 4.0 | **Evaluation only** (held-out test), not training, to avoid share-alike in the shipped model |
+| AI4Bharat Aksharantar (`ben`) | ~1.23M Roman↔Bangla pairs (train split) | CC BY (manual part), CC0 packaging (mined part) | **Primary training pairs, source-filtered:** manual rows (AK-Freq/AK-NEI/AK-NEF/Ak-Uni) and Wikidata rows only. Dakshina rows are CC BY-SA, Samanantar rows carry a CC BY-NC card, and "existing sources" are mixed — all excluded |
+| BanglaTLit | 42,705 romanised chat sentence pairs | MIT (repository) | Casual spelling variants as aggregated word-pair counts only; raw sentences are not shipped (upstream comment provenance and PII) |
+| LibreOffice hunspell `bn_BD` | Bangla spelling dictionary with affix rules | GPL-2.0-or-later | Bangla word inventory and spelling validation (no Roman keys, no frequency) |
+| Bengali Wikipedia dump | ~190k articles | CC BY-SA 4.0 | Own unigram/bigram/trigram counts for frequency and next-word; derived tables stay in a separate directory under their own CC BY-SA 4.0 marking |
+| Google Dakshina | 25k train / 2.5k dev / 2.5k test Bangla lexicon, 10k romanised sentences | CC BY-SA 4.0 | **Evaluation only** (held-out benchmark), never training |
+| FrequencyWords `bn_50k` | 50k words with occurrence counts | CC BY-SA 4.0 | Spoken-language frequency cross-check |
 | Tatoeba (Bangla) | Sentences | CC BY 2.0 FR | Small next-word corpus supplement |
+
+Excluded after verification: B-CORE (dataset card claims CC BY 4.0
+but its paper restricts it to non-commercial research and it contains
+CC BY-NC material) and the Obadh lexicon (dataset repository has no
+licence file; sources include a private book collection and news text
+of unrecorded licence). Neither may be copied into shipped data.
 
 Rules: every shipped table carries its provenance file; attribution
 for CC BY material goes in `LICENSES/THIRD_PARTY_NOTICES.md`; a source
 whose licence cannot be verified at its primary location does not
-enter the build.
+enter the build. CC BY-SA-derived tables live in their own directory
+with their own licence marking, so the C++ code stays
+GPL-3.0-or-later and commercial distribution remains possible under
+either licence with attribution and notices preserved.
 
 Build example:
 
