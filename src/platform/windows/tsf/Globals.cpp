@@ -117,15 +117,15 @@ HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
 // per-app reproduction, where Notepad typed Roman "bangla"; never assume
 // every TIP's substitute is US -- verify the runtime value/KLID), so
 // posting that HKL selects a layout, not Suborno.
-// Microsoft Learn (InstallLayoutOrTip) documents the way: call
-// InstallLayoutOrTip with ILOT_DEFPROFILE (0x00000002, "sets the specified
-// layout or tip as a default item"; not in a public header, defined below)
-// and a psz in the documented text-service format
-// "0x<LangID>:{CLSID}{ProfileGUID}" -- note the 0x prefix in every example
-// on that page. SetDefaultLayoutOrTip (same input.dll) is a documented
-// Microsoft API that sets the specified layout or text service as the
-// current user's default input item; it is then called as well, matching
-// Mozc's SetDefault sequence. There is no import library for either API,
+// Microsoft Learn (InstallLayoutOrTip) documents the psz text-service
+// format "0x<LangID>:{CLSID}{ProfileGUID}" -- note the 0x prefix in every
+// example on that page. Installation and default selection are kept
+// separate (Mozc's sequence): InstallLayoutOrTip(completeList, 0) installs
+// the complete merged configuration, then the documented
+// SetDefaultLayoutOrTip(exactSubornoProfile, 0) selects the default item.
+// ILOT_DEFPROFILE is deliberately NOT combined with a multi-item list:
+// Microsoft does not document which item of such a list becomes default,
+// so relying on list ordering would be undocumented behaviour. There is no import library for either API,
 // so both are resolved with LoadLibrary/GetProcAddress; input.dll is
 // loaded by full System32 path, as that page warns loading the wrong DLL
 // compromises the application (DLL search order). Bangla/English stays an
@@ -145,15 +145,18 @@ HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
 // mere presence in the list is never treated as proof of enablement:
 // default state comes from LOT_DEFAULT, enablement from the separate TSF
 // IsEnabledLanguageProfile check, and active state only from
-// GetActiveProfile on the relevant thread. Before any rewrite the complete
-// enumerated configuration (not only the previous default) is captured;
+// GetActiveProfile on the relevant thread. Before any rewrite the classic
+// LANGID/KLID/TIP enumerated configuration (not only the previous
+// default) is captured. That snapshot is only partially verified:
+// Windows 8+ BCP-47 language-list / transient-LANGID preservation is a
+// separate representation that EnumEnabledLayoutOrTip does not prove, so
+// it is never claimed as a complete configuration backup until tested;
 // if capture is impossible or the default is ambiguous, the rewrite is
 // aborted instead of risking the user's configuration. After the rewrite
 // every pre-existing item is verified present again and re-installed if
 // the rewrite dropped it, so a partial list never silently replaces the
 // user's configuration. Only rewrite when Suborno is not already the
 // exact LOT_DEFAULT entry.
-constexpr DWORD kIlotDefProfile = 0x00000002;
 
 HMODULE LoadSystem32Library(const wchar_t *fileName) noexcept {
   std::array<wchar_t, MAX_PATH> systemDirectory{};
@@ -467,8 +470,10 @@ bool EnsureSubornoIsDefaultTip() noexcept {
                                          TEXTSERVICE_LANGID, clsidText.data(), profileText.data());
         // Rebuild the complete intended configuration (every verified
         // pre-existing item plus Suborno) as one semicolon-separated list;
-        // a partial list could replace the user's configuration. Then
-        // SetDefaultLayoutOrTip pinpoints Suborno as the default item.
+        // a partial list could replace the user's configuration. Install
+        // it with flags 0, then SetDefaultLayoutOrTip pinpoints the exact
+        // Suborno profile as the default item (separate responsibilities;
+        // no ILOT_DEFPROFILE ordering assumption).
         // A failure leaves the previous default untouched and the next
         // focus change or app startup retries.
         const std::wstring completeList =
@@ -476,7 +481,7 @@ bool EnsureSubornoIsDefaultTip() noexcept {
                               *verified, std::wstring(tip.data(), static_cast<size_t>(written)))
                         : std::wstring{};
         if (!completeList.empty() &&
-            installLayoutOrTip(completeList.c_str(), kIlotDefProfile) != FALSE &&
+            installLayoutOrTip(completeList.c_str(), 0) != FALSE &&
             setDefaultLayoutOrTip(tip.data(), 0) != FALSE) {
           // Preservation check: InstallLayoutOrTip rewrites the whole
           // current-user configuration (Keyman), so verify every
@@ -503,7 +508,7 @@ bool EnsureSubornoIsDefaultTip() noexcept {
             // Repair by rebuilding the complete intended configuration
             // again -- never by passing one missing item to an API that
             // rewrites the full list.
-            if (installLayoutOrTip(completeList.c_str(), kIlotDefProfile) == FALSE ||
+            if (installLayoutOrTip(completeList.c_str(), 0) == FALSE ||
                 setDefaultLayoutOrTip(tip.data(), 0) == FALSE) {
               after.clear();
             } else {
@@ -717,6 +722,20 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
                : S_OK;
   }
 
+  // Session-activation isolation for CI: when the test-only registry
+  // value DisableSessionRepairForTest is set, TF_IPPMF_FORSESSION is
+  // completely disabled so the default-TIP regression cannot be masked
+  // by session-wide activation. Production never sets this value; the
+  // separate session-repair regression runs without it.
+  const bool sessionRepairDisabledForTest = [] {
+    DWORD value = 0;
+    DWORD bytes = sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno",
+                        L"DisableSessionRepairForTest", RRF_RT_REG_DWORD, nullptr, &value,
+                        &bytes) == ERROR_SUCCESS &&
+           value != 0;
+  }();
+
   // Final directive sequence: per-user enablement first, then the default
   // item (state-aware no-op when Suborno already is the default, so the
   // user's whole input configuration is not rewritten on focus changes),
@@ -725,7 +744,8 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
   // never as a routine per-app-switch or per-layout-switch message.
   const bool enabledForUser = EnsureSubornoProfileEnabledForUser();
   const bool defaultTipReady = EnsureSubornoIsDefaultTip();
-  if (DiagnoseActiveKeyboardProfile() != ActiveProfileDiagnosis::SubornoActive) {
+  if (DiagnoseActiveKeyboardProfile() != ActiveProfileDiagnosis::SubornoActive &&
+      !sessionRepairDisabledForTest) {
     hr = ActivateSubornoProfileAndVerify(manager.get());
     if (FAILED(hr)) {
       return hr;

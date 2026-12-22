@@ -676,8 +676,9 @@ int CloseTsfDllUsers(const std::filesystem::path &directory, bool silent, bool g
 }
 
 // Uninstall restore for the default input method. While installed, Suborno
-// sets itself as the user's default input method (InstallLayoutOrTip with
-// ILOT_DEFPROFILE) so per-app mode starts new app threads on its profile.
+// sets itself as the user's default input method (InstallLayoutOrTip
+// (completeList, 0) then SetDefaultLayoutOrTip(exact profile, 0)) so
+// per-app mode starts new app threads on its profile.
 // Before doing so it captures the previous default item once in
 // HKCU\Software\Suborno\PreviousDefaultInputMethod and the complete
 // enumerated configuration in PreviousInputConfiguration (REG_MULTI_SZ).
@@ -761,7 +762,6 @@ void ClearCapturedPreviousDefaultInputMethod() {
 
 DWORD RestoreDefaultInputMethod() {
   constexpr DWORD kIlotUninstall = 0x00000001;
-  constexpr DWORD kIlotDefProfile = 0x00000002;
   constexpr wchar_t kSubornoTip[] = L"0x0409:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
                                     L"{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";
   constexpr wchar_t kUsLayout[] = L"0x0409:0x00000409";
@@ -809,7 +809,7 @@ DWORD RestoreDefaultInputMethod() {
       // uninstaller has no TSF thread context for GetActiveProfile; the
       // next sign-in/app start is the runtime verification.
       const std::wstring completeList = joinItems(captured, previous);
-      restored = installLayoutOrTip(completeList.c_str(), kIlotDefProfile) != FALSE &&
+      restored = installLayoutOrTip(completeList.c_str(), 0) != FALSE &&
                          setDefaultLayoutOrTip(previous.c_str(), 0) != FALSE
                      ? TRUE
                      : FALSE;
@@ -822,7 +822,7 @@ DWORD RestoreDefaultInputMethod() {
       std::wcerr << L"Warning: no captured previous default input method; exceptional "
                     L"recovery to the US layout (not a configuration restore).\n";
       const std::wstring completeList = joinItems(captured, kUsLayout);
-      restored = installLayoutOrTip(completeList.c_str(), kIlotDefProfile) != FALSE &&
+      restored = installLayoutOrTip(completeList.c_str(), 0) != FALSE &&
                          setDefaultLayoutOrTip(kUsLayout, 0) != FALSE
                      ? TRUE
                      : FALSE;

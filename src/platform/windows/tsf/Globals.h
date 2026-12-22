@@ -103,8 +103,11 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
 // another input method is active (session left untouched).
 HRESULT RefreshActiveSubornoProfile() noexcept;
 // Enable the single Suborno profile for the user and set it as the default
-// input method (InstallLayoutOrTip with ILOT_DEFPROFILE, documented psz
-// format "0x0409:{CLSID}{ProfileGUID}"). False when Windows did not accept
+// input method: InstallLayoutOrTip(completeList, 0) installs the complete
+// merged configuration, then SetDefaultLayoutOrTip(exact profile, 0)
+// selects the default (documented psz format
+// "0x0409:{CLSID}{ProfileGUID}"; no ILOT_DEFPROFILE multi-item ordering
+// assumption). False when Windows did not accept
 // it. Safe to call repeatedly; app startup verifies the result.
 bool EnsureSubornoIsDefaultTip() noexcept;
 

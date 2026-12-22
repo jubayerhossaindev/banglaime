@@ -1517,6 +1517,13 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 
 
 function Test-PerAppForegroundActivation {
+  param([bool]$SessionRepair = $false)
+  # Session-activation isolation: the default-only leg runs with
+  # TF_IPPMF_FORSESSION completely disabled in the desktop host (test-only
+  # registry gate), so persistent default-TIP configuration alone must
+  # start the fresh app thread on Suborno. The session-repair leg is a
+  # separate, explicitly global-desktop-scope test without the gate.
+  $legLabel = if($SessionRepair) { "session-repair" } else { "default-only" }
   # Per-app regression: with Windows per-app-window input enabled
   # (thread-local input settings), a newly opened app starts on the default
   # input method. Suborno must activate its single profile in the app that
@@ -1539,6 +1546,10 @@ function Test-PerAppForegroundActivation {
   $wordPadLeaf = $null
   $notepadLeaf = $null
   try {
+    if(-not $SessionRepair) {
+      New-ItemProperty -Path "HKCU:\Software\Suborno" -Name "DisableSessionRepairForTest" -Value 1 -PropertyType DWord -Force | Out-Null
+      $report.Add("[PASS] Per-app default-only leg: TF_IPPMF_FORSESSION disabled via test gate; only persistent default TIP configuration is under test.")
+    }
     # Bangla mode on, Avro layout selected, before per-app mode is enabled:
     # afterwards a read-only profile query from a new process would only
     # describe that process thread, so layout selection must happen first.
@@ -1609,7 +1620,7 @@ function Test-PerAppForegroundActivation {
       throw "Per-app foreground activation failed: fresh Notepad typed '$($actual.TrimEnd())' instead of Bengali '$($avro.Expected.TrimEnd())' without layout re-selection."
     }
     Assert-LayoutRegistry $avro
-    $report.Add("[PASS] Per-app foreground activation: WordPad foreground, then fresh Notepad typed Bengali (Avro) on the single Suborno profile without re-selecting a layout.")
+    $report.Add("[PASS] Per-app foreground activation ($legLabel leg): WordPad foreground, then fresh Notepad typed Bengali (Avro) on the single Suborno profile without re-selecting a layout.")
     Write-Host "[PASS] Per-app foreground activation typed Bengali in fresh Notepad."
     return "PASS"
   } finally {
@@ -1623,6 +1634,7 @@ function Test-PerAppForegroundActivation {
         Where-Object { $_.MainWindowTitle -like "*$wordPadLeaf*" } |
         Stop-Process -Force -ErrorAction SilentlyContinue
     }
+    Remove-ItemProperty -Path "HKCU:\Software\Suborno" -Name "DisableSessionRepairForTest" -ErrorAction SilentlyContinue
     if($null -ne $originalThreadLocal) {
       try {
         # Restore the runner's original per-app setting even after failure,
@@ -1750,7 +1762,8 @@ try {
     $report.Add("[PASS] Top Bar click-to-real-typing completed through all five layouts in Notepad, Chrome, Edge, VS Code and Windows Terminal.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
     Write-TopbarProgress "Per-app foreground activation regression."
-    $perAppStatus = Test-PerAppForegroundActivation
+    $perAppStatus = Test-PerAppForegroundActivation -SessionRepair $false
+    if($perAppStatus -eq "PASS") { $perAppStatus = Test-PerAppForegroundActivation -SessionRepair $true }
     if($perAppStatus -eq "BLOCKED") {
       # BLOCKED (no WordPad / per-app setting unavailable) is recorded in
       # the report above and must not be counted as PASS; a real typing
@@ -1771,7 +1784,8 @@ try {
   }
 
   Assert-LanguageBarHiddenDefault -AllowAbsent
-  $null = Test-PerAppForegroundActivation
+  $null = Test-PerAppForegroundActivation -SessionRepair $false
+  $null = Test-PerAppForegroundActivation -SessionRepair $true
   if($OnlyWordPad) {
     $wordPadStatus=Test-WordPad (Find-WordPadExe)
     if($wordPadStatus -ne "PASS"){throw "WordPad is not available or its real-keyboard typing test did not pass."}
