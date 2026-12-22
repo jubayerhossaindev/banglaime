@@ -137,7 +137,7 @@ function Save-VideoFrame([string]$Path, [DateTime]$StartedUtc) {
       $graphics = [System.Drawing.Graphics]::FromImage($frame)
       try {
         $graphics.InterpolationMode =
-          [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          [System.Drawing.Drawing2D.InterpolationMode]::Bilinear
         $graphics.DrawImage($source, 0, 0, $targetWidth, $targetHeight)
         $elapsed = [DateTime]::UtcNow - $StartedUtc
         $overlayText = "{0} UTC  +{1:hh\:mm\:ss}  {2}" -f `
@@ -248,14 +248,16 @@ function Invoke-EvidenceRecorder {
       $frameNumber++
       $framePath = Join-Path $script:FramesDirectory ("frame-{0:D6}.jpg" -f $frameNumber)
       $dimensions = Save-VideoFrame $framePath $startedUtc
-      $bytes = [IO.File]::ReadAllBytes($framePath)
-      if ($bytes.Length -lt 1024 -or $bytes[0] -ne 0xFF -or $bytes[1] -ne 0xD8 -or
-          $bytes[$bytes.Length - 2] -ne 0xFF -or $bytes[$bytes.Length - 1] -ne 0xD9) {
+      # Length check only here; Stop-EvidenceRecorder validates every
+      # frame's JPEG markers before muxing. Reading each frame back in
+      # full on every capture wasted runner CPU during typing.
+      $frameLength = (Get-Item -LiteralPath $framePath).Length
+      if ($frameLength -lt 1024) {
         throw "Captured frame is not a valid JPEG: $framePath"
       }
       $now = [DateTime]::UtcNow
       $indexLine = "{0},{1},{2},{3}`n" -f $frameNumber, $now.ToString("o"),
-        ([Math]::Round(($now - $startedUtc).TotalSeconds, 3)), $bytes.Length
+        ([Math]::Round(($now - $startedUtc).TotalSeconds, 3)), $frameLength
       [IO.File]::AppendAllText($script:FrameIndexPath, $indexLine,
         [Text.UTF8Encoding]::new($false))
       if ($frameNumber -eq 1) {
@@ -278,7 +280,13 @@ function Invoke-EvidenceRecorder {
       Write-Warning "Human evidence frame capture failed ($consecutiveFailures): $($_.Exception.Message)"
       if ($frameNumber -le 1 -or $consecutiveFailures -gt 10) { throw }
     }
+    # If a capture overran its slot (slow runner), drop the missed slots
+    # instead of bursting back-to-back captures that starve the typing
+    # test of CPU; the frame index timestamps keep the real timing.
     $nextFrameUtc = $nextFrameUtc.AddMilliseconds($intervalMilliseconds)
+    if ($nextFrameUtc -lt [DateTime]::UtcNow) {
+      $nextFrameUtc = [DateTime]::UtcNow.AddMilliseconds($intervalMilliseconds)
+    }
     $sleepMilliseconds = [int][Math]::Max(50,
       ($nextFrameUtc - [DateTime]::UtcNow).TotalMilliseconds)
     Start-Sleep -Milliseconds $sleepMilliseconds

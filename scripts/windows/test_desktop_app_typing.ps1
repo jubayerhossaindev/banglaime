@@ -1324,6 +1324,7 @@ function Test-WordPad([string]$wordPadExe, [object[]]$SelectedProfiles = $profil
     return "BLOCKED"
   }
   foreach($p in @($SelectedProfiles) + @(Get-FullSentenceProfiles $SelectedProfiles)) {
+    Write-Host ("[E2E] {0} WordPad layout start: {1} (keepCurrentProfile={2})" -f [DateTime]::UtcNow.ToString("o"), $p.Name, [bool]$KeepCurrentProfile)
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-WordPad-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".rtf")
     $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }"
     [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
@@ -1401,7 +1402,7 @@ function Test-WordPad([string]$wordPadExe, [object[]]$SelectedProfiles = $profil
       if($KeepCurrentProfile) {
         $report.Add("[PASS] Per-app WordPad typing - $($p.Name) - fresh WordPad typed Bengali without layout re-selection.")
       }
-      Write-Host "[PASS] WordPad - $($p.Name)"
+      Write-Host ("[PASS] WordPad - {0} at {1}" -f $p.Name, [DateTime]::UtcNow.ToString("o"))
     } finally {
       $ownerId=[SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
       Get-Process wordpad -ErrorAction SilentlyContinue |
@@ -1718,6 +1719,7 @@ function Test-PerAppForegroundActivation([switch]$SkipChromeLeg) {
     # Leg 1: fresh Notepad. In per-app mode its thread starts on the
     # default input method; foreground activation must bring the single
     # Suborno profile in without any layout re-selection.
+    Write-Host ("[E2E] {0} Per-app leg start: fresh Notepad" -f [DateTime]::UtcNow.ToString("o"))
     $notepadFile = Join-Path $env:RUNNER_TEMP "suborno-per-app-foreground.txt"
     [IO.File]::WriteAllText($notepadFile, "", [Text.UTF8Encoding]::new($false))
     $notepadLeaf = [IO.Path]::GetFileName($notepadFile)
@@ -1809,6 +1811,7 @@ function Test-PerAppForegroundActivation([switch]$SkipChromeLeg) {
     # Leg 3: fresh WordPad. Present on the windows-2022 WordPad job (where
     # this leg is mandatory); absent on windows-latest Server 2025, where
     # it is reported BLOCKED and the WordPad job provides the proof.
+    Write-Host ("[E2E] {0} Per-app leg start: fresh WordPad" -f [DateTime]::UtcNow.ToString("o"))
     $wordPadExe = Find-WordPadExe
     if(-not $wordPadExe) {
       $report.Add("[BLOCKED] Per-app WordPad typing: WordPad is not installed on this runner; the windows-2022 WordPad job runs this leg.")
