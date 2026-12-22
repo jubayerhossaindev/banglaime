@@ -236,6 +236,7 @@ function Add-Result{
  param([string]$Id,[string]$Name,[ValidateSet("PASS","FAIL","BLOCKED","NOT RUN")][string]$Status,[string]$Details,[long]$DurationMs=0,[string[]]$Evidence=@())
  $script:Results.Add([pscustomobject]@{id=$Id;name=$Name;status=$Status;details=$Details;duration_ms=$DurationMs;evidence=@($Evidence)})|Out-Null
  Add-Event "result" ($Id+" "+$Status+": "+$Details)
+ if($Status -eq "FAIL"){Write-Host ("::error::AUDIT FAIL "+$Id+" "+$Name+": "+$Details)}
 }
 function Convert-DipToPixel([int]$v,[int]$dpi){return [int][Math]::Floor((($v*$dpi)+48)/96)}
 function Get-AppWindows([int]$processId){return @([BanglaAuditNative]::WindowsForPid($processId))}
