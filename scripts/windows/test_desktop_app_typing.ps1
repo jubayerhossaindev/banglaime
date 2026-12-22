@@ -1691,6 +1691,98 @@ function Test-PerAppForegroundActivation {
   }
 }
 
+function Test-DefaultTipMarkerUpgrade {
+  # Regression (real-PC failure): legacy DefaultTipConfigured=1 survived
+  # uninstall while the default was restored to US, so every later
+  # automatic startup respected the stale marker and fresh apps typed
+  # Roman. The marker now stores the app-version generation: a stale
+  # marker must repair the default once on host startup, while a
+  # deliberate user default change within the same version is respected.
+  if(-not $UseTopbar) { return "BLOCKED" }
+  if(-not ("SubornoDefaultTipProbe" -as [type])) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SubornoDefaultTipProbe {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct LayoutOrTipProfile {
+    public uint dwProfileType;
+    public ushort langid;
+    public Guid clsid;
+    public Guid guidProfile;
+    public Guid catid;
+    public uint dwSubstituteLayout;
+    public uint dwFlags;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szId;
+  }
+  [DllImport("input.dll", CharSet = CharSet.Unicode)]
+  static extern uint EnumEnabledLayoutOrTip(string a, string b, string c,
+      [Out] LayoutOrTipProfile[] profiles, uint count);
+  [DllImport("input.dll", CharSet = CharSet.Unicode)]
+  public static extern bool SetDefaultLayoutOrTip(string item, uint flags);
+  public static string DefaultItem() {
+    uint count = EnumEnabledLayoutOrTip(null, null, null, null, 0);
+    if (count == 0 || count > 256) return "";
+    var profiles = new LayoutOrTipProfile[count];
+    uint copied = EnumEnabledLayoutOrTip(null, null, null, profiles, count);
+    for (uint i = 0; i < copied && i < count; i++) {
+      var p = profiles[i];
+      if ((p.dwFlags & 0x1) != 0 && (p.dwFlags & 0x2) == 0) {
+        return string.Format("0x{0:X4}:{1}{2}", p.langid,
+            p.clsid == Guid.Empty ? "0x" + p.dwSubstituteLayout.ToString("X8")
+                                  : p.clsid.ToString("B").ToUpperInvariant(),
+            p.clsid == Guid.Empty ? "" : p.guidProfile.ToString("B").ToUpperInvariant());
+      }
+    }
+    return "";
+  }
+}
+'@
+  }
+  $subornoItem = "0x0409:" + $script:SubornoClsid + $script:SubornoProfileGuid
+  $usItem = "0x0409:0x00000409"
+  $key = "HKCU:\Software\Suborno"
+  # Leg 1: stale legacy marker + US default (post-uninstall state), then a
+  # fresh host start (upgrade) must repair the default to exact Suborno.
+  Stop-SubornoTopbarHost
+  if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
+    throw "Marker regression setup: could not set US layout as default."
+  }
+  Set-ItemProperty -LiteralPath $key -Name "DefaultTipConfigured" -Value 1 -Type DWord
+  Start-SubornoTopbarHost
+  Start-Sleep -Seconds 3
+  $defaultAfterUpgrade = [SubornoDefaultTipProbe]::DefaultItem()
+  if($defaultAfterUpgrade -cne $subornoItem) {
+    throw "Marker regression: stale DefaultTipConfigured=1 with US default was not repaired on upgrade startup; default is '$defaultAfterUpgrade', expected exact '$subornoItem'."
+  }
+  $markerAfterUpgrade = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipConfigured").DefaultTipConfigured
+  if($markerAfterUpgrade -eq 1) {
+    throw "Marker regression: DefaultTipConfigured was not rewritten to the current version generation after repair."
+  }
+  $report.Add("[PASS] Default-TIP marker upgrade: stale marker=1 + US default repaired to exact Suborno default on startup; marker rewritten to generation $markerAfterUpgrade.")
+  # Leg 2: same version, user deliberately chooses US default; automatic
+  # startup must respect it and not force Suborno back.
+  Stop-SubornoTopbarHost
+  if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
+    throw "Marker regression setup: could not set US layout as user-chosen default."
+  }
+  Start-SubornoTopbarHost
+  Start-Sleep -Seconds 3
+  $defaultAfterUserChoice = [SubornoDefaultTipProbe]::DefaultItem()
+  if($defaultAfterUserChoice -cne $usItem) {
+    throw "Marker regression: same-version user default choice was overridden on startup; default is '$defaultAfterUserChoice', expected '$usItem'."
+  }
+  $report.Add("[PASS] Default-TIP marker same-version: deliberate user US default respected on startup (no forced repair).")
+  # Restore Suborno default via explicit layout selection for later steps.
+  $avro = $profiles | Where-Object { $_.Name -eq "Avro Phonetic" } | Select-Object -First 1
+  Activate-Profile $avro
+  $restored = [SubornoDefaultTipProbe]::DefaultItem()
+  if($restored -cne $subornoItem) {
+    throw "Marker regression cleanup: explicit layout selection did not restore exact Suborno default; default is '$restored'."
+  }
+  return "PASS"
+}
+
 function Find-WordExe {
   $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
   $paths=@(
@@ -1813,6 +1905,9 @@ try {
     } elseif($perAppStatus -ne "PASS") {
       throw "Per-app foreground activation returned $perAppStatus."
     }
+    Write-TopbarProgress "Default-TIP marker upgrade regression."
+    $markerStatus = Test-DefaultTipMarkerUpgrade
+    if($markerStatus -ne "PASS") { throw "Default-TIP marker upgrade regression returned $markerStatus." }
     Assert-SingleProfileRegistration
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
     $report.Add("[BLOCKED] Firefox full-sentence - test removed by user decision; Chrome and Edge provide browser typing proof.")

@@ -186,6 +186,17 @@ struct LayoutOrTipProfile {
 
 constexpr DWORD kLotDefault = 0x0001;
 constexpr DWORD kLotDisabled = 0x0002;
+// DefaultTipConfigured stores the app-version generation for which the
+// default-TIP preference was last applied, not a plain boolean. Legacy
+// builds wrote 1; that value never equals a real generation, so an
+// upgrade/reinstall over a stale marker repairs the default exactly once
+// (the proven real-PC failure: uninstall restored the US default but the
+// marker survived, and every later automatic path respected it forever).
+// Within the same version generation the marker matches and a later
+// deliberate user choice of another default is respected.
+constexpr DWORD kDefaultTipConfiguredGeneration =
+    (static_cast<DWORD>(SUBORNO_VERSION_MAJOR) << 16) |
+    (static_cast<DWORD>(SUBORNO_VERSION_MINOR) << 8) | static_cast<DWORD>(SUBORNO_VERSION_PATCH);
 constexpr wchar_t kPreviousDefaultInputMethod[] = L"PreviousDefaultInputMethod";
 constexpr wchar_t kPreviousInputConfiguration[] = L"PreviousInputConfiguration";
 
@@ -449,16 +460,19 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
   bool isDefault = SubornoIsAlreadyDefaultTip(profiles);
   if (!isDefault && !explicitUserAction) {
     // User-preference preservation: default selection is an installation
-    // preference applied once (until the configured marker below is set)
-    // or an explicit user action (layout/mode selection). Once Suborno
-    // has been configured as default, a later non-default state means the
-    // user deliberately chose another input method; automatic startup /
-    // foreground verification must not silently force Suborno back.
+    // preference applied once per app-version generation (see
+    // kDefaultTipConfiguredGeneration) or by an explicit user action
+    // (layout/mode selection). When the marker already holds the current
+    // generation, a later non-default state means the user deliberately
+    // chose another input method; automatic startup / foreground
+    // verification must not silently force Suborno back. A stale marker
+    // (legacy 1, or an older version) means this install has not applied
+    // its preference yet, so repair proceeds once below.
     DWORD configured = 0;
     DWORD bytes = sizeof(configured);
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured",
                      RRF_RT_REG_DWORD, nullptr, &configured, &bytes) == ERROR_SUCCESS &&
-        configured != 0) {
+        configured == kDefaultTipConfiguredGeneration) {
       FreeLibrary(inputDll);
       return false; // Respect the user's later choice; not an error to repair.
     }
@@ -539,13 +553,21 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
           // (EnsureSubornoProfileEnabledForUser / GetActiveProfile).
           isDefault = allPreserved(after) && SubornoIsAlreadyDefaultTip(after);
           if (isDefault) {
-            const DWORD configured = 1;
+            const DWORD configured = kDefaultTipConfiguredGeneration;
             RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured",
                             REG_DWORD, &configured, sizeof(configured));
           }
         }
       }
     }
+  }
+  if (isDefault) {
+    // Record the current generation even when Suborno was already the
+    // default, so a deliberate later user choice in this version is
+    // respected by the automatic paths above.
+    const DWORD configured = kDefaultTipConfiguredGeneration;
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured", REG_DWORD,
+                    &configured, sizeof(configured));
   }
   FreeLibrary(inputDll);
   return isDefault;

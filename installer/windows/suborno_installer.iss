@@ -801,8 +801,20 @@ begin
           '"' + ExpandConstant('{app}') + '" --restore-default-input',
           '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
      (ResultCode = 0) then
+  begin
+    { The default was restored, so the captured pre-Suborno state and the
+      configured marker must not survive: a stale DefaultTipConfigured
+      made every later reinstall respect the restored US default forever
+      (fresh Notepad typed Roman). User settings under Software\Suborno
+      are otherwise preserved. }
+    RegDeleteValue(HKCU64, 'Software\Suborno', 'DefaultTipConfigured');
+    RegDeleteValue(HKCU64, 'Software\Suborno',
+      'PreviousDefaultInputMethod');
+    RegDeleteValue(HKCU64, 'Software\Suborno',
+      'PreviousInputConfiguration');
     Log('Restored the US layout as the default input method and disabled ' +
-        'the Suborno TIP for uninstall.')
+        'the Suborno TIP for uninstall.');
+  end
   else
     Log('WARNING: Could not restore the default input method before ' +
         'uninstall; exit code ' + IntToStr(ResultCode) + '.');
