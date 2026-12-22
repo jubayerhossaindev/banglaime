@@ -80,7 +80,8 @@ private:
   RECT rcLayoutPills_[5]{};
   RECT rcAddRuleBtn_{};
   RECT rcUseLayoutBtn_{};
-  int hoverId_ = 0;  // 1 close, 10..14 pills, 20 add rule, 21 set active
+  int hoverId_ = 0; // 1 close, 10..14 pills, 20 add rule, 21 set active
+  int pressedId_ = 0;
   int focusId_ = 30; // accessibility id of the focused control
   bool focusRingVisible_ = false;
   bool dragging_ = false;

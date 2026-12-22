@@ -1,5 +1,7 @@
 # 02 — Folder Structure Audit
 
+> **Archive নোট (২২ ডিসেম্বর ২০২৬):** এই নথি ১৪ ডিসেম্বর ২০২৬-এর audit snapshot। তখনকার tree-তে থাকা legacy প্রকল্প ও নামের উল্লেখ ঐতিহাসিক evidence হিসেবে রাখা হয়েছে; বর্তমান পণ্য **Suborno IME**, এবং এই উল্লেখগুলো বর্তমান architecture, কোডের উৎস বা attribution-এর দাবি নয়। নির্দিষ্ট file path/script নাম যাচাইযোগ্যতার জন্য অপরিবর্তিত; বাধ্যতামূলক license/attribution নথি এই হালনাগাদে ছোঁয়া হয়নি।
+
 | বর্তমান path | বর্তমান কাজ / evidence | সিদ্ধান্ত |
 |---|---|---|
 | `src/engine/` | Portable Unicode, transliteration, dictionary, layout ও IME state; CMake `suborno_engine` target | Canonical engine; নতুন top-level `engine/`-এ স্থানান্তর |

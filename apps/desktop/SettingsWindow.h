@@ -13,6 +13,7 @@
 
 #include "../../src/core/common/Types.h"
 #include "AppController.h"
+#include "ThemeDraw.h"
 
 #include <vector>
 
@@ -52,6 +53,11 @@ private:
   void SetFocusZone(int zoneId, bool keyboard);
   bool OnKeyDown(WPARAM key);
   void OnMouseMove(POINT pt);
+  // Idle-dimming sliders are disabled while idle dimming is off:
+  // painted with the disabled tokens, skipped by keyboard focus,
+  // and reported enabled=false through UIA.
+  bool IsZoneDisabled(int zoneId) const;
+  void RefreshTooltips();
   void OnLButtonUp(POINT pt);
   void UpdateSliderFromPoint(int zoneId, POINT pt);
   void OpenDropdown(int dropdownId, const RECT &boxRc);
@@ -71,6 +77,8 @@ private:
   suborno::engine::SettingsState draft_;
   bool draftAutoStart_ = false;
   int hoverZoneId_ = 0;
+  int pressedZoneId_ = 0;
+  draw::HoverTooltip tooltip_;
   int focusZoneId_ = 0;
   bool focusRingVisible_ = false;
   int openDropdownId_ = 0;

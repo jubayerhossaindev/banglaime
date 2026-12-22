@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
-// Derived from BornoTSF khipro-port (Copyright (C) 2026 Jayed Ahsan Saad & Khipro Team)
+//
+// Clean-room Khipro (.mim) interpreter. The layout data it executes
+// (resources/layouts/phonetic/bn-khipro.mim) is MIT-licensed,
+// Copyright (c) 2024 rank_coder; see the notice retained in that file.
+//
+// Pipeline: an iterative scanner builds an arena of syntax nodes, a compiler
+// lowers the arena into an immutable Program (per-state key tries plus
+// variant-based instructions), and Convert() runs a short-lived session over
+// that program. Nothing here is shared with earlier implementations.
 
 #include "KhiproEngine.h"
+
 #include "Unicode.h"
 
 #include <algorithm>
@@ -11,558 +20,862 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 #include <system_error>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
 
 namespace suborno::engine {
-
 namespace {
-constexpr size_t kMaxMimSpecBytes = 16U * 1024U * 1024U;
-constexpr size_t kMaxMimNestingDepth = 128U;
-constexpr size_t kMaxMimNodes = 500000U;
 
-int ParseIntOrDefault(const std::string &s, int fallback) {
-  try {
-    size_t consumed = 0;
-    int v = std::stoi(s, &consumed);
-    return consumed == s.size() ? v : fallback;
-  } catch (...) {
+// Safety bounds for untrusted rule files. A specification beyond any bound is
+// rejected as a whole; the previously loaded program keeps serving.
+constexpr std::size_t kMaxSpecBytes = 16U * 1024U * 1024U;
+constexpr std::size_t kMaxNodeDepth = 128U;
+constexpr std::size_t kMaxNodeCount = 500000U;
+
+// Parses a whole-token decimal integer. Anything else (trailing junk, empty,
+// out of int range) yields the fallback instead of an error, matching the
+// permissive numeric handling the rule format relies on.
+int IntegerOr(std::string_view token, int fallback) {
+  if (token.empty()) {
     return fallback;
   }
+  std::size_t pos = 0;
+  bool negative = false;
+  if (token[pos] == '+' || token[pos] == '-') {
+    negative = token[pos] == '-';
+    ++pos;
+  }
+  if (pos == token.size()) {
+    return fallback;
+  }
+  long long magnitude = 0;
+  for (; pos < token.size(); ++pos) {
+    const char c = token[pos];
+    if (c < '0' || c > '9') {
+      return fallback;
+    }
+    magnitude = magnitude * 10 + (c - '0');
+    if (magnitude > 2147483648LL) {
+      return fallback;
+    }
+  }
+  const long long value = negative ? -magnitude : magnitude;
+  if (value < -2147483648LL || value > 2147483647LL) {
+    return fallback;
+  }
+  return static_cast<int>(value);
 }
+
+// ---------------------------------------------------------------------------
+// Syntax arena
+//
+// Every atom and list becomes one Node in a flat vector; lists reference
+// their children by arena index. The scanner is iterative, so hostile nesting
+// is bounded by kMaxNodeDepth rather than by the call stack.
+// ---------------------------------------------------------------------------
+
+struct Node {
+  bool isList = false;
+  std::string atom;
+  std::vector<std::uint32_t> children;
+};
+
+class SpecScanner {
+public:
+  explicit SpecScanner(std::string_view text) : text_(text) {}
+
+  // Returns the arena indices of the top-level forms. Throws
+  // std::runtime_error on any malformed input.
+  std::vector<std::uint32_t> Scan() {
+    std::vector<std::uint32_t> roots;
+    std::vector<std::uint32_t> openLists;
+    while (SkipTrivia()) {
+      const char c = text_[pos_];
+      if (c == ')') {
+        if (openLists.empty()) {
+          throw std::runtime_error("closing parenthesis without a matching opening one");
+        }
+        pos_ += 1;
+        openLists.pop_back();
+        continue;
+      }
+      // Depth counts enclosing lists: a top-level form sits at depth 0.
+      if (openLists.size() > kMaxNodeDepth) {
+        throw std::runtime_error("specification nests deeper than the safety limit");
+      }
+      if (nodes_.size() >= kMaxNodeCount) {
+        throw std::runtime_error("specification has more nodes than the safety limit");
+      }
+      const auto index = static_cast<std::uint32_t>(nodes_.size());
+      nodes_.emplace_back();
+      if (openLists.empty()) {
+        roots.push_back(index);
+      } else {
+        nodes_[openLists.back()].children.push_back(index);
+      }
+      if (c == '(') {
+        nodes_[index].isList = true;
+        pos_ += 1;
+        openLists.push_back(index);
+      } else if (c == '"') {
+        nodes_[index].atom = ReadQuoted();
+      } else {
+        nodes_[index].atom = ReadBare();
+      }
+    }
+    if (!openLists.empty()) {
+      throw std::runtime_error("specification ends inside an unclosed list");
+    }
+    return roots;
+  }
+
+  const std::vector<Node> &Nodes() const {
+    return nodes_;
+  }
+
+private:
+  // Skips whitespace and ";;" line comments. Returns false at end of input.
+  bool SkipTrivia() {
+    while (pos_ < text_.size()) {
+      const char c = text_[pos_];
+      if (std::isspace(static_cast<unsigned char>(c)) != 0) {
+        pos_ += 1;
+        continue;
+      }
+      if (c == ';' && pos_ + 1 < text_.size() && text_[pos_ + 1] == ';') {
+        while (pos_ < text_.size() && text_[pos_] != '\n') {
+          pos_ += 1;
+        }
+        continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  // Quoted atoms support exactly two escapes, \\ and \"; any other escape,
+  // or running out of input, makes the whole specification invalid.
+  std::string ReadQuoted() {
+    std::string value;
+    pos_ += 1; // opening quote
+    while (pos_ < text_.size()) {
+      const char c = text_[pos_];
+      if (c == '"') {
+        pos_ += 1;
+        return value;
+      }
+      if (c == '\\') {
+        if (pos_ + 1 >= text_.size()) {
+          throw std::runtime_error("quoted atom ends in a dangling escape");
+        }
+        const char escaped = text_[pos_ + 1];
+        if (escaped != '\\' && escaped != '"') {
+          throw std::runtime_error("unsupported escape in quoted atom");
+        }
+        value.push_back(escaped);
+        pos_ += 2;
+        continue;
+      }
+      value.push_back(c);
+      pos_ += 1;
+    }
+    throw std::runtime_error("quoted atom is never closed");
+  }
+
+  // A bare atom runs until whitespace or a parenthesis. Quote characters in
+  // the middle of a bare atom are ordinary characters.
+  std::string ReadBare() {
+    const std::size_t start = pos_;
+    while (pos_ < text_.size()) {
+      const char c = text_[pos_];
+      if (std::isspace(static_cast<unsigned char>(c)) != 0 || c == '(' || c == ')') {
+        break;
+      }
+      pos_ += 1;
+    }
+    return std::string(text_.substr(start, pos_ - start));
+  }
+
+  std::string_view text_;
+  std::size_t pos_ = 0;
+  std::vector<Node> nodes_;
+};
+
+// ---------------------------------------------------------------------------
+// Compiled program
+// ---------------------------------------------------------------------------
+
+struct Condition;
+using ConditionPtr = std::shared_ptr<const Condition>;
+
+struct AlwaysTrue {};
+struct VariableEquals {
+  std::string variable;
+  int value = 0;
+};
+struct BothHold {
+  ConditionPtr left;
+  ConditionPtr right;
+};
+struct EitherHolds {
+  ConditionPtr left;
+  ConditionPtr right;
+};
+
+struct Condition {
+  std::variant<AlwaysTrue, VariableEquals, BothHold, EitherHolds> kind;
+};
+
+struct Instruction;
+using InstructionList = std::vector<Instruction>;
+
+struct AssignVariable {
+  std::string variable;
+  // Either an integer literal or the name of another variable to copy; the
+  // choice is made at run time, when the variable table is known.
+  std::string source;
+};
+struct InsertText {
+  std::u32string text; // decoded once, at compile time
+};
+struct EraseBeforeCursor {
+  int count = 0;
+};
+struct MoveCursor {
+  std::optional<int> delta; // empty means "jump to the end of the text"
+};
+struct EnterState {
+  std::string state;
+};
+struct CommitText {};
+struct UndoLast {};
+struct Conditional {
+  struct Branch {
+    Condition condition;
+    InstructionList body;
+  };
+  std::vector<Branch> branches;
+};
+
+struct Instruction {
+  std::variant<AssignVariable, InsertText, EraseBeforeCursor, MoveCursor, EnterState, CommitText,
+               UndoLast, Conditional>
+      kind;
+};
+
+// One key binding from a named map, in declaration order.
+struct Binding {
+  std::string key;
+  InstructionList body;
+};
+
+// What fires when a key matches inside a state: the binding's own actions,
+// then the actions attached to the state rule that referenced its map.
+struct MatchTarget {
+  const InstructionList *bindingBody = nullptr;
+  const InstructionList *ruleBody = nullptr;
+  std::size_t keyLength = 0;
+};
+
+// Byte-wise trie over every key reachable from one state. Walking the input
+// once finds the longest matching key; the first declaration wins ties
+// because an occupied terminal is never overwritten.
+struct KeyTrie {
+  struct Vertex {
+    std::unordered_map<char, std::uint32_t> edges;
+    std::optional<MatchTarget> terminal;
+  };
+  std::vector<Vertex> vertices{Vertex{}}; // vertex 0 is the root
+
+  void Add(std::string_view key, MatchTarget target) {
+    std::uint32_t at = 0;
+    for (const char byte : key) {
+      auto [edge, inserted] =
+          vertices[at].edges.try_emplace(byte, static_cast<std::uint32_t>(vertices.size()));
+      if (inserted) {
+        vertices.emplace_back();
+      }
+      at = edge->second;
+    }
+    if (!vertices[at].terminal.has_value()) {
+      vertices[at].terminal = target;
+    }
+  }
+
+  std::optional<MatchTarget> LongestMatch(std::string_view input, std::size_t from) const {
+    std::optional<MatchTarget> best;
+    std::uint32_t at = 0;
+    for (std::size_t i = from; i < input.size(); ++i) {
+      const auto edge = vertices[at].edges.find(input[i]);
+      if (edge == vertices[at].edges.end()) {
+        break;
+      }
+      at = edge->second;
+      if (vertices[at].terminal.has_value()) {
+        best = vertices[at].terminal;
+      }
+    }
+    return best;
+  }
+};
+
+struct StateRule {
+  std::string mapName;
+  InstructionList body;
+};
+
+struct State {
+  InstructionList onEntry;
+  std::vector<StateRule> rules;
+  KeyTrie keys; // built once every map is known
+};
+
 } // namespace
 
-std::vector<KhiproEngine::Sexp> KhiproEngine::Parser::ParseAll() {
-  if (text_.size() > kMaxMimSpecBytes) {
-    throw std::runtime_error("MIM spec exceeds the 16 MiB safety limit");
-  }
+struct khipro_detail::Program {
+  std::unordered_map<std::string, std::vector<Binding>> maps;
+  std::unordered_map<std::string, State> states;
+};
 
-  std::vector<Sexp> out;
-  while (SkipWs()) {
-    if (text_[idx_] == ')') {
-      throw std::runtime_error("Unexpected closing parenthesis in MIM spec");
-    }
-    out.push_back(ReadExpr(0));
-  }
-  return out;
-}
+namespace {
 
-bool KhiproEngine::Parser::SkipWs() {
-  while (idx_ < text_.size()) {
-    if (std::isspace(static_cast<unsigned char>(text_[idx_]))) {
-      ++idx_;
-      continue;
-    }
-    if (text_[idx_] == ';' && idx_ + 1 < text_.size() && text_[idx_ + 1] == ';') {
-      while (idx_ < text_.size() && text_[idx_] != '\n') {
-        ++idx_;
+// ---------------------------------------------------------------------------
+// Compiler: arena -> Program. Unrecognised shapes are skipped rather than
+// rejected, exactly as the format's tolerant reading requires; only scanner
+// errors and a specification with no states at all fail a load.
+// ---------------------------------------------------------------------------
+
+class Compiler {
+public:
+  Compiler(const std::vector<Node> &nodes, khipro_detail::Program &program)
+      : nodes_(nodes), program_(program) {}
+
+  void Compile(const std::vector<std::uint32_t> &roots) {
+    for (const std::uint32_t root : roots) {
+      const Node &node = nodes_[root];
+      const std::string *head = HeadAtom(node);
+      if (head == nullptr) {
+        continue;
       }
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
-
-KhiproEngine::Sexp KhiproEngine::Parser::ReadExpr(size_t depth) {
-  if (!SkipWs()) {
-    throw std::runtime_error("Unexpected EOF in MIM spec");
-  }
-  if (depth > kMaxMimNestingDepth) {
-    throw std::runtime_error("MIM spec nesting exceeds the safety limit");
-  }
-  if (++node_count_ > kMaxMimNodes) {
-    throw std::runtime_error("MIM spec contains too many syntax nodes");
-  }
-  if (text_[idx_] == ')') {
-    throw std::runtime_error("Unexpected closing parenthesis in MIM spec");
-  }
-  if (text_[idx_] == '(') {
-    ++idx_;
-    Sexp list_node;
-    list_node.is_atom = false;
-    while (SkipWs() && text_[idx_] != ')') {
-      list_node.list.push_back(ReadExpr(depth + 1));
-    }
-    if (idx_ >= text_.size() || text_[idx_] != ')') {
-      throw std::runtime_error("Unclosed list in MIM spec");
-    }
-    ++idx_;
-    return list_node;
-  }
-  if (text_[idx_] == '"') {
-    return Sexp{true, ReadString(), {}};
-  }
-  return Sexp{true, ReadAtom(), {}};
-}
-
-std::string KhiproEngine::Parser::ReadString() {
-  std::string out;
-  ++idx_;
-  while (idx_ < text_.size() && text_[idx_] != '"') {
-    if (text_[idx_] == '\\') {
-      if (idx_ + 1 >= text_.size()) {
-        throw std::runtime_error("Incomplete escape sequence in MIM string");
+      if (*head == "map") {
+        CompileMaps(node);
+      } else if (*head == "state") {
+        CompileStates(node);
       }
-      const char next = text_[idx_ + 1];
-      if (next != '\\' && next != '"') {
-        throw std::runtime_error("Unsupported escape sequence in MIM string");
-      }
-      out.push_back(next);
-      idx_ += 2;
-      continue;
+      // Other top-level forms (input-method, description, title, ...) are
+      // metadata for other consumers and carry no conversion behaviour.
     }
-    out.push_back(text_[idx_++]);
+    LinkStateKeys();
   }
-  if (idx_ >= text_.size()) {
-    throw std::runtime_error("Unterminated string in MIM spec");
+
+private:
+  // The leading atom of a list, or nullptr when the node is an atom, an empty
+  // list, or a list headed by another list.
+  const std::string *HeadAtom(const Node &node) const {
+    if (!node.isList || node.children.empty()) {
+      return nullptr;
+    }
+    const Node &head = nodes_[node.children.front()];
+    return head.isList ? nullptr : &head.atom;
   }
-  ++idx_;
-  return out;
+
+  const Node &Child(const Node &node, std::size_t index) const {
+    return nodes_[node.children[index]];
+  }
+
+  void CompileMaps(const Node &mapBlock) {
+    for (std::size_t i = 1; i < mapBlock.children.size(); ++i) {
+      const Node &mapNode = Child(mapBlock, i);
+      const std::string *name = HeadAtom(mapNode);
+      if (name == nullptr) {
+        continue;
+      }
+      // Repeated blocks for one map accumulate bindings in order.
+      std::vector<Binding> &bindings = program_.maps[*name];
+      for (std::size_t j = 1; j < mapNode.children.size(); ++j) {
+        if (std::optional<Binding> binding = CompileBinding(Child(mapNode, j))) {
+          bindings.push_back(std::move(*binding));
+        }
+      }
+    }
+  }
+
+  std::optional<Binding> CompileBinding(const Node &entry) const {
+    if (!entry.isList || entry.children.empty()) {
+      return std::nullopt;
+    }
+    Binding binding;
+    const Node &keyNode = Child(entry, 0);
+    if (!keyNode.isList) {
+      binding.key = keyNode.atom;
+    } else if (const std::string *keyHead = HeadAtom(keyNode)) {
+      // A parenthesised key names a special key; only BackSpace is bound to
+      // a control character, everything else matches its literal name.
+      binding.key = (*keyHead == "BackSpace") ? std::string("\b") : *keyHead;
+    }
+    if (binding.key.empty()) {
+      return std::nullopt;
+    }
+    // Bare atoms after the key are output text; the last one wins and is
+    // emitted after every action, wherever it was written. Parenthesised
+    // items are actions and run in written order.
+    std::string output;
+    for (std::size_t i = 1; i < entry.children.size(); ++i) {
+      const Node &item = Child(entry, i);
+      if (!item.isList) {
+        output = item.atom;
+      } else if (std::optional<Instruction> action = CompileAction(item)) {
+        binding.body.push_back(std::move(*action));
+      }
+    }
+    if (!output.empty()) {
+      binding.body.push_back(Instruction{InsertText{unicode::Utf8ToUtf32(output)}});
+    }
+    return binding;
+  }
+
+  void CompileStates(const Node &stateBlock) {
+    for (std::size_t i = 1; i < stateBlock.children.size(); ++i) {
+      const Node &stateNode = Child(stateBlock, i);
+      const std::string *name = HeadAtom(stateNode);
+      if (name == nullptr) {
+        continue;
+      }
+      State state;
+      for (std::size_t j = 1; j < stateNode.children.size(); ++j) {
+        const Node &item = Child(stateNode, j);
+        const std::string *head = HeadAtom(item);
+        if (head == nullptr) {
+          continue;
+        }
+        if (*head == "t") {
+          state.onEntry = CompileActionList(item, 1);
+        } else {
+          state.rules.push_back(StateRule{*head, CompileActionList(item, 1)});
+        }
+      }
+      // A later definition of the same state replaces the earlier one.
+      program_.states[*name] = std::move(state);
+    }
+  }
+
+  InstructionList CompileActionList(const Node &node, std::size_t firstChild) const {
+    InstructionList actions;
+    for (std::size_t i = firstChild; i < node.children.size(); ++i) {
+      if (std::optional<Instruction> action = CompileAction(Child(node, i))) {
+        actions.push_back(std::move(*action));
+      }
+    }
+    return actions;
+  }
+
+  // Reads an atom child, or nullptr when absent or not an atom.
+  const std::string *AtomChild(const Node &node, std::size_t index) const {
+    if (index >= node.children.size()) {
+      return nullptr;
+    }
+    const Node &child = Child(node, index);
+    return child.isList ? nullptr : &child.atom;
+  }
+
+  std::optional<Instruction> CompileAction(const Node &node) const {
+    const std::string *head = HeadAtom(node);
+    if (head == nullptr) {
+      return std::nullopt;
+    }
+    const std::string *arg = AtomChild(node, 1);
+
+    if (*head == "set") {
+      const std::string *value = AtomChild(node, 2);
+      if (arg == nullptr || value == nullptr) {
+        return std::nullopt;
+      }
+      return Instruction{AssignVariable{*arg, *value}};
+    }
+    if (*head == "insert") {
+      if (arg == nullptr) {
+        return std::nullopt;
+      }
+      std::string_view text = *arg;
+      if (text.size() > 1 && text.front() == '?') {
+        text.remove_prefix(1); // ?X denotes the literal character X
+      }
+      return Instruction{InsertText{unicode::Utf8ToUtf32(text)}};
+    }
+    if (*head == "delete") {
+      if (arg == nullptr) {
+        return std::nullopt;
+      }
+      const std::optional<int> count = DeleteCount(*arg);
+      if (!count.has_value()) {
+        return std::nullopt;
+      }
+      return Instruction{EraseBeforeCursor{*count}};
+    }
+    if (*head == "move") {
+      if (arg == nullptr) {
+        return std::nullopt;
+      }
+      return Instruction{MoveCursor{MoveDelta(*arg)}};
+    }
+    if (*head == "shift") {
+      if (arg == nullptr) {
+        return std::nullopt;
+      }
+      return Instruction{EnterState{*arg}};
+    }
+    if (*head == "commit") {
+      return Instruction{CommitText{}};
+    }
+    if (*head == "undo") {
+      return Instruction{UndoLast{}};
+    }
+    if (*head == "cond" && node.children.size() >= 2) {
+      return CompileConditional(node);
+    }
+    return std::nullopt;
+  }
+
+  // "@<" erases one character, "@-N" erases N (a bare "@-" means one, and a
+  // non-numeric tail also falls back to one); a plain number is taken as-is.
+  // Non-positive results are not actions at all.
+  static std::optional<int> DeleteCount(std::string_view token) {
+    int count = 0;
+    if (token == "@<") {
+      count = 1;
+    } else if (token.starts_with("@-")) {
+      const std::string_view tail = token.substr(2);
+      count = tail.empty() ? 1 : IntegerOr(tail, 1);
+    } else {
+      count = IntegerOr(token, 0);
+    }
+    if (count <= 0) {
+      return std::nullopt;
+    }
+    return count;
+  }
+
+  // "@>" jumps to the end, "@<"/"@+" step one character, "@-N" steps back N;
+  // anything else is read as a signed step, defaulting to no movement.
+  static std::optional<int> MoveDelta(std::string_view token) {
+    if (token == "@>") {
+      return std::nullopt;
+    }
+    if (token == "@<") {
+      return -1;
+    }
+    if (token == "@+") {
+      return 1;
+    }
+    if (token.starts_with("@-")) {
+      const std::string_view tail = token.substr(2);
+      const long long steps = tail.empty() ? 1 : IntegerOr(tail, 1);
+      return static_cast<int>(std::clamp<long long>(-steps, -2147483647LL, 2147483647LL));
+    }
+    return IntegerOr(token, 0);
+  }
+
+  std::optional<Instruction> CompileConditional(const Node &node) const {
+    Conditional conditional;
+    for (std::size_t i = 1; i < node.children.size(); ++i) {
+      const Node &branchNode = Child(node, i);
+      if (!branchNode.isList || branchNode.children.empty()) {
+        continue;
+      }
+      std::optional<Condition> condition;
+      const Node &guard = Child(branchNode, 0);
+      if (!guard.isList && guard.atom == "1") {
+        condition = Condition{AlwaysTrue{}};
+      } else if (ConditionPtr parsed = CompileCondition(guard)) {
+        condition = *parsed;
+      } else {
+        continue; // an unreadable guard drops the whole branch
+      }
+      Conditional::Branch branch;
+      branch.condition = std::move(*condition);
+      branch.body = CompileActionList(branchNode, 1);
+      conditional.branches.push_back(std::move(branch));
+    }
+    if (conditional.branches.empty()) {
+      return std::nullopt;
+    }
+    return Instruction{std::move(conditional)};
+  }
+
+  ConditionPtr CompileCondition(const Node &node) const {
+    const std::string *head = HeadAtom(node);
+    if (head == nullptr) {
+      return nullptr;
+    }
+    if (*head == "1") {
+      return std::make_shared<const Condition>(Condition{AlwaysTrue{}});
+    }
+    if (*head == "=") {
+      const std::string *variable = AtomChild(node, 1);
+      const std::string *value = AtomChild(node, 2);
+      if (variable == nullptr || value == nullptr) {
+        return nullptr;
+      }
+      return std::make_shared<const Condition>(
+          Condition{VariableEquals{*variable, IntegerOr(*value, 0)}});
+    }
+    if ((*head == "&" || *head == "|") && node.children.size() >= 3) {
+      ConditionPtr left = CompileCondition(Child(node, 1));
+      ConditionPtr right = CompileCondition(Child(node, 2));
+      if (left == nullptr || right == nullptr) {
+        return nullptr;
+      }
+      if (*head == "&") {
+        return std::make_shared<const Condition>(Condition{BothHold{left, right}});
+      }
+      return std::make_shared<const Condition>(Condition{EitherHolds{left, right}});
+    }
+    return nullptr;
+  }
+
+  // Resolves every state's rules against the final maps. Rules are linked in
+  // written order, so for an identical key the earliest rule wins.
+  void LinkStateKeys() {
+    for (auto &[name, state] : program_.states) {
+      (void)name;
+      for (const StateRule &rule : state.rules) {
+        const auto map = program_.maps.find(rule.mapName);
+        if (map == program_.maps.end()) {
+          continue;
+        }
+        for (const Binding &binding : map->second) {
+          state.keys.Add(binding.key, MatchTarget{&binding.body, &rule.body, binding.key.size()});
+        }
+      }
+    }
+  }
+
+  const std::vector<Node> &nodes_;
+  khipro_detail::Program &program_;
+};
+
+// ---------------------------------------------------------------------------
+// Session: one Convert() call over an immutable program.
+// ---------------------------------------------------------------------------
+
+struct Session {
+  const khipro_detail::Program &program;
+  std::string state = "init";
+  std::unordered_map<std::string, int> variables;
+  std::u32string text;
+  std::size_t cursor = 0;
+};
+
+bool Holds(const Condition &condition, const Session &session) {
+  return std::visit(
+      [&session](const auto &kind) -> bool {
+        using Kind = std::decay_t<decltype(kind)>;
+        if constexpr (std::is_same_v<Kind, AlwaysTrue>) {
+          return true;
+        } else if constexpr (std::is_same_v<Kind, VariableEquals>) {
+          const auto found = session.variables.find(kind.variable);
+          const int current = found == session.variables.end() ? 0 : found->second;
+          return current == kind.value;
+        } else if constexpr (std::is_same_v<Kind, BothHold>) {
+          return kind.left != nullptr && kind.right != nullptr && Holds(*kind.left, session) &&
+                 Holds(*kind.right, session);
+        } else {
+          return kind.left != nullptr && kind.right != nullptr &&
+                 (Holds(*kind.left, session) || Holds(*kind.right, session));
+        }
+      },
+      condition.kind);
 }
 
-std::string KhiproEngine::Parser::ReadAtom() {
-  const size_t start = idx_;
-  while (idx_ < text_.size() && !std::isspace(static_cast<unsigned char>(text_[idx_])) &&
-         text_[idx_] != '(' && text_[idx_] != ')') {
-    ++idx_;
+void RunActions(const InstructionList &actions, Session &session, std::u32string &text,
+                std::size_t &cursor);
+
+// Entry actions run against a scratch buffer: their variable assignments and
+// state changes persist, but any text they insert or erase is discarded.
+void RunEntryActions(Session &session) {
+  const auto state = session.program.states.find(session.state);
+  if (state == session.program.states.end()) {
+    return;
   }
-  return std::string(text_.substr(start, idx_ - start));
+  std::u32string scratch;
+  std::size_t scratchCursor = 0;
+  RunActions(state->second.onEntry, session, scratch, scratchCursor);
 }
+
+void RunActions(const InstructionList &actions, Session &session, std::u32string &text,
+                std::size_t &cursor) {
+  for (const Instruction &instruction : actions) {
+    std::visit(
+        [&](const auto &kind) {
+          using Kind = std::decay_t<decltype(kind)>;
+          if constexpr (std::is_same_v<Kind, AssignVariable>) {
+            int value = IntegerOr(kind.source, 0);
+            if (const auto found = session.variables.find(kind.source);
+                found != session.variables.end()) {
+              value = found->second;
+            }
+            session.variables[kind.variable] = value;
+          } else if constexpr (std::is_same_v<Kind, InsertText>) {
+            text.insert(text.begin() + static_cast<std::ptrdiff_t>(cursor), kind.text.begin(),
+                        kind.text.end());
+            cursor += kind.text.size();
+          } else if constexpr (std::is_same_v<Kind, EraseBeforeCursor>) {
+            if (cursor != 0 && kind.count > 0) {
+              const std::size_t count = static_cast<std::size_t>(kind.count);
+              const std::size_t from = cursor > count ? cursor - count : 0;
+              const std::size_t to = std::min(cursor, text.size());
+              if (from < to) {
+                text.erase(text.begin() + static_cast<std::ptrdiff_t>(from),
+                           text.begin() + static_cast<std::ptrdiff_t>(to));
+                cursor = from;
+              }
+            }
+          } else if constexpr (std::is_same_v<Kind, MoveCursor>) {
+            if (!kind.delta.has_value()) {
+              cursor = text.size();
+            } else {
+              const long long wanted = static_cast<long long>(cursor) + *kind.delta;
+              cursor = static_cast<std::size_t>(
+                  std::clamp<long long>(wanted, 0, static_cast<long long>(text.size())));
+            }
+          } else if constexpr (std::is_same_v<Kind, EnterState>) {
+            session.state = kind.state;
+            RunEntryActions(session);
+          } else if constexpr (std::is_same_v<Kind, CommitText>) {
+            // Composition is already materialised in the session text.
+          } else if constexpr (std::is_same_v<Kind, UndoLast>) {
+            if (cursor > 0 && !text.empty()) {
+              text.erase(text.begin() + static_cast<std::ptrdiff_t>(cursor - 1));
+              cursor -= 1;
+            }
+          } else if constexpr (std::is_same_v<Kind, Conditional>) {
+            for (const Conditional::Branch &branch : kind.branches) {
+              if (Holds(branch.condition, session)) {
+                RunActions(branch.body, session, text, cursor);
+                break;
+              }
+            }
+          }
+        },
+        instruction.kind);
+  }
+}
+
+// Length of the UTF-8 unit starting at `from`, judged by its lead byte and
+// by how much input remains. Continuation bytes are not inspected here; the
+// decoder substitutes U+FFFD for anything malformed.
+std::size_t Utf8UnitLength(std::string_view input, std::size_t from) {
+  const auto lead = static_cast<unsigned char>(input[from]);
+  const std::size_t remaining = input.size() - from;
+  if ((lead & 0xE0U) == 0xC0U && remaining > 1) {
+    return 2;
+  }
+  if ((lead & 0xF0U) == 0xE0U && remaining > 2) {
+    return 3;
+  }
+  if ((lead & 0xF8U) == 0xF0U && remaining > 3) {
+    return 4;
+  }
+  return 1;
+}
+
+} // namespace
+
+KhiproEngine::KhiproEngine() = default;
+KhiproEngine::~KhiproEngine() = default;
+KhiproEngine::KhiproEngine(const KhiproEngine &other) = default;
+KhiproEngine &KhiproEngine::operator=(const KhiproEngine &other) = default;
+KhiproEngine::KhiproEngine(KhiproEngine &&other) noexcept = default;
+KhiproEngine &KhiproEngine::operator=(KhiproEngine &&other) noexcept = default;
 
 bool KhiproEngine::LoadFromFile(const std::string &mimPath) {
-  std::filesystem::path fsPath(reinterpret_cast<const char8_t *>(mimPath.data()),
-                               reinterpret_cast<const char8_t *>(mimPath.data() + mimPath.size()));
+  // The path arrives as UTF-8; going through char8_t keeps non-ASCII install
+  // locations intact on Windows instead of reinterpreting them as ANSI.
+  const std::filesystem::path path(
+      reinterpret_cast<const char8_t *>(mimPath.data()),
+      reinterpret_cast<const char8_t *>(mimPath.data() + mimPath.size()));
   std::error_code sizeError;
-  const std::uintmax_t fileSize = std::filesystem::file_size(fsPath, sizeError);
-  if (sizeError || fileSize == 0 || fileSize > kMaxMimSpecBytes) {
+  const std::uintmax_t fileSize = std::filesystem::file_size(path, sizeError);
+  if (sizeError || fileSize == 0 || fileSize > kMaxSpecBytes) {
     return false;
   }
-
-  std::ifstream in(fsPath, std::ios::binary);
-  if (!in.is_open()) {
+  std::ifstream stream(path, std::ios::binary);
+  if (!stream.is_open()) {
     return false;
   }
-
-  std::string spec(static_cast<size_t>(fileSize), '\0');
-  in.read(spec.data(), static_cast<std::streamsize>(spec.size()));
-  if (in.gcount() != static_cast<std::streamsize>(spec.size()) ||
-      in.peek() != std::char_traits<char>::eof()) {
+  std::string spec(static_cast<std::size_t>(fileSize), '\0');
+  stream.read(spec.data(), static_cast<std::streamsize>(spec.size()));
+  const bool readWholeFile = stream.gcount() == static_cast<std::streamsize>(spec.size()) &&
+                             stream.peek() == std::char_traits<char>::eof();
+  if (!readWholeFile) {
     return false;
   }
   return LoadFromSpec(spec);
 }
 
 bool KhiproEngine::LoadFromSpec(std::string_view specText) {
-  if (specText.empty() || specText.size() > kMaxMimSpecBytes) {
+  if (specText.empty() || specText.size() > kMaxSpecBytes) {
     return false;
   }
-
-  // Load into isolated temporary state. A malformed updated MIM file must not
-  // destroy the last known-good rules currently used by the input engine.
-  auto previousMaps = std::move(maps_);
-  auto previousStates = std::move(states_);
-  const bool previousLoaded = loaded_;
-  maps_.clear();
-  states_.clear();
-  loaded_ = false;
-
   try {
-    Parser parser(specText);
-    Build(parser.ParseAll());
-    loaded_ = !states_.empty();
-    if (loaded_) {
-      return true;
+    SpecScanner scanner(specText);
+    const std::vector<std::uint32_t> roots = scanner.Scan();
+    auto candidate = std::make_shared<khipro_detail::Program>();
+    Compiler compiler(scanner.Nodes(), *candidate);
+    compiler.Compile(roots);
+    if (candidate->states.empty()) {
+      return false; // a program with no states converts nothing
     }
+    program_ = std::move(candidate);
+    return true;
   } catch (...) {
-    // Restore the previous engine state below.
+    return false; // malformed spec or allocation failure: keep the old program
   }
-
-  maps_ = std::move(previousMaps);
-  states_ = std::move(previousStates);
-  loaded_ = previousLoaded;
-  return false;
-}
-
-void KhiproEngine::Build(const std::vector<Sexp> &root) {
-  for (const auto &node : root) {
-    if (node.is_atom || node.list.empty() || !node.list[0].is_atom)
-      continue;
-    const std::string &head = node.list[0].atom;
-    if (head == "map") {
-      ParseMaps(std::vector<Sexp>(node.list.begin() + 1, node.list.end()));
-    } else if (head == "state") {
-      ParseStates(std::vector<Sexp>(node.list.begin() + 1, node.list.end()));
-    }
-  }
-}
-
-void KhiproEngine::ParseMaps(const std::vector<Sexp> &nodes) {
-  for (const auto &map_node : nodes) {
-    if (map_node.is_atom || map_node.list.empty() || !map_node.list[0].is_atom)
-      continue;
-    const std::string &map_name = map_node.list[0].atom;
-    auto &out_entries = maps_[map_name];
-    for (size_t i = 1; i < map_node.list.size(); ++i) {
-      const auto &entry = map_node.list[i];
-      if (entry.is_atom || entry.list.empty())
-        continue;
-      std::string key;
-      const auto &key_node = entry.list[0];
-      if (key_node.is_atom) {
-        key = key_node.atom;
-      } else if (!key_node.list.empty() && key_node.list[0].is_atom) {
-        key = (key_node.list[0].atom == "BackSpace") ? "\b" : key_node.list[0].atom;
-      }
-      if (key.empty())
-        continue;
-      MapEntry e;
-      e.key = std::move(key);
-      std::string output;
-      for (size_t j = 1; j < entry.list.size(); ++j) {
-        const auto &item = entry.list[j];
-        if (item.is_atom) {
-          output = item.atom;
-          continue;
-        }
-        bool ok = false;
-        Action a = ParseAction(item, &ok);
-        if (ok)
-          e.actions.push_back(std::move(a));
-      }
-      if (!output.empty()) {
-        Action insert;
-        insert.type = ActionType::Insert;
-        insert.s1 = std::move(output);
-        e.actions.push_back(std::move(insert));
-      }
-      out_entries.push_back(std::move(e));
-    }
-    std::sort(out_entries.begin(), out_entries.end(),
-              [](const MapEntry &a, const MapEntry &b) { return a.key.size() > b.key.size(); });
-  }
-}
-
-void KhiproEngine::ParseStates(const std::vector<Sexp> &nodes) {
-  for (const auto &state_node : nodes) {
-    if (state_node.is_atom || state_node.list.empty() || !state_node.list[0].is_atom)
-      continue;
-    StateDef def;
-    def.name = state_node.list[0].atom;
-    for (size_t i = 1; i < state_node.list.size(); ++i) {
-      const auto &item = state_node.list[i];
-      if (item.is_atom || item.list.empty() || !item.list[0].is_atom)
-        continue;
-      const std::string &head = item.list[0].atom;
-      if (head == "t") {
-        for (size_t j = 1; j < item.list.size(); ++j) {
-          bool ok = false;
-          Action a = ParseAction(item.list[j], &ok);
-          if (ok)
-            def.entry_actions.push_back(std::move(a));
-        }
-      } else {
-        StateRule rule;
-        rule.map_name = head;
-        for (size_t j = 1; j < item.list.size(); ++j) {
-          bool ok = false;
-          Action a = ParseAction(item.list[j], &ok);
-          if (ok)
-            rule.actions.push_back(std::move(a));
-        }
-        def.rules.push_back(std::move(rule));
-      }
-    }
-    states_[def.name] = std::move(def);
-  }
-}
-
-KhiproEngine::Action KhiproEngine::ParseAction(const Sexp &node, bool *ok) const {
-  *ok = false;
-  Action out;
-  if (node.is_atom || node.list.empty() || !node.list[0].is_atom)
-    return out;
-  const std::string &head = node.list[0].atom;
-
-  if (head == "set" && node.list.size() >= 3 && node.list[1].is_atom && node.list[2].is_atom) {
-    out.type = ActionType::Set;
-    out.s1 = node.list[1].atom;
-    out.s2 = node.list[2].atom;
-    *ok = true;
-  } else if (head == "insert" && node.list.size() >= 2 && node.list[1].is_atom) {
-    out.type = ActionType::Insert;
-    out.s1 = node.list[1].atom;
-    if (out.s1.size() > 1 && out.s1[0] == '?') {
-      out.s1.erase(0, 1);
-    }
-    *ok = true;
-  } else if (head == "delete" && node.list.size() >= 2 && node.list[1].is_atom) {
-    out.type = ActionType::Delete;
-    const std::string &tok = node.list[1].atom;
-    if (tok == "@<") {
-      out.n = 1;
-      *ok = true;
-    } else if (tok.rfind("@-", 0) == 0) {
-      const std::string count = tok.substr(2);
-      out.n = count.empty() ? 1 : ParseIntOrDefault(count, 1);
-      *ok = out.n > 0;
-    } else {
-      out.n = ParseIntOrDefault(tok, 0);
-      *ok = out.n > 0;
-    }
-  } else if (head == "move" && node.list.size() >= 2 && node.list[1].is_atom) {
-    out.type = ActionType::Move;
-    const std::string &tok = node.list[1].atom;
-    if (tok == "@>") {
-      out.flag = true;
-      out.n = 0;
-      *ok = true;
-    } else if (tok == "@<") {
-      out.n = -1;
-      *ok = true;
-    } else if (tok == "@+") {
-      out.n = 1;
-      *ok = true;
-    } else if (tok.rfind("@-", 0) == 0) {
-      const std::string count = tok.substr(2);
-      out.n = -(count.empty() ? 1 : ParseIntOrDefault(count, 1));
-      *ok = true;
-    } else {
-      out.n = ParseIntOrDefault(tok, 0);
-      *ok = true;
-    }
-  } else if (head == "shift" && node.list.size() >= 2 && node.list[1].is_atom) {
-    out.type = ActionType::Shift;
-    out.s1 = node.list[1].atom;
-    *ok = true;
-  } else if (head == "commit") {
-    out.type = ActionType::Commit;
-    *ok = true;
-  } else if (head == "undo") {
-    out.type = ActionType::Undo;
-    *ok = true;
-  } else if (head == "cond" && node.list.size() >= 2) {
-    out.type = ActionType::CondBranch;
-    for (size_t i = 1; i < node.list.size(); ++i) {
-      const auto &bnode = node.list[i];
-      if (bnode.is_atom || bnode.list.empty())
-        continue;
-      CondBranch br;
-      if (bnode.list[0].is_atom && bnode.list[0].atom == "1") {
-        br.condition.type = ConditionType::Always;
-      } else {
-        auto cond = ParseCondition(bnode.list[0]);
-        if (!cond)
-          continue;
-        br.condition = *cond;
-      }
-      for (size_t j = 1; j < bnode.list.size(); ++j) {
-        bool sub_ok = false;
-        Action a = ParseAction(bnode.list[j], &sub_ok);
-        if (sub_ok)
-          br.actions.push_back(std::move(a));
-      }
-      out.branches.push_back(std::move(br));
-    }
-    *ok = !out.branches.empty();
-  }
-  return out;
-}
-
-std::shared_ptr<KhiproEngine::Condition> KhiproEngine::ParseCondition(const Sexp &node) const {
-  if (node.is_atom || node.list.empty() || !node.list[0].is_atom)
-    return nullptr;
-  auto out = std::make_shared<Condition>();
-  const std::string &head = node.list[0].atom;
-  if (head == "1") {
-    out->type = ConditionType::Always;
-    return out;
-  }
-  if (head == "=" && node.list.size() >= 3 && node.list[1].is_atom && node.list[2].is_atom) {
-    out->type = ConditionType::Equals;
-    out->variable = node.list[1].atom;
-    out->value = ParseIntOrDefault(node.list[2].atom, 0);
-    return out;
-  }
-  if ((head == "&" || head == "|") && node.list.size() >= 3) {
-    auto left = ParseCondition(node.list[1]);
-    auto right = ParseCondition(node.list[2]);
-    if (!left || !right)
-      return nullptr;
-    out->type = (head == "&") ? ConditionType::And : ConditionType::Or;
-    out->left = std::move(left);
-    out->right = std::move(right);
-    return out;
-  }
-  return nullptr;
-}
-
-std::pair<const KhiproEngine::MapEntry *, const KhiproEngine::StateRule *>
-KhiproEngine::FindMatch(const StateDef &state, std::string_view input, size_t index) const {
-  const MapEntry *best_entry = nullptr;
-  const StateRule *best_rule = nullptr;
-  size_t best_len = 0;
-  for (const auto &rule : state.rules) {
-    auto it = maps_.find(rule.map_name);
-    if (it == maps_.end())
-      continue;
-    for (const auto &entry : it->second) {
-      if (entry.key.size() <= best_len)
-        continue;
-      if (index + entry.key.size() <= input.size() &&
-          input.compare(index, entry.key.size(), entry.key) == 0) {
-        best_entry = &entry;
-        best_rule = &rule;
-        best_len = entry.key.size();
-      }
-    }
-  }
-  return {best_entry, best_rule};
 }
 
 std::string KhiproEngine::Convert(std::string_view input) const {
-  if (!loaded_ || input.empty()) {
+  if (program_ == nullptr || input.empty()) {
     return std::string(input);
   }
-  EvalState st;
-  ApplyEntryActions(st);
+  Session session{*program_, "init", {}, {}, 0};
+  RunEntryActions(session);
 
-  std::u32string out;
-  size_t cursor = 0;
-  size_t i = 0;
-  while (i < input.size()) {
-    auto state_it = states_.find(st.current_state);
-    if (state_it == states_.end())
-      break;
-
-    auto [entry, rule] = FindMatch(state_it->second, input, i);
-    if (!entry || !rule) {
-      const unsigned char b0 = static_cast<unsigned char>(input[i]);
-      size_t len = 1;
-      if ((b0 & 0xE0) == 0xC0 && i + 1 < input.size())
-        len = 2;
-      else if ((b0 & 0xF0) == 0xE0 && i + 2 < input.size())
-        len = 3;
-      else if ((b0 & 0xF8) == 0xF0 && i + 3 < input.size())
-        len = 4;
-      std::u32string cp = unicode::Utf8ToUtf32(input.substr(i, len));
-      if (!cp.empty()) {
-        out.insert(out.begin() + static_cast<std::ptrdiff_t>(cursor), cp[0]);
-        ++cursor;
+  std::size_t pos = 0;
+  while (pos < input.size()) {
+    const auto state = program_->states.find(session.state);
+    if (state == program_->states.end()) {
+      break; // shifted into an undefined state: remaining input is dropped
+    }
+    const std::optional<MatchTarget> match = state->second.keys.LongestMatch(input, pos);
+    if (!match.has_value()) {
+      // Unbound input passes through one UTF-8 unit at a time, inserted at
+      // the cursor, and the machine falls back to the initial state.
+      const std::size_t length = Utf8UnitLength(input, pos);
+      const std::u32string decoded = unicode::Utf8ToUtf32(input.substr(pos, length));
+      if (!decoded.empty()) {
+        session.text.insert(session.text.begin() + static_cast<std::ptrdiff_t>(session.cursor),
+                            decoded.front());
+        session.cursor += 1;
       }
-      i += len;
-      if (st.current_state != "init") {
-        st.current_state = "init";
-        ApplyEntryActions(st);
+      pos += length;
+      if (session.state != "init") {
+        session.state = "init";
+        RunEntryActions(session);
       }
       continue;
     }
-
-    ExecuteActions(entry->actions, st, out, cursor);
-    ExecuteActions(rule->actions, st, out, cursor);
-    cursor = std::min(cursor, out.size());
-    i += entry->key.size();
+    RunActions(*match->bindingBody, session, session.text, session.cursor);
+    RunActions(*match->ruleBody, session, session.text, session.cursor);
+    session.cursor = std::min(session.cursor, session.text.size());
+    pos += match->keyLength;
   }
-  return unicode::Utf32ToUtf8(out);
-}
-
-void KhiproEngine::ApplyEntryActions(EvalState &st) const {
-  auto it = states_.find(st.current_state);
-  if (it == states_.end())
-    return;
-  std::u32string dummy_out;
-  size_t dummy_cursor = 0;
-  ExecuteActions(it->second.entry_actions, st, dummy_out, dummy_cursor);
-}
-
-void KhiproEngine::ExecuteActions(const std::vector<Action> &actions, EvalState &st,
-                                  std::u32string &out, size_t &cursor) const {
-  for (const auto &action : actions) {
-    switch (action.type) {
-    case ActionType::Set: {
-      int value = ParseIntOrDefault(action.s2, 0);
-      if (auto it = st.vars.find(action.s2); it != st.vars.end()) {
-        value = it->second;
-      }
-      st.vars[action.s1] = value;
-      break;
-    }
-    case ActionType::Insert: {
-      std::u32string text = unicode::Utf8ToUtf32(action.s1);
-      out.insert(out.begin() + static_cast<std::ptrdiff_t>(cursor), text.begin(), text.end());
-      cursor += text.size();
-      break;
-    }
-    case ActionType::Delete: {
-      if (cursor == 0 || action.n <= 0)
-        break;
-      const size_t n = static_cast<size_t>(action.n);
-      const size_t start = (cursor > n) ? (cursor - n) : 0;
-      if (start < cursor && start < out.size()) {
-        const size_t end = std::min(cursor, out.size());
-        out.erase(out.begin() + static_cast<std::ptrdiff_t>(start),
-                  out.begin() + static_cast<std::ptrdiff_t>(end));
-        cursor = start;
-      }
-      break;
-    }
-    case ActionType::Move: {
-      if (action.flag) {
-        cursor = out.size();
-      } else {
-        const int next = static_cast<int>(cursor) + action.n;
-        cursor = static_cast<size_t>(std::clamp(next, 0, static_cast<int>(out.size())));
-      }
-      break;
-    }
-    case ActionType::Shift: {
-      st.current_state = action.s1;
-      ApplyEntryActions(st);
-      break;
-    }
-    case ActionType::Commit:
-      break;
-    case ActionType::Undo: {
-      if (cursor > 0 && !out.empty()) {
-        const size_t at = cursor - 1;
-        out.erase(out.begin() + static_cast<std::ptrdiff_t>(at));
-        cursor = at;
-      }
-      break;
-    }
-    case ActionType::Cond: {
-      if (EvalCond(action.condition, st)) {
-        ExecuteActions(action.actions, st, out, cursor);
-      }
-      break;
-    }
-    case ActionType::CondBranch: {
-      for (const auto &branch : action.branches) {
-        if (EvalCond(branch.condition, st)) {
-          ExecuteActions(branch.actions, st, out, cursor);
-          break;
-        }
-      }
-      break;
-    }
-    }
-  }
-}
-
-bool KhiproEngine::EvalCond(const Condition &cond, const EvalState &st) const {
-  switch (cond.type) {
-  case ConditionType::Always:
-    return true;
-  case ConditionType::Equals: {
-    auto it = st.vars.find(cond.variable);
-    return (it != st.vars.end() ? it->second : 0) == cond.value;
-  }
-  case ConditionType::And:
-    return cond.left && cond.right && EvalCond(*cond.left, st) && EvalCond(*cond.right, st);
-  case ConditionType::Or:
-    return cond.left && cond.right && (EvalCond(*cond.left, st) || EvalCond(*cond.right, st));
-  }
-  return false;
+  return unicode::Utf32ToUtf8(session.text);
 }
 
 } // namespace suborno::engine

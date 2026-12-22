@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <commctrl.h>
 
 namespace suborno::app::draw {
 
@@ -242,23 +243,31 @@ void DrawCheckmark(HDC hdc, const RECT &rc, COLORREF col) {
 }
 
 void DrawCheckBox(HDC hdc, const RECT &boxRc, bool checked, bool hovered,
-                  const suborno::tsf::ThemePalette &pal) {
-  const COLORREF bg = hovered ? pal.surfaceHover : pal.checkBoxBg;
-  const COLORREF bd = checked ? pal.textSecondary : pal.checkBoxBorder;
+                  const suborno::tsf::ThemePalette &pal, bool pressed, bool disabled) {
+  const COLORREF bg = disabled  ? pal.surfaceDisabled
+                      : pressed ? pal.surfaceActive
+                      : hovered ? pal.surfaceHover
+                                : pal.checkBoxBg;
+  const COLORREF bd = disabled  ? pal.subtleBorder
+                      : checked ? pal.textSecondary
+                                : pal.checkBoxBorder;
   FillRoundRect(hdc, boxRc, 4, bg, bd, 1);
   if (checked) {
-    DrawCheckmark(hdc, boxRc, pal.checkTick);
+    DrawCheckmark(hdc, boxRc, disabled ? pal.textDisabled : pal.checkTick);
   }
 }
 
 void DrawDropdown(HDC hdc, const RECT &rc, const wchar_t *text, bool hovered, bool open, HFONT font,
-                  UINT dpi, const suborno::tsf::ThemePalette &pal) {
-  const COLORREF bg = (hovered || open) ? pal.surfaceHover : pal.surfaceBg;
-  const COLORREF bd = open ? pal.textSecondary : pal.border;
+                  UINT dpi, const suborno::tsf::ThemePalette &pal, bool pressed, bool disabled) {
+  const COLORREF bg = disabled            ? pal.surfaceDisabled
+                      : pressed           ? pal.surfaceActive
+                      : (hovered || open) ? pal.surfaceHover
+                                          : pal.surfaceBg;
+  const COLORREF bd = disabled ? pal.subtleBorder : open ? pal.textSecondary : pal.border;
   FillRoundRect(hdc, rc, DpiScale(6, dpi), bg, bd, 1);
 
   SetBkMode(hdc, TRANSPARENT);
-  SetTextColor(hdc, pal.textPrimary);
+  SetTextColor(hdc, disabled ? pal.textDisabled : pal.textPrimary);
   HFONT oldF = static_cast<HFONT>(SelectObject(hdc, font));
   RECT textRc{rc.left + DpiScale(12, dpi), rc.top, rc.right - DpiScale(28, dpi), rc.bottom};
   DrawTextW(hdc, text ? text : L"", -1, &textRc,
@@ -266,24 +275,25 @@ void DrawDropdown(HDC hdc, const RECT &rc, const wchar_t *text, bool hovered, bo
   SelectObject(hdc, oldF);
 
   RECT chevRc{rc.right - DpiScale(24, dpi), rc.top, rc.right - DpiScale(6, dpi), rc.bottom};
-  DrawChevronDown(hdc, chevRc, pal.textPrimary);
+  DrawChevronDown(hdc, chevRc, disabled ? pal.textDisabled : pal.textPrimary);
 }
 
 void DrawSlider(HDC hdc, const RECT &trackRc, int minVal, int maxVal, int val, bool hovered,
-                bool dragging, UINT dpi, const suborno::tsf::ThemePalette &pal) {
+                bool dragging, UINT dpi, const suborno::tsf::ThemePalette &pal, bool disabled) {
   const int cy = (trackRc.top + trackRc.bottom) / 2;
   const int trackH = DpiScale(4, dpi);
   RECT bar{trackRc.left, cy - trackH / 2, trackRc.right, cy + trackH / 2};
-  FillRoundRect(hdc, bar, trackH, pal.sliderTrack, pal.sliderTrack, 0);
+  const COLORREF trackCol = disabled ? pal.surfaceDisabled : pal.sliderTrack;
+  FillRoundRect(hdc, bar, trackH, trackCol, trackCol, 0);
 
   const int span = std::max(1, maxVal - minVal);
   const int clamped = std::clamp(val, minVal, maxVal);
   const int usableW = std::max(1L, trackRc.right - trackRc.left);
   const int thumbX = trackRc.left + MulDiv(clamped - minVal, usableW, span);
 
-  const int radius = DpiScale((hovered || dragging) ? 8 : 7, dpi);
-  HBRUSH br = CreateSolidBrush(pal.sliderThumb);
-  HPEN pen = CreatePen(PS_SOLID, 1, pal.border);
+  const int radius = DpiScale((!disabled && (hovered || dragging)) ? 8 : 7, dpi);
+  HBRUSH br = CreateSolidBrush(disabled ? pal.textDisabled : pal.sliderThumb);
+  HPEN pen = CreatePen(PS_SOLID, 1, disabled ? pal.subtleBorder : pal.border);
   HBRUSH oldBr = static_cast<HBRUSH>(SelectObject(hdc, br));
   HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, pen));
   Ellipse(hdc, thumbX - radius, cy - radius, thumbX + radius, cy + radius);
@@ -291,6 +301,62 @@ void DrawSlider(HDC hdc, const RECT &trackRc, int minVal, int maxVal, int val, b
   SelectObject(hdc, oldPen);
   DeleteObject(br);
   DeleteObject(pen);
+}
+
+HoverTooltip::~HoverTooltip() {
+  Destroy();
+}
+
+void HoverTooltip::Destroy() {
+  if (tip_) {
+    DestroyWindow(tip_);
+    tip_ = nullptr;
+  }
+  owner_ = nullptr;
+  toolCount_ = 0;
+}
+
+void HoverTooltip::SetTools(HWND owner, HINSTANCE hInst, const RECT *rects,
+                            const wchar_t *const *texts, size_t count) {
+  if (!owner) {
+    return;
+  }
+  if (!tip_ || owner_ != owner) {
+    Destroy();
+    tip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
+                           WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT,
+                           CW_USEDEFAULT, CW_USEDEFAULT, owner, nullptr, hInst, nullptr);
+    if (!tip_) {
+      return;
+    }
+    owner_ = owner;
+    // Match the usual Windows hover delay instead of appearing instantly.
+    SendMessageW(tip_, TTM_SETDELAYTIME, TTDT_INITIAL, 600);
+    SendMessageW(tip_, TTM_SETMAXTIPWIDTH, 0, 320);
+  }
+  for (size_t i = 0; i < toolCount_; ++i) {
+    TOOLINFOW ti{};
+    ti.cbSize = sizeof(ti);
+    ti.hwnd = owner;
+    ti.uId = static_cast<UINT_PTR>(i + 1);
+    SendMessageW(tip_, TTM_DELTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+  }
+  toolCount_ = 0;
+  for (size_t i = 0; i < count; ++i) {
+    if (!texts[i] || IsRectEmpty(&rects[i])) {
+      continue;
+    }
+    TOOLINFOW ti{};
+    ti.cbSize = sizeof(ti);
+    ti.uFlags = TTF_SUBCLASS;
+    ti.hwnd = owner;
+    ti.uId = static_cast<UINT_PTR>(toolCount_ + 1);
+    ti.rect = rects[i];
+    ti.lpszText = const_cast<wchar_t *>(texts[i]);
+    if (SendMessageW(tip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti))) {
+      ++toolCount_;
+    }
+  }
 }
 
 } // namespace suborno::app::draw
