@@ -758,7 +758,15 @@ $images = @(
   @{ Size = 24; Base64 = $png24 }
   @{ Size = 16; Base64 = $png16 }
 )
-$pngs = @($images | ForEach-Object { [Convert]::FromBase64String($_.Base64) })
+# NOTE: do not collect the decoded PNGs through the pipeline
+# (@($images | ForEach-Object { [Convert]::FromBase64String(...) })):
+# PowerShell unrolls each byte[] into individual bytes, so $pngs[$i]
+# would be a single byte, every ICO directory entry would record a
+# 1-byte image at a wrong offset, and rc.exe rejects the icon.
+$pngs = [Collections.Generic.List[byte[]]]::new()
+foreach ($image in $images) {
+  $pngs.Add([Convert]::FromBase64String($image.Base64))
+}
 $stream = [IO.MemoryStream]::new()
 $writer = [IO.BinaryWriter]::new($stream)
 $writer.Write([uint16]0)          # reserved
