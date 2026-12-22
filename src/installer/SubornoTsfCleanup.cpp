@@ -18,6 +18,7 @@
 // clang-format on
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cwchar>
 #include <filesystem>
@@ -677,13 +678,52 @@ int CloseTsfDllUsers(const std::filesystem::path &directory, bool silent, bool g
 // Uninstall restore for the default input method. While installed, Suborno
 // sets itself as the user's default input method (InstallLayoutOrTip with
 // ILOT_DEFPROFILE) so per-app mode starts new app threads on its profile.
-// Uninstall must not leave that default pointing at a removed text service:
-// disable the Suborno TIP (ILOT_UNINSTALL, 0x00000001, documented as the
-// same as ILOT_DISABLED) and set the US layout the profile was registered
-// under (0x0409) back as the default item. psz uses the documented
-// InstallLayoutOrTip format "0x<LangID>:{CLSID}{ProfileGUID}"; the flags
-// are not in a public header, so they are defined here. input.dll is
+// Before doing so it captures the previous default item once in
+// HKCU\Software\Suborno\PreviousDefaultInputMethod. Uninstall restores that
+// captured item; only when nothing was captured (or the captured item can
+// no longer be enabled, e.g. that IME was removed) does it fall back to
+// the US layout. Forcing US unconditionally would not be a restore of the
+// user's earlier configuration. The Suborno TIP is disabled with
+// ILOT_UNINSTALL (0x00000001, documented as the same as ILOT_DISABLED)
+// after a replacement default is in place, so the default never points at
+// a removed text service. psz uses the documented InstallLayoutOrTip
+// format "0x<LangID>:{CLSID}{ProfileGUID}" or "0x<LangID>:0x<KLID>"; the
+// flags are not in a public header, so they are defined here. input.dll is
 // loaded by full System32 path (DLL search-order safety).
+std::wstring CapturedPreviousDefaultInputMethod() {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, KEY_READ | KEY_WRITE, &key) !=
+      ERROR_SUCCESS) {
+    return {};
+  }
+  std::array<wchar_t, 192> item{};
+  DWORD type = 0;
+  DWORD bytes = static_cast<DWORD>(item.size() * sizeof(wchar_t));
+  const LONG status = RegQueryValueExW(key, L"PreviousDefaultInputMethod", nullptr, &type,
+                                       reinterpret_cast<BYTE *>(item.data()), &bytes);
+  RegCloseKey(key);
+  if (status != ERROR_SUCCESS || type != REG_SZ || bytes <= sizeof(wchar_t)) {
+    return {};
+  }
+  item.back() = L'\0';
+  std::wstring value(item.data());
+  // A captured value names one item; reject a list or whitespace rather
+  // than letting a tampered registry value enable extra input methods.
+  if (value.size() < 8 || value.find_first_of(L"; \t\r\n") != std::wstring::npos ||
+      value.find(L':') == std::wstring::npos) {
+    return {};
+  }
+  return value;
+}
+
+void ClearCapturedPreviousDefaultInputMethod() {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, KEY_WRITE, &key) == ERROR_SUCCESS) {
+    RegDeleteValueW(key, L"PreviousDefaultInputMethod");
+    RegCloseKey(key);
+  }
+}
+
 DWORD RestoreDefaultInputMethod() {
   constexpr DWORD kIlotUninstall = 0x00000001;
   constexpr DWORD kIlotDefProfile = 0x00000002;
@@ -707,9 +747,19 @@ DWORD RestoreDefaultInputMethod() {
       reinterpret_cast<InstallLayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
   DWORD result = ERROR_PROC_NOT_FOUND;
   if (installLayoutOrTip != nullptr) {
+    const std::wstring previous = CapturedPreviousDefaultInputMethod();
+    BOOL restored = FALSE;
+    if (!previous.empty()) {
+      restored = installLayoutOrTip(previous.c_str(), kIlotDefProfile);
+    }
+    if (restored == FALSE) {
+      restored = installLayoutOrTip(kUsLayout, kIlotDefProfile);
+    }
     const BOOL disabled = installLayoutOrTip(kSubornoTip, kIlotUninstall);
-    const BOOL restored = installLayoutOrTip(kUsLayout, kIlotDefProfile);
     result = (disabled != FALSE && restored != FALSE) ? ERROR_SUCCESS : ERROR_FUNCTION_FAILED;
+    if (result == ERROR_SUCCESS) {
+      ClearCapturedPreviousDefaultInputMethod();
+    }
   }
   FreeLibrary(inputDll);
   return result;

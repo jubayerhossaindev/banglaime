@@ -69,7 +69,10 @@ std::wstring ResolveAssetPath(HINSTANCE hInst, const wchar_t *relativeSubPath);
 // registry settings. When requestForegroundActivation is true, Suborno is
 // also made the default input method (EnsureSubornoIsDefaultTip) so newly
 // started app threads begin on this profile even in per-app input-method
-// mode. Pass false when
+// mode. This is the hybrid sequence: InstallLayoutOrTip default first,
+// then ActivateProfile(TF_IPPMF_FORSESSION), then GetActiveProfile
+// verification of the exact Suborno identity; failure of any step is
+// reported, not claimed as success. Pass false when
 // Bangla mode is off and the foreground app must not be pulled away from its
 // current input method. When refreshIfAlreadyActive is true (a layout switch,
 // not a focus/startup restore) and the single profile is already the active

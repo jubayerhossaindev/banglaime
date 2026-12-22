@@ -143,7 +143,13 @@ bool RestoreRegistryValue(HKEY key, const SettingsEntry &entry,
 // HKCU\Software\Microsoft\CTF\LangBar\ShowStatus = 3 (0 = floating on
 // desktop, 4 = docked in the taskbar, 3 = hidden). ShowStatus = 3 alone
 // does not remove ENG while the modern switcher is active, so both parts
-// are applied together and both previous values are saved first, under
+// are applied together. These are three separate surfaces, however:
+// ShowStatus and ITfLangBarMgr::ShowFloating(TF_SFT_HIDDEN) govern the
+// legacy/floating language bar, SPI_SETSYSTEMLANGUAGEBAR enables that
+// legacy bar, and neither Microsoft API guarantees that the Windows 10/11
+// taskbar Input Indicator (ENG) disappears. Registry/SPI state is therefore
+// not proof by itself; the actual taskbar must be checked in screenshot
+// evidence on real Windows. Both previous values are saved first, under
 // HKCU\Software\Suborno, so the choice can be undone exactly:
 //   PreviousLangBarShowStatus          previous ShowStatus value
 //   PreviousLangBarShowStatusExisted   1/0; its presence is the marker
