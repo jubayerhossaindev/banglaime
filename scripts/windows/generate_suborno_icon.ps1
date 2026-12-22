@@ -4,6 +4,7 @@
 # so the .ico is generated at build time instead of being committed binary.
 param([Parameter(Mandatory=$true)][string]$OutputPath)
 $ErrorActionPreference = 'Stop'
+trap { Write-Host "::error::icon generation failed: $($_.Exception.Message) line $($_.InvocationInfo.ScriptLineNumber)"; exit 1 }
 $png256 = @'
 iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAYAAABccqhmAAAABmJLR0QA/wD/AP+gvaeTAAAgAElEQVR4nO2dd5gT1frHv2cmyWaz
 PcnuwtIRQQXFLlevFeyoWJCrIjZARar3Wq54/aFeewNWRcECIgqCoohdsCIoV0ApSpW6bMuW7KZn5vz+yLZJsps+M5s5n+fxcWcy
