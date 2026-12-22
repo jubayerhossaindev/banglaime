@@ -590,6 +590,50 @@ function Get-CodepointList([string]$Text) {
   return (($Text.ToCharArray() | ForEach-Object { "U+{0:X4}" -f [int]$_ }) -join " ")
 }
 
+function Read-SharedFileBytes([string]$File) {
+  # Editors (Notepad/VS Code), antivirus and the search indexer can hold the
+  # just-saved .txt file open for a moment after Ctrl+S. [IO.File]::ReadAllBytes
+  # requests FileShare.Read only, so it throws "being used by another process"
+  # when the other handle was opened without read sharing (seen in CI on the
+  # Borno long-sentence file). Open with ReadWrite+Delete sharing so a writer
+  # still holding the file does not block the read, and retry briefly for the
+  # case where the other handle denies sharing outright. The bytes returned
+  # are still compared exactly by the callers; nothing is weakened.
+  $deadline = [DateTime]::UtcNow.AddSeconds(10)
+  while ($true) {
+    try {
+      $stream = [IO.FileStream]::new($File, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+        [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+      try {
+        $memory = [IO.MemoryStream]::new()
+        try {
+          $stream.CopyTo($memory)
+          return ,$memory.ToArray()
+        } finally {
+          $memory.Dispose()
+        }
+      } finally {
+        $stream.Dispose()
+      }
+    } catch [System.IO.IOException] {
+      if ([DateTime]::UtcNow -ge $deadline) { throw }
+      Start-Sleep -Milliseconds 250
+    }
+  }
+}
+
+function Read-SharedFileText([string]$File) {
+  # Same sharing/retry contract as Read-SharedFileBytes. Decode like
+  # [IO.File]::ReadAllText: BOM detection, UTF-8 default.
+  $bytes = Read-SharedFileBytes $File
+  $reader = [IO.StreamReader]::new([IO.MemoryStream]::new($bytes), $true)
+  try {
+    return $reader.ReadToEnd()
+  } finally {
+    $reader.Dispose()
+  }
+}
+
 function Get-Sha256Hex([string]$File) {
   # .NET SHA256 directly: the Get-FileHash cmdlet lives in the
   # Microsoft.PowerShell.Utility module, which was not discoverable in the
@@ -597,11 +641,9 @@ function Get-Sha256Hex([string]$File) {
   # "The term 'Get-FileHash' is not recognized"). Returns the same uppercase
   # hex string Get-FileHash -Algorithm SHA256 would report.
   $sha256 = [Security.Cryptography.SHA256]::Create()
-  $stream = [IO.File]::OpenRead($File)
   try {
-    $hashBytes = $sha256.ComputeHash($stream)
+    $hashBytes = $sha256.ComputeHash((Read-SharedFileBytes $File))
   } finally {
-    $stream.Dispose()
     $sha256.Dispose()
   }
   return ([BitConverter]::ToString($hashBytes)).Replace("-", "")
@@ -670,7 +712,7 @@ function Assert-TxtFileBytesExact([string]$File, [string]$ExpectedText, [string]
   # Byte-exact UTF-8 check (optional BOM tolerated, nothing else): catches
   # normalization drift (e.g. U+09DF vs U+09AF U+09BC), trailing newline or
   # space loss, and encoding changes that a text comparison might hide.
-  $bytes = [IO.File]::ReadAllBytes($File)
+  $bytes = Read-SharedFileBytes $File
   $offset = 0
   if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
     $offset = 3
@@ -743,7 +785,7 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
     $saveDeadline = [DateTime]::UtcNow.AddSeconds(10)
     do {
       if (Test-Path -LiteralPath $file) {
-        $bytes = [IO.File]::ReadAllBytes($file)
+        $bytes = Read-SharedFileBytes $file
         if ($bytes.Length -gt 0) {
           $offset = 0
           if ($bytes.Length -ge 3 -and
@@ -901,7 +943,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
-      $actual=[IO.File]::ReadAllText($file)
+      $actual=Read-SharedFileText $file
       if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Notepad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
       $report.Add("[PASS] Notepad .txt - $($p.Name) - $actual")
       Write-TopbarProgress "Notepad: PASS for $($p.Name); verified '$actual'."
@@ -1187,7 +1229,7 @@ function Test-VSCode(
       $until=[DateTime]::UtcNow.AddSeconds(10);$actual=""
       do {
         try {
-          if(Test-Path -LiteralPath $file){$actual=[IO.File]::ReadAllText($file)}
+          if(Test-Path -LiteralPath $file){$actual=Read-SharedFileText $file}
         } catch [System.IO.IOException] {
           # Antivirus/indexing or delayed editor teardown can briefly retain a
           # sharing lock after Ctrl+W. Retry only this transient I/O condition.
@@ -1329,7 +1371,7 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
       [SubornoPhysicalKeyboard]::Press(0x0D)
       $until=[DateTime]::UtcNow.AddSeconds(15);$actual=$null
       do {
-        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
+        if(Test-Path $file){$actual=Read-SharedFileText $file}
         if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
       } while(($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()) -and [DateTime]::UtcNow -lt $until)
       if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){
