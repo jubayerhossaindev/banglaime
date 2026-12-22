@@ -895,7 +895,12 @@ SubornoTSF::KeyAction SubornoTSF::ClassifyKeyDown(ITfContext *pContext, WPARAM w
     if (wParam == VK_DOWN || wParam == VK_TAB || (wParam == VK_RIGHT && horizontal)) {
       return KeyAction::CandidateNext;
     }
-    if (settings.selectCandidateWithNumbers && !mod.shift && wParam >= '1' && wParam <= '9') {
+    // Number keys select only composition candidates. While next-word
+    // predictions are showing, a digit key is ordinary typing (Borno
+    // digit -> Bengali digit), not a prediction pick: otherwise typing
+    // "2" after a committed word inserts prediction #2 instead.
+    if (!showingNextWordPredictions_ && settings.selectCandidateWithNumbers && !mod.shift &&
+        wParam >= '1' && wParam <= '9') {
       const size_t index = static_cast<size_t>(wParam - '1');
       if (index < CandidateWindow::GetInstance().GetCandidateCount()) {
         outCandIdx = index;
