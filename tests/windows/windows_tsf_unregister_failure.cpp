@@ -17,11 +17,18 @@ using ComRegistrationFunction = HRESULT(STDAPICALLTYPE *)();
 
 constexpr wchar_t kClsidRegistryPath[] = L"CLSID\\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}";
 constexpr wchar_t kFailureEnvironmentVariable[] = L"SUBORNO_TSF_TEST_FAIL_UNREGISTER";
-const std::array<const GUID *, 5> kProfileGuids = {
-    &suborno::tsf::GuidProfileSuborno, &suborno::tsf::GuidProfileAvroPhonetic,
-    &suborno::tsf::GuidProfileKhipro,  &suborno::tsf::GuidProfileNational,
-    &suborno::tsf::GuidProfileProbhat,
-};
+// Single-profile contract: index 0 (...E501) is the only profile that may
+// be registered. Indices 1-4 are the legacy per-layout GUIDs (...E502-
+// ...E505): registration must not create them and upgrade/uninstall must
+// remove them, so they are expected absent at every step. Literals are
+// used so the test does not depend on product symbols for legacy GUIDs.
+constexpr std::array<GUID, 5> kProfileGuids = {{
+    {0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x01}},
+    {0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x02}},
+    {0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x03}},
+    {0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x04}},
+    {0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x05}},
+}};
 
 bool SetFailureMode(const wchar_t *mode) {
   if (SetEnvironmentVariableW(kFailureEnvironmentVariable, mode))
@@ -62,7 +69,7 @@ bool ReadRegisteredProfiles(std::array<bool, 5> *registeredProfiles) {
 
   for (size_t index = 0; index < kProfileGuids.size(); ++index) {
     wchar_t profileText[39]{};
-    if (!suborno::tsf::CLSIDToString(*kProfileGuids[index], profileText, std::size(profileText))) {
+    if (!suborno::tsf::CLSIDToString(kProfileGuids[index], profileText, std::size(profileText))) {
       std::wcerr << L"[FAIL] Could not format a Suborno profile GUID.\n";
       return false;
     }
@@ -174,11 +181,13 @@ int wmain(int argc, wchar_t **argv) {
     registrationMayRemain = true;
 
     if (!ComRegistrationMatches(true) ||
-        !ProfilesMatch(std::array<bool, 5>{true, true, true, true, true})) {
-      std::wcerr << L"[FAIL] New registration did not retain all five 0x0409 profiles.\n";
+        !ProfilesMatch(std::array<bool, 5>{true, false, false, false, false})) {
+      std::wcerr << L"[FAIL] New registration is not exactly the single 0x0409 Suborno "
+                    L"profile with legacy GUIDs absent.\n";
       break;
     }
-    std::wcout << L"[PASS] All five layouts registered under 0x0409.\n";
+    std::wcout << L"[PASS] Single Suborno profile registered under 0x0409; legacy "
+                  L"E502-E505 absent.\n";
 
     if (!SetFailureMode(L"profiles"))
       break;
@@ -190,8 +199,8 @@ int wmain(int argc, wchar_t **argv) {
     }
     if (!ComRegistrationMatches(true) ||
         !ProfilesMatch(std::array<bool, 5>{true, false, false, false, false})) {
-      std::wcerr
-          << L"[FAIL] Profile failure did not preserve the failed profile and COM registration.\n";
+      std::wcerr << L"[FAIL] Profile failure did not preserve the single profile and COM "
+                    L"registration (legacy GUIDs must stay absent).\n";
       break;
     }
     std::wcout

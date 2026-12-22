@@ -2,7 +2,7 @@
 
 Suborno IME supports five Bangla keyboard layouts with a unified global toggle shortcut (`Ctrl+Alt+B`).
 
-Select the active layout from the Suborno Top Bar. When the Top Bar is hidden, right-click the Suborno tray icon and choose a layout from **Keyboard Layout**. The Suborno Language Bar item also exposes the same five layout choices. You do not need to use `Win + Space` to switch between Suborno layouts; all profiles remain under the existing English (US) TSF language (`0x0409`).
+Select the active layout from the Suborno Top Bar. When the Top Bar is hidden, right-click the Suborno tray icon and choose a layout from **Keyboard Layout**. All five layouts run on Suborno's single TSF profile (`...E501`) under the existing English (US) TSF language (`0x0409`); the chosen layout is stored as `CurrentLayout` under `HKCU\Software\Suborno`. You do not need to use `Win + Space` to switch between Suborno layouts. The Windows language bar / input indicator is **Hidden by default** (`HKCU\Software\Microsoft\CTF\LangBar` `ShowStatus=3`), so no extra `ENG` indicator competes with the Suborno Top Bar. The previous Windows language-bar value is saved and restored on uninstall; the indicator can be brought back any time from Suborno Settings or Windows Settings > Time & language > Typing > Advanced keyboard settings > Language bar options. If Windows per-app input ("Let me use a different input method for each app window") is enabled, a newly focused app would otherwise start on the default input method; when Bangla mode is on, Suborno activates its single profile in the app that comes to the foreground, with the layout taken from the registry, so Bangla typing follows the user without re-selecting a layout per app.
 
 ## Global Shortcuts
 

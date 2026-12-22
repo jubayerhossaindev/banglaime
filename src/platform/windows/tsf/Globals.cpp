@@ -91,21 +91,49 @@ HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
   return hr;
 }
 
-const GUID *ProfileForLayout(suborno::engine::LayoutId layout) noexcept {
-  using suborno::engine::LayoutId;
-  constexpr std::array<std::pair<LayoutId, const GUID *>, 5> kProfiles{{
-      {LayoutId::BornoPhonetic, &GuidProfileSuborno},
-      {LayoutId::AvroPhonetic, &GuidProfileAvroPhonetic},
-      {LayoutId::Khipro, &GuidProfileKhipro},
-      {LayoutId::National, &GuidProfileNational},
-      {LayoutId::Probhat, &GuidProfileProbhat},
-  }};
-  for (const auto &[id, guid] : kProfiles) {
-    if (id == layout) {
-      return guid;
+// Best-effort: ask the foreground window to switch to the Suborno profile's
+// HKL. ActivateProfile(TF_IPPMF_FORSESSION) alone does not change the input
+// method of an already-running foreground app in per-app input-method mode;
+// WM_INPUTLANGCHANGEREQUEST is the documented way to request the switch in
+// that window's thread. Failures here must not fail the activation itself:
+// the session profile is already active and the next focus change retries.
+void RequestForegroundProfileActivation(ITfInputProcessorProfileMgr *manager) noexcept {
+  // The HKL assigned to a TSF profile is only known to TSF, so read it back
+  // from the profile record instead of guessing a keyboard-layout handle.
+  HKL profileHkl = nullptr;
+  TF_INPUTPROCESSORPROFILE activeProfile{};
+  if (manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile) == S_OK &&
+      IsEqualCLSID(activeProfile.clsid, SubornoTSFCLSID) &&
+      IsEqualGUID(activeProfile.guidProfile, GuidProfileSuborno)) {
+    profileHkl = activeProfile.hkl;
+  }
+  if (profileHkl == nullptr) {
+    TF_INPUTPROCESSORPROFILE profile{};
+    if (SUCCEEDED(manager->GetProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
+                                      SubornoTSFCLSID, GuidProfileSuborno, nullptr, &profile))) {
+      profileHkl = profile.hkl;
     }
   }
-  return nullptr;
+  if (profileHkl == nullptr) {
+    return;
+  }
+
+  const HWND foreground = GetForegroundWindow();
+  if (foreground == nullptr) {
+    return;
+  }
+  DWORD foregroundProcessId = 0;
+  const DWORD foregroundThreadId = GetWindowThreadProcessId(foreground, &foregroundProcessId);
+  if (foregroundThreadId == 0 || foregroundProcessId == GetCurrentProcessId()) {
+    return;
+  }
+  // Already active in that thread: posting again would only churn the app
+  // (and could bounce back as another foreground/input-language event).
+  if (GetKeyboardLayout(foregroundThreadId) == profileHkl) {
+    return;
+  }
+  // Post, never send: a hung foreground app must not block the caller.
+  PostMessageW(foreground, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(profileHkl));
 }
 
 bool IsRegularFile(const std::wstring &path) noexcept {
@@ -127,7 +155,10 @@ std::optional<std::wstring> KnownFolder(int csidl) {
 const CLSID SubornoTSFCLSID = {
     0x7e4a2d19, 0x5b3c, 0x489f, {0x9a, 0x14, 0xc2, 0xe8, 0xf1, 0xa0, 0x7b, 0x32}};
 
+// {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501} — the single registered profile.
 const GUID GuidProfileSuborno = FamilyGuid(0x01);
+// Legacy per-layout profiles (...E502-...E505): cleanup only, never
+// registered or activated. See Register.cpp.
 const GUID GuidProfileAvroPhonetic = FamilyGuid(0x02);
 const GUID GuidProfileKhipro = FamilyGuid(0x03);
 const GUID GuidProfileNational = FamilyGuid(0x04);
@@ -137,12 +168,12 @@ const GUID GuidLangBarIMEMode = FamilyGuid(0x11);
 const GUID GuidDisplayAttributeInput = FamilyGuid(0x12);
 const GUID GuidDisplayAttributeConverted = FamilyGuid(0x13);
 
-HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
-  const GUID *profile = ProfileForLayout(layout);
-  if (profile == nullptr) {
-    return E_INVALIDARG;
-  }
-
+HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
+                              bool requestForegroundActivation,
+                              bool refreshIfAlreadyActive) noexcept {
+  // Single-profile design: every internal layout uses GuidProfileSuborno.
+  // The layout argument is kept for call-site clarity; the TSF instance reads
+  // the selected layout from the per-user registry settings on activation.
   const ComApartment com;
   if (!com.usable()) {
     return com.result();
@@ -150,9 +181,31 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout) noexcept {
 
   ProfileMgrPtr manager;
   HRESULT hr = CreateProfileMgr(manager);
-  if (SUCCEEDED(hr)) {
-    hr = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
-                                  SubornoTSFCLSID, *profile, nullptr, kActivateFlags);
+  if (FAILED(hr)) {
+    return hr;
+  }
+
+  if (refreshIfAlreadyActive) {
+    // Single-profile layout switch: the profile GUID does not change, so a
+    // plain ActivateProfile does not re-fire OnActivated in running apps
+    // and their TSF instances keep converting with the previous layout
+    // (seen in WordPad: Khipro selected, previous phonetic layout typed).
+    // Cycle the session profile so every instance is recreated and reads
+    // the new CurrentLayout. Best-effort: if deactivation fails, the
+    // ActivateProfile below still leaves the profile active.
+    TF_INPUTPROCESSORPROFILE activeProfile{};
+    if (manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile) == S_OK &&
+        IsEqualCLSID(activeProfile.clsid, SubornoTSFCLSID) &&
+        IsEqualGUID(activeProfile.guidProfile, GuidProfileSuborno)) {
+      manager->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
+                                 GuidProfileSuborno, nullptr, TF_IPPMF_FORSESSION);
+    }
+  }
+
+  hr = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
+                                GuidProfileSuborno, nullptr, kActivateFlags);
+  if (SUCCEEDED(hr) && requestForegroundActivation) {
+    RequestForegroundProfileActivation(manager.get());
   }
   return hr;
 }
@@ -192,16 +245,18 @@ HRESULT RefreshActiveSubornoProfile() noexcept {
     return hr;
   }
 
+  // Always come back on the single profile, even if the outgoing active
+  // profile was a legacy per-layout GUID from an old install.
   const HRESULT activated = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, langid, clsid,
-                                                     profileGuid, nullptr, kActivateFlags);
+                                                     GuidProfileSuborno, nullptr, kActivateFlags);
   if (SUCCEEDED(activated)) {
     return S_OK;
   }
   // Best effort: one more attempt so a failed refresh does not strand the
   // user with their Suborno profile switched off. The first failure is
   // still the one reported.
-  manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, langid, clsid, profileGuid, nullptr,
-                           kActivateFlags);
+  manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, langid, clsid, GuidProfileSuborno,
+                           nullptr, kActivateFlags);
   return activated;
 }
 

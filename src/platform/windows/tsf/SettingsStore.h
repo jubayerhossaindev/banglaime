@@ -15,6 +15,14 @@ public:
   static bool Save(const suborno::engine::SettingsState &state);
   static void NotifySettingsChanged();
 
+  // Applies the Windows language-indicator visibility choice. Hiding
+  // saves the previous Windows state first (once) so turning the choice
+  // off, or uninstalling, can restore exactly what was there before.
+  // Save() calls this after persisting; it is also safe to call at
+  // startup. Returns false only when the Windows state could not be
+  // read or written.
+  static bool ApplyLanguageIndicatorSetting(bool hide);
+
   // Learnt words & candidate choice persistence under %APPDATA%\Suborno
   static std::unordered_map<std::string, std::string> LoadLearntChoices();
   static void SaveLearntChoice(const std::string &rawKeysUtf8, const std::string &chosenUtf8);

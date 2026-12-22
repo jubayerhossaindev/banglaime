@@ -213,47 +213,27 @@ begin
     Exit;
   end;
 
+  { Single-profile contract: only ...E501 is registered; legacy per-layout
+    profiles ...E502-...E505 must be absent (upgrade cleanup). }
   if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then
   begin
     if IsFinalVerification then
-      Log('ERROR: Borno Phonetic profile is missing after explicit registration.')
+      Log('ERROR: Single Suborno profile is missing after explicit registration.')
     else
-      Log('INFO: Borno Phonetic profile is not registered yet; explicit registration will be attempted.');
+      Log('INFO: Single Suborno profile is not registered yet; explicit registration will be attempted.');
     Exit;
   end;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') then
+  if IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
   begin
     if IsFinalVerification then
-      Log('ERROR: Avro Phonetic profile is missing after explicit registration.')
+      Log('ERROR: Legacy per-layout profile remains registered after explicit registration.')
     else
-      Log('INFO: Avro Phonetic profile is not registered yet; explicit registration will be attempted.');
+      Log('INFO: Legacy per-layout profile present; explicit registration will clean it up.');
     Exit;
   end;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') then
-  begin
-    if IsFinalVerification then
-      Log('ERROR: Khipro profile is missing after explicit registration.')
-    else
-      Log('INFO: Khipro profile is not registered yet; explicit registration will be attempted.');
-    Exit;
-  end;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') then
-  begin
-    if IsFinalVerification then
-      Log('ERROR: National (Jatiyo) profile is missing after explicit registration.')
-    else
-      Log('INFO: National (Jatiyo) profile is not registered yet; explicit registration will be attempted.');
-    Exit;
-  end;
-  if not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
-  begin
-    if IsFinalVerification then
-      Log('ERROR: Probhat profile is missing after explicit registration.')
-    else
-      Log('INFO: Probhat profile is not registered yet; explicit registration will be attempted.');
-    Exit;
-  end;
-
 
   Result := True;
 end;
@@ -590,6 +570,157 @@ begin
   end;
 end;
 
+{ Windows language indicator (ENG): hidden by default from install.
+  Hiding needs both parts: the legacy desktop language bar enabled
+  (SPI_SETSYSTEMLANGUAGEBAR, which removes the modern ENG switcher) and
+  that bar itself hidden (HKCU\Software\Microsoft\CTF\LangBar ShowStatus
+  = 3; 0 = floating, 4 = docked). The previous values are saved once
+  under HKCU\Software\Suborno (PreviousLangBarShowStatus,
+  PreviousLangBarShowStatusExisted as the saved-state marker, and
+  PreviousLegacyLanguageBarEnabled) so uninstall, or turning the Settings
+  checkbox off, restores exactly what was there before. SettingsStore
+  reads and writes the same values. }
+const
+  SPI_GETSYSTEMLANGUAGEBAR = $1050;
+  SPI_SETSYSTEMLANGUAGEBAR = $1051;
+  SPIF_UPDATEINIFILE = $0001;
+  SPIF_SENDCHANGE = $0002;
+  LANGBAR_SHOWSTATUS_HIDDEN = 3;
+
+function SystemParametersInfoW(uiAction: Cardinal; uiParam: Cardinal;
+  var pvParam: Cardinal; fWinIni: Cardinal): Boolean;
+  external 'SystemParametersInfoW@user32.dll stdcall';
+
+procedure ApplyHiddenLanguageIndicator();
+var
+  HideSetting: Cardinal;
+  PreviousShowStatus: Cardinal;
+  PreviousShowStatusExisted: Cardinal;
+  LegacyEnabled: Cardinal;
+begin
+  { An explicit Settings opt-out survives upgrades; a fresh install has
+    no value yet and gets the hidden default. }
+  if RegQueryDWordValue(HKCU64, 'Software\Suborno', 'HideLanguageIndicator',
+       HideSetting) and (HideSetting = 0) then
+  begin
+    Log('Keeping the Windows language indicator visible: the user turned ' +
+        'HideLanguageIndicator off in Settings.');
+    Exit;
+  end;
+
+  if not RegValueExists(HKCU64, 'Software\Suborno',
+       'PreviousLangBarShowStatusExisted') then
+  begin
+    if RegQueryDWordValue(HKCU64, 'Software\Microsoft\CTF\LangBar',
+         'ShowStatus', PreviousShowStatus) then
+      PreviousShowStatusExisted := 1
+    else
+    begin
+      PreviousShowStatus := 0;
+      PreviousShowStatusExisted := 0;
+    end;
+    LegacyEnabled := 0;
+    if not SystemParametersInfoW(SPI_GETSYSTEMLANGUAGEBAR, 0, LegacyEnabled, 0) then
+    begin
+      Log('WARNING: Could not read the Windows language bar state; the ' +
+          'language indicator was left unchanged.');
+      Exit;
+    end;
+    { The Existed flag goes last: its presence marks a complete saved
+      state and is never overwritten, so upgrades keep the original
+      pre-Suborno values. }
+    if not RegWriteDWordValue(HKCU64, 'Software\Suborno',
+         'PreviousLangBarShowStatus', PreviousShowStatus) or
+       not RegWriteDWordValue(HKCU64, 'Software\Suborno',
+         'PreviousLegacyLanguageBarEnabled', LegacyEnabled) or
+       not RegWriteDWordValue(HKCU64, 'Software\Suborno',
+         'PreviousLangBarShowStatusExisted', PreviousShowStatusExisted) then
+    begin
+      Log('WARNING: Could not save the previous Windows language bar ' +
+          'state; the language indicator was left unchanged.');
+      Exit;
+    end;
+  end;
+
+  { ShowStatus first, then the legacy bar, so the desktop language bar
+    never flashes visible while ENG is being removed. Failures are
+    logged, not fatal: the application re-applies the same state on its
+    first settings save. }
+  if not RegWriteDWordValue(HKCU64, 'Software\Microsoft\CTF\LangBar',
+       'ShowStatus', LANGBAR_SHOWSTATUS_HIDDEN) then
+    Log('WARNING: Could not set the Windows language bar to Hidden.')
+  else
+  begin
+    LegacyEnabled := 1;
+    if SystemParametersInfoW(SPI_SETSYSTEMLANGUAGEBAR, 0, LegacyEnabled,
+         SPIF_UPDATEINIFILE or SPIF_SENDCHANGE) then
+      Log('Windows language indicator hidden (legacy language bar ' +
+          'enabled, ShowStatus = 3); previous state saved for restore.')
+    else
+      Log('WARNING: Could not enable the legacy Windows language bar; ' +
+          'the ENG indicator may remain visible.');
+  end;
+  RegWriteDWordValue(HKCU64, 'Software\Suborno', 'HideLanguageIndicator', 1);
+end;
+
+procedure RestoreLanguageIndicator();
+var
+  PreviousShowStatus: Cardinal;
+  PreviousShowStatusExisted: Cardinal;
+  PreviousLegacyEnabled: Cardinal;
+  Success: Boolean;
+begin
+  if not RegQueryDWordValue(HKCU64, 'Software\Suborno',
+       'PreviousLangBarShowStatusExisted', PreviousShowStatusExisted) then
+  begin
+    Log('No saved Windows language bar state; nothing to restore.');
+    Exit;
+  end;
+
+  Success := True;
+  if RegQueryDWordValue(HKCU64, 'Software\Suborno',
+       'PreviousLegacyLanguageBarEnabled', PreviousLegacyEnabled) then
+  begin
+    if not SystemParametersInfoW(SPI_SETSYSTEMLANGUAGEBAR, 0,
+         PreviousLegacyEnabled, SPIF_UPDATEINIFILE or SPIF_SENDCHANGE) then
+      Success := False;
+  end;
+  if PreviousShowStatusExisted <> 0 then
+  begin
+    if RegQueryDWordValue(HKCU64, 'Software\Suborno',
+         'PreviousLangBarShowStatus', PreviousShowStatus) then
+    begin
+      if not RegWriteDWordValue(HKCU64, 'Software\Microsoft\CTF\LangBar',
+           'ShowStatus', PreviousShowStatus) then
+        Success := False;
+    end
+    else
+      Success := False;
+  end
+  else if RegValueExists(HKCU64, 'Software\Microsoft\CTF\LangBar',
+            'ShowStatus') and
+          not RegDeleteValue(HKCU64, 'Software\Microsoft\CTF\LangBar',
+                'ShowStatus') then
+    Success := False;
+
+  if Success then
+  begin
+    RegDeleteValue(HKCU64, 'Software\Suborno', 'PreviousLangBarShowStatus');
+    RegDeleteValue(HKCU64, 'Software\Suborno',
+      'PreviousLegacyLanguageBarEnabled');
+    RegDeleteValue(HKCU64, 'Software\Suborno',
+      'PreviousLangBarShowStatusExisted');
+    RegDeleteValue(HKCU64, 'Software\Suborno', 'HideLanguageIndicator');
+    Log('Restored the Windows language indicator state saved before ' +
+        'Suborno hid it.');
+  end
+  else
+    { Keep the saved values: a reinstall must not overwrite the original
+      pre-Suborno state with the hidden one. }
+    Log('WARNING: Could not fully restore the Windows language ' +
+        'indicator state; the saved previous values were kept.');
+end;
+
 function StopInstalledSubornoApplication(var ErrorMessage: String): Boolean;
 var
   ResultCode: Integer;
@@ -763,6 +894,10 @@ begin
   if CurUninstallStep <> usPostUninstall then
     Exit;
 
+  { Only after a completed uninstall: an aborted uninstall leaves
+    Suborno installed with the indicator still hidden. }
+  RestoreLanguageIndicator();
+
   SweepRenamedTsfDllLeftoversIn(ExpandConstant('{app}'));
   SweepRenamedTsfDllLeftoversIn(ExpandConstant('{%TEMP}'));
   SweepRenamedTsfDllLeftoversIn(ExtractFileDir(ExpandConstant('{app}')));
@@ -806,6 +941,7 @@ begin
       end;
     end;
     Log('Verified COM CLSID and TSF LanguageProfile registration for {#MyTsfDllName}.');
+    ApplyHiddenLanguageIndicator();
   end;
 end;
 

@@ -2,7 +2,7 @@
 
 ## No Windows language prerequisite
 
-Suborno registers its five TSF profiles under the built-in **English (United States)** identity (LANGID `0x0409`) with the standard US keyboard table as substitute layout. The user does **not** need an `en-US` entry or the US keyboard in their Windows language list: profile registration is machine-wide and activation does not depend on the current input language. Setup never adds a language, installs a Bengali language pack, or changes the Windows display language or the user's language/keyboard configuration.
+Suborno registers exactly one TSF profile, `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`, under the built-in **English (United States)** identity (LANGID `0x0409`) with the standard US keyboard table as substitute layout. The active layout is not a TSF profile choice: it is the `CurrentLayout` DWORD under `HKCU\Software\Suborno`, selected from the Top Bar or tray menu. The legacy per-layout profile GUIDs (`...E502`-`...E505`) are not registered any more; upgrade and uninstall remove them if an older version left them behind. The user does **not** need an `en-US` entry or the US keyboard in their Windows language list: profile registration is machine-wide and activation does not depend on the current input language. Setup never adds a language, installs a Bengali language pack, or changes the Windows display language or the user's language/keyboard configuration.
 
 ## Standard installation
 
@@ -13,7 +13,7 @@ Suborno registers its five TSF profiles under the built-in **English (United Sta
 2. Run `Suborno-Setup-x64.exe`. UAC requests administrator privileges so the native 64-bit TSF/COM component can be registered machine-wide.
 3. Accept the **GNU GPL v3.0 or later** license.
 4. Optionally select **Create Desktop shortcut**.
-5. Complete Setup. It installs `Suborno.exe`, the versioned TSF server (currently `SubornoTSF-1.0.8.dll`), the native cleanup helper, required assets, and verifies all five TSF profiles under the English (US) identity (`0x0409`).
+5. Complete Setup. It installs `Suborno.exe`, the versioned TSF server (currently `SubornoTSF-1.0.8.dll`), the native cleanup helper, required assets, and verifies the single TSF profile under the English (US) identity (`0x0409`) and that no legacy per-layout profile GUID remains.
 
 No files are copied to `System32` or `SysWOW64`. The MSVC runtime is statically linked; a separate Visual C++ Redistributable installer is not required.
 
@@ -23,10 +23,10 @@ Suborno provides five layouts: **Borno Phonetic**, **Avro Phonetic**, **Khipro**
 
 - Select the layout directly from the Suborno **Top Bar**.
 - If the Top Bar is hidden, right-click the Suborno tray icon and use **Keyboard Layout**.
-- The Suborno Language Bar item also exposes the five layout choices when the Windows Language Bar is enabled.
+- The Windows language bar / input indicator is **Hidden by default** (`HKCU\Software\Microsoft\CTF\LangBar` `ShowStatus=3`), so no extra `ENG` indicator competes with the Suborno Top Bar. The previous Windows language-bar value is saved and restored on uninstall; the indicator can be brought back any time from Suborno Settings or Windows Settings > Time & language > Typing > Advanced keyboard settings > Language bar options.
 - Press **`Ctrl + Alt + B`** to toggle Bangla typing and English passthrough.
 
-You do not need to use `Win + Space` to switch layouts. Layout selection is handled by Suborno's Top Bar, tray menu, or Suborno Language Bar item. All five TSF profiles remain under the existing English (US) language (`0x0409`); no Bengali Windows language pack is installed.
+You do not need to use `Win + Space` to switch layouts (it cycles input methods; Suborno is a single entry). Layout selection is handled by Suborno's Top Bar or tray menu and stored in the registry. The single Suborno profile remains under the existing English (US) language (`0x0409`); no Bengali Windows language pack is installed. If Windows per-app input ("Let me use a different input method for each app window") is enabled, a newly focused app would otherwise start on the default input method; when Bangla mode is on, Suborno activates its single profile in the app that comes to the foreground, with the layout taken from the registry, so Bangla typing follows the user without re-selecting a layout per app.
 
 ## Silent installation
 
@@ -47,7 +47,7 @@ Common Inno Setup switches:
 - The installer uses a stable AppId for in-place upgrades.
 - The versioned TSF server filename prevents an older, mapped DLL from being overwritten in place.
 - During an in-place upgrade, the native cleanup helper uses Windows Restart Manager and fails closed if a Suborno TSF DLL is still in use; close the text applications and retry. It never force-closes unrelated applications. During uninstall, COM/TSF registrations are removed first; if a Windows TSF host still maps the versioned DLL, the native helper renames it to a unique `*.dll.delete-<random>` name and deletes it immediately or queues only that unique name for deletion at the next restart. The original DLL name is free at once, so Suborno can be reinstalled without restarting Windows. If an older version left a restart-delete entry for the original DLL name, setup detects it and asks for one restart before installing. See [Uninstallation](UNINSTALLATION.md).
-- Setup verifies the registered COM server and all five TSF profiles after installation.
+- Setup verifies the registered COM server and the single TSF profile after installation, and removes legacy per-layout profile GUIDs (`...E502`-`...E505`) left by older versions.
 - User preferences in `HKCU\Software\Suborno` and custom files in `%APPDATA%\Suborno` are preserved. On uninstall, the uninstaller removes the `SubornoIME` Run value only when it exactly matches this installation's `Suborno.exe --tray` command; a value for another installation or unrelated startup program is preserved.
 - The installer does not read or modify the current user's language list or keyboard configuration.
 

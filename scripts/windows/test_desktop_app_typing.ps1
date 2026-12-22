@@ -169,6 +169,35 @@ public static class SubornoPhysicalKeyboard {
     ActivateKeyboardLayout(h,0); return h;
   }
   public static void Foreground(IntPtr h) { if(h!=IntPtr.Zero){ShowWindow(h,9);SetForegroundWindow(h);} }
+  [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern uint RegisterWindowMessageW(string name);
+  [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SendNotifyMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+  public static void BroadcastSettingsChanged() {
+    uint message = RegisterWindowMessageW("SubornoIME_SettingsChanged");
+    if(message==0) throw new InvalidOperationException("RegisterWindowMessageW(SubornoIME_SettingsChanged) failed: "+Marshal.GetLastWin32Error());
+    // HWND_BROADCAST; mirrors SettingsStore::NotifySettingsChanged in the product.
+    SendNotifyMessageW(new IntPtr(0xFFFF), message, IntPtr.Zero, IntPtr.Zero);
+  }
+  // "Let me use a different input method for each app window" is the
+  // thread-local input setting. The documented control is
+  // SystemParametersInfo(SPI_GET/SETTHREADLOCALINPUTSETTINGS); the persisted
+  // form is a bit in HKCU\Control Panel\Desktop UserPreferencesMask, which is
+  // a shared binary value and must not be rewritten wholesale by a test.
+  [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", SetLastError=true)]
+  static extern bool SystemParametersInfoGet(uint action, uint param, ref int value, uint flags);
+  [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", SetLastError=true)]
+  static extern bool SystemParametersInfoSet(uint action, uint param, IntPtr value, uint flags);
+  public static bool GetThreadLocalInputSettings() {
+    int value = 0;
+    if(!SystemParametersInfoGet(0x104E, 0, ref value, 0))
+      throw new InvalidOperationException("SPI_GETTHREADLOCALINPUTSETTINGS failed: "+Marshal.GetLastWin32Error());
+    return value != 0;
+  }
+  public static void SetThreadLocalInputSettings(bool enabled) {
+    // SPI_SETTHREADLOCALINPUTSETTINGS takes the BOOL cast to PVOID.
+    // SPIF_UPDATEINIFILE | SPIF_SENDCHANGE persists and broadcasts it.
+    if(!SystemParametersInfoSet(0x104F, 0, new IntPtr(enabled ? 1 : 0), 0x0003))
+      throw new InvalidOperationException("SPI_SETTHREADLOCALINPUTSETTINGS failed: "+Marshal.GetLastWin32Error());
+  }
   public static void ClickClientCenter(IntPtr h) {
     if(h==IntPtr.Zero) throw new Exception("Notepad window handle is zero");
     ShowWindow(h,3);
@@ -207,16 +236,31 @@ Write-TopbarProgress "Compiling native input/window interop."
 Add-Type -TypeDefinition $code -Language CSharp
 Write-TopbarProgress "Native input/window interop compiled."
 
+# Single-profile contract: Suborno registers exactly one TSF profile
+# ({...E501}) under LANGID 0x0409. The five layouts are NOT separate TSF
+# profiles any more; the active layout is the CurrentLayout DWORD under
+# HKCU\Software\Suborno (LayoutId values: Borno=1, Khipro=2, Avro=3,
+# National=5, Probhat=6), selected through the Top Bar / tray menu.
+# The legacy per-layout profile GUIDs (...E502-...E505) must be absent:
+# upgrade and uninstall clean them up.
+$script:SubornoProfileGuid = "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}"
+$script:LegacyProfileGuids = @(
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}",
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}",
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}",
+  "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
+)
+$script:SubornoClsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 $profiles = @(
-  @{Name="Borno Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";Input="ami ";Expected=([string][char]0x0986 + [char]0x09AE + [char]0x09BF + " ")},
-  @{Name="Avro Phonetic";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}";Input="bangla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
-  @{Name="Khipro";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}";Input="baxla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
-  @{Name="National (Jatiyo)";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}";Input="hfQVf ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
-  @{Name="Probhat";Guid="{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}";Input="baLla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")}
+  @{Name="Borno Phonetic";LayoutId=1;Guid=$script:SubornoProfileGuid;Input="ami ";Expected=([string][char]0x0986 + [char]0x09AE + [char]0x09BF + " ")},
+  @{Name="Avro Phonetic";LayoutId=3;Guid=$script:SubornoProfileGuid;Input="bangla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
+  @{Name="Khipro";LayoutId=2;Guid=$script:SubornoProfileGuid;Input="baxla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
+  @{Name="National (Jatiyo)";LayoutId=5;Guid=$script:SubornoProfileGuid;Input="hfQVf ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
+  @{Name="Probhat";LayoutId=6;Guid=$script:SubornoProfileGuid;Input="baLla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")}
 )
 $report = New-Object System.Collections.Generic.List[string]
-$report.Add("Suborno real desktop typing tests; LANGID=0x0409")
-Write-TopbarProgress "Preparing E2E profile list and loading English (US) keyboard."
+$report.Add("Suborno real desktop typing tests; single TSF profile " + $script:SubornoProfileGuid + "; LANGID=0x0409; layout from HKCU\\Software\\Suborno CurrentLayout")
+Write-TopbarProgress "Preparing E2E layout list (single Suborno profile) and loading English (US) keyboard."
 $hkl = [SubornoPhysicalKeyboard]::ActivateUS()
 Write-TopbarProgress "English (US) keyboard layout activated for physical keystroke injection."
 $activator = $null
@@ -229,12 +273,12 @@ if($UseTopbar) {
   }
   $SubornoExePath = (Resolve-Path -LiteralPath $SubornoExePath).Path
   $profileVerifier = (Resolve-Path -LiteralPath $ProfileActivator).Path
-  if($profiles.Count -ne 5) {
-    throw "Top Bar E2E requires all five configured TSF profiles."
+  if($profiles.Count -ne 5 -or @($profiles | Where-Object { $_.Guid -cne $script:SubornoProfileGuid }).Count -ne 0) {
+    throw "Top Bar E2E requires all five layouts on the single Suborno TSF profile."
   }
   $report.Add("Activation path: physical Top Bar mouse clicks; read-only TSF profile verification.")
   $report.Add("Layouts: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), Probhat")
-  Write-TopbarProgress "Top Bar mode configured for all five profiles, including National and Probhat Normal submenus."
+  Write-TopbarProgress "Top Bar mode configured for all five layouts on the single Suborno profile, including National and Probhat Normal submenus."
 } else {
   if([string]::IsNullOrWhiteSpace($ProfileActivator)) {
     throw "-ProfileActivator is required unless -UseTopbar is specified."
@@ -247,6 +291,74 @@ $script:LastActivatedProfileGuid = $null
 $script:ActivationHostProcess = $null
 $script:SubornoTopbarProcess = $null
 
+
+function Assert-SingleProfileRegistration {
+  # Exactly one registered profile: ...E501 present, legacy ...E502-...E505
+  # absent under 0x0409 (upgrade/uninstall cleanup contract).
+  $basePath = "SOFTWARE\Microsoft\CTF\TIP\" + $script:SubornoClsid + "\LanguageProfile\0x00000409"
+  $singleKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
+    "$basePath\" + $script:SubornoProfileGuid, $false)
+  if(-not $singleKey) {
+    throw "Single Suborno TSF profile $($script:SubornoProfileGuid) is not registered under 0x0409."
+  }
+  $singleKey.Dispose()
+  foreach($legacyGuid in $script:LegacyProfileGuids) {
+    $legacyKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
+      "$basePath\$legacyGuid", $false)
+    if($legacyKey) {
+      $legacyKey.Dispose()
+      throw "Legacy per-layout TSF profile $legacyGuid is still registered under 0x0409; upgrade cleanup did not remove it."
+    }
+  }
+  $report.Add("[PASS] Single-profile registration verified: $($script:SubornoProfileGuid) present under 0x0409; legacy profile GUIDs E502-E505 absent.")
+  Write-Host "[PASS] Single Suborno profile registered under 0x0409; legacy E502-E505 absent."
+}
+
+function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
+  # Indicator contract: the Windows language bar / input indicator is Hidden
+  # by default (HKCU\Software\Microsoft\CTF\LangBar ShowStatus=3; 0=floating,
+  # 4=docked), applied by the installer and re-applied by the desktop host
+  # at startup. In activator-only mode (no desktop host ran) an absent value
+  # is reported BLOCKED instead of failing; an explicit non-Hidden value
+  # always fails.
+  $langBarPath = "HKCU:\Software\Microsoft\CTF\LangBar"
+  $showStatus = Get-ItemProperty -LiteralPath $langBarPath -Name ShowStatus -ErrorAction SilentlyContinue
+  if($null -eq $showStatus) {
+    if($AllowAbsent) {
+      $report.Add("[BLOCKED] Language bar indicator: ShowStatus is absent and no desktop host ran to apply the Hidden default; explicit non-Hidden values would still fail.")
+      Write-Warning "BLOCKED: language bar ShowStatus absent in activator-only mode."
+      return
+    }
+    throw "Language bar indicator default was not applied: HKCU\Software\Microsoft\CTF\LangBar ShowStatus is absent, expected 3 (Hidden)."
+  }
+  if([int]$showStatus.ShowStatus -ne 3) {
+    throw "Language bar indicator is not Hidden by default: ShowStatus=$($showStatus.ShowStatus), expected 3."
+  }
+  $report.Add("[PASS] Language bar indicator registry verified Hidden by default (ShowStatus=3).")
+  Write-Host "[PASS] Language bar indicator Hidden by default (ShowStatus=3)."
+}
+
+function Set-LayoutRegistry($p) {
+  # Non-Top-Bar activation path: persist the layout exactly where the TSF
+  # reads it, enable Bangla mode, then broadcast the settings change before
+  # the single profile is (re)activated.
+  $settingsRegistryPath = "HKCU:\Software\Suborno"
+  New-Item -Path $settingsRegistryPath -Force | Out-Null
+  New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value ([int]$p.LayoutId) -Force | Out-Null
+  New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 1 -Force | Out-Null
+  [SubornoPhysicalKeyboard]::BroadcastSettingsChanged()
+  Assert-LayoutRegistry $p
+}
+
+function Assert-LayoutRegistry($p) {
+  $settings = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name CurrentLayout,ImeEnabled -ErrorAction Stop
+  if([int]$settings.CurrentLayout -ne [int]$p.LayoutId) {
+    throw "Registry CurrentLayout=$($settings.CurrentLayout) does not match selected layout $($p.Name) (LayoutId=$($p.LayoutId))."
+  }
+  if([int]$settings.ImeEnabled -ne 1) {
+    throw "Registry ImeEnabled was not persisted to 1 for layout $($p.Name)."
+  }
+}
 
 function Invoke-TopbarProcessBounded(
   [string]$FilePath,
@@ -458,12 +570,10 @@ function Select-Layout-FromTopbar($p) {
   Start-Sleep -Milliseconds 500
   Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
   Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
-  $imeSettings=Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name ImeEnabled -ErrorAction Stop
-  if([int]$imeSettings.ImeEnabled -ne 1){
-    throw "Top Bar selected $($p.Name), but ImeEnabled was not persisted to 1 before typing. English-to-Bangla mode activation failed."
-  }
-  $report.Add("[PASS] English-to-Bangla activation persisted ImeEnabled=1 after selecting $($p.Name).")
+  Assert-LayoutRegistry $p
+  $report.Add("[PASS] English-to-Bangla activation persisted ImeEnabled=1 and CurrentLayout=$($p.LayoutId) after selecting $($p.Name).")
   $report.Add("[PASS] TSF read-only query confirmed active profile: $($p.Name).")
+  $report.Add("[PASS] Active TSF profile is the single Suborno profile $($script:SubornoProfileGuid) with registry layout $($p.Name).")
   $report.Add("[PASS] Top Bar click selected $($p.Name).")
   Write-Host "[PASS] TSF read-only query confirmed active profile: $($p.Name)."
 }
@@ -568,6 +678,7 @@ function Activate-Profile($p) {
     Select-Layout-FromTopbar $p
   } else {
     Stop-ActivationHost
+    Set-LayoutRegistry $p
     $arguments = '"' + $p.Guid + '" --hold-ms 240000'
     $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
     Start-Sleep -Milliseconds 500
@@ -696,7 +807,7 @@ function Get-FullSentenceProfiles([object[]]$SelectedProfiles) {
   $clones = @()
   foreach ($p in $SelectedProfiles) {
     if ($p.Name -eq "Avro Phonetic" -or $p.Name -eq "Borno Phonetic") {
-      $clones += @{Name="$($p.Name) full-sentence";Guid=$p.Guid;Input=$script:FullSentenceInput;Expected=$script:FullSentenceExpected}
+      $clones += @{Name="$($p.Name) full-sentence";LayoutId=$p.LayoutId;Guid=$p.Guid;Input=$script:FullSentenceInput;Expected=$script:FullSentenceExpected}
     }
   }
   return $clones
@@ -734,7 +845,7 @@ function Assert-TxtFileBytesExact([string]$File, [string]$ExpectedText, [string]
 function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [string]$ExpectedText, [string]$FileName, [string]$Label, [switch]$KeepCurrentProfile) {
   $phraseProfile = $profiles | Where-Object { $_.Name -eq $ProfileName } | Select-Object -First 1
   if (-not $phraseProfile) {
-    throw "$ProfileName profile is required for the $Label .txt typing test."
+    throw "$ProfileName layout is required for the $Label .txt typing test."
   }
   $inputText = $InputText
   $expectedText = $ExpectedText
@@ -922,7 +1033,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
   $exe=Join-Path $env:WINDIR "System32\notepad.exe"
   if(!(Test-Path $exe)){throw "Notepad.exe is unavailable."}
   foreach($p in $SelectedProfiles) {
-    Write-TopbarProgress "Notepad: starting profile $($p.Name)."
+    Write-TopbarProgress "Notepad: starting layout $($p.Name)."
     $file=Join-Path $env:RUNNER_TEMP ("suborno-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
     $leaf=[IO.Path]::GetFileName($file)
@@ -937,7 +1048,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     if(!$window){throw "Notepad window not found for $leaf."}
     try {
       if(!$KeepCurrentProfile){Activate-Profile $p}
-      Write-TopbarProgress "Notepad: $($p.Name) profile selected; sending real keys."
+      Write-TopbarProgress "Notepad: $($p.Name) layout selected on the single Suborno profile; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 200
       Type-Text $p.Input
@@ -1042,7 +1153,7 @@ function Test-Browser(
     Start-Sleep -Milliseconds 250
 
     foreach($p in @($SelectedProfiles) + @(Get-FullSentenceProfiles $SelectedProfiles)) {
-      Write-TopbarProgress "${browser}: starting profile $($p.Name)."
+      Write-TopbarProgress "${browser}: starting layout $($p.Name)."
       if(!$KeepCurrentProfile){Activate-Profile $p}
       foreach($field in @(@{Css="#tsf-input";Name="input"},@{Css="#tsf-area";Name="textarea"})) {
         Write-TopbarProgress "${browser}: preparing $($field.Name) for $($p.Name)."
@@ -1171,7 +1282,7 @@ function Test-WordPad([string]$wordPadExe) {
       Activate-Profile $p
 
       # Activate-Profile returns only after the read-only active-profile query succeeds.
-      Write-Host "[PASS] WordPad active TSF profile verified: $($p.Name)."
+      Write-Host "[PASS] WordPad active single Suborno profile verified for layout $($p.Name)."
 
       # Re-focus WordPad after activation so the real keyboard input is sent
       # to the intended document window, not to the activation helper.
@@ -1222,7 +1333,7 @@ function Test-VSCode(
   }
 
   foreach($p in @($SelectedProfiles) + @(Get-FullSentenceProfiles $SelectedProfiles)) {
-    Write-TopbarProgress "VS Code: starting profile $($p.Name)."
+    Write-TopbarProgress "VS Code: starting layout $($p.Name)."
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-VSCode-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
     $leaf=[IO.Path]::GetFileName($file)
@@ -1242,7 +1353,7 @@ function Test-VSCode(
 
     try {
       if(!$KeepCurrentProfile){Activate-Profile $p}
-      Write-TopbarProgress "VS Code: $($p.Name) profile selected; sending real keys."
+      Write-TopbarProgress "VS Code: $($p.Name) layout selected on the single Suborno profile; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 250
       Type-Text $p.Input
@@ -1311,7 +1422,7 @@ function Test-WindowsTerminal(
   }
 
   foreach($p in @($SelectedProfiles) + @(Get-FullSentenceProfiles $SelectedProfiles)) {
-    Write-TopbarProgress "Windows Terminal: starting profile $($p.Name)."
+    Write-TopbarProgress "Windows Terminal: starting layout $($p.Name)."
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     if(Test-Path $file){Remove-Item -LiteralPath $file -Force}
     $consoleScript=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+[guid]::NewGuid().ToString("N")+".ps1")
@@ -1463,6 +1574,123 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 }
 
 
+function Test-PerAppForegroundActivation {
+  # Per-app regression: with Windows per-app-window input enabled
+  # (thread-local input settings), a newly opened app starts on the default
+  # input method. Suborno must activate its single profile in the app that
+  # comes to the foreground, so typing Bangla in a fresh Notepad works
+  # without re-selecting a layout, even though another app was foreground
+  # immediately before Notepad opened.
+  if(-not $UseTopbar) {
+    $report.Add("[BLOCKED] Per-app foreground activation requires the desktop host (-UseTopbar); activator-only mode has no foreground watcher.")
+    Write-Warning "BLOCKED: per-app foreground activation needs -UseTopbar."
+    return "BLOCKED"
+  }
+  $wordPadExe = Find-WordPadExe
+  if(-not $wordPadExe) {
+    $report.Add("[BLOCKED] Per-app foreground activation: WordPad (the other foreground app) is not installed on this runner.")
+    Write-Warning "BLOCKED: WordPad unavailable for per-app foreground regression."
+    return "BLOCKED"
+  }
+  $avro = $profiles | Where-Object { $_.Name -eq "Avro Phonetic" } | Select-Object -First 1
+  $originalThreadLocal = $null
+  $wordPadLeaf = $null
+  $notepadLeaf = $null
+  try {
+    # Bangla mode on, Avro layout selected, before per-app mode is enabled:
+    # afterwards a read-only profile query from a new process would only
+    # describe that process thread, so layout selection must happen first.
+    Activate-Profile $avro
+    try {
+      $originalThreadLocal = [SubornoPhysicalKeyboard]::GetThreadLocalInputSettings()
+      [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings($true)
+      if(-not [SubornoPhysicalKeyboard]::GetThreadLocalInputSettings()) {
+        throw "SPI_SETTHREADLOCALINPUTSETTINGS did not enable per-app input."
+      }
+    } catch {
+      $report.Add("[BLOCKED] Per-app foreground activation: could not enable per-app input via SPI_SETTHREADLOCALINPUTSETTINGS: $($_.Exception.Message)")
+      Write-Warning "BLOCKED: per-app input could not be enabled: $($_.Exception.Message)"
+      return "BLOCKED"
+    }
+    $report.Add("[PASS] Per-app input enabled via SPI_SETTHREADLOCALINPUTSETTINGS (persisted in UserPreferencesMask).")
+
+    # Another app in the foreground first.
+    $wordPadFile = Join-Path $env:RUNNER_TEMP "Suborno-PerApp-Foreground.rtf"
+    [IO.File]::WriteAllText($wordPadFile, "{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }", [Text.Encoding]::ASCII)
+    $wordPadLeaf = [IO.Path]::GetFileName($wordPadFile)
+    $startedAt = Get-Date
+    $null = Start-Process -FilePath $wordPadExe -ArgumentList ([char]34 + $wordPadFile + [char]34) -PassThru
+    $until = [DateTime]::UtcNow.AddSeconds(20); $wordPadWindow = $null
+    do {
+      $wordPadWindow = Get-Process wordpad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2) } |
+        Sort-Object StartTime -Descending | Select-Object -First 1
+      if(-not $wordPadWindow) { Start-Sleep -Milliseconds 250 }
+    } while(-not $wordPadWindow -and [DateTime]::UtcNow -lt $until)
+    if(-not $wordPadWindow) { throw "Per-app regression: WordPad window was not found." }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($wordPadWindow.MainWindowHandle)
+    Start-Sleep -Milliseconds 500
+    if([SubornoPhysicalKeyboard]::GetForegroundProcessId() -ne $wordPadWindow.Id) {
+      throw "Per-app regression: WordPad did not become the foreground app before Notepad opened."
+    }
+    Write-TopbarProgress "Per-app regression: WordPad is foreground; opening a fresh Notepad without re-selecting a layout."
+
+    # Fresh Notepad: in per-app mode its thread starts on the default input
+    # method; foreground activation must bring the single Suborno profile in.
+    $notepadFile = Join-Path $env:RUNNER_TEMP "suborno-per-app-foreground.txt"
+    [IO.File]::WriteAllText($notepadFile, "", [Text.UTF8Encoding]::new($false))
+    $notepadLeaf = [IO.Path]::GetFileName($notepadFile)
+    $notepadExe = Join-Path $env:WINDIR "System32\notepad.exe"
+    $null = Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $notepadFile + [char]34)
+    $until = [DateTime]::UtcNow.AddSeconds(20); $notepadWindow = $null
+    do {
+      $notepadWindow = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$notepadLeaf*" } |
+        Select-Object -First 1
+      if(-not $notepadWindow) { Start-Sleep -Milliseconds 250 }
+    } while(-not $notepadWindow -and [DateTime]::UtcNow -lt $until)
+    if(-not $notepadWindow) { throw "Per-app regression: Notepad window was not found." }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($notepadWindow.MainWindowHandle)
+    if([SubornoPhysicalKeyboard]::GetForegroundProcessId() -ne $notepadWindow.Id) {
+      throw "Per-app regression: Notepad did not become the foreground app."
+    }
+    # Give the foreground watcher time to activate the profile in this
+    # thread. A read-only profile query from this script process would only
+    # describe this process thread in per-app mode, so the proof is the
+    # typed Bengali text itself.
+    Start-Sleep -Seconds 3
+    Type-Text $avro.Input
+    [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
+    Start-Sleep -Milliseconds 500
+    $actual = [IO.File]::ReadAllText($notepadFile)
+    if($actual.TrimEnd() -cne $avro.Expected.TrimEnd()) {
+      throw "Per-app foreground activation failed: fresh Notepad typed '$($actual.TrimEnd())' instead of Bengali '$($avro.Expected.TrimEnd())' without layout re-selection."
+    }
+    Assert-LayoutRegistry $avro
+    $report.Add("[PASS] Per-app foreground activation: WordPad foreground, then fresh Notepad typed Bengali (Avro) on the single Suborno profile without re-selecting a layout.")
+    Write-Host "[PASS] Per-app foreground activation typed Bengali in fresh Notepad."
+    return "PASS"
+  } finally {
+    if($notepadLeaf) {
+      Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowTitle -like "*$notepadLeaf*" } |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+    if($wordPadLeaf) {
+      Get-Process wordpad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowTitle -like "*$wordPadLeaf*" } |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+    if($null -ne $originalThreadLocal) {
+      try {
+        [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings([bool]$originalThreadLocal)
+      } catch {
+        Write-Warning "Could not restore the original per-app input setting: $($_.Exception.Message)"
+      }
+    }
+  }
+}
+
 function Find-WordExe {
   $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
   $paths=@(
@@ -1513,6 +1741,7 @@ function Test-Word([string]$wordExe) {
 }
 
 try {
+  Assert-SingleProfileRegistration
   if($UseTopbar) {
     # Reproduce the real regression precondition: an English-startup user with
     # the TSF keyboard closed must be able to choose a layout and type Bangla
@@ -1522,26 +1751,27 @@ try {
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
     # Start on Avro (3), then the first physical Top Bar selection is Borno (1).
-    # This guarantees a real profile transition while the persisted mode is closed.
+    # This guarantees a real layout transition while the persisted mode is closed.
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 3 -Force|Out-Null
     # Returning-user precondition: the first-run welcome must not steal focus from this typing E2E.
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -PropertyType DWord -Value 1 -Force|Out-Null
     $disabledSettings=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs,ImeEnabled,CurrentLayout -ErrorAction Stop
     if([int]$disabledSettings.StartAs -ne 1 -or [int]$disabledSettings.ImeEnabled -ne 0 -or
        [int]$disabledSettings.CurrentLayout -ne 3){
-      throw "Unable to establish the English-startup / IME-disabled / Avro-profile regression precondition."
+      throw "Unable to establish the English-startup / IME-disabled / Avro-layout regression precondition."
     }
     $report.Add("[PASS] Regression precondition established: StartAs=English, ImeEnabled=0, active starting layout=Avro.")
     Write-TopbarProgress "Confirmed English startup with IME disabled; selecting a layout must enable Bangla before first key."
     Write-TopbarProgress "Starting the fresh installed Top Bar application host."
     Start-SubornoTopbarHost
     Assert-ActivationHostAlive
+    Assert-LanguageBarHiddenDefault
     Write-TopbarProgress "Top Bar host is alive; beginning five-app physical click sequence."
   }
   if($UseTopbar) {
     $topbarProfiles = @($profiles)
-    if($topbarProfiles.Count -ne 5 -or @($topbarProfiles | Where-Object { $_.Guid }).Count -ne 5) {
-      throw "Top Bar E2E requires all five Suborno TSF profiles."
+    if($topbarProfiles.Count -ne 5 -or @($topbarProfiles | Where-Object { $_.Guid -cne $script:SubornoProfileGuid }).Count -ne 0) {
+      throw "Top Bar E2E requires all five layouts on the single Suborno TSF profile."
     }
 
     Write-TopbarProgress "App sequence 1/5: Notepad across all five layouts."
@@ -1574,15 +1804,29 @@ try {
     if($terminalStatus -ne "PASS") { throw "Windows Terminal Top Bar typing returned $terminalStatus." }
     $report.Add("[PASS] Top Bar click-to-real-typing completed through all five layouts in Notepad, Chrome, Edge, VS Code and Windows Terminal.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Write-TopbarProgress "Per-app foreground activation regression."
+    $perAppStatus = Test-PerAppForegroundActivation
+    if($perAppStatus -eq "BLOCKED") {
+      # BLOCKED (no WordPad / per-app setting unavailable) is recorded in
+      # the report above and must not be counted as PASS; a real typing
+      # mismatch inside the regression still throws and fails the run.
+      Write-Warning "Per-app foreground activation is BLOCKED on this runner; see report."
+    } elseif($perAppStatus -ne "PASS") {
+      throw "Per-app foreground activation returned $perAppStatus."
+    }
+    Assert-SingleProfileRegistration
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
     $report.Add("[BLOCKED] Firefox full-sentence - test removed by user decision; Chrome and Edge provide browser typing proof.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
     Write-TopbarProgress "All five applications and all five layouts passed. Stopping Top Bar host."
     Stop-SubornoTopbarHost
     Write-TopbarProgress "Top Bar host cleanup completed."
-    Write-Host "PASS: physical Top Bar click -> all five TSF profiles -> verified Bengali Unicode typing in all five desktop applications."
+    Write-Host "PASS: physical Top Bar click -> all five layouts on the single Suborno TSF profile -> verified Bengali Unicode typing in all five desktop applications, plus per-app foreground activation."
     exit 0
   }
 
+  Assert-LanguageBarHiddenDefault -AllowAbsent
+  $null = Test-PerAppForegroundActivation
   if($OnlyWordPad) {
     $wordPadStatus=Test-WordPad (Find-WordPadExe)
     if($wordPadStatus -ne "PASS"){throw "WordPad is not available or its real-keyboard typing test did not pass."}
@@ -1605,7 +1849,7 @@ try {
   # deliberately skip Activate-Profile in this sequence, just like Notepad/Code.
   $sessionStatus="FAIL"
   $sessionProfile=$profiles | Where-Object {$_.Name -eq "Avro Phonetic"} | Select-Object -First 1
-  if(!$sessionProfile){throw "Avro profile is missing from the E2E profile table."}
+  if(!$sessionProfile){throw "Avro layout is missing from the E2E layout table."}
   try {
     Activate-Profile $sessionProfile
     $sessionActivationCount = $script:ProfileActivationCount
@@ -1625,7 +1869,7 @@ try {
       throw "The session test re-activated a TSF profile while switching applications (activation count changed from $sessionActivationCount to $script:ProfileActivationCount)."
     }
     if($script:LastActivatedProfileGuid -cne $sessionProfileGuid){
-      throw "The session test changed the selected TSF profile GUID during application switching."
+      throw "The session test changed the single TSF profile GUID during application switching."
     }
     $sessionStatus="PASS"
     $report.Add("[PASS] One Avro activation retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; profile activation count stayed $sessionActivationCount.")

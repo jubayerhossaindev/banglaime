@@ -133,6 +133,57 @@ bool RestoreRegistryValue(HKEY key, const SettingsEntry &entry,
                         static_cast<DWORD>(snapshot->bytes.size())) == ERROR_SUCCESS;
 }
 
+// Windows language indicator (the ENG switcher in the taskbar).
+//
+// There is no single "hide the indicator" switch. On Windows 10/11 the
+// taskbar ENG indicator is the modern input switcher; it goes away when
+// the legacy desktop language bar is enabled instead
+// (SPI_SETSYSTEMLANGUAGEBAR, the "Use the desktop language bar when it's
+// available" setting), and the desktop language bar itself is hidden by
+// HKCU\Software\Microsoft\CTF\LangBar\ShowStatus = 3 (0 = floating on
+// desktop, 4 = docked in the taskbar, 3 = hidden). ShowStatus = 3 alone
+// does not remove ENG while the modern switcher is active, so both parts
+// are applied together and both previous values are saved first, under
+// HKCU\Software\Suborno, so the choice can be undone exactly:
+//   PreviousLangBarShowStatus          previous ShowStatus value
+//   PreviousLangBarShowStatusExisted   1/0; its presence is the marker
+//                                      that a previous state was saved
+//   PreviousLegacyLanguageBarEnabled   previous SPI_GETSYSTEMLANGUAGEBAR
+// The installer writes the same values when it hides the indicator at
+// install time and reads them back to restore on uninstall.
+constexpr wchar_t kLangBarRegKey[] = L"Software\\Microsoft\\CTF\\LangBar";
+constexpr DWORD kLangBarShowStatusHidden = 3;
+
+// Best-effort live update of the desktop language bar through
+// ITfLangBarMgr::ShowFloating, so a floating/docked bar disappears (or
+// reappears) immediately instead of at the next sign-in. TF_CreateLangBarMgr
+// is resolved dynamically: no target links msctf.lib, and failure here
+// must never fail the setting itself, because the registry + SPI state
+// above is what Windows reads at sign-in.
+void NotifyLangBarVisibility(DWORD showFloatingFlags) {
+  HMODULE msctf = LoadLibraryW(L"msctf.dll");
+  if (msctf == nullptr) {
+    return;
+  }
+  using CreateLangBarMgrFn = HRESULT(WINAPI *)(ITfLangBarMgr **);
+  const auto createLangBarMgr =
+      reinterpret_cast<CreateLangBarMgrFn>(GetProcAddress(msctf, "TF_CreateLangBarMgr"));
+  if (createLangBarMgr != nullptr) {
+    ITfLangBarMgr *langBarMgr = nullptr;
+    if (SUCCEEDED(createLangBarMgr(&langBarMgr)) && langBarMgr != nullptr) {
+      langBarMgr->ShowFloating(showFloatingFlags);
+      langBarMgr->Release();
+    }
+  }
+  FreeLibrary(msctf);
+}
+
+bool SetLegacyLanguageBarEnabled(bool enabled) {
+  BOOL value = enabled ? TRUE : FALSE;
+  return SystemParametersInfoW(SPI_SETSYSTEMLANGUAGEBAR, 0, &value,
+                               SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
+}
+
 } // namespace
 
 SettingsState SettingsStore::Load() {
@@ -190,6 +241,7 @@ SettingsState SettingsStore::Load() {
 
   // General tab
   readBool(L"RememberLastLayout", st.rememberLastLayout);
+  readBool(L"HideLanguageIndicator", st.hideLanguageIndicator);
   if (key.QueryDword(L"StartAs", dw) == ERROR_SUCCESS) {
     st.startAs = static_cast<StartAsMode>(dw);
   }
@@ -256,6 +308,7 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
 
       // General tab
       {L"RememberLastLayout", state.rememberLastLayout ? 1u : 0u},
+      {L"HideLanguageIndicator", state.hideLanguageIndicator ? 1u : 0u},
       {L"StartAs", static_cast<DWORD>(state.startAs)},
       {L"SwitchingMode", static_cast<DWORD>(state.switchingMode)},
 
@@ -288,20 +341,142 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
       {L"SelectCandidateWithNumbers", state.selectCandidateWithNumbers ? 1u : 0u},
   };
 
-  return ApplySettingsTransaction<SettingsEntry, RegistryValueSnapshot>(
-      entries,
-      [&key](const SettingsEntry &entry, std::optional<RegistryValueSnapshot> &out) {
-        return SnapshotRegistryValue(key.Get(), entry, out);
-      },
-      [&key](const SettingsEntry &entry) {
-        if (const auto *dword = std::get_if<DWORD>(&entry.value)) {
-          return key.SetDword(entry.name, *dword) == ERROR_SUCCESS;
-        }
-        return key.SetString(entry.name, std::get<std::wstring>(entry.value)) == ERROR_SUCCESS;
-      },
-      [&key](const SettingsEntry &entry, const std::optional<RegistryValueSnapshot> &snapshot) {
-        return RestoreRegistryValue(key.Get(), entry, snapshot);
-      });
+  if (!ApplySettingsTransaction<SettingsEntry, RegistryValueSnapshot>(
+          entries,
+          [&key](const SettingsEntry &entry, std::optional<RegistryValueSnapshot> &out) {
+            return SnapshotRegistryValue(key.Get(), entry, out);
+          },
+          [&key](const SettingsEntry &entry) {
+            if (const auto *dword = std::get_if<DWORD>(&entry.value)) {
+              return key.SetDword(entry.name, *dword) == ERROR_SUCCESS;
+            }
+            return key.SetString(entry.name, std::get<std::wstring>(entry.value)) == ERROR_SUCCESS;
+          },
+          [&key](const SettingsEntry &entry, const std::optional<RegistryValueSnapshot> &snapshot) {
+            return RestoreRegistryValue(key.Get(), entry, snapshot);
+          })) {
+    return false;
+  }
+
+  // Applied here, inside Save, so every caller (Settings window, TSF
+  // toggles, startup) gets the Windows indicator state that matches the
+  // persisted choice without extra wiring. The apply is a no-op when
+  // Windows already matches, so frequent saves stay cheap. Reporting
+  // failure lets callers roll back to the previous settings, which
+  // re-applies the previous indicator state.
+  return ApplyLanguageIndicatorSetting(state.hideLanguageIndicator);
+}
+
+bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide) {
+  RegKey subornoKey;
+  if (subornoKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) !=
+      ERROR_SUCCESS) {
+    return false;
+  }
+  DWORD previousShowStatusExisted = 0;
+  const bool hasSavedPrevious = subornoKey.QueryDword(L"PreviousLangBarShowStatusExisted",
+                                                      previousShowStatusExisted) == ERROR_SUCCESS;
+
+  if (hide) {
+    RegKey langBarKey;
+    if (langBarKey.Create(HKEY_CURRENT_USER, kLangBarRegKey, KEY_READ | KEY_WRITE) !=
+        ERROR_SUCCESS) {
+      return false;
+    }
+    DWORD currentShowStatus = 0;
+    const bool currentShowStatusExisted =
+        langBarKey.QueryDword(L"ShowStatus", currentShowStatus) == ERROR_SUCCESS;
+    BOOL legacyEnabled = FALSE;
+    if (SystemParametersInfoW(SPI_GETSYSTEMLANGUAGEBAR, 0, &legacyEnabled, 0) == FALSE) {
+      return false;
+    }
+
+    if (!hasSavedPrevious) {
+      // Save the pre-Suborno Windows state before touching it. The
+      // Existed flag is written last: its presence marks a complete
+      // saved state, and it is never overwritten afterwards, so repeat
+      // applies (and upgrades) keep the original values. This also runs
+      // when Windows is already hidden, so undoing restores the user's
+      // own hidden state instead of forcing the indicator back on.
+      if (subornoKey.SetDword(L"PreviousLangBarShowStatus",
+                              currentShowStatusExisted ? currentShowStatus : 0) != ERROR_SUCCESS ||
+          subornoKey.SetDword(L"PreviousLegacyLanguageBarEnabled", legacyEnabled ? 1u : 0u) !=
+              ERROR_SUCCESS ||
+          subornoKey.SetDword(L"PreviousLangBarShowStatusExisted",
+                              currentShowStatusExisted ? 1u : 0u) != ERROR_SUCCESS) {
+        return false;
+      }
+    }
+
+    // ShowStatus first, then the legacy bar, so the desktop language
+    // bar never flashes visible while ENG is being removed.
+    if (!currentShowStatusExisted || currentShowStatus != kLangBarShowStatusHidden) {
+      if (langBarKey.SetDword(L"ShowStatus", kLangBarShowStatusHidden) != ERROR_SUCCESS) {
+        return false;
+      }
+      NotifyLangBarVisibility(TF_SFT_HIDDEN);
+    }
+    if (!legacyEnabled && !SetLegacyLanguageBarEnabled(true)) {
+      return false;
+    }
+    return true;
+  }
+
+  // Showing again only undoes what hiding saved. With nothing saved,
+  // Windows was never changed by Suborno and is left exactly as it is.
+  if (!hasSavedPrevious) {
+    return true;
+  }
+  DWORD previousLegacyEnabled = 0;
+  const bool hasPreviousLegacy = subornoKey.QueryDword(L"PreviousLegacyLanguageBarEnabled",
+                                                       previousLegacyEnabled) == ERROR_SUCCESS;
+  DWORD previousShowStatus = 0;
+  if (previousShowStatusExisted != 0 &&
+      subornoKey.QueryDword(L"PreviousLangBarShowStatus", previousShowStatus) != ERROR_SUCCESS) {
+    return false;
+  }
+
+  RegKey langBarKey;
+  if (langBarKey.Create(HKEY_CURRENT_USER, kLangBarRegKey, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
+    return false;
+  }
+  if (hasPreviousLegacy && !SetLegacyLanguageBarEnabled(previousLegacyEnabled != 0)) {
+    return false;
+  }
+  if (previousShowStatusExisted != 0) {
+    if (langBarKey.SetDword(L"ShowStatus", previousShowStatus) != ERROR_SUCCESS) {
+      return false;
+    }
+    if (hasPreviousLegacy && previousLegacyEnabled != 0) {
+      // The desktop bar is the visible surface again; refresh it live
+      // for the known ShowStatus values.
+      switch (previousShowStatus) {
+      case 0:
+        NotifyLangBarVisibility(TF_SFT_SHOWNORMAL);
+        break;
+      case kLangBarShowStatusHidden:
+        NotifyLangBarVisibility(TF_SFT_HIDDEN);
+        break;
+      case 4:
+        NotifyLangBarVisibility(TF_SFT_DESKBAND);
+        break;
+      default:
+        break;
+      }
+    }
+  } else {
+    const LONG deleted = RegDeleteValueW(langBarKey.Get(), L"ShowStatus");
+    if (deleted != ERROR_SUCCESS && deleted != ERROR_FILE_NOT_FOUND) {
+      return false;
+    }
+  }
+
+  // Restored: drop the saved state so a later hide captures the
+  // then-current Windows state afresh.
+  RegDeleteValueW(subornoKey.Get(), L"PreviousLangBarShowStatus");
+  RegDeleteValueW(subornoKey.Get(), L"PreviousLegacyLanguageBarEnabled");
+  RegDeleteValueW(subornoKey.Get(), L"PreviousLangBarShowStatusExisted");
+  return true;
 }
 
 void SettingsStore::NotifySettingsChanged() {
