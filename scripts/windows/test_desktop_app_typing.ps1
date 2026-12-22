@@ -2349,8 +2349,9 @@ try {
     $sessionStatus="PASS"
     $report.Add("[PASS] One Avro activation retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; profile activation count stayed $sessionActivationCount.")
   } catch {
-    $report.Add("[FAIL] Session-wide cross-app layout retention: $($_.Exception.Message)")
-    Write-Warning "Session-wide cross-app layout retention failed: $($_.Exception.Message)"
+    $sessionFailure = $_.Exception.Message
+    $report.Add("[FAIL] Session-wide cross-app layout retention: $sessionFailure")
+    Write-Warning "Session-wide cross-app layout retention failed: $sessionFailure"
   }
 
   $terminalStatus="FAIL"
@@ -2358,8 +2359,9 @@ try {
     $terminalStatus=Test-WindowsTerminal -TerminalExe $terminalExe
   } catch {
     $terminalStatus="FAIL"
-    $report.Add("[FAIL] Windows Terminal five-layout typing: $($_.Exception.Message)")
-    Write-Warning "Windows Terminal five-layout typing failed: $($_.Exception.Message)"
+    $terminalFailure = $_.Exception.Message
+    $report.Add("[FAIL] Windows Terminal five-layout typing: $terminalFailure")
+    Write-Warning "Windows Terminal five-layout typing failed: $terminalFailure"
   }
 
   $wordPadStatus=Test-WordPad (Find-WordPadExe)
@@ -2374,7 +2376,7 @@ try {
   }
   if($terminalStatus -ne "PASS" -or $sessionStatus -ne "PASS"){
     $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
-    throw "Windows Terminal typing or session-wide cross-app layout retention failed."
+    throw "Windows Terminal typing or session-wide cross-app layout retention failed. sessionStatus=$sessionStatus sessionFailure='$sessionFailure' terminalStatus=$terminalStatus terminalFailure='$terminalFailure'"
   }
   if($wordStatus -ne "PASS"){Write-Warning "BLOCKED: Microsoft Word Desktop is unavailable; a runner with Office is required for that test."}
   if($UseTopbar) {

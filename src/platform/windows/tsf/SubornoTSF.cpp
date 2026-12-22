@@ -342,6 +342,37 @@ HRESULT RunEditSession(ITfContext *pContext, TfClientId clientId, DWORD flags,
   return SUCCEEDED(hr) ? hrSession : hr;
 }
 
+// Synchronous first, asynchronous fallback. Sync keeps char sessions ahead
+// of the synchronous space commit (async char + sync commit reordered in
+// CI and committed an empty composition). But a host may refuse a sync
+// read/write edit session outright (document locked during key dispatch,
+// e.g. console/Terminal contexts): RequestEditSession then fails without
+// running the callback, the key is already eaten, and nothing is inserted.
+// The last green head (79068c9) ran these sessions async and Terminal
+// passed, so on a refused sync request fall back to that exact async
+// behaviour instead of dropping the key. Retry only when the callback
+// never ran, so a session that executed and failed is never duplicated.
+HRESULT RunEditSessionSyncWithAsyncFallback(ITfContext *pContext, TfClientId clientId,
+                                            EditSession::Callback cb) {
+  bool executed = false;
+  EditSession::Callback tracked = [&executed, cb](TfEditCookie ec) {
+    executed = true;
+    return cb(ec);
+  };
+  const HRESULT hr = RunEditSession(pContext, clientId, TF_ES_SYNC | TF_ES_READWRITE, tracked);
+  if (SUCCEEDED(hr) || executed)
+    return hr;
+  wchar_t message[160]{};
+  _snwprintf_s(message, ARRAYSIZE(message), _TRUNCATE,
+               L"Suborno sync edit session refused hr=0x%08lX pid=%lu tid=%lu; "
+               L"retrying async (green-head behaviour)\n",
+               static_cast<unsigned long>(hr), static_cast<unsigned long>(GetCurrentProcessId()),
+               static_cast<unsigned long>(GetCurrentThreadId()));
+  OutputDebugStringW(message);
+  TraceTsfActivation("sync edit session refused; async fallback", hr);
+  return RunEditSession(pContext, clientId, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, std::move(cb));
+}
+
 } // namespace
 
 HRESULT SubornoTSF::CreateInstance(_In_ IUnknown *pUnkOuter, REFIID riid, _Outptr_ void **ppvObj) {
@@ -1128,8 +1159,8 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
     // space commit, which then commits an empty composition and the
     // document stays empty (CI Notepad Borno: expected text, got '').
     showingNextWordPredictions_ = false;
-    RunEditSession(
-        pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
+    RunEditSessionSyncWithAsyncFallback(
+        pContext, tfClientId_,
         [this, pContext, ch](TfEditCookie ec) { return DoEditSessionChar(ec, pContext, ch); });
     break;
   case KeyAction::NumpadDigit: {
@@ -1137,36 +1168,36 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
     if (bn) {
       showingNextWordPredictions_ = false;
       const std::string utf8(bn);
-      RunEditSession(pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
-                     [this, pContext, utf8](TfEditCookie ec) {
-                       if (IsComposing()) {
-                         DoEditSessionCommit(ec, pContext, false);
-                       }
-                       const HRESULT hr = DoEditSessionDirectUtf8(ec, pContext, utf8);
-                       if (SUCCEEDED(hr)) {
-                         TraceKeyStage("stage8 commit", pContext, 0,
-                                       "numpad-digit-bengali-unicode-inserted");
-                         FlushTsfDiagnostics();
-                       }
-                       return hr;
-                     });
+      RunEditSessionSyncWithAsyncFallback(
+          pContext, tfClientId_, [this, pContext, utf8](TfEditCookie ec) {
+            if (IsComposing()) {
+              DoEditSessionCommit(ec, pContext, false);
+            }
+            const HRESULT hr = DoEditSessionDirectUtf8(ec, pContext, utf8);
+            if (SUCCEEDED(hr)) {
+              TraceKeyStage("stage8 commit", pContext, 0, "numpad-digit-bengali-unicode-inserted");
+              FlushTsfDiagnostics();
+            }
+            return hr;
+          });
     }
     break;
   }
   case KeyAction::Backspace:
-    RunEditSession(
-        pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
-        [this, pContext](TfEditCookie ec) { return DoEditSessionBackspace(ec, pContext); });
+    RunEditSessionSyncWithAsyncFallback(pContext, tfClientId_, [this, pContext](TfEditCookie ec) {
+      return DoEditSessionBackspace(ec, pContext);
+    });
     break;
   case KeyAction::Cancel:
     showingNextWordPredictions_ = false;
-    RunEditSession(pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
-                   [this, pContext](TfEditCookie ec) { return DoEditSessionCancel(ec, pContext); });
+    RunEditSessionSyncWithAsyncFallback(pContext, tfClientId_, [this, pContext](TfEditCookie ec) {
+      return DoEditSessionCancel(ec, pContext);
+    });
     break;
   case KeyAction::Commit:
-    RunEditSession(
-        pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
-        [this, pContext](TfEditCookie ec) { return DoEditSessionCommit(ec, pContext, false); });
+    RunEditSessionSyncWithAsyncFallback(pContext, tfClientId_, [this, pContext](TfEditCookie ec) {
+      return DoEditSessionCommit(ec, pContext, false);
+    });
     break;
   case KeyAction::CommitAndForward: {
     const bool showNextWordPredictions = (wParam == VK_SPACE);
@@ -1201,9 +1232,8 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
     break;
   }
   case KeyAction::CandidateSelect:
-    RunEditSession(
-        pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
-        [this, pContext, candIdx](TfEditCookie ec) {
+    RunEditSessionSyncWithAsyncFallback(
+        pContext, tfClientId_, [this, pContext, candIdx](TfEditCookie ec) {
           if (showingNextWordPredictions_) {
             const std::wstring wCand = CandidateWindow::GetInstance().GetCandidate(candIdx);
             const std::string utf8 = WideToUtf8(wCand);
