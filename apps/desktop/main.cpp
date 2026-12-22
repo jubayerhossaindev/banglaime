@@ -137,6 +137,18 @@ public:
     if (activationResult != S_OK) {
       OutputDebugStringW(L"Suborno: failed to restore the selected TSF profile at startup.\n");
     }
+    // Install moment, silently: the installer launches this first
+    // user-context Suborno.exe; once per version generation, with Bangla
+    // mode on and the default verified, activate Suborno for the whole
+    // session (Mozc sequence) so already-open apps type Bangla too. The
+    // user only changes layout and types; later Win+Space choices are
+    // respected and ordinary startups never repeat this.
+    const HRESULT sessionResult =
+        suborno::tsf::ActivateSubornoSessionOnceAtInstall(settings_.imeEnabled);
+    if (FAILED(sessionResult)) {
+      OutputDebugStringW(L"Suborno: install session activation failed; see "
+                         L"DefaultTipLastResult step code.\n");
+    }
     return true;
   }
 

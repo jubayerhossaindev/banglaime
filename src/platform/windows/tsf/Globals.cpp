@@ -45,7 +45,9 @@ constexpr GUID FamilyGuid(unsigned char tag) noexcept {
 // changes -- it does not make the profile active now. It is added only on
 // a LANGID mismatch (logged), and GetActiveProfile verification decides
 // whether activation actually happened.
-constexpr DWORD kActivateFlags = TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION;
+// Mozc sequence flags: ActivateProfile for this process and every thread
+// of the current desktop session.
+constexpr DWORD kActivateFlags = TF_IPPMF_FORPROCESS | TF_IPPMF_FORSESSION;
 
 // Balances one CoInitializeEx call. A thread already in another apartment
 // mode (RPC_E_CHANGED_MODE) is usable as-is but must not be uninitialized
@@ -223,12 +225,23 @@ enum class DefaultTipStep : DWORD {
   SetDefaultFailed = 11,
   PreservationFailed = 12,
   ReadbackNotDefault = 13,
+  SessionActivationFailed = 14,
 };
 
 void RecordDefaultTipStep(DefaultTipStep step) noexcept {
   const DWORD value = static_cast<DWORD>(step);
   RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipLastResult", REG_DWORD,
                   &value, sizeof(value));
+  // Timestamp beside the step code: a step 0 with no time cannot prove
+  // the default is still Suborno now (the stale-verification trap).
+  FILETIME fileTime{};
+  GetSystemTimeAsFileTime(&fileTime);
+  ULARGE_INTEGER ticks{};
+  ticks.LowPart = fileTime.dwLowDateTime;
+  ticks.HighPart = fileTime.dwHighDateTime;
+  const ULONGLONG unixSeconds = (ticks.QuadPart - 116444736000000000ULL) / 10000000ULL;
+  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipLastResultTimestamp",
+                  REG_QWORD, &unixSeconds, sizeof(unixSeconds));
   std::array<wchar_t, 128> message{};
   _snwprintf_s(message.data(), message.size(), _TRUNCATE,
                L"Suborno diagnostic: default-TIP step result %lu.\n", value);
@@ -899,7 +912,9 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
   // user's whole input configuration is not rewritten on focus changes).
   // TF_IPPMF_FORSESSION is never run here: ordinary layout selection,
   // mode switching, startup and foreground changes must not replace other
-  // applications' active input method. OtherProfileActive is NOT
+  // applications' active input method. The single exception is the
+  // install-moment session activation below, once per version
+  // generation. OtherProfileActive is NOT
   // automatically a failure -- the user may intentionally have selected
   // another input method. Global session activation exists only as the
   // separate explicit command below.
@@ -944,6 +959,60 @@ HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept {
     return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
   }
   return ActivateSubornoProfileAndVerify(manager.get());
+}
+
+HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept {
+  // Mozc install sequence (enable -> default -> session activation),
+  // applied exactly once per app-version generation from the first
+  // user-context Suborno.exe startup after install/upgrade -- never from
+  // the elevated installer, layout selection, mode switching, ordinary
+  // startup, or foreground handling. The user does nothing: already-open
+  // apps join the session activation, and a later deliberate Win+Space
+  // choice is respected because the generation marker then matches.
+  if (!banglaModeEnabled) {
+    OutputDebugStringW(L"Suborno diagnostic: install session activation skipped, "
+                       L"Bangla mode is off; marker not consumed.\n");
+    return S_FALSE;
+  }
+  DWORD activated = 0;
+  DWORD bytes = sizeof(activated);
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"SessionActivatedGeneration",
+                   RRF_RT_REG_DWORD, nullptr, &activated, &bytes) == ERROR_SUCCESS &&
+      activated == kDefaultTipConfiguredGeneration) {
+    return S_FALSE; // Already done for this version; respect later choices.
+  }
+  const ComApartment com;
+  if (!com.usable()) {
+    RecordDefaultTipStep(DefaultTipStep::SessionActivationFailed);
+    return com.result();
+  }
+  ProfileMgrPtr manager;
+  const HRESULT hr = CreateProfileMgr(manager);
+  if (FAILED(hr)) {
+    RecordDefaultTipStep(DefaultTipStep::SessionActivationFailed);
+    return hr;
+  }
+  // Enable, then default (non-explicit: a same-version deliberate user
+  // default is respected and session activation does not run), then the
+  // one session activation. Default verification must succeed first.
+  if (!EnsureSubornoProfileEnabledForUser() || !EnsureSubornoIsDefaultTip(false)) {
+    OutputDebugStringW(L"Suborno diagnostic: install session activation not run; "
+                       L"enable/default verification did not succeed (see "
+                       L"DefaultTipLastResult).\n");
+    return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+  }
+  const HRESULT activation = ActivateSubornoProfileAndVerify(manager.get());
+  if (FAILED(activation)) {
+    RecordDefaultTipStep(DefaultTipStep::SessionActivationFailed);
+    return activation;
+  }
+  const DWORD generation = kDefaultTipConfiguredGeneration;
+  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"SessionActivatedGeneration", REG_DWORD,
+                  &generation, sizeof(generation));
+  RecordDefaultTipStep(DefaultTipStep::Ok);
+  OutputDebugStringW(L"Suborno diagnostic: install session activation completed once "
+                     L"for this version generation.\n");
+  return S_OK;
 }
 
 HRESULT RefreshActiveSubornoProfile() noexcept {

@@ -809,6 +809,8 @@ begin
       are otherwise preserved. }
     RegDeleteValue(HKCU64, 'Software\Suborno', 'DefaultTipConfigured');
     RegDeleteValue(HKCU64, 'Software\Suborno',
+      'SessionActivatedGeneration');
+    RegDeleteValue(HKCU64, 'Software\Suborno',
       'PreviousDefaultInputMethod');
     RegDeleteValue(HKCU64, 'Software\Suborno',
       'PreviousInputConfiguration');

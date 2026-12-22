@@ -756,6 +756,9 @@ void ClearCapturedPreviousDefaultInputMethod() {
   if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, KEY_WRITE, &key) == ERROR_SUCCESS) {
     RegDeleteValueW(key, L"PreviousDefaultInputMethod");
     RegDeleteValueW(key, L"PreviousInputConfiguration");
+    // Reinstall of the same version must run its one install-moment
+    // session activation again.
+    RegDeleteValueW(key, L"SessionActivatedGeneration");
     RegCloseKey(key);
   }
 }

@@ -1868,6 +1868,103 @@ public static class SubornoDefaultTipProbe {
   if($restored -cne $subornoItem) {
     throw "Marker regression cleanup: explicit layout selection did not restore exact Suborno default; default is '$restored'."
   }
+  # Leg 3: install-moment session activation, exactly once per version
+  # generation (Mozc enable -> default -> session activation). Simulate
+  # the install state: US default, stale configured marker, no session
+  # marker, and a Notepad window opened BEFORE the host starts. The first
+  # user-context host startup must bring that already-open window onto
+  # Suborno with no layout re-selection, proven by exact typed readback
+  # in the same window.
+  Stop-SubornoTopbarHost
+  if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
+    throw "Session activation setup: could not set US layout as default (leg 3)."
+  }
+  Set-ItemProperty -LiteralPath $key -Name "DefaultTipConfigured" -Value 1 -Type DWord
+  Remove-ItemProperty -LiteralPath $key -Name "SessionActivatedGeneration" -ErrorAction SilentlyContinue
+  Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
+  $sessionFile = Join-Path $env:RUNNER_TEMP "suborno-session-activation.txt"
+  [IO.File]::WriteAllText($sessionFile, "", [Text.UTF8Encoding]::new($false))
+  $sessionLeaf = [IO.Path]::GetFileName($sessionFile)
+  $notepadExe = Join-Path $env:WINDIR "System32\notepad.exe"
+  $null = Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $sessionFile + [char]34)
+  try {
+    $until = [DateTime]::UtcNow.AddSeconds(20); $sessionWindow = $null
+    do {
+      $sessionWindow = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$sessionLeaf*" } |
+        Select-Object -First 1
+      if(-not $sessionWindow) { Start-Sleep -Milliseconds 250 }
+    } while(-not $sessionWindow -and [DateTime]::UtcNow -lt $until)
+    if(-not $sessionWindow) { throw "Session activation leg 3: pre-open Notepad window was not found." }
+    Start-Sleep -Seconds 1
+    Start-SubornoTopbarHost
+    $sessionUntil = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+      $sessionMarker = (Get-ItemProperty -LiteralPath $key -Name "SessionActivatedGeneration" -ErrorAction SilentlyContinue).SessionActivatedGeneration
+      if($null -ne $sessionMarker){break}
+      Start-Sleep -Milliseconds 500
+    } while([DateTime]::UtcNow -lt $sessionUntil)
+    if($null -eq $sessionMarker) {
+      $stepSession = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+      throw "Session activation leg 3: SessionActivatedGeneration was not written within 20 seconds; DefaultTipLastResult=$stepSession."
+    }
+    $configuredGeneration = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipConfigured").DefaultTipConfigured
+    if($sessionMarker -ne $configuredGeneration) {
+      throw "Session activation leg 3: SessionActivatedGeneration=$sessionMarker does not match the version generation $configuredGeneration."
+    }
+    $stepSession = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+    if($stepSession -ne 0) {
+      throw "Session activation leg 3: DefaultTipLastResult=$stepSession, expected 0 after verified session activation."
+    }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($sessionWindow.MainWindowHandle)
+    Start-Sleep -Milliseconds 500
+    Type-Text $avro.Input
+    [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
+    Start-Sleep -Milliseconds 500
+    $sessionActual = [IO.File]::ReadAllText($sessionFile)
+    if($sessionActual.TrimEnd() -cne $avro.Expected.TrimEnd()) {
+      throw "Session activation leg 3: Notepad opened before host startup typed '$($sessionActual.TrimEnd())' instead of exact Bengali '$($avro.Expected.TrimEnd())' without layout re-selection."
+    }
+    $report.Add("[PASS] Install session activation once: pre-open Notepad typed exact Bengali after first host startup, no layout re-selection; SessionActivatedGeneration=$sessionMarker, step result 0.")
+  } finally {
+    Get-Process notepad -ErrorAction SilentlyContinue |
+      Where-Object { $_.MainWindowTitle -like "*$sessionLeaf*" } |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+  # Leg 4: same version, user deliberately chooses US afterwards; a second
+  # host startup must not repeat session activation or override the choice.
+  Stop-SubornoTopbarHost
+  if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
+    throw "Session activation setup: could not set US layout as user-chosen default (leg 4)."
+  }
+  Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
+  Start-SubornoTopbarHost
+  $leg4Until = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $stepLeg4 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+    if($null -ne $stepLeg4){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg4Until)
+  if($stepLeg4 -ne 4) {
+    throw "Session activation leg 4: DefaultTipLastResult=$stepLeg4, expected 4 (MarkerRespected); second startup must not force Suborno back."
+  }
+  $defaultLeg4 = [SubornoDefaultTipProbe]::DefaultItem()
+  if($defaultLeg4 -cne $usItem) {
+    throw "Session activation leg 4: deliberate user US default was overridden on second startup; default is '$defaultLeg4', expected '$usItem'."
+  }
+  $report.Add("[PASS] Install session activation once only: same-version deliberate US choice respected on second startup (step 4, no repeated session activation).")
+  # Restore Suborno default via explicit layout selection for later steps.
+  Activate-Profile $avro
+  $restoredFinal = $null
+  $finalUntil = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $restoredFinal = [SubornoDefaultTipProbe]::DefaultItem()
+    if($restoredFinal -ceq $subornoItem){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $finalUntil)
+  if($restoredFinal -cne $subornoItem) {
+    throw "Session activation cleanup: explicit layout selection did not restore exact Suborno default; default is '$restoredFinal'."
+  }
   return "PASS"
 }
 

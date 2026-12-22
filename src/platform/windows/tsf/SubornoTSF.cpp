@@ -697,6 +697,13 @@ STDMETHODIMP SubornoTSF::OnSetFocus(_In_ ITfDocumentMgr *pDocMgrFocus,
     // This never activates the TIP in another app; Windows default-TIP
     // selection decides which profile a thread starts with.
     ReloadSettings(false);
+    // Mode state sync: the keyboard open/close compartment must mirror
+    // the fresh registry mode on every focus gain, even when the
+    // in-memory value did not change (an external compartment change
+    // would otherwise leave this thread stale).
+    if (pThreadMgr_) {
+      SyncKeyboardOpenCloseCompartment();
+    }
   }
   InitTextEditSink(pDocMgrFocus);
   return S_OK;
@@ -725,6 +732,9 @@ STDMETHODIMP SubornoTSF::OnSetFocus(BOOL fForeground) {
     // Keyboard focus gained: synchronize the internal layout with the
     // latest Top Bar selection before the next keystroke.
     ReloadSettings(false);
+    if (pThreadMgr_) {
+      SyncKeyboardOpenCloseCompartment();
+    }
   }
   return S_OK;
 }
