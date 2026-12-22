@@ -342,15 +342,18 @@ jobs:
             throw "Suborno TSF profiles must be registered only under English (US) 0x0409; found: $foundLanguageIds"
           }
           $englishProfileBase = Join-Path $languageProfileRoot "0x00000409"
-          foreach ($guid in $profiles) {
-            if (-not (Test-Path (Join-Path $englishProfileBase $guid))) {
-              throw "Fresh 1.0.8 profile missing under existing English (US): $guid"
+          if (-not (Test-Path (Join-Path $englishProfileBase $profiles[0]))) {
+            throw "Fresh 1.0.8 single profile missing under existing English (US): $($profiles[0])"
+          }
+          foreach ($legacyGuid in $profiles[1..4]) {
+            if (Test-Path (Join-Path $englishProfileBase $legacyGuid)) {
+              throw "Legacy 1.0.8 profile must not remain registered: $legacyGuid"
             }
           }
 
-          Write-Host "PASS: fresh 1.0.8 installed; EXE/DLL versions, COM registration and five 0x0409 profiles verified."
+          Write-Host "PASS: fresh 1.0.8 installed; EXE/DLL versions, COM registration and single 0x0409 profile verified."
 
-      - name: Verify all five layouts type under their individual English (US) TSF profiles
+      - name: Verify all five layouts type under the single English (US) TSF profile
         shell: pwsh
         run: |
           $inputTest = (Resolve-Path "build\windows-msvc-release\suborno_tsf_input_smoke.exe").Path
@@ -372,10 +375,10 @@ jobs:
           $output = Get-Content -Raw $inputStdout
           foreach ($layout in @("Borno Phonetic","Avro Phonetic","Khipro","National (Jatiyo)","Probhat")) {
             if ($output -notmatch [regex]::Escape("[PASS] $layout")) {
-              throw "The five-profile TSF smoke test did not report PASS for $layout."
+              throw "The single-profile TSF smoke test did not report PASS for $layout."
             }
           }
-          Write-Host "PASS: all five keyboard layouts produced real Bengali text under five TSF profiles attached to the existing English (US) language."
+          Write-Host "PASS: all five keyboard layouts produced real Bengali text under the single TSF profile attached to the existing English (US) language."
 
       - name: Provision VS Code and Windows Terminal for real keyboard E2E
         shell: pwsh
