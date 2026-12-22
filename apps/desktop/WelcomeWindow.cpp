@@ -546,8 +546,10 @@ LRESULT CALLBACK WelcomeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
       edit.name = L"এখানে লিখে পরীক্ষা করুন";
       edit.controlType = UIA_EditControlTypeId;
       edit.invoke = false;
+      edit.bounds = self->rcEdit_;
       edit.hwnd = self->hwndEdit_;
       edit.keyboardFocusable = true;
+      edit.hasKeyboardFocus = self->focusId_ == kIdEdit;
       elements.push_back(edit);
       add(kIdStart, L"শুরু করুন", self->rcStart_, UIA_ButtonControlTypeId, true);
       add(kIdLater, L"পরে করব", self->rcLater_, UIA_ButtonControlTypeId, true);

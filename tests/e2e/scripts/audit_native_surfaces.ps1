@@ -1246,13 +1246,14 @@ function Invoke-WelcomeAudit($w){
  $s=Save-WindowShot $w "welcome-default.png";Add-Result "WELCOME-DEFAULT" "Welcome initial state" "PASS" "Welcome window captured." 0 @($s)
  Save-UIA $w "welcome-uia.json"
  $settingsRegistryPath="HKCU:\Software\Suborno"
+ $priorLayout=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout,TypingStyle,ImeEnabled -ErrorAction SilentlyContinue
  Remove-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -ErrorAction SilentlyContinue
  Invoke-DipClick $w 208 337;Start-Sleep -Milliseconds 300
  $layoutState=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -ErrorAction Stop
  if([int]$layoutState.CurrentLayout -ne 3){throw "Welcome Avro pill did not persist CurrentLayout=3 (actual=$($layoutState.CurrentLayout))."}
  Add-Result "WELCOME-LAYOUT-SELECT" "Welcome layout pill selection" "PASS" "Avro pill click persisted CurrentLayout=3."
  Invoke-DipClick $w 330 422;Start-Sleep -Milliseconds 150
- [System.Windows.Forms.SendKeys]::SendWait("amar");Start-Sleep -Milliseconds 250
+ [System.Windows.Forms.SendKeys]::SendWait("amar ");Start-Sleep -Milliseconds 250
  $edit=[BanglaAuditNative]::FirstEdit([long]$w.Hwnd)
  if($edit -eq [IntPtr]::Zero){throw "Welcome typing box has no standard EDIT child."}
  $typed=[BanglaAuditNative]::GetText($edit.ToInt64())
@@ -1264,6 +1265,14 @@ function Invoke-WelcomeAudit($w){
  $seen=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -ErrorAction Stop
  if([int]$seen.WelcomeShown -ne 1){throw "WelcomeShown marker was not persisted after Start."}
  Add-Result "WELCOME-START" "Welcome Start dismissal and seen marker" "PASS" "Start hid Welcome and persisted WelcomeShown=1 so it shows only on first launch."
+ # Restore the pre-audit layout state: later scenarios (Top Bar first) are
+ # written against the layout the typing E2E left behind, and this scenario
+ # deliberately switched to Avro and enabled Bangla mode.
+ if($null -ne $priorLayout){
+  foreach($name in @("CurrentLayout","TypingStyle","ImeEnabled")){
+   if($null -ne $priorLayout.$name){New-ItemProperty -LiteralPath $settingsRegistryPath -Name $name -PropertyType DWord -Value ([int]$priorLayout.$name) -Force|Out-Null}
+  }
+ }
 }
 function Invoke-AboutAudit($w){
  $s=Save-WindowShot $w "about-default.png";Add-Result "ABOUT-DEFAULT" "About initial state" "PASS" "About window captured." 0 @($s)
@@ -1491,6 +1500,7 @@ function Invoke-Scenario([string]$id,[string]$arg,[string]$title,[scriptblock]$a
  }catch{
   Add-Result ($id+"-AUDIT") ($title+" runtime audit") "FAIL" $_.Exception.Message $timer.ElapsedMilliseconds
   Write-Error "[AUDIT] FAILED scenario=$id after $([Math]::Round($timer.Elapsed.TotalSeconds,1))s: $($_.Exception.Message)" -ErrorAction Continue
+  Write-Host ("::error title=Native UI audit {0}::{1}" -f $id,(($_.Exception.Message -replace "%","%25") -replace "[\r\n]+"," "))
  }finally{
   Stop-AppScenario
   Write-Information -InformationAction Continue "[AUDIT] END scenario=$id elapsed=$([Math]::Round($timer.Elapsed.TotalSeconds,1))s."
@@ -1540,6 +1550,12 @@ Add-Result "MULTI-MONITOR" "Multi-monitor placement" "NOT RUN" "Only the availab
 Add-Result "KEYBOARD-ONLY-FOCUS" "Complete keyboard-only focus order" "NOT RUN" "Custom owner-drawn surfaces need a reviewed accessibility contract and dedicated focus driver."
 Add-Event "finish" "Native UI audit artifacts generated."
 $report=Write-Report
+# Surface every FAIL as a GitHub annotation: the workflow only tails the
+# report, so failure rows above the tail were invisible in CI logs.
+foreach($failure in @($script:Results|Where-Object{$_.status -eq "FAIL"})){
+ $message=(("{0}: {1}" -f $failure.id,$failure.details) -replace "%","%25") -replace "[\r\n]+"," "
+ Write-Host ("::error title=Native UI audit failure::{0}" -f $message)
+}
 Write-Information -InformationAction Continue "Native UI audit: $($report.assessment)"
 Write-Information -InformationAction Continue "Total=$($report.total); PASS=$($report.counts.PASS); FAIL=$($report.counts.FAIL); BLOCKED=$($report.counts.BLOCKED); NOT RUN=$($report.counts.'NOT RUN')"
 Write-Information -InformationAction Continue "Artifacts: $ArtifactDirectory"
