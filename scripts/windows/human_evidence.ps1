@@ -337,17 +337,23 @@ function Invoke-EvidenceRecorder {
       startedUtc = $startedUtc.ToString("o")
       width = $width
       height = $height
+      captureMode = "gdigrab"
     }
     [IO.File]::WriteAllText($script:StatePath,
       ($state | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
-    # Ready only once FFmpeg is alive and the MKV is actually growing;
-    # a dead capture device must fail Start, not silently record nothing.
-    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    # Ready only once FFmpeg is alive and the MKV is actually growing.
+    # If gdigrab cannot capture on this runner (device missing, no
+    # interactive desktop, encoder error) FFmpeg exits early or never
+    # writes data, and Stop then reported only "raw MKV is missing",
+    # masking the real capture failure and producing no video at all.
+    # Fall back to feeding screenshot frames to FFmpeg over a pipe:
+    # CopyFromScreen is the same path the checkpoint screenshots use,
+    # so if screenshots work, the video works.
+    $captureMode = "gdigrab"
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
     $ready = $false
     while ([DateTime]::UtcNow -lt $deadline) {
-      if ($ffmpeg.HasExited) {
-        throw "FFmpeg exited early with code $($ffmpeg.ExitCode); see ffmpeg-record.log."
-      }
+      if ($ffmpeg.HasExited) { break }
       if ((Test-Path -LiteralPath $script:RawVideoPath) -and
           (Get-Item -LiteralPath $script:RawVideoPath).Length -gt 4096) {
         $ready = $true
@@ -356,23 +362,109 @@ function Invoke-EvidenceRecorder {
       Start-Sleep -Milliseconds 250
     }
     if (-not $ready) {
-      throw "FFmpeg did not produce video data within 20 seconds; see ffmpeg-record.log."
+      $exitInfo = "still running without video data"
+      if ($ffmpeg.HasExited) { $exitInfo = "exit code $($ffmpeg.ExitCode)" }
+      Write-EvidenceEvent "gdigrab-failed-fallback" `
+        "gdigrab produced no MKV within 10 seconds ($exitInfo); switching to screenshot frame pipe"
+      if (-not $ffmpeg.HasExited) {
+        try { $ffmpeg.Kill() } catch { }
+        $ffmpeg.WaitForExit(10000) | Out-Null
+      }
+      $ffmpeg.Dispose()
+      Remove-Item -LiteralPath $script:RawVideoPath -Force `
+        -ErrorAction SilentlyContinue
+      $captureMode = "frame-pipe"
+      $pipeArgs = @(
+        "-hide_banner", "-y",
+        "-f", "image2pipe", "-framerate",
+        $FrameRate.ToString([Globalization.CultureInfo]::InvariantCulture),
+        "-i", "-",
+        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+        "-r", $FrameRate.ToString([Globalization.CultureInfo]::InvariantCulture),
+        ('"' + $script:RawVideoPath + '"')
+      ) -join " "
+      $pipeInfo = New-Object System.Diagnostics.ProcessStartInfo
+      $pipeInfo.FileName = $FfmpegExe
+      $pipeInfo.Arguments = $pipeArgs
+      $pipeInfo.UseShellExecute = $false
+      $pipeInfo.RedirectStandardInput = $true
+      $pipeInfo.RedirectStandardOutput = $true
+      $pipeInfo.RedirectStandardError = $true
+      $pipeInfo.CreateNoWindow = $true
+      $ffmpeg = New-Object System.Diagnostics.Process
+      $ffmpeg.StartInfo = $pipeInfo
+      Register-ObjectEvent -InputObject $ffmpeg -EventName ErrorDataReceived `
+        -Action $onLine | Out-Null
+      Register-ObjectEvent -InputObject $ffmpeg -EventName OutputDataReceived `
+        -Action $onLine | Out-Null
+      if (-not $ffmpeg.Start()) { throw "FFmpeg frame-pipe fallback failed to start." }
+      $ffmpeg.BeginErrorReadLine()
+      $ffmpeg.BeginOutputReadLine()
+      $state["captureMode"] = $captureMode
+      [IO.File]::WriteAllText($script:StatePath,
+        ($state | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
     }
     [IO.File]::WriteAllText($script:ReadyPath, "ready`n",
       [Text.UTF8Encoding]::new($false))
 
-    while (-not (Test-Path -LiteralPath $script:StopPath)) {
-      if (([DateTime]::UtcNow - $startedUtc).TotalMinutes -gt 45) {
-        throw "Human evidence recorder exceeded the 45-minute safety limit."
+    if ($captureMode -eq "frame-pipe") {
+      $frameIntervalMs = [int](1000.0 / $FrameRate)
+      $stdin = $ffmpeg.StandardInput.BaseStream
+      # do/while: at least one frame even if Stop arrives immediately,
+      # otherwise FFmpeg gets an empty pipe and writes no MKV at all.
+      do {
+        if (([DateTime]::UtcNow - $startedUtc).TotalMinutes -gt 45) {
+          throw "Human evidence recorder exceeded the 45-minute safety limit."
+        }
+        if ($ffmpeg.HasExited) {
+          throw "FFmpeg frame-pipe died before typing finished with code $($ffmpeg.ExitCode); see ffmpeg-record.log."
+        }
+        $frameStart = [DateTime]::UtcNow
+        $shot = New-DesktopBitmap
+        try {
+          $frame = New-Object System.Drawing.Bitmap($width, $height)
+          try {
+            $graphics = [System.Drawing.Graphics]::FromImage($frame)
+            try {
+              $graphics.DrawImage($shot, 0, 0, $width, $height)
+            } finally {
+              $graphics.Dispose()
+            }
+            $memory = New-Object IO.MemoryStream
+            try {
+              $frame.Save($memory, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+              $bytes = $memory.ToArray()
+              $stdin.Write($bytes, 0, $bytes.Length)
+              $stdin.Flush()
+            } finally {
+              $memory.Dispose()
+            }
+          } finally {
+            $frame.Dispose()
+          }
+        } finally {
+          $shot.Dispose()
+        }
+        $elapsedMs = ([DateTime]::UtcNow - $frameStart).TotalMilliseconds
+        $sleepMs = [int]($frameIntervalMs - $elapsedMs)
+        if ($sleepMs -gt 0) { Start-Sleep -Milliseconds $sleepMs }
+      } while (-not (Test-Path -LiteralPath $script:StopPath))
+      # Closing stdin ends the image2pipe input; FFmpeg finalizes MKV.
+      $ffmpeg.StandardInput.Close()
+    } else {
+      while (-not (Test-Path -LiteralPath $script:StopPath)) {
+        if (([DateTime]::UtcNow - $startedUtc).TotalMinutes -gt 45) {
+          throw "Human evidence recorder exceeded the 45-minute safety limit."
+        }
+        if ($ffmpeg.HasExited) {
+          throw "FFmpeg died before typing finished with code $($ffmpeg.ExitCode); see ffmpeg-record.log."
+        }
+        Start-Sleep -Milliseconds 500
       }
-      if ($ffmpeg.HasExited) {
-        throw "FFmpeg died before typing finished with code $($ffmpeg.ExitCode); see ffmpeg-record.log."
-      }
-      Start-Sleep -Milliseconds 500
+      # 'q' asks FFmpeg to finalize the file cleanly.
+      $ffmpeg.StandardInput.WriteLine("q")
+      $ffmpeg.StandardInput.Flush()
     }
-    # 'q' asks FFmpeg to finalize the file cleanly.
-    $ffmpeg.StandardInput.WriteLine("q")
-    $ffmpeg.StandardInput.Flush()
     if (-not $ffmpeg.WaitForExit(30000)) {
       $ffmpeg.Kill()
       throw "FFmpeg did not stop within 30 seconds."
@@ -381,9 +473,11 @@ function Invoke-EvidenceRecorder {
       throw "FFmpeg exited with code $($ffmpeg.ExitCode); see ffmpeg-record.log."
     }
   } finally {
-    if (-not $ffmpeg.HasExited) {
-      try { $ffmpeg.Kill() } catch { }
-    }
+    # HasExited throws if the process never started; never let the
+    # cleanup mask the real recorder failure.
+    try {
+      if (-not $ffmpeg.HasExited) { $ffmpeg.Kill() }
+    } catch { }
     $logWriter.Dispose()
     $ffmpeg.Dispose()
   }
@@ -422,7 +516,10 @@ function Stop-EvidenceRecorder {
   }
   if (-not (Test-Path -LiteralPath $script:RawVideoPath) -or
       (Get-Item -LiteralPath $script:RawVideoPath).Length -lt 4096) {
-    throw "Human evidence raw MKV is missing or too small: $script:RawVideoPath"
+    # Never mask the capture failure behind the missing file: dump
+    # the ffmpeg/recorder log tails into the job log first.
+    Show-EvidenceDiagnostics "raw MKV missing or too small at Stop"
+    throw "Human evidence raw MKV is missing or too small: $script:RawVideoPath (see diagnostics above)"
   }
 
   $ffmpegExe = [string]$state.ffmpegExe
@@ -503,6 +600,7 @@ function Stop-EvidenceRecorder {
     recordingStartedUtc = $state.startedUtc
     recordingStoppedUtc = [DateTime]::UtcNow.ToString("o")
     frameRate = $FrameRate
+    captureMode = [string]$state.captureMode
     durationSeconds = $durationSeconds
     width = [int]$state.width
     height = [int]$state.height
