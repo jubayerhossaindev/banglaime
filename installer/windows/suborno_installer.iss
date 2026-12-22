@@ -80,6 +80,9 @@ Source: "{#StagingDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\assets\dictionaries\ac.json"; DestDir: "{app}\assets\dictionaries"; Flags: ignoreversion
+Source: "{#StagingDir}\assets\suggestion\lexicon.pack"; DestDir: "{app}\assets\suggestion"; Flags: ignoreversion
+Source: "{#StagingDir}\assets\suggestion\nextword.tsv"; DestDir: "{app}\assets\suggestion"; Flags: ignoreversion
+Source: "{#StagingDir}\assets\suggestion\provenance.json"; DestDir: "{app}\assets\suggestion"; Flags: ignoreversion
 Source: "{#StagingDir}\assets\layouts\bn-khipro.mim"; DestDir: "{app}\assets\layouts"; Flags: ignoreversion
 Source: "{#StagingDir}\assets\fonts\NotoSansBengali.ttf"; DestDir: "{app}\assets\fonts"; Flags: ignoreversion
 Source: "{#StagingDir}\assets\fonts\NotoSansBengali.ttf"; DestDir: "{autofonts}"; FontInstall: "Noto Sans Bengali"; Flags: onlyifdoesntexist uninsneveruninstall

@@ -2,8 +2,10 @@
 #include "ImeEngine.h"
 #include "test_framework.h"
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <thread>
 #include <type_traits>
 
 using namespace suborno::engine;
@@ -374,4 +376,79 @@ SUBORNO_TEST(ImeEngine, CandidateGenerationPerformance) {
   std::cout << "[PERF] CandidateGeneration(ba, " << (totalCandidates / kIterations)
             << " candidates)=" << avgUs << "us (" << kIterations << " runs)\n";
   EXPECT_TRUE(avgUs < 500.0); // Well under 0.5 ms per keystroke
+}
+
+SUBORNO_TEST(ImeEngine, SuggestionCandidatesBelowRuleConversion) {
+  ImeEngine ime;
+  const std::string lexicon = "ami\tআমি\t1000\nbangla\tবাংলা\t900\nbangladesh\tবাংলাদেশ\t800\n"
+                              "bhalo\tভালো\t700\nvalo\tভালো\t650\n";
+  const std::string nextWord = "আমি\tবাংলা\t50\nআমি\tভালো\t30\n";
+  EXPECT_TRUE(ime.LoadSuggestionData(lexicon, nextWord));
+  EXPECT_TRUE(ime.HasSuggestionData());
+  EXPECT_TRUE(ime.Wfst().IsTrained());
+
+  // The rule conversion keeps rank 1 (no silent autocorrect); the
+  // suggestion layer only fills the slots below it.
+  for (char c : std::string("ami")) {
+    ime.ProcessChar(c);
+  }
+  const std::vector<std::string> candidates = ime.BuildCandidates();
+  EXPECT_TRUE(!candidates.empty());
+  EXPECT_EQ(candidates.front(), ime.ConvertString("ami", true));
+  EXPECT_TRUE(candidates.size() <= ImeEngine::kMaxCandidates);
+  EXPECT_EQ(candidates.back(), "ami"); // raw escape hatch survives
+  ime.ProcessCancel();
+
+  // Next-word comes from the loaded table.
+  const std::vector<std::string> predicted = ime.PredictNextWords("আমি");
+  EXPECT_TRUE(!predicted.empty());
+  EXPECT_EQ(predicted.front(), "বাংলা");
+
+  // The setting turns the layer off without unloading data.
+  SettingsState settings = ime.GetSettings();
+  settings.suggestionCandidates = false;
+  ime.SetSettings(settings);
+  for (char c : std::string("banglades")) {
+    ime.ProcessChar(c);
+  }
+  const std::vector<std::string> withoutSuggestions = ime.BuildCandidates();
+  EXPECT_TRUE(std::find(withoutSuggestions.begin(), withoutSuggestions.end(), "বাংলাদেশ") ==
+              withoutSuggestions.end());
+  ime.ProcessCancel();
+
+  // Malformed data is rejected and previous data stays.
+  EXPECT_FALSE(ime.LoadSuggestionData("bad line without tabs\n", ""));
+  EXPECT_TRUE(ime.HasSuggestionData());
+}
+
+SUBORNO_TEST(ImeEngine, SuggestionPackLoadTrainsWfstInBackground) {
+  // Build a SUBDAT1 pack the same way the offline packer does.
+  SuggestionEngine packer;
+  const std::string lexicon = "ami\tআমি\t1000\nbangla\tবাংলা\t900\nbangladesh\tবাংলাদেশ\t800\n";
+  EXPECT_TRUE(packer.LoadLexiconTsv(lexicon));
+  auto pack = std::make_shared<const std::string>(packer.SerializeLexiconPack());
+  EXPECT_TRUE(!pack->empty());
+
+  ImeEngine ime;
+  const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(pack->data()),
+                                         pack->size());
+  EXPECT_TRUE(ime.LoadSuggestionPack(bytes, pack, "আমি\tবাংলা\t50\n"));
+  // Lexicon suggestions are available immediately, before WFST training
+  // finishes: activation must not wait for training.
+  EXPECT_TRUE(ime.HasSuggestionData());
+  for (char c : std::string("ami")) {
+    ime.ProcessChar(c);
+  }
+  const std::vector<std::string> candidates = ime.BuildCandidates();
+  EXPECT_TRUE(!candidates.empty());
+  EXPECT_EQ(candidates.front(), ime.ConvertString("ami", true));
+  ime.ProcessCancel();
+
+  // Background training publishes eventually.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (!ime.WfstReady() && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  EXPECT_TRUE(ime.WfstReady());
+  EXPECT_TRUE(ime.Wfst().IsTrained());
 }

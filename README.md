@@ -72,7 +72,7 @@
 | Clean-room port | 🟡 Derived ২৯ ফাইলের ২৭টি `main`-এ; শেষ ২টি (CandidateWindow) PR #52-তে, CI/merge বাকি |
 | একটিমাত্র TSF profile, indicator hidden | 🟡 PR #21-এ বাস্তবায়িত; workflow patch ও CI সবুজ বাকি — এখনো চালু বৈশিষ্ট্য নয় |
 | Welcome page ও নতুন logo | 🟡 PR #31-এ; CI যাচাই বাকি |
-| Suggestion engine (WFST) | 🟡 PR #51-এ clean-room WFST, ৩৮,৬৫৭ entry lexicon, memory-mapped binary trie; CI/merge বাকি |
+| Suggestion engine (WFST) | 🟡 PR #51-এ clean-room WFST, ৩৮,৬৫৭ entry lexicon, binary trie pack; CI/merge বাকি |
 | নিজস্ব শব্দতালিকা (ac.json বিকল্প) | 🟡 PR #50-তে; সিদ্ধান্ত বাকি |
 | Icon নিজস্বকরণ | 🟡 PR #49-এ; CI fix বাকি |
 | DPI / multi-monitor / screen reader | ⚪ NOT RUN — আসল Windows যাচাই বাকি |

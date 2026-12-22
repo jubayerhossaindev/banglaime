@@ -19,9 +19,13 @@
 
 #include <array>
 #include <cstdio>
+#include <fstream>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <new>
+#include <span>
+#include <sstream>
 #include <utility>
 #include <vector>
 
@@ -447,6 +451,41 @@ STDMETHODIMP_(ULONG) SubornoTSF::Release() {
 
 void SubornoTSF::InitEngineResources() {
   ReloadAutoCorrectDictionaryIfChanged();
+  // Suggestion lexicon (binary SUBDAT1 pack) plus the next-word table.
+  // Absent or unreadable data simply leaves the suggestion layer off;
+  // typing behaviour is unchanged. No JSON is read at runtime; the
+  // source TSV is packed at build time. The load (including WFST
+  // training) runs once per instance, not on every ActivateEx cycle.
+  if (!suggestionLoadAttempted_) {
+    suggestionLoadAttempted_ = true;
+    const std::wstring packPath = ResolveAssetPath(g_dllInstance, L"suggestion\\lexicon.pack");
+    const std::wstring nextWordPath = ResolveAssetPath(g_dllInstance, L"suggestion\\nextword.tsv");
+    const auto readAll = [](const std::wstring &path) {
+      std::ifstream in(path, std::ios::binary);
+      std::ostringstream buffer;
+      buffer << in.rdbuf();
+      return buffer.str();
+    };
+    const std::string nextWord = nextWordPath.empty() ? std::string() : readAll(nextWordPath);
+    bool suggestionLoaded = false;
+    if (!packPath.empty()) {
+      // Read the pack into an owned buffer and close the file at once.
+      // A memory-mapped pack stays locked for as long as any host
+      // process keeps the TSF DLL loaded, so uninstall/upgrade could
+      // not delete or replace lexicon.pack and left a non-TSF file in
+      // the install directory. The pack is about 2 MB; the engine
+      // queries the owned bytes zero-copy through the owner handle.
+      auto pack = std::make_shared<std::string>(readAll(packPath));
+      if (!pack->empty()) {
+        const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(pack->data()),
+                                               pack->size());
+        suggestionLoaded = engine_.LoadSuggestionPack(bytes, pack, nextWord);
+      }
+    }
+    if (!suggestionLoaded) {
+      DiagnosticTrace("Suggestion pack unavailable; suggestion layer off", E_FAIL);
+    }
+  }
   const std::wstring khiproSpec = ResolveAssetPath(g_dllInstance, L"layouts\\bn-khipro.mim");
   if (!khiproSpec.empty()) {
     engine_.LoadKhiproSpec(PathToUtf8(khiproSpec));
@@ -856,7 +895,12 @@ SubornoTSF::KeyAction SubornoTSF::ClassifyKeyDown(ITfContext *pContext, WPARAM w
     if (wParam == VK_DOWN || wParam == VK_TAB || (wParam == VK_RIGHT && horizontal)) {
       return KeyAction::CandidateNext;
     }
-    if (settings.selectCandidateWithNumbers && !mod.shift && wParam >= '1' && wParam <= '9') {
+    // Number keys select only composition candidates. While next-word
+    // predictions are showing, a digit key is ordinary typing (Borno
+    // digit -> Bengali digit), not a prediction pick: otherwise typing
+    // "2" after a committed word inserts prediction #2 instead.
+    if (!showingNextWordPredictions_ && settings.selectCandidateWithNumbers && !mod.shift &&
+        wParam >= '1' && wParam <= '9') {
       const size_t index = static_cast<size_t>(wParam - '1');
       if (index < CandidateWindow::GetInstance().GetCandidateCount()) {
         outCandIdx = index;

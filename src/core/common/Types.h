@@ -112,6 +112,10 @@ struct SettingsState {
   ThemeId theme = ThemeId::Default;
   bool showCandidateWindow = true;
   bool nextWordPrediction = true;
+  // Lexicon/WFST suggestion candidates below the rule conversion.
+  // Only active when suggestion data is loaded; never replaces the
+  // primary conversion (no silent autocorrect).
+  bool suggestionCandidates = true;
   CandidateOrientation orientation = CandidateOrientation::Vertical;
   bool fixedHeight = true;
   bool useOsDefaultBanglaFont = true;

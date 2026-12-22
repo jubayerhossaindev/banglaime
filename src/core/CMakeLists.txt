@@ -6,6 +6,8 @@ add_library(suborno_engine STATIC
   phonetic/AvroPhonetic.cpp
   phonetic/KhiproEngine.cpp
   phonetic/ImeEngine.cpp
+  phonetic/SuggestionEngine.cpp
+  phonetic/WfstModel.cpp
   layouts/FixedLayouts.cpp
   composition/CompositionEngine.cpp
 )
