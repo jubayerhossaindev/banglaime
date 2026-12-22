@@ -3,11 +3,13 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -29,6 +31,9 @@ public:
   static constexpr size_t kMaxCandidates = 6;
 
   ImeEngine();
+  ~ImeEngine();
+  ImeEngine(const ImeEngine &) = delete;
+  ImeEngine &operator=(const ImeEngine &) = delete;
 
   bool LoadAutoCorrectDictionary(const std::string &path);
   bool LoadKhiproSpec(const std::string &mimPath);
@@ -36,10 +41,17 @@ public:
   // the joint-sequence WFST from the lexicon pairs. Atomic: on failure
   // the previous suggestion data (if any) stays in effect.
   bool LoadSuggestionData(std::string_view lexiconTsv, std::string_view nextWordTsv);
-  // Runtime path: memory-mapped binary lexicon pack (SUBDAT1) plus the
-  // next-word table. The mapping owner keeps the pack bytes alive.
+  // Runtime path: binary lexicon pack (SUBDAT1) plus the next-word
+  // table. The owner keeps the pack bytes alive. Lexicon/next-word
+  // suggestions work immediately; WFST training runs on a background
+  // thread so TSF activation never blocks the host app's UI thread
+  // (training on the full lexicon takes seconds). WFST candidates join
+  // in once WfstReady() is true.
   bool LoadSuggestionPack(std::span<const std::byte> lexiconPack, std::shared_ptr<const void> owner,
                           std::string_view nextWordTsv);
+  bool WfstReady() const noexcept {
+    return wfstReady_.load(std::memory_order_acquire);
+  }
   bool HasSuggestionData() const noexcept {
     return suggestion_ != nullptr && suggestion_->LexiconSize() > 0;
   }
@@ -115,6 +127,8 @@ private:
   KhiproEngine khipro_;
   std::unique_ptr<SuggestionEngine> suggestion_;
   JointSequenceModel wfst_;
+  std::thread wfstTrainThread_;
+  std::atomic<bool> wfstReady_{false};
   std::string rawKeys_;
   std::string lastCommittedWord_;
   std::unordered_map<std::string, std::string> learntChoices_;

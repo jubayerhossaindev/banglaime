@@ -10,6 +10,25 @@ namespace suborno::engine {
 
 ImeEngine::ImeEngine() = default;
 
+ImeEngine::~ImeEngine() {
+  if (wfstTrainThread_.joinable()) {
+    wfstTrainThread_.join();
+  }
+}
+
+namespace {
+
+std::vector<TransliterationPair> LexiconPairs(const SuggestionEngine &suggestion) {
+  std::vector<TransliterationPair> pairs;
+  pairs.reserve(suggestion.LexiconSize());
+  for (const LexiconEntry &entry : suggestion.Entries()) {
+    pairs.push_back(TransliterationPair{entry.roman, entry.bangla, entry.frequency});
+  }
+  return pairs;
+}
+
+} // namespace
+
 bool ImeEngine::LoadAutoCorrectDictionary(const std::string &path) {
   return dict_.LoadFromFile(path);
 }
@@ -28,17 +47,29 @@ bool ImeEngine::LoadSuggestionPack(std::span<const std::byte> lexiconPack,
   if (!nextWordTsv.empty() && !candidate->LoadNextWordTsv(nextWordTsv)) {
     return false;
   }
-  std::vector<TransliterationPair> pairs;
-  pairs.reserve(candidate->LexiconSize());
-  for (const LexiconEntry &entry : candidate->Entries()) {
-    pairs.push_back(TransliterationPair{entry.roman, entry.bangla, entry.frequency});
+  std::vector<TransliterationPair> pairs = LexiconPairs(*candidate);
+  if (wfstTrainThread_.joinable()) {
+    wfstTrainThread_.join();
   }
-  JointSequenceModel model;
-  if (!model.Train(pairs)) {
-    return false;
-  }
+  // From here until the training thread publishes, BuildCandidates must
+  // not read wfst_: it checks wfstReady_ first, and load/build both run
+  // on the host thread, so clearing the flag before spawning is enough.
+  wfstReady_.store(false, std::memory_order_release);
   suggestion_ = std::move(candidate);
-  wfst_ = std::move(model);
+  wfst_ = JointSequenceModel{};
+  try {
+    wfstTrainThread_ = std::thread([this, pairs = std::move(pairs)]() mutable {
+      JointSequenceModel model;
+      if (model.Train(pairs)) {
+        wfst_ = std::move(model);
+        wfstReady_.store(true, std::memory_order_release);
+      }
+    });
+  } catch (...) {
+    // No background thread available: lexicon/next-word suggestions
+    // still work, WFST candidates simply stay off. Never fall back to
+    // training inline — that is the activation stall this avoids.
+  }
   return true;
 }
 
@@ -50,17 +81,16 @@ bool ImeEngine::LoadSuggestionData(std::string_view lexiconTsv, std::string_view
   if (!nextWordTsv.empty() && !candidate->LoadNextWordTsv(nextWordTsv)) {
     return false;
   }
-  std::vector<TransliterationPair> pairs;
-  pairs.reserve(candidate->LexiconSize());
-  for (const LexiconEntry &entry : candidate->Entries()) {
-    pairs.push_back(TransliterationPair{entry.roman, entry.bangla, entry.frequency});
-  }
   JointSequenceModel model;
-  if (!model.Train(pairs)) {
+  if (!model.Train(LexiconPairs(*candidate))) {
     return false;
+  }
+  if (wfstTrainThread_.joinable()) {
+    wfstTrainThread_.join();
   }
   suggestion_ = std::move(candidate);
   wfst_ = std::move(model);
+  wfstReady_.store(true, std::memory_order_release);
   return true;
 }
 
@@ -359,7 +389,9 @@ std::vector<std::string> ImeEngine::BuildCandidates() const {
         }
         pushUnique(suggestion.text);
       }
-      for (const Suggestion &suggestion : wfst_.Decode(lowered, kMaxCandidates)) {
+      const std::vector<Suggestion> wfstSuggestions =
+          WfstReady() ? wfst_.Decode(lowered, kMaxCandidates) : std::vector<Suggestion>{};
+      for (const Suggestion &suggestion : wfstSuggestions) {
         if (candidates.size() + 1 >= kMaxCandidates) {
           break;
         }

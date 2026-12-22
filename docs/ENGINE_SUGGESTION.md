@@ -131,13 +131,18 @@ with upstream SHA-256 in `resources/suggestion/provenance.json`:
 The source TSV is packed at build time by `suborno_pack_lexicon` into
 `lexicon.pack` (SUBDAT1): a **double-array trie** over Roman keys, a
 **front-coded Bangla string pool**, and one **quantized weight byte**
-per entry, with an FNV-1a checksum. The TSF runtime **memory-maps**
-the pack (`CreateFileMapping`/`MapViewOfFile`) and answers completion
-and correction directly from the mapped bytes — no parse step, no
-per-entry allocation, and no JSON at runtime. The pack is larger
-than the TSV (1.96 MB vs 1.30 MB on the shipped lexicon); the trade
-is zero-copy load and flat query cost. WFST training still runs once
-at load from the mapped entries (~0.5 s on the eval machine, Linux).
+per entry, with an FNV-1a checksum. The TSF runtime loads the pack
+bytes once into heap memory owned by the engine and answers
+completion and correction directly from those bytes — no parse step,
+no per-entry allocation, and no JSON at runtime. (Heap-owned rather
+than memory-mapped so the uninstaller can always delete the pack
+file, even while an app still has the IME loaded.) The pack is
+larger than the TSV (1.96 MB vs 1.30 MB on the shipped lexicon); the
+trade is zero-copy queries and flat query cost. WFST training runs
+once per process on a background thread after load — measured
+seconds on the full lexicon, so it must never block TSF activation;
+lexicon/next-word suggestions work immediately and WFST candidates
+join in when training finishes.
 
 ## Measured (held-out, real data)
 

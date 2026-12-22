@@ -146,11 +146,10 @@ public:
 
   // Binary lexicon pack ("SUBDAT1"), built offline from the source
   // TSV: a double-array trie over Roman keys, a front-coded Bangla
-  // string pool, and one quantized weight byte per entry. The pack is
-  // designed for memory mapping: LoadLexiconPack over a mapped span
-  // keeps the caller's mapping alive (owner) and answers Complete /
-  // Correct directly from the mapped bytes with no parse step and no
-  // per-entry allocation. The string_view overload copies the bytes
+  // string pool, and one quantized weight byte per entry.
+  // LoadLexiconPack over a span keeps the caller's bytes alive (owner)
+  // and answers Complete / Correct directly from them with no parse
+  // step and no per-entry allocation. The string_view overload copies the bytes
   // into owned storage first. Loads are atomic: a corrupt or
   // truncated pack changes nothing.
   std::string SerializeLexiconPack() const;
@@ -178,8 +177,8 @@ private:
   void InsertEntryLocked(LexiconEntry entry);
   const TrieNode *FindNodeLocked(std::string_view romanKey) const;
 
-  // Zero-copy view over a memory-mapped SUBDAT1 pack. All offsets are
-  // validated at load; queries read straight from the mapping.
+  // Zero-copy view over an owned SUBDAT1 pack. All offsets are
+  // validated at load; queries read straight from the bytes.
   struct MappedLexicon {
     std::shared_ptr<const void> owner;
     const std::byte *data = nullptr;

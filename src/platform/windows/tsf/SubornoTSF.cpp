@@ -22,7 +22,9 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <new>
+#include <span>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -449,54 +451,40 @@ STDMETHODIMP_(ULONG) SubornoTSF::Release() {
 
 void SubornoTSF::InitEngineResources() {
   ReloadAutoCorrectDictionaryIfChanged();
-  // Suggestion lexicon (binary SUBDAT1 pack, memory-mapped) plus the
-  // next-word table. Absent or unreadable data simply leaves the
-  // suggestion layer off; typing behaviour is unchanged. No JSON is
-  // read at runtime; the source TSV is packed at build time.
-  const std::wstring packPath = ResolveAssetPath(g_dllInstance, L"suggestion\\lexicon.pack");
-  const std::wstring nextWordPath = ResolveAssetPath(g_dllInstance, L"suggestion\\nextword.tsv");
-  const auto readAll = [](const std::wstring &path) {
-    std::ifstream in(path, std::ios::binary);
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    return buffer.str();
-  };
-  const std::string nextWord = nextWordPath.empty() ? std::string() : readAll(nextWordPath);
-  bool suggestionLoaded = false;
-  if (!packPath.empty()) {
-    HANDLE file = CreateFileW(packPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file != INVALID_HANDLE_VALUE) {
-      LARGE_INTEGER fileSize{};
-      HANDLE mapping = nullptr;
-      const void *view = nullptr;
-      if (GetFileSizeEx(file, &fileSize) && fileSize.QuadPart > 0) {
-        mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
-        if (mapping != nullptr) {
-          view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
-        }
-      }
-      if (view != nullptr) {
-        // The owner keeps the mapping (and file) alive for as long as
-        // the engine queries the pack; unmapping happens on release.
-        auto owner = std::shared_ptr<const void>(view, [mapping, file](const void *ptr) {
-          UnmapViewOfFile(ptr);
-          CloseHandle(mapping);
-          CloseHandle(file);
-        });
-        const std::span<const std::byte> bytes(static_cast<const std::byte *>(view),
-                                               static_cast<std::size_t>(fileSize.QuadPart));
-        suggestionLoaded = engine_.LoadSuggestionPack(bytes, owner, nextWord);
-      } else {
-        if (mapping != nullptr) {
-          CloseHandle(mapping);
-        }
-        CloseHandle(file);
+  // Suggestion lexicon (binary SUBDAT1 pack) plus the next-word table.
+  // Absent or unreadable data simply leaves the suggestion layer off;
+  // typing behaviour is unchanged. No JSON is read at runtime; the
+  // source TSV is packed at build time. The load (including WFST
+  // training) runs once per instance, not on every ActivateEx cycle.
+  if (!suggestionLoadAttempted_) {
+    suggestionLoadAttempted_ = true;
+    const std::wstring packPath = ResolveAssetPath(g_dllInstance, L"suggestion\\lexicon.pack");
+    const std::wstring nextWordPath = ResolveAssetPath(g_dllInstance, L"suggestion\\nextword.tsv");
+    const auto readAll = [](const std::wstring &path) {
+      std::ifstream in(path, std::ios::binary);
+      std::ostringstream buffer;
+      buffer << in.rdbuf();
+      return buffer.str();
+    };
+    const std::string nextWord = nextWordPath.empty() ? std::string() : readAll(nextWordPath);
+    bool suggestionLoaded = false;
+    if (!packPath.empty()) {
+      // Read the pack into an owned buffer and close the file at once.
+      // A memory-mapped pack stays locked for as long as any host
+      // process keeps the TSF DLL loaded, so uninstall/upgrade could
+      // not delete or replace lexicon.pack and left a non-TSF file in
+      // the install directory. The pack is about 2 MB; the engine
+      // queries the owned bytes zero-copy through the owner handle.
+      auto pack = std::make_shared<std::string>(readAll(packPath));
+      if (!pack->empty()) {
+        const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(pack->data()),
+                                               pack->size());
+        suggestionLoaded = engine_.LoadSuggestionPack(bytes, pack, nextWord);
       }
     }
-  }
-  if (!suggestionLoaded) {
-    DiagnosticTrace("Suggestion pack unavailable; suggestion layer off", E_FAIL);
+    if (!suggestionLoaded) {
+      DiagnosticTrace("Suggestion pack unavailable; suggestion layer off", E_FAIL);
+    }
   }
   const std::wstring khiproSpec = ResolveAssetPath(g_dllInstance, L"layouts\\bn-khipro.mim");
   if (!khiproSpec.empty()) {

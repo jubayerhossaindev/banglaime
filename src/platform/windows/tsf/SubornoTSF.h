@@ -213,6 +213,9 @@ private:
   bool autoCorrectDictionaryFingerprintValid_ = false;
   DWORD autoCorrectDictionaryRevision_ = 0;
   bool autoCorrectDictionaryRevisionValid_ = false;
+  // The suggestion pack load (including WFST training) runs once per
+  // instance, not on every ActivateEx cycle.
+  bool suggestionLoadAttempted_ = false;
 
   // Starts at one: the creator owns the first reference.
   LONG refCount_ = 1;
