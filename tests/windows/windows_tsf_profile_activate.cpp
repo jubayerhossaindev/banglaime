@@ -229,8 +229,12 @@ int wmain(int argc, wchar_t **argv) {
   // saw the plain US layout, type=0x2, because this call was non-explicit).
   hr = suborno::tsf::ActivateLayoutProfile(layout, true, true, true);
   if (hr != S_OK) {
+    DWORD step = 0xFFFFFFFF;
+    DWORD bytes = sizeof(step);
+    RegGetValueW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, L"DefaultTipLastResult", RRF_RT_REG_DWORD,
+                 nullptr, &step, &bytes);
     std::wcerr << L"FAIL: activation HRESULT=0x" << std::hex << static_cast<unsigned long>(hr)
-               << L"\n";
+               << L" DefaultTipLastResult=" << std::dec << step << L"\n";
     CoUninitialize();
     return 1;
   }

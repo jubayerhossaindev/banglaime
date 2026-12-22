@@ -633,7 +633,8 @@ function Assert-ActivationHostAlive {
   }
   $script:ActivationHostProcess.Refresh()
   if($script:ActivationHostProcess.HasExited) {
-    throw "The STA TSF activation host exited unexpectedly with code $($script:ActivationHostProcess.ExitCode)."
+    $hostStderr = if($script:ActivationHostStderr -and (Test-Path $script:ActivationHostStderr)) { (Get-Content -Raw $script:ActivationHostStderr).Trim() } else { "" }
+    throw "The STA TSF activation host exited unexpectedly with code $($script:ActivationHostProcess.ExitCode). stderr='$hostStderr'"
   }
 }
 
@@ -709,7 +710,9 @@ function Activate-Profile($p) {
     Stop-ActivationHost
     Set-LayoutRegistry $p
     $arguments = '"' + $p.Guid + '" --hold-ms 240000'
-    $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow
+    $script:ActivationHostStdout = Join-Path $env:TEMP "suborno-activator-stdout.txt"
+    $script:ActivationHostStderr = Join-Path $env:TEMP "suborno-activator-stderr.txt"
+    $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow -RedirectStandardOutput $script:ActivationHostStdout -RedirectStandardError $script:ActivationHostStderr
     Start-Sleep -Milliseconds 500
     Assert-ActivationHostAlive
     Wait-ForActiveProfile -Profile $p -Context "TSF activation for $($p.Name)" -TimeoutSeconds 10

@@ -604,22 +604,41 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
           }
           return dropped;
         };
-        std::vector<LayoutOrTipProfile> after = EnabledLayoutOrTipProfiles(inputDll);
-        std::vector<LayoutOrTipProfile> dropped = droppedItems(after);
-        if (!dropped.empty()) {
-          for (const LayoutOrTipProfile &item : dropped) {
-            const std::wstring itemText = FormatLayoutOrTipItem(item);
-            if (!itemText.empty()) {
-              installLayoutOrTip(itemText.c_str(), 0);
-            }
-          }
-          setDefaultLayoutOrTip(tip.data(), 0);
-          after = EnabledLayoutOrTipProfiles(inputDll);
-          dropped = droppedItems(after);
-        }
         // Independent readback: an InstallLayoutOrTip TRUE alone is not
         // acceptance. The LOT_DEFAULT entry must be the exact Suborno
         // identity and every verified item must still be present.
+        // Input-configuration changes are applied asynchronously (TSF
+        // coalesces refreshes across processes -- the behaviour Keyman's
+        // layout-registration notes warn about), so a single immediate
+        // enumeration can still show the previous default even though
+        // SetDefaultLayoutOrTip returned TRUE. Poll the readback for a
+        // bounded window instead of declaring failure on the first stale
+        // snapshot; dropped items are re-installed once, then polling
+        // continues. This is the WordPad CI failure: the explicit
+        // activator surfaced ERROR_INVALID_STATE (0x8007139F) because
+        // this readback raced the asynchronous refresh.
+        bool reinstalledDropped = false;
+        std::vector<LayoutOrTipProfile> after;
+        std::vector<LayoutOrTipProfile> dropped;
+        for (int attempt = 0; attempt < 50; ++attempt) {
+          after = EnabledLayoutOrTipProfiles(inputDll);
+          dropped = droppedItems(after);
+          if (!dropped.empty() && !reinstalledDropped) {
+            reinstalledDropped = true;
+            for (const LayoutOrTipProfile &item : dropped) {
+              const std::wstring itemText = FormatLayoutOrTipItem(item);
+              if (!itemText.empty()) {
+                installLayoutOrTip(itemText.c_str(), 0);
+              }
+            }
+            setDefaultLayoutOrTip(tip.data(), 0);
+            continue;
+          }
+          if (dropped.empty() && SubornoIsAlreadyDefaultTip(after)) {
+            break;
+          }
+          Sleep(100);
+        }
         if (!dropped.empty()) {
           RecordDefaultTipStep(DefaultTipStep::PreservationFailed);
         } else if (!SubornoIsAlreadyDefaultTip(after)) {
