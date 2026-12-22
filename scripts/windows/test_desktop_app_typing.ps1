@@ -22,6 +22,7 @@ if ($UseTopbar) {
   Write-TopbarProgress "Script entered; initializing native mouse and keyboard interop."
 }
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
 $script:InitialWindowsTerminalProcessIds = @()
 if (-not $OnlyWordPad) {
   $script:InitialWindowsTerminalProcessIds = @(
@@ -336,6 +337,82 @@ function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
   }
   $report.Add("[PASS] Language bar indicator registry verified Hidden by default (ShowStatus=3).")
   Write-Host "[PASS] Language bar indicator Hidden by default (ShowStatus=3)."
+}
+
+
+function Save-TaskbarIndicatorScreenshot([string]$Stage) {
+  # Human evidence for the indicator contract: capture the real desktop and
+  # a taskbar crop at each human-flow stage, while the registry assertion
+  # proves ShowStatus=3 (Hidden). The PNGs land under the native UI audit
+  # artifact directory that CI already uploads, so a reviewer can see the
+  # taskbar exactly as a user would. A screenshot alone is not treated as
+  # proof of absence; it is paired with the registry assertion every time.
+  Assert-LanguageBarHiddenDefault
+  $safeStage = $Stage -replace '[^A-Za-z0-9]+','-'
+  $directory = Join-Path $env:RUNNER_TEMP "suborno-native-ui-audit\human-typing"
+  New-Item -ItemType Directory -Path $directory -Force | Out-Null
+  $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+  if($screen.Width -le 0 -or $screen.Height -le 0) {
+    throw "Human-flow screenshot: virtual screen has invalid size $($screen.Width)x$($screen.Height)."
+  }
+  $fullPath = Join-Path $directory ("taskbar-indicator-" + $safeStage + "-full.png")
+  $cropPath = Join-Path $directory ("taskbar-indicator-" + $safeStage + "-taskbar.png")
+  $bitmap = New-Object System.Drawing.Bitmap($screen.Width, $screen.Height)
+  try {
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    try {
+      $graphics.CopyFromScreen($screen.Left, $screen.Top, 0, 0, $bitmap.Size)
+    } finally {
+      $graphics.Dispose()
+    }
+    $bitmap.Save($fullPath, [System.Drawing.Imaging.ImageFormat]::Png)
+
+    # Crop the real Shell_TrayWnd taskbar when present; otherwise crop the
+    # bottom strip of the primary screen. Either way the crop is evidence,
+    # and its dimensions are asserted below.
+    $cropX = 0
+    $cropY = [Math]::Max(0, $screen.Height - 64)
+    $cropWidth = $screen.Width
+    $cropHeight = [Math]::Min(64, $screen.Height)
+    $taskbars = @([SubornoPhysicalKeyboard]::GetVisibleWindowsForClass("Shell_TrayWnd"))
+    if($taskbars.Count -gt 0) {
+      $bounds = [SubornoPhysicalKeyboard]::GetWindowBounds([IntPtr]$taskbars[0])
+      $cropX = [Math]::Max(0, $bounds[0] - $screen.Left)
+      $cropY = [Math]::Max(0, $bounds[1] - $screen.Top)
+      $cropWidth = [Math]::Min($screen.Width - $cropX, $bounds[2] - $bounds[0])
+      $cropHeight = [Math]::Min($screen.Height - $cropY, $bounds[3] - $bounds[1])
+    }
+    if($cropWidth -le 0 -or $cropHeight -le 0) {
+      throw "Human-flow screenshot: taskbar crop has invalid size ${cropWidth}x${cropHeight}."
+    }
+    $crop = $bitmap.Clone(
+      (New-Object System.Drawing.Rectangle($cropX, $cropY, $cropWidth, $cropHeight)),
+      $bitmap.PixelFormat)
+    try {
+      $crop.Save($cropPath, [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+      $crop.Dispose()
+    }
+  } finally {
+    $bitmap.Dispose()
+  }
+  foreach($path in @($fullPath, $cropPath)) {
+    $bytes = Read-SharedFileBytes $path
+    if($bytes.Length -lt 1024 -or $bytes[0] -ne 0x89 -or $bytes[1] -ne 0x50 -or
+       $bytes[2] -ne 0x4E -or $bytes[3] -ne 0x47) {
+      throw "Human-flow screenshot is missing or not a valid PNG: $path"
+    }
+    $image = [System.Drawing.Image]::FromFile($path)
+    try {
+      if($image.Width -le 0 -or $image.Height -le 0) {
+        throw "Human-flow screenshot has invalid dimensions: $path"
+      }
+    } finally {
+      $image.Dispose()
+    }
+  }
+  $report.Add("[PASS] Human-flow taskbar screenshot captured at $Stage with indicator registry Hidden (ShowStatus=3): $cropPath")
+  Write-Host "[PASS] Human-flow taskbar screenshot ($Stage): $cropPath"
 }
 
 function Set-LayoutRegistry($p) {
@@ -1630,6 +1707,8 @@ function Test-PerAppForegroundActivation([switch]$SkipChromeLeg) {
     $report.Add("[PASS] Per-app input enabled via SPI_SETTHREADLOCALINPUTSETTINGS and read back enabled (persisted in UserPreferencesMask).")
     Assert-LanguageBarHiddenDefault
     $report.Add("[PASS] Per-app mode: language indicator Hidden verified after enabling per-app input.")
+    $report.Add("[PASS] Human flow: installed Suborno host is running, Avro was selected through the physical Top Bar, and per-app input is enabled; fresh apps below are opened without layout re-selection.")
+    Save-TaskbarIndicatorScreenshot "01-after-topbar-layout-selection"
 
     # Leg 1: fresh Notepad. In per-app mode its thread starts on the
     # default input method; foreground activation must bring the single
@@ -1691,12 +1770,15 @@ function Test-PerAppForegroundActivation([switch]$SkipChromeLeg) {
     # describe this process thread in per-app mode, so the proof is the
     # typed Bengali text itself.
     Start-Sleep -Seconds 3
-    Type-Text $avro.Input
+    Save-TaskbarIndicatorScreenshot "02-fresh-notepad-foreground"
+    Type-Text $script:FullSentenceInput
     [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
     Start-Sleep -Milliseconds 500
     $actual = Read-SharedFileText $notepadFile
-    Assert-ExactTypedText "Per-app Notepad $($avro.Name)" $avro.Expected $actual
-    $report.Add("[PASS] Per-app Notepad typing: fresh Notepad typed Bengali (Avro) on the single Suborno profile without re-selecting a layout.")
+    Assert-ExactTypedText "Per-app Notepad $($avro.Name) full-sentence" $script:FullSentenceExpected $actual
+    Assert-TxtFileBytesExact -File $notepadFile -ExpectedText $script:FullSentenceExpected -Label "Per-app Notepad full-sentence"
+    $report.Add("[PASS] Per-app Notepad typing: fresh Notepad .txt typed, saved and read back the exact Bengali full sentence (Avro, byte-exact UTF-8) without re-selecting a layout.")
+    Save-TaskbarIndicatorScreenshot "03-notepad-saved"
     Write-Host "[PASS] Per-app foreground activation typed Bengali in fresh Notepad."
     Stop-Process -Id $notepadOwnerId -Force -ErrorAction SilentlyContinue
     Get-Process notepad -ErrorAction SilentlyContinue |
@@ -1714,7 +1796,8 @@ function Test-PerAppForegroundActivation([switch]$SkipChromeLeg) {
         throw "Per-app regression: CHROMEWEBDRIVER is not set; Chrome per-app proof cannot run."
       }
       Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9535 -SelectedProfiles @($avro) -KeepCurrentProfile -SkipProfileQuery
-      $report.Add("[PASS] Per-app Chrome typing: fresh Chrome typed Bengali (Avro input + textarea) without re-selecting a layout.")
+      $report.Add("[PASS] Per-app Chrome typing: fresh Chrome typed Bengali (Avro input + textarea, word + full sentence, exact DOM readback) without re-selecting a layout.")
+      Save-TaskbarIndicatorScreenshot "04-after-fresh-chrome"
       Write-Host "[PASS] Per-app foreground activation typed Bengali in fresh Chrome."
     }
 
@@ -1730,13 +1813,16 @@ function Test-PerAppForegroundActivation([switch]$SkipChromeLeg) {
       if($wordPadStatus -ne "PASS") {
         throw "Per-app WordPad typing returned $wordPadStatus."
       }
-      $report.Add("[PASS] Per-app WordPad typing: fresh WordPad typed Bengali (Avro) without re-selecting a layout.")
+      $report.Add("[PASS] Per-app WordPad typing: fresh WordPad typed, saved and read back Bengali (Avro word + full sentence) without re-selecting a layout.")
+      Save-TaskbarIndicatorScreenshot "05-after-fresh-wordpad"
       Write-Host "[PASS] Per-app foreground activation typed Bengali in fresh WordPad."
     }
 
     Assert-LayoutRegistry $avro
     Assert-LanguageBarHiddenDefault
     $report.Add("[PASS] Per-app mode: language indicator still Hidden (ShowStatus=3) after Notepad/Chrome/WordPad legs.")
+    Save-TaskbarIndicatorScreenshot "06-human-flow-complete"
+    $report.Add("[PASS] Human flow complete: install host -> Top Bar Avro selection -> fresh Notepad .txt save/readback -> fresh Chrome input/textarea readback -> fresh WordPad save/readback (where installed) -> taskbar screenshots with indicator Hidden.")
     return "PASS"
   } finally {
     if($notepadLeaf) {
