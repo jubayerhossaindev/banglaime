@@ -328,8 +328,7 @@ public:
     // enablement/default verification, and session activation solely
     // when Suborno is not already active. It never cycles the profile
     // for a layout change.
-    const HRESULT activationResult =
-        suborno::tsf::ActivateLayoutProfile(layout, true, true, true);
+    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout, true, true, true);
     if (activationResult == S_OK) {
       lastForeground_ = nullptr;
       return;

@@ -128,13 +128,12 @@ HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
 // SetDefaultLayoutOrTip(exactSubornoProfile, 0) selects the default item.
 // ILOT_DEFPROFILE is deliberately NOT combined with a multi-item list:
 // Microsoft does not document which item of such a list becomes default,
-// so relying on list ordering would be undocumented behaviour. There is no import library for either API,
-// so both are resolved with LoadLibrary/GetProcAddress; input.dll is
-// loaded by full System32 path, as that page warns loading the wrong DLL
-// compromises the application (DLL search order). Bangla/English stays an
-// internal mode, so defaulting to Suborno does not force Bangla typing.
-// Returns true when Suborno already is, or Windows accepted it as, the
-// default; activation callers may ignore it, app startup verifies it.
+// so relying on list ordering would be undocumented behaviour. There is no import library for
+// either API, so both are resolved with LoadLibrary/GetProcAddress; input.dll is loaded by full
+// System32 path, as that page warns loading the wrong DLL compromises the application (DLL search
+// order). Bangla/English stays an internal mode, so defaulting to Suborno does not force Bangla
+// typing. Returns true when Suborno already is, or Windows accepted it as, the default; activation
+// callers may ignore it, app startup verifies it.
 //
 // This runs on every foreground change while Bangla mode is on, so it must
 // be a no-op once Suborno already is the default: InstallLayoutOrTip
@@ -499,8 +498,7 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
             written > 0 ? JoinLayoutOrTipItems(
                               *verified, std::wstring(tip.data(), static_cast<size_t>(written)))
                         : std::wstring{};
-        if (!completeList.empty() &&
-            installLayoutOrTip(completeList.c_str(), 0) != FALSE &&
+        if (!completeList.empty() && installLayoutOrTip(completeList.c_str(), 0) != FALSE &&
             setDefaultLayoutOrTip(tip.data(), 0) != FALSE) {
           // Preservation check: InstallLayoutOrTip rewrites the whole
           // current-user configuration (Keyman), so verify every
@@ -721,8 +719,7 @@ ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept {
 }
 
 HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
-                              bool requestForegroundActivation,
-                              bool /*refreshIfAlreadyActive*/,
+                              bool requestForegroundActivation, bool /*refreshIfAlreadyActive*/,
                               bool explicitSessionRepair) noexcept {
   // Single-profile design: every internal layout uses GuidProfileSuborno.
   // The layout argument is kept for call-site clarity; TSF instances reload
@@ -755,9 +752,8 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
   const bool sessionRepairDisabledForTest = [] {
     DWORD value = 0;
     DWORD bytes = sizeof(value);
-    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno",
-                        L"DisableSessionRepairForTest", RRF_RT_REG_DWORD, nullptr, &value,
-                        &bytes) == ERROR_SUCCESS &&
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DisableSessionRepairForTest",
+                        RRF_RT_REG_DWORD, nullptr, &value, &bytes) == ERROR_SUCCESS &&
            value != 0;
   }();
 
