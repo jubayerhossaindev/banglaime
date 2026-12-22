@@ -5,7 +5,9 @@ param(
   [string]$Action,
   [Parameter(Mandatory = $true)][string]$EvidenceDirectory,
   [Parameter(Mandatory = $false)][string]$Label = "human-typing",
-  [Parameter(Mandatory = $false)][double]$FrameRate = 1.0
+  [Parameter(Mandatory = $false)][double]$FrameRate = 5.0,
+  [Parameter(Mandatory = $false)][string]$FfmpegExe = "",
+  [Parameter(Mandatory = $false)][string]$FfprobeExe = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -13,16 +15,16 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 $script:EvidenceDirectory = [IO.Path]::GetFullPath($EvidenceDirectory)
-$script:FramesDirectory = Join-Path $script:EvidenceDirectory "frames"
 $script:ScreenshotsDirectory = Join-Path $script:EvidenceDirectory "screenshots"
 $script:EventsPath = Join-Path $script:EvidenceDirectory "events.jsonl"
 $script:StatePath = Join-Path $script:EvidenceDirectory "recorder-state.json"
 $script:ReadyPath = Join-Path $script:EvidenceDirectory "recorder.ready"
 $script:StopPath = Join-Path $script:EvidenceDirectory "recorder.stop"
-$script:FrameIndexPath = Join-Path $script:EvidenceDirectory "frames.csv"
 $script:RecorderStdoutPath = Join-Path $script:EvidenceDirectory "recorder.stdout.log"
 $script:RecorderStderrPath = Join-Path $script:EvidenceDirectory "recorder.stderr.log"
-$script:VideoPath = Join-Path $script:EvidenceDirectory "human-install-to-typing.avi"
+$script:VideoPath = Join-Path $script:EvidenceDirectory "human-install-to-typing.mp4"
+$script:RawVideoPath = Join-Path $script:EvidenceDirectory "human-install-to-typing.mkv"
+$script:FfmpegLogPath = Join-Path $script:EvidenceDirectory "ffmpeg-record.log"
 $script:ManifestPath = Join-Path $script:EvidenceDirectory "evidence-manifest.json"
 
 function Get-SafeLabel([string]$Value) {
@@ -133,73 +135,77 @@ function Save-CheckpointScreenshot([string]$CheckpointLabel) {
   Write-EvidenceEvent "checkpoint" "$CheckpointLabel full=$fullPath taskbar=$taskbarPath"
 }
 
-function Save-VideoFrame([string]$Path, [DateTime]$StartedUtc) {
-  $source = New-DesktopBitmap
-  try {
-    # 960px wide is plenty to read the typed text in evidence video and
-    # roughly halves resize/JPEG CPU versus 1280px on the shared runner.
-    $targetWidth = [Math]::Min(960, $source.Width)
-    if (($targetWidth % 2) -ne 0) { $targetWidth-- }
-    $targetHeight = [int][Math]::Round($source.Height * $targetWidth / $source.Width)
-    if (($targetHeight % 2) -ne 0) { $targetHeight++ }
-    $frame = New-Object System.Drawing.Bitmap($targetWidth, $targetHeight,
-      [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
-    try {
-      $graphics = [System.Drawing.Graphics]::FromImage($frame)
-      try {
-        $graphics.InterpolationMode =
-          [System.Drawing.Drawing2D.InterpolationMode]::Bilinear
-        $graphics.DrawImage($source, 0, 0, $targetWidth, $targetHeight)
-        $elapsed = [DateTime]::UtcNow - $StartedUtc
-        $overlayText = "{0} UTC  +{1:hh\:mm\:ss}  {2}" -f `
-          [DateTime]::UtcNow.ToString("yyyy-MM-dd HH:mm:ss"), $elapsed, $Label
-        $barHeight = 30
-        $brush = New-Object System.Drawing.SolidBrush(
-          [System.Drawing.Color]::FromArgb(220, 0, 0, 0))
-        $font = New-Object System.Drawing.Font("Arial", 14,
-          [System.Drawing.FontStyle]::Bold)
-        try {
-          $graphics.FillRectangle($brush, 0, $targetHeight - $barHeight,
-            $targetWidth, $barHeight)
-          $graphics.DrawString($overlayText, $font,
-            [System.Drawing.Brushes]::White, 8, $targetHeight - $barHeight + 4)
-        } finally {
-          $font.Dispose()
-          $brush.Dispose()
-        }
-      } finally {
-        $graphics.Dispose()
-      }
-
-      # Encoder enumeration is not free; resolve it once per recorder
-      # process instead of on every captured frame.
-      if (-not $script:JpegCodec) {
-        $script:JpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() |
-          Where-Object { $_.MimeType -eq "image/jpeg" } |
-          Select-Object -First 1
-      }
-      $codec = $script:JpegCodec
-      if (-not $codec) { throw "Human evidence: JPEG encoder is unavailable." }
-      $parameters = New-Object System.Drawing.Imaging.EncoderParameters(1)
-      try {
-        $parameters.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter(
-          [System.Drawing.Imaging.Encoder]::Quality, [long]55)
-        $frame.Save($Path, $codec, $parameters)
-      } finally {
-        $parameters.Dispose()
-      }
-      return [ordered]@{ width = $targetWidth; height = $targetHeight }
-    } finally {
-      $frame.Dispose()
-    }
-  } finally {
-    $source.Dispose()
+function Resolve-Ffmpeg {
+  # Prefer an explicit path, then a runner-installed FFmpeg, then the
+  # cached BtbN build, and only download as a last resort. The download
+  # is SHA-256 verified against the release checksums before use.
+  $cacheDir = $env:SUBORNO_FFMPEG_CACHE_DIR
+  if ([string]::IsNullOrWhiteSpace($cacheDir)) {
+    $cacheDir = Join-Path $script:EvidenceDirectory "ffmpeg-cache"
   }
+  $candidates = @()
+  if (-not [string]::IsNullOrWhiteSpace($FfmpegExe)) { $candidates += $FfmpegExe }
+  if (-not [string]::IsNullOrWhiteSpace($env:FFMPEG_EXE)) {
+    $candidates += $env:FFMPEG_EXE
+  }
+  $existing = Get-Command ffmpeg -ErrorAction SilentlyContinue
+  if ($existing) { $candidates += $existing.Source }
+  if (Test-Path -LiteralPath $cacheDir) {
+    $cached = Get-ChildItem -LiteralPath $cacheDir -Recurse -Filter "ffmpeg.exe" `
+      -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cached) { $candidates += $cached.FullName }
+  }
+  foreach ($candidate in $candidates) {
+    if ($candidate -and (Test-Path -LiteralPath $candidate)) {
+      $probe = $FfprobeExe
+      if ([string]::IsNullOrWhiteSpace($probe)) {
+        $sibling = Join-Path (Split-Path -Parent $candidate) "ffprobe.exe"
+        if (Test-Path -LiteralPath $sibling) { $probe = $sibling }
+      }
+      Write-EvidenceEvent "ffmpeg-resolved" "ffmpeg=$candidate ffprobe=$probe"
+      return [ordered]@{ ffmpeg = $candidate; ffprobe = $probe }
+    }
+  }
+
+  New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
+  $headers = @{ "User-Agent" = "suborno-human-evidence" }
+  $release = Invoke-RestMethod -Headers $headers `
+    -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest"
+  $assetName = "ffmpeg-master-latest-win64-gpl.zip"
+  $asset = $release.assets | Where-Object { $_.name -eq $assetName } |
+    Select-Object -First 1
+  if (-not $asset) { throw "FFmpeg asset $assetName not found in BtbN latest release." }
+  $zip = Join-Path $cacheDir $asset.name
+  Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile $zip
+  $checksums = $release.assets | Where-Object { $_.name -eq "checksums.sha256" } |
+    Select-Object -First 1
+  if (-not $checksums) { throw "checksums.sha256 not found in BtbN latest release." }
+  $sumsFile = Join-Path $cacheDir "checksums.sha256"
+  Invoke-WebRequest -Headers $headers -Uri $checksums.browser_download_url `
+    -OutFile $sumsFile
+  $expected = (Get-Content $sumsFile |
+    Where-Object { $_ -match [regex]::Escape($assetName) } |
+    Select-Object -First 1) -split '\s+' | Select-Object -First 1
+  $actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+  if ($actual -ne $expected.ToLowerInvariant()) {
+    throw "FFmpeg SHA-256 mismatch for $assetName."
+  }
+  Expand-Archive -Path $zip -DestinationPath $cacheDir -Force
+  Remove-Item -LiteralPath $zip -Force
+  $ffmpeg = Get-ChildItem -LiteralPath $cacheDir -Recurse -Filter "ffmpeg.exe" |
+    Select-Object -First 1
+  if (-not $ffmpeg) { throw "ffmpeg.exe not found after extract." }
+  $ffprobe = Get-ChildItem -LiteralPath $cacheDir -Recurse -Filter "ffprobe.exe" |
+    Select-Object -First 1
+  $probePath = if ($ffprobe) { $ffprobe.FullName } else { "" }
+  Write-EvidenceEvent "ffmpeg-downloaded" `
+    "ffmpeg=$($ffmpeg.FullName) sha256=$actual"
+  return [ordered]@{ ffmpeg = $ffmpeg.FullName; ffprobe = $probePath }
 }
 
 function Start-EvidenceRecorder {
-  if ($FrameRate -lt 0.2 -or $FrameRate -gt 5.0) {
-    throw "Human evidence frame rate must be between 0.2 and 5 fps."
+  if ($FrameRate -lt 1.0 -or $FrameRate -gt 10.0) {
+    throw "Human evidence frame rate must be between 1 and 10 fps."
   }
   if ($script:EvidenceDirectory -notmatch 'suborno-human-evidence') {
     throw "Refusing to reset an evidence directory without the suborno-human-evidence marker: $script:EvidenceDirectory"
@@ -207,9 +213,10 @@ function Start-EvidenceRecorder {
   if (Test-Path -LiteralPath $script:EvidenceDirectory) {
     Remove-Item -LiteralPath $script:EvidenceDirectory -Recurse -Force
   }
-  New-Item -ItemType Directory -Path $script:FramesDirectory -Force | Out-Null
   New-Item -ItemType Directory -Path $script:ScreenshotsDirectory -Force | Out-Null
-  Write-EvidenceEvent "recording-start-requested" "frameRate=$FrameRate directory=$script:EvidenceDirectory"
+  Write-EvidenceEvent "recording-start-requested" `
+    "frameRate=$FrameRate directory=$script:EvidenceDirectory format=MP4"
+  $tools = Resolve-Ffmpeg
   Save-CheckpointScreenshot "00-before-install"
 
   $scriptPath = [IO.Path]::GetFullPath($PSCommandPath)
@@ -217,13 +224,15 @@ function Start-EvidenceRecorder {
     "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ('"' + $scriptPath + '"'),
     "-Action", "Record", "-EvidenceDirectory", ('"' + $script:EvidenceDirectory + '"'),
     "-Label", ('"' + $Label + '"'), "-FrameRate",
-    $FrameRate.ToString([Globalization.CultureInfo]::InvariantCulture)
+    $FrameRate.ToString([Globalization.CultureInfo]::InvariantCulture),
+    "-FfmpegExe", ('"' + $tools.ffmpeg + '"'),
+    "-FfprobeExe", ('"' + $tools.ffprobe + '"')
   ) -join " "
   $process = Start-Process -FilePath "powershell.exe" -ArgumentList $arguments `
     -WindowStyle Hidden -PassThru -RedirectStandardOutput $script:RecorderStdoutPath `
     -RedirectStandardError $script:RecorderStderrPath
 
-  $deadline = [DateTime]::UtcNow.AddSeconds(20)
+  $deadline = [DateTime]::UtcNow.AddSeconds(30)
   while ([DateTime]::UtcNow -lt $deadline) {
     if ((Test-Path -LiteralPath $script:ReadyPath) -and
         (Test-Path -LiteralPath $script:StatePath)) {
@@ -231,7 +240,7 @@ function Start-EvidenceRecorder {
       if ([int]$state.processId -ne $process.Id) {
         throw "Human evidence recorder state PID $($state.processId) does not match started PID $($process.Id)."
       }
-      Write-EvidenceEvent "recording-started" "pid=$($process.Id) firstFrameReady=true"
+      Write-EvidenceEvent "recording-started" "pid=$($process.Id) ffmpegPid=$($state.ffmpegPid)"
       return
     }
     $process.Refresh()
@@ -239,177 +248,124 @@ function Start-EvidenceRecorder {
       $stderr = if (Test-Path -LiteralPath $script:RecorderStderrPath) {
         Get-Content -LiteralPath $script:RecorderStderrPath -Raw
       } else { "" }
-      throw "Human evidence recorder exited before its first frame. $stderr"
+      throw "Human evidence recorder exited before recording started. $stderr"
     }
     Start-Sleep -Milliseconds 200
   }
-  throw "Human evidence recorder did not produce its first frame within 20 seconds."
+  throw "Human evidence recorder did not start FFmpeg within 30 seconds."
 }
 
 function Invoke-EvidenceRecorder {
-  New-Item -ItemType Directory -Path $script:FramesDirectory -Force | Out-Null
+  if ([string]::IsNullOrWhiteSpace($FfmpegExe) -or
+      -not (Test-Path -LiteralPath $FfmpegExe)) {
+    throw "Human evidence Record requires a valid -FfmpegExe path."
+  }
   $startedUtc = [DateTime]::UtcNow
-  $frameNumber = 0
-  $consecutiveFailures = 0
-  $intervalMilliseconds = [int][Math]::Round(1000.0 / $FrameRate)
-  $nextFrameUtc = $startedUtc
-  [IO.File]::WriteAllText($script:FrameIndexPath,
-    "frame,timestampUtc,elapsedSeconds,bytes`n", [Text.UTF8Encoding]::new($false))
+  $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+  $width = [Math]::Min(960, $screen.Width)
+  if (($width % 2) -ne 0) { $width-- }
+  $height = [int][Math]::Round($screen.Height * $width / $screen.Width)
+  if (($height % 2) -ne 0) { $height++ }
 
-  while (-not (Test-Path -LiteralPath $script:StopPath)) {
-    if (([DateTime]::UtcNow - $startedUtc).TotalMinutes -gt 45) {
-      throw "Human evidence recorder exceeded the 45-minute safety limit."
-    }
-    try {
-      $frameNumber++
-      $framePath = Join-Path $script:FramesDirectory ("frame-{0:D6}.jpg" -f $frameNumber)
-      $dimensions = Save-VideoFrame $framePath $startedUtc
-      # Length check only here; Stop-EvidenceRecorder validates every
-      # frame's JPEG markers before muxing. Reading each frame back in
-      # full on every capture wasted runner CPU during typing.
-      $frameLength = (Get-Item -LiteralPath $framePath).Length
-      if ($frameLength -lt 1024) {
-        throw "Captured frame is not a valid JPEG: $framePath"
-      }
-      $now = [DateTime]::UtcNow
-      $indexLine = "{0},{1},{2},{3}`n" -f $frameNumber, $now.ToString("o"),
-        ([Math]::Round(($now - $startedUtc).TotalSeconds, 3)), $frameLength
-      [IO.File]::AppendAllText($script:FrameIndexPath, $indexLine,
-        [Text.UTF8Encoding]::new($false))
-      if ($frameNumber -eq 1) {
-        $state = [ordered]@{
-          processId = $PID
-          label = $Label
-          frameRate = $FrameRate
-          startedUtc = $startedUtc.ToString("o")
-          width = $dimensions.width
-          height = $dimensions.height
-        }
-        [IO.File]::WriteAllText($script:StatePath,
-          ($state | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
-        [IO.File]::WriteAllText($script:ReadyPath, "ready`n",
-          [Text.UTF8Encoding]::new($false))
-      }
-      $consecutiveFailures = 0
-    } catch {
-      $consecutiveFailures++
-      Write-Warning "Human evidence frame capture failed ($consecutiveFailures): $($_.Exception.Message)"
-      if ($frameNumber -le 1 -or $consecutiveFailures -gt 10) { throw }
-    }
-    # If a capture overran its slot (slow runner), drop the missed slots
-    # instead of bursting back-to-back captures that starve the typing
-    # test of CPU; the frame index timestamps keep the real timing.
-    $nextFrameUtc = $nextFrameUtc.AddMilliseconds($intervalMilliseconds)
-    if ($nextFrameUtc -lt [DateTime]::UtcNow) {
-      $nextFrameUtc = [DateTime]::UtcNow.AddMilliseconds($intervalMilliseconds)
-    }
-    $sleepMilliseconds = [int][Math]::Max(50,
-      ($nextFrameUtc - [DateTime]::UtcNow).TotalMilliseconds)
-    Start-Sleep -Milliseconds $sleepMilliseconds
+  # Record to MKV first: if the job is killed, MKV stays playable, and
+  # Stop remuxes to MP4 (H.264, faststart) that plays everywhere. The
+  # old Motion-JPEG AVI did not play in common players.
+  $ffmpegArgs = @(
+    "-hide_banner", "-y",
+    "-f", "gdigrab", "-framerate",
+    $FrameRate.ToString([Globalization.CultureInfo]::InvariantCulture),
+    "-draw_mouse", "1", "-i", "desktop",
+    "-vf", "scale=${width}:${height}",
+    "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+    "-r", $FrameRate.ToString([Globalization.CultureInfo]::InvariantCulture),
+    ('"' + $script:RawVideoPath + '"')
+  ) -join " "
+  $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+  $startInfo.FileName = $FfmpegExe
+  $startInfo.Arguments = $ffmpegArgs
+  $startInfo.UseShellExecute = $false
+  $startInfo.RedirectStandardInput = $true
+  $startInfo.RedirectStandardOutput = $true
+  $startInfo.RedirectStandardError = $true
+  $startInfo.CreateNoWindow = $true
+  $ffmpeg = New-Object System.Diagnostics.Process
+  $ffmpeg.StartInfo = $startInfo
+  $logWriter = [IO.StreamWriter]::new($script:FfmpegLogPath, $false,
+    [Text.UTF8Encoding]::new($false))
+  $logWriter.AutoFlush = $true
+  $onLine = {
+    if ($null -ne $EventArgs.Data) { $logWriter.WriteLine($EventArgs.Data) }
   }
-  Write-Host "[HUMAN-EVIDENCE] recorder stopped after $frameNumber frames"
-}
+  Register-ObjectEvent -InputObject $ffmpeg -EventName ErrorDataReceived `
+    -Action $onLine | Out-Null
+  Register-ObjectEvent -InputObject $ffmpeg -EventName OutputDataReceived `
+    -Action $onLine | Out-Null
+  if (-not $ffmpeg.Start()) { throw "FFmpeg failed to start." }
+  $ffmpeg.BeginErrorReadLine()
+  $ffmpeg.BeginOutputReadLine()
 
-function Write-FourCc($Writer, [string]$Value) {
-  $bytes = [Text.Encoding]::ASCII.GetBytes($Value)
-  if ($bytes.Length -ne 4) { throw "FourCC must be exactly four bytes: $Value" }
-  $Writer.Write($bytes)
-}
-
-function Write-UInt32($Writer, [long]$Value) {
-  $Writer.Write([uint32]$Value)
-}
-
-function Write-Int32($Writer, [long]$Value) {
-  $Writer.Write([int32]$Value)
-}
-
-function New-MotionJpegAvi($Frames, [int]$Width, [int]$Height) {
-  $frameBytes = @($Frames | ForEach-Object { [IO.File]::ReadAllBytes($_.FullName) })
-  $maxFrameBytes = ($frameBytes | ForEach-Object { $_.Length } |
-    Measure-Object -Maximum).Maximum
-  $moviSize = 4
-  foreach ($bytes in $frameBytes) {
-    $moviSize += 8 + $bytes.Length + ($bytes.Length % 2)
-  }
-  $indexSize = 16 * $frameBytes.Count
-  $riffSize = 4 + (8 + 192) + (8 + $moviSize) + (8 + $indexSize)
-  $microsecondsPerFrame = [int][Math]::Round(1000000.0 / $FrameRate)
-
-  $stream = [IO.File]::Open($script:VideoPath, [IO.FileMode]::Create,
-    [IO.FileAccess]::Write, [IO.FileShare]::None)
-  $writer = New-Object IO.BinaryWriter($stream)
   try {
-    Write-FourCc $writer "RIFF"; Write-UInt32 $writer $riffSize
-    Write-FourCc $writer "AVI "
-
-    Write-FourCc $writer "LIST"; Write-UInt32 $writer 192
-    Write-FourCc $writer "hdrl"
-    Write-FourCc $writer "avih"; Write-UInt32 $writer 56
-    Write-UInt32 $writer $microsecondsPerFrame
-    Write-UInt32 $writer ([Math]::Ceiling($maxFrameBytes * $FrameRate))
-    Write-UInt32 $writer 0
-    Write-UInt32 $writer 0x10
-    Write-UInt32 $writer $frameBytes.Count
-    Write-UInt32 $writer 0
-    Write-UInt32 $writer 1
-    Write-UInt32 $writer $maxFrameBytes
-    Write-UInt32 $writer $Width
-    Write-UInt32 $writer $Height
-    1..4 | ForEach-Object { Write-UInt32 $writer 0 }
-
-    Write-FourCc $writer "LIST"; Write-UInt32 $writer 116
-    Write-FourCc $writer "strl"
-    Write-FourCc $writer "strh"; Write-UInt32 $writer 56
-    Write-FourCc $writer "vids"; Write-FourCc $writer "MJPG"
-    Write-UInt32 $writer 0
-    $writer.Write([uint16]0); $writer.Write([uint16]0)
-    Write-UInt32 $writer 0
-    # Stop rejects fractional rates before muxing, so scale/rate is exact fps.
-    Write-UInt32 $writer 1
-    Write-UInt32 $writer ([int][Math]::Round($FrameRate))
-    Write-UInt32 $writer 0
-    Write-UInt32 $writer $frameBytes.Count
-    Write-UInt32 $writer $maxFrameBytes
-    Write-Int32 $writer -1
-    Write-UInt32 $writer 0
-    $writer.Write([int16]0); $writer.Write([int16]0)
-    $writer.Write([int16]$Width); $writer.Write([int16]$Height)
-
-    Write-FourCc $writer "strf"; Write-UInt32 $writer 40
-    Write-UInt32 $writer 40
-    Write-Int32 $writer $Width
-    Write-Int32 $writer $Height
-    $writer.Write([uint16]1); $writer.Write([uint16]24)
-    Write-FourCc $writer "MJPG"
-    Write-UInt32 $writer ($Width * $Height * 3)
-    Write-Int32 $writer 0; Write-Int32 $writer 0
-    Write-UInt32 $writer 0; Write-UInt32 $writer 0
-
-    Write-FourCc $writer "LIST"; Write-UInt32 $writer $moviSize
-    Write-FourCc $writer "movi"
-    $offsets = New-Object System.Collections.Generic.List[long]
-    $offset = 4
-    foreach ($bytes in $frameBytes) {
-      $offsets.Add($offset)
-      Write-FourCc $writer "00dc"; Write-UInt32 $writer $bytes.Length
-      $writer.Write($bytes)
-      if (($bytes.Length % 2) -ne 0) { $writer.Write([byte]0) }
-      $offset += 8 + $bytes.Length + ($bytes.Length % 2)
+    # Ready only once FFmpeg is alive and the MKV is actually growing;
+    # a dead capture device must fail Start, not silently record nothing.
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    $ready = $false
+    while ([DateTime]::UtcNow -lt $deadline) {
+      if ($ffmpeg.HasExited) {
+        throw "FFmpeg exited early with code $($ffmpeg.ExitCode); see ffmpeg-record.log."
+      }
+      if ((Test-Path -LiteralPath $script:RawVideoPath) -and
+          (Get-Item -LiteralPath $script:RawVideoPath).Length -gt 4096) {
+        $ready = $true
+        break
+      }
+      Start-Sleep -Milliseconds 250
     }
-
-    Write-FourCc $writer "idx1"; Write-UInt32 $writer $indexSize
-    for ($i = 0; $i -lt $frameBytes.Count; $i++) {
-      Write-FourCc $writer "00dc"
-      Write-UInt32 $writer 0x10
-      Write-UInt32 $writer $offsets[$i]
-      Write-UInt32 $writer $frameBytes[$i].Length
+    if (-not $ready) {
+      throw "FFmpeg did not produce video data within 20 seconds; see ffmpeg-record.log."
     }
-    $writer.Flush()
+    $state = [ordered]@{
+      processId = $PID
+      ffmpegPid = $ffmpeg.Id
+      ffmpegExe = $FfmpegExe
+      ffprobeExe = $FfprobeExe
+      label = $Label
+      frameRate = $FrameRate
+      startedUtc = $startedUtc.ToString("o")
+      width = $width
+      height = $height
+    }
+    [IO.File]::WriteAllText($script:StatePath,
+      ($state | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($script:ReadyPath, "ready`n",
+      [Text.UTF8Encoding]::new($false))
+
+    while (-not (Test-Path -LiteralPath $script:StopPath)) {
+      if (([DateTime]::UtcNow - $startedUtc).TotalMinutes -gt 45) {
+        throw "Human evidence recorder exceeded the 45-minute safety limit."
+      }
+      if ($ffmpeg.HasExited) {
+        throw "FFmpeg died before typing finished with code $($ffmpeg.ExitCode); see ffmpeg-record.log."
+      }
+      Start-Sleep -Milliseconds 500
+    }
+    # 'q' asks FFmpeg to finalize the file cleanly.
+    $ffmpeg.StandardInput.WriteLine("q")
+    $ffmpeg.StandardInput.Flush()
+    if (-not $ffmpeg.WaitForExit(30000)) {
+      $ffmpeg.Kill()
+      throw "FFmpeg did not stop within 30 seconds."
+    }
+    if ($ffmpeg.ExitCode -ne 0) {
+      throw "FFmpeg exited with code $($ffmpeg.ExitCode); see ffmpeg-record.log."
+    }
   } finally {
-    $writer.Dispose()
-    $stream.Dispose()
+    if (-not $ffmpeg.HasExited) {
+      try { $ffmpeg.Kill() } catch { }
+    }
+    $logWriter.Dispose()
+    $ffmpeg.Dispose()
   }
+  Write-Host "[HUMAN-EVIDENCE] recorder stopped"
 }
 
 function Stop-EvidenceRecorder {
@@ -424,75 +380,71 @@ function Stop-EvidenceRecorder {
   }
   $state = Get-Content -LiteralPath $script:StatePath -Raw | ConvertFrom-Json
   $script:FrameRate = [double]$state.frameRate
-  if ([Math]::Abs($FrameRate - [Math]::Round($FrameRate)) -gt 0.0001) {
-    throw "Human evidence AVI muxing requires an integral frame rate; got $FrameRate."
-  }
   Save-CheckpointScreenshot "99-final-state"
   [IO.File]::WriteAllText($script:StopPath, "stop`n", [Text.UTF8Encoding]::new($false))
   $recorder = Get-Process -Id ([int]$state.processId) -ErrorAction SilentlyContinue
   if (-not $recorder) {
-    throw "Human evidence recorder died before typing finished; frames were preserved and the video was not finalized as complete evidence."
+    throw "Human evidence recorder died before typing finished; raw video was preserved and was not finalized as complete evidence."
   }
-  if (-not $recorder.WaitForExit(30000)) {
+  if (-not $recorder.WaitForExit(60000)) {
     Stop-Process -Id $recorder.Id -Force -ErrorAction SilentlyContinue
-    throw "Human evidence recorder did not stop within 30 seconds; frames were preserved for diagnosis."
+    throw "Human evidence recorder did not stop within 60 seconds; raw video was preserved for diagnosis."
+  }
+  if (-not (Test-Path -LiteralPath $script:RawVideoPath) -or
+      (Get-Item -LiteralPath $script:RawVideoPath).Length -lt 4096) {
+    throw "Human evidence raw MKV is missing or too small: $script:RawVideoPath"
   }
 
-  $frames = @(Get-ChildItem -LiteralPath $script:FramesDirectory -Filter "frame-*.jpg" |
-    Sort-Object Name)
-  if ($frames.Count -lt 2) {
-    throw "Human evidence video requires at least two frames; found $($frames.Count)."
+  $ffmpegExe = [string]$state.ffmpegExe
+  if (-not (Test-Path -LiteralPath $ffmpegExe)) {
+    $ffmpegExe = (Resolve-Ffmpeg).ffmpeg
   }
-  $frameIndexLines = @(Get-Content -LiteralPath $script:FrameIndexPath |
-    Where-Object { $_ -and $_ -notlike "frame,*" })
-  if ($frameIndexLines.Count -ne $frames.Count) {
-    throw "Human evidence frame index count $($frameIndexLines.Count) does not match frame files $($frames.Count)."
-  }
-  $lastFrameTimestamp = [DateTime]::Parse(
-    ($frameIndexLines[-1] -split ",")[1], [Globalization.CultureInfo]::InvariantCulture,
-    [Globalization.DateTimeStyles]::RoundtripKind)
-  if (([DateTime]::UtcNow - $lastFrameTimestamp.ToUniversalTime()).TotalSeconds -gt 15) {
-    throw "Human evidence recorder stopped producing frames before typing finished; last frame was $lastFrameTimestamp."
-  }
-  foreach ($frame in $frames) {
-    # Seek to the JPEG SOI/EOI markers instead of reading every frame in
-    # full; the marker assertion is unchanged, the I/O is not.
-    $stream = [IO.File]::OpenRead($frame.FullName)
-    try {
-      $markers = New-Object byte[] 4
-      if ($stream.Length -lt 1024 -or $stream.Read($markers, 0, 2) -ne 2 -or
-          $markers[0] -ne 0xFF -or $markers[1] -ne 0xD8) {
-        throw "Human evidence frame is not a valid JPEG: $($frame.FullName)"
-      }
-      [void]$stream.Seek(-2, [IO.SeekOrigin]::End)
-      if ($stream.Read($markers, 2, 2) -ne 2 -or
-          $markers[2] -ne 0xFF -or $markers[3] -ne 0xD9) {
-        throw "Human evidence frame is not a valid JPEG: $($frame.FullName)"
-      }
-    } finally {
-      $stream.Dispose()
+  # Remux MKV -> MP4 without re-encoding; fall back to re-encode only
+  # if stream copy fails. faststart puts the moov atom first so the
+  # MP4 plays immediately in browsers and common players.
+  $convertLog = Join-Path $script:EvidenceDirectory "ffmpeg-convert.log"
+  & $ffmpegExe -hide_banner -y -i $script:RawVideoPath -c copy `
+    -movflags +faststart $script:VideoPath 2> $convertLog
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $script:VideoPath)) {
+    & $ffmpegExe -hide_banner -y -i $script:RawVideoPath -c:v libx264 `
+      -preset veryfast -pix_fmt yuv420p -movflags +faststart `
+      $script:VideoPath 2>> $convertLog
+    if ($LASTEXITCODE -ne 0) {
+      throw "FFmpeg MKV to MP4 conversion failed; see ffmpeg-convert.log."
     }
   }
 
-  New-MotionJpegAvi $frames ([int]$state.width) ([int]$state.height)
   $videoStream = [IO.File]::OpenRead($script:VideoPath)
   try {
     $videoLength = $videoStream.Length
     $videoHeader = New-Object byte[] 12
     if ($videoStream.Read($videoHeader, 0, 12) -ne 12) {
-      throw "Human evidence video failed RIFF/AVI validation: $script:VideoPath"
+      throw "Human evidence video failed MP4 validation: $script:VideoPath"
     }
   } finally {
     $videoStream.Dispose()
   }
-  $riff = [Text.Encoding]::ASCII.GetString($videoHeader, 0, 4)
-  $avi = [Text.Encoding]::ASCII.GetString($videoHeader, 8, 4)
-  if ($videoLength -lt 4096 -or $riff -ne "RIFF" -or $avi -ne "AVI ") {
-    throw "Human evidence video failed RIFF/AVI validation: $script:VideoPath"
+  $ftyp = [Text.Encoding]::ASCII.GetString($videoHeader, 4, 4)
+  if ($videoLength -lt 4096 -or $ftyp -ne "ftyp") {
+    throw "Human evidence video failed MP4 validation: $script:VideoPath"
   }
-  $declaredRiffSize = [BitConverter]::ToUInt32($videoHeader, 4)
-  if (($declaredRiffSize + 8) -ne $videoLength) {
-    throw "Human evidence video size does not match its RIFF header."
+
+  $durationSeconds = $null
+  $ffprobeExe = [string]$state.ffprobeExe
+  if (-not [string]::IsNullOrWhiteSpace($ffprobeExe) -and
+      (Test-Path -LiteralPath $ffprobeExe)) {
+    $probeOut = & $ffprobeExe -v error -show_entries format=duration `
+      -of default=noprint_wrappers=1:nokey=1 $script:VideoPath
+    if ($LASTEXITCODE -eq 0 -and $probeOut) {
+      $durationSeconds = [Math]::Round([double]$probeOut, 3)
+    }
+  }
+  if ($null -eq $durationSeconds -or $durationSeconds -le 0) {
+    $started = [DateTime]::Parse([string]$state.startedUtc,
+      [Globalization.CultureInfo]::InvariantCulture,
+      [Globalization.DateTimeStyles]::RoundtripKind)
+    $durationSeconds = [Math]::Round(
+      ([DateTime]::UtcNow - $started.ToUniversalTime()).TotalSeconds, 3)
   }
 
   $screenshots = @(Get-ChildItem -LiteralPath $script:ScreenshotsDirectory -Filter "*.png" |
@@ -513,7 +465,7 @@ function Stop-EvidenceRecorder {
       ForEach-Object { $_ | ConvertFrom-Json })
   }
   $manifest = [ordered]@{
-    schemaVersion = 1
+    schemaVersion = 2
     label = $state.label
     githubSha = $env:GITHUB_SHA
     githubRunId = $env:GITHUB_RUN_ID
@@ -521,13 +473,12 @@ function Stop-EvidenceRecorder {
     recordingStartedUtc = $state.startedUtc
     recordingStoppedUtc = [DateTime]::UtcNow.ToString("o")
     frameRate = $FrameRate
-    frameCount = $frames.Count
-    durationSeconds = [Math]::Round($frames.Count / $FrameRate, 3)
+    durationSeconds = $durationSeconds
     width = [int]$state.width
     height = [int]$state.height
     video = [ordered]@{
       name = [IO.Path]::GetFileName($script:VideoPath)
-      format = "Motion JPEG AVI"
+      format = "MP4 (H.264, FFmpeg gdigrab)"
       bytes = $videoLength
       sha256 = Get-Sha256Hex $script:VideoPath
     }
@@ -538,9 +489,13 @@ function Stop-EvidenceRecorder {
   [IO.File]::WriteAllText($script:ManifestPath,
     ($manifest | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
   Write-EvidenceEvent "recording-finalized" `
-    "video=$script:VideoPath frames=$($frames.Count) bytes=$videoLength sha256=$($manifest.video.sha256)"
+    "video=$script:VideoPath durationSeconds=$durationSeconds bytes=$videoLength sha256=$($manifest.video.sha256)"
 
-  Remove-Item -LiteralPath $script:FramesDirectory -Recurse -Force
+  Remove-Item -LiteralPath $script:RawVideoPath -Force -ErrorAction SilentlyContinue
+  $localCache = Join-Path $script:EvidenceDirectory "ffmpeg-cache"
+  if (Test-Path -LiteralPath $localCache) {
+    Remove-Item -LiteralPath $localCache -Recurse -Force -ErrorAction SilentlyContinue
+  }
   Remove-Item -LiteralPath @($script:ReadyPath, $script:StopPath, $script:StatePath) `
     -Force -ErrorAction SilentlyContinue
 }
