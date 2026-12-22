@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Windows integration smoke test for all five BornoTSF-style Suborno TSF profiles.
+// Windows integration smoke test for all five Suborno TSF profiles.
 // Requires an interactive Windows input desktop; returns 77 when none is available.
 
 #define _RICHEDIT_VER 0x0800
@@ -439,10 +439,10 @@ int wmain() {
   BOOL activationFocusRequest = FALSE;
   if (!ActivateTestEditorFocus(hostWindow, editControl, &activationFocusRequest)) {
     std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus before "
-              << "BornoTSF-style profile activation. SetForegroundWindow="
-              << (activationFocusRequest ? 1 : 0) << ", foreground=" << GetForegroundWindow()
-              << ", host=" << hostWindow << ", active=" << GetActiveWindow()
-              << ", focus=" << GetFocus() << ", edit=" << editControl << '\n';
+              << "profile activation. SetForegroundWindow=" << (activationFocusRequest ? 1 : 0)
+              << ", foreground=" << GetForegroundWindow() << ", host=" << hostWindow
+              << ", active=" << GetActiveWindow() << ", focus=" << GetFocus()
+              << ", edit=" << editControl << '\n';
     profileManager->Release();
     profileManager->Release();
     DestroyWindow(hostWindow);
@@ -465,12 +465,12 @@ int wmain() {
       // case is pinned here.
       {&suborno::tsf::GuidProfileSuborno, "Borno single backslash stays literal", "ami\\ ",
        L"আমি\\ "},
-      {&suborno::tsf::GuidProfileSuborno, "Borno double backslash escapes to ASCII",
-       "english\\\\ ", L"english "},
+      {&suborno::tsf::GuidProfileSuborno, "Borno double backslash escapes to ASCII", "english\\\\ ",
+       L"english "},
       {&suborno::tsf::GuidProfileSuborno, "Borno double backslash mid-token", "a\\\\ami ",
        L"aআমি "},
-      {&suborno::tsf::GuidProfileSuborno, "Borno backspace removes escape backslash",
-       "ami\\\b ", L"আমি "},
+      {&suborno::tsf::GuidProfileSuborno, "Borno backspace removes escape backslash", "ami\\\b ",
+       L"আমি "},
       // Return-key forwarding: while composing (candidate window open when
       // enabled), Return must commit the selected candidate and then be
       // forwarded so the editor inserts exactly one newline. Typing after
@@ -498,8 +498,8 @@ int wmain() {
   CoUninitialize();
 
   if (passed) {
-    std::cout << "[PASS] All five BornoTSF-style Suborno TSF profiles, Borno backslash "
-                 "escaping and Return forwarding typed in Rich Edit 4.1.\n";
+    std::cout << "[PASS] All five Suborno TSF profiles, Borno backslash escaping and "
+                 "Return forwarding typed in Rich Edit 4.1.\n";
     exitCode = 0;
   }
   return exitCode;
