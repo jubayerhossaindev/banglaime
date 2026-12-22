@@ -65,11 +65,38 @@ void DrawPlusIcon(HDC hdc, const RECT &rc, COLORREF col);
 void DrawChevronDown(HDC hdc, const RECT &rc, COLORREF col);
 void DrawChevronRight(HDC hdc, const RECT &rc, COLORREF col);
 void DrawCheckmark(HDC hdc, const RECT &rc, COLORREF col);
+// pressed uses surfaceActive (one step beyond hover); disabled uses
+// the surfaceDisabled/textDisabled tokens and ignores hover/pressed.
 void DrawCheckBox(HDC hdc, const RECT &boxRc, bool checked, bool hovered,
-                  const suborno::tsf::ThemePalette &pal);
+                  const suborno::tsf::ThemePalette &pal, bool pressed = false,
+                  bool disabled = false);
 void DrawDropdown(HDC hdc, const RECT &rc, const wchar_t *text, bool hovered, bool open, HFONT font,
-                  UINT dpi, const suborno::tsf::ThemePalette &pal);
+                  UINT dpi, const suborno::tsf::ThemePalette &pal, bool pressed = false,
+                  bool disabled = false);
 void DrawSlider(HDC hdc, const RECT &trackRc, int minVal, int maxVal, int val, bool hovered,
-                bool dragging, UINT dpi, const suborno::tsf::ThemePalette &pal);
+                bool dragging, UINT dpi, const suborno::tsf::ThemePalette &pal,
+                bool disabled = false);
+
+// Native tooltip (TOOLTIPS_CLASS) for owner-drawn virtual controls.
+// One instance per window; SetTools replaces the tool rectangles when
+// layout, tab, or DPI changes. TTF_SUBCLASS lets the tooltip control
+// track the mouse itself, so callers do not relay mouse messages.
+// Texts must outlive the call (string literals are the intended use).
+class HoverTooltip {
+public:
+  HoverTooltip() = default;
+  ~HoverTooltip();
+  HoverTooltip(const HoverTooltip &) = delete;
+  HoverTooltip &operator=(const HoverTooltip &) = delete;
+
+  void SetTools(HWND owner, HINSTANCE hInst, const RECT *rects, const wchar_t *const *texts,
+                size_t count);
+  void Destroy();
+
+private:
+  HWND tip_ = nullptr;
+  HWND owner_ = nullptr;
+  size_t toolCount_ = 0;
+};
 
 } // namespace suborno::app::draw
