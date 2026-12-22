@@ -759,6 +759,7 @@ void ClearCapturedPreviousDefaultInputMethod() {
     // Reinstall of the same version must run its one install-moment
     // session activation again.
     RegDeleteValueW(key, L"SessionActivatedGeneration");
+    RegDeleteValueW(key, L"InstallSessionActivationPending");
     RegCloseKey(key);
   }
 }

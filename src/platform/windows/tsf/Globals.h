@@ -110,13 +110,17 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
 // below.
 HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept;
 // Install-moment session activation (Mozc enable -> default -> session
-// activation), exactly once per app-version generation, called only from
-// the first user-context Suborno.exe startup after install/upgrade when
-// Bangla mode is on and the default verified. S_FALSE when already done
-// for this version or Bangla mode is off (marker not consumed); failure
-// records DefaultTipLastResult step 14, never silent. Layout, mode,
-// ordinary startup and foreground paths never call this, and a later
-// deliberate Win+Space choice is respected.
+// activation), once per install: the installer re-arms
+// InstallSessionActivationPending on every install (same version too),
+// and the first user-context Suborno.exe startup after it consumes the
+// request when Bangla mode is on and the default verified. The version
+// generation marker alone never gates a new install, because
+// GetActiveProfile verifies only the calling thread. S_FALSE when no
+// install is pending and this generation already activated, or Bangla
+// mode is off (request not consumed); failure records
+// DefaultTipLastResult step 14, never silent, and keeps the request
+// pending. Layout, mode, ordinary startup and foreground paths never
+// repeat this, and a later deliberate Win+Space choice is respected.
 HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept;
 // Layout-editor refresh: diagnose only. When Suborno is active, instances
 // pick the new configuration up via registry notification/focus/keystroke

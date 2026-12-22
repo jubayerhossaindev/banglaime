@@ -1965,6 +1965,105 @@ public static class SubornoDefaultTipProbe {
   if($restoredFinal -cne $subornoItem) {
     throw "Session activation cleanup: explicit layout selection did not restore exact Suborno default; default is '$restoredFinal'."
   }
+  # Leg 5: same-version reinstall re-arms activation even though the
+  # generation marker is already consumed (the real-PC regression:
+  # marker 0x10008, default verified, mode on, yet Explorer rename and
+  # text files typed Roman, and no later same-version setup retried
+  # because the marker matched). Simulate that state: marker present,
+  # Suborno default, a Notepad window opened while US owned its thread,
+  # then the installer pending request. First host startup must consume
+  # the request and pull the pre-open window onto Suborno, proven by
+  # exact typed readback with no layout re-selection.
+  Stop-SubornoTopbarHost
+  if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
+    throw "Session activation setup: could not set US layout as default (leg 5 pre-open window)."
+  }
+  $reinstallFile = Join-Path $env:RUNNER_TEMP "suborno-session-reinstall.txt"
+  [IO.File]::WriteAllText($reinstallFile, "", [Text.UTF8Encoding]::new($false))
+  $reinstallLeaf = [IO.Path]::GetFileName($reinstallFile)
+  $null = Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $reinstallFile + [char]34)
+  try {
+    $until5 = [DateTime]::UtcNow.AddSeconds(20); $reinstallWindow = $null
+    do {
+      $reinstallWindow = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$reinstallLeaf*" } |
+        Select-Object -First 1
+      if(-not $reinstallWindow) { Start-Sleep -Milliseconds 250 }
+    } while(-not $reinstallWindow -and [DateTime]::UtcNow -lt $until5)
+    if(-not $reinstallWindow) { throw "Session activation leg 5: pre-open Notepad window was not found." }
+    Start-Sleep -Seconds 1
+    if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($subornoItem, 0)) {
+      throw "Session activation setup: could not restore Suborno default (leg 5)."
+    }
+    $markerBeforeReinstall = (Get-ItemProperty -LiteralPath $key -Name "SessionActivatedGeneration" -ErrorAction SilentlyContinue).SessionActivatedGeneration
+    if($null -eq $markerBeforeReinstall) {
+      throw "Session activation leg 5: generation marker must already be consumed before the simulated reinstall."
+    }
+    Set-ItemProperty -LiteralPath $key -Name "InstallSessionActivationPending" -Value 1 -Type DWord
+    Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
+    Start-SubornoTopbarHost
+    $leg5Until = [DateTime]::UtcNow.AddSeconds(20); $pendingAfter = 1
+    do {
+      $pendingAfter = (Get-ItemProperty -LiteralPath $key -Name "InstallSessionActivationPending" -ErrorAction SilentlyContinue).InstallSessionActivationPending
+      if($null -eq $pendingAfter){break}
+      Start-Sleep -Milliseconds 500
+    } while([DateTime]::UtcNow -lt $leg5Until)
+    if($null -ne $pendingAfter) {
+      $stepLeg5 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+      throw "Session activation leg 5: install pending request was not consumed within 20 seconds despite consumed generation marker; DefaultTipLastResult=$stepLeg5."
+    }
+    $stepLeg5 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+    if($stepLeg5 -ne 0) {
+      throw "Session activation leg 5: DefaultTipLastResult=$stepLeg5, expected 0 after reinstall session activation."
+    }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($reinstallWindow.MainWindowHandle)
+    Start-Sleep -Milliseconds 500
+    Type-Text $avro.Input
+    [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
+    Start-Sleep -Milliseconds 500
+    $reinstallActual = [IO.File]::ReadAllText($reinstallFile)
+    if($reinstallActual.TrimEnd() -cne $avro.Expected.TrimEnd()) {
+      throw "Session activation leg 5: Notepad opened before simulated reinstall typed '$($reinstallActual.TrimEnd())' instead of exact Bengali '$($avro.Expected.TrimEnd())' without layout re-selection."
+    }
+    $report.Add("[PASS] Same-version reinstall session activation: consumed generation marker did not block the pending install request; pre-open Notepad typed exact Bengali, pending consumed, step result 0.")
+  } finally {
+    Get-Process notepad -ErrorAction SilentlyContinue |
+      Where-Object { $_.MainWindowTitle -like "*$reinstallLeaf*" } |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+  # Leg 6: after the reinstall activation, a deliberate US choice with
+  # no pending install request is respected again on ordinary startup.
+  Stop-SubornoTopbarHost
+  if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
+    throw "Session activation setup: could not set US layout as user-chosen default (leg 6)."
+  }
+  Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
+  Start-SubornoTopbarHost
+  $leg6Until = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $stepLeg6 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+    if($null -ne $stepLeg6){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg6Until)
+  if($stepLeg6 -ne 4) {
+    throw "Session activation leg 6: DefaultTipLastResult=$stepLeg6, expected 4 (MarkerRespected); ordinary startup after reinstall must not force Suborno back."
+  }
+  $defaultLeg6 = [SubornoDefaultTipProbe]::DefaultItem()
+  if($defaultLeg6 -cne $usItem) {
+    throw "Session activation leg 6: deliberate user US default was overridden on ordinary startup; default is '$defaultLeg6', expected '$usItem'."
+  }
+  $report.Add("[PASS] After reinstall activation: deliberate US choice respected on ordinary startup (step 4, no pending request, no repeated session activation).")
+  Activate-Profile $avro
+  $restoredLeg6 = $null
+  $leg6CleanupUntil = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $restoredLeg6 = [SubornoDefaultTipProbe]::DefaultItem()
+    if($restoredLeg6 -ceq $subornoItem){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg6CleanupUntil)
+  if($restoredLeg6 -cne $subornoItem) {
+    throw "Session activation leg 6 cleanup: explicit layout selection did not restore exact Suborno default; default is '$restoredLeg6'."
+  }
   return "PASS"
 }
 

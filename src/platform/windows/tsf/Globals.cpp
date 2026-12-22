@@ -963,23 +963,36 @@ HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept {
 
 HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept {
   // Mozc install sequence (enable -> default -> session activation),
-  // applied exactly once per app-version generation from the first
-  // user-context Suborno.exe startup after install/upgrade -- never from
-  // the elevated installer, layout selection, mode switching, ordinary
-  // startup, or foreground handling. The user does nothing: already-open
-  // apps join the session activation, and a later deliberate Win+Space
-  // choice is respected because the generation marker then matches.
+  // applied once per install from the first user-context Suborno.exe
+  // startup after that install -- never from the elevated installer,
+  // layout selection, mode switching, ordinary startup, or foreground
+  // handling. The installer re-arms InstallSessionActivationPending on
+  // every install, including a same-version reinstall: the version
+  // generation alone cannot be the gate, because GetActiveProfile
+  // verifies only this thread, so a consumed generation marker proved
+  // nothing about Explorer or any other app thread (the real-PC
+  // regression: marker 0x10008, default verified, mode on, yet rename
+  // and text files typed Roman and no later same-version setup ever
+  // retried). Without a pending install request, a matching generation
+  // marker means a later deliberate Win+Space choice is respected.
+  DWORD pending = 0;
+  DWORD pendingBytes = sizeof(pending);
+  const bool installPending =
+      RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"InstallSessionActivationPending",
+                   RRF_RT_REG_DWORD, nullptr, &pending, &pendingBytes) == ERROR_SUCCESS &&
+      pending != 0;
   if (!banglaModeEnabled) {
     OutputDebugStringW(L"Suborno diagnostic: install session activation skipped, "
-                       L"Bangla mode is off; marker not consumed.\n");
+                       L"Bangla mode is off; pending request not consumed.\n");
     return S_FALSE;
   }
   DWORD activated = 0;
   DWORD bytes = sizeof(activated);
-  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"SessionActivatedGeneration",
+  if (!installPending &&
+      RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"SessionActivatedGeneration",
                    RRF_RT_REG_DWORD, nullptr, &activated, &bytes) == ERROR_SUCCESS &&
       activated == kDefaultTipConfiguredGeneration) {
-    return S_FALSE; // Already done for this version; respect later choices.
+    return S_FALSE; // No new install; respect later choices.
   }
   const ComApartment com;
   if (!com.usable()) {
@@ -999,6 +1012,20 @@ HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept {
     OutputDebugStringW(L"Suborno diagnostic: install session activation not run; "
                        L"enable/default verification did not succeed (see "
                        L"DefaultTipLastResult).\n");
+    if (installPending) {
+      // A deliberate same-version US default (step 4) is a user choice,
+      // not a failure to retry on every startup: consume the install
+      // request so ordinary startups stay quiet. Any other step keeps
+      // the request pending for the next startup.
+      DWORD step = 0;
+      DWORD stepBytes = sizeof(step);
+      if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipLastResult",
+                       RRF_RT_REG_DWORD, nullptr, &step, &stepBytes) == ERROR_SUCCESS &&
+          step == static_cast<DWORD>(DefaultTipStep::MarkerRespected)) {
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno",
+                           L"InstallSessionActivationPending");
+      }
+    }
     return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
   }
   const HRESULT activation = ActivateSubornoProfileAndVerify(manager.get());
@@ -1009,9 +1036,10 @@ HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept {
   const DWORD generation = kDefaultTipConfiguredGeneration;
   RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"SessionActivatedGeneration", REG_DWORD,
                   &generation, sizeof(generation));
+  RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"InstallSessionActivationPending");
   RecordDefaultTipStep(DefaultTipStep::Ok);
-  OutputDebugStringW(L"Suborno diagnostic: install session activation completed once "
-                     L"for this version generation.\n");
+  OutputDebugStringW(L"Suborno diagnostic: install session activation completed for "
+                     L"this install; pending request consumed.\n");
   return S_OK;
 }
 

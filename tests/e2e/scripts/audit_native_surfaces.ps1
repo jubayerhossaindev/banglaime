@@ -805,7 +805,7 @@ function Get-SubornoRegistrySnapshot{
     # activation checks, not by the Settings draft. Excluding only these
     # root values keeps the Cancel assertion exact for every user setting
     # while ignoring diagnostic noise (e.g. the step timestamp).
-    if($item.Path -eq "" -and $name -in @("DefaultTipLastResult","DefaultTipLastResultTimestamp","DefaultTipConfigured","SessionActivatedGeneration","PreviousDefaultInputMethod","PreviousInputConfiguration")){continue}
+    if($item.Path -eq "" -and $name -in @("DefaultTipLastResult","DefaultTipLastResultTimestamp","DefaultTipConfigured","SessionActivatedGeneration","InstallSessionActivationPending","PreviousDefaultInputMethod","PreviousInputConfiguration")){continue}
     $kind=$key.GetValueKind($name)
     $raw=$key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     $label=if([string]::IsNullOrEmpty($name)){"(default)"}else{$name}

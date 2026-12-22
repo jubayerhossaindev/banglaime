@@ -811,6 +811,8 @@ begin
     RegDeleteValue(HKCU64, 'Software\Suborno',
       'SessionActivatedGeneration');
     RegDeleteValue(HKCU64, 'Software\Suborno',
+      'InstallSessionActivationPending');
+    RegDeleteValue(HKCU64, 'Software\Suborno',
       'PreviousDefaultInputMethod');
     RegDeleteValue(HKCU64, 'Software\Suborno',
       'PreviousInputConfiguration');
@@ -986,6 +988,18 @@ begin
       end;
     end;
     Log('Verified COM CLSID and TSF LanguageProfile registration for {#MyTsfDllName}.');
+    { Re-arm the one install-moment session activation on EVERY install,
+      including a same-version reinstall. The version-generation marker
+      alone proved nothing about other app threads (real PC: marker
+      consumed, default verified, mode on, yet Explorer rename typed
+      Roman and no later setup retried). The first user-context
+      Suborno.exe startup consumes this request once; ordinary startups
+      without it respect a later Win+Space choice. }
+    if RegWriteDWordValue(HKCU64, 'Software\Suborno',
+        'InstallSessionActivationPending', 1) then
+      Log('Armed one install-moment session activation for first startup.')
+    else
+      Log('WARNING: Could not arm install-moment session activation.');
     ApplyHiddenLanguageIndicator();
   end;
 end;
