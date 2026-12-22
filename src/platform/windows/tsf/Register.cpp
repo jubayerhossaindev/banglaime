@@ -72,11 +72,16 @@ struct FirstFailure {
 
 // The TSF categories this text service declares support for. The SDK
 // exports these GUIDs as extern objects, so the table cannot be constexpr.
-const std::array<GUID, 7> kDeclaredCategories = {
+// GUID_TFCAT_TIPCAP_UIELEMENTENABLED is deliberately NOT declared: the
+// service implements no ITfUIElementSink, and declaring UI-element support
+// without the implementation lets UI-less hosts (Edge) activate the TIP in
+// a mode whose key delivery then bypasses the key sink (CI: Edge input
+// received raw Roman while the profile verified active). Declare only what
+// is implemented; re-add together with a real UI-element sink.
+const std::array<GUID, 6> kDeclaredCategories = {
     GUID_TFCAT_TIP_KEYBOARD,
     GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
     GUID_TFCAT_TIPCAP_SECUREMODE,
-    GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
     GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
     GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
     GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
@@ -348,6 +353,14 @@ HRESULT RegisterCategories() {
   if (FAILED(hr)) {
     return hr;
   }
+
+  // Upgrade cleanup: earlier builds declared COMLESS and UIELEMENTENABLED
+  // without matching implementations. Category registration persists in the
+  // registry across upgrades, so explicitly drop both; failure only means
+  // the category was never registered on this machine.
+  categoryManager->UnregisterCategory(SubornoTSFCLSID, GUID_TFCAT_TIPCAP_COMLESS, SubornoTSFCLSID);
+  categoryManager->UnregisterCategory(SubornoTSFCLSID, GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
+                                      SubornoTSFCLSID);
 
   std::size_t registeredCount = 0;
   for (const GUID &category : kDeclaredCategories) {

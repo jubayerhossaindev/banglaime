@@ -672,6 +672,17 @@ HRESULT SubornoTSF::SyncKeyboardOpenCloseCompartment() {
   const bool shouldBeOpen = engine_.GetSettings().imeEnabled;
   const GUID &keyboardCompartment = GUID_COMPARTMENT_KEYBOARD_OPENCLOSE;
   Compartment keyboardOpenClose(pThreadMgr_, tfClientId_, keyboardCompartment);
+  // Write only on change: unconditional SetValue on every focus/activation
+  // fires compartment change notifications into the host app (Chromium
+  // advises this compartment) even when the value is already correct, and
+  // the resulting context churn can leave the focused context marked
+  // empty/disabled at key time. An absent compartment (GetBool not S_OK)
+  // still gets the explicit write, preserving the unconditional-sync fix.
+  BOOL currentValue = FALSE;
+  const HRESULT readResult = keyboardOpenClose.GetBool(currentValue);
+  if (readResult == S_OK && (currentValue != FALSE) == shouldBeOpen) {
+    return S_OK;
+  }
   const HRESULT result = keyboardOpenClose.SetBool(shouldBeOpen ? TRUE : FALSE);
   const char *mode = shouldBeOpen ? "Keyboard mode open" : "Keyboard mode closed";
   TraceTsfActivation(mode, result);
