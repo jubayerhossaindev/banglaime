@@ -787,10 +787,10 @@ bool SubornoTSF::IsToggleShortcut(WPARAM wParam) const {
   const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
   const bool win = ((GetKeyState(VK_LWIN) & 0x8000) != 0) || ((GetKeyState(VK_RWIN) & 0x8000) != 0);
 
-  // Ctrl+Alt+B is always available as reliable fallback unless handled via preserved key
-  if (!preservedKeyRegistered_ && (wParam == 'B' || wParam == 'b') && ctrl && alt && !shift) {
-    return true;
-  }
+  // Ctrl+Alt+B is deliberately not handled here: the desktop host owns
+  // it through RegisterHotKey so the toggle works in every app, including
+  // one still on the US layout where this key sink never sees the key.
+  // Handling it here as well would double-toggle where Suborno is active.
 
   using suborno::engine::LayoutShortcut;
   switch (engine_.GetSettings().layoutShortcut) {
@@ -813,7 +813,8 @@ bool SubornoTSF::IsToggleShortcut(WPARAM wParam) const {
   case LayoutShortcut::WinSpace:
     return (wParam == VK_SPACE) && win && !ctrl && !alt;
   case LayoutShortcut::CtrlAltB:
-    return (wParam == 'B' || wParam == 'b') && ctrl && alt && !shift;
+    // Owned by the desktop host hotkey (see above); never double-toggle.
+    return false;
   default:
     return false;
   }
@@ -1679,19 +1680,12 @@ void SubornoTSF::UninitKeyEventSink() {
 }
 
 bool SubornoTSF::InitPreservedKeys() {
-  ITfKeystrokeMgr *pMgr = nullptr;
-  if (FAILED(pThreadMgr_->QueryInterface(IID_ITfKeystrokeMgr, reinterpret_cast<void **>(&pMgr))) ||
-      !pMgr) {
-    return false;
-  }
-  TF_PRESERVEDKEY pk{};
-  pk.uVKey = 'B';
-  pk.uModifiers = TF_MOD_CONTROL | TF_MOD_ALT;
-  const wchar_t desc[] = L"Toggle Suborno Bangla/English (Ctrl+Alt+B)";
-  const HRESULT hr = pMgr->PreserveKey(tfClientId_, GuidToggleImePreserveKey, &pk, desc,
-                                       static_cast<ULONG>(wcslen(desc)));
-  pMgr->Release();
-  preservedKeyRegistered_ = SUCCEEDED(hr);
+  // Ctrl+Alt+B is no longer a TSF preserved key: a preserved key only
+  // reaches the thread where this profile is already active, so the
+  // toggle was dead in apps still on the US layout (real-PC proof). The
+  // desktop host owns Ctrl+Alt+B through RegisterHotKey instead, which
+  // works everywhere; preserving it here too would double-toggle.
+  preservedKeyRegistered_ = false;
   return true;
 }
 

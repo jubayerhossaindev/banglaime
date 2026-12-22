@@ -2064,6 +2064,44 @@ public static class SubornoDefaultTipProbe {
   if($restoredLeg6 -cne $subornoItem) {
     throw "Session activation leg 6 cleanup: explicit layout selection did not restore exact Suborno default; default is '$restoredLeg6'."
   }
+  # Leg 7: real-PC mode trap. After restart the PC had StartAs=0
+  # (LastState), ImeEnabled=0, Top Bar Avro, Notepad Roman, and
+  # Ctrl+Alt+B did nothing because the TSF toggle only reaches threads
+  # where Suborno is already active. Host startup (install launch and
+  # autostart alike) must turn Bangla mode back ON by itself and
+  # persist ImeEnabled=1; the user does nothing.
+  Stop-SubornoTopbarHost
+  Set-ItemProperty -LiteralPath $key -Name "StartAs" -Value 0 -Type DWord
+  Set-ItemProperty -LiteralPath $key -Name "ImeEnabled" -Value 0 -Type DWord
+  Start-SubornoTopbarHost
+  $leg7Until = [DateTime]::UtcNow.AddSeconds(20); $imeLeg7 = 0
+  do {
+    $imeLeg7 = (Get-ItemProperty -LiteralPath $key -Name "ImeEnabled" -ErrorAction SilentlyContinue).ImeEnabled
+    if($imeLeg7 -eq 1){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg7Until)
+  if($imeLeg7 -ne 1) {
+    throw "Mode startup leg 7: ImeEnabled=$imeLeg7 after host startup with StartAs=0 and mode off, expected 1 (Bangla mode turns itself on at install/restart)."
+  }
+  $report.Add("[PASS] Mode startup: StartAs=0 + ImeEnabled=0 repaired to ImeEnabled=1 on host startup, no user action.")
+  # Leg 8: an explicit StartAs=English choice in Settings is respected;
+  # startup must not force Bangla mode on against it.
+  Stop-SubornoTopbarHost
+  Set-ItemProperty -LiteralPath $key -Name "StartAs" -Value 1 -Type DWord
+  Set-ItemProperty -LiteralPath $key -Name "ImeEnabled" -Value 0 -Type DWord
+  Start-SubornoTopbarHost
+  Start-Sleep -Seconds 3
+  $imeLeg8 = (Get-ItemProperty -LiteralPath $key -Name "ImeEnabled" -ErrorAction SilentlyContinue).ImeEnabled
+  if($imeLeg8 -ne 0) {
+    throw "Mode startup leg 8: ImeEnabled=$imeLeg8 with explicit StartAs=English, expected 0 (explicit English start respected)."
+  }
+  $report.Add("[PASS] Mode startup: explicit StartAs=English respected, ImeEnabled stays 0 on host startup.")
+  # Restore the normal Bangla-on state for later steps.
+  Stop-SubornoTopbarHost
+  Set-ItemProperty -LiteralPath $key -Name "StartAs" -Value 0 -Type DWord
+  Set-ItemProperty -LiteralPath $key -Name "ImeEnabled" -Value 1 -Type DWord
+  Start-SubornoTopbarHost
+  Activate-Profile $avro
   return "PASS"
 }
 

@@ -104,9 +104,12 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
 // on every thread of the current desktop (TF_IPPMF_FORSESSION). This is
 // NOT a target-application activation mechanism and may replace other
 // applications' active input method, so it is never called from layout
-// selection, mode switching, ordinary startup, or foreground handling --
-// only from the explicit --activate-suborno-whole-desktop command. The
-// install-moment once-per-version activation is the separate function
+// selection, ordinary startup, or foreground handling -- only from the
+// explicit --activate-suborno-whole-desktop command and from the user
+// personally toggling Bangla mode ON (Ctrl+Alt+B host hotkey or Top Bar
+// shield), where the foreground app may still be on the US layout and a
+// default-only repair would leave the toggle looking broken. The
+// install-moment once-per-install activation is the separate function
 // below.
 HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept;
 // Install-moment session activation (Mozc enable -> default -> session

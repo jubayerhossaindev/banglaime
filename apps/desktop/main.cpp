@@ -47,6 +47,13 @@ using suborno::tsf::RegKey;
 using suborno::tsf::SettingsStore;
 
 constexpr UINT WM_TRAY_ICON = WM_APP + 101;
+// Ctrl+Alt+B is owned by this host process through RegisterHotKey, not by
+// the TSF key sink: a preserved key only reaches the thread where the
+// Suborno profile is already active, so in an app still on the US layout
+// the toggle never arrived (real-PC proof: mode off after restart,
+// Ctrl+Alt+B in Notepad did nothing). RegisterHotKey is not a keyboard
+// hook; the system delivers WM_HOTKEY to this window from any app.
+constexpr int kToggleHotkeyId = 1;
 constexpr wchar_t kTrayClassName[] = L"SubornoIME_TrayHostWindow";
 constexpr DWORD kApplicationShutdownTimeoutMs = 5000;
 // Foreground events can arrive in bursts for one focus change; ignore a
@@ -91,6 +98,22 @@ public:
 
   bool Create() {
     settings_ = SettingsStore::Load();
+    // Install/restart contract: Bangla mode starts ON by itself, the user
+    // does nothing. StartAs=LastState (0, the saved default) used to
+    // preserve a mode-off state across restart, and with mode off every
+    // automatic path stood down (startup activation, install session
+    // activation, foreground watcher), so typing stayed Roman until the
+    // user found a toggle that itself only worked where Suborno was
+    // already active. Only an explicit StartAs=English choice in
+    // Settings keeps the mode off at session start.
+    if (settings_.startAs != suborno::engine::StartAsMode::English && !settings_.imeEnabled) {
+      settings_.imeEnabled = true;
+      if (!SettingsStore::Save(settings_)) {
+        OutputDebugStringW(L"Suborno: could not persist Bangla mode on at startup.\n");
+      } else {
+        SettingsStore::NotifySettingsChanged();
+      }
+    }
     lastPersistedSettings_ = settings_;
 
     WNDCLASSEXW wc{};
@@ -104,6 +127,12 @@ public:
                                 0, 0, nullptr, nullptr, hInst_, this);
     if (!hwndHost_)
       return false;
+
+    if (!RegisterHotKey(hwndHost_, kToggleHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'B')) {
+      // Another application owns Ctrl+Alt+B; the Top Bar shield click
+      // remains as the toggle path. Never silent.
+      OutputDebugStringW(L"Suborno: Ctrl+Alt+B hotkey registration failed.\n");
+    }
 
     wmSettingsChanged_ = RegisterWindowMessageW(SUBORNO_SYNC_MSG_NAME);
 
@@ -154,6 +183,9 @@ public:
   }
 
   void Shutdown() {
+    if (hwndHost_) {
+      UnregisterHotKey(hwndHost_, kToggleHotkeyId);
+    }
     if (foregroundHook_) {
       UnhookWinEvent(foregroundHook_);
       foregroundHook_ = nullptr;
@@ -301,9 +333,18 @@ public:
     settings_.imeEnabled = !settings_.imeEnabled;
     PersistAndSync();
     if (settings_.imeEnabled) {
-      // Turning Bangla mode on from the Top Bar is an explicit user
-      // action: repair the default input method as well.
-      suborno::tsf::ActivateLayoutProfile(settings_.currentLayout, true, false, true);
+      // Turning Bangla mode on (Ctrl+Alt+B hotkey or Top Bar shield) is
+      // an explicit user action in whatever app is foreground, including
+      // one still on the US layout where the TSF toggle never arrives.
+      // Repairing only the default would leave that app Roman and the
+      // toggle would look broken, so this explicit action activates
+      // Suborno for the whole desktop session. Automatic paths
+      // (startup, foreground, layout) still never do this.
+      const HRESULT activationResult = suborno::tsf::ActivateSubornoForWholeDesktopExplicitly();
+      if (FAILED(activationResult)) {
+        OutputDebugStringW(L"Suborno: explicit toggle-on session activation failed; see "
+                           L"DefaultTipLastResult step code.\n");
+      }
       lastForeground_ = nullptr;
     }
   }
@@ -800,6 +841,11 @@ private:
     }
 
     switch (msg) {
+    case WM_HOTKEY:
+      if (wParam == kToggleHotkeyId) {
+        self->ToggleImeEnabled();
+      }
+      return 0;
     case WM_TRAY_ICON:
       if (lParam == WM_LBUTTONUP) {
         self->settings_.topbarVisible = true;
