@@ -1638,17 +1638,52 @@ function Test-PerAppForegroundActivation([switch]$SkipChromeLeg) {
     [IO.File]::WriteAllText($notepadFile, "", [Text.UTF8Encoding]::new($false))
     $notepadLeaf = [IO.Path]::GetFileName($notepadFile)
     $notepadExe = Join-Path $env:WINDIR "System32\notepad.exe"
-    $null = Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $notepadFile + [char]34)
-    $until = [DateTime]::UtcNow.AddSeconds(20); $notepadWindow = $null
-    do {
-      $notepadWindow = Get-Process notepad -ErrorAction SilentlyContinue |
-        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$notepadLeaf*" } |
-        Select-Object -First 1
-      if(-not $notepadWindow) { Start-Sleep -Milliseconds 250 }
-    } while(-not $notepadWindow -and [DateTime]::UtcNow -lt $until)
-    if(-not $notepadWindow) { throw "Per-app regression: Notepad window was not found." }
-    [SubornoPhysicalKeyboard]::ClickClientCenter($notepadWindow.MainWindowHandle)
-    if([SubornoPhysicalKeyboard]::GetForegroundProcessId() -ne $notepadWindow.Id) {
+    # MainWindowHandle/title can stay empty on the runner even while Notepad
+    # is running (same failure WordPad showed in CI). Enumerate real visible
+    # top-level windows instead, exclude pre-existing ones, wait longer, and
+    # relaunch a stuck instance. Typing/save/readback assertions unchanged.
+    $existingNotepadHandles=@([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("notepad") |
+      ForEach-Object {[int64]$_})
+    $notepadHandle=[IntPtr]::Zero
+    for($attempt=1;$attempt -le 3 -and $notepadHandle -eq [IntPtr]::Zero;$attempt++){
+      [IO.File]::WriteAllText($notepadFile, "", [Text.UTF8Encoding]::new($false))
+      $startedAt=Get-Date
+      $startedProcess=Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $notepadFile + [char]34) -PassThru
+      try { $startedProcess.WaitForInputIdle(10000) | Out-Null } catch { }
+      $until=[DateTime]::UtcNow.AddSeconds(45)
+      do {
+        foreach($handle in @([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("notepad"))){
+          if($existingNotepadHandles -contains [int64]$handle){continue}
+          $ownerId=[SubornoPhysicalKeyboard]::GetWindowProcessId($handle)
+          $owner=Get-Process -Id $ownerId -ErrorAction SilentlyContinue
+          if($owner -and $owner.StartTime -ge $startedAt.AddSeconds(-5)){
+            $notepadHandle=$handle
+            break
+          }
+        }
+        if($notepadHandle -eq [IntPtr]::Zero){
+          $startedProcess.Refresh()
+          if($startedProcess.HasExited){break}
+          Start-Sleep -Milliseconds 250
+        }
+      } while($notepadHandle -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+      if($notepadHandle -eq [IntPtr]::Zero){
+        Write-Warning "Per-app Notepad window not visible on attempt $attempt; relaunching."
+        Get-Process notepad -ErrorAction SilentlyContinue |
+          Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-5)} |
+          Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+      }
+    }
+    if($notepadHandle -eq [IntPtr]::Zero){
+      $processDiagnostics=Get-Process -Name notepad -ErrorAction SilentlyContinue |
+        Select-Object Id,StartTime,MainWindowHandle,MainWindowTitle |
+        Format-Table -AutoSize | Out-String
+      throw "Per-app regression: Notepad window was not found after 3 launch attempts. Processes: $processDiagnostics"
+    }
+    $notepadOwnerId=[SubornoPhysicalKeyboard]::GetWindowProcessId($notepadHandle)
+    [SubornoPhysicalKeyboard]::ClickClientCenter($notepadHandle)
+    if([SubornoPhysicalKeyboard]::GetForegroundProcessId() -ne $notepadOwnerId) {
       throw "Per-app regression: Notepad did not become the foreground app."
     }
     # Give the foreground watcher time to activate the profile in this
@@ -1663,6 +1698,7 @@ function Test-PerAppForegroundActivation([switch]$SkipChromeLeg) {
     Assert-ExactTypedText "Per-app Notepad $($avro.Name)" $avro.Expected $actual
     $report.Add("[PASS] Per-app Notepad typing: fresh Notepad typed Bengali (Avro) on the single Suborno profile without re-selecting a layout.")
     Write-Host "[PASS] Per-app foreground activation typed Bengali in fresh Notepad."
+    Stop-Process -Id $notepadOwnerId -Force -ErrorAction SilentlyContinue
     Get-Process notepad -ErrorAction SilentlyContinue |
       Where-Object { $_.MainWindowTitle -like "*$notepadLeaf*" } |
       Stop-Process -Force -ErrorAction SilentlyContinue
