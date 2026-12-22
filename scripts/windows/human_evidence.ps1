@@ -50,6 +50,30 @@ function Write-EvidenceEvent([string]$EventName, [string]$Detail) {
   Write-Host "[HUMAN-EVIDENCE] $EventName $Detail"
 }
 
+function Show-EvidenceDiagnostics([string]$Reason) {
+  # A missing recorder state must never mask why recording failed:
+  # dump the evidence directory and every log tail into the job log
+  # so the real Start/Record error is visible without downloading
+  # the artifact first.
+  Write-Host "[HUMAN-EVIDENCE] DIAGNOSTICS: $Reason"
+  if (Test-Path -LiteralPath $script:EvidenceDirectory) {
+    Get-ChildItem -LiteralPath $script:EvidenceDirectory -Recurse `
+      -ErrorAction SilentlyContinue | ForEach-Object {
+        Write-Host "[HUMAN-EVIDENCE] file $($_.FullName) bytes=$($_.Length)"
+      }
+  } else {
+    Write-Host "[HUMAN-EVIDENCE] evidence directory does not exist: $script:EvidenceDirectory"
+  }
+  foreach ($log in @($script:EventsPath, $script:RecorderStdoutPath,
+      $script:RecorderStderrPath, $script:FfmpegLogPath)) {
+    if (Test-Path -LiteralPath $log) {
+      Write-Host "[HUMAN-EVIDENCE] ----- tail of $log -----"
+      Get-Content -LiteralPath $log -Tail 60 -ErrorAction SilentlyContinue |
+        ForEach-Object { Write-Host "[HUMAN-EVIDENCE] $_" }
+    }
+  }
+}
+
 function Get-Sha256Hex([string]$Path) {
   $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
     [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
@@ -169,19 +193,15 @@ function Resolve-Ffmpeg {
 
   New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
   $headers = @{ "User-Agent" = "suborno-human-evidence" }
-  $release = Invoke-RestMethod -Headers $headers `
-    -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest"
+  # Direct release-asset URLs, no api.github.com call: unauthenticated
+  # API requests from shared runner IPs are rate-limited (403), which
+  # made Start fail before any recorder state existed on both jobs.
   $assetName = "ffmpeg-master-latest-win64-gpl.zip"
-  $asset = $release.assets | Where-Object { $_.name -eq $assetName } |
-    Select-Object -First 1
-  if (-not $asset) { throw "FFmpeg asset $assetName not found in BtbN latest release." }
-  $zip = Join-Path $cacheDir $asset.name
-  Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile $zip
-  $checksums = $release.assets | Where-Object { $_.name -eq "checksums.sha256" } |
-    Select-Object -First 1
-  if (-not $checksums) { throw "checksums.sha256 not found in BtbN latest release." }
+  $releaseBase = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest"
+  $zip = Join-Path $cacheDir $assetName
+  Invoke-WebRequest -Headers $headers -Uri "$releaseBase/$assetName" -OutFile $zip
   $sumsFile = Join-Path $cacheDir "checksums.sha256"
-  Invoke-WebRequest -Headers $headers -Uri $checksums.browser_download_url `
+  Invoke-WebRequest -Headers $headers -Uri "$releaseBase/checksums.sha256" `
     -OutFile $sumsFile
   $expected = (Get-Content $sumsFile |
     Where-Object { $_ -match [regex]::Escape($assetName) } |
@@ -232,7 +252,7 @@ function Start-EvidenceRecorder {
     -WindowStyle Hidden -PassThru -RedirectStandardOutput $script:RecorderStdoutPath `
     -RedirectStandardError $script:RecorderStderrPath
 
-  $deadline = [DateTime]::UtcNow.AddSeconds(30)
+  $deadline = [DateTime]::UtcNow.AddSeconds(60)
   while ([DateTime]::UtcNow -lt $deadline) {
     if ((Test-Path -LiteralPath $script:ReadyPath) -and
         (Test-Path -LiteralPath $script:StatePath)) {
@@ -245,14 +265,13 @@ function Start-EvidenceRecorder {
     }
     $process.Refresh()
     if ($process.HasExited) {
-      $stderr = if (Test-Path -LiteralPath $script:RecorderStderrPath) {
-        Get-Content -LiteralPath $script:RecorderStderrPath -Raw
-      } else { "" }
-      throw "Human evidence recorder exited before recording started. $stderr"
+      Show-EvidenceDiagnostics "recorder exited before recording started"
+      throw "Human evidence recorder exited before recording started; see diagnostics above."
     }
     Start-Sleep -Milliseconds 200
   }
-  throw "Human evidence recorder did not start FFmpeg within 30 seconds."
+  Show-EvidenceDiagnostics "recorder did not become ready within 60 seconds"
+  throw "Human evidence recorder did not start FFmpeg within 60 seconds; see diagnostics above."
 }
 
 function Invoke-EvidenceRecorder {
@@ -305,6 +324,22 @@ function Invoke-EvidenceRecorder {
   $ffmpeg.BeginOutputReadLine()
 
   try {
+    # State first, ready second: if FFmpeg dies during startup the
+    # state file still exists, so Stop can diagnose the real failure
+    # instead of reporting a misleading "state is missing".
+    $state = [ordered]@{
+      processId = $PID
+      ffmpegPid = $ffmpeg.Id
+      ffmpegExe = $FfmpegExe
+      ffprobeExe = $FfprobeExe
+      label = $Label
+      frameRate = $FrameRate
+      startedUtc = $startedUtc.ToString("o")
+      width = $width
+      height = $height
+    }
+    [IO.File]::WriteAllText($script:StatePath,
+      ($state | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
     # Ready only once FFmpeg is alive and the MKV is actually growing;
     # a dead capture device must fail Start, not silently record nothing.
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -323,19 +358,6 @@ function Invoke-EvidenceRecorder {
     if (-not $ready) {
       throw "FFmpeg did not produce video data within 20 seconds; see ffmpeg-record.log."
     }
-    $state = [ordered]@{
-      processId = $PID
-      ffmpegPid = $ffmpeg.Id
-      ffmpegExe = $FfmpegExe
-      ffprobeExe = $FfprobeExe
-      label = $Label
-      frameRate = $FrameRate
-      startedUtc = $startedUtc.ToString("o")
-      width = $width
-      height = $height
-    }
-    [IO.File]::WriteAllText($script:StatePath,
-      ($state | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($script:ReadyPath, "ready`n",
       [Text.UTF8Encoding]::new($false))
 
@@ -376,17 +398,25 @@ function Stop-EvidenceRecorder {
     return
   }
   if (-not (Test-Path -LiteralPath $script:StatePath)) {
-    throw "Human evidence recorder state is missing; recording did not start: $script:StatePath"
+    # Start never got far enough to write state (for example the
+    # FFmpeg download failed). Surface the real Start error from the
+    # logs instead of masking it behind "state is missing".
+    Show-EvidenceDiagnostics "recorder state missing at Stop; Start failed earlier"
+    throw "Human evidence recording never started; see diagnostics above for the Start failure."
   }
   $state = Get-Content -LiteralPath $script:StatePath -Raw | ConvertFrom-Json
   $script:FrameRate = [double]$state.frameRate
   Save-CheckpointScreenshot "99-final-state"
   [IO.File]::WriteAllText($script:StopPath, "stop`n", [Text.UTF8Encoding]::new($false))
+  $recorderDied = $false
   $recorder = Get-Process -Id ([int]$state.processId) -ErrorAction SilentlyContinue
   if (-not $recorder) {
-    throw "Human evidence recorder died before typing finished; raw video was preserved and was not finalized as complete evidence."
-  }
-  if (-not $recorder.WaitForExit(60000)) {
+    # Still finalize whatever video exists so the user can watch it,
+    # but remember the failure and throw after the manifest is
+    # written: a dead recorder is never reported as complete proof.
+    $recorderDied = $true
+    Show-EvidenceDiagnostics "recorder died before typing finished"
+  } elseif (-not $recorder.WaitForExit(60000)) {
     Stop-Process -Id $recorder.Id -Force -ErrorAction SilentlyContinue
     throw "Human evidence recorder did not stop within 60 seconds; raw video was preserved for diagnosis."
   }
@@ -498,6 +528,9 @@ function Stop-EvidenceRecorder {
   }
   Remove-Item -LiteralPath @($script:ReadyPath, $script:StopPath, $script:StatePath) `
     -Force -ErrorAction SilentlyContinue
+  if ($recorderDied) {
+    throw "Human evidence recorder died before typing finished; video was finalized for diagnosis but is not complete evidence."
+  }
 }
 
 switch ($Action) {
