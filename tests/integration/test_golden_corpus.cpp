@@ -45,7 +45,7 @@ SUBORNO_TEST(GoldenCorpus, BanglaSentencesAndProperNouns) {
   ime.SwitchToLayout(LayoutId::AvroPhonetic);
   EXPECT_EQ(ConvertSentenceWordByWord(ime, "ami banglay gan gai."), "আমি বাংলায় গান গাই।");
   EXPECT_EQ(ConvertSentenceWordByWord(ime, "robIndronath Thakur"), "রবীন্দ্রনাথ ঠাকুর");
-  EXPECT_EQ(ConvertSentenceWordByWord(ime, "wikipedia :D"), "উইকিপেডিয়া :D");
+  EXPECT_EQ(ConvertSentenceWordByWord(ime, "wikipedia :D"), "উইকিপিডিয়া :D");
 }
 
 SUBORNO_TEST(GoldenCorpus, ConjunctsAndMixedTyping) {
@@ -63,4 +63,8 @@ SUBORNO_TEST(GoldenCorpus, ConjunctsAndMixedTyping) {
   EXPECT_EQ(ime.ConvertString("biggan"), "বিজ্ঞান");
   EXPECT_EQ(ime.ConvertString("onno"), "অন্ন");
   EXPECT_EQ(ime.ConvertString("shoNgkho"), "শঙ্খ");
+  // Own-authored auto-correct list (docs/AUTOCORRECT_WORDLIST.md)
+  EXPECT_EQ(ime.ConvertString("dhaka"), "ঢাকা");
+  EXPECT_EQ(ime.ConvertString("computer"), "কম্পিউটার");
+  EXPECT_EQ(ime.ConvertString("internet"), "ইন্টারনেট");
 }
