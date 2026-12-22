@@ -1,3 +1,32 @@
 # Font Licenses
 
-Noto Sans Bengali is distributed with its license under `resources/fonts/OFL.txt`.
+Suborno IME bundles one font:
+
+## Noto Sans Bengali
+
+- **File:** `resources/fonts/NotoSansBengali.ttf`
+- **Copyright:** Copyright 2022 The Noto Project Authors
+  (https://github.com/notofonts/bengali)
+- **License:** SIL Open Font License, Version 1.1 (26 February 2007)
+
+The complete, unmodified license text is included in this repository at
+`resources/fonts/OFL.txt`. The installer also copies it to
+`{app}\licenses\NotoSansBengali-OFL.txt` in the installed application
+directory, so every recipient of the binary distribution receives the
+font license and copyright notice as the OFL requires.
+
+In summary, the OFL permits the font to be used, studied, modified, and
+redistributed freely, including bundled with software, provided that:
+
+- the font is not sold by itself;
+- the copyright notice and license accompany every copy;
+- derivative works do not use any reserved font names; and
+- the font and any derivatives remain under the OFL and are not released
+  under any other license.
+
+This summary is not a substitute for the license text in
+`resources/fonts/OFL.txt`, which governs.
+
+The installer registers Noto Sans Bengali as a shared Windows font and
+deliberately leaves it installed on uninstall (`uninsneveruninstall`) so
+other programs that use it are not broken.

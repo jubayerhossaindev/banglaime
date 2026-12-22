@@ -1,4 +1,9 @@
+// Copyright (C) 2026 Jubayer Hossain
 // SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Resources compiled into Suborno.exe: the application icon, the embedded
+// activation manifest (resource type 24), and the version block. The icon
+// identifier comes from app_resource.h.
 #include <windows.h>
 #include "@CMAKE_CURRENT_SOURCE_DIR@/app_resource.h"
 
@@ -6,6 +11,9 @@ IDI_APP_ICON ICON "@SUBORNO_ICON_PATH_RC@"
 
 1 24 "@CMAKE_CURRENT_SOURCE_DIR@/Suborno.exe.manifest"
 
+// Version resource: an application (FILETYPE 0x1) for 32-bit Windows and
+// later (FILEOS 0x40004), US-English strings in Unicode (0x409 / 1200).
+// The debug flag follows the build configuration.
 1 VERSIONINFO
  FILEVERSION 1,0,8,0
  PRODUCTVERSION 1,0,8,0

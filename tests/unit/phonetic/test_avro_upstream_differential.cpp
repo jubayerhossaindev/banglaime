@@ -72,7 +72,7 @@ SUBORNO_TEST(AvroPhonetic, DifferentialAgainstPinnedUpstreamKeySpace) {
   // Pinned source:
   // JayedAhsan/BornoTSF@2a4c96f46d4558c70fa241ab5ce6e4f3b78922a5
   //
-  // Upstream autocorrect is stubbed off in tests/upstream_reference. This
+  // Upstream autocorrect is stubbed off by tests/support/AutoCorrectMap.hpp. This
   // compares the transliteration engine only and excludes only the documented
   // upstream decimal-eight bug, whose corrected behavior has explicit tests.
   ::AvroPhonetic upstream;

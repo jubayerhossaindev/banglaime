@@ -1,4 +1,5 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
+; Copyright (C) Jubayer Hossain
 ; Suborno IME — Official 64-bit Windows Inno Setup Installer Script
 ; Canonical path: installer/windows/suborno_installer.iss
 
@@ -30,7 +31,7 @@ VersionInfoVersion={#MyAppVersionFull}
 VersionInfoProductName=Suborno IME
 VersionInfoProductVersion={#MyAppVersionFull}
 VersionInfoDescription=Suborno IME Native Bangla Input Setup (x64)
-VersionInfoCopyright=GNU GPL v3.0 or later (Derived from BornoTSF)
+VersionInfoCopyright=Copyright (C) Jubayer Hossain; GPL-3.0-or-later; includes BornoTSF-derived components
 DefaultDirName={autopf64}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes

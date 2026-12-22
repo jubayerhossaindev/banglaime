@@ -104,7 +104,8 @@ private:
   std::vector<KeyBox> keyBoxes_;
   int hoverButtonId_ = 0; // -1 minus, -2 plus, -3 close, -4 eng, -5 bn, >= 100 keyBox index
   int pressedKeyBox_ = -1;
-  int focusId_ = 100; // accessibility id of the virtually focused control
+  int pressedButtonId_ = 0; // 1 minus, 2 plus, 3 close, 4 eng, 5 bangla
+  int focusId_ = 100;       // accessibility id of the virtually focused control
   bool focusRingVisible_ = false;
   HWND previousFocus_ = nullptr;
   bool dragging_ = false;

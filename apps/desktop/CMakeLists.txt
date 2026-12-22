@@ -42,7 +42,6 @@ target_include_directories(Suborno PRIVATE
   "${CMAKE_SOURCE_DIR}/src/core"
   "${CMAKE_SOURCE_DIR}/src/core/common"
   "${CMAKE_SOURCE_DIR}/src/core/phonetic"
-  "${CMAKE_SOURCE_DIR}/src/presentation/windows"
 )
 target_compile_definitions(Suborno PRIVATE
   UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00
