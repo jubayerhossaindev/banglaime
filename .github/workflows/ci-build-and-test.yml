@@ -213,11 +213,19 @@ jobs:
           name: suborno-setup-x64
           path: dist/installer
 
+      - name: Cache FFmpeg for human evidence MP4 recording
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/suborno-ffmpeg-cache
+          key: ffmpeg-btbn-win64-v1
+
       - name: Start human install-to-typing evidence recording (WordPad job)
         shell: pwsh
+        env:
+          SUBORNO_FFMPEG_CACHE_DIR: ${{ runner.temp }}/suborno-ffmpeg-cache
         run: |
           $evidenceDir = Join-Path $env:RUNNER_TEMP "suborno-human-evidence-windows-2022"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Start -EvidenceDirectory $evidenceDir -Label "windows-2022-install-to-wordpad-typing" -FrameRate 1
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Start -EvidenceDirectory $evidenceDir -Label "windows-2022-install-to-wordpad-typing" -FrameRate 5
           if ($LASTEXITCODE -ne 0) { throw "Human evidence recorder failed to start." }
 
       - name: Install Suborno 1.0.8 and register TSF profiles
@@ -245,6 +253,8 @@ jobs:
 
       - name: Checkpoint human evidence after install (WordPad job)
         shell: pwsh
+        env:
+          SUBORNO_FFMPEG_CACHE_DIR: ${{ runner.temp }}/suborno-ffmpeg-cache
         run: |
           $evidenceDir = Join-Path $env:RUNNER_TEMP "suborno-human-evidence-windows-2022"
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Checkpoint -EvidenceDirectory $evidenceDir -Label "after-install"
@@ -281,6 +291,8 @@ jobs:
       - name: Stop and validate human evidence video (WordPad job)
         if: always()
         shell: pwsh
+        env:
+          SUBORNO_FFMPEG_CACHE_DIR: ${{ runner.temp }}/suborno-ffmpeg-cache
         run: |
           $evidenceDir = Join-Path $env:RUNNER_TEMP "suborno-human-evidence-windows-2022"
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Stop -EvidenceDirectory $evidenceDir -Label "windows-2022-install-to-wordpad-typing"
@@ -345,11 +357,19 @@ jobs:
           }
           Write-Host "PASS: current user has en-US and standard keyboard TIP 0409:00000409."
 
+      - name: Cache FFmpeg for human evidence MP4 recording
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/suborno-ffmpeg-cache
+          key: ffmpeg-btbn-win64-v1
+
       - name: Start human install-to-typing evidence recording
         shell: pwsh
+        env:
+          SUBORNO_FFMPEG_CACHE_DIR: ${{ runner.temp }}/suborno-ffmpeg-cache
         run: |
           $evidenceDir = Join-Path $env:RUNNER_TEMP "suborno-human-evidence-windows-latest"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Start -EvidenceDirectory $evidenceDir -Label "windows-latest-install-to-typing" -FrameRate 1
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Start -EvidenceDirectory $evidenceDir -Label "windows-latest-install-to-typing" -FrameRate 5
           if ($LASTEXITCODE -ne 0) { throw "Human evidence recorder failed to start." }
 
       - name: Install Suborno 1.0.8 fresh and verify registration
@@ -422,6 +442,8 @@ jobs:
 
       - name: Checkpoint human evidence after install
         shell: pwsh
+        env:
+          SUBORNO_FFMPEG_CACHE_DIR: ${{ runner.temp }}/suborno-ffmpeg-cache
         run: |
           $evidenceDir = Join-Path $env:RUNNER_TEMP "suborno-human-evidence-windows-latest"
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Checkpoint -EvidenceDirectory $evidenceDir -Label "after-install"
@@ -601,6 +623,8 @@ jobs:
       - name: Stop and validate human evidence video
         if: always()
         shell: pwsh
+        env:
+          SUBORNO_FFMPEG_CACHE_DIR: ${{ runner.temp }}/suborno-ffmpeg-cache
         run: |
           $evidenceDir = Join-Path $env:RUNNER_TEMP "suborno-human-evidence-windows-latest"
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Stop -EvidenceDirectory $evidenceDir -Label "windows-latest-install-to-typing"
