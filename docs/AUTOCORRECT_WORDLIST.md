@@ -2,8 +2,7 @@
 
 ## What this file is
 
-`resources/dictionaries/ac.json` (and the legacy duplicate
-`resources/entries/ac.json`, kept byte-identical until it can be removed) is
+`resources/dictionaries/ac.json` is
 **not** a Bangla dictionary. It is a phonetic respelling table consumed by
 `AutoCorrectDictionary::ResolveAutoCorrect`:
 
