@@ -98,8 +98,13 @@ function Save-CheckpointScreenshot([string]$CheckpointLabel) {
   try {
     $bitmap.Save($fullPath, [System.Drawing.Imaging.ImageFormat]::Png)
     $cropHeight = [Math]::Min(64, $bitmap.Height)
+    # Precompute: in a New-Object argument list the comma operator binds
+    # tighter than '-', so "Rectangle(0, $bitmap.Height - $cropHeight, ...)"
+    # parses as "(0, $bitmap.Height) - $cropHeight" and throws
+    # "[System.Object[]] does not contain a method named 'op_Subtraction'".
+    $cropTop = $bitmap.Height - $cropHeight
     $crop = $bitmap.Clone(
-      (New-Object System.Drawing.Rectangle(0, $bitmap.Height - $cropHeight,
+      (New-Object System.Drawing.Rectangle(0, $cropTop,
         $bitmap.Width, $cropHeight)),
       $bitmap.PixelFormat)
     try {
