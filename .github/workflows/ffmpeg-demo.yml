@@ -1,0 +1,202 @@
+# Isolated FFmpeg gdigrab demo test. This workflow does NOT build, install
+# or test Suborno. It only proves whether FFmpeg can record the GitHub
+# Windows runner desktop (gdigrab) and produce a playable video artifact.
+# FFmpeg Windows builds: https://github.com/BtbN/FFmpeg-Builds
+# gdigrab docs: https://ffmpeg.org/ffmpeg-devices.html#gdigrab
+name: FFmpeg demo test (isolated)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - demo/ffmpeg-record-test
+    paths:
+      - ".github/workflows/ffmpeg-demo.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  ffmpeg-demo:
+    name: FFmpeg gdigrab record demo (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Prepare evidence folder
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "ffmpeg-demo"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          "EVIDENCE_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Evidence dir: $dir"
+
+          $shots = Join-Path $dir "screenshots"
+          New-Item -ItemType Directory -Force -Path $shots | Out-Null
+          $helper = Join-Path $dir "Take-Shot.ps1"
+          @'
+          param([Parameter(Mandatory=$true)][string]$Name)
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+          $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+          $gfx.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $shot = Join-Path $env:EVIDENCE_DIR ("screenshots/" + $Name + ".png")
+          $bmp.Save($shot, [System.Drawing.Imaging.ImageFormat]::Png)
+          $gfx.Dispose(); $bmp.Dispose()
+          if (-not (Test-Path $shot) -or (Get-Item $shot).Length -lt 1024) { throw "Screenshot failed: $shot" }
+          Write-Host "Screenshot: $shot"
+          '@ | Out-File -FilePath $helper -Encoding utf8
+          "SHOT_HELPER=$helper" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Screenshot 01 prepare
+        if: always()
+        shell: pwsh
+        run: & $env:SHOT_HELPER -Name "01-prepare"
+      - name: Get FFmpeg (runner copy or BtbN build with SHA-256 check)
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $existing = Get-Command ffmpeg -ErrorAction SilentlyContinue
+          if ($existing) {
+            Write-Host "Using runner FFmpeg: $($existing.Source)"
+            "FFMPEG_EXE=$($existing.Source)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            $probe = Get-Command ffprobe -ErrorAction SilentlyContinue
+            if ($probe) {
+              "FFPROBE_EXE=$($probe.Source)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+            exit 0
+          }
+          $headers = @{ "User-Agent" = "ffmpeg-demo-test" }
+          $release = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest"
+          Write-Host "BtbN release: $($release.tag_name)"
+          $assetName = "ffmpeg-master-latest-win64-gpl.zip"
+          $asset = $release.assets | Where-Object { $_.name -eq $assetName } | Select-Object -First 1
+          if (-not $asset) { throw "Asset $assetName not found in BtbN latest release" }
+          Write-Host "Asset: $($asset.name) ($($asset.size) bytes)"
+          $zip = Join-Path $env:EVIDENCE_DIR $asset.name
+          Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile $zip
+          $checksums = $release.assets | Where-Object { $_.name -eq "checksums.sha256" } | Select-Object -First 1
+          if (-not $checksums) { throw "checksums.sha256 not found in BtbN latest release" }
+          $sumsFile = Join-Path $env:EVIDENCE_DIR "checksums.sha256"
+          Invoke-WebRequest -Headers $headers -Uri $checksums.browser_download_url -OutFile $sumsFile
+          $expected = (Get-Content $sumsFile | Where-Object { $_ -match [regex]::Escape($assetName) } |
+            Select-Object -First 1) -split '\s+' | Select-Object -First 1
+          $actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          Write-Host "Expected SHA256: $expected"
+          Write-Host "Actual   SHA256: $actual"
+          if ($actual -ne $expected.ToLowerInvariant()) { throw "SHA-256 mismatch for $assetName" }
+          $extract = Join-Path $env:EVIDENCE_DIR "ffmpeg-build"
+          Expand-Archive -Path $zip -DestinationPath $extract -Force
+          $ffmpeg = Get-ChildItem -Path $extract -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          if (-not $ffmpeg) { throw "ffmpeg.exe not found after extract" }
+          $ffprobe = Get-ChildItem -Path $extract -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          Write-Host "ffmpeg.exe: $($ffmpeg.FullName)"
+          "FFMPEG_EXE=$($ffmpeg.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if ($ffprobe) {
+            "FFPROBE_EXE=$($ffprobe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          "asset=$assetName`nsha256=$actual" |
+            Out-File -FilePath (Join-Path $env:EVIDENCE_DIR "download-info.txt") -Encoding utf8
+          Remove-Item $zip -Force
+
+      - name: Screenshot 02 ffmpeg-ready
+        if: always()
+        shell: pwsh
+        run: & $env:SHOT_HELPER -Name "02-ffmpeg-ready"
+      - name: FFmpeg version and gdigrab device check
+        shell: pwsh
+        run: |
+          & $env:FFMPEG_EXE -hide_banner -version |
+            Tee-Object -FilePath (Join-Path $env:EVIDENCE_DIR "ffmpeg-version.txt")
+          $devices = & $env:FFMPEG_EXE -hide_banner -devices 2>&1 | Out-String
+          $devices | Out-File -FilePath (Join-Path $env:EVIDENCE_DIR "ffmpeg-devices.txt") -Encoding utf8
+          if ($devices -notmatch "gdigrab") { throw "gdigrab device not present in this FFmpeg build" }
+          Write-Host "gdigrab device present."
+
+      - name: Screenshot 03 version-check
+        if: always()
+        shell: pwsh
+        run: & $env:SHOT_HELPER -Name "03-version-check"
+      - name: Open demo Notepad window and screenshot
+        shell: pwsh
+        run: |
+          $txt = Join-Path $env:EVIDENCE_DIR "demo.txt"
+          "FFmpeg gdigrab demo test - recording the CI Windows desktop." |
+            Out-File -FilePath $txt -Encoding utf8
+          Start-Process notepad.exe -ArgumentList $txt
+          Start-Sleep -Seconds 3
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+          $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+          $gfx.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $shot = Join-Path $env:EVIDENCE_DIR "before-record.png"
+          $bmp.Save($shot, [System.Drawing.Imaging.ImageFormat]::Png)
+          $gfx.Dispose(); $bmp.Dispose()
+          Write-Host "Screenshot: $shot ($($bounds.Width)x$($bounds.Height))"
+
+      - name: Screenshot 04 notepad-open
+        if: always()
+        shell: pwsh
+        run: & $env:SHOT_HELPER -Name "04-notepad-open"
+      - name: Record 10 seconds with gdigrab to MKV
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $mkv = Join-Path $env:EVIDENCE_DIR "demo.mkv"
+          $log = Join-Path $env:EVIDENCE_DIR "record.log"
+          & $env:FFMPEG_EXE -hide_banner -y -f gdigrab -framerate 10 -draw_mouse 1 -i desktop -t 10 -c:v libx264 -preset veryfast -pix_fmt yuv420p $mkv 2> $log
+          Write-Host "record exit code: $LASTEXITCODE"
+          Get-Content $log | Select-Object -Last 20
+          if ($LASTEXITCODE -ne 0) { throw "ffmpeg gdigrab record failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path $mkv)) { throw "demo.mkv was not created" }
+          $size = (Get-Item $mkv).Length
+          Write-Host "demo.mkv size: $size bytes"
+          if ($size -lt 10240) { throw "demo.mkv is suspiciously small: $size bytes" }
+
+      - name: Screenshot 05 after-record
+        if: always()
+        shell: pwsh
+        run: & $env:SHOT_HELPER -Name "05-after-record"
+      - name: Convert MKV to MP4 and verify with ffprobe
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $mkv = Join-Path $env:EVIDENCE_DIR "demo.mkv"
+          $mp4 = Join-Path $env:EVIDENCE_DIR "demo.mp4"
+          & $env:FFMPEG_EXE -hide_banner -y -i $mkv -c copy -movflags +faststart $mp4
+          Write-Host "convert exit code: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { throw "MKV to MP4 convert failed with exit code $LASTEXITCODE" }
+          $size = (Get-Item $mp4).Length
+          Write-Host "demo.mp4 size: $size bytes"
+          if ($size -lt 10240) { throw "demo.mp4 is suspiciously small: $size bytes" }
+          if ($env:FFPROBE_EXE) {
+            & $env:FFPROBE_EXE -v error -show_entries format=duration,size -show_entries stream=codec_name,width,height,r_frame_rate -of default=noprint_wrappers=1 $mp4 |
+              Tee-Object -FilePath (Join-Path $env:EVIDENCE_DIR "ffprobe.txt")
+            $duration = & $env:FFPROBE_EXE -v error -show_entries format=duration -of csv=p=0 $mp4
+            Write-Host "demo.mp4 duration: $duration seconds"
+            if ([double]$duration -lt 8) { throw "demo.mp4 duration too short: $duration" }
+          } else {
+            Write-Host "ffprobe not available; size check only."
+          }
+
+      - name: Screenshot 06 after-convert
+        if: always()
+        shell: pwsh
+        run: & $env:SHOT_HELPER -Name "06-after-convert"
+      - name: Upload demo evidence artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-demo-evidence
+          path: |
+            ${{ runner.temp }}/ffmpeg-demo/demo.mkv
+            ${{ runner.temp }}/ffmpeg-demo/demo.mp4
+            ${{ runner.temp }}/ffmpeg-demo/before-record.png
+            ${{ runner.temp }}/ffmpeg-demo/screenshots/*.png
+            ${{ runner.temp }}/ffmpeg-demo/*.txt
+            ${{ runner.temp }}/ffmpeg-demo/*.log
+          if-no-files-found: warn
+          retention-days: 14
