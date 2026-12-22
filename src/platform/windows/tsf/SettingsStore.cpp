@@ -161,7 +161,15 @@ constexpr DWORD kLangBarShowStatusHidden = 3;
 // must never fail the setting itself, because the registry + SPI state
 // above is what Windows reads at sign-in.
 void NotifyLangBarVisibility(DWORD showFloatingFlags) {
-  HMODULE msctf = LoadLibraryW(L"msctf.dll");
+  // Full System32 path: never resolve a system DLL through the search
+  // order, which can pick a same-named DLL planted beside the executable.
+  wchar_t systemDirectory[MAX_PATH] = {};
+  const UINT length = GetSystemDirectoryW(systemDirectory, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) {
+    return;
+  }
+  const std::wstring msctfPath = std::wstring(systemDirectory, length) + L"\\msctf.dll";
+  HMODULE msctf = LoadLibraryExW(msctfPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (msctf == nullptr) {
     return;
   }

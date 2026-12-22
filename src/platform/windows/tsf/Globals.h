@@ -67,10 +67,9 @@ std::wstring ResolveAssetPath(HINSTANCE hInst, const wchar_t *relativeSubPath);
 // Activates the single Suborno profile (GuidProfileSuborno) for the session,
 // whatever internal layout is selected; the layout itself comes from the
 // registry settings. When requestForegroundActivation is true, Suborno is
-// also made the user's default input method (InstallLayoutOrTip +
-// SetDefaultLayoutOrTip) so a newly started app thread begins on this
-// profile even in per-app input-method mode; a text service has no HKL, so
-// WM_INPUTLANGCHANGEREQUEST cannot name it. Pass false when
+// also made the default input method (EnsureSubornoIsDefaultTip) so newly
+// started app threads begin on this profile even in per-app input-method
+// mode. Pass false when
 // Bangla mode is off and the foreground app must not be pulled away from its
 // current input method. When refreshIfAlreadyActive is true (a layout switch,
 // not a focus/startup restore) and the single profile is already the active
@@ -81,5 +80,10 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
                               bool requestForegroundActivation = true,
                               bool refreshIfAlreadyActive = false) noexcept;
 HRESULT RefreshActiveSubornoProfile() noexcept;
+// Enable the single Suborno profile for the user and set it as the default
+// input method (InstallLayoutOrTip with ILOT_DEFPROFILE, documented psz
+// format "0x0409:{CLSID}{ProfileGUID}"). False when Windows did not accept
+// it. Safe to call repeatedly; app startup verifies the result.
+bool EnsureSubornoIsDefaultTip() noexcept;
 
 } // namespace suborno::tsf

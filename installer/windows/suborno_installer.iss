@@ -786,6 +786,28 @@ begin
   Result := True;
 end;
 
+procedure RestoreDefaultInputMethodForUninstall();
+var
+  ResultCode: Integer;
+  CleanupExecutable: String;
+begin
+  if not ResolveCleanupExecutable(False, CleanupExecutable) then
+  begin
+    Log('WARNING: Native cleanup helper is missing; the default input ' +
+        'method was not restored before uninstall.');
+    Exit;
+  end;
+  if Exec(CleanupExecutable,
+          '"' + ExpandConstant('{app}') + '" --restore-default-input',
+          '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
+     (ResultCode = 0) then
+    Log('Restored the US layout as the default input method and disabled ' +
+        'the Suborno TIP for uninstall.')
+  else
+    Log('WARNING: Could not restore the default input method before ' +
+        'uninstall; exit code ' + IntToStr(ResultCode) + '.');
+end;
+
 function InitializeUninstall(): Boolean;
 var
   ErrorMessage: String;
@@ -803,6 +825,15 @@ begin
       MsgBox(ErrorMessage + ' No Suborno files or registrations were removed.', mbError, MB_OK);
     Exit;
   end;
+
+  { Restore the default input method before unregistering: while installed,
+    Suborno is the user's default input method, and uninstall must not leave
+    that default pointing at a removed text service. The helper disables
+    the Suborno TIP and sets the US layout (0x0409) back as default. If the
+    uninstall is aborted later, the app re-asserts Suborno as default on
+    its next startup. Failure is logged, not fatal: blocking uninstall
+    would leave the whole product installed over a default-pointer issue. }
+  RestoreDefaultInputMethodForUninstall();
 
   if not UnregisterInstalledTsfServer(ErrorMessage, False) then
   begin

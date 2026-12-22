@@ -674,13 +674,54 @@ int CloseTsfDllUsers(const std::filesystem::path &directory, bool silent, bool g
   return ERROR_SUCCESS;
 }
 
+// Uninstall restore for the default input method. While installed, Suborno
+// sets itself as the user's default input method (InstallLayoutOrTip with
+// ILOT_DEFPROFILE) so per-app mode starts new app threads on its profile.
+// Uninstall must not leave that default pointing at a removed text service:
+// disable the Suborno TIP (ILOT_UNINSTALL, 0x00000001, documented as the
+// same as ILOT_DISABLED) and set the US layout the profile was registered
+// under (0x0409) back as the default item. psz uses the documented
+// InstallLayoutOrTip format "0x<LangID>:{CLSID}{ProfileGUID}"; the flags
+// are not in a public header, so they are defined here. input.dll is
+// loaded by full System32 path (DLL search-order safety).
+DWORD RestoreDefaultInputMethod() {
+  constexpr DWORD kIlotUninstall = 0x00000001;
+  constexpr DWORD kIlotDefProfile = 0x00000002;
+  constexpr wchar_t kSubornoTip[] = L"0x0409:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+                                    L"{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";
+  constexpr wchar_t kUsLayout[] = L"0x0409:0x00000409";
+
+  WCHAR systemDirectory[MAX_PATH]{};
+  const UINT length = GetSystemDirectoryW(systemDirectory, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) {
+    return ERROR_PATH_NOT_FOUND;
+  }
+  const std::wstring inputDllPath = std::wstring(systemDirectory, length) + L"\\input.dll";
+  const HMODULE inputDll =
+      LoadLibraryExW(inputDllPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (inputDll == nullptr) {
+    return GetLastError();
+  }
+  using InstallLayoutOrTipFn = BOOL(WINAPI *)(LPCWSTR, DWORD);
+  const auto installLayoutOrTip =
+      reinterpret_cast<InstallLayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
+  DWORD result = ERROR_PROC_NOT_FOUND;
+  if (installLayoutOrTip != nullptr) {
+    const BOOL disabled = installLayoutOrTip(kSubornoTip, kIlotUninstall);
+    const BOOL restored = installLayoutOrTip(kUsLayout, kIlotDefProfile);
+    result = (disabled != FALSE && restored != FALSE) ? ERROR_SUCCESS : ERROR_FUNCTION_FAILED;
+  }
+  FreeLibrary(inputDll);
+  return result;
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t *argv[]) {
   if (argc < 2 || argv[1] == nullptr || argv[1][0] == L'\0') {
     std::wcerr << L"Usage: SubornoTsfCleanup.exe <install-directory> "
                   L"[--silent|--graceful-only|--delete-dlls|"
-                  L"--rename-dlls-for-uninstall]\n";
+                  L"--rename-dlls-for-uninstall|--restore-default-input]\n";
     return ERROR_INVALID_PARAMETER;
   }
 
@@ -690,14 +731,19 @@ int wmain(int argc, wchar_t *argv[]) {
       argc >= 3 && _wcsicmp(argv[2], L"--rename-dlls-for-uninstall") == 0;
   const bool silent = argc >= 3 && _wcsicmp(argv[2], L"--silent") == 0;
   const bool gracefulOnly = argc >= 3 && _wcsicmp(argv[2], L"--graceful-only") == 0;
+  const bool restoreDefaultInput = argc >= 3 && _wcsicmp(argv[2], L"--restore-default-input") == 0;
   if (argc > 3 ||
-      (argc >= 3 && !deleteDlls && !renameDllsForUninstall && !silent && !gracefulOnly) ||
+      (argc >= 3 && !deleteDlls && !renameDllsForUninstall && !silent && !gracefulOnly &&
+       !restoreDefaultInput) ||
       (silent && gracefulOnly)) {
     return ERROR_INVALID_PARAMETER;
   }
   try {
     if (deleteDlls) {
       return static_cast<int>(DeleteSubornoTsfDlls(installDirectory));
+    }
+    if (restoreDefaultInput) {
+      return static_cast<int>(RestoreDefaultInputMethod());
     }
     if (renameDllsForUninstall) {
       return static_cast<int>(RenameDllsForUninstall(installDirectory));

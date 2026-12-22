@@ -130,6 +130,15 @@ public:
     // installer already applied it, this covers a different UAC account.
     SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator);
     InstallForegroundHook();
+    // Verify Suborno is the default input method at every startup, even
+    // when Bangla mode is off (English is an internal mode, so this never
+    // forces Bangla typing): the installer runs elevated, possibly as
+    // another account, and per-app mode starts each new app thread on the
+    // default input method. Without this, a fresh Notepad/WordPad/Chrome
+    // thread can start on the US keyboard and type Roman.
+    if (!suborno::tsf::EnsureSubornoIsDefaultTip()) {
+      OutputDebugStringW(L"Suborno: could not set Suborno as the default input method.\n");
+    }
     // Restore the session profile at startup, but only pull the foreground
     // app onto Suborno when Bangla mode is on.
     const HRESULT activationResult =
@@ -701,10 +710,9 @@ private:
 
   // In per-app input-method mode each app keeps its own input method, so
   // activating the single Suborno profile for the session is not enough:
-  // when focus moves to another app while Bangla mode is on, re-assert
-  // Suborno as the default input method so that app's thread starts on it
-  // (ActivateLayoutProfile does this via InstallLayoutOrTip +
-  // SetDefaultLayoutOrTip; a TIP has no HKL to post). This is a WinEvent
+  // when focus moves to another app while Bangla mode is on, re-assert the
+  // session profile and the default input method for that app too. This is
+  // a WinEvent
   // hook, not a keyboard hook; WINEVENT_SKIPOWNPROCESS keeps Suborno's own
   // windows out, and the pid check below is belt-and-braces.
   void InstallForegroundHook() {

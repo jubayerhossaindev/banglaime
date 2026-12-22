@@ -99,11 +99,19 @@ HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
 // (TF_INPUTPROCESSORPROFILE::hkl is NULL, Microsoft Learn) and its
 // hklSubstitute is the plain US layout, so posting that HKL selects the US
 // keyboard, not Suborno (CI per-app Notepad typed Roman "bangla").
-// Microsoft's IME guidance is to call InstallLayoutOrTip to add the IME to
-// the user-enabled input methods; SetDefaultLayoutOrTip (same input.dll)
-// then makes it the default a new app thread starts with. Bangla/English
-// stays an internal mode, so defaulting to Suborno does not force Bangla
-// typing. Failures must not fail activation itself.
+// Microsoft Learn (InstallLayoutOrTip) documents the way: call
+// InstallLayoutOrTip with ILOT_DEFPROFILE (0x00000002, "sets the specified
+// layout or tip as a default item"; not in a public header, defined below)
+// and a psz in the documented text-service format
+// "0x<LangID>:{CLSID}{ProfileGUID}" -- note the 0x prefix in every example
+// on that page. SetDefaultLayoutOrTip (same input.dll) is then called as
+// well, matching Mozc's SetDefault sequence. There is no import library,
+// so both are resolved with LoadLibrary/GetProcAddress; input.dll is
+// loaded by full System32 path, as that page warns loading the wrong DLL
+// compromises the application (DLL search order). Bangla/English stays an
+// internal mode, so defaulting to Suborno does not force Bangla typing.
+// Returns true when Suborno already is, or Windows accepted it as, the
+// default; activation callers may ignore it, app startup verifies it.
 //
 // This runs on every foreground change while Bangla mode is on, so it must
 // be a no-op once Suborno already is the default: InstallLayoutOrTip
@@ -113,6 +121,21 @@ HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
 // about). EnumEnabledLayoutOrTip (same input.dll, formerly documented on
 // MSDN) reports the enabled items and which one is the default
 // (LOT_DEFAULT); only rewrite when Suborno is not already that default.
+constexpr DWORD kIlotDefProfile = 0x00000002;
+
+HMODULE LoadSystem32Library(const wchar_t *fileName) noexcept {
+  std::array<wchar_t, MAX_PATH> systemDirectory{};
+  const UINT length =
+      GetSystemDirectoryW(systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
+  if (length == 0 || length >= systemDirectory.size()) {
+    return nullptr;
+  }
+  std::wstring path(systemDirectory.data(), length);
+  path += L"\\";
+  path += fileName;
+  return LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+}
+
 struct LayoutOrTipProfile {
   DWORD dwProfileType;
   LANGID langid;
@@ -151,13 +174,16 @@ bool SubornoIsAlreadyDefaultTip(HMODULE inputDll) noexcept {
   return false;
 }
 
-void EnsureSubornoIsDefaultTip() noexcept {
+} // namespace
+
+bool EnsureSubornoIsDefaultTip() noexcept {
   using LayoutOrTipFn = BOOL(WINAPI *)(LPCWSTR, DWORD);
-  const HMODULE inputDll = LoadLibraryExW(L"input.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  const HMODULE inputDll = LoadSystem32Library(L"input.dll");
   if (inputDll == nullptr) {
-    return;
+    return false;
   }
-  if (!SubornoIsAlreadyDefaultTip(inputDll)) {
+  bool isDefault = SubornoIsAlreadyDefaultTip(inputDll);
+  if (!isDefault) {
     const auto installLayoutOrTip =
         reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
     const auto setDefaultLayoutOrTip =
@@ -170,22 +196,23 @@ void EnsureSubornoIsDefaultTip() noexcept {
           StringFromGUID2(GuidProfileSuborno, profileText.data(),
                           static_cast<int>(profileText.size())) > 0) {
         std::array<wchar_t, 160> tip{};
-        // Format per Microsoft Learn IME requirements:
-        // "<LangID>:{CLSID}{ProfileGUID}", with the LangID in the same
-        // 0x-prefixed hex form as the HKLM CTF LanguageProfile key.
         const int written = _snwprintf_s(tip.data(), tip.size(), _TRUNCATE, L"0x%04X:%s%s",
                                          TEXTSERVICE_LANGID, clsidText.data(), profileText.data());
-        // SetDefaultLayoutOrTip fails for an item that is not enabled yet,
-        // so the install step must succeed first; a failure here leaves the
-        // previous default untouched and the next focus change retries.
-        if (written > 0 && installLayoutOrTip(tip.data(), 0) != FALSE) {
-          setDefaultLayoutOrTip(tip.data(), 0);
+        // ILOT_DEFPROFILE enables the TIP and sets it as the default item;
+        // SetDefaultLayoutOrTip then confirms the same default. A failure
+        // leaves the previous default untouched and the next focus change
+        // or app startup retries.
+        if (written > 0 && installLayoutOrTip(tip.data(), kIlotDefProfile) != FALSE) {
+          isDefault = setDefaultLayoutOrTip(tip.data(), 0) != FALSE;
         }
       }
     }
   }
   FreeLibrary(inputDll);
+  return isDefault;
 }
+
+namespace {
 
 bool IsRegularFile(const std::wstring &path) noexcept {
   const DWORD attrs = GetFileAttributesW(path.c_str());
@@ -256,7 +283,7 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
   hr = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
                                 GuidProfileSuborno, nullptr, kActivateFlags);
   if (SUCCEEDED(hr) && requestForegroundActivation) {
-    EnsureSubornoIsDefaultTip();
+    (void)EnsureSubornoIsDefaultTip();
   }
   return hr;
 }
