@@ -414,9 +414,14 @@ bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide) {
       if (langBarKey.SetDword(L"ShowStatus", kLangBarShowStatusHidden) != ERROR_SUCCESS) {
         return false;
       }
-      NotifyLangBarVisibility(TF_SFT_HIDDEN);
     }
-    if (!legacyEnabled && !SetLegacyLanguageBarEnabled(true)) {
+    // Always re-assert both parts, even when the stored state already
+    // matches: the installer runs elevated (possibly another account) and
+    // the shell does not always drop the ENG indicator on the first
+    // SPIF_SENDCHANGE broadcast, so a later app start must be able to
+    // finish the job instead of treating "already hidden" as done.
+    NotifyLangBarVisibility(TF_SFT_HIDDEN);
+    if (!SetLegacyLanguageBarEnabled(true)) {
       return false;
     }
     return true;

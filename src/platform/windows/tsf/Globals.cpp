@@ -91,27 +91,34 @@ HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
   return hr;
 }
 
-// Best-effort: ask the foreground window to switch to the Suborno profile's
-// HKL. ActivateProfile(TF_IPPMF_FORSESSION) alone does not change the input
+// Best-effort: ask the foreground window to switch to the Suborno profile.
+// ActivateProfile(TF_IPPMF_FORSESSION) alone does not change the input
 // method of an already-running foreground app in per-app input-method mode;
 // WM_INPUTLANGCHANGEREQUEST is the documented way to request the switch in
-// that window's thread. Failures here must not fail the activation itself:
-// the session profile is already active and the next focus change retries.
+// that window's thread (Microsoft Learn: it is posted to the window with
+// the focus, and DefWindowProc activates the new input locale). Failures
+// here must not fail the activation itself: the session profile is already
+// active and the next focus change retries.
 void RequestForegroundProfileActivation(ITfInputProcessorProfileMgr *manager) noexcept {
-  // The HKL assigned to a TSF profile is only known to TSF, so read it back
-  // from the profile record instead of guessing a keyboard-layout handle.
+  // TF_INPUTPROCESSORPROFILE::hkl is NULL for a text service (Microsoft
+  // Learn); the handle that identifies the profile to the legacy input
+  // locale machinery is hklSubstitute, the US keyboard layout this profile
+  // was registered with. Reading .hkl here made this function return
+  // before posting anything, so per-app threads kept the US keyboard
+  // (Explorer rename typed Bangla because that thread already had the
+  // profile, while Notepad/WordPad/Chrome stayed Roman).
   HKL profileHkl = nullptr;
   TF_INPUTPROCESSORPROFILE activeProfile{};
   if (manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile) == S_OK &&
       IsEqualCLSID(activeProfile.clsid, SubornoTSFCLSID) &&
       IsEqualGUID(activeProfile.guidProfile, GuidProfileSuborno)) {
-    profileHkl = activeProfile.hkl;
+    profileHkl = activeProfile.hklSubstitute;
   }
   if (profileHkl == nullptr) {
     TF_INPUTPROCESSORPROFILE profile{};
     if (SUCCEEDED(manager->GetProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
                                       SubornoTSFCLSID, GuidProfileSuborno, nullptr, &profile))) {
-      profileHkl = profile.hkl;
+      profileHkl = profile.hklSubstitute;
     }
   }
   if (profileHkl == nullptr) {
@@ -127,13 +134,19 @@ void RequestForegroundProfileActivation(ITfInputProcessorProfileMgr *manager) no
   if (foregroundThreadId == 0 || foregroundProcessId == GetCurrentProcessId()) {
     return;
   }
-  // Already active in that thread: posting again would only churn the app
-  // (and could bounce back as another foreground/input-language event).
-  if (GetKeyboardLayout(foregroundThreadId) == profileHkl) {
-    return;
+  // No GetKeyboardLayout early-out: the substitute HKL is the plain US
+  // layout, so it compares equal both when the US keyboard is active in
+  // that thread (the case that needs the request) and when Suborno is.
+  // Post to the focus window, as the system itself does; fall back to the
+  // foreground window when the thread reports no focus window yet.
+  HWND target = foreground;
+  GUITHREADINFO threadInfo{};
+  threadInfo.cbSize = sizeof(threadInfo);
+  if (GetGUIThreadInfo(foregroundThreadId, &threadInfo) && threadInfo.hwndFocus != nullptr) {
+    target = threadInfo.hwndFocus;
   }
   // Post, never send: a hung foreground app must not block the caller.
-  PostMessageW(foreground, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(profileHkl));
+  PostMessageW(target, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(profileHkl));
 }
 
 bool IsRegularFile(const std::wstring &path) noexcept {
