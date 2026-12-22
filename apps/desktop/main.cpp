@@ -30,7 +30,6 @@
 #include "ThemeDraw.h"
 #include "ThemedMenu.h"
 #include "TopbarWindow.h"
-#include "WelcomeWindow.h"
 #include "app_resource.h"
 #include "registry/RegKey.h"
 #include "tsf/Define.h"
@@ -122,7 +121,6 @@ public:
     layoutWin_ = std::make_unique<suborno::app::LayoutEditorWindow>(hInst_, this);
     syncTypeWin_ = std::make_unique<suborno::app::SyncTypeWindow>(hInst_);
     aboutWin_ = std::make_unique<suborno::app::AboutWindow>(hInst_);
-    welcomeWin_ = std::make_unique<suborno::app::WelcomeWindow>(hInst_, this);
 
     topbar_->Create();
     EnsureAutoStartConfigured();
@@ -130,15 +128,6 @@ public:
     // installer already applied it, this covers a different UAC account.
     SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator);
     InstallForegroundHook();
-    // Verify Suborno is the default input method at every startup, even
-    // when Bangla mode is off (English is an internal mode, so this never
-    // forces Bangla typing): the installer runs elevated, possibly as
-    // another account, and per-app mode starts each new app thread on the
-    // default input method. Without this, a fresh Notepad/WordPad/Chrome
-    // thread can start on the US keyboard and type Roman.
-    if (!suborno::tsf::EnsureSubornoIsDefaultTip()) {
-      OutputDebugStringW(L"Suborno: could not set Suborno as the default input method.\n");
-    }
     // Restore the session profile at startup, but only pull the foreground
     // app onto Suborno when Bangla mode is on.
     const HRESULT activationResult =
@@ -168,8 +157,6 @@ public:
       syncTypeWin_->Destroy();
     if (aboutWin_)
       aboutWin_->Destroy();
-    if (welcomeWin_)
-      welcomeWin_->Destroy();
     Shell_NotifyIconW(NIM_DELETE, &nid_);
     // Destroy the hidden tray host as well. This makes the window-based
     // shutdown fallback observable when PROCESS_SYNCHRONIZE access is denied.
@@ -195,10 +182,6 @@ public:
       ShowLicenseViewer();
     } else if (cmdLine.find(L"--about") != std::wstring::npos) {
       ShowAbout();
-    } else if (cmdLine.find(L"--welcome") != std::wstring::npos) {
-      if (topbar_)
-        topbar_->Show(true);
-      ShowWelcome();
     } else if (cmdLine.find(L"--tray") != std::wstring::npos) {
       if (topbar_ && settings_.topbarVisible) {
         topbar_->Show(true);
@@ -210,32 +193,6 @@ public:
       }
       if (topbar_ && settings_.topbarVisible)
         topbar_->Show(true);
-      // First launch only: the welcome surface appears once and the seen
-      // marker is persisted when the user starts, defers or closes it.
-      if (!IsWelcomeSeen())
-        ShowWelcome();
-    }
-  }
-
-  void ShowWelcome() {
-    if (welcomeWin_) {
-      welcomeWin_->Show(settings_.theme, settings_.currentLayout, settings_.typingStyle,
-                        [this]() { MarkWelcomeSeen(); });
-    }
-  }
-
-  bool IsWelcomeSeen() {
-    RegKey key;
-    if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) != ERROR_SUCCESS)
-      return false;
-    DWORD seen = 0;
-    return key.QueryDword(L"WelcomeShown", seen) == ERROR_SUCCESS && seen != 0;
-  }
-
-  void MarkWelcomeSeen() {
-    RegKey key;
-    if (key.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) == ERROR_SUCCESS) {
-      key.SetDword(L"WelcomeShown", 1);
     }
   }
 
@@ -334,9 +291,12 @@ public:
     SettingsStore::NotifySettingsChanged();
     BroadcastRefreshToWindows();
 
-    // Layout switch on the single profile: refresh an already-active
-    // profile so running apps re-read CurrentLayout instead of keeping the
-    // previous internal layout.
+    // Layout switch on the single profile: HKCU + NotifySettingsChanged
+    // above already carry the new internal layout to running instances
+    // (registry watcher, OnSetFocus, per-keystroke reload). This call is
+    // state-aware repair only -- enablement/default verification, and
+    // session activation solely when Suborno is not already active. It
+    // never cycles the profile for a layout change.
     const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout, true, true);
     if (activationResult == S_OK) {
       lastForeground_ = nullptr;
@@ -552,8 +512,6 @@ private:
       syncTypeWin_->RefreshTheme(settings_.theme);
     if (aboutWin_)
       aboutWin_->RefreshTheme(settings_.theme);
-    if (welcomeWin_)
-      welcomeWin_->RefreshTheme(settings_.theme);
   }
 
   void UpdateTrayTooltip() {
@@ -584,7 +542,6 @@ private:
       T_SETTINGS,
       T_OSK,
       T_LICENSE,
-      T_WELCOME,
       T_EXIT,
     };
 
@@ -640,7 +597,6 @@ private:
         suborno::app::ThemedMenuItem::Action(T_SETTINGS, L"Settings..."),
         suborno::app::ThemedMenuItem::Action(T_OSK, L"On-Screen Keyboard"),
         suborno::app::ThemedMenuItem::Action(T_LICENSE, L"License & Credits..."),
-        suborno::app::ThemedMenuItem::Action(T_WELCOME, L"Welcome..."),
         suborno::app::ThemedMenuItem::Separator(),
         suborno::app::ThemedMenuItem::Action(T_EXIT, L"Exit"),
     };
@@ -697,9 +653,6 @@ private:
     case T_LICENSE:
       ShowAbout();
       break;
-    case T_WELCOME:
-      ShowWelcome();
-      break;
     case T_EXIT:
       ExitApp();
       break;
@@ -708,13 +661,16 @@ private:
     }
   }
 
-  // In per-app input-method mode each app keeps its own input method, so
-  // activating the single Suborno profile for the session is not enough:
-  // when focus moves to another app while Bangla mode is on, re-assert the
-  // session profile and the default input method for that app too. This is
-  // a WinEvent
-  // hook, not a keyboard hook; WINEVENT_SKIPOWNPROCESS keeps Suborno's own
-  // windows out, and the pid check below is belt-and-braces.
+  // In per-app input-method mode each app thread starts on the user's
+  // default input item, so the durable fix is the default-TIP
+  // configuration, not an activation message to the foreground app
+  // (WM_INPUTLANGCHANGEREQUEST cannot name a TIP). On foreground change
+  // while Bangla mode is on, ActivateLayoutProfile only verifies state:
+  // enablement, default item, and the active profile via GetActiveProfile,
+  // repairing with session activation only when Suborno is not active.
+  // This is a WinEvent hook, not a keyboard hook; WINEVENT_SKIPOWNPROCESS
+  // keeps Suborno's own windows out, and the pid check below is
+  // belt-and-braces.
   void InstallForegroundHook() {
     s_instance_ = this;
     foregroundHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
@@ -832,7 +788,6 @@ private:
   std::unique_ptr<suborno::app::LayoutEditorWindow> layoutWin_;
   std::unique_ptr<suborno::app::SyncTypeWindow> syncTypeWin_;
   std::unique_ptr<suborno::app::AboutWindow> aboutWin_;
-  std::unique_ptr<suborno::app::WelcomeWindow> welcomeWin_;
 };
 
 AppHost *AppHost::s_instance_ = nullptr;

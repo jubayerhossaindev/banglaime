@@ -64,24 +64,43 @@ std::wstring GetModuleDirectory(HINSTANCE hInst);
 // First existing file for a relative asset path, searching the per-user
 // override, the install directory, then the machine-wide folder.
 std::wstring ResolveAssetPath(HINSTANCE hInst, const wchar_t *relativeSubPath);
-// Activates the single Suborno profile (GuidProfileSuborno) for the session,
-// whatever internal layout is selected; the layout itself comes from the
-// registry settings. When requestForegroundActivation is true, Suborno is
-// also made the default input method (EnsureSubornoIsDefaultTip) so newly
-// started app threads begin on this profile even in per-app input-method
-// mode. This is the hybrid sequence: InstallLayoutOrTip default first,
-// then ActivateProfile(TF_IPPMF_FORSESSION), then GetActiveProfile
+// Diagnosis of the calling thread's active keyboard profile, read with
+// ITfInputProcessorProfileMgr::GetActiveProfile. This separates the two
+// failure families: Suborno not active (Windows TIP selection/default
+// problem) versus Suborno active but Roman output (key-event/composition
+// problem inside the TIP, which default-TIP repair cannot fix).
+enum class ActiveProfileDiagnosis {
+  SubornoActive,
+  OtherProfileActive,
+  NoActiveProfile,
+  QueryFailed,
+};
+ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept;
+
+// State-aware repair, not routine activation. When
+// requestForegroundActivation is true: verify the single profile is
+// enabled for this user (EnableLanguageProfile when needed), make Suborno
+// the default input method (EnsureSubornoIsDefaultTip, a no-op when it
+// already is) so newly started app threads begin on this profile even in
+// per-app input-method mode, then diagnose the active profile. Only when
+// Suborno is not already active is ActivateProfile(TF_IPPMF_FORSESSION)
+// used, as a controlled session-wide repair, followed by GetActiveProfile
 // verification of the exact Suborno identity; failure of any step is
-// reported, not claimed as success. Pass false when
-// Bangla mode is off and the foreground app must not be pulled away from its
-// current input method. When refreshIfAlreadyActive is true (a layout switch,
-// not a focus/startup restore) and the single profile is already the active
-// session profile, it is deactivated and reactivated: ActivateProfile alone
-// is a no-op in that state, so already-running apps would keep the previous
-// internal layout instead of re-reading CurrentLayout from the registry.
+// reported, not claimed as success. FORSESSION is never run on every app
+// switch or layout change: the internal layout is registry state that TSF
+// instances reload on focus (ITfKeyEventSink::OnSetFocus), on registry
+// change notification, and before each keystroke. Pass
+// requestForegroundActivation=false when Bangla mode is off and the
+// foreground app must not be pulled away from its current input method.
+// refreshIfAlreadyActive is kept for call-site compatibility; a layout
+// switch no longer cycles the profile.
 HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
                               bool requestForegroundActivation = true,
                               bool refreshIfAlreadyActive = false) noexcept;
+// Layout-editor refresh: diagnose only. When Suborno is active, instances
+// pick the new configuration up via registry notification/focus/keystroke
+// reload, so no deactivate/reactivate cycle is performed. S_FALSE when
+// another input method is active (session left untouched).
 HRESULT RefreshActiveSubornoProfile() noexcept;
 // Enable the single Suborno profile for the user and set it as the default
 // input method (InstallLayoutOrTip with ILOT_DEFPROFILE, documented psz

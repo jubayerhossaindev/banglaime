@@ -350,12 +350,44 @@ namespace {
 // identity (type, LANGID 0x0409, CLSID, single profile GUID). A successful
 // ActivateProfile HRESULT alone is not treated as proof that Suborno is
 // the active profile.
+bool IsSubornoIdentity(const TF_INPUTPROCESSORPROFILE &active) noexcept {
+  return active.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+         active.langid == TEXTSERVICE_LANGID && IsEqualCLSID(active.clsid, SubornoTSFCLSID) &&
+         IsEqualGUID(active.guidProfile, GuidProfileSuborno);
+}
+
 bool ActiveProfileIsSuborno(ITfInputProcessorProfileMgr *manager) noexcept {
   TF_INPUTPROCESSORPROFILE active{};
   return manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active) == S_OK &&
-         active.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
-         active.langid == TEXTSERVICE_LANGID && IsEqualCLSID(active.clsid, SubornoTSFCLSID) &&
-         IsEqualGUID(active.guidProfile, GuidProfileSuborno);
+         IsSubornoIdentity(active);
+}
+
+// Per-user enablement is separate from machine registration and from the
+// default-item choice: a registered profile that is not enabled for the
+// logged-in user can never become that user's default or active TIP.
+// IsEnabledLanguageProfile/EnableLanguageProfile are the documented
+// ITfInputProcessorProfiles entry points for this state.
+bool EnsureSubornoProfileEnabledForUser() noexcept {
+  ITfInputProcessorProfiles *profiles = nullptr;
+  const HRESULT hr =
+      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                       IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&profiles));
+  if (FAILED(hr) || profiles == nullptr) {
+    return false;
+  }
+  BOOL enabled = FALSE;
+  HRESULT result = profiles->IsEnabledLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID,
+                                                      GuidProfileSuborno, &enabled);
+  if (SUCCEEDED(result) && enabled == FALSE) {
+    result = profiles->EnableLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID,
+                                             GuidProfileSuborno, TRUE);
+    if (SUCCEEDED(result)) {
+      result = profiles->IsEnabledLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID,
+                                                  GuidProfileSuborno, &enabled);
+    }
+  }
+  profiles->Release();
+  return SUCCEEDED(result) && enabled != FALSE;
 }
 
 // ActivateProfile with TF_IPPMF_FORSESSION (kActivateFlags), then verify
@@ -382,12 +414,53 @@ HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) no
 
 } // namespace
 
+ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept {
+  const ComApartment com;
+  if (!com.usable()) {
+    return ActiveProfileDiagnosis::QueryFailed;
+  }
+  ProfileMgrPtr manager;
+  if (FAILED(CreateProfileMgr(manager))) {
+    return ActiveProfileDiagnosis::QueryFailed;
+  }
+  TF_INPUTPROCESSORPROFILE active{};
+  const HRESULT hr = manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
+  if (hr == S_FALSE) {
+    OutputDebugStringW(L"Suborno diagnostic: no active keyboard profile (S_FALSE).\n");
+    return ActiveProfileDiagnosis::NoActiveProfile;
+  }
+  if (hr != S_OK) {
+    OutputDebugStringW(L"Suborno diagnostic: GetActiveProfile query failed.\n");
+    return ActiveProfileDiagnosis::QueryFailed;
+  }
+  if (IsSubornoIdentity(active)) {
+    OutputDebugStringW(L"Suborno diagnostic: Suborno TIP is the active profile.\n");
+    return ActiveProfileDiagnosis::SubornoActive;
+  }
+  // Case A of the final directive: another profile (typically the US
+  // keyboard) owns this thread, so Roman output is a Windows TIP
+  // selection/default problem, not an internal layout problem.
+  std::array<wchar_t, 64> clsidText{};
+  std::array<wchar_t, 64> profileText{};
+  StringFromGUID2(active.clsid, clsidText.data(), static_cast<int>(clsidText.size()));
+  StringFromGUID2(active.guidProfile, profileText.data(), static_cast<int>(profileText.size()));
+  std::array<wchar_t, 256> message{};
+  _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+               L"Suborno diagnostic: other profile active (type=%lu langid=0x%04X clsid=%s "
+               L"profile=%s flags=0x%08lX).\n",
+               active.dwProfileType, active.langid, clsidText.data(), profileText.data(),
+               active.dwFlags);
+  OutputDebugStringW(message.data());
+  return ActiveProfileDiagnosis::OtherProfileActive;
+}
+
 HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
                               bool requestForegroundActivation,
-                              bool refreshIfAlreadyActive) noexcept {
+                              bool /*refreshIfAlreadyActive*/) noexcept {
   // Single-profile design: every internal layout uses GuidProfileSuborno.
-  // The layout argument is kept for call-site clarity; the TSF instance reads
-  // the selected layout from the per-user registry settings on activation.
+  // The layout argument is kept for call-site clarity; TSF instances reload
+  // the selected layout from HKCU on focus, on registry change, and before
+  // each keystroke, so a layout switch never cycles the profile.
   const ComApartment com;
   if (!com.usable()) {
     return com.result();
@@ -399,91 +472,51 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
     return hr;
   }
 
-  // Hybrid architecture, step 1: InstallLayoutOrTip + ILOT_DEFPROFILE
-  // makes Suborno the default item, so a thread started later in per-app
-  // mode begins on Suborno. Step 2 below activates the profile for the
-  // current desktop session, and step 3 verifies the result with
-  // GetActiveProfile. Neither step alone is claimed as proof.
-  const bool defaultTipReady = !requestForegroundActivation || EnsureSubornoIsDefaultTip();
+  if (!requestForegroundActivation) {
+    // Bangla mode off: diagnose only, never pull the foreground app away
+    // from its current input method and never rewrite the default item.
+    return DiagnoseActiveKeyboardProfile() == ActiveProfileDiagnosis::QueryFailed
+               ? HRESULT_FROM_WIN32(ERROR_INVALID_STATE)
+               : S_OK;
+  }
 
-  if (refreshIfAlreadyActive) {
-    // Single-profile layout switch: the profile GUID does not change, so a
-    // plain ActivateProfile does not re-fire OnActivated in running apps
-    // and their TSF instances keep converting with the previous layout
-    // (seen in WordPad: Khipro selected, previous phonetic layout typed).
-    // Cycle the session profile so every instance is recreated and reads
-    // the new CurrentLayout. Best-effort: if deactivation fails, the
-    // ActivateProfile below still leaves the profile active.
-    TF_INPUTPROCESSORPROFILE activeProfile{};
-    if (manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile) == S_OK &&
-        IsEqualCLSID(activeProfile.clsid, SubornoTSFCLSID) &&
-        IsEqualGUID(activeProfile.guidProfile, GuidProfileSuborno)) {
-      manager->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
-                                 GuidProfileSuborno, nullptr, TF_IPPMF_FORSESSION);
+  // Final directive sequence: per-user enablement first, then the default
+  // item (state-aware no-op when Suborno already is the default, so the
+  // user's whole input configuration is not rewritten on focus changes),
+  // then diagnosis. TF_IPPMF_FORSESSION is a controlled session-wide
+  // repair used only when Suborno is not already the active profile --
+  // never as a routine per-app-switch or per-layout-switch message.
+  const bool enabledForUser = EnsureSubornoProfileEnabledForUser();
+  const bool defaultTipReady = EnsureSubornoIsDefaultTip();
+  if (DiagnoseActiveKeyboardProfile() != ActiveProfileDiagnosis::SubornoActive) {
+    hr = ActivateSubornoProfileAndVerify(manager.get());
+    if (FAILED(hr)) {
+      return hr;
     }
   }
-
-  // Hybrid steps 2+3: ActivateProfile(TF_IPPMF_FORSESSION) followed by
-  // GetActiveProfile verification of the exact Suborno identity.
-  hr = ActivateSubornoProfileAndVerify(manager.get());
-  if (FAILED(hr)) {
-    return hr;
-  }
-  if (!defaultTipReady) {
-    // Session activation is verified, but the default item could not be
-    // set, so a later-started per-app thread is not guaranteed to begin
-    // on Suborno. Report the hybrid as incomplete rather than success.
+  if (!enabledForUser || !defaultTipReady) {
+    // The profile may be active now, but enablement/default could not be
+    // confirmed, so a later-started per-app thread is not guaranteed to
+    // begin on Suborno. Report incomplete rather than success.
     return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
   }
   return S_OK;
 }
 
 HRESULT RefreshActiveSubornoProfile() noexcept {
-  const ComApartment com;
-  if (!com.usable()) {
-    return com.result();
-  }
-
-  ProfileMgrPtr manager;
-  HRESULT hr = CreateProfileMgr(manager);
-  if (FAILED(hr)) {
-    return hr;
-  }
-
-  TF_INPUTPROCESSORPROFILE active{};
-  hr = manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
-  if (hr != S_OK) {
-    return hr;
-  }
-  // Another input method, or Suborno under another language: leave the
-  // session exactly as it is.
-  if (IsEqualCLSID(active.clsid, SubornoTSFCLSID) == FALSE || active.langid != TEXTSERVICE_LANGID) {
-    return S_FALSE;
-  }
-
-  // Snapshot the identity before cycling; deactivation may rewrite the
-  // profile record the values came from.
-  const LANGID langid = active.langid;
-  const CLSID clsid = active.clsid;
-  const GUID profileGuid = active.guidProfile;
-
-  hr = manager->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, langid, clsid, profileGuid,
-                                  nullptr, TF_IPPMF_FORSESSION);
-  if (FAILED(hr)) {
-    return hr;
-  }
-
-  // Always come back on the single profile, even if the outgoing active
-  // profile was a legacy per-layout GUID from an old install.
-  const HRESULT activated = ActivateSubornoProfileAndVerify(manager.get());
-  if (SUCCEEDED(activated)) {
+  // Diagnose only: no deactivate/reactivate cycle. Active instances reload
+  // configuration via RegNotifyChangeKeyValue notification marshalled to
+  // their owning TSF thread, on OnSetFocus, and before each keystroke.
+  switch (DiagnoseActiveKeyboardProfile()) {
+  case ActiveProfileDiagnosis::SubornoActive:
     return S_OK;
+  case ActiveProfileDiagnosis::OtherProfileActive:
+  case ActiveProfileDiagnosis::NoActiveProfile:
+    return S_FALSE; // Another input method owns the session; leave it.
+  case ActiveProfileDiagnosis::QueryFailed:
+    return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
   }
-  // Best effort: one more verified attempt so a failed refresh does not
-  // strand the user with their Suborno profile switched off. The first
-  // failure is still the one reported.
-  (void)ActivateSubornoProfileAndVerify(manager.get());
-  return activated;
+  return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
 }
 
 bool CLSIDToString(REFGUID refGUID, wchar_t *pchA, size_t cchMax) {

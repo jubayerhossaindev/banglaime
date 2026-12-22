@@ -112,3 +112,16 @@
 - CI সবুজ মানেই product acceptance নয়।
 - Runner-এর default setting আর আসল user PC-র setting আলাদা হতে পারে — user-এর মতো setting-এ test করতে হবে।
 - প্রমাণ ছাড়া "কাজ করবে / indicator দেখাবে না" জাতীয় দাবি নয়।
+
+### Final directive বাস্তবায়ন (One TIP + Five Layouts + Native Focus Synchronization)
+
+- দুই স্তর আলাদা: Windows ঠিক করে কোন TIP thread-এ active (এক CLSID, এক ProfileGUID, LANGID `0x0409`); Suborno ঠিক করে ভেতরের পাঁচ layout-এর কোনটি (HKCU `CurrentLayout`)। Layout বদলে profile identity বদলায় না।
+- Per-user enablement: `IsEnabledLanguageProfile` যাচাই, দরকার হলে `EnableLanguageProfile` — machine registration, enablement, default তিনটি আলাদা অবস্থা।
+- Default TIP: `InstallLayoutOrTip` + `ILOT_DEFPROFILE` / `SetDefaultLayoutOrTip`, কিন্তু state-aware — Suborno ইতিমধ্যে default হলে rewrite নয় (পুরো user input configuration পুনর্লেখার ঝুঁকি এড়াতে, Keyman সতর্কতা); আগের default capture করে uninstall-এ restore।
+- `TF_IPPMF_FORSESSION` নিয়মিত নয়: শুধু `GetActiveProfile` diagnosis-এ Suborno active না থাকলে controlled session repair। App switch/layout switch-এ profile cycle বা FORSESSION চালানো হয় না।
+- Diagnostic: `DiagnoseActiveKeyboardProfile()` — SubornoActive / OtherProfileActive / NoActiveProfile / QueryFailed, অন্য profile হলে type/LANGID/CLSID/ProfileGUID/flags log। Case A (অন্য profile) = TIP selection সমস্যা; Case B (Suborno active তবু Roman) = key-event/composition সমস্যা, default repair-এ সারবে না।
+- Focus synchronization: `ITfKeyEventSink::OnSetFocus(TRUE)`, document-manager `OnSetFocus`, `OnSetThreadFocus` — প্রতিটিতে `ReloadSettings` দিয়ে সর্বশেষ internal layout/mode load।
+- Registry notification: প্রতি TSF instance-এ `RegNotifyChangeKeyValue(HKCU\Software\Suborno)` watcher thread; thread শুধু message-only window-তে `PostMessage` করে, `ReloadSettings` চলে owning TSF thread-এ — watcher COM/engine ছোঁয় না। Top Bar বদল HKCU + broadcast notify দিয়েই পৌঁছায়।
+- নিষিদ্ধ পথ অপরিবর্তিত: `WM_INPUTLANGCHANGEREQUEST` দিয়ে TIP activate নয়, `hklSubstitute` identity নয়, `hkl == NULL`-এ return নয়, hook/injection নয়।
+- Indicator: legacy language bar লুকানো আর modern taskbar Input Indicator আলাদা; official নিশ্চয়তা নেই, আসল PC screenshot-ই প্রমাণ।
+- Acceptance: per-app TRUE readback, fresh Notepad/WordPad/Chrome/Explorer-এ exact বাংলা, English mode-এ Roman, পাঁচ layout-এ একই CLSID/ProfileGUID, restart persistence, uninstall restore — CI সবুজের পর আসল PC test-ই শেষ প্রমাণ।
