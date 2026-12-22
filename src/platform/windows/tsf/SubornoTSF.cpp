@@ -106,10 +106,18 @@ void TraceTsfActivation(const char *phase, HRESULT result = S_OK, WPARAM key = 0
   if (diagnosticPath.empty())
     return;
 
-  char line[256]{};
-  const int lineLength =
-      std::snprintf(line, sizeof(line), "%s hr=0x%08lX key=0x%08llX\n", phase,
-                    static_cast<unsigned long>(result), static_cast<unsigned long long>(key));
+  // Forensic identity: pid/tid prove WHICH process/thread this callback ran
+  // in (e.g. inside a fresh WordPad process vs a helper/verifier process).
+  // layout/mode are separate state: CurrentLayout selects the internal
+  // layout, ImeEnabled is the Bangla/English mode. Opt-in only via
+  // SUBORNO_TSF_DIAGNOSTICS; no keystroke content is recorded, only the VK.
+  char line[384]{};
+  const int lineLength = std::snprintf(
+      line, sizeof(line), "%s pid=%lu tid=%lu layout=%lu imeEnabled=%d hr=0x%08lX key=0x%08llX\n",
+      phase, static_cast<unsigned long>(GetCurrentProcessId()),
+      static_cast<unsigned long>(GetCurrentThreadId()),
+      static_cast<unsigned long>(g_currentLayout.load()), g_isImeEnabled.load() ? 1 : 0,
+      static_cast<unsigned long>(result), static_cast<unsigned long long>(key));
   if (lineLength <= 0 || static_cast<size_t>(lineLength) >= sizeof(line))
     return;
 
@@ -915,6 +923,8 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
   size_t candIdx = 0;
   const KeyAction action = ClassifyKeyDown(pContext, wParam, ch, candIdx);
   *pIsEaten = (action != KeyAction::None) ? TRUE : FALSE;
+  TraceTsfActivation(*pIsEaten ? "OnKeyDown eaten" : "OnKeyDown passed", *pIsEaten ? S_OK : S_FALSE,
+                     wParam);
 
   switch (action) {
   case KeyAction::ToggleIme:
@@ -1636,8 +1646,12 @@ bool SubornoTSF::InitKeyEventSink() {
       !pMgr) {
     return false;
   }
+  // fForeground=TRUE (Microsoft SampleIME does the same): a foreground sink
+  // receives all keyboard events; a non-foreground sink only preserved keys
+  // and events over its own owned text, which would silently break typing.
   const HRESULT hr =
       pMgr->AdviseKeyEventSink(tfClientId_, static_cast<ITfKeyEventSink *>(this), TRUE);
+  TraceTsfActivation("AdviseKeyEventSink foreground=TRUE", hr, static_cast<WPARAM>(tfClientId_));
   pMgr->Release();
   return SUCCEEDED(hr);
 }

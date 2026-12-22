@@ -6,6 +6,7 @@
 // registry value; the legacy per-layout GUIDs (...E502-...E505) are rejected.
 #include "../../src/platform/windows/tsf/Globals.h"
 #include <array>
+#include <cstdint>
 #include <cwchar>
 #include <iostream>
 #include <iterator>
@@ -99,8 +100,10 @@ int wmain(int argc, wchar_t **argv) {
   const bool verifyActiveProfile = argc == 3 && std::wcscmp(argv[1], L"--verify-active") == 0;
   DWORD holdMilliseconds = 0;
   if (!verifyActiveProfile && !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
-    std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} [--hold-ms 1000..300000]\n"
-               << L"       SubornoTsfProfileActivate.exe --verify-active {PROFILE-GUID}\n";
+    std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} "
+                  L"[--hold-ms 1000..300000]\n"
+               << L"       SubornoTsfProfileActivate.exe --verify-active "
+                  L"{PROFILE-GUID}\n";
     return 2;
   }
 
@@ -123,7 +126,8 @@ int wmain(int argc, wchar_t **argv) {
   if (!IsEqualGUID(guid, suborno::tsf::GuidProfileSuborno)) {
     if (IsLegacyProfileGuid(guid)) {
       std::wcerr << L"FAIL: legacy per-layout Suborno profile GUID; only the single "
-                    L"Suborno profile (...E501) exists, layouts come from the registry.\n";
+                    L"Suborno profile (...E501) exists, layouts come from the "
+                    L"registry.\n";
     } else {
       std::wcerr << L"FAIL: unknown Suborno profile.\n";
     }
@@ -143,7 +147,8 @@ int wmain(int argc, wchar_t **argv) {
                           IID_ITfInputProcessorProfileMgr,
                           reinterpret_cast<void **>(&profileManager));
     if (FAILED(hr) || !profileManager) {
-      std::wcerr << L"FAIL: could not create ITfInputProcessorProfileMgr for read-only "
+      std::wcerr << L"FAIL: could not create ITfInputProcessorProfileMgr for "
+                    L"read-only "
                     L"verification; HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(hr) << L"\n";
       if (profileManager)
@@ -174,7 +179,8 @@ int wmain(int argc, wchar_t **argv) {
                       static_cast<int>(std::size(actualProfileGuid)));
       StringFromGUID2(activeProfile.catid, actualCategory,
                       static_cast<int>(std::size(actualCategory)));
-      std::wcerr << L"FAIL: the single Suborno profile is not the active keyboard profile. "
+      std::wcerr << L"FAIL: the single Suborno profile is not the active "
+                    L"keyboard profile. "
                     L"Query HRESULT=0x"
                  << std::hex << static_cast<unsigned long>(queryResult)
                  << L"; actual profile type=0x" << activeProfile.dwProfileType << L"; LANGID=0x"
@@ -185,15 +191,39 @@ int wmain(int argc, wchar_t **argv) {
       return 1;
     }
 
-    std::wcout << L"[PASS] Active keyboard profile verified: Suborno (single profile)"
+    // Forensic identity: GetActiveProfile reports the CALLING thread's
+    // profile. This verifier is a separate process, so this PASS proves
+    // only the verifier/default state, never a target app's TSF thread.
+    HWND foreground = GetForegroundWindow();
+    DWORD foregroundPid = 0;
+    const DWORD foregroundTid =
+        foreground ? GetWindowThreadProcessId(foreground, &foregroundPid) : 0;
+    wchar_t clsidText[40]{};
+    wchar_t profileText[40]{};
+    StringFromGUID2(activeProfile.clsid, clsidText, static_cast<int>(std::size(clsidText)));
+    StringFromGUID2(activeProfile.guidProfile, profileText,
+                    static_cast<int>(std::size(profileText)));
+    std::wcout << L"[DIAG] verifierPid=" << std::dec << GetCurrentProcessId() << L" verifierTid="
+               << GetCurrentThreadId() << L" foregroundHwnd=0x" << std::hex
+               << reinterpret_cast<uintptr_t>(foreground) << L" foregroundPid=" << std::dec
+               << foregroundPid << L" foregroundTid=" << foregroundTid << L" hr=0x" << std::hex
+               << static_cast<unsigned long>(queryResult) << L" type=0x"
+               << activeProfile.dwProfileType << L" langid=0x" << activeProfile.langid << L" clsid="
+               << clsidText << L" profileGuid=" << profileText << L" flags=0x"
+               << activeProfile.dwFlags << L"\n";
+    std::wcout << L"[PASS] Verifier-thread active profile is Suborno (single "
+                  L"profile); this does NOT prove any target app thread"
                << L"; LANGID=0x0409; flags=0x" << std::hex << activeProfile.dwFlags << L"\n";
     CoUninitialize();
     return 0;
   }
 
   const suborno::engine::LayoutId layout = ReadLayoutFromRegistry();
-  // Mirror the Top Bar layout switch: refresh an already-active single
-  // profile so running apps re-read the registry layout.
+  // Mirror the Top Bar layout switch. Since the P0 session/layout
+  // separation this never runs TF_IPPMF_FORSESSION: it persists nothing
+  // itself, ensures per-user enablement and the default TIP, and leaves
+  // already-open application threads on their current input method.
+  // Fresh application threads started afterwards inherit the default.
   hr = suborno::tsf::ActivateLayoutProfile(layout, true, true);
   if (hr != S_OK) {
     std::wcerr << L"FAIL: activation HRESULT=0x" << std::hex << static_cast<unsigned long>(hr)
@@ -202,7 +232,8 @@ int wmain(int argc, wchar_t **argv) {
     return 1;
   }
 
-  std::wcout << L"PASS: single Suborno profile activated session-wide; LANGID=0x0409; "
+  std::wcout << L"PASS: single Suborno profile enabled and default TIP ensured "
+                L"(existing app threads not switched); LANGID=0x0409; "
                 L"registry LayoutId="
              << static_cast<unsigned long>(layout) << L"\n";
   if (holdMilliseconds != 0) {

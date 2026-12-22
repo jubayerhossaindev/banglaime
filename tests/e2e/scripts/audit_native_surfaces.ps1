@@ -321,9 +321,14 @@ function Get-OutsideMenuPoint($receiverWindow,[int]$processId){
 }
 function Close-MenusBestEffort([int]$processId){
  try{
-  if(@(Get-MenuWindows $processId).Count){
+  # A foreign context menu (e.g. Notepad's, opened by the outside
+  # right-click under test) can swallow the first Escape, so repeat
+  # until the themed menu is actually gone instead of assuming one
+  # Escape reached it. Cleanup only; assertions are unchanged.
+  foreach($attempt in 1..3){
+   if(-not @(Get-MenuWindows $processId).Count){return}
    [BanglaAuditNative]::PressKey(0x1B)
-   Wait-NoMenu $processId
+   try{Wait-NoMenu $processId;return}catch{Start-Sleep -Milliseconds 200}
   }
  }catch{Write-Verbose -Message ("Best-effort menu cleanup failed: "+$_.Exception.Message)}
 }

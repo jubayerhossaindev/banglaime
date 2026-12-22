@@ -1201,10 +1201,37 @@ function Test-WordPad([string]$wordPadExe) {
     return "BLOCKED"
   }
   foreach($p in @($profiles) + @(Get-FullSentenceProfiles $profiles)) {
+    # Fresh-process proof: no pre-existing WordPad may survive into this leg,
+    # otherwise its old thread (possibly US keyboard) invalidates the test.
+    Get-Process wordpad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-WordPad-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".rtf")
-    $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }"
+    # Bengali-capable font so glyph rendering (tofu) is not confused with
+    # typing failure; acceptance is still the exact Unicode codepoint
+    # readback below, never the rendered glyphs.
+    $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Nirmala UI;}{\f1 Calibri;}}\f0\fs22 }"
     [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
     $leaf=[IO.Path]::GetFileName($file)
+    # Activate BEFORE WordPad starts. Ordinary layout selection must never
+    # run TF_IPPMF_FORSESSION (P0 session/layout separation), so it cannot
+    # switch an already-open WordPad thread away from the US keyboard; it
+    # only persists the internal layout and ensures Suborno is the default
+    # TIP. A fresh WordPad thread started afterwards inherits that default.
+    # The read-only verifier runs in its own fresh process, so its PASS
+    # describes the default/session state, not WordPad's thread; the exact
+    # typed-text readback below is the WordPad-thread proof.
+    Activate-Profile $p
+    # Bangla MODE is separate from layout selection: assert both.
+    $modeSettings = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name CurrentLayout,ImeEnabled -ErrorAction Stop
+    if([int]$modeSettings.ImeEnabled -ne 1) { throw "Bangla mode (ImeEnabled) is not ON for WordPad $($p.Name)." }
+    if([int]$modeSettings.CurrentLayout -ne [int]$p.LayoutId) { throw "CurrentLayout $($modeSettings.CurrentLayout) does not match $($p.Name) LayoutId $($p.LayoutId)." }
+    Write-Host "[PASS] Default single Suborno profile verified before fresh WordPad start for layout $($p.Name); Bangla mode ImeEnabled=1 asserted separately."
+    # Opt-in DLL diagnostics inherited by the fresh WordPad process, so the
+    # ActivateEx/key-event evidence comes from INSIDE WordPad (pid/tid),
+    # not from an external verifier thread.
+    $script:TsfDiagnosticsPath = Join-Path $env:RUNNER_TEMP "suborno-tsf-diagnostics.log"
+    Remove-Item -LiteralPath $script:TsfDiagnosticsPath -Force -ErrorAction SilentlyContinue
+    $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
     $startedAt=Get-Date
     $startedProcess=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34) -PassThru
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
@@ -1222,20 +1249,29 @@ function Test-WordPad([string]$wordPadExe) {
       throw "WordPad main window was not found for $leaf. Processes: $processDiagnostics"
     }
     try {
-      Activate-Profile $p
-
-      # Activate-Profile returns only after the read-only active-profile query succeeds.
-      Write-Host "[PASS] WordPad active single Suborno profile verified for layout $($p.Name)."
-
-      # Re-focus WordPad after activation so the real keyboard input is sent
-      # to the intended document window, not to the activation helper.
+      # Focus WordPad so the real keyboard input is sent to the intended
+      # document window.
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 250
+      $diagSettings = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name CurrentLayout,ImeEnabled -ErrorAction SilentlyContinue
+      Write-Host ("[DIAG] WordPad $($p.Name): startedPid=$($startedProcess.Id) wordpadPid=$($window.Id) foregroundPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) CurrentLayout=$($diagSettings.CurrentLayout) ImeEnabled=$($diagSettings.ImeEnabled) verifierNote=external-verifier-PASS-does-not-prove-this-thread")
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
       $actual = Read-WordPadDocumentText $file
       $actualText = $actual.TrimEnd([char]13,[char]10,[char]7)
+      # Inside-WordPad DLL evidence (ActivateEx/AdviseKeyEventSink/key
+      # events with pid/tid/layout/mode), printed before the assertion so
+      # a failure still leaves the forensic trail in the job log.
+      if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+        Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue |
+          Where-Object { $_ -like "*pid=$($window.Id) *" } |
+          Select-Object -Last 40 |
+          ForEach-Object { Write-Host "[TSF-DIAG] $_" }
+      } else {
+        Write-Host "[TSF-DIAG] no DLL diagnostics file; Suborno ActivateEx inside WordPad pid=$($window.Id) is UNVERIFIED"
+      }
+      Write-Host ("[DIAG] WordPad $($p.Name) readback codepoints: " + (Get-CodepointList $actualText))
       Assert-ExactTypedText "WordPad $($p.Name)" $p.Expected $actualText
       $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
       Write-Host "[PASS] WordPad - $($p.Name)"

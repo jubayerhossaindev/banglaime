@@ -86,6 +86,15 @@
 - `SPI_GET/SETSYSTEMLANGUAGEBAR` legacy bar চালু/বন্ধ করে।
 - Registry assert `ShowStatus=3`, legacy language-bar state, আর আসল taskbar Input Indicator — তিনটি পৃথক বিষয়, পৃথকভাবে যাচাই করতে হবে। CI-তে registry assert + taskbar crop screenshot দুটোই evidence; কোনোটাই একা প্রমাণ নয়, আসল PC screenshot-ই শেষ যাচাই।
 
+### Windows 11-এ indicator নেই, Windows 10-এ আছে — কেন (২০২৬-১২-২২ পর্যবেক্ষণ)
+
+- পর্যবেক্ষণ: Windows 11-এ taskbar ENG indicator দেখা যায়নি, Windows 10-এ দেখা গেছে। এটি Windows version-এর নিশ্চিত নিয়ম নয়; Suborno code দুই জায়গায় আলাদা নয় — পার্থক্য Windows Shell (Explorer taskbar)-এর implementation, user setting, আর enabled input method তালিকায়।
+- দুটি আলাদা surface: (ক) modern taskbar Input Indicator / Input Switcher, (খ) legacy desktop Language Bar। Microsoft-এর নথি অনুযায়ী `SPI_SETSYSTEMLANGUAGEBAR` শুধু legacy language bar চালু/বন্ধ করে, Input Switcher-এ এর কোনো প্রভাব নেই — https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow
+- সম্ভাব্য ব্যাখ্যা (evidence ছাড়া চূড়ান্ত নয়): Windows 11-এ legacy desktop language bar চালু + `ShowStatus=3` (Hidden) থাকলে modern Input Indicator চাপা পড়ে, তাই ENG দেখা যায় না। Windows 10-এ Input Indicator আলাদা system-icon setting; পুরনো Shell legacy Hidden সত্ত্বেও ENG দেখাতে পারে, বিশেষ করে US keyboard + Suborno — দুটি input method enabled থাকলে। Microsoft Support অনুযায়ী দুই বা তার বেশি keyboard layout enabled হলে language bar সাধারণত আসে; hidden থাকলে বা একটিমাত্র layout থাকলে দেখা যায় না — https://support.microsoft.com/en-us/topic/1c2242c0-fe15-4bc3-99bc-535de6f4f258
+- Configuration পার্থক্যও কারণ হতে পারে: Windows 11 machine-এ Input Indicator toggle বন্ধ, desktop language bar চালু, অথবা কার্যত একটিমাত্র switchable item; Windows 10 PC-তে US + Suborno দুটোই enabled এবং indicator চালু। শুধু "Windows 10/11" নাম দিয়ে সিদ্ধান্ত নয় — build নম্বর, `ShowStatus`, legacy bar on/off, Input Indicator toggle, enabled input method তালিকা — এই snapshot ছাড়া কারণ প্রমাণিত নয়।
+- CI সতর্কতা: GitHub `windows-latest` = Windows Server 2025, `windows-2022` = Windows Server 2022 — কোনোটাই consumer Windows 11/10 নয়। Artifact video-তে indicator না থাকা consumer Windows 11-এর প্রমাণ নয়, আর Windows 10-এ ENG থাকলে সেই FAIL Windows 11/CI PASS দিয়ে ঢাকা যাবে না।
+- Acceptance: Windows 10 ও Windows 11 — দুটোতেই আলাদা করে আসল taskbar screenshot + উপরের setting snapshot লাগবে। একটিতে indicator থাকলে indicator requirement সেই version-এ FAIL হিসেবেই থাকবে।
+
 ### CI ফাঁক কেন হয়েছিল, এখন কীভাবে বন্ধ
 
 - আগে CI runner-এ per-app mode বন্ধ ছিল; test শুধু global mode প্রমাণ করত।
@@ -345,3 +354,31 @@ Neither mechanism provides arbitrary foreground-application-only activation from
 
 ### Configuration terminology
 Use "complete captured classic LANGID/KLID/TIP configuration" instead of "complete Windows input configuration" until BCP-47 and transient-profile preservation are fully verified. BCP-47 preservation remains a production blocker.
+
+## FORENSIC — FALSE PASS CORRECTION (২০২৬-১২-২২ ১৮:৫৬ নির্দেশ)
+
+### False PASS শৃঙ্খল (Case A, প্রমাণিত কাঠামো)
+
+- WordPad আগে খোলা হয়েছিল, activation পরে; P0 design-এ layout বাছাই আগে থেকে খোলা app-এর thread বদলায় না, তাই WordPad thread US keyboard-এ ছিল, output ASCII `ami`।
+- Verifier আলাদা fresh process-এ `GetActiveProfile()` চালাত; সেটি calling thread-এর profile ফেরত দেয়, target app-এর নয়। নতুন process default Suborno দিয়ে শুরু বলে PASS, কিন্তু WordPad thread-এর প্রমাণ নয়। Microsoft Q&A (৩ আগস্ট ২০২৬) অনুযায়ী standalone executable থেকে `GetActiveProfile()` নিজের thread-এর profile দিতে পারে, `AttachThreadInput()` দিয়েও TSF context নির্ভরযোগ্যভাবে bridge হয় না।
+- সংশোধন: verifier এখন `[DIAG] verifierPid/verifierTid/foregroundHwnd/foregroundPid/foregroundTid/hr/type/langid/clsid/profileGuid/flags` ছাপে এবং PASS লাইনে স্পষ্ট লেখে target app thread প্রমাণ হয় না। আসল প্রমাণ: fresh WordPad process-এর ভেতর থেকে Suborno DLL-এর `ActivateEx`/`AdviseKeyEventSink`/key-event diagnostic (pid/tid/layout/imeEnabled), opt-in `SUBORNO_TSF_DIAGNOSTICS` env দিয়ে, normal use-এ বন্ধ, keystroke content record হয় না।
+
+### Case A / B / C আলাদা
+
+- **Case A (false PASS):** verifier ভুল thread-এ। Fix instrumentation + default setup-এর পর fresh WordPad, আগের সব WordPad instance বন্ধ, fresh PID record, default-only leg-এ `TF_IPPMF_FORSESSION` সম্পূর্ণ বন্ধ।
+- **Case B (Suborno active, Roman):** key-event sink audit — `SubornoTSF.cpp` `InitKeyEventSink()` exact `tfClientId_`, `fForeground=TRUE` (Microsoft SampleIME-এর মতো), HRESULT trace; `OnTestKeyDown`/`OnKeyDown` eaten/passed + VK + layout + mode trace। Bangla mode (`ImeEnabled`) আর layout (`CurrentLayout`) আলাদা assertion; Avro selected মানেই Bangla mode ON নয়।
+- **Case C (candidate বাংলা, committed ভুল/tofu):** saved Unicode codepoint-ই সিদ্ধান্ত। Codepoint বাংলা কিন্তু বাক্স দেখালে font rendering সমস্যা; ASCII `ami` হলে typing সমস্যা। WordPad test RTF এখন Nirmala UI font ব্যবহার করে, readback codepoint log হয়।
+
+### তিনটি আলাদা acceptance
+
+- Typing acceptance: fresh WordPad/Chrome/Notepad exact Unicode readback (পূর্ণ বাক্য "আমার সোনার বাংলা আমি তোমায় ভালোবাসি"), FORSESSION ছাড়া default-only।
+- Font/rendering acceptance: codepoint ঠিক + Bengali-capable font-এ glyph; tofu typing FAIL নয়, আবার glyph দেখা typing PASS-ও নয়।
+- Indicator acceptance: Server 2022 ENG visible = FAIL, Server 2025 ENG নেই = ওই environment-এই সীমাবদ্ধ, consumer Windows 10/11 আলাদা screenshot ছাড়া সাধারণ দাবি নয়।
+
+### আগে থেকে খোলা app
+
+Default বদলালে existing thread বদলায় না। পথ: app reopen, Win+Space, অথবা স্পষ্ট সম্মতিসহ labelled whole-desktop command (সতর্কতা: বর্তমান desktop-এর সব thread প্রভাবিত হয়)। Ordinary layout selection-এ session activation কখনো নয়।
+
+### Success criteria
+
+Fresh WordPad default-only PASS (session activation ছাড়া), fresh Chrome/Notepad আলাদা PASS, external verifier দিয়ে false target PASS অসম্ভব, পাঁচ layout-এ একই CLSID/ProfileGUID, তারপর আসল PC test বাধ্যতামূলক। এই প্রমাণ ছাড়া merge/সফল দাবি নয়।

@@ -367,6 +367,28 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
   switch (msg) {
   case WM_MOUSEACTIVATE:
     return lvl->depth == 0 ? MA_ACTIVATE : MA_NOACTIVATE;
+  case WM_ACTIVATE:
+    // Outside-click dismissal must not depend solely on the 20 ms
+    // GetAsyncKeyState poll in Track(): a short synthetic (or fast
+    // physical) right-click can press and release between polls, and
+    // the receiver's context menu then swallows the cleanup Escape,
+    // cascading into the next scenario. Like native menus, dismiss
+    // deterministically when activation leaves every menu level.
+    if (LOWORD(wParam) == WA_INACTIVE) {
+      const HWND other = reinterpret_cast<HWND>(lParam);
+      bool otherIsMenu = false;
+      for (const auto &level : st.levels) {
+        if (level && level->hwnd == other) {
+          otherIsMenu = true;
+          break;
+        }
+      }
+      if (!otherIsMenu) {
+        st.running = false;
+        st.restoreForegroundOnDismiss = false;
+      }
+    }
+    return 0;
   case WM_KEYDOWN:
     // Focus moves to the deepest level when a submenu opens from the
     // keyboard, so keys can arrive at any level (BUG-008).
@@ -593,9 +615,17 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
 
   MSG msg{};
   while (st.running && GetMessageW(&msg, nullptr, 0, 0) > 0) {
-    const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-    const bool rightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
-    if ((leftDown && !st.prevLeftDown) || (rightDown && !st.prevRightDown)) {
+    // The low bit reports a press since the previous call, so a click
+    // that starts and ends between two polls still registers as an
+    // edge. Track() primed both keys before the loop, so the opening
+    // click cannot produce a stale edge here.
+    const SHORT leftState = GetAsyncKeyState(VK_LBUTTON);
+    const SHORT rightState = GetAsyncKeyState(VK_RBUTTON);
+    const bool leftDown = (leftState & 0x8000) != 0;
+    const bool rightDown = (rightState & 0x8000) != 0;
+    const bool leftEdge = (leftDown && !st.prevLeftDown) || (leftState & 0x0001) != 0;
+    const bool rightEdge = (rightDown && !st.prevRightDown) || (rightState & 0x0001) != 0;
+    if (leftEdge || rightEdge) {
       POINT pt{};
       GetCursorPos(&pt);
       if (!IsPointInAnyMenu(st, pt)) {
