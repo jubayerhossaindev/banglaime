@@ -91,62 +91,47 @@ HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
   return hr;
 }
 
-// Best-effort: ask the foreground window to switch to the Suborno profile.
-// ActivateProfile(TF_IPPMF_FORSESSION) alone does not change the input
-// method of an already-running foreground app in per-app input-method mode;
-// WM_INPUTLANGCHANGEREQUEST is the documented way to request the switch in
-// that window's thread (Microsoft Learn: it is posted to the window with
-// the focus, and DefWindowProc activates the new input locale). Failures
-// here must not fail the activation itself: the session profile is already
-// active and the next focus change retries.
-void RequestForegroundProfileActivation(ITfInputProcessorProfileMgr *manager) noexcept {
-  // TF_INPUTPROCESSORPROFILE::hkl is NULL for a text service (Microsoft
-  // Learn); the handle that identifies the profile to the legacy input
-  // locale machinery is hklSubstitute, the US keyboard layout this profile
-  // was registered with. Reading .hkl here made this function return
-  // before posting anything, so per-app threads kept the US keyboard
-  // (Explorer rename typed Bangla because that thread already had the
-  // profile, while Notepad/WordPad/Chrome stayed Roman).
-  HKL profileHkl = nullptr;
-  TF_INPUTPROCESSORPROFILE activeProfile{};
-  if (manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile) == S_OK &&
-      IsEqualCLSID(activeProfile.clsid, SubornoTSFCLSID) &&
-      IsEqualGUID(activeProfile.guidProfile, GuidProfileSuborno)) {
-    profileHkl = activeProfile.hklSubstitute;
+// Best-effort: make Suborno the user's default input method so a newly
+// started app thread begins on the Suborno profile even in per-app
+// input-method mode. ActivateProfile(TF_IPPMF_FORSESSION) alone does not
+// reach a thread that per-app mode starts on the default input method, and
+// WM_INPUTLANGCHANGEREQUEST cannot name this TIP: a text service has no HKL
+// (TF_INPUTPROCESSORPROFILE::hkl is NULL, Microsoft Learn) and its
+// hklSubstitute is the plain US layout, so posting that HKL selects the US
+// keyboard, not Suborno (CI per-app Notepad typed Roman "bangla").
+// Microsoft's IME guidance is to call InstallLayoutOrTip to add the IME to
+// the user-enabled input methods; SetDefaultLayoutOrTip (same input.dll)
+// then makes it the default a new app thread starts with. Bangla/English
+// stays an internal mode, so defaulting to Suborno does not force Bangla
+// typing. Failures must not fail activation itself.
+void EnsureSubornoIsDefaultTip() noexcept {
+  using LayoutOrTipFn = BOOL(WINAPI *)(LPCWSTR, DWORD);
+  const HMODULE inputDll = LoadLibraryExW(L"input.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (inputDll == nullptr) {
+    return;
   }
-  if (profileHkl == nullptr) {
-    TF_INPUTPROCESSORPROFILE profile{};
-    if (SUCCEEDED(manager->GetProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
-                                      SubornoTSFCLSID, GuidProfileSuborno, nullptr, &profile))) {
-      profileHkl = profile.hklSubstitute;
+  const auto installLayoutOrTip =
+      reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
+  const auto setDefaultLayoutOrTip =
+      reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "SetDefaultLayoutOrTip"));
+  if (installLayoutOrTip != nullptr && setDefaultLayoutOrTip != nullptr) {
+    std::array<wchar_t, 64> clsidText{};
+    std::array<wchar_t, 64> profileText{};
+    if (StringFromGUID2(SubornoTSFCLSID, clsidText.data(), static_cast<int>(clsidText.size())) > 0 &&
+        StringFromGUID2(GuidProfileSuborno, profileText.data(),
+                        static_cast<int>(profileText.size())) > 0) {
+      std::array<wchar_t, 160> tip{};
+      // Format per Microsoft Learn IME requirements:
+      // "<LangID>:{CLSID}{ProfileGUID}".
+      const int written = _snwprintf_s(tip.data(), tip.size(), _TRUNCATE, L"%04X:%s%s",
+                                       TEXTSERVICE_LANGID, clsidText.data(), profileText.data());
+      if (written > 0) {
+        installLayoutOrTip(tip.data(), 0);
+        setDefaultLayoutOrTip(tip.data(), 0);
+      }
     }
   }
-  if (profileHkl == nullptr) {
-    return;
-  }
-
-  const HWND foreground = GetForegroundWindow();
-  if (foreground == nullptr) {
-    return;
-  }
-  DWORD foregroundProcessId = 0;
-  const DWORD foregroundThreadId = GetWindowThreadProcessId(foreground, &foregroundProcessId);
-  if (foregroundThreadId == 0 || foregroundProcessId == GetCurrentProcessId()) {
-    return;
-  }
-  // No GetKeyboardLayout early-out: the substitute HKL is the plain US
-  // layout, so it compares equal both when the US keyboard is active in
-  // that thread (the case that needs the request) and when Suborno is.
-  // Post to the focus window, as the system itself does; fall back to the
-  // foreground window when the thread reports no focus window yet.
-  HWND target = foreground;
-  GUITHREADINFO threadInfo{};
-  threadInfo.cbSize = sizeof(threadInfo);
-  if (GetGUIThreadInfo(foregroundThreadId, &threadInfo) && threadInfo.hwndFocus != nullptr) {
-    target = threadInfo.hwndFocus;
-  }
-  // Post, never send: a hung foreground app must not block the caller.
-  PostMessageW(target, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(profileHkl));
+  FreeLibrary(inputDll);
 }
 
 bool IsRegularFile(const std::wstring &path) noexcept {
@@ -218,7 +203,7 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
   hr = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
                                 GuidProfileSuborno, nullptr, kActivateFlags);
   if (SUCCEEDED(hr) && requestForegroundActivation) {
-    RequestForegroundProfileActivation(manager.get());
+    EnsureSubornoIsDefaultTip();
   }
   return hr;
 }
