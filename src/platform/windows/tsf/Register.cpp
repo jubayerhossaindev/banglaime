@@ -76,7 +76,7 @@ const std::array<GUID, 7> kDeclaredCategories = {
     GUID_TFCAT_TIP_KEYBOARD,
     GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
     GUID_TFCAT_TIPCAP_SECUREMODE,
-    GUID_TFCAT_TIPCAP_COMLESS,
+    GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
     GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
     GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
     GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
@@ -298,7 +298,7 @@ HRESULT RegisterProfiles() {
     hr = profileManager->RegisterProfile(
         SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno, kProfileDescription.data(),
         static_cast<ULONG>(kProfileDescription.size()), iconFile->c_str(),
-        static_cast<ULONG>(iconFile->size()), static_cast<ULONG>(-1), usKeyboard, 0, TRUE, 0);
+        static_cast<ULONG>(iconFile->size()), static_cast<ULONG>(-1), usKeyboard, 0, FALSE, 0);
   }
   if (SUCCEEDED(hr)) {
     // Always enabled: Bangla/English is an internal mode (registry

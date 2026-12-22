@@ -803,6 +803,22 @@ bool EnsureSubornoProfileEnabledForUser() noexcept {
 // with GetActiveProfile. One retry covers a transient race with another
 // input-method switch; a still-mismatched active profile is reported as
 // failure instead of being claimed as activated.
+
+// P0 diagnostic: the actual ActivateProfile call, logged separately so
+// ActivateLayoutProfile timing is never mistaken for session activation.
+void LogActivateProfileCall(DWORD flags, HRESULT hr, int attempt) noexcept {
+  std::array<wchar_t, 256> message{};
+  _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+               L"Suborno P0DIAG ActivateProfile attempt=%d flags=0x%08lX langid=0x%04X "
+               L"hr=0x%08lX sOk=%d pid=%lu tid=%lu tick=%llu\n",
+               attempt, static_cast<unsigned long>(flags), TEXTSERVICE_LANGID,
+               static_cast<unsigned long>(hr), hr == S_OK ? 1 : 0,
+               static_cast<unsigned long>(GetCurrentProcessId()),
+               static_cast<unsigned long>(GetCurrentThreadId()),
+               static_cast<unsigned long long>(GetTickCount64()));
+  OutputDebugStringW(message.data());
+}
+
 HRESULT
 ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
   const LANGID currentLangId =
@@ -823,6 +839,7 @@ ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
   }
   HRESULT hr = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
                                         SubornoTSFCLSID, GuidProfileSuborno, nullptr, flags);
+  LogActivateProfileCall(flags, hr, 1);
   if (FAILED(hr)) {
     return hr;
   }
@@ -831,6 +848,7 @@ ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
   }
   hr = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
                                 GuidProfileSuborno, nullptr, flags);
+  LogActivateProfileCall(flags, hr, 2);
   if (FAILED(hr)) {
     return hr;
   }

@@ -1592,10 +1592,11 @@ function Test-PerAppForegroundActivation {
     return "BLOCKED"
   }
   $wordPadExe = Find-WordPadExe
+  $otherAppIsWordPad = [bool]$wordPadExe
   if(-not $wordPadExe) {
-    $report.Add("[BLOCKED] Per-app foreground activation: WordPad (the other foreground app) is not installed on this runner.")
-    Write-Warning "BLOCKED: WordPad unavailable for per-app foreground regression."
-    return "BLOCKED"
+    # Server 2025 has no WordPad: use a second Notepad as the other
+    # foreground app so the per-app gate never silently skips.
+    $wordPadExe = Join-Path $env:WINDIR "System32\notepad.exe"
   }
   $avro = $profiles | Where-Object { $_.Name -eq "Avro Phonetic" } | Select-Object -First 1
   $originalThreadLocal = $null
@@ -1630,15 +1631,19 @@ function Test-PerAppForegroundActivation {
     $report.Add("[PASS] Per-app input enabled via SPI_SETTHREADLOCALINPUTSETTINGS (persisted in UserPreferencesMask).")
 
     # Another app in the foreground first.
-    $wordPadFile = Join-Path $env:RUNNER_TEMP "Suborno-PerApp-Foreground.rtf"
-    [IO.File]::WriteAllText($wordPadFile, "{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }", [Text.Encoding]::ASCII)
+    $wordPadFile = Join-Path $env:RUNNER_TEMP $(if($otherAppIsWordPad) { "Suborno-PerApp-Foreground.rtf" } else { "Suborno-PerApp-Foreground.txt" })
+    if($otherAppIsWordPad) {
+      [IO.File]::WriteAllText($wordPadFile, "{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }", [Text.Encoding]::ASCII)
+    } else {
+      [IO.File]::WriteAllText($wordPadFile, "", [Text.UTF8Encoding]::new($false))
+    }
     $wordPadLeaf = [IO.Path]::GetFileName($wordPadFile)
     $startedAt = Get-Date
     $null = Start-Process -FilePath $wordPadExe -ArgumentList ([char]34 + $wordPadFile + [char]34) -PassThru
     $until = [DateTime]::UtcNow.AddSeconds(20); $wordPadWindow = $null
     do {
-      $wordPadWindow = Get-Process wordpad -ErrorAction SilentlyContinue |
-        Where-Object { $_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2) } |
+      $wordPadWindow = Get-Process $(if($otherAppIsWordPad) { "wordpad" } else { "notepad" }) -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2) -and ($otherAppIsWordPad -or $_.MainWindowTitle -like "*$wordPadLeaf*") } |
         Sort-Object StartTime -Descending | Select-Object -First 1
       if(-not $wordPadWindow) { Start-Sleep -Milliseconds 250 }
     } while(-not $wordPadWindow -and [DateTime]::UtcNow -lt $until)
@@ -1682,7 +1687,7 @@ function Test-PerAppForegroundActivation {
       throw "Per-app foreground activation failed: fresh Notepad typed '$($actual.TrimEnd())' instead of Bengali '$($avro.Expected.TrimEnd())' without layout re-selection."
     }
     Assert-LayoutRegistry $avro
-    $report.Add("[PASS] Per-app foreground activation ($legLabel leg): WordPad foreground, then fresh Notepad typed Bengali (Avro) on the single Suborno profile without re-selecting a layout.")
+    $report.Add("[PASS] Per-app foreground activation ($legLabel leg): other app foreground, then fresh Notepad typed exact Bengali (Avro) readback on the single Suborno profile without re-selecting a layout.")
     Write-Host "[PASS] Per-app foreground activation typed Bengali in fresh Notepad."
     return "PASS"
   } finally {
@@ -1692,7 +1697,7 @@ function Test-PerAppForegroundActivation {
         Stop-Process -Force -ErrorAction SilentlyContinue
     }
     if($wordPadLeaf) {
-      Get-Process wordpad -ErrorAction SilentlyContinue |
+      Get-Process wordpad,notepad -ErrorAction SilentlyContinue |
         Where-Object { $_.MainWindowTitle -like "*$wordPadLeaf*" } |
         Stop-Process -Force -ErrorAction SilentlyContinue
     }
@@ -2102,6 +2107,60 @@ public static class SubornoDefaultTipProbe {
   Set-ItemProperty -LiteralPath $key -Name "ImeEnabled" -Value 1 -Type DWord
   Start-SubornoTopbarHost
   Activate-Profile $avro
+  # Leg 9 (P0 acceptance): existing Notepad instance, Suborno selected,
+  # Bangla mode on, exact full sentence, no restart, no reopen, no manual
+  # input-method change during typing. The opt-in TSF diagnostic log must
+  # prove every stage INSIDE the Notepad process (pid match): active
+  # profile, g_isImeEnabled, compartment values, OnTestKeyDown/OnKeyDown
+  # eaten with classify reason, engine processed, composition, commit.
+  # Registry markers alone are not acceptance; exact Unicode readback is.
+  $p0File = Join-Path $env:RUNNER_TEMP "suborno-p0-existing-notepad.txt"
+  [IO.File]::WriteAllText($p0File, "", [Text.UTF8Encoding]::new($false))
+  $p0Leaf = [IO.Path]::GetFileName($p0File)
+  $p0Diag = Join-Path $env:RUNNER_TEMP "suborno-p0-tsf-diagnostics.log"
+  Remove-Item -LiteralPath $p0Diag -Force -ErrorAction SilentlyContinue
+  $env:SUBORNO_TSF_DIAGNOSTICS = $p0Diag
+  $null = Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $p0File + [char]34)
+  try {
+    $p0Until = [DateTime]::UtcNow.AddSeconds(20); $p0Window = $null
+    do {
+      $p0Window = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$p0Leaf*" } |
+        Select-Object -First 1
+      if(-not $p0Window) { Start-Sleep -Milliseconds 250 }
+    } while(-not $p0Window -and [DateTime]::UtcNow -lt $p0Until)
+    if(-not $p0Window) { throw "P0 leg 9: existing Notepad window was not found." }
+    Start-Sleep -Seconds 1
+    [SubornoPhysicalKeyboard]::ClickClientCenter($p0Window.MainWindowHandle)
+    Start-Sleep -Milliseconds 500
+    Type-Text $script:FullSentenceInput
+    [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
+    Start-Sleep -Milliseconds 500
+    $p0Actual = [IO.File]::ReadAllText($p0File)
+    $p0Lines = @()
+    if(Test-Path -LiteralPath $p0Diag) {
+      $p0Lines = @(Get-Content -LiteralPath $p0Diag -ErrorAction SilentlyContinue |
+        Where-Object { $_ -like "*pid=$($p0Window.Id) *" })
+      $p0Lines | Select-Object -Last 60 | ForEach-Object { Write-Host "[P0-TSF-DIAG] $_" }
+    }
+    if($p0Actual.TrimEnd() -cne $script:FullSentenceExpected.TrimEnd()) {
+      throw "P0 leg 9: existing Notepad typed '$($p0Actual.TrimEnd())' instead of exact Bengali '$($script:FullSentenceExpected.TrimEnd())'; stage log lines for pid=$($p0Window.Id): $($p0Lines.Count). See [P0-TSF-DIAG] lines for the failing stage."
+    }
+    foreach($stage in @("stage1-3","stage4-5 OnTestKeyDown eaten","stage4-5 OnKeyDown eaten","stage7 engine-processed","stage8 composition","stage8 commit")) {
+      if(-not ($p0Lines | Where-Object { $_ -like "*$stage*" } | Select-Object -First 1)) {
+        throw "P0 leg 9: diagnostic stage '$stage' missing inside Notepad pid=$($p0Window.Id); exact text passed but target-thread stage evidence is incomplete."
+      }
+    }
+    if($p0Lines | Where-Object { $_ -like "*REJECTED*ime-mode-off*" } | Select-Object -First 1) {
+      throw "P0 leg 9: a key was rejected with reason ime-mode-off inside Notepad pid=$($p0Window.Id) although Bangla mode was on."
+    }
+    $report.Add("[PASS] P0 existing-Notepad acceptance: exact full Bengali sentence without restart/reopen/manual switch; all 8 diagnostic stages proven inside Notepad pid=$($p0Window.Id).")
+  } finally {
+    Remove-Item Env:SUBORNO_TSF_DIAGNOSTICS -ErrorAction SilentlyContinue
+    Get-Process notepad -ErrorAction SilentlyContinue |
+      Where-Object { $_.MainWindowTitle -like "*$p0Leaf*" } |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
   return "PASS"
 }
 
@@ -2220,10 +2279,9 @@ try {
     $perAppStatus = Test-PerAppForegroundActivation -SessionRepair $false
     if($perAppStatus -eq "PASS") { $perAppStatus = Test-PerAppForegroundActivation -SessionRepair $true }
     if($perAppStatus -eq "BLOCKED") {
-      # BLOCKED (no WordPad / per-app setting unavailable) is recorded in
-      # the report above and must not be counted as PASS; a real typing
-      # mismatch inside the regression still throws and fails the run.
-      Write-Warning "Per-app foreground activation is BLOCKED on this runner; see report."
+      # BLOCKED is not acceptance PASS: the per-app regression is a
+      # required gate on this path, so a blocked leg fails the run.
+      throw "Per-app foreground activation is BLOCKED on this runner; acceptance requires PASS with exact readback. See report."
     } elseif($perAppStatus -ne "PASS") {
       throw "Per-app foreground activation returned $perAppStatus."
     }

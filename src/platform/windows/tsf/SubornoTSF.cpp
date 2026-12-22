@@ -92,10 +92,17 @@ private:
   GUID guid_{};
 };
 
-void TraceTsfActivation(const char *phase, HRESULT result = S_OK, WPARAM key = 0) {
-  // Resolve the opt-in diagnostic destination once. In normal installations
-  // this leaves the hot keyboard path with only a cached empty-string check.
-  static const std::wstring diagnosticPath = [] {
+void AppendDiagnosticText(const std::wstring &path, const std::string &text);
+std::string &DiagnosticBuffer() {
+  static std::string buffer;
+  return buffer;
+}
+SRWLOCK &DiagnosticBufferLock() {
+  static SRWLOCK lock = SRWLOCK_INIT;
+  return lock;
+}
+const std::wstring &DiagnosticPath() {
+  static const std::wstring path = [] {
     wchar_t logPath[MAX_PATH]{};
     const DWORD pathLength =
         GetEnvironmentVariableW(L"SUBORNO_TSF_DIAGNOSTICS", logPath, ARRAYSIZE(logPath));
@@ -103,6 +110,23 @@ void TraceTsfActivation(const char *phase, HRESULT result = S_OK, WPARAM key = 0
       return std::wstring{};
     return std::wstring(logPath, pathLength);
   }();
+  return path;
+}
+void FlushTsfDiagnostics() {
+  if (DiagnosticPath().empty())
+    return;
+  std::string flushText;
+  AcquireSRWLockExclusive(&DiagnosticBufferLock());
+  flushText.swap(DiagnosticBuffer());
+  ReleaseSRWLockExclusive(&DiagnosticBufferLock());
+  if (!flushText.empty())
+    AppendDiagnosticText(DiagnosticPath(), flushText);
+}
+
+void TraceTsfActivation(const char *phase, HRESULT result = S_OK, WPARAM key = 0) {
+  // Resolve the opt-in diagnostic destination once. In normal installations
+  // this leaves the hot keyboard path with only a cached empty-string check.
+  const std::wstring &diagnosticPath = DiagnosticPath();
   if (diagnosticPath.empty())
     return;
 
@@ -111,9 +135,14 @@ void TraceTsfActivation(const char *phase, HRESULT result = S_OK, WPARAM key = 0
   // layout/mode are separate state: CurrentLayout selects the internal
   // layout, ImeEnabled is the Bangla/English mode. Opt-in only via
   // SUBORNO_TSF_DIAGNOSTICS; no keystroke content is recorded, only the VK.
-  char line[384]{};
+  SYSTEMTIME now{};
+  GetLocalTime(&now);
+  char line[512]{};
   const int lineLength = std::snprintf(
-      line, sizeof(line), "%s pid=%lu tid=%lu layout=%lu imeEnabled=%d hr=0x%08lX key=0x%08llX\n",
+      line, sizeof(line),
+      "%04u-%02u-%02uT%02u:%02u:%02u.%03u %s pid=%lu tid=%lu layout=%lu imeEnabled=%d "
+      "hr=0x%08lX key=0x%08llX\n",
+      now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds,
       phase, static_cast<unsigned long>(GetCurrentProcessId()),
       static_cast<unsigned long>(GetCurrentThreadId()),
       static_cast<unsigned long>(g_currentLayout.load()), g_isImeEnabled.load() ? 1 : 0,
@@ -121,15 +150,122 @@ void TraceTsfActivation(const char *phase, HRESULT result = S_OK, WPARAM key = 0
   if (lineLength <= 0 || static_cast<size_t>(lineLength) >= sizeof(line))
     return;
 
-  HANDLE file = CreateFileW(diagnosticPath.c_str(), FILE_APPEND_DATA,
+  // Buffered: production keystrokes never do a synchronous file write.
+  // Lines accumulate in memory and flush at 8 KiB, on focus loss, and on
+  // Deactivate (FlushTsfDiagnostics). OutputDebugStringW mirrors every
+  // line for DebugView capture on a real PC without any file setup.
+  OutputDebugStringA(line);
+  std::string flushText;
+  AcquireSRWLockExclusive(&DiagnosticBufferLock());
+  DiagnosticBuffer().append(line, static_cast<size_t>(lineLength));
+  if (DiagnosticBuffer().size() >= 8192)
+    flushText.swap(DiagnosticBuffer());
+  ReleaseSRWLockExclusive(&DiagnosticBufferLock());
+  if (!flushText.empty())
+    AppendDiagnosticText(diagnosticPath, flushText);
+}
+
+void AppendDiagnosticText(const std::wstring &path, const std::string &text) {
+  HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                             OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (file == INVALID_HANDLE_VALUE)
     return;
   DWORD bytesWritten = 0;
-  WriteFile(file, line, static_cast<DWORD>(lineLength), &bytesWritten, nullptr);
+  WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &bytesWritten, nullptr);
   CloseHandle(file);
 }
+
+// Flush any buffered diagnostic lines (focus loss / Deactivate). The
+// buffer lives inside TraceTsfActivation; a zero-length marker line is
+// not emitted, flushing is driven by the size threshold plus this call
+// through a sentinel phase that forces the swap.
+
+// P0 stage 3 evidence: actual compartment values inside THIS process/thread,
+// read at key time. -1 = compartment absent/unreadable (GetValue not S_OK),
+// which is itself diagnostic: an absent OPENCLOSE reads as closed to TSF.
+long ReadCompartmentLong(IUnknown *object, TfClientId clientId, REFGUID guid) {
+  Compartment compartment(object, clientId, guid);
+  BOOL value = FALSE;
+  if (compartment.GetBool(value) != S_OK)
+    return -1;
+  return value ? 1 : 0;
+}
+
+} // namespace
+
+SubornoTSF::CompartmentSnapshot SubornoTSF::ReadCompartments(ITfContext *pContext) const {
+  CompartmentSnapshot snapshot;
+  if (pThreadMgr_) {
+    snapshot.openClose =
+        ReadCompartmentLong(pThreadMgr_, tfClientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
+    snapshot.conversion = ReadCompartmentLong(pThreadMgr_, tfClientId_,
+                                              GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION);
+  }
+  if (pContext) {
+    snapshot.disabled =
+        ReadCompartmentLong(pContext, tfClientId_, GUID_COMPARTMENT_KEYBOARD_DISABLED);
+    snapshot.emptyContext =
+        ReadCompartmentLong(pContext, tfClientId_, GUID_COMPARTMENT_EMPTYCONTEXT);
+  }
+  return snapshot;
+}
+
+void SubornoTSF::TraceKeyStage(const char *stage, ITfContext *pContext, WPARAM wParam,
+                               const char *detail) const {
+  const CompartmentSnapshot compartments = ReadCompartments(pContext);
+  // Registry vs memory vs compartment, side by side: persisted ImeEnabled
+  // never proves this instance's g_isImeEnabled or the compartment state.
+  DWORD registryImeEnabled = 0xFFFFFFFF;
+  DWORD registryBytes = sizeof(registryImeEnabled);
+  RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"ImeEnabled", RRF_RT_REG_DWORD, nullptr,
+               &registryImeEnabled, &registryBytes);
+  char phase[384]{};
+  std::snprintf(phase, sizeof(phase),
+                "%s detail=%s registryImeEnabled=%lu memoryImeEnabled=%d openClose=%ld "
+                "conversion=%ld disabled=%ld emptyContext=%ld composing=%d clientId=%lu "
+                "clsidData1=0x%08lX profileData1=0x%08lX langid=0x%04X",
+                stage, detail, static_cast<unsigned long>(registryImeEnabled),
+                g_isImeEnabled.load() ? 1 : 0, compartments.openClose, compartments.conversion,
+                compartments.disabled, compartments.emptyContext, IsComposing() ? 1 : 0,
+                static_cast<unsigned long>(tfClientId_),
+                static_cast<unsigned long>(SubornoTSFCLSID.Data1),
+                static_cast<unsigned long>(GuidProfileSuborno.Data1),
+                static_cast<unsigned>(TEXTSERVICE_LANGID));
+  TraceTsfActivation(phase, S_OK, wParam);
+}
+
+void SubornoTSF::TraceActiveProfileIdentity(const char *stage) const {
+  // Phase 3: complete active identity from THIS thread (the target
+  // context), never from a controller/verifier process.
+  ITfInputProcessorProfileMgr *manager = nullptr;
+  const HRESULT createResult =
+      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                       IID_ITfInputProcessorProfileMgr, reinterpret_cast<void **>(&manager));
+  if (FAILED(createResult) || !manager) {
+    TraceTsfActivation(stage, FAILED(createResult) ? createResult : E_NOINTERFACE);
+    return;
+  }
+  TF_INPUTPROCESSORPROFILE active{};
+  const HRESULT result = manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
+  manager->Release();
+  char phase[384]{};
+  std::snprintf(phase, sizeof(phase),
+                "%s getActiveProfile type=%lu langid=0x%04X clsidData1=0x%08lX "
+                "profileData1=0x%08lX flags=0x%08lX isSuborno=%d",
+                stage, static_cast<unsigned long>(active.dwProfileType),
+                static_cast<unsigned>(active.langid),
+                static_cast<unsigned long>(active.clsid.Data1),
+                static_cast<unsigned long>(active.guidProfile.Data1),
+                static_cast<unsigned long>(active.dwFlags),
+                (IsEqualCLSID(active.clsid, SubornoTSFCLSID) &&
+                 IsEqualGUID(active.guidProfile, GuidProfileSuborno))
+                    ? 1
+                    : 0);
+  TraceTsfActivation(phase, result);
+}
+
+namespace {
 
 std::wstring Utf8ToWide(std::string_view utf8) {
   const std::u16string u16 = suborno::engine::unicode::Utf8ToUtf16(utf8);
@@ -575,26 +711,26 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
   TraceTsfActivation(preservedKeyRegistered_ ? "InitPreservedKeys succeeded"
                                              : "InitPreservedKeys not preserved");
 
+  // Auxiliary only: failure must not kill typing (key sink already live).
   if (!InitActiveLanguageProfileNotifySink()) {
-    TraceTsfActivation("InitActiveLanguageProfileNotifySink failed", E_FAIL);
-    Deactivate();
-    return E_FAIL;
+    TraceTsfActivation("InitActiveLanguageProfileNotifySink failed (non-fatal)", E_FAIL);
+  } else {
+    TraceTsfActivation("InitActiveLanguageProfileNotifySink succeeded");
   }
-  TraceTsfActivation("InitActiveLanguageProfileNotifySink succeeded");
 
+  // Auxiliary only: failure must not kill typing (key sink already live).
   if (!InitThreadFocusSink()) {
-    TraceTsfActivation("InitThreadFocusSink failed", E_FAIL);
-    Deactivate();
-    return E_FAIL;
+    TraceTsfActivation("InitThreadFocusSink failed (non-fatal)", E_FAIL);
+  } else {
+    TraceTsfActivation("InitThreadFocusSink succeeded");
   }
-  TraceTsfActivation("InitThreadFocusSink succeeded");
 
+  // Auxiliary only: failure must not kill typing (key sink already live).
   if (!InitDisplayAttributeGuidAtom()) {
-    TraceTsfActivation("InitDisplayAttributeGuidAtom failed", E_FAIL);
-    Deactivate();
-    return E_FAIL;
+    TraceTsfActivation("InitDisplayAttributeGuidAtom failed (non-fatal)", E_FAIL);
+  } else {
+    TraceTsfActivation("InitDisplayAttributeGuidAtom succeeded");
   }
-  TraceTsfActivation("InitDisplayAttributeGuidAtom succeeded");
 
   if (!InitFunctionProvider()) {
     TraceTsfActivation("InitFunctionProvider failed", E_FAIL);
@@ -643,12 +779,17 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
     }
   });
 
+  TraceActiveProfileIdentity("stage1 ActivateEx");
+  TraceKeyStage("stage1-3 ActivateEx active-profile", nullptr, 0,
+                g_isImeEnabled.load() ? "imeEnabled-true" : "imeEnabled-FALSE");
+  SyncKeyboardOpenCloseCompartment();
   TraceTsfActivation("ActivateEx completed");
   return S_OK;
 }
 
 STDMETHODIMP SubornoTSF::Deactivate() {
   TraceTsfActivation("Deactivate called");
+  FlushTsfDiagnostics();
   StopSettingsWatcher();
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
@@ -725,6 +866,7 @@ STDMETHODIMP SubornoTSF::OnSetFocus(BOOL fForeground) {
   TraceTsfActivation(fForeground ? "OnSetFocus key sink foreground"
                                  : "OnSetFocus key sink background");
   if (!fForeground) {
+    FlushTsfDiagnostics();
     RequestSimpleCommit();
     showingNextWordPredictions_ = false;
     CandidateWindow::GetInstance().Hide();
@@ -821,11 +963,19 @@ bool SubornoTSF::IsToggleShortcut(WPARAM wParam) const {
 }
 
 SubornoTSF::KeyAction SubornoTSF::ClassifyKeyDown(ITfContext *pContext, WPARAM wParam,
-                                                  char &outAscii, size_t &outCandIdx) const {
+                                                  char &outAscii, size_t &outCandIdx,
+                                                  const char **outReason) const {
   outAscii = '\0';
   outCandIdx = 0;
-  if (IsKeyboardDisabled(pContext))
+  const auto reason = [outReason](const char *value) {
+    if (outReason)
+      *outReason = value;
+  };
+  reason("unclassified");
+  if (IsKeyboardDisabled(pContext)) {
+    reason("keyboard-disabled-or-empty-context");
     return KeyAction::None;
+  }
 
   if (IsToggleShortcut(wParam)) {
     return KeyAction::ToggleIme;
@@ -837,11 +987,14 @@ SubornoTSF::KeyAction SubornoTSF::ClassifyKeyDown(ITfContext *pContext, WPARAM w
 
   if (ctrl) {
     if (g_isImeEnabled.load() && wParam == VK_BACK && IsComposing()) {
+      reason("ctrl-backspace-cancel");
       return KeyAction::Cancel;
     }
+    reason("ctrl-chord");
     return KeyAction::None;
   }
   if (alt || !g_isImeEnabled.load()) {
+    reason(alt ? "alt-chord" : "ime-mode-off");
     return KeyAction::None;
   }
 
@@ -894,8 +1047,10 @@ SubornoTSF::KeyAction SubornoTSF::ClassifyKeyDown(ITfContext *pContext, WPARAM w
   const wchar_t wch = TranslateVirtualKey(static_cast<UINT>(wParam));
   if (wch >= 0x21 && wch <= 0x7E) {
     outAscii = static_cast<char>(wch);
+    reason("input-char");
     return KeyAction::InputChar;
   }
+  reason("untranslatable-key");
   return KeyAction::None;
 }
 
@@ -912,9 +1067,11 @@ STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext *pContext, WPARAM wParam, LPAR
 
   char ch = '\0';
   size_t candIdx = 0;
-  *pIsEaten = (ClassifyKeyDown(pContext, wParam, ch, candIdx) != KeyAction::None) ? TRUE : FALSE;
-  TraceTsfActivation(*pIsEaten ? "OnTestKeyDown eaten" : "OnTestKeyDown passed",
-                     *pIsEaten ? S_OK : S_FALSE, wParam);
+  const char *reason = "unclassified";
+  *pIsEaten =
+      (ClassifyKeyDown(pContext, wParam, ch, candIdx, &reason) != KeyAction::None) ? TRUE : FALSE;
+  TraceKeyStage(*pIsEaten ? "stage4-5 OnTestKeyDown eaten" : "stage4-6 OnTestKeyDown REJECTED",
+                pContext, wParam, reason);
   return S_OK;
 }
 
@@ -932,10 +1089,11 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
 
   char ch = '\0';
   size_t candIdx = 0;
-  const KeyAction action = ClassifyKeyDown(pContext, wParam, ch, candIdx);
+  const char *reason = "unclassified";
+  const KeyAction action = ClassifyKeyDown(pContext, wParam, ch, candIdx, &reason);
   *pIsEaten = (action != KeyAction::None) ? TRUE : FALSE;
-  TraceTsfActivation(*pIsEaten ? "OnKeyDown eaten" : "OnKeyDown passed", *pIsEaten ? S_OK : S_FALSE,
-                     wParam);
+  TraceKeyStage(*pIsEaten ? "stage4-5 OnKeyDown eaten" : "stage4-6 OnKeyDown REJECTED", pContext,
+                wParam, reason);
 
   switch (action) {
   case KeyAction::ToggleIme:
@@ -1138,6 +1296,9 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     engine_.SetSettings(settings);
     CandidateWindow::GetInstance().ApplySettings(settings);
     SyncGlobalSettings();
+    TraceActiveProfileIdentity("stage1 OnActivated");
+    TraceKeyStage("stage1-3 OnActivated suborno-selected", nullptr, guidProfile.Data1,
+                  g_isImeEnabled.load() ? "imeEnabled-true" : "imeEnabled-FALSE");
     const HRESULT keyboardModeResult = SyncKeyboardOpenCloseCompartment();
     if (FAILED(keyboardModeResult)) {
       TraceTsfActivation("OnActivated keyboard open/close synchronization failed",
@@ -1157,6 +1318,7 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
 STDMETHODIMP SubornoTSF::OnSetThreadFocus() {
   TraceTsfActivation("OnSetThreadFocus");
   ReloadSettings(false);
+  SyncKeyboardOpenCloseCompartment();
   return S_OK;
 }
 
@@ -1432,12 +1594,22 @@ void SubornoTSF::ShowNextWordPredictions(TfEditCookie ec, ITfContext *pContext,
 }
 
 HRESULT SubornoTSF::DoEditSessionChar(TfEditCookie ec, ITfContext *pContext, char ch) {
+  const bool hadComposition = pComposition_ != nullptr;
   HRESULT hr = EnsureComposition(ec, pContext);
+  TraceKeyStage(hadComposition ? "stage8 composition-existing" : "stage8 composition-start",
+                pContext, static_cast<WPARAM>(static_cast<unsigned char>(ch)),
+                SUCCEEDED(hr) ? "ok" : "FAILED");
   if (FAILED(hr))
     return hr;
 
   const std::string previousRawKeys = engine_.RawKeys();
   const auto upd = engine_.ProcessChar(ch);
+  char engineDetail[128]{};
+  std::snprintf(engineDetail, sizeof(engineDetail),
+                "composing=%d candidates=%zu outputUtf8Bytes=%zu", upd.composing ? 1 : 0,
+                upd.candidatesUtf8.size(), upd.composedUtf8.size());
+  TraceKeyStage("stage7 engine-processed", pContext,
+                static_cast<WPARAM>(static_cast<unsigned char>(ch)), engineDetail);
   const std::wstring wide = Utf8ToWide(upd.composedUtf8);
   hr = SetCompositionText(ec, pContext, wide);
   if (FAILED(hr)) {
@@ -1577,6 +1749,8 @@ HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext *pContext,
   }
 
   const auto upd = engine_.ProcessCommit();
+  TraceKeyStage("stage8 commit", pContext, 0,
+                committedUtf8.empty() ? "empty" : "bengali-unicode-inserted");
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
   EndComposition(ec, pContext);
@@ -1662,7 +1836,8 @@ bool SubornoTSF::InitKeyEventSink() {
   // and events over its own owned text, which would silently break typing.
   const HRESULT hr =
       pMgr->AdviseKeyEventSink(tfClientId_, static_cast<ITfKeyEventSink *>(this), TRUE);
-  TraceTsfActivation("AdviseKeyEventSink foreground=TRUE", hr, static_cast<WPARAM>(tfClientId_));
+  TraceKeyStage("AdviseKeyEventSink fForeground=1", nullptr, static_cast<WPARAM>(tfClientId_),
+                SUCCEEDED(hr) ? "ok" : "FAILED");
   pMgr->Release();
   return SUCCEEDED(hr);
 }

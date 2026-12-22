@@ -123,8 +123,21 @@ private:
     ToggleIme,
   };
 
-  KeyAction ClassifyKeyDown(ITfContext *pContext, WPARAM wParam, char &outAscii,
-                            size_t &outCandIdx) const;
+  KeyAction ClassifyKeyDown(ITfContext *pContext, WPARAM wParam, char &outAscii, size_t &outCandIdx,
+                            const char **outReason = nullptr) const;
+  // P0 diagnostic evidence (opt-in SUBORNO_TSF_DIAGNOSTICS): actual
+  // compartment values and per-stage key-path logs from inside this
+  // instance's own process/thread. -1 = compartment absent/unreadable.
+  struct CompartmentSnapshot {
+    long openClose = -1;
+    long conversion = -1;
+    long disabled = -1;
+    long emptyContext = -1;
+  };
+  CompartmentSnapshot ReadCompartments(ITfContext *pContext) const;
+  void TraceKeyStage(const char *stage, ITfContext *pContext, WPARAM wParam,
+                     const char *detail) const;
+  void TraceActiveProfileIdentity(const char *stage) const;
   bool IsKeyboardDisabled(ITfContext *pContext) const;
   bool IsComposing() const noexcept {
     return pComposition_ != nullptr;
