@@ -102,14 +102,6 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait 
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
 
 [UninstallDelete]
-Type: dirifempty; Name: "{app}\assets\suggestion"
-Type: dirifempty; Name: "{app}\assets\dictionaries"
-Type: dirifempty; Name: "{app}\assets\fonts"
-Type: dirifempty; Name: "{app}\assets\icons"
-Type: dirifempty; Name: "{app}\assets\layouts"
-Type: dirifempty; Name: "{app}\assets"
-Type: dirifempty; Name: "{app}\docs"
-Type: dirifempty; Name: "{app}\licenses"
 Type: dirifempty; Name: "{app}"
 
 [Code]
