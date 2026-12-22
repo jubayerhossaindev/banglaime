@@ -30,6 +30,7 @@
 #include "ThemeDraw.h"
 #include "ThemedMenu.h"
 #include "TopbarWindow.h"
+#include "WelcomeWindow.h"
 #include "app_resource.h"
 #include "registry/RegKey.h"
 #include "tsf/Define.h"
@@ -118,6 +119,7 @@ public:
     layoutWin_ = std::make_unique<suborno::app::LayoutEditorWindow>(hInst_, this);
     syncTypeWin_ = std::make_unique<suborno::app::SyncTypeWindow>(hInst_);
     aboutWin_ = std::make_unique<suborno::app::AboutWindow>(hInst_);
+    welcomeWin_ = std::make_unique<suborno::app::WelcomeWindow>(hInst_, this);
 
     topbar_->Create();
     EnsureAutoStartConfigured();
@@ -141,6 +143,8 @@ public:
       syncTypeWin_->Destroy();
     if (aboutWin_)
       aboutWin_->Destroy();
+    if (welcomeWin_)
+      welcomeWin_->Destroy();
     Shell_NotifyIconW(NIM_DELETE, &nid_);
     // Destroy the hidden tray host as well. This makes the window-based
     // shutdown fallback observable when PROCESS_SYNCHRONIZE access is denied.
@@ -166,6 +170,10 @@ public:
       ShowLicenseViewer();
     } else if (cmdLine.find(L"--about") != std::wstring::npos) {
       ShowAbout();
+    } else if (cmdLine.find(L"--welcome") != std::wstring::npos) {
+      if (topbar_)
+        topbar_->Show(true);
+      ShowWelcome();
     } else if (cmdLine.find(L"--tray") != std::wstring::npos) {
       if (topbar_ && settings_.topbarVisible) {
         topbar_->Show(true);
@@ -177,6 +185,32 @@ public:
       }
       if (topbar_ && settings_.topbarVisible)
         topbar_->Show(true);
+      // First launch only: the welcome surface appears once and the seen
+      // marker is persisted when the user starts, defers or closes it.
+      if (!IsWelcomeSeen())
+        ShowWelcome();
+    }
+  }
+
+  void ShowWelcome() {
+    if (welcomeWin_) {
+      welcomeWin_->Show(settings_.theme, settings_.currentLayout, settings_.typingStyle,
+                        [this]() { MarkWelcomeSeen(); });
+    }
+  }
+
+  bool IsWelcomeSeen() {
+    RegKey key;
+    if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) != ERROR_SUCCESS)
+      return false;
+    DWORD seen = 0;
+    return key.QueryDword(L"WelcomeShown", seen) == ERROR_SUCCESS && seen != 0;
+  }
+
+  void MarkWelcomeSeen() {
+    RegKey key;
+    if (key.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) == ERROR_SUCCESS) {
+      key.SetDword(L"WelcomeShown", 1);
     }
   }
 
@@ -487,6 +521,8 @@ private:
       syncTypeWin_->RefreshTheme(settings_.theme);
     if (aboutWin_)
       aboutWin_->RefreshTheme(settings_.theme);
+    if (welcomeWin_)
+      welcomeWin_->RefreshTheme(settings_.theme);
   }
 
   void UpdateTrayTooltip() {
@@ -517,6 +553,7 @@ private:
       T_SETTINGS,
       T_OSK,
       T_LICENSE,
+      T_WELCOME,
       T_EXIT,
     };
 
@@ -572,6 +609,7 @@ private:
         suborno::app::ThemedMenuItem::Action(T_SETTINGS, L"Settings..."),
         suborno::app::ThemedMenuItem::Action(T_OSK, L"On-Screen Keyboard"),
         suborno::app::ThemedMenuItem::Action(T_LICENSE, L"License & Credits..."),
+        suborno::app::ThemedMenuItem::Action(T_WELCOME, L"Welcome..."),
         suborno::app::ThemedMenuItem::Separator(),
         suborno::app::ThemedMenuItem::Action(T_EXIT, L"Exit"),
     };
@@ -627,6 +665,9 @@ private:
       break;
     case T_LICENSE:
       ShowAbout();
+      break;
+    case T_WELCOME:
+      ShowWelcome();
       break;
     case T_EXIT:
       ExitApp();
@@ -694,6 +735,7 @@ private:
   std::unique_ptr<suborno::app::LayoutEditorWindow> layoutWin_;
   std::unique_ptr<suborno::app::SyncTypeWindow> syncTypeWin_;
   std::unique_ptr<suborno::app::AboutWindow> aboutWin_;
+  std::unique_ptr<suborno::app::WelcomeWindow> welcomeWin_;
 };
 
 } // namespace

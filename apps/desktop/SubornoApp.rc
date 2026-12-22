@@ -5,11 +5,11 @@
 // activation manifest (resource type 24), and the version block. The icon
 // identifier comes from app_resource.h.
 #include <windows.h>
-#include "app_resource.h"
+#include "@CMAKE_CURRENT_SOURCE_DIR@/app_resource.h"
 
-IDI_APP_ICON ICON "../../resources/icons/BornoTSF.ico"
+IDI_APP_ICON ICON "@SUBORNO_ICON_PATH_RC@"
 
-1 24 "Suborno.exe.manifest"
+1 24 "@CMAKE_CURRENT_SOURCE_DIR@/Suborno.exe.manifest"
 
 // Version resource: an application (FILETYPE 0x1) for 32-bit Windows and
 // later (FILEOS 0x40004), US-English strings in Unicode (0x409 / 1200).

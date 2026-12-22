@@ -38,7 +38,7 @@ DisableProgramGroupPage=yes
 LicenseFile=..\..\LICENSE
 OutputDir={#OutputDir}
 OutputBaseFilename=Suborno-Setup-x64
-SetupIconFile=..\..\resources\icons\BornoTSF.ico
+SetupIconFile={#StagingDir}\assets\icons\suborno.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName=Suborno IME
 Compression=lzma2/ultra64
@@ -99,6 +99,13 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait 
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
 
 [UninstallDelete]
+Type: dirifempty; Name: "{app}\assets\icons"
+Type: dirifempty; Name: "{app}\assets\fonts"
+Type: dirifempty; Name: "{app}\assets\dictionaries"
+Type: dirifempty; Name: "{app}\assets\layouts"
+Type: dirifempty; Name: "{app}\assets"
+Type: dirifempty; Name: "{app}\docs"
+Type: dirifempty; Name: "{app}\licenses"
 Type: dirifempty; Name: "{app}"
 
 [Code]
@@ -727,6 +734,25 @@ begin
   end;
 end;
 
+procedure LogRemainingInstallEntries;
+var
+  FindRec: TFindRec;
+begin
+  { Diagnostic only: name anything left in the install directory after
+    uninstall so a cleanup regression is identifiable from the log alone. }
+  if FindFirst(ExpandConstant('{app}\*'), FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+          Log('Remaining in install directory after uninstall: ' + FindRec.Name);
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   PendingOperations: String;
@@ -737,6 +763,7 @@ begin
   SweepRenamedTsfDllLeftoversIn(ExpandConstant('{app}'));
   SweepRenamedTsfDllLeftoversIn(ExpandConstant('{%TEMP}'));
   SweepRenamedTsfDllLeftoversIn(ExtractFileDir(ExpandConstant('{app}')));
+  LogRemainingInstallEntries;
 
   { BUG-020/028 policy: the helper already renamed the DLL to a unique
     *.dll.delete-<random> name before file removal. If that unique name is

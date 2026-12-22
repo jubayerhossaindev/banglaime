@@ -83,6 +83,8 @@ copy /y "resources\fonts\OFL.txt" "%STAGING%\assets\fonts\OFL.txt" >nul
 if errorlevel 1 exit /b 1
 copy /y "resources\icons\*.ico" "%STAGING%\assets\icons\" >nul
 if errorlevel 1 exit /b 1
+copy /y "build\windows-msvc-release\generated\suborno.ico" "%STAGING%\assets\icons\suborno.ico" >nul
+if errorlevel 1 exit /b 1
 
 where dumpbin >nul 2>&1
 if errorlevel 1 (

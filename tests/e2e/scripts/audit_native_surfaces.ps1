@@ -1242,6 +1242,38 @@ function Invoke-SyncTypeAudit($w){
  [BanglaAuditNative]::Focus([long]$w.Hwnd)|Out-Null;[BanglaAuditNative]::FocusControl([long]$w.Hwnd);[BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 100;$n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoSyncTypeWindow" -and $_.Visible}).Count;if($n){throw "Escape did not hide SyncType."}
  Add-Result "SYNCTYPE-ESCAPE" "SyncType Escape dismissal" "PASS" "Escape hid SyncType."
 }
+function Invoke-WelcomeAudit($w){
+ $s=Save-WindowShot $w "welcome-default.png";Add-Result "WELCOME-DEFAULT" "Welcome initial state" "PASS" "Welcome window captured." 0 @($s)
+ Save-UIA $w "welcome-uia.json"
+ $settingsRegistryPath="HKCU:\Software\Suborno"
+ $priorLayout=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout,TypingStyle,ImeEnabled -ErrorAction SilentlyContinue
+ Remove-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -ErrorAction SilentlyContinue
+ Invoke-DipClick $w 208 337;Start-Sleep -Milliseconds 300
+ $layoutState=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -ErrorAction Stop
+ if([int]$layoutState.CurrentLayout -ne 3){throw "Welcome Avro pill did not persist CurrentLayout=3 (actual=$($layoutState.CurrentLayout))."}
+ Add-Result "WELCOME-LAYOUT-SELECT" "Welcome layout pill selection" "PASS" "Avro pill click persisted CurrentLayout=3."
+ Invoke-DipClick $w 330 422;Start-Sleep -Milliseconds 150
+ [System.Windows.Forms.SendKeys]::SendWait("amar ");Start-Sleep -Milliseconds 250
+ $edit=[BanglaAuditNative]::FirstEdit([long]$w.Hwnd)
+ if($edit -eq [IntPtr]::Zero){throw "Welcome typing box has no standard EDIT child."}
+ $typed=[BanglaAuditNative]::GetText($edit.ToInt64())
+ if([string]::IsNullOrWhiteSpace($typed)){throw "Welcome typing box did not receive typed text."}
+ $s=Save-WindowShot $w "welcome-typing.png";Add-Result "WELCOME-TYPING-BOX" "Welcome typing test box" "PASS" "Typed text read back from the welcome EDIT control." 0 @($s)
+ Invoke-DipClick $w 544 508;Start-Sleep -Milliseconds 300
+ $n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoWelcomeWindow" -and $_.Visible}).Count
+ if($n){throw "Start did not hide Welcome."}
+ $seen=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -ErrorAction Stop
+ if([int]$seen.WelcomeShown -ne 1){throw "WelcomeShown marker was not persisted after Start."}
+ Add-Result "WELCOME-START" "Welcome Start dismissal and seen marker" "PASS" "Start hid Welcome and persisted WelcomeShown=1 so it shows only on first launch."
+ # Restore the pre-audit layout state: later scenarios (Top Bar first) are
+ # written against the layout the typing E2E left behind, and this scenario
+ # deliberately switched to Avro and enabled Bangla mode.
+ if($null -ne $priorLayout){
+  foreach($name in @("CurrentLayout","TypingStyle","ImeEnabled")){
+   if($null -ne $priorLayout.$name){New-ItemProperty -LiteralPath $settingsRegistryPath -Name $name -PropertyType DWord -Value ([int]$priorLayout.$name) -Force|Out-Null}
+  }
+ }
+}
 function Invoke-AboutAudit($w){
  $s=Save-WindowShot $w "about-default.png";Add-Result "ABOUT-DEFAULT" "About initial state" "PASS" "About window captured." 0 @($s)
  Invoke-DipClick $w 370 23;$s=Save-WindowShot $w "about-offline-update-state.png";Add-Result "ABOUT-OFFLINE-UPDATE" "About offline update status" "PASS" "Check for Updates clicked and state captured." 0 @($s)
@@ -1468,6 +1500,7 @@ function Invoke-Scenario([string]$id,[string]$arg,[string]$title,[scriptblock]$a
  }catch{
   Add-Result ($id+"-AUDIT") ($title+" runtime audit") "FAIL" $_.Exception.Message $timer.ElapsedMilliseconds
   Write-Error "[AUDIT] FAILED scenario=$id after $([Math]::Round($timer.Elapsed.TotalSeconds,1))s: $($_.Exception.Message)" -ErrorAction Continue
+  Write-Host ("::error title=Native UI audit {0}::{1}" -f $id,(($_.Exception.Message -replace "%","%25") -replace "[\r\n]+"," "))
  }finally{
   Stop-AppScenario
   Write-Information -InformationAction Continue "[AUDIT] END scenario=$id elapsed=$([Math]::Round($timer.Elapsed.TotalSeconds,1))s."
@@ -1498,6 +1531,7 @@ if(-not $interactive){Add-Result "ENV-INTERACTIVE" "Interactive Windows session"
 if(-not $inputDesktop){Add-Result "ENV-INPUT-DESKTOP" "Windows input desktop available" "BLOCKED" "OpenInputDesktop failed; physical input and screenshot automation are unsafe/unavailable."}else{Add-Result "ENV-INPUT-DESKTOP" "Windows input desktop available" "PASS" "OpenInputDesktop succeeded."}
 Add-Result "ENV-DISPLAY" "Display topology" "PASS" ("Detected "+[System.Windows.Forms.Screen]::AllScreens.Count+" monitor(s); virtual screen "+[System.Windows.Forms.SystemInformation]::VirtualScreen.ToString()+".")
 if($script:DesktopReady){
+ Invoke-Scenario "WELCOME" "--welcome" "স্বাগতম" {param($w) Invoke-WelcomeAudit $w}
  Invoke-Scenario "TOPBAR" "" "Suborno Topbar" {param($w) Invoke-TopbarAudit $w}
  Invoke-Scenario "SETTINGS" "--settings" "Suborno Settings" {param($w) Invoke-SettingsAudit $w}
  Invoke-Scenario "OSK" "--osk" "Suborno On-Screen Keyboard" {param($w) Invoke-OskAudit $w}
@@ -1506,7 +1540,7 @@ if($script:DesktopReady){
  Invoke-Scenario "ABOUT" "--about" "About Suborno" {param($w) Invoke-AboutAudit $w}
  Invoke-Scenario "LICENSE" "--license" "GNU General Public License" {param($w) Invoke-LicenseAudit $w}
 }else{
- foreach($surface in @("TOPBAR","SETTINGS","OSK","LAYOUT-EDITOR","SYNCTYPE","ABOUT","LICENSE")){
+ foreach($surface in @("WELCOME","TOPBAR","SETTINGS","OSK","LAYOUT-EDITOR","SYNCTYPE","ABOUT","LICENSE")){
   Add-Result ("$surface-RUNTIME") ("$surface native runtime scenario") "BLOCKED" "No interactive input desktop; no UI was launched or simulated."
  }
 }
@@ -1516,6 +1550,12 @@ Add-Result "MULTI-MONITOR" "Multi-monitor placement" "NOT RUN" "Only the availab
 Add-Result "KEYBOARD-ONLY-FOCUS" "Complete keyboard-only focus order" "NOT RUN" "Custom owner-drawn surfaces need a reviewed accessibility contract and dedicated focus driver."
 Add-Event "finish" "Native UI audit artifacts generated."
 $report=Write-Report
+# Surface every FAIL as a GitHub annotation: the workflow only tails the
+# report, so failure rows above the tail were invisible in CI logs.
+foreach($failure in @($script:Results|Where-Object{$_.status -eq "FAIL"})){
+ $message=(("{0}: {1}" -f $failure.id,$failure.details) -replace "%","%25") -replace "[\r\n]+"," "
+ Write-Host ("::error title=Native UI audit failure::{0}" -f $message)
+}
 Write-Information -InformationAction Continue "Native UI audit: $($report.assessment)"
 Write-Information -InformationAction Continue "Total=$($report.total); PASS=$($report.counts.PASS); FAIL=$($report.counts.FAIL); BLOCKED=$($report.counts.BLOCKED); NOT RUN=$($report.counts.'NOT RUN')"
 Write-Information -InformationAction Continue "Artifacts: $ArtifactDirectory"
