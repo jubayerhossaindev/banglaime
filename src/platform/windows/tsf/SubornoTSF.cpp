@@ -971,6 +971,13 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
   if (pIsEaten == nullptr) {
     return E_INVALIDARG;
   }
+  // Reload here as well as in OnTestKeyDown: with a single TSF profile a
+  // layout switch does not reactivate this instance, and not every app runs
+  // the test-key phase before delivering the key. The registry settings are
+  // the source of truth for the internal layout.
+  ReloadAutoCorrectDictionaryIfChanged();
+  ReloadSettings(false);
+
   char ascii = '\0';
   size_t candidateIndex = 0;
   const KeyAction action = ClassifyKeyDown(pContext, wParam, ascii, candidateIndex);
@@ -1160,22 +1167,10 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     return S_OK;
   }
 
-  using suborno::engine::LayoutId;
-  const std::array<std::pair<const GUID *, LayoutId>, 5> profileLayouts{{
-      {&GuidProfileSuborno, LayoutId::BornoPhonetic},
-      {&GuidProfileAvroPhonetic, LayoutId::AvroPhonetic},
-      {&GuidProfileKhipro, LayoutId::Khipro},
-      {&GuidProfileNational, LayoutId::National},
-      {&GuidProfileProbhat, LayoutId::Probhat},
-  }};
-  LayoutId layout = static_cast<LayoutId>(0);
-  for (const auto &[profileGuid, profileLayout] : profileLayouts) {
-    if (IsEqualGUID(guidProfile, *profileGuid)) {
-      layout = profileLayout;
-      break;
-    }
-  }
-  if (static_cast<uint32_t>(layout) == 0) {
+  // Single-profile design: only GuidProfileSuborno is registered. Ignore
+  // legacy per-layout GUIDs (…E502-…E505) if a stale registration ever
+  // activates one; the layout comes from the registry settings below.
+  if (!IsEqualGUID(guidProfile, GuidProfileSuborno)) {
     return S_OK;
   }
 
@@ -1194,8 +1189,11 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
   DiagnosticTrace("OnActivated refreshing auto-correct dictionary", S_OK, guidProfile.Data1);
   ReloadAutoCorrectDictionaryIfChanged();
 
-  auto settings = SettingsStore::Load();
-  settings.currentLayout = layout;
+  // The profile no longer encodes the layout: take currentLayout (and every
+  // other preference) from the per-user registry settings, which the desktop
+  // app owns. Do not write settings back here -- the registry is the source
+  // of truth and a write could clobber a concurrent change.
+  const auto settings = SettingsStore::Load();
   engine_.SetSettings(settings);
   CandidateWindow::GetInstance().ApplySettings(settings);
   SyncGlobalSettings();
@@ -1205,15 +1203,6 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     DiagnosticTrace("OnActivated keyboard open/close synchronization failed", keyboardHr,
                     guidProfile.Data1);
   }
-  if (SettingsStore::Save(settings)) {
-    SettingsStore::NotifySettingsChanged();
-  } else {
-    // Windows has already switched profiles, so the runtime layout stays
-    // aligned with it even though persisting the choice failed.
-    DiagnosticTrace("OnActivated could not persist the active layout to HKCU", E_FAIL,
-                    guidProfile.Data1);
-  }
-
   if (pLangBarButton_ != nullptr) {
     pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, FALSE);
     pLangBarButton_->UpdateUI();

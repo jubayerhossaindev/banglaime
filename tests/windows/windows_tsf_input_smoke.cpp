@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Windows integration smoke test for all five Suborno TSF profiles.
+// Windows integration smoke test for all five layouts on the single Suborno
+// TSF profile ({8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}, LANGID 0x0409).
+// Layouts are selected through the CurrentLayout registry value, not
+// through separate per-layout TSF profiles.
 // Requires an interactive Windows input desktop; returns 77 when none is available.
 
 #define _RICHEDIT_VER 0x0800
@@ -17,11 +20,37 @@ constexpr int kSkipExitCode = 77;
 constexpr wchar_t kHostWindowClass[] = L"SubornoTsfInputSmokeHost";
 
 struct LayoutTestCase {
-  const GUID *profileGuid;
+  suborno::engine::LayoutId layout;
   const char *name;
   const char *input;
   const wchar_t *expected;
 };
+
+// Persist the layout where the TSF reads it (HKCU\Software\Suborno
+// CurrentLayout + ImeEnabled) and broadcast the settings change, mirroring
+// SettingsStore::Save + NotifySettingsChanged in the product.
+bool SetLayoutRegistry(suborno::engine::LayoutId layout) {
+  HKEY key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, 0, nullptr, REG_OPTION_NON_VOLATILE,
+                      KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
+    return false;
+  }
+  const DWORD layoutValue = static_cast<DWORD>(layout);
+  const DWORD imeEnabled = 1;
+  const bool written =
+      RegSetValueExW(key, L"CurrentLayout", 0, REG_DWORD,
+                     reinterpret_cast<const BYTE *>(&layoutValue),
+                     sizeof(layoutValue)) == ERROR_SUCCESS &&
+      RegSetValueExW(key, L"ImeEnabled", 0, REG_DWORD, reinterpret_cast<const BYTE *>(&imeEnabled),
+                     sizeof(imeEnabled)) == ERROR_SUCCESS;
+  RegCloseKey(key);
+  if (!written)
+    return false;
+  const UINT message = RegisterWindowMessageW(SUBORNO_SYNC_MSG_NAME);
+  if (message != 0)
+    SendNotifyMessageW(HWND_BROADCAST, message, 0, 0);
+  return true;
+}
 
 LRESULT CALLBACK HostWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
   return DefWindowProcW(hwnd, message, wParam, lParam);
@@ -276,12 +305,23 @@ bool RunLayoutTest(HWND hostWindow, HWND editControl, HKL keyboardLayout,
     return false;
   }
 
+  if (!SetLayoutRegistry(testCase.layout)) {
+    std::cerr << "[FAIL] Could not persist registry layout for " << testCase.name << ".\n";
+    return false;
+  }
+  // Re-activate the one Suborno profile so the TSF instance picks up the
+  // registry layout; deactivation is best-effort (S_FALSE when inactive).
+  profileManager->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
+                                    suborno::tsf::SubornoTSFCLSID, suborno::tsf::GuidProfileSuborno,
+                                    nullptr, TF_IPPMF_FORPROCESS);
   const HRESULT activationResult = profileManager->ActivateProfile(
       TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, suborno::tsf::SubornoTSFCLSID,
-      *testCase.profileGuid, nullptr, TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+      suborno::tsf::GuidProfileSuborno, nullptr,
+      TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
   if (FAILED(activationResult) || activationResult == S_FALSE) {
-    std::cerr << "[FAIL] Could not activate " << testCase.name << " TSF profile, HRESULT=0x"
-              << std::hex << static_cast<unsigned long>(activationResult) << std::dec << '\n';
+    std::cerr << "[FAIL] Could not activate the single Suborno TSF profile for " << testCase.name
+              << ", HRESULT=0x" << std::hex << static_cast<unsigned long>(activationResult)
+              << std::dec << '\n';
     DumpServiceDiagnostics();
     return false;
   }
@@ -302,10 +342,10 @@ bool RunLayoutTest(HWND hostWindow, HWND editControl, HKL keyboardLayout,
   if (FAILED(activeProfileResult) || activeProfileResult == S_FALSE ||
       activeProfile.langid != TEXTSERVICE_LANGID ||
       !IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) ||
-      !IsEqualGUID(activeProfile.guidProfile, *testCase.profileGuid)) {
-    std::cerr << "[FAIL] Windows did not activate the requested " << testCase.name
-              << " profile. HRESULT=0x" << std::hex
-              << static_cast<unsigned long>(activeProfileResult) << std::dec << '\n';
+      !IsEqualGUID(activeProfile.guidProfile, suborno::tsf::GuidProfileSuborno)) {
+    std::cerr << "[FAIL] Windows did not activate the single Suborno profile for " << testCase.name
+              << ". HRESULT=0x" << std::hex << static_cast<unsigned long>(activeProfileResult)
+              << std::dec << '\n';
     return false;
   }
 
@@ -439,11 +479,10 @@ int wmain() {
   BOOL activationFocusRequest = FALSE;
   if (!ActivateTestEditorFocus(hostWindow, editControl, &activationFocusRequest)) {
     std::cerr << "[FAIL] Test editor did not receive foreground keyboard focus before "
-              << "profile activation. SetForegroundWindow=" << (activationFocusRequest ? 1 : 0)
-              << ", foreground=" << GetForegroundWindow() << ", host=" << hostWindow
-              << ", active=" << GetActiveWindow() << ", focus=" << GetFocus()
-              << ", edit=" << editControl << '\n';
-    profileManager->Release();
+              << "single-profile activation. SetForegroundWindow="
+              << (activationFocusRequest ? 1 : 0) << ", foreground=" << GetForegroundWindow()
+              << ", host=" << hostWindow << ", active=" << GetActiveWindow()
+              << ", focus=" << GetFocus() << ", edit=" << editControl << '\n';
     profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
@@ -452,36 +491,36 @@ int wmain() {
   }
 
   const LayoutTestCase testCases[] = {
-      {&suborno::tsf::GuidProfileSuborno, "Borno Phonetic", "ami ", L"আমি "},
-      {&suborno::tsf::GuidProfileAvroPhonetic, "Avro Phonetic", "bangla ", L"বাংলা "},
-      {&suborno::tsf::GuidProfileKhipro, "Khipro", "baxla ", L"বাংলা "},
-      {&suborno::tsf::GuidProfileNational, "National (Jatiyo)", "hfQVf ", L"বাংলা "},
-      {&suborno::tsf::GuidProfileProbhat, "Probhat", "baLla ", L"বাংলা "},
+      {suborno::engine::LayoutId::BornoPhonetic, "Borno Phonetic", "ami ", L"আমি "},
+      {suborno::engine::LayoutId::AvroPhonetic, "Avro Phonetic", "bangla ", L"বাংলা "},
+      {suborno::engine::LayoutId::Khipro, "Khipro", "baxla ", L"বাংলা "},
+      {suborno::engine::LayoutId::National, "National (Jatiyo)", "hfQVf ", L"বাংলা "},
+      {suborno::engine::LayoutId::Probhat, "Probhat", "baLla ", L"বাংলা "},
       // Borno literal-backslash escaping through the real TSF composition
       // path (VK_OEM_5 translation, composition, candidate commit). Expected
       // text mirrors the engine unit cases in
       // tests/unit/phonetic/test_borno_phonetic.cpp and the spec in
       // docs/KEYBOARD_LAYOUTS.md; Avro has no such escape spec, so no Avro
       // case is pinned here.
-      {&suborno::tsf::GuidProfileSuborno, "Borno single backslash stays literal", "ami\\ ",
+      {suborno::engine::LayoutId::BornoPhonetic, "Borno single backslash stays literal", "ami\\ ",
        L"আমি\\ "},
-      {&suborno::tsf::GuidProfileSuborno, "Borno double backslash escapes to ASCII", "english\\\\ ",
-       L"english "},
-      {&suborno::tsf::GuidProfileSuborno, "Borno double backslash mid-token", "a\\\\ami ",
+      {suborno::engine::LayoutId::BornoPhonetic, "Borno double backslash escapes to ASCII",
+       "english\\\\ ", L"english "},
+      {suborno::engine::LayoutId::BornoPhonetic, "Borno double backslash mid-token", "a\\\\ami ",
        L"aআমি "},
-      {&suborno::tsf::GuidProfileSuborno, "Borno backspace removes escape backslash", "ami\\\b ",
-       L"আমি "},
+      {suborno::engine::LayoutId::BornoPhonetic, "Borno backspace removes escape backslash",
+       "ami\\\b ", L"আমি "},
       // Return-key forwarding: while composing (candidate window open when
       // enabled), Return must commit the selected candidate and then be
       // forwarded so the editor inserts exactly one newline. Typing after
       // the newline proves the caret landed on the next line and composition
       // resumes. A Return with no composition must pass through untouched.
-      {&suborno::tsf::GuidProfileSuborno, "Borno Return commits composition and forwards newline",
-       "ami\n", L"আমি\n"},
-      {&suborno::tsf::GuidProfileSuborno, "Borno typing continues after forwarded Return",
+      {suborno::engine::LayoutId::BornoPhonetic,
+       "Borno Return commits composition and forwards newline", "ami\n", L"আমি\n"},
+      {suborno::engine::LayoutId::BornoPhonetic, "Borno typing continues after forwarded Return",
        "ami\nami ", L"আমি\nআমি "},
-      {&suborno::tsf::GuidProfileSuborno, "Borno Return without composition is a plain newline",
-       "\n", L"\n"},
+      {suborno::engine::LayoutId::BornoPhonetic,
+       "Borno Return without composition is a plain newline", "\n", L"\n"},
   };
 
   bool passed = true;
@@ -498,8 +537,9 @@ int wmain() {
   CoUninitialize();
 
   if (passed) {
-    std::cout << "[PASS] All five Suborno TSF profiles, Borno backslash escaping and "
-                 "Return forwarding typed in Rich Edit 4.1.\n";
+    std::cout << "[PASS] All five layouts on the single Suborno TSF profile (layout from "
+                 "registry), Borno backslash escaping and Return forwarding typed in Rich Edit "
+                 "4.1.\n";
     exitCode = 0;
   }
   return exitCode;

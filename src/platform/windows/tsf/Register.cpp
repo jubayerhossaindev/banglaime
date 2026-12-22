@@ -3,18 +3,19 @@
 //
 // Registration of the Suborno text service with COM and TSF.
 //
-// Every profile is attached to the built-in English (United States)
-// language identity (LANGID 0x0409) and to the US keyboard layout table
-// ("00000409") used for physical-key translation. Nothing here installs a
-// Bengali Windows language pack, adds a Windows language, or touches the
-// language-bar indicator setting; the profiles simply live under the
-// existing en-US identity.
+// The single Suborno profile is attached to the built-in English (United
+// States) language identity (LANGID 0x0409) and to the US keyboard layout
+// table ("00000409") used for physical-key translation. All five internal
+// layouts run on that one profile; the layout is selected from the per-user
+// registry settings, not by switching TSF profiles. Nothing here installs a
+// Bengali Windows language pack or adds a Windows language. Legacy
+// per-layout profiles from older installs are unregistered here so no stale
+// profile survives an upgrade or an uninstall.
 
 #include "Define.h"
 #include "Globals.h"
 #include "Private.h"
 #include "RegKey.h"
-#include "SettingsStore.h"
 
 #include <algorithm>
 #include <array>
@@ -81,30 +82,23 @@ const std::array<GUID, 7> kDeclaredCategories = {
     GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
 };
 
-struct ProfileRegistration {
-  const GUID *profileGuid;
-  std::wstring_view description;
-  suborno::engine::LayoutId layout;
+// Single-profile design: only GuidProfileSuborno is registered, described
+// as "Suborno IME" under English (US) 0x0409.
+constexpr std::wstring_view kProfileDescription = L"Suborno IME";
+
+// Legacy per-layout profiles from older installs. Registration unregisters
+// these (upgrade cleanup) and unregistration removes all five GUIDs.
+constexpr std::array<const GUID *, 4> kLegacyProfileGuids = {
+    &GuidProfileAvroPhonetic,
+    &GuidProfileKhipro,
+    &GuidProfileNational,
+    &GuidProfileProbhat,
 };
 
-// One TSF profile per layout, registered in this order.
-constexpr std::array<ProfileRegistration, 5> kProfiles = {{
-    {&GuidProfileSuborno, L"Suborno - Borno Phonetic", suborno::engine::LayoutId::BornoPhonetic},
-    {&GuidProfileAvroPhonetic, L"Suborno - Avro Phonetic", suborno::engine::LayoutId::AvroPhonetic},
-    {&GuidProfileKhipro, L"Suborno - Khipro", suborno::engine::LayoutId::Khipro},
-    {&GuidProfileNational, L"Suborno - National (Jatiyo)", suborno::engine::LayoutId::National},
-    {&GuidProfileProbhat, L"Suborno - Probhat", suborno::engine::LayoutId::Probhat},
-}};
-
-// A layout starts enabled when the settings list names it. An empty list
-// means only the default Borno Phonetic layout is enabled.
-bool LayoutStartsEnabled(const suborno::engine::SettingsState &settings,
-                         suborno::engine::LayoutId layout) {
-  if (settings.enabledLayouts.empty()) {
-    return layout == suborno::engine::LayoutId::BornoPhonetic;
-  }
-  return std::ranges::contains(settings.enabledLayouts, layout);
-}
+constexpr std::array<const GUID *, 5> kAllProfileGuids = {
+    &GuidProfileSuborno,  &GuidProfileAvroPhonetic, &GuidProfileKhipro,
+    &GuidProfileNational, &GuidProfileProbhat,
+};
 
 // "{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}" text for a GUID, or nothing
 // when the conversion fails.
@@ -184,10 +178,11 @@ HRESULT ProfileIsRegistered(LANGID languageId, REFGUID profileGuid, bool *isRegi
   return S_OK;
 }
 
-// Removes every profile of the set that is currently registered. Profiles
-// that are absent are skipped, every removal is attempted, and the first
-// failure (if any) is returned.
-HRESULT RemoveAllProfiles(ITfInputProcessorProfileMgr *profileManager, LANGID languageId) {
+// Removes every profile of the given set that is currently registered.
+// Profiles that are absent are skipped, every removal is attempted, and the
+// first failure (if any) is returned.
+HRESULT RemoveProfiles(ITfInputProcessorProfileMgr *profileManager, LANGID languageId,
+                       std::span<const GUID *const> profileGuids) {
   if (profileManager == nullptr) {
     return E_POINTER;
   }
@@ -196,9 +191,9 @@ HRESULT RemoveAllProfiles(ITfInputProcessorProfileMgr *profileManager, LANGID la
 #ifdef SUBORNO_TSF_ENABLE_FAILURE_INJECTION
   bool failureInjected = false;
 #endif
-  for (const ProfileRegistration &profile : kProfiles) {
+  for (const GUID *profileGuid : profileGuids) {
     bool isRegistered = false;
-    HRESULT hr = ProfileIsRegistered(languageId, *profile.profileGuid, &isRegistered);
+    HRESULT hr = ProfileIsRegistered(languageId, *profileGuid, &isRegistered);
     if (FAILED(hr)) {
       failure.Record(hr);
       continue;
@@ -212,10 +207,10 @@ HRESULT RemoveAllProfiles(ITfInputProcessorProfileMgr *profileManager, LANGID la
       hr = E_ACCESSDENIED;
       failureInjected = true;
     } else {
-      hr = profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *profile.profileGuid, 0);
+      hr = profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *profileGuid, 0);
     }
 #else
-    hr = profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *profile.profileGuid, 0);
+    hr = profileManager->UnregisterProfile(SubornoTSFCLSID, languageId, *profileGuid, 0);
 #endif
     failure.Record(hr);
   }
@@ -294,27 +289,30 @@ HRESULT RegisterProfiles() {
     return E_FAIL;
   }
 
-  const suborno::engine::SettingsState settings = SettingsStore::Load();
-  for (const ProfileRegistration &profile : kProfiles) {
+  // Upgrade cleanup first: a leftover legacy profile would keep showing up
+  // as a separate keyboard in Windows settings next to the single profile.
+  hr = RemoveProfiles(profileManager.get(), TEXTSERVICE_LANGID, kLegacyProfileGuids);
+  bool registrationAttempted = false;
+  if (SUCCEEDED(hr)) {
+    registrationAttempted = true;
     hr = profileManager->RegisterProfile(
-        SubornoTSFCLSID, TEXTSERVICE_LANGID, *profile.profileGuid, profile.description.data(),
-        static_cast<ULONG>(profile.description.size()), iconFile->c_str(),
+        SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno, kProfileDescription.data(),
+        static_cast<ULONG>(kProfileDescription.size()), iconFile->c_str(),
         static_cast<ULONG>(iconFile->size()), static_cast<ULONG>(-1), usKeyboard, 0, TRUE, 0);
-    if (FAILED(hr)) {
-      break;
-    }
-
-    hr = profiles->EnableLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, *profile.profileGuid,
-                                         LayoutStartsEnabled(settings, profile.layout) ? TRUE
-                                                                                       : FALSE);
-    if (FAILED(hr)) {
-      break;
-    }
+  }
+  if (SUCCEEDED(hr)) {
+    // Always enabled: Bangla/English is an internal mode (registry
+    // ImeEnabled + keyboard open/close compartment), not profile enablement.
+    hr = profiles->EnableLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno,
+                                         TRUE);
   }
 
-  if (FAILED(hr)) {
-    // A partial set of layouts must not survive a failed registration.
-    const HRESULT rollback = RemoveAllProfiles(profileManager.get(), TEXTSERVICE_LANGID);
+  if (FAILED(hr) && registrationAttempted) {
+    // Registration is transactional: do not leave a partial profile set.
+    // (A legacy-cleanup failure happens before anything new is registered,
+    // so it must not delete a pre-existing single profile.)
+    const HRESULT rollback =
+        RemoveProfiles(profileManager.get(), TEXTSERVICE_LANGID, kAllProfileGuids);
     if (FAILED(rollback)) {
       hr = rollback;
     }
@@ -329,7 +327,7 @@ HRESULT UnregisterProfiles() {
   if (FAILED(hr)) {
     return hr;
   }
-  return RemoveAllProfiles(profileManager.get(), TEXTSERVICE_LANGID);
+  return RemoveProfiles(profileManager.get(), TEXTSERVICE_LANGID, kAllProfileGuids);
 }
 
 BOOL UpdateProfileRegistration(REFGUID guidProfile, BOOL enable) {

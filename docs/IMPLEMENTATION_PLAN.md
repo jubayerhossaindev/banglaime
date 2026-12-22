@@ -9,7 +9,7 @@ This plan separates source implementation from successful platform verification.
 | 9–11 | Windows TSF/COM DLL and native Win32 host | Implemented | PASS: MSVC x64 build, CTest, COM exports and tray lifecycle (run #19) |
 | 12 | Inno Setup x64 packaging and build scripts | Implemented | PASS: installer build, silent install and uninstall (run #19) |
 | 13 | Automated unit, regression and golden-corpus tests | Implemented | PASS: Linux 23/23 and Windows CTest (run #19) |
-| 14–18 | English-profile registration, interactive typing, mixed-DPI, UI Automation, upgrade and rollback | CI automation authored | PASS: all five English (US) profiles register and remove cleanly (run #19); interactive desktop checks remain BLOCKED until run on a Windows desktop |
+| 14–18 | English-profile registration, interactive typing, mixed-DPI, UI Automation, upgrade and rollback | CI automation authored | PASS (historical, five-profile era): all five English (US) profiles registered and removed cleanly (run #19); single-profile registration supersedes this and needs its own CI evidence; interactive desktop checks remain BLOCKED until run on a Windows desktop |
 
 ## Language integration
 

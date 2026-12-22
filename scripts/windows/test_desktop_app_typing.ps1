@@ -317,15 +317,15 @@ function Assert-SingleProfileRegistration {
 function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
   # Indicator contract: the Windows language bar / input indicator is Hidden
   # by default (HKCU\Software\Microsoft\CTF\LangBar ShowStatus=3; 0=floating,
-  # 4=docked). Changing an existing user choice requires user consent, so in
-  # activator-only mode (no desktop host / consent surface) an absent value
+  # 4=docked), applied by the installer and re-applied by the desktop host
+  # at startup. In activator-only mode (no desktop host ran) an absent value
   # is reported BLOCKED instead of failing; an explicit non-Hidden value
   # always fails.
   $langBarPath = "HKCU:\Software\Microsoft\CTF\LangBar"
   $showStatus = Get-ItemProperty -LiteralPath $langBarPath -Name ShowStatus -ErrorAction SilentlyContinue
   if($null -eq $showStatus) {
     if($AllowAbsent) {
-      $report.Add("[BLOCKED] Language bar indicator: ShowStatus is absent and no desktop host ran to apply the consented Hidden default; explicit non-Hidden values would still fail.")
+      $report.Add("[BLOCKED] Language bar indicator: ShowStatus is absent and no desktop host ran to apply the Hidden default; explicit non-Hidden values would still fail.")
       Write-Warning "BLOCKED: language bar ShowStatus absent in activator-only mode."
       return
     }
