@@ -25,8 +25,19 @@ jobs:
 
       - name: Install C++23 toolchain and CMake
         run: |
-          sudo apt-get update
-          sudo apt-get install -y g++ cmake ninja-build
+          # The ubuntu-24.04 runner image already ships g++, cmake and
+          # ninja; apt-get update/install on every run was pure overhead.
+          missing=""
+          for tool in g++ cmake ninja; do
+            command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+          done
+          if [ -n "$missing" ]; then
+            echo "Installing missing tools:$missing"
+            sudo apt-get update
+            sudo apt-get install -y g++ cmake ninja-build
+          else
+            echo "g++, cmake and ninja already present; skipping apt."
+          fi
           g++ --version
           cmake --version
 
@@ -47,6 +58,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Cache Inno Setup 6 installation
+        uses: actions/cache@v4
+        with:
+          path: C:\Program Files (x86)\Inno Setup 6
+          key: innosetup6-${{ runner.os }}-v1
 
       - name: Locate or install Inno Setup 6
         shell: pwsh
@@ -252,6 +269,15 @@ jobs:
           }
           Write-Host "PASS: WordPad typed and returned Bengali Unicode output for all five layouts."
 
+      - name: Upload human evidence screenshots early (WordPad job)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: suborno-human-screenshots-windows-2022
+          path: ${{ runner.temp }}/suborno-human-evidence-windows-2022/screenshots/**
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Stop and validate human evidence video (WordPad job)
         if: always()
         shell: pwsh
@@ -428,6 +454,12 @@ jobs:
           }
           Write-Host "PASS: all five keyboard layouts produced real Bengali text under the single TSF profile attached to the existing English (US) language."
 
+      - name: Cache Visual Studio Code installation
+        uses: actions/cache@v4
+        with:
+          path: C:\Program Files\Microsoft VS Code
+          key: vscode-${{ runner.os }}-v1
+
       - name: Provision VS Code and Windows Terminal for real keyboard E2E
         shell: pwsh
         run: |
@@ -556,6 +588,15 @@ jobs:
             if ($output -notmatch [regex]::Escape($result)) { throw "Required physical Top Bar E2E result is missing: $result" }
           }
           Write-Host "PASS: physical Top Bar mouse click -> all five TSF layouts -> verified Bengali Unicode typing in all five desktop applications."
+
+      - name: Upload human evidence screenshots early
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: suborno-human-screenshots-windows-latest
+          path: ${{ runner.temp }}/suborno-human-evidence-windows-latest/screenshots/**
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Stop and validate human evidence video
         if: always()
