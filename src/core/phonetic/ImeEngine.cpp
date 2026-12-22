@@ -10,12 +10,88 @@ namespace suborno::engine {
 
 ImeEngine::ImeEngine() = default;
 
+ImeEngine::~ImeEngine() {
+  if (wfstTrainThread_.joinable()) {
+    wfstTrainThread_.join();
+  }
+}
+
+namespace {
+
+std::vector<TransliterationPair> LexiconPairs(const SuggestionEngine &suggestion) {
+  std::vector<TransliterationPair> pairs;
+  pairs.reserve(suggestion.LexiconSize());
+  for (const LexiconEntry &entry : suggestion.Entries()) {
+    pairs.push_back(TransliterationPair{entry.roman, entry.bangla, entry.frequency});
+  }
+  return pairs;
+}
+
+} // namespace
+
 bool ImeEngine::LoadAutoCorrectDictionary(const std::string &path) {
   return dict_.LoadFromFile(path);
 }
 
 bool ImeEngine::LoadKhiproSpec(const std::string &mimPath) {
   return khipro_.LoadFromFile(mimPath);
+}
+
+bool ImeEngine::LoadSuggestionPack(std::span<const std::byte> lexiconPack,
+                                   std::shared_ptr<const void> owner,
+                                   std::string_view nextWordTsv) {
+  auto candidate = std::make_unique<SuggestionEngine>();
+  if (!candidate->LoadLexiconPack(lexiconPack, std::move(owner)) || candidate->LexiconSize() == 0) {
+    return false;
+  }
+  if (!nextWordTsv.empty() && !candidate->LoadNextWordTsv(nextWordTsv)) {
+    return false;
+  }
+  std::vector<TransliterationPair> pairs = LexiconPairs(*candidate);
+  if (wfstTrainThread_.joinable()) {
+    wfstTrainThread_.join();
+  }
+  // From here until the training thread publishes, BuildCandidates must
+  // not read wfst_: it checks wfstReady_ first, and load/build both run
+  // on the host thread, so clearing the flag before spawning is enough.
+  wfstReady_.store(false, std::memory_order_release);
+  suggestion_ = std::move(candidate);
+  wfst_ = JointSequenceModel{};
+  try {
+    wfstTrainThread_ = std::thread([this, pairs = std::move(pairs)]() mutable {
+      JointSequenceModel model;
+      if (model.Train(pairs)) {
+        wfst_ = std::move(model);
+        wfstReady_.store(true, std::memory_order_release);
+      }
+    });
+  } catch (...) {
+    // No background thread available: lexicon/next-word suggestions
+    // still work, WFST candidates simply stay off. Never fall back to
+    // training inline — that is the activation stall this avoids.
+  }
+  return true;
+}
+
+bool ImeEngine::LoadSuggestionData(std::string_view lexiconTsv, std::string_view nextWordTsv) {
+  auto candidate = std::make_unique<SuggestionEngine>();
+  if (!candidate->LoadLexiconTsv(lexiconTsv) || candidate->LexiconSize() == 0) {
+    return false;
+  }
+  if (!nextWordTsv.empty() && !candidate->LoadNextWordTsv(nextWordTsv)) {
+    return false;
+  }
+  JointSequenceModel model;
+  if (!model.Train(LexiconPairs(*candidate))) {
+    return false;
+  }
+  if (wfstTrainThread_.joinable()) {
+    wfstTrainThread_.join();
+  }
+  suggestion_ = std::move(candidate);
+  wfst_ = std::move(model);
+  wfstReady_.store(true, std::memory_order_release);
+  return true;
 }
 
 void ImeEngine::SetSettings(const SettingsState &settings) {
@@ -193,6 +269,19 @@ std::vector<std::string> ImeEngine::PredictNextWords(std::string_view previousWo
   const auto it = learntNextWords_.find(std::string(previousWordUtf8));
   if (it != learntNextWords_.end() && !it->second.empty()) {
     predictions = it->second;
+  } else if (settings_.suggestionCandidates && HasSuggestionData()) {
+    for (const Suggestion &suggestion : suggestion_->PredictNext(previousWordUtf8, 5)) {
+      predictions.push_back(suggestion.text);
+    }
+    if (predictions.empty() && previousWordUtf8 == "আমি") {
+      predictions = {"বাংলায়", "ভালো", "তোমাকে", "বাড়ি"};
+    } else if (predictions.empty() && previousWordUtf8 == "আমার") {
+      predictions = {"সোনার", "বাংলা", "দেশ", "নাম"};
+    } else if (predictions.empty() && previousWordUtf8 == "বাংলা") {
+      predictions = {"ভাষা", "লিখছি", "টাইপ", "সফটওয়্যার"};
+    } else if (predictions.empty() && previousWordUtf8 == "শুভ") {
+      predictions = {"সকাল", "রাত্রি", "সন্ধ্যা", "জন্মদিন"};
+    }
   } else if (previousWordUtf8 == "আমি") {
     // Built-in lightweight deterministic Bengali bigram suggestions
     predictions = {"বাংলায়", "ভালো", "তোমাকে", "বাড়ি"};
@@ -243,27 +332,100 @@ std::vector<std::string> ImeEngine::BuildCandidates() const {
   std::vector<std::string> candidates;
   if (rawKeys_.empty())
     return candidates;
+  candidates.reserve(kMaxCandidates);
 
-  auto pushUnique = [&](const std::string &rawItem) {
-    // Learnt choices persisted by older builds may hold precomposed forms.
-    const std::string item = unicode::NormalizeNuktaFormsUtf8(rawItem);
-    if (!item.empty() &&
+  // ConvertString output is already normalized; only learnt choices
+  // (persisted by older builds in precomposed form) need the pass.
+  auto pushUnique = [&](const std::string &rawItem, bool alreadyNormalized = false) {
+    const std::string item =
+        alreadyNormalized ? rawItem : unicode::NormalizeNuktaFormsUtf8(rawItem);
+    if (!item.empty() && candidates.size() < kMaxCandidates &&
         std::find(candidates.begin(), candidates.end(), item) == candidates.end()) {
       candidates.push_back(item);
     }
   };
 
-  // Promote previously learnt user choice first if present
+  // Ranking: learnt choice > exact rule conversion (auto-correct
+  // primary, then direct phonetic) > dictionary prefix completions >
+  // raw keys. The first entry is unchanged from the previous
+  // three-candidate behavior, so commit-on-space is unaffected.
   if (const auto it = learntChoices_.find(rawKeys_); it != learntChoices_.end()) {
     pushUnique(it->second);
   }
 
   const std::string primary = ConvertString(rawKeys_, true);
-  pushUnique(primary);
+  pushUnique(primary, true);
 
   if (IsPhoneticLayout(settings_.currentLayout)) {
     const std::string direct = ConvertString(rawKeys_, false);
-    pushUnique(direct);
+    pushUnique(direct, true);
+
+    // Dictionary prefix completions: entries whose key extends the raw
+    // keys (e.g. "wi" -> "wifi"), shown as their full conversion.
+    // Skipped for a single typed character (too noisy), when the user
+    // disabled auto-correct (the dictionary is the auto-correct
+    // dictionary), and for non-alphanumeric input such as emoticon
+    // keys. One slot is reserved for the raw keys below, so the raw
+    // escape hatch is never pushed out of the list.
+    // Suggestion layer: lexicon correction/completion and WFST n-best
+    // fill slots below learnt + rule conversion. They can never
+    // displace the primary conversion, so a wrong suggestion is a
+    // visible alternative, not a silent autocorrect (false-correction
+    // guard). One slot stays reserved for the raw keys.
+    const bool plainSuggestionInput =
+        rawKeys_.size() >= 2 && std::all_of(rawKeys_.begin(), rawKeys_.end(), [](unsigned char c) {
+          return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        });
+    if (settings_.suggestionCandidates && plainSuggestionInput && HasSuggestionData()) {
+      std::string lowered = rawKeys_;
+      for (char &c : lowered) {
+        if (c >= 'A' && c <= 'Z') {
+          c = static_cast<char>(c - 'A' + 'a');
+        }
+      }
+      for (const Suggestion &suggestion : suggestion_->Correct(lowered, kMaxCandidates)) {
+        if (candidates.size() + 1 >= kMaxCandidates) {
+          break;
+        }
+        pushUnique(suggestion.text);
+      }
+      const std::vector<Suggestion> wfstSuggestions =
+          WfstReady() ? wfst_.Decode(lowered, kMaxCandidates) : std::vector<Suggestion>{};
+      for (const Suggestion &suggestion : wfstSuggestions) {
+        if (candidates.size() + 1 >= kMaxCandidates) {
+          break;
+        }
+        pushUnique(suggestion.text);
+      }
+      for (const Suggestion &suggestion : suggestion_->Complete(lowered, kMaxCandidates)) {
+        if (candidates.size() + 1 >= kMaxCandidates) {
+          break;
+        }
+        pushUnique(suggestion.text);
+      }
+    }
+
+    const bool plainWordPrefix =
+        rawKeys_.size() >= 2 && std::all_of(rawKeys_.begin(), rawKeys_.end(), [](unsigned char c) {
+          return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        });
+    if (settings_.phoneticAutoCorrect && plainWordPrefix &&
+        candidates.size() + 1 < kMaxCandidates) {
+      // Ask for more keys than there are slots: some convert to a
+      // candidate already listed and are dropped as duplicates.
+      constexpr size_t kPrefixKeysToConsider = 16;
+      for (const std::string &key : dict_.FindKeysWithPrefix(rawKeys_, kPrefixKeysToConsider)) {
+        if (candidates.size() + 1 >= kMaxCandidates) {
+          break;
+        }
+        const bool plainKey = std::all_of(key.begin(), key.end(), [](unsigned char c) {
+          return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        });
+        if (plainKey) {
+          pushUnique(ConvertString(key, true), true);
+        }
+      }
+    }
     pushUnique(rawKeys_);
   }
   return candidates;

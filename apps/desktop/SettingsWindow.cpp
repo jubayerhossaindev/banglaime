@@ -113,6 +113,7 @@ void SettingsWindow::Show(HWND /*parent*/) {
     draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(10, dpi_));
   }
 
+  pressedZoneId_ = 0;
   BuildHitZones();
   focusZoneId_ = Z_TAB_GENERAL + static_cast<int>(activeTab_);
   focusRingVisible_ = true;
@@ -123,6 +124,7 @@ void SettingsWindow::Show(HWND /*parent*/) {
 }
 
 void SettingsWindow::Destroy() {
+  tooltip_.Destroy();
   if (hwnd_) {
     DestroyWindow(hwnd_);
     hwnd_ = nullptr;
@@ -221,6 +223,119 @@ void SettingsWindow::BuildHitZones() {
     zones_.push_back({{col1, s(232), width_ - s(40), s(232) + rowH}, Z_CHK_IGNORE_CAPS});
     zones_.push_back({{col1, s(306), width_ - s(40), s(306) + rowH}, Z_CHK_NUM_SELECT});
   }
+  RefreshTooltips();
+}
+
+bool SettingsWindow::IsZoneDisabled(int zoneId) const {
+  return (zoneId == Z_SLIDER_OPACITY || zoneId == Z_SLIDER_TIME) && !draft_.enableIdleDimming;
+}
+
+void SettingsWindow::RefreshTooltips() {
+  if (!hwnd_) {
+    return;
+  }
+  std::vector<RECT> rects;
+  std::vector<const wchar_t *> texts;
+  rects.reserve(zones_.size());
+  texts.reserve(zones_.size());
+  for (const auto &zone : zones_) {
+    const wchar_t *text = nullptr;
+    switch (zone.id) {
+    case Z_CLOSE:
+      text = L"Close — Settings বন্ধ করুন (Save ছাড়া)";
+      break;
+    case Z_TAB_GENERAL:
+      text = L"General — সাধারণ আচরণ";
+      break;
+    case Z_TAB_INTERFACE:
+      text = L"Interface — থিম ও Candidate Window";
+      break;
+    case Z_TAB_TOPBAR:
+      text = L"Topbar — ভাসমান Top Bar-এর সেটিংস";
+      break;
+    case Z_TAB_INPUT:
+      text = L"Input — Shortcut ও layout আচরণ";
+      break;
+    case Z_BTN_SAVE:
+      text = L"Save — সেটিংস সংরক্ষণ করুন";
+      break;
+    case Z_BTN_CANCEL:
+      text = L"Cancel — পরিবর্তন বাতিল করুন";
+      break;
+    case Z_CHK_REMEMBER_LAYOUT:
+      text = L"শেষ ব্যবহৃত layout মনে রাখুন";
+      break;
+    case Z_CHK_START_WITH_WIN:
+      text = L"Windows চালু হলে Suborno চালু করুন";
+      break;
+    case Z_DD_START_AS:
+      text = L"Start as — শুরুতে কোন mode থাকবে";
+      break;
+    case Z_DD_THEME:
+      text = L"App Theme — রঙের থিম বেছে নিন";
+      break;
+    case Z_CHK_SHOW_CAND:
+      text = L"Candidate Window দেখান";
+      break;
+    case Z_CHK_NEXT_WORD:
+      text = L"পরের শব্দের পরামর্শ (Next Word Prediction)";
+      break;
+    case Z_DD_ORIENTATION:
+      text = L"Candidate Window-এর দিক (Orientation)";
+      break;
+    case Z_CHK_FIXED_HEIGHT:
+      text = L"Candidate Window-এর উচ্চতা স্থির রাখুন";
+      break;
+    case Z_CHK_OS_BANGLA_FONT:
+      text = L"OS-এর default Bangla font ব্যবহার করুন";
+      break;
+    case Z_CHK_SLIDING_EFFECT:
+      text = L"Sliding Effect চালু করুন";
+      break;
+    case Z_CHK_FOLLOW_MOUSE:
+      text = L"Caret tracking ব্যর্থ হলে mouse অনুসরণ করুন";
+      break;
+    case Z_CHK_REMEMBER_TOPBAR:
+      text = L"Topbar-এর অবস্থান মনে রাখুন";
+      break;
+    case Z_CHK_IDLE_DIM:
+      text = L"Idle থাকলে Topbar ম্লান করুন (Idle Dimming)";
+      break;
+    case Z_SLIDER_OPACITY:
+      text = draft_.enableIdleDimming ? L"Idle Opacity — ম্লান অবস্থায় কতটা দেখা যাবে"
+                                      : L"Idle Dimming চালু করলে এটি ব্যবহার করা যাবে";
+      break;
+    case Z_SLIDER_TIME:
+      text = draft_.enableIdleDimming ? L"Idle Time — কত সেকেন্ড পর ম্লান হবে"
+                                      : L"Idle Dimming চালু করলে এটি ব্যবহার করা যাবে";
+      break;
+    case Z_DD_SHORTCUT:
+      text = L"Layout বদলানোর Shortcut";
+      break;
+    case Z_CHK_DISABLE_ENC_SC:
+      text = L"Encoding Shortcut বন্ধ করুন";
+      break;
+    case Z_CHK_NUMPAD_BN:
+      text = L"Numpad-এ Bangla সংখ্যা বসান";
+      break;
+    case Z_CHK_LOCALE_BNBD:
+      text = L"Layout English না হলে locale bn_BD করুন";
+      break;
+    case Z_CHK_IGNORE_CAPS:
+      text = L"Bangla layout-এ Caps Lock উপেক্ষা করুন";
+      break;
+    case Z_CHK_NUM_SELECT:
+      text = L"সংখ্যার key দিয়ে candidate বেছে নিন";
+      break;
+    default:
+      break;
+    }
+    if (text) {
+      rects.push_back(zone.rc);
+      texts.push_back(text);
+    }
+  }
+  tooltip_.SetTools(hwnd_, hInst_, rects.data(), texts.data(), rects.size());
 }
 
 void SettingsWindow::UpdateSliderFromPoint(int zoneId, POINT pt) {
@@ -319,9 +434,14 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
     return;
   }
 
+  if (hitId != 0 && IsZoneDisabled(hitId)) {
+    return;
+  }
   if (hitId != 0) {
+    pressedZoneId_ = hitId;
     SetFocus(hwnd_);
     SetFocusZone(hitId, false);
+    InvalidateRect(hwnd_, nullptr, FALSE);
   }
 
   if (hitId == Z_SLIDER_OPACITY || hitId == Z_SLIDER_TIME) {
@@ -332,9 +452,19 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
   }
 
   ActivateZone(hitId, hitRc);
+  // A dropdown runs a modal menu loop that can swallow the matching
+  // WM_LBUTTONUP; do not leave the pressed look stuck afterwards.
+  if (hitId == Z_DD_START_AS || hitId == Z_DD_THEME || hitId == Z_DD_ORIENTATION ||
+      hitId == Z_DD_SHORTCUT) {
+    pressedZoneId_ = 0;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+  }
 }
 
 void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
+  if (IsZoneDisabled(hitId)) {
+    return;
+  }
   switch (hitId) {
   case Z_CLOSE:
   case Z_BTN_CANCEL:
@@ -411,6 +541,7 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
   default:
     break;
   }
+  RefreshTooltips();
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -428,7 +559,7 @@ void SettingsWindow::MoveFocus(int direction) {
     order.push_back(Z_TAB_GENERAL + i);
   }
   for (const auto &zone : zones_) {
-    if (zone.id >= 100) {
+    if (zone.id >= 100 && !IsZoneDisabled(zone.id)) {
       order.push_back(zone.id);
     }
   }
@@ -532,6 +663,10 @@ void SettingsWindow::OnMouseMove(POINT pt) {
 }
 
 void SettingsWindow::OnLButtonUp(POINT /*pt*/) {
+  if (pressedZoneId_ != 0) {
+    pressedZoneId_ = 0;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+  }
   if (draggingWindow_) {
     ReleaseCapture();
     draggingWindow_ = false;
@@ -566,8 +701,9 @@ void SettingsWindow::OnPaint(HWND hwnd) {
 
     // Close button (X)
     RECT closeRc{width_ - s(40), s(4), width_ - s(6), s(38)};
-    if (hoverZoneId_ == Z_CLOSE) {
-      draw::FillRoundRect(hdc, closeRc, s(6), pal.surfaceHover, pal.surfaceHover, 0);
+    if (pressedZoneId_ == Z_CLOSE || hoverZoneId_ == Z_CLOSE) {
+      const COLORREF bg = pressedZoneId_ == Z_CLOSE ? pal.surfaceActive : pal.surfaceHover;
+      draw::FillRoundRect(hdc, closeRc, s(6), bg, bg, 0);
     }
     InflateRect(&closeRc, -s(10), -s(10));
     draw::DrawCrossIcon(hdc, closeRc, pal.textSecondary);
@@ -583,9 +719,10 @@ void SettingsWindow::OnPaint(HWND hwnd) {
         continue;
       const bool active = (static_cast<int>(activeTab_) == i);
       const bool hover = (hoverZoneId_ == id);
-      if (active || hover) {
-        draw::FillRoundRect(hdc, it->rc, s(6), active ? pal.surfaceBg : pal.surfaceHover,
-                            active ? pal.surfaceBg : pal.surfaceHover, 0);
+      const bool pressed = (pressedZoneId_ == id);
+      if (active || hover || pressed) {
+        const COLORREF bg = pressed ? pal.surfaceActive : active ? pal.surfaceBg : pal.surfaceHover;
+        draw::FillRoundRect(hdc, it->rc, s(6), bg, bg, 0);
       }
       RECT tr = it->rc;
       tr.left += s(14);
@@ -597,9 +734,12 @@ void SettingsWindow::OnPaint(HWND hwnd) {
     RECT cardRc{s(146), s(48), width_ - s(24), height_ - s(58)};
     draw::FillRoundRect(hdc, cardRc, s(8), pal.cardBg, pal.subtleBorder, 1);
 
-    auto drawLabel = [&](int x, int y, int w, const wchar_t *txt, bool secondary = false) {
+    auto drawLabel = [&](int x, int y, int w, const wchar_t *txt, bool secondary = false,
+                         bool disabled = false) {
       RECT lr{x, y, x + w, y + s(22)};
-      SetTextColor(hdc, secondary ? pal.textSecondary : pal.textPrimary);
+      SetTextColor(hdc, disabled    ? pal.textDisabled
+                        : secondary ? pal.textSecondary
+                                    : pal.textPrimary);
       DrawTextW(hdc, txt, -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     };
 
@@ -612,10 +752,11 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       const int boxSz = s(17);
       const int boxTop = (r.top + r.bottom - boxSz) / 2;
       RECT boxRc{r.left, boxTop, r.left + boxSz, boxTop + boxSz};
-      draw::DrawCheckBox(hdc, boxRc, checked, hoverZoneId_ == zoneId, pal);
+      draw::DrawCheckBox(hdc, boxRc, checked, hoverZoneId_ == zoneId, pal, pressedZoneId_ == zoneId,
+                         IsZoneDisabled(zoneId));
 
       RECT textRc{r.left + boxSz + s(10), r.top, r.right, r.bottom};
-      SetTextColor(hdc, pal.textPrimary);
+      SetTextColor(hdc, IsZoneDisabled(zoneId) ? pal.textDisabled : pal.textPrimary);
       DrawTextW(hdc, label, -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     };
 
@@ -625,7 +766,7 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       if (it == zones_.end())
         return;
       draw::DrawDropdown(hdc, it->rc, label, hoverZoneId_ == zoneId, openDropdownId_ == zoneId,
-                         fontUi_, dpi_, pal);
+                         fontUi_, dpi_, pal, pressedZoneId_ == zoneId, IsZoneDisabled(zoneId));
     };
     auto drawFixedValue = [&](int x, int y, int width, int height, const wchar_t *label) {
       RECT valueRc{x, y, x + width, y + height};
@@ -684,25 +825,26 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       drawLabel(col1, s(68), s(220), L"Topbar Visibility");
       drawCheckItem(Z_CHK_IDLE_DIM, L"Enable Idle Dimming", draft_.enableIdleDimming);
 
-      drawLabel(col1, s(152), s(132), L"Idle Opacity (%)");
+      drawLabel(col1, s(152), s(132), L"Idle Opacity (%)", false, !draft_.enableIdleDimming);
       if (const auto it = std::find_if(zones_.begin(), zones_.end(),
                                        [](const ClickZone &z) { return z.id == Z_SLIDER_OPACITY; });
           it != zones_.end()) {
         draw::DrawSlider(hdc, it->rc, 10, 100, draft_.idleOpacityPercent,
                          hoverZoneId_ == Z_SLIDER_OPACITY, draggingSliderId_ == Z_SLIDER_OPACITY,
-                         dpi_, pal);
+                         dpi_, pal, IsZoneDisabled(Z_SLIDER_OPACITY));
         const std::wstring valStr = std::to_wstring(draft_.idleOpacityPercent);
-        drawLabel(s(428), s(152), s(40), valStr.c_str());
+        drawLabel(s(428), s(152), s(40), valStr.c_str(), false, !draft_.enableIdleDimming);
       }
 
-      drawLabel(col1, s(194), s(132), L"Idle Time (Seconds)");
+      drawLabel(col1, s(194), s(132), L"Idle Time (Seconds)", false, !draft_.enableIdleDimming);
       if (const auto it = std::find_if(zones_.begin(), zones_.end(),
                                        [](const ClickZone &z) { return z.id == Z_SLIDER_TIME; });
           it != zones_.end()) {
         draw::DrawSlider(hdc, it->rc, 1, 60, draft_.idleTimeSeconds, hoverZoneId_ == Z_SLIDER_TIME,
-                         draggingSliderId_ == Z_SLIDER_TIME, dpi_, pal);
+                         draggingSliderId_ == Z_SLIDER_TIME, dpi_, pal,
+                         IsZoneDisabled(Z_SLIDER_TIME));
         const std::wstring valStr = std::to_wstring(draft_.idleTimeSeconds);
-        drawLabel(s(428), s(194), s(40), valStr.c_str());
+        drawLabel(s(428), s(194), s(40), valStr.c_str(), false, !draft_.enableIdleDimming);
       }
     } else if (activeTab_ == Tab::Input) {
       drawLabel(col1, s(68), s(240), L"Layout Switching Shortcut:");
@@ -730,7 +872,9 @@ void SettingsWindow::OnPaint(HWND hwnd) {
                                    [zoneId](const ClickZone &z) { return z.id == zoneId; });
       if (it == zones_.end())
         return;
-      const COLORREF bg = (hoverZoneId_ == zoneId) ? pal.surfaceHover : pal.surfaceBg;
+      const COLORREF bg = (pressedZoneId_ == zoneId) ? pal.surfaceActive
+                          : (hoverZoneId_ == zoneId) ? pal.surfaceHover
+                                                     : pal.surfaceBg;
       draw::FillRoundRect(hdc, it->rc, s(6), bg, pal.border, 1);
       SetTextColor(hdc, pal.textPrimary);
       RECT tr = it->rc;
@@ -907,7 +1051,8 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
           break;
         }
         AccessibilityElement element{zone.id, name, zone.rc, type};
-        element.keyboardFocusable = true;
+        element.enabled = !self->IsZoneDisabled(zone.id);
+        element.keyboardFocusable = element.enabled;
         element.hasKeyboardFocus = zone.id == self->focusZoneId_;
         // Expose the real draft state through the pattern that matches the
         // control type, so assistive technology can read (and change) it
@@ -1052,8 +1197,9 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     self->OnMouseMove({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
     return 0;
   case WM_MOUSELEAVE:
-    if (self->hoverZoneId_ != 0) {
+    if (self->hoverZoneId_ != 0 || self->pressedZoneId_ != 0) {
       self->hoverZoneId_ = 0;
+      self->pressedZoneId_ = 0;
       InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;

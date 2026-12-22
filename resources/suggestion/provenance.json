@@ -1,0 +1,23 @@
+[
+  {
+    "file": "pairs.tsv",
+    "license": "CC BY 4.0 (Aksharantar manual part); MIT (BanglaTLit)",
+    "sha256": "51a34794242e90810ff74e4b12915365182e8b07bddbd6b5515bbad6ffce502e",
+    "source": "AI4Bharat Aksharantar ben (AK-Freq CC BY rows + Wikidata rows only) and BanglaTLit aggregated word pairs",
+    "upstream_sha256": {
+      "BanglaTLit_train.csv": "202fa1848d35956477204b42608eafafc50d027ea4e46df42424f1418c588cce",
+      "ben.zip": "4ab6edcc6ab556040d8f43ee75eec73cc25af0cf72d09e4650dab26b196d5fe7"
+    },
+    "url": "https://huggingface.co/datasets/ai4bharat/Aksharantar"
+  },
+  {
+    "file": "corpus.txt",
+    "license": "MIT",
+    "sha256": "39b168b56d8afa1e31d99ad19cfd6a5dddb8d83d72625219e91a066e036549bf",
+    "source": "BanglaTLit Bangla sentences (aggregated counts only)",
+    "upstream_sha256": {
+      "BanglaTLit_train.csv": "202fa1848d35956477204b42608eafafc50d027ea4e46df42424f1418c588cce"
+    },
+    "url": "https://github.com/farhanishmam/BanglaTLit"
+  }
+]

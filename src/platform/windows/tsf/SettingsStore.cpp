@@ -255,6 +255,7 @@ SettingsState SettingsStore::Load() {
   }
   readBool(L"ShowCandidateWindow", st.showCandidateWindow);
   readBool(L"NextWordPrediction", st.nextWordPrediction);
+  readBool(L"SuggestionCandidates", st.suggestionCandidates);
   if (key.QueryDword(L"Orientation", dw) == ERROR_SUCCESS) {
     st.orientation = static_cast<CandidateOrientation>(dw);
   }
@@ -315,6 +316,7 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
       {L"Theme", static_cast<DWORD>(state.theme)},
       {L"ShowCandidateWindow", state.showCandidateWindow ? 1u : 0u},
       {L"NextWordPrediction", state.nextWordPrediction ? 1u : 0u},
+      {L"SuggestionCandidates", state.suggestionCandidates ? 1u : 0u},
       {L"Orientation", static_cast<DWORD>(state.orientation)},
       {L"FixedHeight", state.fixedHeight ? 1u : 0u},
       {L"UseOsDefaultBanglaFont", state.useOsDefaultBanglaFont ? 1u : 0u},

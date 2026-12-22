@@ -1,4 +1,6 @@
 #requires -Version 5.1
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) Jubayer Hossain
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]

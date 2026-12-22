@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) Jubayer Hossain
 # Verifies that shipped Suborno binaries do not import the dynamic MSVC CRT.
 # The Windows Release build is configured with /MT; this gate prevents /MD regressions.
 

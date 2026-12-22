@@ -701,6 +701,50 @@ function Get-CodepointList([string]$Text) {
   return (($Text.ToCharArray() | ForEach-Object { "U+{0:X4}" -f [int]$_ }) -join " ")
 }
 
+function Read-SharedFileBytes([string]$File) {
+  # Editors (Notepad/VS Code), antivirus and the search indexer can hold the
+  # just-saved .txt file open for a moment after Ctrl+S. [IO.File]::ReadAllBytes
+  # requests FileShare.Read only, so it throws "being used by another process"
+  # when the other handle was opened without read sharing (seen in CI on the
+  # Borno long-sentence file). Open with ReadWrite+Delete sharing so a writer
+  # still holding the file does not block the read, and retry briefly for the
+  # case where the other handle denies sharing outright. The bytes returned
+  # are still compared exactly by the callers; nothing is weakened.
+  $deadline = [DateTime]::UtcNow.AddSeconds(10)
+  while ($true) {
+    try {
+      $stream = [IO.FileStream]::new($File, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+        [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+      try {
+        $memory = [IO.MemoryStream]::new()
+        try {
+          $stream.CopyTo($memory)
+          return ,$memory.ToArray()
+        } finally {
+          $memory.Dispose()
+        }
+      } finally {
+        $stream.Dispose()
+      }
+    } catch [System.IO.IOException] {
+      if ([DateTime]::UtcNow -ge $deadline) { throw }
+      Start-Sleep -Milliseconds 250
+    }
+  }
+}
+
+function Read-SharedFileText([string]$File) {
+  # Same sharing/retry contract as Read-SharedFileBytes. Decode like
+  # [IO.File]::ReadAllText: BOM detection, UTF-8 default.
+  $bytes = Read-SharedFileBytes $File
+  $reader = [IO.StreamReader]::new([IO.MemoryStream]::new($bytes), $true)
+  try {
+    return $reader.ReadToEnd()
+  } finally {
+    $reader.Dispose()
+  }
+}
+
 function Get-Sha256Hex([string]$File) {
   # .NET SHA256 directly: the Get-FileHash cmdlet lives in the
   # Microsoft.PowerShell.Utility module, which was not discoverable in the
@@ -708,11 +752,9 @@ function Get-Sha256Hex([string]$File) {
   # "The term 'Get-FileHash' is not recognized"). Returns the same uppercase
   # hex string Get-FileHash -Algorithm SHA256 would report.
   $sha256 = [Security.Cryptography.SHA256]::Create()
-  $stream = [IO.File]::OpenRead($File)
   try {
-    $hashBytes = $sha256.ComputeHash($stream)
+    $hashBytes = $sha256.ComputeHash((Read-SharedFileBytes $File))
   } finally {
-    $stream.Dispose()
     $sha256.Dispose()
   }
   return ([BitConverter]::ToString($hashBytes)).Replace("-", "")
@@ -781,7 +823,7 @@ function Assert-TxtFileBytesExact([string]$File, [string]$ExpectedText, [string]
   # Byte-exact UTF-8 check (optional BOM tolerated, nothing else): catches
   # normalization drift (e.g. U+09DF vs U+09AF U+09BC), trailing newline or
   # space loss, and encoding changes that a text comparison might hide.
-  $bytes = [IO.File]::ReadAllBytes($File)
+  $bytes = Read-SharedFileBytes $File
   $offset = 0
   if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
     $offset = 3
@@ -854,7 +896,7 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
     $saveDeadline = [DateTime]::UtcNow.AddSeconds(10)
     do {
       if (Test-Path -LiteralPath $file) {
-        $bytes = [IO.File]::ReadAllBytes($file)
+        $bytes = Read-SharedFileBytes $file
         if ($bytes.Length -gt 0) {
           $offset = 0
           if ($bytes.Length -ge 3 -and
@@ -1012,7 +1054,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
-      $actual=[IO.File]::ReadAllText($file)
+      $actual=Read-SharedFileText $file
       if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Notepad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
       $report.Add("[PASS] Notepad .txt - $($p.Name) - $actual")
       Write-TopbarProgress "Notepad: PASS for $($p.Name); verified '$actual'."
@@ -1193,21 +1235,48 @@ function Test-WordPad([string]$wordPadExe) {
     $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }"
     [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
     $leaf=[IO.Path]::GetFileName($file)
-    $startedAt=Get-Date
-    $startedProcess=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34) -PassThru
-    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
-    do {
-      $window=Get-Process wordpad -ErrorAction SilentlyContinue |
-        Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2)} |
-        Sort-Object StartTime -Descending |
-        Select-Object -First 1
-      if(!$window){Start-Sleep -Milliseconds 250}
-    } while(!$window -and [DateTime]::UtcNow -lt $until)
-    if(!$window){
+    # MainWindowHandle can stay 0 on the runner even while WordPad is running
+    # (observed in CI: process alive, handle 0, no title). Enumerate real
+    # top-level windows instead, wait longer, and relaunch a stuck instance.
+    # The typing/save/readback assertions below are unchanged.
+    $existingHandles=@([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("wordpad") |
+      ForEach-Object {[int64]$_})
+    $windowHandle=[IntPtr]::Zero
+    for($attempt=1;$attempt -le 3 -and $windowHandle -eq [IntPtr]::Zero;$attempt++){
+      [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
+      $startedAt=Get-Date
+      $startedProcess=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34) -PassThru
+      try { $startedProcess.WaitForInputIdle(10000) | Out-Null } catch { }
+      $until=[DateTime]::UtcNow.AddSeconds(45)
+      do {
+        foreach($handle in @([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("wordpad"))){
+          if($existingHandles -contains [int64]$handle){continue}
+          $ownerId=[SubornoPhysicalKeyboard]::GetWindowProcessId($handle)
+          $owner=Get-Process -Id $ownerId -ErrorAction SilentlyContinue
+          if($owner -and $owner.StartTime -ge $startedAt.AddSeconds(-5)){
+            $windowHandle=$handle
+            break
+          }
+        }
+        if($windowHandle -eq [IntPtr]::Zero){
+          $startedProcess.Refresh()
+          if($startedProcess.HasExited){break}
+          Start-Sleep -Milliseconds 250
+        }
+      } while($windowHandle -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+      if($windowHandle -eq [IntPtr]::Zero){
+        Write-Warning "WordPad window not visible on attempt $attempt for $leaf; relaunching."
+        Get-Process wordpad -ErrorAction SilentlyContinue |
+          Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-5)} |
+          Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+      }
+    }
+    if($windowHandle -eq [IntPtr]::Zero){
       $processDiagnostics=Get-Process -Name wordpad -ErrorAction SilentlyContinue |
         Select-Object Id,StartTime,MainWindowHandle,MainWindowTitle |
         Format-Table -AutoSize | Out-String
-      throw "WordPad main window was not found for $leaf. Processes: $processDiagnostics"
+      throw "WordPad main window was not found for $leaf after 3 launch attempts. Processes: $processDiagnostics"
     }
     try {
       Activate-Profile $p
@@ -1217,7 +1286,7 @@ function Test-WordPad([string]$wordPadExe) {
 
       # Re-focus WordPad after activation so the real keyboard input is sent
       # to the intended document window, not to the activation helper.
-      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      [SubornoPhysicalKeyboard]::ClickClientCenter($windowHandle)
       Start-Sleep -Milliseconds 250
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
@@ -1228,8 +1297,9 @@ function Test-WordPad([string]$wordPadExe) {
       $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
       Write-Host "[PASS] WordPad - $($p.Name)"
     } finally {
+      $ownerId=[SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
       Get-Process wordpad -ErrorAction SilentlyContinue |
-        Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
+        Where-Object {$_.Id -eq $ownerId -or $_.MainWindowTitle -like "*$leaf*"} |
         Stop-Process -Force -ErrorAction SilentlyContinue
     }
   }
@@ -1298,7 +1368,7 @@ function Test-VSCode(
       $until=[DateTime]::UtcNow.AddSeconds(10);$actual=""
       do {
         try {
-          if(Test-Path -LiteralPath $file){$actual=[IO.File]::ReadAllText($file)}
+          if(Test-Path -LiteralPath $file){$actual=Read-SharedFileText $file}
         } catch [System.IO.IOException] {
           # Antivirus/indexing or delayed editor teardown can briefly retain a
           # sharing lock after Ctrl+W. Retry only this transient I/O condition.
@@ -1440,7 +1510,7 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
       [SubornoPhysicalKeyboard]::Press(0x0D)
       $until=[DateTime]::UtcNow.AddSeconds(15);$actual=$null
       do {
-        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
+        if(Test-Path $file){$actual=Read-SharedFileText $file}
         if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
       } while(($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()) -and [DateTime]::UtcNow -lt $until)
       if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){
@@ -1683,6 +1753,8 @@ try {
     # Start on Avro (3), then the first physical Top Bar selection is Borno (1).
     # This guarantees a real layout transition while the persisted mode is closed.
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 3 -Force|Out-Null
+    # Returning-user precondition: the first-run welcome must not steal focus from this typing E2E.
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -PropertyType DWord -Value 1 -Force|Out-Null
     $disabledSettings=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs,ImeEnabled,CurrentLayout -ErrorAction Stop
     if([int]$disabledSettings.StartAs -ne 1 -or [int]$disabledSettings.ImeEnabled -ne 0 -or
        [int]$disabledSettings.CurrentLayout -ne 3){

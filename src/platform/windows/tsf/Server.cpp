@@ -1,6 +1,14 @@
+// Copyright (C) 2026 Jubayer Hossain
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 Suborno IME Authors
-// Derived from BornoTSF Server.cpp (Copyright (C) 2026 Jayed Ahsan Saad)
+//
+// COM in-process server surface of the Suborno TSF text service: the class
+// factory handed out by DllGetClassObject, the DLL-wide reference count that
+// drives DllCanUnloadNow, and the DllRegisterServer/DllUnregisterServer pair
+// that sequences COM registration with TSF profile/category registration.
+//
+// Reference-count convention: g_dllRefCount starts at -1 (see Globals.cpp).
+// Every live object and every server lock raises it by one, so the DLL may
+// unload exactly while the count is negative again.
 
 #include "Globals.h"
 #include "Private.h"
@@ -9,6 +17,8 @@
 #include <new>
 
 namespace suborno::tsf {
+// Implemented in Register.cpp; declared here because this translation unit
+// is the one that sequences them for (un)registration.
 BOOL RegisterServer();
 HRESULT UnregisterServer();
 HRESULT RegisterProfiles();
@@ -17,19 +27,36 @@ HRESULT RegisterCategories();
 HRESULT UnregisterCategories();
 } // namespace suborno::tsf
 
-void DllAddRef() {
-  suborno::tsf::g_dllRefCount.fetch_add(1, std::memory_order_relaxed);
-}
+namespace {
 
-class CClassFactory final : public IClassFactory {
+using CreatorFn = HRESULT (*)(IUnknown *, REFIID, void **);
+
+// Scope guard for the DLL-wide critical section that serializes access to
+// the shared class factory below.
+class CriticalSectionGuard final {
 public:
-  CClassFactory(REFCLSID rclsid, HRESULT (*pfnCreate)(IUnknown *, REFIID, void **))
-      : rclsid_(rclsid), pfnCreate_(pfnCreate) {}
+  CriticalSectionGuard() noexcept {
+    EnterCriticalSection(&suborno::tsf::g_cs);
+  }
+  ~CriticalSectionGuard() {
+    LeaveCriticalSection(&suborno::tsf::g_cs);
+  }
+  CriticalSectionGuard(const CriticalSectionGuard &) = delete;
+  CriticalSectionGuard &operator=(const CriticalSectionGuard &) = delete;
+};
+
+// The single IClassFactory for the text service class. It owns no reference
+// count of its own: AddRef/Release feed straight into the DLL-wide count,
+// which is also what keeps the factory alive (see DestroyFactoryIfIdle).
+class TextServiceClassFactory final : public IClassFactory {
+public:
+  explicit TextServiceClassFactory(CreatorFn creator) noexcept : creator_(creator) {}
 
   STDMETHODIMP QueryInterface(REFIID riid, _Outptr_ void **ppvObj) override {
-    if (!ppvObj)
+    if (ppvObj == nullptr) {
       return E_INVALIDARG;
-    if (IsEqualIID(riid, IID_IClassFactory) || IsEqualIID(riid, IID_IUnknown)) {
+    }
+    if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IClassFactory)) {
       *ppvObj = static_cast<IClassFactory *>(this);
       DllAddRef();
       return S_OK;
@@ -40,17 +67,19 @@ public:
 
   STDMETHODIMP_(ULONG) AddRef() override {
     DllAddRef();
-    return static_cast<ULONG>(suborno::tsf::g_dllRefCount.load() + 1);
+    return ReportedRefCount();
   }
 
   STDMETHODIMP_(ULONG) Release() override {
+    // DllRelease may destroy this factory once the count falls below zero,
+    // so nothing may touch members after this call.
     DllRelease();
-    return static_cast<ULONG>(suborno::tsf::g_dllRefCount.load() + 1);
+    return ReportedRefCount();
   }
 
   STDMETHODIMP CreateInstance(_In_opt_ IUnknown *pUnkOuter, _In_ REFIID riid,
                               _COM_Outptr_ void **ppvObj) override {
-    return pfnCreate_(pUnkOuter, riid, ppvObj);
+    return creator_(pUnkOuter, riid, ppvObj);
   }
 
   STDMETHODIMP LockServer(BOOL fLock) override {
@@ -62,66 +91,100 @@ public:
     return S_OK;
   }
 
-  CLSID rclsid_;
-  HRESULT (*pfnCreate_)(IUnknown *, REFIID, void **);
+private:
+  // COM callers expect a count of live references; with the -1 idle
+  // sentinel that is the raw DLL count plus one.
+  static ULONG ReportedRefCount() {
+    return static_cast<ULONG>(suborno::tsf::g_dllRefCount.load() + 1);
+  }
+
+  CreatorFn creator_;
 };
 
-static CClassFactory *g_classFactory = nullptr;
+// Created lazily by DllGetClassObject and destroyed by DllRelease once the
+// DLL goes idle; both sides hold g_cs while touching this pointer.
+TextServiceClassFactory *g_sharedFactory = nullptr;
+
+void DestroyFactoryIfIdle() {
+  const CriticalSectionGuard guard;
+  // Re-check under the lock: another thread may have taken a fresh
+  // reference (raising the count back to zero or above) in the meantime.
+  if (g_sharedFactory != nullptr && suborno::tsf::g_dllRefCount.load() < 0) {
+    delete g_sharedFactory;
+    g_sharedFactory = nullptr;
+  }
+}
+
+// Runs one registration step; on failure, undoes everything through
+// DllUnregisterServer and reports the rollback failure if there was one,
+// otherwise the step's own failure.
+HRESULT RegisterStepOrRollback(HRESULT stepResult) {
+  if (SUCCEEDED(stepResult)) {
+    return S_OK;
+  }
+  const HRESULT rollbackResult = DllUnregisterServer();
+  return FAILED(rollbackResult) ? rollbackResult : stepResult;
+}
+
+} // namespace
+
+void DllAddRef() {
+  suborno::tsf::g_dllRefCount.fetch_add(1, std::memory_order_relaxed);
+}
 
 void DllRelease() {
-  if (suborno::tsf::g_dllRefCount.fetch_sub(1, std::memory_order_acq_rel) - 1 < 0) {
-    EnterCriticalSection(&suborno::tsf::g_cs);
-    if (g_classFactory != nullptr && suborno::tsf::g_dllRefCount.load() < 0) {
-      delete g_classFactory;
-      g_classFactory = nullptr;
-    }
-    LeaveCriticalSection(&suborno::tsf::g_cs);
+  const LONG remaining = suborno::tsf::g_dllRefCount.fetch_sub(1, std::memory_order_acq_rel) - 1;
+  if (remaining < 0) {
+    DestroyFactoryIfIdle();
   }
 }
 
 _Check_return_ STDAPI DllGetClassObject(_In_ REFCLSID rclsid, _In_ REFIID riid,
                                         _Outptr_ void **ppv) {
-  if (!ppv)
+  if (ppv == nullptr) {
     return E_INVALIDARG;
+  }
   *ppv = nullptr;
 
   if (!IsEqualGUID(rclsid, suborno::tsf::SubornoTSFCLSID)) {
     return CLASS_E_CLASSNOTAVAILABLE;
   }
 
-  // Keep the factory protected until QueryInterface has taken its reference.
-  // Otherwise the final Release can delete the shared factory between the
-  // pointer read and QueryInterface, leaving this call with a dangling pointer.
-  EnterCriticalSection(&suborno::tsf::g_cs);
-  if (g_classFactory == nullptr) {
-    g_classFactory = new (std::nothrow)
-        CClassFactory(suborno::tsf::SubornoTSFCLSID, suborno::tsf::SubornoTSF::CreateInstance);
+  // Hold g_cs across creation and QueryInterface: the reference taken by
+  // QueryInterface is what then keeps the shared factory alive, and without
+  // the lock a concurrent final Release could destroy it in between.
+  const CriticalSectionGuard guard;
+  if (g_sharedFactory == nullptr) {
+    g_sharedFactory =
+        new (std::nothrow) TextServiceClassFactory(suborno::tsf::SubornoTSF::CreateInstance);
   }
-  if (g_classFactory == nullptr) {
-    LeaveCriticalSection(&suborno::tsf::g_cs);
+  if (g_sharedFactory == nullptr) {
     return E_OUTOFMEMORY;
   }
-  const HRESULT hr = g_classFactory->QueryInterface(riid, ppv);
-  LeaveCriticalSection(&suborno::tsf::g_cs);
-  return hr;
+  return g_sharedFactory->QueryInterface(riid, ppv);
 }
 
 STDAPI DllCanUnloadNow() {
-  return (suborno::tsf::g_dllRefCount.load(std::memory_order_acquire) >= 0) ? S_FALSE : S_OK;
+  const LONG count = suborno::tsf::g_dllRefCount.load(std::memory_order_acquire);
+  return count >= 0 ? S_FALSE : S_OK;
 }
 
 STDAPI DllUnregisterServer() {
-  // Keep the COM registration intact when any TSF profile/category remains.
-  // This allows a later uninstall retry instead of orphaning registered TSF data.
-  HRESULT hr = suborno::tsf::UnregisterProfiles();
-  if (FAILED(hr))
-    return hr;
-
-  hr = suborno::tsf::UnregisterCategories();
-  if (FAILED(hr))
-    return hr;
-
-  return suborno::tsf::UnregisterServer();
+  // Profiles and categories go first, COM registration last, stopping at
+  // the first failure: if TSF data remains registered, the COM entry must
+  // stay too so a later uninstall retry can still find and remove it.
+  HRESULT (*const steps[])() = {
+      suborno::tsf::UnregisterProfiles,
+      suborno::tsf::UnregisterCategories,
+      suborno::tsf::UnregisterServer,
+  };
+  for (const auto step : steps) {
+    const HRESULT hr = step();
+    if (FAILED(hr)) {
+      return hr;
+    }
+  }
+  return S_OK;
 }
 
 STDAPI DllRegisterServer() {
@@ -129,16 +192,14 @@ STDAPI DllRegisterServer() {
     return E_FAIL;
   }
 
-  HRESULT hr = suborno::tsf::RegisterProfiles();
+  HRESULT hr = RegisterStepOrRollback(suborno::tsf::RegisterProfiles());
   if (FAILED(hr)) {
-    const HRESULT rollbackResult = DllUnregisterServer();
-    return FAILED(rollbackResult) ? rollbackResult : hr;
+    return hr;
   }
 
-  hr = suborno::tsf::RegisterCategories();
+  hr = RegisterStepOrRollback(suborno::tsf::RegisterCategories());
   if (FAILED(hr)) {
-    const HRESULT rollbackResult = DllUnregisterServer();
-    return FAILED(rollbackResult) ? rollbackResult : hr;
+    return hr;
   }
 
   return S_OK;

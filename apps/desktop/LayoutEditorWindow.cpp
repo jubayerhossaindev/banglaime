@@ -246,6 +246,10 @@ void LayoutEditorWindow::SaveCustomRule() {
   }
 
   auto mergedEntries = baseDictionary.SnapshotEntries();
+  // BUG-023: a duplicate Roman key updates the existing rule in
+  // place (last value wins, no duplicate JSON keys). This update
+  // behavior is the specification; the UI manifest and audit plan
+  // say "update-duplicate-rule", not reject.
   mergedEntries[key] = val;
 
   std::vector<std::pair<std::string, std::string>> orderedEntries(mergedEntries.begin(),
@@ -602,8 +606,9 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
     DrawTextW(hdc, L"Keyboard Layout Editor & Live Tester", -1, &titleRc,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    if (hoverId_ == 1) {
-      draw::FillRoundRect(hdc, rcClose_, s(6), pal.surfaceHover, pal.surfaceHover, 0);
+    if (pressedId_ == 1 || hoverId_ == 1) {
+      const COLORREF bg = pressedId_ == 1 ? pal.surfaceActive : pal.surfaceHover;
+      draw::FillRoundRect(hdc, rcClose_, s(6), bg, bg, 0);
     }
     RECT xr = rcClose_;
     InflateRect(&xr, -s(10), -s(10));
@@ -613,9 +618,12 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
     for (int i = 0; i < 5; ++i) {
       const bool active = (settings_.currentLayout == kLayoutIds[i]);
       const bool hov = (hoverId_ == 10 + i);
-      draw::FillRoundRect(hdc, rcLayoutPills_[i], s(6),
-                          active ? pal.accent : (hov ? pal.surfaceHover : pal.surfaceBg),
-                          pal.border, 1);
+      const bool pressed = (pressedId_ == 10 + i);
+      draw::FillRoundRect(
+          hdc, rcLayoutPills_[i], s(6),
+          active ? pal.accent
+                 : (pressed ? pal.surfaceActive : (hov ? pal.surfaceHover : pal.surfaceBg)),
+          pal.border, 1);
       SetTextColor(hdc, active ? pal.accentText : pal.textPrimary);
       const std::wstring lbl = draw::Utf8ToWide(suborno::engine::LayoutShortName(kLayoutIds[i]));
       RECT tr = rcLayoutPills_[i];
@@ -642,7 +650,10 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     draw::FillRoundRect(hdc, rcAddRuleBtn_, s(6),
-                        (hoverId_ == 20) ? pal.surfaceHover : pal.surfaceBg, pal.border, 1);
+                        (pressedId_ == 20) ? pal.surfaceActive
+                        : (hoverId_ == 20) ? pal.surfaceHover
+                                           : pal.surfaceBg,
+                        pal.border, 1);
     SetTextColor(hdc, pal.textPrimary);
     DrawTextW(hdc, L"Add Rule", -1, &rcAddRuleBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
@@ -654,7 +665,10 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
     }
 
     draw::FillRoundRect(hdc, rcUseLayoutBtn_, s(6),
-                        (hoverId_ == 21) ? pal.surfaceHover : pal.surfaceBg, pal.border, 1);
+                        (pressedId_ == 21) ? pal.surfaceActive
+                        : (hoverId_ == 21) ? pal.surfaceHover
+                                           : pal.surfaceBg,
+                        pal.border, 1);
     SetTextColor(hdc, pal.textPrimary);
     DrawTextW(hdc, L"Set Active Layout", -1, &rcUseLayoutBtn_,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -844,8 +858,9 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
     return 0;
   }
   case WM_MOUSELEAVE:
-    if (self->hoverId_ != 0) {
+    if (self->hoverId_ != 0 || self->pressedId_ != 0) {
       self->hoverId_ = 0;
+      self->pressedId_ = 0;
       InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;
@@ -867,7 +882,9 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
       }
     }
     if (hitId != 0) {
+      self->pressedId_ = hitId;
       self->SetFocusId(hitId, false);
+      InvalidateRect(hwnd, nullptr, FALSE);
       self->ActivateId(hitId);
       return 0;
     }
@@ -885,6 +902,10 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
     if (self->dragging_) {
       ReleaseCapture();
       self->dragging_ = false;
+    }
+    if (self->pressedId_ != 0) {
+      self->pressedId_ = 0;
+      InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;
   case WM_KEYDOWN:

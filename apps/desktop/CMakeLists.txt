@@ -12,16 +12,27 @@ add_executable(Suborno WIN32
   LayoutEditorWindow.cpp
   SyncTypeWindow.cpp
   AboutWindow.cpp
-  SubornoApp.rc
+  WelcomeWindow.cpp
+  "${CMAKE_CURRENT_BINARY_DIR}/SubornoApp.rc"
 )
 
+# Tray, window and installer icons come from the one generated origami
+# স icon (see cmake/SubornoIcon.cmake).
+include("${CMAKE_SOURCE_DIR}/cmake/SubornoIcon.cmake")
+configure_file(SubornoApp.rc "${CMAKE_CURRENT_BINARY_DIR}/SubornoApp.rc" @ONLY)
+# The resource compiler reads the generated .ico, so the .rc compilation
+# must wait for the icon custom command; a target-level dependency alone
+# does not order it before the .rc step on every generator.
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/SubornoApp.rc"
+  PROPERTIES OBJECT_DEPENDS "${SUBORNO_ICON_PATH}")
+
 target_include_directories(Suborno PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
   "${CMAKE_SOURCE_DIR}/src/platform/windows"
   "${CMAKE_SOURCE_DIR}/src/platform/windows/registry"
   "${CMAKE_SOURCE_DIR}/src/core"
   "${CMAKE_SOURCE_DIR}/src/core/common"
   "${CMAKE_SOURCE_DIR}/src/core/phonetic"
-  "${CMAKE_SOURCE_DIR}/src/presentation/windows"
 )
 target_compile_definitions(Suborno PRIVATE
   UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00
@@ -40,3 +51,5 @@ install(TARGETS Suborno RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 if(MSVC)
   set_target_properties(Suborno PROPERTIES LINK_FLAGS "/MANIFEST:NO")
 endif()
+
+add_dependencies(Suborno SubornoIcon)

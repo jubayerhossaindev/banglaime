@@ -185,6 +185,7 @@ public static class BanglaAuditNative {
  public static int Dpi(long h){uint d=GetDpiForWindow(new IntPtr(h));return d==0?96:(int)d;}
  public static void Move(int x,int y){if(!SetCursorPos(x,y))throw new InvalidOperationException("SetCursorPos failed.");}
  public static void Click(int x,int y){Move(x,y);Thread.Sleep(45);mouse_event(2,0,0,0,UIntPtr.Zero);Thread.Sleep(65);mouse_event(4,0,0,0,UIntPtr.Zero);Thread.Sleep(100);}
+ public static void RightClick(int x,int y){Move(x,y);Thread.Sleep(45);mouse_event(8,0,0,0,UIntPtr.Zero);Thread.Sleep(65);mouse_event(16,0,0,0,UIntPtr.Zero);Thread.Sleep(100);}
  public static void PressKey(byte k){keybd_event(k,0,0,UIntPtr.Zero);Thread.Sleep(30);keybd_event(k,0,2,UIntPtr.Zero);Thread.Sleep(80);}
  public static int ForegroundPid(){uint p=0;IntPtr h=GetForegroundWindow();if(h!=IntPtr.Zero)GetWindowThreadProcessId(h,out p);return (int)p;}
  public static bool Focus(long h){return SetForegroundWindow(new IntPtr(h));}
@@ -235,6 +236,7 @@ function Add-Result{
  param([string]$Id,[string]$Name,[ValidateSet("PASS","FAIL","BLOCKED","NOT RUN")][string]$Status,[string]$Details,[long]$DurationMs=0,[string[]]$Evidence=@())
  $script:Results.Add([pscustomobject]@{id=$Id;name=$Name;status=$Status;details=$Details;duration_ms=$DurationMs;evidence=@($Evidence)})|Out-Null
  Add-Event "result" ($Id+" "+$Status+": "+$Details)
+ if($Status -eq "FAIL"){[Console]::WriteLine("::error file=tests/e2e/scripts/audit_native_surfaces.ps1,line=235,title=AUDIT-FAIL-"+$Id+"::"+$Name+": "+$Details)}
 }
 function Convert-DipToPixel([int]$v,[int]$dpi){return [int][Math]::Floor((($v*$dpi)+48)/96)}
 function Get-AppWindows([int]$processId){return @([BanglaAuditNative]::WindowsForPid($processId))}
@@ -253,6 +255,77 @@ function Wait-NoMenu([int]$processId){
  $end=[DateTime]::UtcNow.AddSeconds(5)
  do{$m=@([BanglaAuditNative]::WindowsForClass("SubornoThemedMenuPopup")|Where-Object{$_.Visible -and $_.Pid -eq $processId});if(-not $m.Count){return};Start-Sleep -Milliseconds 80}while([DateTime]::UtcNow -lt $end)
  throw "Themed menu did not dismiss."
+}
+function Get-MenuWindows([int]$processId){
+ return @([BanglaAuditNative]::WindowsForClass("SubornoThemedMenuPopup")|Where-Object{$_.Visible -and $_.Pid -eq $processId})
+}
+function Wait-MenuCount([int]$processId,[int]$count,[int]$seconds=6){
+ # State-based wait (submenu hover timer is 90ms, outside-click polling is
+ # 20ms): poll the visible popup count instead of sleeping a fixed time.
+ $end=[DateTime]::UtcNow.AddSeconds($seconds)
+ do{$m=@(Get-MenuWindows $processId);if($m.Count -eq $count){return $m};Start-Sleep -Milliseconds 60}while([DateTime]::UtcNow -lt $end)
+ throw "Expected $count themed menu popup window(s); saw $(@(Get-MenuWindows $processId).Count)."
+}
+function Get-MenuRowPoint($menu,[int]$row){
+ # ThemedMenu geometry: padY 4 DIP, row height 30 DIP (ThemedMenu.cpp
+ # CreateMenuLevel). Rows are addressed by index, never by screenshot.
+ $d=[BanglaAuditNative]::Dpi([long]$menu.Hwnd)
+ $x=[int]$menu.Left+[int][Math]::Floor($menu.Width/2)
+ $y=[int]$menu.Top+(Convert-DipToPixel (4+($row*30)+15) $d)
+ return @{x=$x;y=$y}
+}
+function Get-SubornoDword([string]$name){
+ $record=Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name $name -ErrorAction SilentlyContinue
+ if($null -eq $record){return $null}
+ return [int]$record.$name
+}
+function Wait-SubornoDword([string]$name,[int]$expected,[int]$seconds=6){
+ $end=[DateTime]::UtcNow.AddSeconds($seconds)
+ do{$actual=Get-SubornoDword $name;if($actual -eq $expected){return};Start-Sleep -Milliseconds 80}while([DateTime]::UtcNow -lt $end)
+ throw "Registry $name did not become $expected; last value was $actual."
+}
+function Wait-ForegroundPid([int]$expectedPid,[int]$seconds=6){
+ $end=[DateTime]::UtcNow.AddSeconds($seconds)
+ do{if([BanglaAuditNative]::ForegroundPid() -eq $expectedPid){return};Start-Sleep -Milliseconds 80}while([DateTime]::UtcNow -lt $end)
+ throw "Foreground pid did not become $expectedPid; last was $([BanglaAuditNative]::ForegroundPid())."
+}
+function Format-CodePoints([string]$text){
+ return (($text.ToCharArray()|ForEach-Object{"U+{0:X4}" -f [int]$_}) -join " ")
+}
+function Wait-ReceiverText([long]$editHwnd,[string]$expected,[int]$seconds=5){
+ # TSF composition/commit is asynchronous; poll the receiver text until it
+ # matches exactly instead of reading once after a fixed sleep.
+ $end=[DateTime]::UtcNow.AddSeconds($seconds);$actual=""
+ do{$actual=[BanglaAuditNative]::GetText($editHwnd);if($actual -ceq $expected){return};Start-Sleep -Milliseconds 60}while([DateTime]::UtcNow -lt $end)
+ throw "Receiver text mismatch; expected '$expected' [$(Format-CodePoints $expected)], received '$actual' [$(Format-CodePoints $actual)]."
+}
+function Get-OutsideMenuPoint($receiverWindow,[int]$processId){
+ # A point inside the receiver window but outside every open menu popup, so
+ # the click is a genuine outside click that the receiver should also get.
+ $menus=@(Get-MenuWindows $processId)
+ $candidates=@(
+  @{x=[int]$receiverWindow.Left+40;y=[int]$receiverWindow.Top+80},
+  @{x=[int]$receiverWindow.Right-40;y=[int]$receiverWindow.Top+80},
+  @{x=[int]$receiverWindow.Left+40;y=[int]$receiverWindow.Bottom-40},
+  @{x=[int]$receiverWindow.Right-40;y=[int]$receiverWindow.Bottom-40},
+  @{x=[int]$receiverWindow.Left+[int][Math]::Floor($receiverWindow.Width/2);y=[int]$receiverWindow.Top+[int][Math]::Floor($receiverWindow.Height/2)}
+ )
+ foreach($candidate in $candidates){
+  $insideMenu=$false
+  foreach($menu in $menus){
+   if($candidate.x -ge $menu.Left -and $candidate.x -lt $menu.Right -and $candidate.y -ge $menu.Top -and $candidate.y -lt $menu.Bottom){$insideMenu=$true}
+  }
+  if(-not $insideMenu){return $candidate}
+ }
+ throw "No receiver point outside the open menu popups was found."
+}
+function Close-MenusBestEffort([int]$processId){
+ try{
+  if(@(Get-MenuWindows $processId).Count){
+   [BanglaAuditNative]::PressKey(0x1B)
+   Wait-NoMenu $processId
+  }
+ }catch{Write-Verbose -Message ("Best-effort menu cleanup failed: "+$_.Exception.Message)}
 }
 function Invoke-ScreenClick([int]$x,[int]$y){[BanglaAuditNative]::Click($x,$y);Add-Event "mouse-click" "screen=$x,$y"}
 function Invoke-DipClick($w,[int]$x,[int]$y){
@@ -698,7 +771,62 @@ function Stop-AppScenario {
  $script:CurrentProcess=$null
 }
 
+function ConvertTo-RegistrySnapshotText($value){
+ if($null -eq $value){return "<null>"}
+ if($value -is [byte[]]){return [Convert]::ToBase64String($value)}
+ if($value -is [string[]]){return ($value -join [string][char]31)}
+ return [Convert]::ToString($value,[Globalization.CultureInfo]::InvariantCulture)
+}
+function Get-SubornoRegistrySnapshot{
+ # Capture every value under HKCU\Software\Suborno (including subkeys, value
+ # kind and raw data) so a later snapshot can prove byte-for-byte that an
+ # action persisted nothing. A missing key is recorded explicitly, so even
+ # creating an empty key counts as a change.
+ $entries=@{}
+ $root=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Suborno",$false)
+ if($null -eq $root){
+  $entries["<key>"]="absent"
+  return $entries
+ }
+ $entries["<key>"]="present"
+ $pending=[System.Collections.Generic.Stack[object]]::new()
+ $pending.Push(@{Key=$root;Path=""})
+ while($pending.Count -gt 0){
+  $item=$pending.Pop()
+  $key=$item.Key
+  try{
+   foreach($name in @($key.GetValueNames())){
+    $kind=$key.GetValueKind($name)
+    $raw=$key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $label=if([string]::IsNullOrEmpty($name)){"(default)"}else{$name}
+    $entries[$item.Path+"\"+$label]=[string]$kind+"|"+(ConvertTo-RegistrySnapshotText $raw)
+   }
+   foreach($subName in @($key.GetSubKeyNames())){
+    $subKey=$key.OpenSubKey($subName,$false)
+    if($null -ne $subKey){$pending.Push(@{Key=$subKey;Path=$item.Path+"\"+$subName})}
+   }
+  }finally{$key.Dispose()}
+ }
+ return $entries
+}
+function Compare-SubornoRegistrySnapshot($before,$after){
+ $differences=[System.Collections.Generic.List[string]]::new()
+ $names=@(@($before.Keys)+@($after.Keys)|Sort-Object -Unique)
+ foreach($name in $names){
+  if(-not $before.ContainsKey($name)){
+   $differences.Add("added "+$name+" = "+$after[$name])
+  }elseif(-not $after.ContainsKey($name)){
+   $differences.Add("removed "+$name+" (was "+$before[$name]+")")
+  }elseif($before[$name] -cne $after[$name]){
+   $differences.Add("changed "+$name+": "+$before[$name]+" -> "+$after[$name])
+  }
+ }
+ return $differences
+}
 function Invoke-SettingsAudit($w){
+ # Snapshot before any draft interaction: Cancel must leave the whole
+ # HKCU\Software\Suborno key exactly as it was, not merely hide the window.
+ $registryBeforeCancel=Get-SubornoRegistrySnapshot
  $tabs=@(@{n="General";x=74;y=70},@{n="Interface";x=74;y=114},@{n="Topbar";x=74;y=158},@{n="Input";x=74;y=202})
  foreach($t in $tabs){
   Invoke-DipClick $w $t.x $t.y
@@ -741,10 +869,34 @@ function Invoke-SettingsAudit($w){
  Invoke-DipClick $w 74 70;foreach($p in @(@(250,114),@(490,114))){Invoke-DipClick $w $p[0] $p[1];Invoke-DipClick $w $p[0] $p[1]}
  Invoke-DipClick $w 74 202;foreach($p in @(@(250,160),@(500,160),@(300,202),@(300,244),@(300,318))){Invoke-DipClick $w $p[0] $p[1];Invoke-DipClick $w $p[0] $p[1]}
  Add-Result "SETTINGS-GENERAL-INPUT-TOGGLES" "Settings General and Input toggle hit zones" "PASS" "Seven checkbox hit zones received reversible paired clicks."
+ # Leave a provably non-reversible draft before Cancel: flip one toggle once,
+ # pick a theme different from the persisted one and move the opacity slider
+ # to the endpoint furthest from the persisted value. A Cancel that wrongly
+ # saved the draft would change the registry snapshot taken above.
+ $persistedTheme=0
+ if($registryBeforeCancel.ContainsKey("\Theme") -and $registryBeforeCancel["\Theme"] -match '\|(-?\d+)$'){$persistedTheme=[int]$Matches[1]}
+ if($persistedTheme -lt 0 -or $persistedTheme -gt 9){$persistedTheme=0}
+ $cancelThemeIndex=($persistedTheme+1)%10
+ $persistedOpacity=40
+ if($registryBeforeCancel.ContainsKey("\IdleOpacityPercent") -and $registryBeforeCancel["\IdleOpacityPercent"] -match '\|(-?\d+)$'){$persistedOpacity=[int]$Matches[1]}
+ if($persistedOpacity -lt 10 -or $persistedOpacity -gt 100){$persistedOpacity=40}
+ $cancelSliderX=if($persistedOpacity -ge 55){310}else{414}
+ Invoke-DipClick $w 74 70;Invoke-DipClick $w 250 114
+ Invoke-DipClick $w 74 114;Invoke-DipClick $w 305 112
+ $cancelMenu=Wait-Menu $script:CurrentProcess.Id;$cancelDpi=[BanglaAuditNative]::Dpi([long]$cancelMenu.Hwnd)
+ $cancelMenuX=[int]($cancelMenu.Left+[Math]::Floor($cancelMenu.Width/2));$cancelMenuY=[int]($cancelMenu.Top+(Convert-DipToPixel (19+30*$cancelThemeIndex) $cancelDpi))
+ Invoke-ScreenClick $cancelMenuX $cancelMenuY;Wait-NoMenu $script:CurrentProcess.Id
+ Invoke-DipClick $w 74 158;Invoke-DipClick $w $cancelSliderX 163
  Invoke-DipClick $w 593 482;Start-Sleep -Milliseconds 150
  $still=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoModernSettingsWindow" -and $_.Visible}).Count
  if($still){throw "Cancel did not hide Settings."}
- Add-Result "SETTINGS-CANCEL" "Settings Cancel behaviour" "PASS" "Cancel hid the settings window after reversible draft interactions."
+ Add-Result "SETTINGS-CANCEL" "Settings Cancel behaviour" "PASS" "Cancel hid the settings window after a non-reversible draft (toggle flipped once, theme changed, slider moved)."
+ $registryAfterCancel=Get-SubornoRegistrySnapshot
+ $cancelDifferences=@(Compare-SubornoRegistrySnapshot $registryBeforeCancel $registryAfterCancel)
+ if($cancelDifferences.Count){
+  throw ("Settings Cancel changed HKCU:\Software\Suborno instead of discarding the draft: "+($cancelDifferences -join "; "))
+ }
+ Add-Result "SETTINGS-CANCEL-REGISTRY" "Settings Cancel leaves registry unchanged" "PASS" "All $($registryBeforeCancel.Count) HKCU:\Software\Suborno snapshot entries (key presence, value kinds and data, including subkeys) were identical after Cancel discarded a non-reversible draft."
 
   # Exercise a real Save path and verify a changed preference in the current
   # Windows user's registry instead of treating a button click as persistence.
@@ -815,6 +967,55 @@ function Invoke-OskAudit($w){
   $received=[string](Get-Clipboard -Raw -ErrorAction Stop)
   if([string]::IsNullOrWhiteSpace($received) -or $received -notmatch '[\u0980-\u09FF]'){throw "OSK sample key sequence produced no Bengali Unicode. Clipboard='$received'."}
   Add-Result "OSK-REAL-RECEIVER" "OSK Bengali output in Notepad" "PASS" ("Clipboard readback contains Bengali Unicode: "+$received.Trim())
+  # Per-key Bangla-mode output (BUG-014). The layout is pinned to Borno
+  # (CurrentLayout=1, selected by the Top Bar keyboard test) with Bangla mode
+  # on; the OSK Bangla pill only toggles ImeEnabled, it does not activate a
+  # TSF profile, so this precondition is asserted instead of assumed.
+  # Expected values are derived from the Borno single-token rules
+  # (docs/KEYBOARD_LAYOUTS.md and BornoPhonetic maps), not snapshotted:
+  # digits map to Bengali digits, '.' to danda, unmapped punctuation passes
+  # through, 'x' at word start is the eksho conjunct spelling, and a lone
+  # backtick converts to empty so the raw candidate itself commits.
+  # Each key is committed with the OSK Space key, which appends one space.
+  try{
+   $banglaMode=Get-SubornoDword "ImeEnabled";$banglaLayout=Get-SubornoDword "CurrentLayout"
+   if($banglaMode -ne 1 -or $banglaLayout -ne 1){
+    throw "OSK Bangla per-key precondition not met: ImeEnabled=$banglaMode CurrentLayout=$banglaLayout (expected 1/1 Borno)."
+   }
+   $banglaEdit=[BanglaAuditNative]::FirstEdit($receiver)
+   if($banglaEdit -eq [IntPtr]::Zero){throw "The Notepad receiver edit control was not found for Bangla per-key verification."}
+   $yaNukta=([string][char]0x09AF)+([string][char]0x09BC)
+   $banglaRows=@(
+    @("``","১","২","৩","৪","৫","৬","৭","৮","৯","০","-","="),
+    @("ক","ও","এ","র","ত",$yaNukta,"উ","ই","অ","প","[","]","\"),
+    @("আ","স","দ","ফ","গ","হ","জ","ক","ল",";","'"),
+    @("য","এক্স","চ","ভ","ব","ন","ম",",","।","/")
+   )
+   $banglaFirstColumns=@(0,1,1,1)
+   $banglaPrefix="SUBORNO_OSK_BN"
+   $banglaVerified=0
+   for($row=0;$row -lt $banglaRows.Count;$row++){
+    for($offset=0;$offset -lt $banglaRows[$row].Count;$offset++){
+     $column=$banglaFirstColumns[$row]+$offset
+     $expectedBangla=[string]$banglaRows[$row][$offset]
+     if(-not [BanglaAuditNative]::SetText($banglaEdit.ToInt64(),$banglaPrefix)){throw "Could not reset Notepad before Bangla key row=$row col=$column."}
+     $point=Get-OskKeyPoint $w $row $column
+     Invoke-ScreenClick $point.x $point.y
+     $spacePoint=Get-OskKeyPoint $w 4 1
+     Invoke-ScreenClick $spacePoint.x $spacePoint.y
+     try{
+      Wait-ReceiverText $banglaEdit.ToInt64() ($banglaPrefix+$expectedBangla+" ")
+     }catch{
+      throw "OSK Bangla key mismatch at row=$row col=$column. $($_.Exception.Message)"
+     }
+     $banglaVerified++
+    }
+   }
+   if($banglaVerified -ne 47){throw "Expected 47 Bangla-mode printable keys; verified $banglaVerified."}
+   Add-Result "OSK-BANGLA-KEY-OUTPUT" "All 47 printable OSK keys produce expected Bangla output" "PASS" "Borno layout pinned by registry; each key clicked individually, committed with OSK Space, and compared with exact Notepad text readback."
+  }catch{
+   Add-Result "OSK-BANGLA-KEY-OUTPUT" "All 47 printable OSK keys produce expected Bangla output" "FAIL" $_.Exception.Message
+  }
   # Verify each printable key separately using the real Notepad input receiver.
   # Keep this separate from the Bengali sample above: it proves per-key output
   # rather than only confirming that the OSK window rendered or accepted hover.
@@ -1042,6 +1243,38 @@ function Invoke-SyncTypeAudit($w){
  [BanglaAuditNative]::Focus([long]$w.Hwnd)|Out-Null;[BanglaAuditNative]::FocusControl([long]$w.Hwnd);[BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 100;$n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoSyncTypeWindow" -and $_.Visible}).Count;if($n){throw "Escape did not hide SyncType."}
  Add-Result "SYNCTYPE-ESCAPE" "SyncType Escape dismissal" "PASS" "Escape hid SyncType."
 }
+function Invoke-WelcomeAudit($w){
+ $s=Save-WindowShot $w "welcome-default.png";Add-Result "WELCOME-DEFAULT" "Welcome initial state" "PASS" "Welcome window captured." 0 @($s)
+ Save-UIA $w "welcome-uia.json"
+ $settingsRegistryPath="HKCU:\Software\Suborno"
+ $priorLayout=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout,TypingStyle,ImeEnabled -ErrorAction SilentlyContinue
+ Remove-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -ErrorAction SilentlyContinue
+ Invoke-DipClick $w 208 337;Start-Sleep -Milliseconds 300
+ $layoutState=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -ErrorAction Stop
+ if([int]$layoutState.CurrentLayout -ne 3){throw "Welcome Avro pill did not persist CurrentLayout=3 (actual=$($layoutState.CurrentLayout))."}
+ Add-Result "WELCOME-LAYOUT-SELECT" "Welcome layout pill selection" "PASS" "Avro pill click persisted CurrentLayout=3."
+ Invoke-DipClick $w 330 422;Start-Sleep -Milliseconds 150
+ [System.Windows.Forms.SendKeys]::SendWait("amar ");Start-Sleep -Milliseconds 250
+ $edit=[BanglaAuditNative]::FirstEdit([long]$w.Hwnd)
+ if($edit -eq [IntPtr]::Zero){throw "Welcome typing box has no standard EDIT child."}
+ $typed=[BanglaAuditNative]::GetText($edit.ToInt64())
+ if([string]::IsNullOrWhiteSpace($typed)){throw "Welcome typing box did not receive typed text."}
+ $s=Save-WindowShot $w "welcome-typing.png";Add-Result "WELCOME-TYPING-BOX" "Welcome typing test box" "PASS" "Typed text read back from the welcome EDIT control." 0 @($s)
+ Invoke-DipClick $w 544 508;Start-Sleep -Milliseconds 300
+ $n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoWelcomeWindow" -and $_.Visible}).Count
+ if($n){throw "Start did not hide Welcome."}
+ $seen=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -ErrorAction Stop
+ if([int]$seen.WelcomeShown -ne 1){throw "WelcomeShown marker was not persisted after Start."}
+ Add-Result "WELCOME-START" "Welcome Start dismissal and seen marker" "PASS" "Start hid Welcome and persisted WelcomeShown=1 so it shows only on first launch."
+ # Restore the pre-audit layout state: later scenarios (Top Bar first) are
+ # written against the layout the typing E2E left behind, and this scenario
+ # deliberately switched to Avro and enabled Bangla mode.
+ if($null -ne $priorLayout){
+  foreach($name in @("CurrentLayout","TypingStyle","ImeEnabled")){
+   if($null -ne $priorLayout.$name){New-ItemProperty -LiteralPath $settingsRegistryPath -Name $name -PropertyType DWord -Value ([int]$priorLayout.$name) -Force|Out-Null}
+  }
+ }
+}
 function Invoke-AboutAudit($w){
  $s=Save-WindowShot $w "about-default.png";Add-Result "ABOUT-DEFAULT" "About initial state" "PASS" "About window captured." 0 @($s)
  Invoke-DipClick $w 370 23;$s=Save-WindowShot $w "about-offline-update-state.png";Add-Result "ABOUT-OFFLINE-UPDATE" "About offline update status" "PASS" "Check for Updates clicked and state captured." 0 @($s)
@@ -1086,6 +1319,137 @@ function Invoke-LicenseAudit($w){
  }
  Add-Result "LICENSE-GPL-CONTENT" "Direct GPL viewer content" "PASS" "Exact full repository LICENSE read back from the direct --license viewer ($($txt.Length) characters)."
 }
+function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
+ # BUG-017: submenu hover/switch/selection, outside-click dismissal and
+ # keyboard submenu parity. Layout menu rows (TopbarWindow.cpp): 0 Borno,
+ # 1 Avro, 2 Khipro, 3 National (submenu), 4 Probhat (submenu),
+ # 5 Encoding (submenu), 6 Keyboard Layout Editor. A submenu level is a
+ # second SubornoThemedMenuPopup window; all waits poll that count.
+ $processId=$script:CurrentProcess.Id
+ $receiverWindow=[BanglaAuditNative]::WindowForHandle($notepadHwnd)
+ try{
+  Invoke-DipClick $w 90 19
+  $root=Wait-Menu $processId
+  $null=Wait-MenuCount $processId 1
+  $nationalPoint=Get-MenuRowPoint $root 3
+  [BanglaAuditNative]::Move($nationalPoint.x,$nationalPoint.y)
+  $menus=@(Wait-MenuCount $processId 2)
+  $submenu=@($menus|Where-Object{$_.Hwnd -ne $root.Hwnd})[0]
+  $screen=[System.Windows.Forms.SystemInformation]::VirtualScreen
+  if($submenu.Left -lt $screen.Left -or $submenu.Top -lt $screen.Top -or $submenu.Right -gt $screen.Right -or $submenu.Bottom -gt $screen.Bottom){
+   throw "National submenu escaped the virtual screen: $($submenu.Left),$($submenu.Top)-$($submenu.Right),$($submenu.Bottom)."
+  }
+  $nationalSubmenuTop=[int]$submenu.Top
+  $probhatPoint=Get-MenuRowPoint $root 4
+  [BanglaAuditNative]::Move($probhatPoint.x,$probhatPoint.y)
+  $switchDeadline=[DateTime]::UtcNow.AddSeconds(6);$switched=$false
+  do{
+   $menus=@(Get-MenuWindows $processId)
+   if($menus.Count -eq 2){
+    $candidate=@($menus|Where-Object{$_.Hwnd -ne $root.Hwnd})[0]
+    if([int]$candidate.Top -gt $nationalSubmenuTop){$switched=$true;break}
+   }
+   Start-Sleep -Milliseconds 60
+  }while([DateTime]::UtcNow -lt $switchDeadline)
+  if(-not $switched){throw "Hovering Probhat did not replace the National submenu (top stayed $nationalSubmenuTop)."}
+  [BanglaAuditNative]::PressKey(0x1B)
+  Wait-NoMenu $processId
+  Add-Result "TOPBAR-SUBMENU-HOVER-SWITCH" "Submenu hover-open and switching" "PASS" "National submenu opened on hover inside the virtual screen; hovering Probhat replaced it (submenu top moved down one row) with exactly two popup levels."
+ }catch{
+  Add-Result "TOPBAR-SUBMENU-HOVER-SWITCH" "Submenu hover-open and switching" "FAIL" $_.Exception.Message
+ }finally{Close-MenusBestEffort $processId}
+ try{
+  Invoke-DipClick $w 90 19
+  $root=Wait-Menu $processId
+  $nationalPoint=Get-MenuRowPoint $root 3
+  [BanglaAuditNative]::Move($nationalPoint.x,$nationalPoint.y)
+  $menus=@(Wait-MenuCount $processId 2)
+  $submenu=@($menus|Where-Object{$_.Hwnd -ne $root.Hwnd})[0]
+  $normalPoint=Get-MenuRowPoint $submenu 0
+  Invoke-ScreenClick $normalPoint.x $normalPoint.y
+  Wait-NoMenu $processId
+  Wait-SubornoDword "CurrentLayout" 5
+  Wait-SubornoDword "TypingStyle" 0
+  Wait-SubornoDword "ImeEnabled" 1
+  Wait-ForegroundPid $notepadPid
+  # Restore Borno so later scenarios keep their pinned layout.
+  Invoke-DipClick $w 90 19
+  $root=Wait-Menu $processId
+  $bornoPoint=Get-MenuRowPoint $root 0
+  Invoke-ScreenClick $bornoPoint.x $bornoPoint.y
+  Wait-NoMenu $processId
+  Wait-SubornoDword "CurrentLayout" 1
+  Add-Result "TOPBAR-SUBMENU-SELECTION" "Submenu item selection and focus restoration" "PASS" "National Normal selected from the submenu (CurrentLayout=5, TypingStyle=0, ImeEnabled=1), all levels closed, foreground returned to Notepad, and Borno was restored."
+ }catch{
+  Add-Result "TOPBAR-SUBMENU-SELECTION" "Submenu item selection and focus restoration" "FAIL" $_.Exception.Message
+ }finally{
+  Close-MenusBestEffort $processId
+  if((Get-SubornoDword "CurrentLayout") -ne 1){
+   try{
+    Invoke-DipClick $w 90 19
+    $restoreRoot=Wait-Menu $processId
+    $restorePoint=Get-MenuRowPoint $restoreRoot 0
+    Invoke-ScreenClick $restorePoint.x $restorePoint.y
+    Wait-NoMenu $processId
+    Wait-SubornoDword "CurrentLayout" 1
+   }catch{Write-Verbose -Message ("Best-effort Borno restore failed: "+$_.Exception.Message)}
+  }
+ }
+ foreach($outsideCase in @(@{id="TOPBAR-MENU-OUTSIDE-LEFT-CLICK";name="Outside left-click dismisses menu";right=$false},@{id="TOPBAR-MENU-OUTSIDE-RIGHT-CLICK";name="Outside right-click dismisses menu";right=$true})){
+  try{
+   $layoutBefore=Get-SubornoDword "CurrentLayout"
+   Invoke-DipClick $w 90 19
+   $root=Wait-Menu $processId
+   $nationalPoint=Get-MenuRowPoint $root 3
+   [BanglaAuditNative]::Move($nationalPoint.x,$nationalPoint.y)
+   $null=Wait-MenuCount $processId 2
+   $outsidePoint=Get-OutsideMenuPoint $receiverWindow $processId
+   if($outsideCase.right){
+    [BanglaAuditNative]::RightClick($outsidePoint.x,$outsidePoint.y)
+    Add-Event "mouse-right-click" "screen=$($outsidePoint.x),$($outsidePoint.y)"
+   }else{
+    Invoke-ScreenClick $outsidePoint.x $outsidePoint.y
+   }
+   Wait-NoMenu $processId
+   $layoutAfter=Get-SubornoDword "CurrentLayout"
+   if($layoutAfter -ne $layoutBefore){throw "Outside click changed CurrentLayout from $layoutBefore to $layoutAfter; a menu command must not run."}
+   # Pinned current behaviour: dismissal polls async key state and does not
+   # swallow the click, so the receiver becomes foreground (a right-click
+   # may also open its context menu, dismissed below with Escape).
+   Wait-ForegroundPid $notepadPid
+   if($outsideCase.right){[BanglaAuditNative]::PressKey(0x1B);Start-Sleep -Milliseconds 200}
+   Add-Result $outsideCase.id $outsideCase.name "PASS" "Menu and open submenu dismissed, CurrentLayout unchanged ($layoutAfter), and the click reached Notepad (foreground restored by the click itself, not swallowed)."
+  }catch{
+   Add-Result $outsideCase.id $outsideCase.name "FAIL" $_.Exception.Message
+  }finally{Close-MenusBestEffort $processId}
+ }
+ try{
+  Invoke-DipClick $w 90 19
+  $null=Wait-Menu $processId
+  1..4|ForEach-Object{[BanglaAuditNative]::PressKey(0x28)}
+  [BanglaAuditNative]::PressKey(0x27)
+  $null=Wait-MenuCount $processId 2
+  [BanglaAuditNative]::PressKey(0x25)
+  $null=Wait-MenuCount $processId 1
+  [BanglaAuditNative]::PressKey(0x0D)
+  $null=Wait-MenuCount $processId 2
+  [BanglaAuditNative]::PressKey(0x28)
+  [BanglaAuditNative]::PressKey(0x25)
+  $null=Wait-MenuCount $processId 1
+  [BanglaAuditNative]::PressKey(0x27)
+  $null=Wait-MenuCount $processId 2
+  # Pinned current behaviour: Escape dismisses every level at once
+  # (ThemedMenu HandleMenuKey), unlike native menus which close only the
+  # deepest submenu. This assertion documents that deviation; it is not a
+  # claim that the behaviour is ideal.
+  [BanglaAuditNative]::PressKey(0x1B)
+  Wait-NoMenu $processId
+  Wait-ForegroundPid $notepadPid
+  Add-Result "TOPBAR-SUBMENU-KEYBOARD" "Keyboard submenu navigation" "PASS" "Down reached National; Right and Enter opened its submenu, Left returned to the root level, and Escape dismissed all levels at once (pinned current behaviour) with foreground restored to Notepad."
+ }catch{
+  Add-Result "TOPBAR-SUBMENU-KEYBOARD" "Keyboard submenu navigation" "FAIL" $_.Exception.Message
+ }finally{Close-MenusBestEffort $processId}
+}
 function Invoke-TopbarAudit($w){
  $s=Save-WindowShot $w "topbar-default.png";Add-Result "TOPBAR-DEFAULT" "Top Bar initial state" "PASS" "Visible Top Bar captured." 0 @($s)
  Invoke-DipClick $w 22 19;Invoke-DipClick $w 22 19;Add-Result "TOPBAR-SHIELD" "Top Bar shield toggle" "PASS" "Shield was clicked twice to restore initial state."
@@ -1111,6 +1475,7 @@ function Invoke-TopbarAudit($w){
   $afterSentinel=[BanglaAuditNative]::GetText($notepadEdit.ToInt64())
   if($afterSentinel -cne $sentinel){throw "Menu keyboard input leaked into the previously focused application: '$afterSentinel'."}
   Add-Result "TOPBAR-KEYBOARD-NAVIGATION-FOCUS" "Themed menu keyboard navigation and focus restoration" "PASS" "Down+Enter selected the first layout; the menu temporarily owned focus, restored Notepad, and did not leak Enter into its edit control."
+  try{Invoke-TopbarSubmenuAudit $w $notepadHwnd $keyboardNotepad.Id}catch{Add-Result "TOPBAR-SUBMENU-AUDIT" "Submenu and outside-click audit" "FAIL" $_.Exception.Message}
  }catch{
   Add-Result "TOPBAR-KEYBOARD-NAVIGATION-FOCUS" "Themed menu keyboard navigation and focus restoration" "FAIL" $_.Exception.Message
  }finally{
@@ -1136,6 +1501,7 @@ function Invoke-Scenario([string]$id,[string]$arg,[string]$title,[scriptblock]$a
  }catch{
   Add-Result ($id+"-AUDIT") ($title+" runtime audit") "FAIL" $_.Exception.Message $timer.ElapsedMilliseconds
   Write-Error "[AUDIT] FAILED scenario=$id after $([Math]::Round($timer.Elapsed.TotalSeconds,1))s: $($_.Exception.Message)" -ErrorAction Continue
+  Write-Host ("::error title=Native UI audit {0}::{1}" -f $id,(($_.Exception.Message -replace "%","%25") -replace "[\r\n]+"," "))
  }finally{
   Stop-AppScenario
   Write-Information -InformationAction Continue "[AUDIT] END scenario=$id elapsed=$([Math]::Round($timer.Elapsed.TotalSeconds,1))s."
@@ -1166,6 +1532,7 @@ if(-not $interactive){Add-Result "ENV-INTERACTIVE" "Interactive Windows session"
 if(-not $inputDesktop){Add-Result "ENV-INPUT-DESKTOP" "Windows input desktop available" "BLOCKED" "OpenInputDesktop failed; physical input and screenshot automation are unsafe/unavailable."}else{Add-Result "ENV-INPUT-DESKTOP" "Windows input desktop available" "PASS" "OpenInputDesktop succeeded."}
 Add-Result "ENV-DISPLAY" "Display topology" "PASS" ("Detected "+[System.Windows.Forms.Screen]::AllScreens.Count+" monitor(s); virtual screen "+[System.Windows.Forms.SystemInformation]::VirtualScreen.ToString()+".")
 if($script:DesktopReady){
+ Invoke-Scenario "WELCOME" "--welcome" "স্বাগতম" {param($w) Invoke-WelcomeAudit $w}
  Invoke-Scenario "TOPBAR" "" "Suborno Topbar" {param($w) Invoke-TopbarAudit $w}
  Invoke-Scenario "SETTINGS" "--settings" "Suborno Settings" {param($w) Invoke-SettingsAudit $w}
  Invoke-Scenario "OSK" "--osk" "Suborno On-Screen Keyboard" {param($w) Invoke-OskAudit $w}
@@ -1174,7 +1541,7 @@ if($script:DesktopReady){
  Invoke-Scenario "ABOUT" "--about" "About Suborno" {param($w) Invoke-AboutAudit $w}
  Invoke-Scenario "LICENSE" "--license" "GNU General Public License" {param($w) Invoke-LicenseAudit $w}
 }else{
- foreach($surface in @("TOPBAR","SETTINGS","OSK","LAYOUT-EDITOR","SYNCTYPE","ABOUT","LICENSE")){
+ foreach($surface in @("WELCOME","TOPBAR","SETTINGS","OSK","LAYOUT-EDITOR","SYNCTYPE","ABOUT","LICENSE")){
   Add-Result ("$surface-RUNTIME") ("$surface native runtime scenario") "BLOCKED" "No interactive input desktop; no UI was launched or simulated."
  }
 }
@@ -1184,6 +1551,12 @@ Add-Result "MULTI-MONITOR" "Multi-monitor placement" "NOT RUN" "Only the availab
 Add-Result "KEYBOARD-ONLY-FOCUS" "Complete keyboard-only focus order" "NOT RUN" "Custom owner-drawn surfaces need a reviewed accessibility contract and dedicated focus driver."
 Add-Event "finish" "Native UI audit artifacts generated."
 $report=Write-Report
+# Surface every FAIL as a GitHub annotation: the workflow only tails the
+# report, so failure rows above the tail were invisible in CI logs.
+foreach($failure in @($script:Results|Where-Object{$_.status -eq "FAIL"})){
+ $message=(("{0}: {1}" -f $failure.id,$failure.details) -replace "%","%25") -replace "[\r\n]+"," "
+ Write-Host ("::error title=Native UI audit failure::{0}" -f $message)
+}
 Write-Information -InformationAction Continue "Native UI audit: $($report.assessment)"
 Write-Information -InformationAction Continue "Total=$($report.total); PASS=$($report.counts.PASS); FAIL=$($report.counts.FAIL); BLOCKED=$($report.counts.BLOCKED); NOT RUN=$($report.counts.'NOT RUN')"
 Write-Information -InformationAction Continue "Artifacts: $ArtifactDirectory"

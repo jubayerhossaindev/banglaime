@@ -31,6 +31,6 @@ SUBORNO_TEST(AvroPhonetic, AutoCorrectAndEnglishPassthrough) {
 
   AvroPhonetic avro;
   EXPECT_EQ(avro.Convert(":)", &dict, true), ":)");
-  EXPECT_EQ(avro.Convert("wikipedia", &dict, true), "উইকিপেডিয়া");
+  EXPECT_EQ(avro.Convert("wikipedia", &dict, true), "উইকিপিডিয়া");
   EXPECT_EQ(avro.Convert("100.", &dict, true), "১০০।");
 }

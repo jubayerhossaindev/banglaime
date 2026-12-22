@@ -1,15 +1,26 @@
+// Copyright (C) 2026 Jubayer Hossain
 // SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Resources compiled into SubornoTSF.dll: the language-bar icons (one per
+// layout, plus the IME-on indicator) and the version block Explorer and
+// the installer read back. Resource identifiers come from Define.h and
+// must stay stable, because registration records the icon resource.
 #include <windows.h>
-#include "Define.h"
+#include "@CMAKE_CURRENT_SOURCE_DIR@/Define.h"
 
-IDIS_SUBORNO      ICON "../../../../resources/icons/BornoTSF.ico"
-IDI_IME_MODE_ON   ICON "../../../../resources/icons/BornoTSF.ico"
-IDI_ICON_BORNO    ICON "../../../../resources/icons/borno.ico"
-IDI_ICON_AVRO     ICON "../../../../resources/icons/avro.ico"
-IDI_ICON_KHIPRO   ICON "../../../../resources/icons/khipro.ico"
-IDI_ICON_JATIYO   ICON "../../../../resources/icons/jatiyo.ico"
-IDI_ICON_PROBHAT  ICON "../../../../resources/icons/probhat.ico"
+// The service icon doubles as the "IME on" indicator; each layout then
+// has its own mark for the language bar.
+IDIS_SUBORNO      ICON "@SUBORNO_ICON_PATH_RC@"
+IDI_IME_MODE_ON   ICON "@SUBORNO_ICON_PATH_RC@"
+IDI_ICON_BORNO    ICON "@CMAKE_SOURCE_DIR@/resources/icons/borno.ico"
+IDI_ICON_AVRO     ICON "@CMAKE_SOURCE_DIR@/resources/icons/avro.ico"
+IDI_ICON_KHIPRO   ICON "@CMAKE_SOURCE_DIR@/resources/icons/khipro.ico"
+IDI_ICON_JATIYO   ICON "@CMAKE_SOURCE_DIR@/resources/icons/jatiyo.ico"
+IDI_ICON_PROBHAT  ICON "@CMAKE_SOURCE_DIR@/resources/icons/probhat.ico"
 
+// Version resource: a DLL (FILETYPE 0x2) for 32-bit Windows and later
+// (FILEOS 0x40004), US-English strings in Unicode (0x409 / 1200). The
+// debug flag follows the build configuration.
 1 VERSIONINFO
  FILEVERSION 1,0,8,0
  PRODUCTVERSION 1,0,8,0

@@ -62,19 +62,23 @@ int main() {
 add_executable(suborno_tests
   "${CMAKE_CURRENT_BINARY_DIR}/test_main.cpp"
   unit/phonetic/test_avro_phonetic.cpp
-  unit/phonetic/test_avro_upstream_differential.cpp
+  unit/phonetic/test_avro_golden.cpp
   unit/phonetic/test_borno_phonetic.cpp
-  unit/phonetic/test_borno_upstream_differential.cpp
+  unit/phonetic/test_borno_golden.cpp
   unit/phonetic/test_khipro.cpp
-  unit/phonetic/test_khipro_upstream_differential.cpp
-  upstream_reference/khipro/mim_engine.cpp
+  unit/phonetic/test_khipro_golden.cpp
+  unit/phonetic/test_khipro_golden_keyspace.cpp
+  unit/phonetic/test_autocorrect_stub.cpp
   unit/unicode/test_unicode.cpp
   unit/layouts/test_fixed_layouts.cpp
-  unit/layouts/test_fixed_layouts_upstream_differential.cpp
+  unit/layouts/test_fixed_layouts_golden.cpp
   unit/composition/test_composition.cpp
   unit/settings/test_settings_transaction.cpp
   unit/settings/test_settings_persistence.cpp
   unit/layouts/test_layout_editor_rules.cpp
+  unit/theme/test_theme_contrast.cpp
+  unit/com/test_com_ptr.cpp
+  unit/phonetic/test_suggestion_engine.cpp
   integration/test_ime_engine.cpp
   integration/test_golden_corpus.cpp
 )
@@ -83,14 +87,27 @@ target_link_libraries(suborno_tests PRIVATE suborno_engine)
 target_include_directories(suborno_tests PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}"
+  # Suborno's own test support headers (e.g. the autocorrect stub the
+  # remaining reference headers include by bare file name).
+  "${CMAKE_CURRENT_SOURCE_DIR}/support"
+  "${CMAKE_SOURCE_DIR}/src/platform/windows"
 )
 target_compile_definitions(suborno_tests PRIVATE
   SUBORNO_ASSETS_DIR="${CMAKE_SOURCE_DIR}/resources"
+  SUBORNO_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 suborno_configure_cpp_target(suborno_tests)
 suborno_enable_sanitizers(suborno_tests)
 suborno_enable_coverage(suborno_tests)
 add_test(NAME SubornoUnitAndRegression COMMAND suborno_tests)
+
+# Held-out suggestion evaluation harness (manual; not a CTest gate).
+add_executable(suborno_suggestion_eval eval/eval_suggestion.cpp)
+add_executable(suborno_pack_lexicon eval/pack_lexicon.cpp)
+target_link_libraries(suborno_pack_lexicon PRIVATE suborno_engine)
+suborno_configure_cpp_target(suborno_pack_lexicon)
+target_link_libraries(suborno_suggestion_eval PRIVATE suborno_engine)
+suborno_configure_cpp_target(suborno_suggestion_eval)
 
 add_subdirectory(portable-layout)
 

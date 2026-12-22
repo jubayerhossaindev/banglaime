@@ -2,8 +2,10 @@
 #include "ImeEngine.h"
 #include "test_framework.h"
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <thread>
 #include <type_traits>
 
 using namespace suborno::engine;
@@ -217,4 +219,236 @@ SUBORNO_TEST(AutoCorrectDictionary, StrictJsonEscapingAndValidation) {
   const auto snapshot = dictionary.SnapshotEntries();
   EXPECT_EQ(snapshot.size(), 4u);
   EXPECT_EQ(snapshot.at("quote"), "a\"b");
+}
+
+SUBORNO_TEST(ImeEngine, DictionaryPrefixCandidatesRankingCapAndRawLast) {
+  ImeEngine ime;
+  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+
+  for (char c : std::string("wi"))
+    ime.ProcessChar(c);
+  const auto cands = ime.BuildCandidates();
+  // Exact conversion first, dictionary prefix completions next, raw last.
+  EXPECT_EQ(cands.size(), ImeEngine::kMaxCandidates);
+  EXPECT_EQ(cands[0], ime.ConvertString("wi", true));
+  // Own-authored list (docs/AUTOCORRECT_WORDLIST.md): "wi" completions
+  // are win/wifi/windows/wikipedia, shortest first.
+  EXPECT_EQ(cands[1], "উইন");     // "win" completion
+  EXPECT_EQ(cands[2], "ওয়াইফাই"); // "wifi" completion
+  EXPECT_EQ(cands.back(), "wi");
+  for (size_t i = 0; i < cands.size(); ++i) {
+    for (size_t j = i + 1; j < cands.size(); ++j) {
+      EXPECT_TRUE(cands[i] != cands[j]); // no duplicates
+    }
+  }
+
+  // Number-key range: a prefix completion commits the full completed
+  // word, and the sixth candidate (raw) is selectable. Clear the
+  // learnt choice each selection records before re-typing.
+  auto prefixSel = ime.SelectCandidate(1);
+  EXPECT_EQ(prefixSel.committedUtf8, "উইন");
+  ime.ClearCandidateChoices();
+  for (char c : std::string("wi"))
+    ime.ProcessChar(c);
+  auto rawSel = ime.SelectCandidate(5);
+  EXPECT_EQ(rawSel.committedUtf8, "wi");
+}
+
+SUBORNO_TEST(ImeEngine, LearntChoiceOutranksPrefixCandidates) {
+  ImeEngine ime;
+  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+  ime.SetLearntChoices({{"wi", "শেখা-পছন্দ"}});
+  for (char c : std::string("wi"))
+    ime.ProcessChar(c);
+  const auto cands = ime.BuildCandidates();
+  EXPECT_EQ(cands.size(), ImeEngine::kMaxCandidates);
+  EXPECT_EQ(cands[0], "শেখা-পছন্দ");
+  EXPECT_EQ(cands.back(), "wi");
+}
+
+SUBORNO_TEST(ImeEngine, PrefixCandidatesDeduplicatedAgainstExactAndEachOther) {
+  ImeEngine ime;
+  // Exact rule and two completions all produce the same word; only one
+  // copy may appear, and the remaining completion fills the next slot.
+  ime.Dictionary().SetEntry("ab", "এক");
+  ime.Dictionary().SetEntry("abx", "এক");
+  ime.Dictionary().SetEntry("aby", "এক");
+  ime.Dictionary().SetEntry("abz", "দুই");
+  for (char c : std::string("ab"))
+    ime.ProcessChar(c);
+  const auto cands = ime.BuildCandidates();
+  // [exact, direct phonetic, surviving completion, raw]
+  EXPECT_EQ(cands.size(), 4u);
+  EXPECT_EQ(cands[0], "এক");
+  EXPECT_EQ(cands[2], "দুই");
+  EXPECT_EQ(cands.back(), "ab");
+  for (size_t i = 0; i < cands.size(); ++i) {
+    for (size_t j = i + 1; j < cands.size(); ++j) {
+      EXPECT_TRUE(cands[i] != cands[j]);
+    }
+  }
+}
+
+SUBORNO_TEST(ImeEngine, NoPrefixCandidatesWhenInapplicable) {
+  ImeEngine ime;
+  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+
+  // A single typed character gets no completions.
+  ime.ProcessChar('w');
+  EXPECT_TRUE(ime.BuildCandidates().size() <= 3u);
+  ime.ProcessCancel();
+
+  // Exact dictionary word with no longer entries keeps the previous
+  // three-candidate list unchanged.
+  for (char c : std::string("wifi"))
+    ime.ProcessChar(c);
+  const auto wifiCands = ime.BuildCandidates();
+  EXPECT_EQ(wifiCands.size(), 3u);
+  EXPECT_EQ(wifiCands[0], "ওয়াইফাই");
+  EXPECT_EQ(wifiCands[1], "ওইফি");
+  EXPECT_EQ(wifiCands[2], "wifi");
+  ime.ProcessCancel();
+
+  // Auto-correct disabled: the auto-correct dictionary offers nothing.
+  auto settings = ime.GetSettings();
+  settings.phoneticAutoCorrect = false;
+  ime.SetSettings(settings);
+  for (char c : std::string("wi"))
+    ime.ProcessChar(c);
+  EXPECT_TRUE(ime.BuildCandidates().size() <= 3u);
+  ime.ProcessCancel();
+
+  // Fixed layouts never consult the phonetic dictionary for candidates.
+  settings = ime.GetSettings();
+  settings.phoneticAutoCorrect = true;
+  settings.currentLayout = LayoutId::National;
+  ime.SetSettings(settings);
+  for (char c : std::string("wi"))
+    ime.ProcessChar(c);
+  EXPECT_EQ(ime.BuildCandidates().size(), 1u);
+  ime.ProcessCancel();
+}
+
+SUBORNO_TEST(AutoCorrectDictionary, FindKeysWithPrefixRankingAndIndexSync) {
+  AutoCorrectDictionary dictionary;
+  EXPECT_TRUE(dictionary.LoadFromJsonString(R"json({"wifi":"waifai","wiki":"uiki",)json"
+                                            R"json("wikipedia":"uikipeDia","win":"uin",)json"
+                                            R"json("other":"x"})json"));
+  // Exact key excluded, shortest first, lexicographic tie-break.
+  const auto keys = dictionary.FindKeysWithPrefix("wi", 16);
+  EXPECT_EQ(keys.size(), 4u);
+  EXPECT_EQ(keys[0], "win");
+  EXPECT_EQ(keys[1], "wifi");
+  EXPECT_EQ(keys[2], "wiki");
+  EXPECT_EQ(keys[3], "wikipedia");
+  EXPECT_EQ(dictionary.FindKeysWithPrefix("wi", 2).size(), 2u);
+  EXPECT_TRUE(dictionary.FindKeysWithPrefix("", 16).empty());
+  EXPECT_TRUE(dictionary.FindKeysWithPrefix("zz", 16).empty());
+
+  // The sorted index stays in sync across insert, overwrite, reload,
+  // and clear.
+  dictionary.SetEntry("wireless", "warles");
+  EXPECT_EQ(dictionary.FindKeysWithPrefix("wire", 16).size(), 1u);
+  dictionary.SetEntry("wifi", "wai-fai");
+  EXPECT_EQ(dictionary.FindKeysWithPrefix("wi", 16).size(), 5u);
+  EXPECT_TRUE(dictionary.LoadFromJsonString(R"json({"abx":"1"})json"));
+  EXPECT_TRUE(dictionary.FindKeysWithPrefix("wi", 16).empty());
+  EXPECT_EQ(dictionary.FindKeysWithPrefix("ab", 16).size(), 1u);
+  dictionary.Clear();
+  EXPECT_TRUE(dictionary.FindKeysWithPrefix("ab", 16).empty());
+}
+
+SUBORNO_TEST(ImeEngine, CandidateGenerationPerformance) {
+  ImeEngine ime;
+  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+  for (char c : std::string("ba"))
+    ime.ProcessChar(c);
+  constexpr int kIterations = 2000;
+  size_t totalCandidates = 0;
+  const auto t0 = std::chrono::steady_clock::now();
+  for (int i = 0; i < kIterations; ++i) {
+    totalCandidates += ime.BuildCandidates().size();
+  }
+  const auto t1 = std::chrono::steady_clock::now();
+  const double avgUs =
+      static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()) /
+      kIterations;
+  std::cout << "[PERF] CandidateGeneration(ba, " << (totalCandidates / kIterations)
+            << " candidates)=" << avgUs << "us (" << kIterations << " runs)\n";
+  EXPECT_TRUE(avgUs < 500.0); // Well under 0.5 ms per keystroke
+}
+
+SUBORNO_TEST(ImeEngine, SuggestionCandidatesBelowRuleConversion) {
+  ImeEngine ime;
+  const std::string lexicon = "ami\tআমি\t1000\nbangla\tবাংলা\t900\nbangladesh\tবাংলাদেশ\t800\n"
+                              "bhalo\tভালো\t700\nvalo\tভালো\t650\n";
+  const std::string nextWord = "আমি\tবাংলা\t50\nআমি\tভালো\t30\n";
+  EXPECT_TRUE(ime.LoadSuggestionData(lexicon, nextWord));
+  EXPECT_TRUE(ime.HasSuggestionData());
+  EXPECT_TRUE(ime.Wfst().IsTrained());
+
+  // The rule conversion keeps rank 1 (no silent autocorrect); the
+  // suggestion layer only fills the slots below it.
+  for (char c : std::string("ami")) {
+    ime.ProcessChar(c);
+  }
+  const std::vector<std::string> candidates = ime.BuildCandidates();
+  EXPECT_TRUE(!candidates.empty());
+  EXPECT_EQ(candidates.front(), ime.ConvertString("ami", true));
+  EXPECT_TRUE(candidates.size() <= ImeEngine::kMaxCandidates);
+  EXPECT_EQ(candidates.back(), "ami"); // raw escape hatch survives
+  ime.ProcessCancel();
+
+  // Next-word comes from the loaded table.
+  const std::vector<std::string> predicted = ime.PredictNextWords("আমি");
+  EXPECT_TRUE(!predicted.empty());
+  EXPECT_EQ(predicted.front(), "বাংলা");
+
+  // The setting turns the layer off without unloading data.
+  SettingsState settings = ime.GetSettings();
+  settings.suggestionCandidates = false;
+  ime.SetSettings(settings);
+  for (char c : std::string("banglades")) {
+    ime.ProcessChar(c);
+  }
+  const std::vector<std::string> withoutSuggestions = ime.BuildCandidates();
+  EXPECT_TRUE(std::find(withoutSuggestions.begin(), withoutSuggestions.end(), "বাংলাদেশ") ==
+              withoutSuggestions.end());
+  ime.ProcessCancel();
+
+  // Malformed data is rejected and previous data stays.
+  EXPECT_FALSE(ime.LoadSuggestionData("bad line without tabs\n", ""));
+  EXPECT_TRUE(ime.HasSuggestionData());
+}
+
+SUBORNO_TEST(ImeEngine, SuggestionPackLoadTrainsWfstInBackground) {
+  // Build a SUBDAT1 pack the same way the offline packer does.
+  SuggestionEngine packer;
+  const std::string lexicon = "ami\tআমি\t1000\nbangla\tবাংলা\t900\nbangladesh\tবাংলাদেশ\t800\n";
+  EXPECT_TRUE(packer.LoadLexiconTsv(lexicon));
+  auto pack = std::make_shared<const std::string>(packer.SerializeLexiconPack());
+  EXPECT_TRUE(!pack->empty());
+
+  ImeEngine ime;
+  const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(pack->data()),
+                                         pack->size());
+  EXPECT_TRUE(ime.LoadSuggestionPack(bytes, pack, "আমি\tবাংলা\t50\n"));
+  // Lexicon suggestions are available immediately, before WFST training
+  // finishes: activation must not wait for training.
+  EXPECT_TRUE(ime.HasSuggestionData());
+  for (char c : std::string("ami")) {
+    ime.ProcessChar(c);
+  }
+  const std::vector<std::string> candidates = ime.BuildCandidates();
+  EXPECT_TRUE(!candidates.empty());
+  EXPECT_EQ(candidates.front(), ime.ConvertString("ami", true));
+  ime.ProcessCancel();
+
+  // Background training publishes eventually.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (!ime.WfstReady() && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  EXPECT_TRUE(ime.WfstReady());
+  EXPECT_TRUE(ime.Wfst().IsTrained());
 }
