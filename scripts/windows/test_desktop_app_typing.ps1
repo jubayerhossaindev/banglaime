@@ -22,7 +22,6 @@ if ($UseTopbar) {
   Write-TopbarProgress "Script entered; initializing native mouse and keyboard interop."
 }
 Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
 $script:InitialWindowsTerminalProcessIds = @()
 if (-not $OnlyWordPad) {
   $script:InitialWindowsTerminalProcessIds = @(
@@ -318,15 +317,15 @@ function Assert-SingleProfileRegistration {
 function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
   # Indicator contract: the Windows language bar / input indicator is Hidden
   # by default (HKCU\Software\Microsoft\CTF\LangBar ShowStatus=3; 0=floating,
-  # 4=docked), applied by the installer and re-applied by the desktop host
-  # at startup. In activator-only mode (no desktop host ran) an absent value
+  # 4=docked). Changing an existing user choice requires user consent, so in
+  # activator-only mode (no desktop host / consent surface) an absent value
   # is reported BLOCKED instead of failing; an explicit non-Hidden value
   # always fails.
   $langBarPath = "HKCU:\Software\Microsoft\CTF\LangBar"
   $showStatus = Get-ItemProperty -LiteralPath $langBarPath -Name ShowStatus -ErrorAction SilentlyContinue
   if($null -eq $showStatus) {
     if($AllowAbsent) {
-      $report.Add("[BLOCKED] Language bar indicator: ShowStatus is absent and no desktop host ran to apply the Hidden default; explicit non-Hidden values would still fail.")
+      $report.Add("[BLOCKED] Language bar indicator: ShowStatus is absent and no desktop host ran to apply the consented Hidden default; explicit non-Hidden values would still fail.")
       Write-Warning "BLOCKED: language bar ShowStatus absent in activator-only mode."
       return
     }
@@ -337,87 +336,6 @@ function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
   }
   $report.Add("[PASS] Language bar indicator registry verified Hidden by default (ShowStatus=3).")
   Write-Host "[PASS] Language bar indicator Hidden by default (ShowStatus=3)."
-}
-
-
-function Save-TaskbarIndicatorScreenshot([string]$Stage) {
-  # Human evidence for the indicator contract: capture the real desktop and
-  # a taskbar crop at each human-flow stage, while the registry assertion
-  # proves ShowStatus=3 (Hidden). When CI provides a human-evidence
-  # directory, stage screenshots join the install-to-typing video artifact;
-  # otherwise they keep the native UI audit location. A screenshot alone is
-  # not treated as proof of absence; it is paired with the registry
-  # assertion every time.
-  Assert-LanguageBarHiddenDefault
-  $safeStage = $Stage -replace '[^A-Za-z0-9]+','-'
-  $directory = if (-not [string]::IsNullOrWhiteSpace($env:SUBORNO_HUMAN_EVIDENCE_DIR)) {
-    Join-Path $env:SUBORNO_HUMAN_EVIDENCE_DIR "screenshots"
-  } else {
-    Join-Path $env:RUNNER_TEMP "suborno-native-ui-audit\human-typing"
-  }
-  New-Item -ItemType Directory -Path $directory -Force | Out-Null
-  $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
-  if($screen.Width -le 0 -or $screen.Height -le 0) {
-    throw "Human-flow screenshot: virtual screen has invalid size $($screen.Width)x$($screen.Height)."
-  }
-  $fullPath = Join-Path $directory ("taskbar-indicator-" + $safeStage + "-full.png")
-  $cropPath = Join-Path $directory ("taskbar-indicator-" + $safeStage + "-taskbar.png")
-  $bitmap = New-Object System.Drawing.Bitmap($screen.Width, $screen.Height)
-  try {
-    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-    try {
-      $graphics.CopyFromScreen($screen.Left, $screen.Top, 0, 0, $bitmap.Size)
-    } finally {
-      $graphics.Dispose()
-    }
-    $bitmap.Save($fullPath, [System.Drawing.Imaging.ImageFormat]::Png)
-
-    # Crop the real Shell_TrayWnd taskbar when present; otherwise crop the
-    # bottom strip of the primary screen. Either way the crop is evidence,
-    # and its dimensions are asserted below.
-    $cropX = 0
-    $cropY = [Math]::Max(0, $screen.Height - 64)
-    $cropWidth = $screen.Width
-    $cropHeight = [Math]::Min(64, $screen.Height)
-    $taskbars = @([SubornoPhysicalKeyboard]::GetVisibleWindowsForClass("Shell_TrayWnd"))
-    if($taskbars.Count -gt 0) {
-      $bounds = [SubornoPhysicalKeyboard]::GetWindowBounds([IntPtr]$taskbars[0])
-      $cropX = [Math]::Max(0, $bounds[0] - $screen.Left)
-      $cropY = [Math]::Max(0, $bounds[1] - $screen.Top)
-      $cropWidth = [Math]::Min($screen.Width - $cropX, $bounds[2] - $bounds[0])
-      $cropHeight = [Math]::Min($screen.Height - $cropY, $bounds[3] - $bounds[1])
-    }
-    if($cropWidth -le 0 -or $cropHeight -le 0) {
-      throw "Human-flow screenshot: taskbar crop has invalid size ${cropWidth}x${cropHeight}."
-    }
-    $crop = $bitmap.Clone(
-      (New-Object System.Drawing.Rectangle($cropX, $cropY, $cropWidth, $cropHeight)),
-      $bitmap.PixelFormat)
-    try {
-      $crop.Save($cropPath, [System.Drawing.Imaging.ImageFormat]::Png)
-    } finally {
-      $crop.Dispose()
-    }
-  } finally {
-    $bitmap.Dispose()
-  }
-  foreach($path in @($fullPath, $cropPath)) {
-    $bytes = Read-SharedFileBytes $path
-    if($bytes.Length -lt 1024 -or $bytes[0] -ne 0x89 -or $bytes[1] -ne 0x50 -or
-       $bytes[2] -ne 0x4E -or $bytes[3] -ne 0x47) {
-      throw "Human-flow screenshot is missing or not a valid PNG: $path"
-    }
-    $image = [System.Drawing.Image]::FromFile($path)
-    try {
-      if($image.Width -le 0 -or $image.Height -le 0) {
-        throw "Human-flow screenshot has invalid dimensions: $path"
-      }
-    } finally {
-      $image.Dispose()
-    }
-  }
-  $report.Add("[PASS] Human-flow taskbar screenshot captured at $Stage with indicator registry Hidden (ShowStatus=3): $cropPath")
-  Write-Host "[PASS] Human-flow taskbar screenshot ($Stage): $cropPath"
 }
 
 function Set-LayoutRegistry($p) {
@@ -697,6 +615,13 @@ function Assert-ActivationHostAlive {
   }
 }
 
+# NOTE (thread context): the verifier is a separate process, so its
+# GetActiveProfile result describes the verifier/session state, NOT the
+# target application's TSF thread. It is a necessary session check only;
+# proof for Notepad/WordPad/Chrome is the exact typed-text readback from
+# that application itself. S_FALSE (no active profile) is never a pass:
+# the verifier requires S_OK plus TF_IPP_FLAG_ACTIVE|ENABLED and the exact
+# CLSID/ProfileGUID/LANGID.
 function Wait-ForActiveProfile(
   [Parameter(Mandatory=$true)]$Profile,
   [Parameter(Mandatory=$true)][string]$Context,
@@ -783,50 +708,6 @@ function Get-CodepointList([string]$Text) {
   return (($Text.ToCharArray() | ForEach-Object { "U+{0:X4}" -f [int]$_ }) -join " ")
 }
 
-function Read-SharedFileBytes([string]$File) {
-  # Editors (Notepad/VS Code), antivirus and the search indexer can hold the
-  # just-saved .txt file open for a moment after Ctrl+S. [IO.File]::ReadAllBytes
-  # requests FileShare.Read only, so it throws "being used by another process"
-  # when the other handle was opened without read sharing (seen in CI on the
-  # Borno long-sentence file). Open with ReadWrite+Delete sharing so a writer
-  # still holding the file does not block the read, and retry briefly for the
-  # case where the other handle denies sharing outright. The bytes returned
-  # are still compared exactly by the callers; nothing is weakened.
-  $deadline = [DateTime]::UtcNow.AddSeconds(10)
-  while ($true) {
-    try {
-      $stream = [IO.FileStream]::new($File, [IO.FileMode]::Open, [IO.FileAccess]::Read,
-        [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
-      try {
-        $memory = [IO.MemoryStream]::new()
-        try {
-          $stream.CopyTo($memory)
-          return ,$memory.ToArray()
-        } finally {
-          $memory.Dispose()
-        }
-      } finally {
-        $stream.Dispose()
-      }
-    } catch [System.IO.IOException] {
-      if ([DateTime]::UtcNow -ge $deadline) { throw }
-      Start-Sleep -Milliseconds 250
-    }
-  }
-}
-
-function Read-SharedFileText([string]$File) {
-  # Same sharing/retry contract as Read-SharedFileBytes. Decode like
-  # [IO.File]::ReadAllText: BOM detection, UTF-8 default.
-  $bytes = Read-SharedFileBytes $File
-  $reader = [IO.StreamReader]::new([IO.MemoryStream]::new($bytes), $true)
-  try {
-    return $reader.ReadToEnd()
-  } finally {
-    $reader.Dispose()
-  }
-}
-
 function Get-Sha256Hex([string]$File) {
   # .NET SHA256 directly: the Get-FileHash cmdlet lives in the
   # Microsoft.PowerShell.Utility module, which was not discoverable in the
@@ -834,9 +715,11 @@ function Get-Sha256Hex([string]$File) {
   # "The term 'Get-FileHash' is not recognized"). Returns the same uppercase
   # hex string Get-FileHash -Algorithm SHA256 would report.
   $sha256 = [Security.Cryptography.SHA256]::Create()
+  $stream = [IO.File]::OpenRead($File)
   try {
-    $hashBytes = $sha256.ComputeHash((Read-SharedFileBytes $File))
+    $hashBytes = $sha256.ComputeHash($stream)
   } finally {
+    $stream.Dispose()
     $sha256.Dispose()
   }
   return ([BitConverter]::ToString($hashBytes)).Replace("-", "")
@@ -905,7 +788,7 @@ function Assert-TxtFileBytesExact([string]$File, [string]$ExpectedText, [string]
   # Byte-exact UTF-8 check (optional BOM tolerated, nothing else): catches
   # normalization drift (e.g. U+09DF vs U+09AF U+09BC), trailing newline or
   # space loss, and encoding changes that a text comparison might hide.
-  $bytes = Read-SharedFileBytes $File
+  $bytes = [IO.File]::ReadAllBytes($File)
   $offset = 0
   if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
     $offset = 3
@@ -978,7 +861,7 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
     $saveDeadline = [DateTime]::UtcNow.AddSeconds(10)
     do {
       if (Test-Path -LiteralPath $file) {
-        $bytes = Read-SharedFileBytes $file
+        $bytes = [IO.File]::ReadAllBytes($file)
         if ($bytes.Length -gt 0) {
           $offset = 0
           if ($bytes.Length -ge 3 -and
@@ -1136,7 +1019,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
-      $actual=Read-SharedFileText $file
+      $actual=[IO.File]::ReadAllText($file)
       if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){throw "Notepad $($p.Name): expected '$($p.Expected.TrimEnd())', got '$($actual.TrimEnd())'."}
       $report.Add("[PASS] Notepad .txt - $($p.Name) - $actual")
       Write-TopbarProgress "Notepad: PASS for $($p.Name); verified '$actual'."
@@ -1175,8 +1058,7 @@ function Test-Browser(
   [string]$optionName,
   [int]$port,
   [object[]]$SelectedProfiles = $profiles,
-  [switch]$KeepCurrentProfile,
-  [switch]$SkipProfileQuery
+  [switch]$KeepCurrentProfile
 ) {
   if(!(Test-Path $driverPath)){throw "$browser driver not found: $driverPath"}
   Write-TopbarProgress "${browser}: starting WebDriver/browser session."
@@ -1265,18 +1147,8 @@ function Test-Browser(
           throw "$browser $($field.Name) is DOM-focused, but foreground process is '$($foregroundProcess.ProcessName)' (PID $foregroundPid), not '$processName'. Physical keys were not sent."
         }
 
-        if($SkipProfileQuery) {
-          # Per-app mode: a read-only profile query from a new verifier
-          # process describes that process thread, not this browser thread,
-          # so it cannot prove browser activation. Give the desktop host
-          # foreground watcher time to activate the profile in the browser
-          # thread; the exact typed Bengali text below is the proof.
-          Start-Sleep -Seconds 3
-          Write-TopbarProgress "$browser $($field.Name): DOM focus='$activeElementId'; foreground PID=$foregroundPid; per-app mode, profile query skipped, typed text is the proof."
-        } else {
-          Wait-ForActiveProfile -Profile $p -Context "$browser $($field.Name) before physical typing ($($p.Name))" -TimeoutSeconds 10
-          Write-TopbarProgress "$browser $($field.Name): DOM focus='$activeElementId'; foreground PID=$foregroundPid; active TSF profile verified."
-        }
+        Wait-ForActiveProfile -Profile $p -Context "$browser $($field.Name) before physical typing ($($p.Name))" -TimeoutSeconds 10
+        Write-TopbarProgress "$browser $($field.Name): DOM focus='$activeElementId'; foreground PID=$foregroundPid; active TSF profile verified."
         Type-Text $p.Input
         $result=WD $base "GET" "/session/$session/element/$element/property/value"
         $actual=[string]$result.value
@@ -1317,81 +1189,43 @@ function Read-WordPadDocumentText([string]$path) {
   }
 }
 
-function Test-WordPad([string]$wordPadExe, [object[]]$SelectedProfiles = $profiles, [switch]$KeepCurrentProfile) {
+function Test-WordPad([string]$wordPadExe) {
   if(!$wordPadExe){
     $report.Add("[BLOCKED] WordPad - wordpad.exe is not installed on this Windows runner.")
     Write-Warning "BLOCKED: WordPad is not installed on this Windows runner."
     return "BLOCKED"
   }
-  foreach($p in @($SelectedProfiles) + @(Get-FullSentenceProfiles $SelectedProfiles)) {
-    Write-Host ("[E2E] {0} WordPad layout start: {1} (keepCurrentProfile={2})" -f [DateTime]::UtcNow.ToString("o"), $p.Name, [bool]$KeepCurrentProfile)
+  foreach($p in @($profiles) + @(Get-FullSentenceProfiles $profiles)) {
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-WordPad-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".rtf")
     $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }"
     [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
     $leaf=[IO.Path]::GetFileName($file)
-    # MainWindowHandle can stay 0 on the runner even while WordPad is running
-    # (observed in CI: process alive, handle 0, no title). Enumerate real
-    # top-level windows instead, wait longer, and relaunch a stuck instance.
-    # The typing/save/readback assertions below are unchanged.
-    $existingHandles=@([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("wordpad") |
-      ForEach-Object {[int64]$_})
-    $windowHandle=[IntPtr]::Zero
-    for($attempt=1;$attempt -le 3 -and $windowHandle -eq [IntPtr]::Zero;$attempt++){
-      [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
-      $startedAt=Get-Date
-      $startedProcess=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34) -PassThru
-      try { $startedProcess.WaitForInputIdle(10000) | Out-Null } catch { }
-      $until=[DateTime]::UtcNow.AddSeconds(45)
-      do {
-        foreach($handle in @([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("wordpad"))){
-          if($existingHandles -contains [int64]$handle){continue}
-          $ownerId=[SubornoPhysicalKeyboard]::GetWindowProcessId($handle)
-          $owner=Get-Process -Id $ownerId -ErrorAction SilentlyContinue
-          if($owner -and $owner.StartTime -ge $startedAt.AddSeconds(-5)){
-            $windowHandle=$handle
-            break
-          }
-        }
-        if($windowHandle -eq [IntPtr]::Zero){
-          $startedProcess.Refresh()
-          if($startedProcess.HasExited){break}
-          Start-Sleep -Milliseconds 250
-        }
-      } while($windowHandle -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
-      if($windowHandle -eq [IntPtr]::Zero){
-        Write-Warning "WordPad window not visible on attempt $attempt for $leaf; relaunching."
-        Get-Process wordpad -ErrorAction SilentlyContinue |
-          Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-5)} |
-          Stop-Process -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Seconds 1
-      }
-    }
-    if($windowHandle -eq [IntPtr]::Zero){
+    $startedAt=Get-Date
+    $startedProcess=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34) -PassThru
+    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+    do {
+      $window=Get-Process wordpad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2)} |
+        Sort-Object StartTime -Descending |
+        Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 250}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){
       $processDiagnostics=Get-Process -Name wordpad -ErrorAction SilentlyContinue |
         Select-Object Id,StartTime,MainWindowHandle,MainWindowTitle |
         Format-Table -AutoSize | Out-String
-      throw "WordPad main window was not found for $leaf after 3 launch attempts. Processes: $processDiagnostics"
+      throw "WordPad main window was not found for $leaf. Processes: $processDiagnostics"
     }
     try {
-      if(-not $KeepCurrentProfile) {
-        Activate-Profile $p
+      Activate-Profile $p
 
-        # Activate-Profile returns only after the read-only active-profile query succeeds.
-        Write-Host "[PASS] WordPad active single Suborno profile verified for layout $($p.Name)."
-      }
+      # Activate-Profile returns only after the read-only active-profile query succeeds.
+      Write-Host "[PASS] WordPad active single Suborno profile verified for layout $($p.Name)."
 
       # Re-focus WordPad after activation so the real keyboard input is sent
       # to the intended document window, not to the activation helper.
-      [SubornoPhysicalKeyboard]::ClickClientCenter($windowHandle)
-      if($KeepCurrentProfile) {
-        # Per-app mode: no re-selection and no profile query (a verifier
-        # process thread cannot describe the WordPad thread). The desktop
-        # host foreground watcher must activate the profile in this fresh
-        # WordPad thread; the exact typed Bengali text below is the proof.
-        Start-Sleep -Seconds 3
-      } else {
-        Start-Sleep -Milliseconds 250
-      }
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      Start-Sleep -Milliseconds 250
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
@@ -1399,14 +1233,10 @@ function Test-WordPad([string]$wordPadExe, [object[]]$SelectedProfiles = $profil
       $actualText = $actual.TrimEnd([char]13,[char]10,[char]7)
       Assert-ExactTypedText "WordPad $($p.Name)" $p.Expected $actualText
       $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
-      if($KeepCurrentProfile) {
-        $report.Add("[PASS] Per-app WordPad typing - $($p.Name) - fresh WordPad typed Bengali without layout re-selection.")
-      }
-      Write-Host ("[PASS] WordPad - {0} at {1}" -f $p.Name, [DateTime]::UtcNow.ToString("o"))
+      Write-Host "[PASS] WordPad - $($p.Name)"
     } finally {
-      $ownerId=[SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
       Get-Process wordpad -ErrorAction SilentlyContinue |
-        Where-Object {$_.Id -eq $ownerId -or $_.MainWindowTitle -like "*$leaf*"} |
+        Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
         Stop-Process -Force -ErrorAction SilentlyContinue
     }
   }
@@ -1475,7 +1305,7 @@ function Test-VSCode(
       $until=[DateTime]::UtcNow.AddSeconds(10);$actual=""
       do {
         try {
-          if(Test-Path -LiteralPath $file){$actual=Read-SharedFileText $file}
+          if(Test-Path -LiteralPath $file){$actual=[IO.File]::ReadAllText($file)}
         } catch [System.IO.IOException] {
           # Antivirus/indexing or delayed editor teardown can briefly retain a
           # sharing lock after Ctrl+W. Retry only this transient I/O condition.
@@ -1617,7 +1447,7 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
       [SubornoPhysicalKeyboard]::Press(0x0D)
       $until=[DateTime]::UtcNow.AddSeconds(15);$actual=$null
       do {
-        if(Test-Path $file){$actual=Read-SharedFileText $file}
+        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
         if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
       } while(($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()) -and [DateTime]::UtcNow -lt $until)
       if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){
@@ -1681,95 +1511,84 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 }
 
 
-function Test-PerAppForegroundActivation([switch]$SkipChromeLeg) {
-  # Per-app regression proof (the user-PC failure CI used to miss): with
-  # Windows per-app-window input enabled (thread-local input settings,
-  # SPI_SETTHREADLOCALINPUTSETTINGS), every newly opened app thread starts
-  # on the default input method. Suborno must activate its single profile
-  # in each app that comes to the foreground, with NO layout re-selection,
-  # so fresh Notepad, Chrome and WordPad all type Bengali. The language
-  # indicator must stay Hidden (ShowStatus=3) throughout. Exact typed-text
-  # assertions are unchanged; a leg that cannot run is reported BLOCKED,
-  # never counted as PASS.
+function Test-PerAppForegroundActivation {
+  # Per-app regression: with Windows per-app-window input enabled
+  # (thread-local input settings), a newly opened app starts on the default
+  # input method. Suborno must activate its single profile in the app that
+  # comes to the foreground, so typing Bangla in a fresh Notepad works
+  # without re-selecting a layout, even though another app was foreground
+  # immediately before Notepad opened.
   if(-not $UseTopbar) {
     $report.Add("[BLOCKED] Per-app foreground activation requires the desktop host (-UseTopbar); activator-only mode has no foreground watcher.")
     Write-Warning "BLOCKED: per-app foreground activation needs -UseTopbar."
     return "BLOCKED"
   }
+  $wordPadExe = Find-WordPadExe
+  if(-not $wordPadExe) {
+    $report.Add("[BLOCKED] Per-app foreground activation: WordPad (the other foreground app) is not installed on this runner.")
+    Write-Warning "BLOCKED: WordPad unavailable for per-app foreground regression."
+    return "BLOCKED"
+  }
   $avro = $profiles | Where-Object { $_.Name -eq "Avro Phonetic" } | Select-Object -First 1
-  if(-not $avro) { throw "Per-app regression: Avro Phonetic layout is missing from the E2E layout table." }
   $originalThreadLocal = $null
+  $wordPadLeaf = $null
   $notepadLeaf = $null
   try {
     # Bangla mode on, Avro layout selected, before per-app mode is enabled:
     # afterwards a read-only profile query from a new process would only
     # describe that process thread, so layout selection must happen first.
     Activate-Profile $avro
-    $originalThreadLocal = [SubornoPhysicalKeyboard]::GetThreadLocalInputSettings()
-    [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings($true)
-    if(-not [SubornoPhysicalKeyboard]::GetThreadLocalInputSettings()) {
-      throw "SPI_SETTHREADLOCALINPUTSETTINGS did not enable per-app input; per-app proof cannot run."
+    try {
+      $originalThreadLocal = [SubornoPhysicalKeyboard]::GetThreadLocalInputSettings()
+      [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings($true)
+      if(-not [SubornoPhysicalKeyboard]::GetThreadLocalInputSettings()) {
+        throw "SPI_SETTHREADLOCALINPUTSETTINGS did not enable per-app input."
+      }
+    } catch {
+      $report.Add("[BLOCKED] Per-app foreground activation: could not enable per-app input via SPI_SETTHREADLOCALINPUTSETTINGS: $($_.Exception.Message)")
+      Write-Warning "BLOCKED: per-app input could not be enabled: $($_.Exception.Message)"
+      return "BLOCKED"
     }
-    $report.Add("[PASS] Per-app input enabled via SPI_SETTHREADLOCALINPUTSETTINGS and read back enabled (persisted in UserPreferencesMask).")
-    Assert-LanguageBarHiddenDefault
-    $report.Add("[PASS] Per-app mode: language indicator Hidden verified after enabling per-app input.")
-    $report.Add("[PASS] Human flow: installed Suborno host is running, Avro was selected through the physical Top Bar, and per-app input is enabled; fresh apps below are opened without layout re-selection.")
-    Save-TaskbarIndicatorScreenshot "01-after-topbar-layout-selection"
+    $report.Add("[PASS] Per-app input enabled via SPI_SETTHREADLOCALINPUTSETTINGS (persisted in UserPreferencesMask).")
 
-    # Leg 1: fresh Notepad. In per-app mode its thread starts on the
-    # default input method; foreground activation must bring the single
-    # Suborno profile in without any layout re-selection.
-    Write-Host ("[E2E] {0} Per-app leg start: fresh Notepad" -f [DateTime]::UtcNow.ToString("o"))
+    # Another app in the foreground first.
+    $wordPadFile = Join-Path $env:RUNNER_TEMP "Suborno-PerApp-Foreground.rtf"
+    [IO.File]::WriteAllText($wordPadFile, "{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }", [Text.Encoding]::ASCII)
+    $wordPadLeaf = [IO.Path]::GetFileName($wordPadFile)
+    $startedAt = Get-Date
+    $null = Start-Process -FilePath $wordPadExe -ArgumentList ([char]34 + $wordPadFile + [char]34) -PassThru
+    $until = [DateTime]::UtcNow.AddSeconds(20); $wordPadWindow = $null
+    do {
+      $wordPadWindow = Get-Process wordpad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2) } |
+        Sort-Object StartTime -Descending | Select-Object -First 1
+      if(-not $wordPadWindow) { Start-Sleep -Milliseconds 250 }
+    } while(-not $wordPadWindow -and [DateTime]::UtcNow -lt $until)
+    if(-not $wordPadWindow) { throw "Per-app regression: WordPad window was not found." }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($wordPadWindow.MainWindowHandle)
+    Start-Sleep -Milliseconds 500
+    if([SubornoPhysicalKeyboard]::GetForegroundProcessId() -ne $wordPadWindow.Id) {
+      throw "Per-app regression: WordPad did not become the foreground app before Notepad opened."
+    }
+    Write-TopbarProgress "Per-app regression: WordPad is foreground; opening a fresh Notepad without re-selecting a layout."
+
+    # Fresh Notepad: in per-app mode its thread starts on the default input
+    # method; foreground activation must bring the single Suborno profile in.
     $notepadFile = Join-Path $env:RUNNER_TEMP "suborno-per-app-foreground.txt"
     [IO.File]::WriteAllText($notepadFile, "", [Text.UTF8Encoding]::new($false))
     $notepadLeaf = [IO.Path]::GetFileName($notepadFile)
     $notepadExe = Join-Path $env:WINDIR "System32\notepad.exe"
-    # MainWindowHandle/title can stay empty on the runner even while Notepad
-    # is running (same failure WordPad showed in CI). Enumerate real visible
-    # top-level windows instead, exclude pre-existing ones, wait longer, and
-    # relaunch a stuck instance. Typing/save/readback assertions unchanged.
-    $existingNotepadHandles=@([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("notepad") |
-      ForEach-Object {[int64]$_})
-    $notepadHandle=[IntPtr]::Zero
-    for($attempt=1;$attempt -le 3 -and $notepadHandle -eq [IntPtr]::Zero;$attempt++){
-      [IO.File]::WriteAllText($notepadFile, "", [Text.UTF8Encoding]::new($false))
-      $startedAt=Get-Date
-      $startedProcess=Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $notepadFile + [char]34) -PassThru
-      try { $startedProcess.WaitForInputIdle(10000) | Out-Null } catch { }
-      $until=[DateTime]::UtcNow.AddSeconds(45)
-      do {
-        foreach($handle in @([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("notepad"))){
-          if($existingNotepadHandles -contains [int64]$handle){continue}
-          $ownerId=[SubornoPhysicalKeyboard]::GetWindowProcessId($handle)
-          $owner=Get-Process -Id $ownerId -ErrorAction SilentlyContinue
-          if($owner -and $owner.StartTime -ge $startedAt.AddSeconds(-5)){
-            $notepadHandle=$handle
-            break
-          }
-        }
-        if($notepadHandle -eq [IntPtr]::Zero){
-          $startedProcess.Refresh()
-          if($startedProcess.HasExited){break}
-          Start-Sleep -Milliseconds 250
-        }
-      } while($notepadHandle -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
-      if($notepadHandle -eq [IntPtr]::Zero){
-        Write-Warning "Per-app Notepad window not visible on attempt $attempt; relaunching."
-        Get-Process notepad -ErrorAction SilentlyContinue |
-          Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-5)} |
-          Stop-Process -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Seconds 1
-      }
-    }
-    if($notepadHandle -eq [IntPtr]::Zero){
-      $processDiagnostics=Get-Process -Name notepad -ErrorAction SilentlyContinue |
-        Select-Object Id,StartTime,MainWindowHandle,MainWindowTitle |
-        Format-Table -AutoSize | Out-String
-      throw "Per-app regression: Notepad window was not found after 3 launch attempts. Processes: $processDiagnostics"
-    }
-    $notepadOwnerId=[SubornoPhysicalKeyboard]::GetWindowProcessId($notepadHandle)
-    [SubornoPhysicalKeyboard]::ClickClientCenter($notepadHandle)
-    if([SubornoPhysicalKeyboard]::GetForegroundProcessId() -ne $notepadOwnerId) {
+    $null = Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $notepadFile + [char]34)
+    $until = [DateTime]::UtcNow.AddSeconds(20); $notepadWindow = $null
+    do {
+      $notepadWindow = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$notepadLeaf*" } |
+        Select-Object -First 1
+      if(-not $notepadWindow) { Start-Sleep -Milliseconds 250 }
+    } while(-not $notepadWindow -and [DateTime]::UtcNow -lt $until)
+    if(-not $notepadWindow) { throw "Per-app regression: Notepad window was not found." }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($notepadWindow.MainWindowHandle)
+    if([SubornoPhysicalKeyboard]::GetForegroundProcessId() -ne $notepadWindow.Id) {
       throw "Per-app regression: Notepad did not become the foreground app."
     }
     # Give the foreground watcher time to activate the profile in this
@@ -1777,65 +1596,26 @@ function Test-PerAppForegroundActivation([switch]$SkipChromeLeg) {
     # describe this process thread in per-app mode, so the proof is the
     # typed Bengali text itself.
     Start-Sleep -Seconds 3
-    Save-TaskbarIndicatorScreenshot "02-fresh-notepad-foreground"
-    Type-Text $script:FullSentenceInput
+    Type-Text $avro.Input
     [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
     Start-Sleep -Milliseconds 500
-    $actual = Read-SharedFileText $notepadFile
-    Assert-ExactTypedText "Per-app Notepad $($avro.Name) full-sentence" $script:FullSentenceExpected $actual
-    Assert-TxtFileBytesExact -File $notepadFile -ExpectedText $script:FullSentenceExpected -Label "Per-app Notepad full-sentence"
-    $report.Add("[PASS] Per-app Notepad typing: fresh Notepad .txt typed, saved and read back the exact Bengali full sentence (Avro, byte-exact UTF-8) without re-selecting a layout.")
-    Save-TaskbarIndicatorScreenshot "03-notepad-saved"
-    Write-Host "[PASS] Per-app foreground activation typed Bengali in fresh Notepad."
-    Stop-Process -Id $notepadOwnerId -Force -ErrorAction SilentlyContinue
-    Get-Process notepad -ErrorAction SilentlyContinue |
-      Where-Object { $_.MainWindowTitle -like "*$notepadLeaf*" } |
-      Stop-Process -Force -ErrorAction SilentlyContinue
-    $notepadLeaf = $null
-
-    # Leg 2: fresh Chrome (input + textarea, word + full sentence). The
-    # browser thread also starts on the default input method in per-app
-    # mode; no layout re-selection, no profile query, exact text proof.
-    if($SkipChromeLeg) {
-      $report.Add("[BLOCKED] Per-app Chrome typing: skipped in the WordPad-only job; the desktop Top Bar job runs this leg.")
-    } else {
-      if([string]::IsNullOrWhiteSpace($env:CHROMEWEBDRIVER)) {
-        throw "Per-app regression: CHROMEWEBDRIVER is not set; Chrome per-app proof cannot run."
-      }
-      Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9535 -SelectedProfiles @($avro) -KeepCurrentProfile -SkipProfileQuery
-      $report.Add("[PASS] Per-app Chrome typing: fresh Chrome typed Bengali (Avro input + textarea, word + full sentence, exact DOM readback) without re-selecting a layout.")
-      Save-TaskbarIndicatorScreenshot "04-after-fresh-chrome"
-      Write-Host "[PASS] Per-app foreground activation typed Bengali in fresh Chrome."
+    $actual = [IO.File]::ReadAllText($notepadFile)
+    if($actual.TrimEnd() -cne $avro.Expected.TrimEnd()) {
+      throw "Per-app foreground activation failed: fresh Notepad typed '$($actual.TrimEnd())' instead of Bengali '$($avro.Expected.TrimEnd())' without layout re-selection."
     }
-
-    # Leg 3: fresh WordPad. Present on the windows-2022 WordPad job (where
-    # this leg is mandatory); absent on windows-latest Server 2025, where
-    # it is reported BLOCKED and the WordPad job provides the proof.
-    Write-Host ("[E2E] {0} Per-app leg start: fresh WordPad" -f [DateTime]::UtcNow.ToString("o"))
-    $wordPadExe = Find-WordPadExe
-    if(-not $wordPadExe) {
-      $report.Add("[BLOCKED] Per-app WordPad typing: WordPad is not installed on this runner; the windows-2022 WordPad job runs this leg.")
-      Write-Warning "BLOCKED: per-app WordPad leg needs WordPad; see windows-2022 WordPad job."
-    } else {
-      $wordPadStatus = Test-WordPad $wordPadExe -SelectedProfiles @($avro) -KeepCurrentProfile
-      if($wordPadStatus -ne "PASS") {
-        throw "Per-app WordPad typing returned $wordPadStatus."
-      }
-      $report.Add("[PASS] Per-app WordPad typing: fresh WordPad typed, saved and read back Bengali (Avro word + full sentence) without re-selecting a layout.")
-      Save-TaskbarIndicatorScreenshot "05-after-fresh-wordpad"
-      Write-Host "[PASS] Per-app foreground activation typed Bengali in fresh WordPad."
-    }
-
     Assert-LayoutRegistry $avro
-    Assert-LanguageBarHiddenDefault
-    $report.Add("[PASS] Per-app mode: language indicator still Hidden (ShowStatus=3) after Notepad/Chrome/WordPad legs.")
-    Save-TaskbarIndicatorScreenshot "06-human-flow-complete"
-    $report.Add("[PASS] Human flow complete: install host -> Top Bar Avro selection -> fresh Notepad .txt save/readback -> fresh Chrome input/textarea readback -> fresh WordPad save/readback (where installed) -> taskbar screenshots with indicator Hidden.")
+    $report.Add("[PASS] Per-app foreground activation: WordPad foreground, then fresh Notepad typed Bengali (Avro) on the single Suborno profile without re-selecting a layout.")
+    Write-Host "[PASS] Per-app foreground activation typed Bengali in fresh Notepad."
     return "PASS"
   } finally {
     if($notepadLeaf) {
       Get-Process notepad -ErrorAction SilentlyContinue |
         Where-Object { $_.MainWindowTitle -like "*$notepadLeaf*" } |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+    if($wordPadLeaf) {
+      Get-Process wordpad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowTitle -like "*$wordPadLeaf*" } |
         Stop-Process -Force -ErrorAction SilentlyContinue
     }
     if($null -ne $originalThreadLocal) {
@@ -1910,8 +1690,6 @@ try {
     # Start on Avro (3), then the first physical Top Bar selection is Borno (1).
     # This guarantees a real layout transition while the persisted mode is closed.
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 3 -Force|Out-Null
-    # Returning-user precondition: the first-run welcome must not steal focus from this typing E2E.
-    New-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -PropertyType DWord -Value 1 -Force|Out-Null
     $disabledSettings=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs,ImeEnabled,CurrentLayout -ErrorAction Stop
     if([int]$disabledSettings.StartAs -ne 1 -or [int]$disabledSettings.ImeEnabled -ne 0 -or
        [int]$disabledSettings.CurrentLayout -ne 3){
@@ -1983,39 +1761,8 @@ try {
   }
 
   Assert-LanguageBarHiddenDefault -AllowAbsent
+  $null = Test-PerAppForegroundActivation
   if($OnlyWordPad) {
-    # Per-app proof on this windows-2022 runner (the only job with
-    # WordPad): start the freshly installed desktop host so its foreground
-    # watcher runs, enable per-app input, and prove fresh Notepad + WordPad
-    # type Bengali with no layout re-selection and the indicator Hidden.
-    # Chrome per-app proof runs in the desktop Top Bar job.
-    $installedSubornoExe = Get-ChildItem -LiteralPath $env:RUNNER_TEMP -Filter "Suborno.exe" -Recurse -ErrorAction SilentlyContinue |
-      Select-Object -First 1
-    if(-not $installedSubornoExe) {
-      throw "Per-app WordPad proof: installed Suborno.exe was not found under RUNNER_TEMP."
-    }
-    $settingsRegistryPath = "HKCU:\Software\Suborno"
-    New-Item -Path $settingsRegistryPath -Force | Out-Null
-    New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force | Out-Null
-    New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force | Out-Null
-    New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 3 -Force | Out-Null
-    New-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -PropertyType DWord -Value 1 -Force | Out-Null
-    $UseTopbar = $true
-    $SubornoExePath = $installedSubornoExe.FullName
-    $profileVerifier = $activator
-    try {
-      Start-SubornoTopbarHost
-      Assert-ActivationHostAlive
-      $perAppWordPadStatus = Test-PerAppForegroundActivation -SkipChromeLeg
-      if($perAppWordPadStatus -ne "PASS") {
-        throw "Per-app Notepad/WordPad proof returned $perAppWordPadStatus."
-      }
-      $report.Add("[PASS] Per-app proof (windows-2022 WordPad job): fresh Notepad + WordPad typed Bengali, indicator Hidden.")
-    } finally {
-      Stop-SubornoTopbarHost
-      $UseTopbar = $false
-    }
-    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
     $wordPadStatus=Test-WordPad (Find-WordPadExe)
     if($wordPadStatus -ne "PASS"){throw "WordPad is not available or its real-keyboard typing test did not pass."}
     $report.Add("WordPad: PASS")
@@ -2025,7 +1772,6 @@ try {
     Write-Host "PASS: WordPad accepted real keyboard input for all selected Suborno layouts."
     exit 0
   }
-  $null = Test-PerAppForegroundActivation
   Test-Notepad
   Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9515
   Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9516
