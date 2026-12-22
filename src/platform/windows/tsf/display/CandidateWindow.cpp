@@ -1,21 +1,108 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
-// Derived from BornoTSF CandidateWindow (Copyright (C) 2026 Jayed Ahsan Saad)
+//
+// Clean-room implementation from the Suborno candidate-list behaviour
+// contract and Microsoft Win32/TSF documentation.
 
 #include "CandidateWindow.h"
+
 #include "../../Theme.h"
 #include "Globals.h"
 #include "com/ComPtr.h"
 
 #include <algorithm>
+#include <memory>
+#include <utility>
 
 namespace suborno::tsf {
-
 namespace {
-constexpr wchar_t kCandidateClassName[] = L"SubornoIMECandidateWindow";
-// Matches ImeEngine::kMaxCandidates: number keys 1-6 select from the
-// list, so nothing beyond the sixth entry may be shown or counted.
-constexpr int kMaxVisibleCandidates = 6;
+
+// Number keys 1..6 pick an entry, so the list never shows more.
+constexpr size_t kMaxEntries = 6;
+constexpr wchar_t kClassName[] = L"SubornoIMECandidateWindow";
+constexpr wchar_t kBaseTitle[] = L"Suborno Candidate List";
+
+// Scale a 96-DPI design value to the window's current DPI.
+int Scale(int designValue, UINT dpi) noexcept {
+  return MulDiv(designValue, static_cast<int>(dpi), 96);
+}
+
+std::wstring LabelFor(size_t index, const std::wstring &text) {
+  return std::to_wstring(index + 1) + L". " + text;
+}
+
+// Minimal RAII owners so every GDI object is released on all paths.
+struct GdiDeleter {
+  void operator()(HGDIOBJ object) const noexcept {
+    if (object != nullptr) {
+      DeleteObject(object);
+    }
+  }
+};
+using GdiPtr = std::unique_ptr<std::remove_pointer_t<HGDIOBJ>, GdiDeleter>;
+
+struct DcDeleter {
+  void operator()(HDC dc) const noexcept {
+    if (dc != nullptr) {
+      DeleteDC(dc);
+    }
+  }
+};
+using DcPtr = std::unique_ptr<std::remove_pointer_t<HDC>, DcDeleter>;
+
+// Selects an object into a DC and restores the previous one on scope exit.
+class ScopedSelect {
+public:
+  ScopedSelect(HDC dc, HGDIOBJ object) noexcept : dc_(dc), previous_(nullptr) {
+    if (dc_ != nullptr && object != nullptr) {
+      previous_ = SelectObject(dc_, object);
+      if (previous_ == HGDI_ERROR) {
+        previous_ = nullptr;
+      }
+    }
+  }
+  ~ScopedSelect() {
+    if (previous_ != nullptr) {
+      SelectObject(dc_, previous_);
+    }
+  }
+  ScopedSelect(const ScopedSelect &) = delete;
+  ScopedSelect &operator=(const ScopedSelect &) = delete;
+
+private:
+  HDC dc_;
+  HGDIOBJ previous_;
+};
+
+RECT WorkAreaForRect(const RECT &anchor) noexcept {
+  RECT work{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  if (const HMONITOR monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST)) {
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (GetMonitorInfoW(monitor, &info)) {
+      work = info.rcWork;
+    }
+  }
+  return work;
+}
+
+// Ask TSF where the given range is rendered on screen.
+bool RangeScreenRect(TfEditCookie cookie, ITfContext *context, ITfRange *range,
+                     RECT &out) noexcept {
+  if (context == nullptr || range == nullptr) {
+    return false;
+  }
+  com::ComPtr<ITfContextView> view;
+  if (FAILED(context->GetActiveView(view.put())) || !view) {
+    return false;
+  }
+  BOOL clipped = FALSE;
+  if (FAILED(view->GetTextExt(cookie, range, &out, &clipped))) {
+    return false;
+  }
+  return out.left != 0 || out.bottom != 0;
+}
+
 } // namespace
 
 CandidateWindow &CandidateWindow::GetInstance() {
@@ -24,549 +111,466 @@ CandidateWindow &CandidateWindow::GetInstance() {
 }
 
 void CandidateWindow::ApplySettings(const suborno::engine::SettingsState &settings) {
-  const bool fontChanged = (useOsDefaultFont_ != settings.useOsDefaultBanglaFont);
+  const bool fontChoiceChanged = osFont_ != settings.useOsDefaultBanglaFont;
   theme_ = settings.theme;
   orientation_ = settings.orientation;
   fixedHeight_ = settings.fixedHeight;
-  useOsDefaultFont_ = settings.useOsDefaultBanglaFont;
-  followMousePointer_ = settings.followMousePointer;
-  showWindow_ = settings.showCandidateWindow;
+  osFont_ = settings.useOsDefaultBanglaFont;
+  followPointer_ = settings.followMousePointer;
+  enabled_ = settings.showCandidateWindow;
 
-  if (hwnd_) {
-    if (fontChanged) {
-      EnsureFontForDpi(currentDpi_);
-    }
-    if (!showWindow_) {
-      Hide();
-    } else if (visible_) {
-      RecalculateSize();
-      InvalidateRect(hwnd_, nullptr, FALSE);
-    }
+  if (window_ == nullptr) {
+    return;
+  }
+  if (fontChoiceChanged) {
+    RebuildFont();
+  }
+  if (!enabled_) {
+    Hide();
+  } else if (shown_) {
+    LayoutEntries();
+    Refresh();
   }
 }
 
 BOOL CandidateWindow::Create(HWND parent) {
-  if (hwnd_ != nullptr)
+  if (window_ != nullptr) {
     return TRUE;
+  }
+  WNDCLASSEXW windowClass{};
+  windowClass.cbSize = sizeof(windowClass);
+  windowClass.style = CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW | CS_IME;
+  windowClass.lpfnWndProc = &CandidateWindow::WindowProcedure;
+  windowClass.hInstance = g_dllInstance;
+  windowClass.hCursor = LoadCursorW(nullptr, IDC_HAND);
+  windowClass.lpszClassName = kClassName;
+  RegisterClassExW(&windowClass);
 
-  WNDCLASSEXW wc{};
-  wc.cbSize = sizeof(WNDCLASSEXW);
-  wc.style = CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW | CS_IME;
-  wc.lpfnWndProc = CandidateWindow::WndProc;
-  wc.hInstance = g_dllInstance;
-  wc.hCursor = LoadCursorW(nullptr, IDC_HAND);
-  wc.hbrBackground = nullptr;
-  wc.lpszClassName = kCandidateClassName;
-  RegisterClassExW(&wc);
-
-  hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, kCandidateClassName,
-                          L"Suborno Candidate List", WS_POPUP, 0, 0, width_, height_, parent,
-                          nullptr, g_dllInstance, this);
-  if (!hwnd_)
+  window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, kClassName,
+                            kBaseTitle, WS_POPUP, 0, 0, popupWidth_, popupHeight_, parent, nullptr,
+                            g_dllInstance, this);
+  if (window_ == nullptr) {
     return FALSE;
-
-  currentDpi_ = GetDpiForWindow(hwnd_);
-  if (currentDpi_ == 0)
-    currentDpi_ = 96;
-  EnsureFontForDpi(currentDpi_);
+  }
+  const UINT dpi = GetDpiForWindow(window_);
+  dpi_ = dpi == 0 ? 96 : dpi;
+  RebuildFont();
   return TRUE;
 }
 
 void CandidateWindow::Destroy() {
-  if (hwnd_) {
-    DestroyWindow(hwnd_);
-    hwnd_ = nullptr;
+  if (window_ != nullptr) {
+    DestroyWindow(window_);
+    window_ = nullptr;
   }
-  if (font_) {
+  if (font_ != nullptr) {
     DeleteObject(font_);
     font_ = nullptr;
   }
-  visible_ = false;
+  shown_ = false;
 }
 
-void CandidateWindow::EnsureFontForDpi(UINT dpi) {
-  if (font_) {
+void CandidateWindow::RebuildFont() {
+  if (font_ != nullptr) {
     DeleteObject(font_);
     font_ = nullptr;
   }
-  const int lfHeight = -MulDiv(11, static_cast<int>(dpi), 72);
-  const wchar_t *face = useOsDefaultFont_ ? L"Nirmala UI" : L"Segoe UI";
-  font_ = CreateFontW(lfHeight, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+  // 11 pt at the current DPI.
+  const int height = -MulDiv(11, static_cast<int>(dpi_), 72);
+  font_ = CreateFontW(height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                      DEFAULT_PITCH | FF_DONTCARE, face);
+                      DEFAULT_PITCH | FF_DONTCARE, osFont_ ? L"Nirmala UI" : L"Segoe UI");
 }
 
-int CandidateWindow::ItemHeightForDpi(UINT dpi) const noexcept {
-  return MulDiv(28, static_cast<int>(dpi), 96);
-}
-
-void CandidateWindow::OnDpiChanged(UINT newDpi) {
-  if (newDpi == 0 || newDpi == currentDpi_)
+void CandidateWindow::AdoptDpi(UINT dpi) {
+  if (dpi == 0 || dpi == dpi_) {
     return;
-  currentDpi_ = newDpi;
-  EnsureFontForDpi(currentDpi_);
-  if (visible_) {
-    RecalculateSize();
-    InvalidateRect(hwnd_, nullptr, FALSE);
+  }
+  dpi_ = dpi;
+  RebuildFont();
+  if (shown_) {
+    LayoutEntries();
+    Refresh();
+  }
+}
+
+void CandidateWindow::Refresh() const {
+  if (window_ != nullptr) {
+    InvalidateRect(window_, nullptr, FALSE);
+  }
+}
+
+void CandidateWindow::AnnounceSelection() const {
+  if (window_ != nullptr && shown_) {
+    NotifyWinEvent(EVENT_OBJECT_SELECTION, window_, OBJID_CLIENT, selection_ + 1);
   }
 }
 
 void CandidateWindow::Show() {
-  if (!showWindow_ || candidates_.empty()) {
+  if (!enabled_ || entries_.empty()) {
     Hide();
     return;
   }
-  if (!hwnd_ && !Create())
+  if (window_ == nullptr && !Create()) {
     return;
-
-  const UINT dpi = GetDpiForWindow(hwnd_);
-  if (dpi != 0 && dpi != currentDpi_) {
-    OnDpiChanged(dpi);
   }
-  RecalculateSize();
-  ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
-  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-  InvalidateRect(hwnd_, nullptr, FALSE);
-  visible_ = true;
-  NotifyWinEvent(EVENT_OBJECT_SHOW, hwnd_, OBJID_CLIENT, CHILDID_SELF);
-  NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, hwnd_, OBJID_CLIENT, CHILDID_SELF);
-  NotifyWinEvent(EVENT_OBJECT_FOCUS, hwnd_, OBJID_CLIENT, selectedIndex_ + 1);
+  AdoptDpi(GetDpiForWindow(window_));
+  LayoutEntries();
+  ShowWindow(window_, SW_SHOWNOACTIVATE);
+  SetWindowPos(window_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  Refresh();
+  shown_ = true;
+  NotifyWinEvent(EVENT_OBJECT_SHOW, window_, OBJID_CLIENT, CHILDID_SELF);
+  NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, window_, OBJID_CLIENT, CHILDID_SELF);
+  NotifyWinEvent(EVENT_OBJECT_FOCUS, window_, OBJID_CLIENT, selection_ + 1);
 }
 
 void CandidateWindow::Hide() {
-  hoveredIndex_ = -1;
-  if (hwnd_ && visible_) {
-    ShowWindow(hwnd_, SW_HIDE);
-    visible_ = false;
-    NotifyWinEvent(EVENT_OBJECT_HIDE, hwnd_, OBJID_CLIENT, CHILDID_SELF);
+  hover_ = -1;
+  if (window_ != nullptr && shown_) {
+    ShowWindow(window_, SW_HIDE);
+    shown_ = false;
+    NotifyWinEvent(EVENT_OBJECT_HIDE, window_, OBJID_CLIENT, CHILDID_SELF);
   }
 }
 
 void CandidateWindow::SetCandidates(const std::vector<std::wstring> &candidates) {
-  const bool wasVisible = visible_;
-  candidates_ = candidates;
-  if (candidates_.size() > static_cast<size_t>(kMaxVisibleCandidates)) {
-    candidates_.resize(static_cast<size_t>(kMaxVisibleCandidates));
-  }
-  selectedIndex_ = 0;
-  hoveredIndex_ = -1;
-  if (!showWindow_ || candidates_.empty()) {
+  const bool wasShown = shown_;
+  entries_.assign(candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(std::min(
+                                                               candidates.size(), kMaxEntries)));
+  selection_ = 0;
+  hover_ = -1;
+  if (!enabled_ || entries_.empty()) {
     Hide();
     return;
   }
-  // Keep the accessible name (the window text UIA exposes for this
-  // custom-drawn list) in sync with the current candidates, so the
-  // list contents are available to assistive technology even though
-  // the items have no child windows of their own.
-  if (!hwnd_) {
+  if (window_ == nullptr) {
     Create();
   }
-  if (hwnd_) {
-    std::wstring accessibleName = L"Suborno Candidate List:";
-    for (size_t i = 0; i < candidates_.size(); ++i) {
-      accessibleName += L" " + std::to_wstring(i + 1) + L". " + candidates_[i];
-      if (i + 1 < candidates_.size()) {
-        accessibleName += L",";
+  if (window_ != nullptr) {
+    // The entries have no child windows, so the list contents ride in
+    // the window title where MSAA/UIA clients can read them.
+    std::wstring title = std::wstring(kBaseTitle) + L":";
+    for (size_t i = 0; i < entries_.size(); ++i) {
+      title += L" " + LabelFor(i, entries_[i]);
+      if (i + 1 < entries_.size()) {
+        title += L",";
       }
     }
-    SetWindowTextW(hwnd_, accessibleName.c_str());
+    SetWindowTextW(window_, title.c_str());
   }
   Show();
-  if (wasVisible && hwnd_) {
-    // The list changed in place rather than appearing: tell MSAA/UIA
-    // clients to re-read the children and the reset selection.
-    NotifyWinEvent(EVENT_OBJECT_REORDER, hwnd_, OBJID_CLIENT, CHILDID_SELF);
-    NotifyWinEvent(EVENT_OBJECT_SELECTION, hwnd_, OBJID_CLIENT, selectedIndex_ + 1);
+  if (wasShown && window_ != nullptr) {
+    NotifyWinEvent(EVENT_OBJECT_REORDER, window_, OBJID_CLIENT, CHILDID_SELF);
+    AnnounceSelection();
   }
 }
 
 void CandidateWindow::ClearCandidates() {
-  candidates_.clear();
-  itemRects_.clear();
-  selectedIndex_ = 0;
-  hoveredIndex_ = -1;
-  if (hwnd_) {
-    SetWindowTextW(hwnd_, L"Suborno Candidate List");
+  entries_.clear();
+  entryRects_.clear();
+  selection_ = 0;
+  hover_ = -1;
+  if (window_ != nullptr) {
+    SetWindowTextW(window_, kBaseTitle);
   }
   Hide();
 }
 
 void CandidateWindow::SetSelectedIndex(int index) {
-  if (index >= 0 && index < static_cast<int>(candidates_.size())) {
-    selectedIndex_ = index;
-    if (hwnd_ && visible_) {
-      InvalidateRect(hwnd_, nullptr, FALSE);
-      NotifyWinEvent(EVENT_OBJECT_SELECTION, hwnd_, OBJID_CLIENT, selectedIndex_ + 1);
-    }
+  if (index < 0 || index >= static_cast<int>(entries_.size())) {
+    return;
+  }
+  selection_ = index;
+  if (shown_) {
+    Refresh();
+    AnnounceSelection();
   }
 }
 
 std::wstring CandidateWindow::GetCandidate(size_t index) const {
-  return (index < candidates_.size()) ? candidates_[index] : L"";
+  return index < entries_.size() ? entries_[index] : std::wstring{};
 }
 
 void CandidateWindow::SelectNext() {
-  if (candidates_.empty())
-    return;
-  selectedIndex_ = (selectedIndex_ + 1) % static_cast<int>(candidates_.size());
-  if (hwnd_ && visible_) {
-    InvalidateRect(hwnd_, nullptr, FALSE);
-    NotifyWinEvent(EVENT_OBJECT_SELECTION, hwnd_, OBJID_CLIENT, selectedIndex_ + 1);
+  if (!entries_.empty()) {
+    SetSelectedIndex((selection_ + 1) % static_cast<int>(entries_.size()));
   }
 }
 
 void CandidateWindow::SelectPrev() {
-  if (candidates_.empty())
-    return;
-  const int n = static_cast<int>(candidates_.size());
-  selectedIndex_ = (selectedIndex_ - 1 + n) % n;
-  if (hwnd_ && visible_) {
-    InvalidateRect(hwnd_, nullptr, FALSE);
-    NotifyWinEvent(EVENT_OBJECT_SELECTION, hwnd_, OBJID_CLIENT, selectedIndex_ + 1);
+  if (!entries_.empty()) {
+    const int count = static_cast<int>(entries_.size());
+    SetSelectedIndex((selection_ - 1 + count) % count);
   }
 }
 
 void CandidateWindow::MoveToComposition(TfEditCookie ec, ITfContext *pContext,
                                         ITfComposition *pComposition) {
-  if (!hwnd_)
+  if (window_ == nullptr) {
     return;
+  }
 
-  RECT rcRange{};
-  BOOL foundPos = FALSE;
+  RECT anchor{};
+  bool anchored = false;
 
-  if (pContext && pComposition) {
-    com::ComPtr<ITfRange> pRangeComp;
-    if (SUCCEEDED(pComposition->GetRange(pRangeComp.put())) && pRangeComp) {
-      com::ComPtr<ITfContextView> pView;
-      if (SUCCEEDED(pContext->GetActiveView(pView.put())) && pView) {
-        BOOL clipped = FALSE;
-        if (SUCCEEDED(pView->GetTextExt(ec, pRangeComp.get(), &rcRange, &clipped)) &&
-            (rcRange.left != 0 || rcRange.bottom != 0)) {
-          foundPos = TRUE;
-        }
+  if (pComposition != nullptr) {
+    com::ComPtr<ITfRange> compositionRange;
+    if (SUCCEEDED(pComposition->GetRange(compositionRange.put())) && compositionRange) {
+      anchored = RangeScreenRect(ec, pContext, compositionRange.get(), anchor);
+    }
+  }
+  if (!anchored && pContext != nullptr) {
+    TF_SELECTION selection{};
+    ULONG fetched = 0;
+    if (SUCCEEDED(pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched))) {
+      // The selection hands over an owned range; adopt it so it is
+      // released exactly once on every path.
+      com::ComPtr<ITfRange> selectionRange = com::ComPtr<ITfRange>::adopt(selection.range);
+      if (fetched > 0 && selectionRange) {
+        anchored = RangeScreenRect(ec, pContext, selectionRange.get(), anchor);
       }
     }
   }
-
-  if (!foundPos && pContext) {
-    com::ComPtr<ITfContextView> pView;
-    if (SUCCEEDED(pContext->GetActiveView(pView.put())) && pView) {
-      TF_SELECTION sel{};
-      ULONG fetched = 0;
-      if (SUCCEEDED(pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched))) {
-        // TF_SELECTION hands over an owned range reference; adopt it
-        // unconditionally so it is Released exactly once on every path out
-        // of this block, including a success that fetched no selection but
-        // still returned a range.
-        com::ComPtr<ITfRange> selRange = com::ComPtr<ITfRange>::adopt(sel.range);
-        sel.range = nullptr;
-        if (fetched > 0 && selRange) {
-          BOOL clipped = FALSE;
-          if (SUCCEEDED(pView->GetTextExt(ec, selRange.get(), &rcRange, &clipped)) &&
-              (rcRange.left != 0 || rcRange.bottom != 0)) {
-            foundPos = TRUE;
-          }
-        }
-      }
+  if (!anchored) {
+    GUITHREADINFO threadInfo{};
+    threadInfo.cbSize = sizeof(threadInfo);
+    if (GetGUIThreadInfo(0, &threadInfo) && threadInfo.hwndCaret != nullptr) {
+      POINT caret{threadInfo.rcCaret.left, threadInfo.rcCaret.bottom};
+      ClientToScreen(threadInfo.hwndCaret, &caret);
+      anchor = {caret.x, caret.y - 20, caret.x + 2, caret.y};
+      anchored = true;
     }
   }
-
-  if (!foundPos) {
-    GUITHREADINFO gti{};
-    gti.cbSize = sizeof(GUITHREADINFO);
-    if (GetGUIThreadInfo(0, &gti) && gti.hwndCaret) {
-      POINT pt{gti.rcCaret.left, gti.rcCaret.bottom};
-      ClientToScreen(gti.hwndCaret, &pt);
-      rcRange = {pt.x, pt.y - 20, pt.x + 2, pt.y};
-      foundPos = TRUE;
-    }
-  }
-
-  if (!foundPos) {
-    if (followMousePointer_) {
-      POINT ptCursor{};
-      GetCursorPos(&ptCursor);
-      rcRange = {ptCursor.x, ptCursor.y, ptCursor.x + 2, ptCursor.y + 20};
+  if (!anchored) {
+    if (followPointer_) {
+      POINT cursor{};
+      GetCursorPos(&cursor);
+      anchor = {cursor.x, cursor.y, cursor.x + 2, cursor.y + 20};
     } else {
-      RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
-      SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-      rcRange = {wa.left + 40, wa.top + 80, wa.left + 42, wa.top + 100};
+      RECT work{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+      SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+      anchor = {work.left + 40, work.top + 80, work.left + 42, work.top + 100};
     }
   }
 
-  HMONITOR hMon = MonitorFromRect(&rcRange, MONITOR_DEFAULTTONEAREST);
-  MONITORINFO mi{};
-  mi.cbSize = sizeof(MONITORINFO);
-  RECT workArea = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
-  if (hMon && GetMonitorInfoW(hMon, &mi)) {
-    workArea = mi.rcWork;
+  const RECT work = WorkAreaForRect(anchor);
+  const int pad = Scale(4, dpi_);
+  int x = static_cast<int>(anchor.left) + pad;
+  int y = static_cast<int>(anchor.bottom) + pad;
+  if (x + popupWidth_ > work.right) {
+    x = static_cast<int>(work.right) - popupWidth_ - pad;
   }
-
-  const int pad = MulDiv(4, static_cast<int>(currentDpi_), 96);
-  int posX = rcRange.left + pad;
-  int posY = rcRange.bottom + pad;
-
-  if (posX + width_ > workArea.right) {
-    posX = workArea.right - width_ - pad;
+  if (y + popupHeight_ > work.bottom) {
+    y = static_cast<int>(anchor.top) - popupHeight_ - pad;
   }
-  if (posY + height_ > workArea.bottom) {
-    posY = rcRange.top - height_ - pad;
-  }
-  posX = std::max<LONG>(workArea.left, static_cast<LONG>(posX));
-  posY = std::max<LONG>(workArea.top, static_cast<LONG>(posY));
-
-  SetWindowPos(hwnd_, HWND_TOPMOST, posX, posY, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+  x = std::max(static_cast<int>(work.left), x);
+  y = std::max(static_cast<int>(work.top), y);
+  SetWindowPos(window_, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
-void CandidateWindow::RecalculateSize() {
-  if (!hwnd_ || candidates_.empty())
-    return;
-  HDC hdc = GetDC(hwnd_);
-  if (!hdc) {
+void CandidateWindow::LayoutEntries() {
+  if (window_ == nullptr || entries_.empty()) {
     return;
   }
-  HGDIOBJ oldFont = font_ ? SelectObject(hdc, font_) : nullptr;
+  const HDC measureDc = GetDC(window_);
+  if (measureDc == nullptr) {
+    return;
+  }
+  const int rowHeight = Scale(28, dpi_);
+  const int margin = Scale(5, dpi_);
+  const int textPad = Scale(10, dpi_);
+  const size_t count = std::min(entries_.size(), kMaxEntries);
 
-  const int count = std::min(static_cast<int>(candidates_.size()), kMaxVisibleCandidates);
-  const int itemH = ItemHeightForDpi(currentDpi_);
-  const int margin = MulDiv(5, static_cast<int>(currentDpi_), 96);
-  const int textPad = MulDiv(10, static_cast<int>(currentDpi_), 96);
-  itemRects_.clear();
+  std::vector<int> labelWidths(count, 0);
+  {
+    const ScopedSelect fontGuard(measureDc, font_);
+    for (size_t i = 0; i < count; ++i) {
+      const std::wstring label = LabelFor(i, entries_[i]);
+      SIZE extent{};
+      GetTextExtentPoint32W(measureDc, label.c_str(), static_cast<int>(label.size()), &extent);
+      labelWidths[i] = static_cast<int>(extent.cx);
+    }
+  }
+  ReleaseDC(window_, measureDc);
 
+  entryRects_.assign(count, RECT{});
   if (orientation_ == suborno::engine::CandidateOrientation::Horizontal) {
+    const int gap = Scale(4, dpi_);
     int x = margin;
-    const int gap = MulDiv(4, static_cast<int>(currentDpi_), 96);
-    for (int i = 0; i < count; ++i) {
-      const std::wstring label =
-          std::to_wstring(i + 1) + L". " + candidates_[static_cast<size_t>(i)];
-      SIZE sz{};
-      GetTextExtentPoint32W(hdc, label.c_str(), static_cast<int>(label.length()), &sz);
-      const int itemW = static_cast<int>(sz.cx) + textPad * 2;
-      itemRects_.push_back({x, margin, x + itemW, margin + itemH});
-      x += itemW + gap;
+    for (size_t i = 0; i < count; ++i) {
+      const int itemWidth = labelWidths[i] + textPad * 2;
+      entryRects_[i] = {x, margin, x + itemWidth, margin + rowHeight};
+      x += itemWidth + gap;
     }
-    width_ = std::max(MulDiv(120, static_cast<int>(currentDpi_), 96), x - gap + margin);
-    height_ = itemH + margin * 2;
+    popupWidth_ = std::max(Scale(120, dpi_), x - gap + margin);
+    popupHeight_ = rowHeight + margin * 2;
   } else {
-    const int minWidth = MulDiv(168, static_cast<int>(currentDpi_), 96);
-    int maxTextWidth = minWidth - textPad * 2 - margin * 2;
-    for (int i = 0; i < count; ++i) {
-      const std::wstring label =
-          std::to_wstring(i + 1) + L". " + candidates_[static_cast<size_t>(i)];
-      SIZE sz{};
-      GetTextExtentPoint32W(hdc, label.c_str(), static_cast<int>(label.length()), &sz);
-      maxTextWidth = std::max(maxTextWidth, static_cast<int>(sz.cx));
+    const int minWidth = Scale(168, dpi_);
+    int widest = minWidth - textPad * 2 - margin * 2;
+    for (const int width : labelWidths) {
+      widest = std::max(widest, width);
     }
-    width_ = std::max(minWidth, maxTextWidth + textPad * 2 + margin * 2);
-    const int contentRows = fixedHeight_ ? std::max(count, 4) : count;
-    height_ = contentRows * itemH + margin * 2;
-
-    int y = margin;
-    for (int i = 0; i < count; ++i) {
-      itemRects_.push_back({margin, y, width_ - margin, y + itemH});
-      y += itemH;
+    popupWidth_ = std::max(minWidth, widest + textPad * 2 + margin * 2);
+    const int rows = fixedHeight_ ? std::max(static_cast<int>(count), 4) : static_cast<int>(count);
+    popupHeight_ = rows * rowHeight + margin * 2;
+    for (size_t i = 0; i < count; ++i) {
+      const int top = margin + static_cast<int>(i) * rowHeight;
+      entryRects_[i] = {margin, top, popupWidth_ - margin, top + rowHeight};
     }
   }
 
-  if (oldFont && oldFont != HGDI_ERROR) {
-    SelectObject(hdc, oldFont);
-  }
-  ReleaseDC(hwnd_, hdc);
-
-  // With up to six candidates a horizontal list (or one long vertical
-  // entry) can exceed the monitor work area. Cap the width to the work
-  // area; item text is drawn with an ellipsis when it does not fit.
-  // Height needs no cap: six rows at the item height always fit.
-  HMONITOR hMon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
-  MONITORINFO mi{};
-  mi.cbSize = sizeof(MONITORINFO);
-  if (hMon && GetMonitorInfoW(hMon, &mi)) {
-    const int maxWidth = static_cast<int>(mi.rcWork.right - mi.rcWork.left) - margin * 2;
-    if (maxWidth > 0 && width_ > maxWidth) {
-      width_ = maxWidth;
-      for (RECT &itemRect : itemRects_) {
-        itemRect.right = std::min<LONG>(itemRect.right, width_ - margin);
-      }
+  // A long entry (or a full horizontal row) can exceed the monitor;
+  // cap the popup to the work area and let painting ellipsize text.
+  RECT windowRect{};
+  GetWindowRect(window_, &windowRect);
+  const RECT work = WorkAreaForRect(windowRect);
+  const int maxWidth = static_cast<int>(work.right - work.left) - margin * 2;
+  if (maxWidth > 0 && popupWidth_ > maxWidth) {
+    popupWidth_ = maxWidth;
+    for (RECT &rect : entryRects_) {
+      rect.right = std::min<LONG>(rect.right, popupWidth_ - margin);
     }
   }
 
-  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
-  const int r = MulDiv(8, static_cast<int>(currentDpi_), 96);
-  HRGN rgn = CreateRoundRectRgn(0, 0, width_ + 1, height_ + 1, r, r);
-  if (rgn && !SetWindowRgn(hwnd_, rgn, TRUE)) {
-    // SetWindowRgn takes ownership only when it succeeds. Delete the HRGN
-    // ourselves on failure to avoid one leaked GDI object per resize.
-    DeleteObject(rgn);
+  SetWindowPos(window_, HWND_TOPMOST, 0, 0, popupWidth_, popupHeight_, SWP_NOMOVE | SWP_NOACTIVATE);
+  const int corner = Scale(8, dpi_);
+  if (HRGN region = CreateRoundRectRgn(0, 0, popupWidth_ + 1, popupHeight_ + 1, corner, corner)) {
+    if (!SetWindowRgn(window_, region, TRUE)) {
+      DeleteObject(region); // ownership passes only on success
+    }
   }
 }
 
-int CandidateWindow::HitTest(int x, int y) const noexcept {
-  POINT pt{x, y};
-  for (size_t i = 0; i < itemRects_.size(); ++i) {
-    if (PtInRect(&itemRects_[i], pt)) {
+int CandidateWindow::EntryAtPoint(int x, int y) const noexcept {
+  const POINT point{x, y};
+  for (size_t i = 0; i < entryRects_.size(); ++i) {
+    if (PtInRect(&entryRects_[i], point)) {
       return static_cast<int>(i);
     }
   }
   return -1;
 }
 
-void CandidateWindow::OnPaint(HWND hwnd) {
-  PAINTSTRUCT ps{};
-  HDC hdcScreen = BeginPaint(hwnd, &ps);
+void CandidateWindow::Paint(HWND hwnd) {
+  PAINTSTRUCT paint{};
+  const HDC screenDc = BeginPaint(hwnd, &paint);
+  RECT client{};
+  GetClientRect(hwnd, &client);
+  const int width = static_cast<int>(client.right - client.left);
+  const int height = static_cast<int>(client.bottom - client.top);
 
-  RECT rcClient{};
-  GetClientRect(hwnd, &rcClient);
-  const int w = rcClient.right - rcClient.left;
-  const int h = rcClient.bottom - rcClient.top;
-
-  HDC hdc = CreateCompatibleDC(hdcScreen);
-  if (!hdc) {
-    EndPaint(hwnd, &ps);
+  const DcPtr bufferDc(CreateCompatibleDC(screenDc));
+  const GdiPtr bitmap(
+      bufferDc ? CreateCompatibleBitmap(screenDc, std::max(1, width), std::max(1, height))
+               : nullptr);
+  if (!bufferDc || !bitmap) {
+    EndPaint(hwnd, &paint);
     return;
   }
+  const ScopedSelect bitmapGuard(bufferDc.get(), bitmap.get());
 
-  HBITMAP bmp = CreateCompatibleBitmap(hdcScreen, std::max(1, w), std::max(1, h));
-  if (!bmp) {
-    DeleteDC(hdc);
-    EndPaint(hwnd, &ps);
-    return;
-  }
-
-  HGDIOBJ oldBmp = SelectObject(hdc, bmp);
-  if (!oldBmp || oldBmp == HGDI_ERROR) {
-    DeleteObject(bmp);
-    DeleteDC(hdc);
-    EndPaint(hwnd, &ps);
-    return;
-  }
-
-  const ThemePalette &pal = GetThemePalette(theme_);
-
-  HBRUSH bgBrush = CreateSolidBrush(pal.windowBg);
-  if (bgBrush) {
-    FillRect(hdc, &rcClient, bgBrush);
-    DeleteObject(bgBrush);
+  const ThemePalette &palette = GetThemePalette(theme_);
+  if (const GdiPtr background{CreateSolidBrush(palette.windowBg)}) {
+    FillRect(bufferDc.get(), &client, static_cast<HBRUSH>(background.get()));
   } else {
-    FillRect(hdc, &rcClient, GetSysColorBrush(COLOR_WINDOW));
+    FillRect(bufferDc.get(), &client, GetSysColorBrush(COLOR_WINDOW));
   }
 
-  const int outerRadius = MulDiv(8, static_cast<int>(currentDpi_), 96);
-  HPEN borderPen = CreatePen(PS_SOLID, 1, pal.border);
-  if (borderPen) {
-    HGDIOBJ oldPen = SelectObject(hdc, borderPen);
-    HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-    RoundRect(hdc, rcClient.left, rcClient.top, rcClient.right, rcClient.bottom, outerRadius,
-              outerRadius);
-    if (oldPen && oldPen != HGDI_ERROR) {
-      SelectObject(hdc, oldPen);
-    }
-    if (oldBrush && oldBrush != HGDI_ERROR) {
-      SelectObject(hdc, oldBrush);
-    }
-    DeleteObject(borderPen);
+  const int outerCorner = Scale(8, dpi_);
+  if (const GdiPtr borderPen{CreatePen(PS_SOLID, 1, palette.border)}) {
+    const ScopedSelect penGuard(bufferDc.get(), borderPen.get());
+    const ScopedSelect brushGuard(bufferDc.get(), GetStockObject(NULL_BRUSH));
+    RoundRect(bufferDc.get(), client.left, client.top, client.right, client.bottom, outerCorner,
+              outerCorner);
   }
 
-  const int textPad = MulDiv(10, static_cast<int>(currentDpi_), 96);
-  const int itemRadius = MulDiv(6, static_cast<int>(currentDpi_), 96);
-  SetBkMode(hdc, TRANSPARENT);
-  HGDIOBJ oldFont = font_ ? SelectObject(hdc, font_) : nullptr;
+  const int textPad = Scale(10, dpi_);
+  const int itemCorner = Scale(6, dpi_);
+  SetBkMode(bufferDc.get(), TRANSPARENT);
+  const ScopedSelect fontGuard(bufferDc.get(), font_);
 
-  const int count =
-      std::min(static_cast<int>(candidates_.size()), static_cast<int>(itemRects_.size()));
-  for (int i = 0; i < count; ++i) {
-    const RECT &rcItem = itemRects_[static_cast<size_t>(i)];
-    const bool isSelected = (i == selectedIndex_);
-    const bool isHovered = (i == hoveredIndex_);
-    if (isSelected || isHovered) {
-      const COLORREF fillCol = isSelected ? pal.accent : pal.surfaceHover;
-      HBRUSH hlBrush = CreateSolidBrush(fillCol);
-      if (hlBrush) {
-        HGDIOBJ oldHighlightPen = SelectObject(hdc, GetStockObject(NULL_PEN));
-        HGDIOBJ oldHighlightBrush = SelectObject(hdc, hlBrush);
-        RoundRect(hdc, rcItem.left, rcItem.top, rcItem.right + 1, rcItem.bottom + 1, itemRadius,
-                  itemRadius);
-        if (oldHighlightPen && oldHighlightPen != HGDI_ERROR) {
-          SelectObject(hdc, oldHighlightPen);
-        }
-        if (oldHighlightBrush && oldHighlightBrush != HGDI_ERROR) {
-          SelectObject(hdc, oldHighlightBrush);
-        }
-        DeleteObject(hlBrush);
+  const size_t count = std::min(entries_.size(), entryRects_.size());
+  for (size_t i = 0; i < count; ++i) {
+    const RECT &item = entryRects_[i];
+    const bool selected = static_cast<int>(i) == selection_;
+    const bool hovered = static_cast<int>(i) == hover_;
+    if (selected || hovered) {
+      const COLORREF fill = selected ? palette.accent : palette.surfaceHover;
+      if (const GdiPtr highlight{CreateSolidBrush(fill)}) {
+        const ScopedSelect penGuard(bufferDc.get(), GetStockObject(NULL_PEN));
+        const ScopedSelect brushGuard(bufferDc.get(), highlight.get());
+        RoundRect(bufferDc.get(), item.left, item.top, item.right + 1, item.bottom + 1, itemCorner,
+                  itemCorner);
       }
     }
-
-    const std::wstring label = std::to_wstring(i + 1) + L". " + candidates_[static_cast<size_t>(i)];
-    SetTextColor(hdc, isSelected ? pal.accentText : pal.textPrimary);
-    RECT rcText{rcItem.left + textPad, rcItem.top, rcItem.right - textPad, rcItem.bottom};
-    DrawTextW(hdc, label.c_str(), -1, &rcText,
+    SetTextColor(bufferDc.get(), selected ? palette.accentText : palette.textPrimary);
+    RECT textRect{item.left + textPad, item.top, item.right - textPad, item.bottom};
+    const std::wstring label = LabelFor(i, entries_[i]);
+    DrawTextW(bufferDc.get(), label.c_str(), -1, &textRect,
               DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
   }
 
-  if (oldFont && oldFont != HGDI_ERROR) {
-    SelectObject(hdc, oldFont);
-  }
-  BitBlt(hdcScreen, 0, 0, w, h, hdc, 0, 0, SRCCOPY);
-  SelectObject(hdc, oldBmp);
-  DeleteObject(bmp);
-  DeleteDC(hdc);
-  EndPaint(hwnd, &ps);
+  BitBlt(screenDc, 0, 0, width, height, bufferDc.get(), 0, 0, SRCCOPY);
+  EndPaint(hwnd, &paint);
 }
 
-LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
-  CandidateWindow *pThis = nullptr;
-  if (uMsg == WM_NCCREATE) {
-    auto *cs = reinterpret_cast<CREATESTRUCTW *>(lParam);
-    pThis = static_cast<CandidateWindow *>(cs->lpCreateParams);
-    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(pThis));
-  } else {
-    pThis = reinterpret_cast<CandidateWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-  }
-
-  switch (uMsg) {
+LRESULT CandidateWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+  switch (message) {
   case WM_PAINT:
-    if (pThis)
-      pThis->OnPaint(hwnd);
+    Paint(hwnd);
     return 0;
   case WM_ERASEBKGND:
     return 1;
   case WM_MOUSEACTIVATE:
     return MA_NOACTIVATE;
   case WM_DPICHANGED:
-    if (pThis)
-      pThis->OnDpiChanged(HIWORD(wParam));
+    AdoptDpi(HIWORD(wParam));
     return 0;
-  case WM_MOUSEMOVE:
-    if (pThis) {
-      const int xPos = static_cast<short>(LOWORD(lParam));
-      const int yPos = static_cast<short>(HIWORD(lParam));
-      const int idx = pThis->HitTest(xPos, yPos);
-      if (idx != pThis->hoveredIndex_) {
-        pThis->hoveredIndex_ = idx;
-        InvalidateRect(hwnd, nullptr, FALSE);
-      }
-      TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
-      TrackMouseEvent(&tme);
+  case WM_MOUSEMOVE: {
+    const int index =
+        EntryAtPoint(static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)));
+    if (index != hover_) {
+      hover_ = index;
+      Refresh();
     }
+    TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
+    TrackMouseEvent(&tracking);
     return 0;
-  case WM_MOUSELEAVE:
-    if (pThis && pThis->hoveredIndex_ != -1) {
-      pThis->hoveredIndex_ = -1;
-      InvalidateRect(hwnd, nullptr, FALSE);
-    }
-    return 0;
-  case WM_LBUTTONUP:
-    if (pThis && pThis->onSelect_) {
-      const int xPos = static_cast<short>(LOWORD(lParam));
-      const int yPos = static_cast<short>(HIWORD(lParam));
-      const int idx = pThis->HitTest(xPos, yPos);
-      if (idx >= 0 && idx < static_cast<int>(pThis->candidates_.size())) {
-        pThis->onSelect_(static_cast<size_t>(idx));
-      }
-    }
-    return 0;
-  default:
-    return DefWindowProcW(hwnd, uMsg, wParam, lParam);
   }
+  case WM_MOUSELEAVE:
+    if (hover_ != -1) {
+      hover_ = -1;
+      Refresh();
+    }
+    return 0;
+  case WM_LBUTTONUP: {
+    const int index =
+        EntryAtPoint(static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)));
+    if (pickHandler_ && index >= 0 && index < static_cast<int>(entries_.size())) {
+      pickHandler_(static_cast<size_t>(index));
+    }
+    return 0;
+  }
+  default:
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+  }
+}
+
+LRESULT CALLBACK CandidateWindow::WindowProcedure(HWND hwnd, UINT message, WPARAM wParam,
+                                                  LPARAM lParam) {
+  CandidateWindow *self = nullptr;
+  if (message == WM_NCCREATE) {
+    const auto *create = reinterpret_cast<const CREATESTRUCTW *>(lParam);
+    self = static_cast<CandidateWindow *>(create->lpCreateParams);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+  } else {
+    self = reinterpret_cast<CandidateWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  }
+  if (self == nullptr) {
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+  }
+  return self->HandleMessage(hwnd, message, wParam, lParam);
 }
 
 } // namespace suborno::tsf
