@@ -89,6 +89,55 @@ function Get-Sha256Hex([string]$Path) {
   }
 }
 
+function Invoke-NativeTool {
+  # Windows PowerShell 5.1 turns a native command's stderr into
+  # ErrorRecords; with $ErrorActionPreference = "Stop" the first
+  # stderr line (FFmpeg prints its banner/input info to stderr even
+  # on success) throws a terminating NativeCommandError /
+  # RemoteException before $LASTEXITCODE can be checked, even when
+  # stderr is redirected to a file. Run the tool through
+  # System.Diagnostics.Process instead so stderr is captured as
+  # plain text, and let the caller judge the real exit code.
+  param(
+    [Parameter(Mandatory = $true)][string]$FilePath,
+    [Parameter(Mandatory = $true)][string[]]$Arguments,
+    [Parameter(Mandatory = $false)][string]$StderrPath = "",
+    [Parameter(Mandatory = $false)][switch]$AppendStderr
+  )
+  $quoted = @($Arguments | ForEach-Object {
+      if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
+    })
+  $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+  $startInfo.FileName = $FilePath
+  $startInfo.Arguments = $quoted -join " "
+  $startInfo.UseShellExecute = $false
+  $startInfo.CreateNoWindow = $true
+  $startInfo.RedirectStandardOutput = $true
+  $startInfo.RedirectStandardError = $true
+  $process = New-Object System.Diagnostics.Process
+  $process.StartInfo = $startInfo
+  try {
+    if (-not $process.Start()) { throw "Failed to start native tool: $FilePath" }
+    # Read both streams asynchronously so a full pipe buffer cannot
+    # deadlock the child while we wait for it to exit.
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+    $process.WaitForExit()
+    $stdout = $stdoutTask.Result
+    $stderr = $stderrTask.Result
+    if (-not [string]::IsNullOrWhiteSpace($StderrPath)) {
+      if ($AppendStderr) {
+        [IO.File]::AppendAllText($StderrPath, $stderr, [Text.UTF8Encoding]::new($false))
+      } else {
+        [IO.File]::WriteAllText($StderrPath, $stderr, [Text.UTF8Encoding]::new($false))
+      }
+    }
+    return [ordered]@{ exitCode = $process.ExitCode; stdout = $stdout }
+  } finally {
+    $process.Dispose()
+  }
+}
+
 function New-DesktopBitmap {
   $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
   if ($screen.Width -le 0 -or $screen.Height -le 0) {
@@ -530,13 +579,19 @@ function Stop-EvidenceRecorder {
   # if stream copy fails. faststart puts the moov atom first so the
   # MP4 plays immediately in browsers and common players.
   $convertLog = Join-Path $script:EvidenceDirectory "ffmpeg-convert.log"
-  & $ffmpegExe -hide_banner -y -i $script:RawVideoPath -c copy `
-    -movflags +faststart $script:VideoPath 2> $convertLog
-  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $script:VideoPath)) {
-    & $ffmpegExe -hide_banner -y -i $script:RawVideoPath -c:v libx264 `
-      -preset veryfast -pix_fmt yuv420p -movflags +faststart `
-      $script:VideoPath 2>> $convertLog
-    if ($LASTEXITCODE -ne 0) {
+  # Invoke-NativeTool, not "& $ffmpegExe ... 2> log": PowerShell 5.1
+  # raises FFmpeg's normal stderr banner as a terminating
+  # RemoteException under $ErrorActionPreference = "Stop".
+  $remux = Invoke-NativeTool -FilePath $ffmpegExe -StderrPath $convertLog `
+    -Arguments @("-hide_banner", "-y", "-i", $script:RawVideoPath, "-c", "copy",
+      "-movflags", "+faststart", $script:VideoPath)
+  if ($remux.exitCode -ne 0 -or -not (Test-Path -LiteralPath $script:VideoPath)) {
+    $reencode = Invoke-NativeTool -FilePath $ffmpegExe -StderrPath $convertLog `
+      -AppendStderr `
+      -Arguments @("-hide_banner", "-y", "-i", $script:RawVideoPath, "-c:v", "libx264",
+        "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        $script:VideoPath)
+    if ($reencode.exitCode -ne 0) {
       throw "FFmpeg MKV to MP4 conversion failed; see ffmpeg-convert.log."
     }
   }
@@ -560,9 +615,11 @@ function Stop-EvidenceRecorder {
   $ffprobeExe = [string]$state.ffprobeExe
   if (-not [string]::IsNullOrWhiteSpace($ffprobeExe) -and
       (Test-Path -LiteralPath $ffprobeExe)) {
-    $probeOut = & $ffprobeExe -v error -show_entries format=duration `
-      -of default=noprint_wrappers=1:nokey=1 $script:VideoPath
-    if ($LASTEXITCODE -eq 0 -and $probeOut) {
+    $probe = Invoke-NativeTool -FilePath $ffprobeExe `
+      -Arguments @("-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", $script:VideoPath)
+    $probeOut = $probe.stdout.Trim()
+    if ($probe.exitCode -eq 0 -and $probeOut) {
       $durationSeconds = [Math]::Round([double]$probeOut, 3)
     }
   }
