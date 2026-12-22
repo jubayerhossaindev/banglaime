@@ -369,7 +369,10 @@ $images = @(
   @{ Size = 24; Base64 = $png24 }
   @{ Size = 16; Base64 = $png16 }
 )
-$pngs = @($images | ForEach-Object { [Convert]::FromBase64String($_.Base64) })
+# A pipeline would unroll each byte[] into individual bytes, corrupting
+# the .ico; collect the arrays explicitly instead.
+$pngs = [System.Collections.ArrayList]::new()
+foreach ($image in $images) { [void]$pngs.Add([Convert]::FromBase64String($image.Base64)) }
 $stream = [IO.MemoryStream]::new()
 $writer = [IO.BinaryWriter]::new($stream)
 $writer.Write([uint16]0)          # reserved
