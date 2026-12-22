@@ -34,6 +34,11 @@ add_custom_command(
 add_custom_target(SubornoIcon DEPENDS "${SUBORNO_ICON_PATH}")
 file(TO_CMAKE_PATH "${SUBORNO_ICON_PATH}" SUBORNO_ICON_PATH_RC)
 configure_file(SubornoApp.rc "${CMAKE_CURRENT_BINARY_DIR}/SubornoApp.rc" @ONLY)
+# The resource compiler reads the generated .ico, so the .rc compilation
+# must wait for the icon custom command; a target-level dependency alone
+# does not order it before the .rc step on every generator.
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/SubornoApp.rc"
+  PROPERTIES OBJECT_DEPENDS "${SUBORNO_ICON_PATH}")
 
 target_include_directories(Suborno PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}"
