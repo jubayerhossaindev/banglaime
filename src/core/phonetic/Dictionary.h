@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace suborno::engine {
 
@@ -54,9 +55,21 @@ public:
   std::size_t Size() const;
   bool IsLoaded() const;
 
+  // Keys strictly longer than the prefix that begin with it, closest
+  // completions first: shorter keys before longer ones, lexicographic
+  // order breaking ties, at most maxResults of them. The exact key is
+  // left out because it is already the primary candidate, and an empty
+  // prefix (or a zero limit) yields nothing. A sorted key index keeps
+  // this a range lookup instead of a full scan on every keystroke.
+  std::vector<std::string> FindKeysWithPrefix(std::string_view prefix,
+                                              std::size_t maxResults) const;
+
 private:
   mutable std::shared_mutex gate_;
   std::unordered_map<std::string, std::string> table_;
+  // Sorted mirror of the table keys for prefix range lookup, kept in
+  // step with the table by every mutating operation under gate_.
+  std::vector<std::string> keyIndex_;
   bool ready_ = false;
 };
 
