@@ -343,13 +343,18 @@ function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
 function Save-TaskbarIndicatorScreenshot([string]$Stage) {
   # Human evidence for the indicator contract: capture the real desktop and
   # a taskbar crop at each human-flow stage, while the registry assertion
-  # proves ShowStatus=3 (Hidden). The PNGs land under the native UI audit
-  # artifact directory that CI already uploads, so a reviewer can see the
-  # taskbar exactly as a user would. A screenshot alone is not treated as
-  # proof of absence; it is paired with the registry assertion every time.
+  # proves ShowStatus=3 (Hidden). When CI provides a human-evidence
+  # directory, stage screenshots join the install-to-typing video artifact;
+  # otherwise they keep the native UI audit location. A screenshot alone is
+  # not treated as proof of absence; it is paired with the registry
+  # assertion every time.
   Assert-LanguageBarHiddenDefault
   $safeStage = $Stage -replace '[^A-Za-z0-9]+','-'
-  $directory = Join-Path $env:RUNNER_TEMP "suborno-native-ui-audit\human-typing"
+  $directory = if (-not [string]::IsNullOrWhiteSpace($env:SUBORNO_HUMAN_EVIDENCE_DIR)) {
+    Join-Path $env:SUBORNO_HUMAN_EVIDENCE_DIR "screenshots"
+  } else {
+    Join-Path $env:RUNNER_TEMP "suborno-native-ui-audit\human-typing"
+  }
   New-Item -ItemType Directory -Path $directory -Force | Out-Null
   $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
   if($screen.Width -le 0 -or $screen.Height -le 0) {
