@@ -1124,21 +1124,48 @@ function Test-WordPad([string]$wordPadExe) {
     $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }"
     [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
     $leaf=[IO.Path]::GetFileName($file)
-    $startedAt=Get-Date
-    $startedProcess=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34) -PassThru
-    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
-    do {
-      $window=Get-Process wordpad -ErrorAction SilentlyContinue |
-        Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2)} |
-        Sort-Object StartTime -Descending |
-        Select-Object -First 1
-      if(!$window){Start-Sleep -Milliseconds 250}
-    } while(!$window -and [DateTime]::UtcNow -lt $until)
-    if(!$window){
+    # MainWindowHandle can stay 0 on the runner even while WordPad is running
+    # (observed in CI: process alive, handle 0, no title). Enumerate real
+    # top-level windows instead, wait longer, and relaunch a stuck instance.
+    # The typing/save/readback assertions below are unchanged.
+    $existingHandles=@([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("wordpad") |
+      ForEach-Object {[int64]$_})
+    $windowHandle=[IntPtr]::Zero
+    for($attempt=1;$attempt -le 3 -and $windowHandle -eq [IntPtr]::Zero;$attempt++){
+      [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
+      $startedAt=Get-Date
+      $startedProcess=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34) -PassThru
+      try { $startedProcess.WaitForInputIdle(10000) | Out-Null } catch { }
+      $until=[DateTime]::UtcNow.AddSeconds(45)
+      do {
+        foreach($handle in @([SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("wordpad"))){
+          if($existingHandles -contains [int64]$handle){continue}
+          $ownerId=[SubornoPhysicalKeyboard]::GetWindowProcessId($handle)
+          $owner=Get-Process -Id $ownerId -ErrorAction SilentlyContinue
+          if($owner -and $owner.StartTime -ge $startedAt.AddSeconds(-5)){
+            $windowHandle=$handle
+            break
+          }
+        }
+        if($windowHandle -eq [IntPtr]::Zero){
+          $startedProcess.Refresh()
+          if($startedProcess.HasExited){break}
+          Start-Sleep -Milliseconds 250
+        }
+      } while($windowHandle -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until)
+      if($windowHandle -eq [IntPtr]::Zero){
+        Write-Warning "WordPad window not visible on attempt $attempt for $leaf; relaunching."
+        Get-Process wordpad -ErrorAction SilentlyContinue |
+          Where-Object {$_.StartTime -ge $startedAt.AddSeconds(-5)} |
+          Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+      }
+    }
+    if($windowHandle -eq [IntPtr]::Zero){
       $processDiagnostics=Get-Process -Name wordpad -ErrorAction SilentlyContinue |
         Select-Object Id,StartTime,MainWindowHandle,MainWindowTitle |
         Format-Table -AutoSize | Out-String
-      throw "WordPad main window was not found for $leaf. Processes: $processDiagnostics"
+      throw "WordPad main window was not found for $leaf after 3 launch attempts. Processes: $processDiagnostics"
     }
     try {
       Activate-Profile $p
@@ -1148,7 +1175,7 @@ function Test-WordPad([string]$wordPadExe) {
 
       # Re-focus WordPad after activation so the real keyboard input is sent
       # to the intended document window, not to the activation helper.
-      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      [SubornoPhysicalKeyboard]::ClickClientCenter($windowHandle)
       Start-Sleep -Milliseconds 250
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
@@ -1159,8 +1186,9 @@ function Test-WordPad([string]$wordPadExe) {
       $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
       Write-Host "[PASS] WordPad - $($p.Name)"
     } finally {
+      $ownerId=[SubornoPhysicalKeyboard]::GetWindowProcessId($windowHandle)
       Get-Process wordpad -ErrorAction SilentlyContinue |
-        Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
+        Where-Object {$_.Id -eq $ownerId -or $_.MainWindowTitle -like "*$leaf*"} |
         Stop-Process -Force -ErrorAction SilentlyContinue
     }
   }
