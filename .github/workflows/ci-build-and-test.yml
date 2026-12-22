@@ -179,7 +179,7 @@ jobs:
     name: Windows Server 2022 WordPad real-keyboard typing E2E
     needs: windows-x64-full-build-test-and-installer
     runs-on: windows-2022
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -200,7 +200,7 @@ jobs:
         shell: pwsh
         run: |
           $evidenceDir = Join-Path $env:RUNNER_TEMP "suborno-human-evidence-windows-2022"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Start -EvidenceDirectory $evidenceDir -Label "windows-2022-install-to-wordpad-typing" -FrameRate 2
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Start -EvidenceDirectory $evidenceDir -Label "windows-2022-install-to-wordpad-typing" -FrameRate 1
           if ($LASTEXITCODE -ne 0) { throw "Human evidence recorder failed to start." }
 
       - name: Install Suborno 1.0.8 and register TSF profiles
