@@ -171,9 +171,7 @@ public:
 
   // Hands the owned reference to the caller without Releasing it.
   T *detach() noexcept {
-    T *ptr = ptr_;
-    ptr_ = nullptr;
-    return ptr;
+    return std::exchange(ptr_, nullptr);
   }
 
   // Out-parameter access: Releases the current pointer first, so the callee

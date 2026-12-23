@@ -15,13 +15,6 @@
 
 #include <string>
 
-// The reference header expects the host to provide getAutoCorrect; the
-// differential runs without autocorrect on both sides. Use Suborno's own
-// shared inline stub from tests/support/ (same as the Avro differential):
-// a non-inline definition here collides with the inline one under MSVC
-// (LNK2005), even though ELF linkers accept the strong+weak pair.
-#include "AutoCorrectMap.hpp"
-
 #ifdef __clang__
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wsign-compare"
@@ -39,6 +32,18 @@
 #elifdef __GNUC__
 #pragma GCC diagnostic pop
 #endif
+
+// The reference header above declares getAutoCorrect and expects the host
+// to provide it; the differential runs without autocorrect on both sides.
+// Use Suborno's own shared inline stub from tests/support/ (same as the
+// Avro differential): a non-inline definition here collides with the
+// inline one under MSVC (LNK2005), even though ELF linkers accept the
+// strong+weak pair. The stub is included after the reference header so
+// the oracle's declaration comes first and this definition satisfies it,
+// instead of the oracle re-declaring an already-defined function
+// (readability-redundant-declaration in the pinned oracle header, which
+// must not be edited).
+#include "AutoCorrectMap.hpp"
 
 #include "BornoPhonetic.h"
 
