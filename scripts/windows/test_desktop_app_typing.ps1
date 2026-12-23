@@ -348,6 +348,23 @@ function Assert-SingleProfileRegistration {
   Write-Host "[PASS] Single Suborno profile registered under 0x0845; legacy E502-E505 absent."
 }
 
+
+function Set-SubornoDefaultInputOverride {
+  # LOT_DEFAULT readback is not the effective fresh-thread default:
+  # without an override Windows derives it from the language list
+  # (en-US on CI), so fresh threads start on the US layout even when
+  # InstallLayoutOrTip/SetDefaultLayoutOrTip report Suborno default.
+  # Set-WinDefaultInputMethodOverride is the documented override.
+  try { Write-Host ("[DIAG] WinUserLanguageList: " + ((Get-WinUserLanguageList | ForEach-Object { $_.LanguageTag + "(" + ($_.InputMethodTips -join ",") + ")" }) -join " ")) } catch { Write-Host "[DIAG] Get-WinUserLanguageList failed: $($_.Exception.Message)" }
+  try { Write-Host "[DIAG] DefaultInputMethodOverride before: $(Get-WinDefaultInputMethodOverride)" } catch { Write-Host "[DIAG] Get-WinDefaultInputMethodOverride failed: $($_.Exception.Message)" }
+  $tip = '0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}'
+  Set-WinDefaultInputMethodOverride -InputTip $tip
+  $after = Get-WinDefaultInputMethodOverride
+  Write-Host "[DIAG] DefaultInputMethodOverride after: $after"
+  if($after -cne $tip) { throw "Default input method override readback mismatch: expected $tip got $after" }
+  $report.Add("[PASS] Default input method override is Suborno 0x0845 (fresh-thread effective default).")
+}
+
 function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
   # Indicator contract: the Windows language bar / input indicator is Hidden
   # by default (HKCU\Software\Microsoft\CTF\LangBar ShowStatus=3; 0=floating,
@@ -2295,6 +2312,7 @@ function Test-Word([string]$wordExe) {
 
 try {
   Assert-SingleProfileRegistration
+  Set-SubornoDefaultInputOverride
   if($UseTopbar) {
     # Reproduce the real regression precondition: an English-startup user with
     # the TSF keyboard closed must be able to choose a layout and type Bangla
