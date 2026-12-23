@@ -585,6 +585,15 @@ function Test-CurrentProcessElevated {
   return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Test-NeedsDeElevation {
+  # With UAC disabled (EnableLUA=0, as on GitHub-hosted Windows runners)
+  # there is no split token: launch with the session's own token. The
+  # restricted-token child died with 0xC0000142 there, even cmd.exe (#1170).
+  if(-not (Test-CurrentProcessElevated)) { return $false }
+  $lua = (Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name EnableLUA -ErrorAction SilentlyContinue).EnableLUA
+  return ("$lua" -ne "0")
+}
+
 function Start-SubornoProcessUserContext {
   # Green-run logic kept (activator holds, fresh app inherits default,
   # exact readback); only the token changes. When the CI script itself
@@ -601,7 +610,9 @@ function Start-SubornoProcessUserContext {
     # title afterwards, so an already-exited stub PID is not a failure.
     [switch]$AllowImmediateExit
   )
-  if(-not (Test-CurrentProcessElevated)) {
+  $deElevate = Test-NeedsDeElevation
+  Write-Host "[CI-DIAG] launch mode: elevated=$(Test-CurrentProcessElevated) deElevate=$deElevate file=$FilePath"
+  if(-not $deElevate) {
     $startParams = @{ FilePath = $FilePath; PassThru = $true }
     if($Arguments) { $startParams.ArgumentList = $Arguments }
     if($RedirectStandardOutput) { $startParams.RedirectStandardOutput = $RedirectStandardOutput; $startParams.NoNewWindow = $true }
@@ -1047,7 +1058,7 @@ function Write-HungChildProbe($Child) {
     $comSpec = if($env:ComSpec) { $env:ComSpec } else { Join-Path $env:SystemRoot "System32\cmd.exe" }
     $null = Start-SubornoProcessUserContext -FilePath $comSpec -Arguments '/d /c echo probe-ok' -RedirectStandardOutput $out -RedirectStandardError $err -AllowImmediateExit
     Start-Sleep -Seconds 3
-    $code = if(Test-CurrentProcessElevated){[SubornoPhysicalKeyboard]::LastChildExitCode()}else{"n/a"}
+    $code = if(Test-NeedsDeElevation){[SubornoPhysicalKeyboard]::LastChildExitCode()}else{"n/a"}
     Write-Host "[PROBE] control cmd.exe exitCode=$code stdout='$(Read-HostLog $out)' stderr='$(Read-HostLog $err)'"
   } catch { Write-Host "[PROBE] control launch failed: $($_.Exception.Message)" }
 }
@@ -1196,7 +1207,7 @@ function Activate-Profile($p) {
       $hostOut = Read-HostLog $script:ActivationHostStdout
       $hostErr = Read-HostLog $script:ActivationHostStderr
       $step = (Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name DefaultTipLastResult -ErrorAction SilentlyContinue).DefaultTipLastResult
-      $childExit = if(Test-CurrentProcessElevated){[SubornoPhysicalKeyboard]::LastChildExitCode()}else{$script:ActivationHostProcess.ExitCode}
+      $childExit = if(Test-NeedsDeElevation){[SubornoPhysicalKeyboard]::LastChildExitCode()}else{$script:ActivationHostProcess.ExitCode}
       Write-HungChildProbe $script:ActivationHostProcess
       throw "TSF activator did not confirm activation for $($p.Name) within 20 seconds. exited=$($script:ActivationHostProcess.HasExited) exitCode=$childExit stdout='$hostOut' stderr='$hostErr' DefaultTipLastResult=$step"
     }
