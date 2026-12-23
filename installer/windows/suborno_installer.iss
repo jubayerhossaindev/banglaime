@@ -856,7 +856,7 @@ begin
     Exit;
   Result := MsgBox(
     'সব data মুছে ফেলো? (Delete all Suborno settings and learned words?)' +
-    #13#10 + 'No = settings and learned words are kept for reinstall.',
+    Chr(13) + Chr(10) + 'No = settings and learned words are kept for reinstall.',
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
 end;
 
