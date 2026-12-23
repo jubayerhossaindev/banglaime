@@ -1,4 +1,0 @@
-clang
--std=c++23
--I src
--I apps
