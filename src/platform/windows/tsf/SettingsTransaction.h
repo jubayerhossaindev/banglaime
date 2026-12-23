@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
 
-#pragma once
+#ifndef SUBORNO_PLATFORM_WINDOWS_TSF_SETTINGS_TRANSACTION_H
+#define SUBORNO_PLATFORM_WINDOWS_TSF_SETTINGS_TRANSACTION_H
 
 #include <cstddef>
 #include <optional>
@@ -31,8 +32,8 @@ namespace suborno::tsf {
 // function returns false. Returns true only when every entry was applied.
 template <typename Entry, typename SnapshotValue, typename Snapshot, typename Apply,
           typename Restore>
-bool ApplySettingsTransaction(const std::vector<Entry> &entries, Snapshot &&snapshot, Apply &&apply,
-                              Restore &&restore) {
+bool ApplySettingsTransaction(const std::vector<Entry> &entries, Snapshot snapshot, Apply apply,
+                              Restore restore) {
   std::vector<std::optional<SnapshotValue>> snapshots;
   snapshots.reserve(entries.size());
   for (const Entry &entry : entries) {
@@ -58,3 +59,5 @@ bool ApplySettingsTransaction(const std::vector<Entry> &entries, Snapshot &&snap
 }
 
 } // namespace suborno::tsf
+
+#endif // SUBORNO_PLATFORM_WINDOWS_TSF_SETTINGS_TRANSACTION_H

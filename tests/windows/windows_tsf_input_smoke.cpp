@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 // Windows integration smoke test for all five layouts on the single Suborno
 // TSF profile ({8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}, LANGID 0x0845).
 // Layouts are selected through the CurrentLayout registry value, not

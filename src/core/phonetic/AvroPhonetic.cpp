@@ -13,9 +13,12 @@
 // data tables below plus the previous-token state.
 
 #include "AvroPhonetic.h"
+#include "Dictionary.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -35,20 +38,23 @@ struct ConsonantRule {
 
 // Consonant tokens and the Bangla letter each one stands for on its own.
 constexpr std::array<ConsonantRule, 42> kConsonants = {
-    {{.token = "k", .base = "ক"},  {.token = "q", .base = "ক"},  {.token = "kh", .base = "খ"},
-     {.token = "g", .base = "গ"},  {.token = "G", .base = "গ"},  {.token = "gh", .base = "ঘ"},
-     {.token = "Ng", .base = "ঙ"}, {.token = "c", .base = "চ"},  {.token = "ch", .base = "ছ"},
-     {.token = "j", .base = "জ"},  {.token = "J", .base = "জ"},  {.token = "jh", .base = "ঝ"},
-     {.token = "NG", .base = "ঞ"}, {.token = "T", .base = "ট"},  {.token = "Th", .base = "ঠ"},
-     {.token = "D", .base = "ড"},  {.token = "Dh", .base = "ঢ"}, {.token = "N", .base = "ণ"},
-     {.token = "t", .base = "ত"},  {.token = "th", .base = "থ"}, {.token = "d", .base = "দ"},
-     {.token = "dh", .base = "ধ"}, {.token = "n", .base = "ন"},  {.token = "p", .base = "প"},
-     {.token = "ph", .base = "ফ"}, {.token = "f", .base = "ফ"},  {.token = "b", .base = "ব"},
-     {.token = "bh", .base = "ভ"}, {.token = "v", .base = "ভ"},  {.token = "m", .base = "ম"},
-     {.token = "z", .base = "য"},  {.token = "r", .base = "র"},  {.token = "l", .base = "ল"},
-     {.token = "S", .base = "শ"},  {.token = "sh", .base = "শ"}, {.token = "Sh", .base = "ষ"},
-     {.token = "s", .base = "স"},  {.token = "h", .base = "হ"},  {.token = "R", .base = "ড়"},
-     {.token = "Rh", .base = "ঢ়"}, {.token = "Y", .base = "য়"},  {.token = "Gh", .base = "ঘ"}}};
+    {
+        {.token = "k", .base = "ক"},  {.token = "q", .base = "ক"},  {.token = "kh", .base = "খ"},
+        {.token = "g", .base = "গ"},  {.token = "G", .base = "গ"},  {.token = "gh", .base = "ঘ"},
+        {.token = "Ng", .base = "ঙ"}, {.token = "c", .base = "চ"},  {.token = "ch", .base = "ছ"},
+        {.token = "j", .base = "জ"},  {.token = "J", .base = "জ"},  {.token = "jh", .base = "ঝ"},
+        {.token = "NG", .base = "ঞ"}, {.token = "T", .base = "ট"},  {.token = "Th", .base = "ঠ"},
+        {.token = "D", .base = "ড"},  {.token = "Dh", .base = "ঢ"}, {.token = "N", .base = "ণ"},
+        {.token = "t", .base = "ত"},  {.token = "th", .base = "থ"}, {.token = "d", .base = "দ"},
+        {.token = "dh", .base = "ধ"}, {.token = "n", .base = "ন"},  {.token = "p", .base = "প"},
+        {.token = "ph", .base = "ফ"}, {.token = "f", .base = "ফ"},  {.token = "b", .base = "ব"},
+        {.token = "bh", .base = "ভ"}, {.token = "v", .base = "ভ"},  {.token = "m", .base = "ম"},
+        {.token = "z", .base = "য"},  {.token = "r", .base = "র"},  {.token = "l", .base = "ল"},
+        {.token = "S", .base = "শ"},  {.token = "sh", .base = "শ"}, {.token = "Sh", .base = "ষ"},
+        {.token = "s", .base = "স"},  {.token = "h", .base = "হ"},  {.token = "R", .base = "ড়"},
+        {.token = "Rh", .base = "ঢ়"}, {.token = "Y", .base = "য়"},  {.token = "Gh", .base = "ঘ"},
+    },
+};
 
 struct VowelRule {
   std::string_view token;
@@ -57,91 +63,102 @@ struct VowelRule {
 };
 
 // Vowel tokens: independent letter and dependent sign (kar) after a consonant.
-constexpr std::array<VowelRule, 14> kVowels = {{{.token = "a", .independent = "আ", .kar = "া"},
-                                                {.token = "A", .independent = "আ", .kar = "আ"},
-                                                {.token = "i", .independent = "ই", .kar = "ি"},
-                                                {.token = "I", .independent = "ঈ", .kar = "ী"},
-                                                {.token = "u", .independent = "উ", .kar = "ু"},
-                                                {.token = "U", .independent = "ঊ", .kar = "ূ"},
-                                                {.token = "e", .independent = "এ", .kar = "ে"},
-                                                {.token = "o", .independent = "অ", .kar = ""},
-                                                {.token = "O", .independent = "ও", .kar = "ো"},
-                                                {.token = "ee", .independent = "ঈ", .kar = "ী"},
-                                                {.token = "oo", .independent = "উ", .kar = "ু"},
-                                                {.token = "OI", .independent = "ঐ", .kar = "ৈ"},
-                                                {.token = "OU", .independent = "ঔ", .kar = "ৌ"},
-                                                {.token = "rri", .independent = "ঋ", .kar = "ৃ"}}};
+constexpr std::array<VowelRule, 14> kVowels = {
+    {
+        {.token = "a", .independent = "আ", .kar = "া"},
+        {.token = "A", .independent = "আ", .kar = "আ"},
+        {.token = "i", .independent = "ই", .kar = "ি"},
+        {.token = "I", .independent = "ঈ", .kar = "ী"},
+        {.token = "u", .independent = "উ", .kar = "ু"},
+        {.token = "U", .independent = "ঊ", .kar = "ূ"},
+        {.token = "e", .independent = "এ", .kar = "ে"},
+        {.token = "o", .independent = "অ", .kar = ""},
+        {.token = "O", .independent = "ও", .kar = "ো"},
+        {.token = "ee", .independent = "ঈ", .kar = "ী"},
+        {.token = "oo", .independent = "উ", .kar = "ু"},
+        {.token = "OI", .independent = "ঐ", .kar = "ৈ"},
+        {.token = "OU", .independent = "ঔ", .kar = "ৌ"},
+        {.token = "rri", .independent = "ঋ", .kar = "ৃ"},
+    },
+};
 
 // Two-letter consonant tokens, longest-match candidates during scanning.
-constexpr std::array<std::string_view, 17> kDigraphs = {"kh", "gh", "Gh", "ch", "jh", "Th",
-                                                        "Dh", "th", "dh", "ph", "bh", "sh",
-                                                        "Sh", "Rh", "Ng", "NG", "ng"};
+constexpr std::array<std::string_view, 17> kDigraphs = {
+    "kh", "gh", "Gh", "ch", "jh", "Th", "Dh", "th", "dh",
+    "ph", "bh", "sh", "Sh", "Rh", "Ng", "NG", "ng",
+};
 
 // First letter of a two-letter token, used to decide whether the token was
 // formed out of a consonant that had already joined its predecessor.
 constexpr std::array<std::pair<std::string_view, std::string_view>, 20> kFirstLetter = {
-    {{"kh", "k"}, {"gh", "g"}, {"ch", "c"}, {"jh", "j"}, {"Th", "T"},  {"Dh", "D"}, {"th", "t"},
-     {"dh", "d"}, {"ph", "p"}, {"bh", "b"}, {"sh", "s"}, {"Sh", "S"},  {"Rh", "R"}, {"Gh", "G"},
-     {"Ng", "N"}, {"NG", "N"}, {"ng", "n"}, {"gg", "g"}, {"kSh", "k"}, {"kkh", "k"}}};
+    {
+        {"kh", "k"}, {"gh", "g"}, {"ch", "c"}, {"jh", "j"}, {"Th", "T"},  {"Dh", "D"},  {"th", "t"},
+        {"dh", "d"}, {"ph", "p"}, {"bh", "b"}, {"sh", "s"}, {"Sh", "S"},  {"Rh", "R"},  {"Gh", "G"},
+        {"Ng", "N"}, {"NG", "N"}, {"ng", "n"}, {"gg", "g"}, {"kSh", "k"}, {"kkh", "k"},
+    },
+};
 
 using TokenPair = std::pair<std::string_view, std::string_view>;
 
 // Conjunct table: (previous token, token) pairs joined with a hasanta.
 constexpr std::array<TokenPair, 192> kJointPairs = {
-    {{"D", "D"},   {"D", "r"},   {"Dh", "r"}, {"G", "N"},    {"G", "dh"},  {"G", "l"},
-     {"G", "m"},   {"G", "n"},   {"G", "r"},  {"Gh", "n"},   {"Gh", "r"},  {"J", "r"},
-     {"N", "D"},   {"N", "Dh"},  {"N", "N"},  {"N", "T"},    {"N", "Th"},  {"N", "m"},
-     {"N", "n"},   {"N", "r"},   {"NG", "c"}, {"NG", "ch"},  {"NG", "j"},  {"NG", "jh"},
-     {"Ng", "g"},  {"Ng", "gh"}, {"Ng", "k"}, {"Ng", "kSh"}, {"Ng", "kh"}, {"Ng", "m"},
-     {"R", "g"},   {"R", "r"},   {"Rh", "r"}, {"S", "c"},    {"S", "ch"},  {"S", "l"},
-     {"S", "m"},   {"S", "n"},   {"S", "r"},  {"S", "t"},    {"Sh", "N"},  {"Sh", "T"},
-     {"Sh", "Th"}, {"Sh", "f"},  {"Sh", "k"}, {"Sh", "m"},   {"Sh", "p"},  {"Sh", "ph"},
-     {"Sh", "r"},  {"T", "T"},   {"T", "m"},  {"T", "r"},    {"Th", "r"},  {"Y", "r"},
-     {"b", "b"},   {"b", "d"},   {"b", "dh"}, {"b", "j"},    {"b", "l"},   {"b", "r"},
-     {"bh", "l"},  {"bh", "r"},  {"c", "NG"}, {"c", "c"},    {"c", "ch"},  {"c", "r"},
-     {"ch", "r"},  {"d", "bh"},  {"d", "d"},  {"d", "dh"},   {"d", "g"},   {"d", "gh"},
-     {"d", "m"},   {"d", "r"},   {"d", "v"},  {"dh", "m"},   {"dh", "n"},  {"dh", "r"},
-     {"f", "l"},   {"f", "r"},   {"g", "N"},  {"g", "dh"},   {"g", "l"},   {"g", "m"},
-     {"g", "n"},   {"g", "r"},   {"gg", "r"}, {"gh", "n"},   {"gh", "r"},  {"h", "N"},
-     {"h", "l"},   {"h", "m"},   {"h", "n"},  {"h", "r"},    {"j", "NG"},  {"j", "j"},
-     {"j", "jh"},  {"j", "r"},   {"jh", "r"}, {"k", "Sh"},   {"k", "T"},   {"k", "k"},
-     {"k", "l"},   {"k", "m"},   {"k", "r"},  {"k", "s"},    {"k", "t"},   {"kSh", "N"},
-     {"kSh", "m"}, {"kSh", "r"}, {"kh", "r"}, {"kx", "N"},   {"kx", "m"},  {"l", "D"},
-     {"l", "T"},   {"l", "b"},   {"l", "bh"}, {"l", "dh"},   {"l", "g"},   {"l", "k"},
-     {"l", "l"},   {"l", "m"},   {"l", "p"},  {"l", "r"},    {"l", "v"},   {"m", "b"},
-     {"m", "bh"},  {"m", "f"},   {"m", "l"},  {"m", "m"},    {"m", "n"},   {"m", "p"},
-     {"m", "ph"},  {"m", "r"},   {"m", "th"}, {"m", "v"},    {"n", "D"},   {"n", "T"},
-     {"n", "Th"},  {"n", "c"},   {"n", "ch"}, {"n", "d"},    {"n", "dh"},  {"n", "gh"},
-     {"n", "j"},   {"n", "jh"},  {"n", "k"},  {"n", "kh"},   {"n", "m"},   {"n", "n"},
-     {"n", "r"},   {"n", "s"},   {"n", "t"},  {"n", "th"},   {"p", "T"},   {"p", "l"},
-     {"p", "n"},   {"p", "p"},   {"p", "r"},  {"p", "s"},    {"p", "t"},   {"ph", "l"},
-     {"ph", "r"},  {"q", "r"},   {"s", "T"},  {"s", "f"},    {"s", "k"},   {"s", "kh"},
-     {"s", "l"},   {"s", "m"},   {"s", "n"},  {"s", "p"},    {"s", "ph"},  {"s", "r"},
-     {"s", "t"},   {"s", "th"},  {"sh", "c"}, {"sh", "ch"},  {"sh", "l"},  {"sh", "m"},
-     {"sh", "n"},  {"sh", "r"},  {"sh", "t"}, {"t", "m"},    {"t", "n"},   {"t", "r"},
-     {"t", "t"},   {"t", "th"},  {"th", "r"}, {"v", "l"},    {"v", "r"},   {"z", "r"}}};
+    {
+        {"D", "D"},   {"D", "r"},   {"Dh", "r"}, {"G", "N"},    {"G", "dh"},  {"G", "l"},
+        {"G", "m"},   {"G", "n"},   {"G", "r"},  {"Gh", "n"},   {"Gh", "r"},  {"J", "r"},
+        {"N", "D"},   {"N", "Dh"},  {"N", "N"},  {"N", "T"},    {"N", "Th"},  {"N", "m"},
+        {"N", "n"},   {"N", "r"},   {"NG", "c"}, {"NG", "ch"},  {"NG", "j"},  {"NG", "jh"},
+        {"Ng", "g"},  {"Ng", "gh"}, {"Ng", "k"}, {"Ng", "kSh"}, {"Ng", "kh"}, {"Ng", "m"},
+        {"R", "g"},   {"R", "r"},   {"Rh", "r"}, {"S", "c"},    {"S", "ch"},  {"S", "l"},
+        {"S", "m"},   {"S", "n"},   {"S", "r"},  {"S", "t"},    {"Sh", "N"},  {"Sh", "T"},
+        {"Sh", "Th"}, {"Sh", "f"},  {"Sh", "k"}, {"Sh", "m"},   {"Sh", "p"},  {"Sh", "ph"},
+        {"Sh", "r"},  {"T", "T"},   {"T", "m"},  {"T", "r"},    {"Th", "r"},  {"Y", "r"},
+        {"b", "b"},   {"b", "d"},   {"b", "dh"}, {"b", "j"},    {"b", "l"},   {"b", "r"},
+        {"bh", "l"},  {"bh", "r"},  {"c", "NG"}, {"c", "c"},    {"c", "ch"},  {"c", "r"},
+        {"ch", "r"},  {"d", "bh"},  {"d", "d"},  {"d", "dh"},   {"d", "g"},   {"d", "gh"},
+        {"d", "m"},   {"d", "r"},   {"d", "v"},  {"dh", "m"},   {"dh", "n"},  {"dh", "r"},
+        {"f", "l"},   {"f", "r"},   {"g", "N"},  {"g", "dh"},   {"g", "l"},   {"g", "m"},
+        {"g", "n"},   {"g", "r"},   {"gg", "r"}, {"gh", "n"},   {"gh", "r"},  {"h", "N"},
+        {"h", "l"},   {"h", "m"},   {"h", "n"},  {"h", "r"},    {"j", "NG"},  {"j", "j"},
+        {"j", "jh"},  {"j", "r"},   {"jh", "r"}, {"k", "Sh"},   {"k", "T"},   {"k", "k"},
+        {"k", "l"},   {"k", "m"},   {"k", "r"},  {"k", "s"},    {"k", "t"},   {"kSh", "N"},
+        {"kSh", "m"}, {"kSh", "r"}, {"kh", "r"}, {"kx", "N"},   {"kx", "m"},  {"l", "D"},
+        {"l", "T"},   {"l", "b"},   {"l", "bh"}, {"l", "dh"},   {"l", "g"},   {"l", "k"},
+        {"l", "l"},   {"l", "m"},   {"l", "p"},  {"l", "r"},    {"l", "v"},   {"m", "b"},
+        {"m", "bh"},  {"m", "f"},   {"m", "l"},  {"m", "m"},    {"m", "n"},   {"m", "p"},
+        {"m", "ph"},  {"m", "r"},   {"m", "th"}, {"m", "v"},    {"n", "D"},   {"n", "T"},
+        {"n", "Th"},  {"n", "c"},   {"n", "ch"}, {"n", "d"},    {"n", "dh"},  {"n", "gh"},
+        {"n", "j"},   {"n", "jh"},  {"n", "k"},  {"n", "kh"},   {"n", "m"},   {"n", "n"},
+        {"n", "r"},   {"n", "s"},   {"n", "t"},  {"n", "th"},   {"p", "T"},   {"p", "l"},
+        {"p", "n"},   {"p", "p"},   {"p", "r"},  {"p", "s"},    {"p", "t"},   {"ph", "l"},
+        {"ph", "r"},  {"q", "r"},   {"s", "T"},  {"s", "f"},    {"s", "k"},   {"s", "kh"},
+        {"s", "l"},   {"s", "m"},   {"s", "n"},  {"s", "p"},    {"s", "ph"},  {"s", "r"},
+        {"s", "t"},   {"s", "th"},  {"sh", "c"}, {"sh", "ch"},  {"sh", "l"},  {"sh", "m"},
+        {"sh", "n"},  {"sh", "r"},  {"sh", "t"}, {"t", "m"},    {"t", "n"},   {"t", "r"},
+        {"t", "t"},   {"t", "th"},  {"th", "r"}, {"v", "l"},    {"v", "r"},   {"z", "r"},
+    },
+};
 
 // Pairs after which a two-letter token does not form; only its first letter
 // is read, and the second letter is scanned again on its own.
 constexpr std::array<TokenPair, 60> kBlockedPairs = {
-    {{"D", "Dh"},  {"G", "NG"},  {"G", "Ng"},  {"G", "ng"},   {"Gh", "ng"},  {"N", "NG"},
-     {"N", "Ng"},  {"N", "ng"},  {"Ng", "gg"}, {"R", "gg"},   {"R", "gh"},   {"S", "ng"},
-     {"S", "th"},  {"Sh", "NG"}, {"Sh", "Ng"}, {"Sh", "kSh"}, {"Sh", "kh"},  {"Sh", "kkh"},
-     {"T", "Th"},  {"b", "bh"},  {"b", "jh"},  {"d", "gg"},   {"dh", "ng"},  {"g", "NG"},
-     {"g", "Ng"},  {"g", "ng"},  {"gh", "ng"}, {"h", "NG"},   {"h", "Ng"},   {"h", "ng"},
-     {"k", "Th"},  {"k", "kSh"}, {"k", "kkh"}, {"k", "th"},   {"kSh", "NG"}, {"kSh", "Ng"},
-     {"kx", "NG"}, {"kx", "Ng"}, {"l", "Dh"},  {"l", "Th"},   {"l", "gg"},   {"l", "kSh"},
-     {"l", "kkh"}, {"m", "ng"},  {"n", "Dh"},  {"n", "kSh"},  {"n", "kkh"},  {"n", "ng"},
-     {"p", "Th"},  {"p", "ng"},  {"p", "ph"},  {"p", "sh"},   {"p", "th"},   {"s", "Th"},
-     {"s", "kSh"}, {"s", "kkh"}, {"s", "ng"},  {"sh", "ng"},  {"sh", "th"},  {"t", "ng"}}};
+    {
+        {"D", "Dh"},  {"G", "NG"},  {"G", "Ng"},  {"G", "ng"},   {"Gh", "ng"},  {"N", "NG"},
+        {"N", "Ng"},  {"N", "ng"},  {"Ng", "gg"}, {"R", "gg"},   {"R", "gh"},   {"S", "ng"},
+        {"S", "th"},  {"Sh", "NG"}, {"Sh", "Ng"}, {"Sh", "kSh"}, {"Sh", "kh"},  {"Sh", "kkh"},
+        {"T", "Th"},  {"b", "bh"},  {"b", "jh"},  {"d", "gg"},   {"dh", "ng"},  {"g", "NG"},
+        {"g", "Ng"},  {"g", "ng"},  {"gh", "ng"}, {"h", "NG"},   {"h", "Ng"},   {"h", "ng"},
+        {"k", "Th"},  {"k", "kSh"}, {"k", "kkh"}, {"k", "th"},   {"kSh", "NG"}, {"kSh", "Ng"},
+        {"kx", "NG"}, {"kx", "Ng"}, {"l", "Dh"},  {"l", "Th"},   {"l", "gg"},   {"l", "kSh"},
+        {"l", "kkh"}, {"m", "ng"},  {"n", "Dh"},  {"n", "kSh"},  {"n", "kkh"},  {"n", "ng"},
+        {"p", "Th"},  {"p", "ng"},  {"p", "ph"},  {"p", "sh"},   {"p", "th"},   {"s", "Th"},
+        {"s", "kSh"}, {"s", "kkh"}, {"s", "ng"},  {"sh", "ng"},  {"sh", "th"},  {"t", "ng"},
+    },
+};
 
 bool ContainsPair(const auto &table, std::string_view first, std::string_view second) {
-  for (const auto &pair : table) {
-    if (pair.first == first && pair.second == second) {
-      return true;
-    }
-  }
-  return false;
+  return std::ranges::any_of(table, [first, second](const auto &pair) {
+    return pair.first == first && pair.second == second;
+  });
 }
 
 const ConsonantRule *FindConsonant(std::string_view token) {
@@ -205,7 +222,7 @@ std::string NormalizeCase(std::string_view input) {
   return result;
 }
 
-enum class PreviousClass { kStart, kConsonant, kVowel, kDigit, kPunctuation };
+enum class PreviousClass : std::uint8_t { kStart, kConsonant, kVowel, kDigit, kPunctuation };
 
 class Scanner {
 public:
@@ -219,16 +236,16 @@ public:
   }
 
 private:
-  std::string_view Rest() const {
+  [[nodiscard]] std::string_view Rest() const {
     return std::string_view(text_).substr(pos_);
   }
-  bool StartsWith(std::string_view prefix) const {
+  [[nodiscard]] bool StartsWith(std::string_view prefix) const {
     return Rest().starts_with(prefix);
   }
-  char At(std::size_t offset) const {
+  [[nodiscard]] char At(std::size_t offset) const {
     return pos_ + offset < text_.size() ? text_[pos_ + offset] : '\0';
   }
-  bool JointWith(std::string_view token) const {
+  [[nodiscard]] bool JointWith(std::string_view token) const {
     return prev_class_ == PreviousClass::kConsonant &&
            ContainsPair(kJointPairs, prev_token_, token);
   }
@@ -269,7 +286,7 @@ private:
       StepSign(ch);
       return;
     }
-    if (StartsWith("t``") && !(JointWith("t") && !jointed_)) {
+    if (StartsWith("t``") && (!JointWith("t") || jointed_)) {
       output_ += "ৎ"; // khandatta
       pos_ += 3;
       Reset(PreviousClass::kPunctuation);
@@ -300,7 +317,13 @@ private:
       output_ += ch;
       pos_ += 2;
     } else {
-      output_ += (ch == ':' ? "ঃ" : ch == '^' ? "ঁ" : "৳");
+      if (ch == ':') {
+        output_ += "ঃ";
+      } else if (ch == '^') {
+        output_ += "ঁ";
+      } else {
+        output_ += "৳";
+      }
       ++pos_;
     }
     Reset(PreviousClass::kPunctuation);
@@ -329,7 +352,7 @@ private:
     return true;
   }
 
-  enum class Kind { kConsonant, kVowel, kGg, kKsh, kNg, kY, kW, kX, kZ };
+  enum class Kind : std::uint8_t { kConsonant, kVowel, kGg, kKsh, kNg, kY, kW, kX, kZ };
 
   void StepToken() {
     std::string_view token;
@@ -413,10 +436,15 @@ private:
         consumed = 1;
       } else if (single == "y" || single == "w" || single == "x" || single == "Z") {
         token = single;
-        kind = single == "y"   ? Kind::kY
-               : single == "w" ? Kind::kW
-               : single == "x" ? Kind::kX
-                               : Kind::kZ;
+        if (single == "y") {
+          kind = Kind::kY;
+        } else if (single == "w") {
+          kind = Kind::kW;
+        } else if (single == "x") {
+          kind = Kind::kX;
+        } else {
+          kind = Kind::kZ;
+        }
         consumed = 1;
       }
     }
@@ -474,15 +502,11 @@ private:
     if (token == "p" && prev_token_ == "m" && next == 'l') {
       join = false;
     } else if (prev_class_ == PreviousClass::kConsonant) {
-      if (!jointed_ && ContainsPair(kJointPairs, prev_token_, token)) {
-        join = true;
-      } else if (jointed_ && token == "r" &&
-                 (ContainsPair(kJointPairs, prev_token_, token) || prev_token_ == "NG")) {
-        join = true;
-      } else if (jointed_ && token == "l" && (prev_token_ == "k" || prev_token_ == "p") &&
-                 pos_ >= 2 && text_[pos_ - 2] == 's') {
-        join = true;
-      }
+      join = (!jointed_ && ContainsPair(kJointPairs, prev_token_, token)) ||
+             (jointed_ && token == "r" &&
+              (ContainsPair(kJointPairs, prev_token_, token) || prev_token_ == "NG")) ||
+             (jointed_ && token == "l" && (prev_token_ == "k" || prev_token_ == "p") && pos_ >= 2 &&
+              text_[pos_ - 2] == 's');
     }
     if (join) {
       output_ += kHasanta;
@@ -497,8 +521,8 @@ private:
       // n becomes ঙ before velars and ঞ before palatals, unless it has
       // itself joined the previous consonant.
       const std::string_view rest = Rest().substr(1);
-      const bool velar = rest.starts_with("k") || rest.starts_with("gh");
-      const bool palatal = rest.starts_with("c") || rest.starts_with("j");
+      const bool velar = rest.starts_with('k') || rest.starts_with("gh");
+      const bool palatal = rest.starts_with('c') || rest.starts_with('j');
       const bool n_jointed = prev_class_ == PreviousClass::kConsonant && !jointed_ &&
                              ContainsPair(kJointPairs, prev_token_, "n");
       if ((velar || palatal) && !n_jointed) {
@@ -563,9 +587,8 @@ private:
       if (w_initial) {
         output_ += "য়";
         output_ += token == "A" ? rule.independent : rule.kar;
-      } else if ((token == "ee" || token == "oo") && prev_class_ != PreviousClass::kConsonant) {
-        output_ += rule.independent;
-      } else if (token == "A") {
+      } else if (token == "A" ||
+                 ((token == "ee" || token == "oo") && prev_class_ != PreviousClass::kConsonant)) {
         output_ += rule.independent;
       } else {
         output_ += rule.kar;
@@ -731,7 +754,7 @@ private:
 } // namespace
 
 std::string AvroPhonetic::Convert(std::string_view english_input, const AutoCorrectDictionary *dict,
-                                  bool auto_correct_enabled) const {
+                                  bool auto_correct_enabled) {
   if (english_input.empty()) {
     return {};
   }

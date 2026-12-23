@@ -1,4 +1,6 @@
 @echo off
+rem SPDX-FileCopyrightText: 2026 Suborno IME Authors
+rem SPDX-License-Identifier: GPL-3.0-or-later
 setlocal enabledelayedexpansion
 
 echo =======================================================

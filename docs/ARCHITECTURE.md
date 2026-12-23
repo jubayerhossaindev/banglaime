@@ -4,7 +4,7 @@
 
 Suborno IME separates **pure Bangla Unicode text processing** from **Windows TSF/COM/Win32 OS integration**:
 
-```
+```text
 +-------------------------------------------------------------------+
 |                     Suborno.exe (Win32 App)                       |
 |  - Single-Instance Guard (Mutex)                                  |

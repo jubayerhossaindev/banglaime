@@ -4,6 +4,7 @@
 #include "Dictionary.h"
 #include "test_framework.h"
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -107,12 +108,16 @@ SUBORNO_TEST(LayoutEditorRules, MergedRuleRoundTripsThroughJson) {
   bool first = true;
   for (const auto &[key, val] : merged) {
     if (!first) {
-      json += ",";
+      json += ',';
     }
     first = false;
-    json += "\"" + key + "\":\"" + val + "\"";
+    json += '"';
+    json += key;
+    json += "\":\"";
+    json += val;
+    json += '"';
   }
-  json += "}";
+  json += '}';
 
   AutoCorrectDictionary verified;
   EXPECT_TRUE(verified.LoadFromJsonString(json));

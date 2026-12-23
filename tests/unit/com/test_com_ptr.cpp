@@ -11,8 +11,8 @@ namespace {
 using suborno::com::ComPtr;
 
 constexpr long kOk = 0;
-constexpr long kNoInterface = static_cast<long>(static_cast<int>(0x80004002u)); // E_NOINTERFACE
-constexpr long kPointer = static_cast<long>(static_cast<int>(0x80004003u));     // E_POINTER
+constexpr long kNoInterface = static_cast<long>(static_cast<int>(0x80004002U)); // E_NOINTERFACE
+constexpr long kPointer = static_cast<long>(static_cast<int>(0x80004003U));     // E_POINTER
 constexpr int kIidUnknown = 1;
 constexpr int kIidDerived = 2;
 
@@ -70,10 +70,13 @@ public:
   }
 
   // Set by tests whose fake also implements the derived interface.
-  void *derived_ = nullptr;
+  void SetDerived(void *derived) noexcept {
+    derived_ = derived;
+  }
 
 private:
   FakeState &state_;
+  void *derived_ = nullptr;
 };
 
 class FakeDerived : public FakeUnknown {
@@ -87,7 +90,7 @@ SUBORNO_TEST(ComPtr, AdoptReleasesExactlyOnceAtScopeExit) {
   FakeState state;
   FakeUnknown fake(state);
   {
-    ComPtr<FakeUnknown> ptr = ComPtr<FakeUnknown>::adopt(&fake);
+    const ComPtr<FakeUnknown> ptr = ComPtr<FakeUnknown>::adopt(&fake);
     EXPECT_TRUE(ptr);
     EXPECT_TRUE(ptr.get() == &fake);
     EXPECT_EQ(state.refCount, 1);
@@ -102,7 +105,7 @@ SUBORNO_TEST(ComPtr, BorrowedConstructorAddRefs) {
   FakeState state;
   FakeUnknown fake(state);
   {
-    ComPtr<FakeUnknown> ptr(&fake);
+    const ComPtr<FakeUnknown> ptr(&fake);
     EXPECT_EQ(state.refCount, 2);
     EXPECT_EQ(state.addRefCalls, 1);
   }
@@ -117,12 +120,12 @@ SUBORNO_TEST(ComPtr, CopyAddRefsAndSelfAssignmentIsSafe) {
   FakeUnknown fake(state);
   {
     ComPtr<FakeUnknown> ptr = ComPtr<FakeUnknown>::adopt(&fake);
-    ComPtr<FakeUnknown> copy = ptr;
+    const ComPtr<FakeUnknown> copy = ptr;
     EXPECT_EQ(state.refCount, 2);
     ComPtr<FakeUnknown> assigned;
     assigned = ptr;
     EXPECT_EQ(state.refCount, 3);
-    ComPtr<FakeUnknown> &alias = ptr;
+    const ComPtr<FakeUnknown> &alias = ptr;
     ptr = alias;
     EXPECT_EQ(state.refCount, 3);
     EXPECT_FALSE(state.destroyed);
@@ -167,9 +170,9 @@ SUBORNO_TEST(ComPtr, ConvertingCopyAndMoveFromDerivedToBase) {
   FakeDerived fake(state);
   {
     ComPtr<FakeDerived> derived = ComPtr<FakeDerived>::adopt(&fake);
-    ComPtr<FakeUnknown> copied = derived;
+    const ComPtr<FakeUnknown> copied(derived);
     EXPECT_EQ(state.refCount, 2);
-    ComPtr<FakeUnknown> moved = std::move(derived);
+    const ComPtr<FakeUnknown> moved(std::move(derived));
     // NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
     EXPECT_TRUE(derived == nullptr);
     EXPECT_EQ(state.refCount, 2);
@@ -253,11 +256,11 @@ SUBORNO_TEST(ComPtr, PutReleasesPreviousBeforeOutParameterWrite) {
 SUBORNO_TEST(ComPtr, QueryInterfaceSuccessAddRefsAndClearsDestination) {
   FakeState state;
   FakeDerived fake(state);
-  fake.derived_ = &fake;
+  fake.SetDerived(&fake);
   FakeState previousState;
   FakeUnknown previous(previousState);
   {
-    ComPtr<FakeUnknown> source = ComPtr<FakeUnknown>::adopt(&fake);
+    const ComPtr<FakeUnknown> source = ComPtr<FakeUnknown>::adopt(&fake);
     ComPtr<FakeDerived> derived;
     ComPtr<FakeUnknown> destination = ComPtr<FakeUnknown>::adopt(&previous);
     const long result = source.QueryInterface(kIidUnknown, destination);
@@ -282,7 +285,7 @@ SUBORNO_TEST(ComPtr, QueryInterfaceFailureClearsDestination) {
   FakeState previousState;
   FakeUnknown previous(previousState);
   {
-    ComPtr<FakeUnknown> source = ComPtr<FakeUnknown>::adopt(&fake);
+    const ComPtr<FakeUnknown> source = ComPtr<FakeUnknown>::adopt(&fake);
     ComPtr<FakeUnknown> destination = ComPtr<FakeUnknown>::adopt(&previous);
     const long result = source.QueryInterface(99, destination);
     EXPECT_EQ(result, kNoInterface);
@@ -296,7 +299,7 @@ SUBORNO_TEST(ComPtr, QueryInterfaceFailureClearsDestination) {
 SUBORNO_TEST(ComPtr, QueryInterfaceOnEmptyReturnsPointerError) {
   FakeState previousState;
   FakeUnknown previous(previousState);
-  ComPtr<FakeUnknown> empty;
+  const ComPtr<FakeUnknown> empty;
   ComPtr<FakeUnknown> destination = ComPtr<FakeUnknown>::adopt(&previous);
   const long result = empty.QueryInterface(kIidUnknown, destination);
   EXPECT_EQ(result, kPointer);

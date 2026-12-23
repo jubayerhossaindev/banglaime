@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 #include "KhiproEngine.h"
 #include "test_framework.h"
 
@@ -42,7 +43,7 @@ SUBORNO_TEST(Khipro, RejectsMalformedSpecsWithoutLosingLastValidRules) {
   EXPECT_FALSE(khipro.LoadFromSpec(")"));
   EXPECT_EQ(khipro.Convert("a"), "আ");
 
-  const std::string invalidEscapeSpec = "(map (base (\"a\" \"bad\\q\"))) (state (init (base)))";
+  const std::string invalidEscapeSpec = R"mim((map (base ("a" "bad\q"))) (state (init (base))))mim";
   EXPECT_FALSE(khipro.LoadFromSpec(invalidEscapeSpec));
   EXPECT_EQ(khipro.Convert("a"), "আ");
 
@@ -54,7 +55,7 @@ SUBORNO_TEST(Khipro, RejectsMalformedSpecsWithoutLosingLastValidRules) {
   EXPECT_FALSE(khipro.LoadFromSpec(nestedSpec));
   EXPECT_EQ(khipro.Convert("a"), "আ");
 
-  const std::string oversizedSpec(16U * 1024U * 1024U + 1U, ' ');
+  const std::string oversizedSpec((16U * 1024U * 1024U) + 1U, ' ');
   EXPECT_FALSE(khipro.LoadFromSpec(oversizedSpec));
   EXPECT_EQ(khipro.Convert("a"), "আ");
 }

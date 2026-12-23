@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Test-framework macros only: SUBORNO_TEST must token-paste a test
 # function definition and its static Registrar, which no function can
 # express; EXPECT_* are thin wrappers over ExpectTrue/ExpectEq that

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 // CI-only GUI helper that simulates a text application with SubornoIME.dll loaded.
 // Restart Manager must see a real top-level window so it can request graceful
 // WM_QUERYENDSESSION / WM_ENDSESSION shutdown rather than classify this process

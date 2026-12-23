@@ -3,6 +3,7 @@
 ## 1. Windows x64 Production Build (Suborno.exe + SubornoIME.dll + Installer)
 
 ### Prerequisites (Windows 10/11 x64)
+
 - **Supported Visual Studio Stable Build Tools** with the C++ workload and a C++23-capable MSVC toolset (the legacy `.vcxproj` separately specifies v145).
 - **Windows SDK 10.0.28000** (or another validated supported SDK), providing Windows, TSF and COM headers/libraries.
 - **CMake 3.25+** and **Ninja**.
@@ -46,7 +47,7 @@ Set `-DBUILD_TESTING=OFF` when configuring a runtime-only build without unit and
 
 ## 2. Linux Portable C++23 Engine & Test Build
 
-The portable C++23 typing engine (`engine/`) and the full portable regression suite build and run on Linux without Windows headers:
+The portable C++23 typing engine (`src/core/`) and the full portable regression suite build and run on Linux without Windows headers:
 
 ~~~bash
 bash scripts/run_tests.sh
@@ -64,7 +65,7 @@ ctest --test-dir build/tests --output-on-failure
 cmake -S . -B build/tests -DCMAKE_BUILD_TYPE=Debug -DSUBORNO_ENABLE_COVERAGE=ON
 cmake --build build/tests --parallel
 ctest --test-dir build/tests --output-on-failure
-gcovr --root . --filter 'engine/src/' --print-summary
+gcovr --root . --filter 'src/core/' --print-summary
 ~~~
 
 ## 3. Environment Status Note

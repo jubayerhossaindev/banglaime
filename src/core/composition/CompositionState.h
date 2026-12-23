@@ -1,4 +1,7 @@
-#pragma once
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#ifndef SUBORNO_CORE_COMPOSITION_COMPOSITION_STATE_H
+#define SUBORNO_CORE_COMPOSITION_COMPOSITION_STATE_H
 
 #include <string>
 
@@ -21,3 +24,5 @@ struct CompositionState {
 };
 
 } // namespace suborno::engine
+
+#endif // SUBORNO_CORE_COMPOSITION_COMPOSITION_STATE_H

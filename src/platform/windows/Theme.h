@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 #include "../core/common/Types.h"
@@ -36,7 +38,7 @@ struct ThemePalette {
   // (surfaceBg/textSecondary blended toward windowBg).
   COLORREF surfaceDisabled;
   COLORREF textDisabled;
-  bool isDark;
+  bool isDark = false;
 };
 
 // Accent contrast (WCAG AA, normal text >= 4.5:1 for accentText on

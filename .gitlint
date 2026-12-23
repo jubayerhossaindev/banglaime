@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Suborno IME commit-message gate (gitlint).
+#
+# Mirrors commitlint.config.cjs for contributors who prefer gitlint:
+#   type(optional-scope): short imperative subject   (max 72 chars)
+# Example: ci(tidy): designated initializers everywhere in own code
+# Keep the type list and lengths in sync with commitlint.config.cjs.
+
+[general]
+# A body is welcome but not mandatory for small, focused commits.
+ignore = body-is-missing
+contrib = contrib-title-conventional-commits
+
+[title-max-length]
+line-length = 72
+
+# title-trailing-punctuation (T3) is on by default and bans a final period.
+[body-max-line-length]
+line-length = 100
+
+[contrib-title-conventional-commits]
+types = feat,fix,docs,style,refactor,perf,test,build,ci,chore,revert

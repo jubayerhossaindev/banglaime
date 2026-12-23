@@ -19,7 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <cstring>
+#include <limits>
 #include <vector>
 
 namespace suborno::app {
@@ -259,13 +259,16 @@ void SyncTypeWindow::CopyIpToClipboard() {
 
   bool transferredOwnership = false;
   HGLOBAL clipboardMemory = nullptr;
-  if (EmptyClipboard()) {
+  // The guard keeps (size + 1) * sizeof(wchar_t) from wrapping size_t, so
+  // the allocation below is exactly large enough for the string plus its
+  // terminating null, which c_str() guarantees is present.
+  if (EmptyClipboard() && localIp_.size() < std::numeric_limits<size_t>::max() / sizeof(wchar_t)) {
     const size_t bytes = (localIp_.size() + 1U) * sizeof(wchar_t);
     clipboardMemory = GlobalAlloc(GMEM_MOVEABLE, bytes);
     if (clipboardMemory) {
       void *destination = GlobalLock(clipboardMemory);
       if (destination) {
-        std::memcpy(destination, localIp_.c_str(), bytes);
+        std::copy_n(localIp_.c_str(), localIp_.size() + 1U, static_cast<wchar_t *>(destination));
         // A zero return is the normal fully-unlocked state. The allocation
         // remains ours until SetClipboardData successfully transfers ownership.
         GlobalUnlock(clipboardMemory);

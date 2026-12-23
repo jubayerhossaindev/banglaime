@@ -23,4 +23,3 @@ Checkout-এ একই Bangla IME-এর দুইটি পৃথক native imp
 - **Verified:** ১৪ ডিসেম্বরের inventory-তে 218 source/config/resource/document files: 113 tracked, 105 untracked (generated `build/` বাদে)। Root CMake, presets, VS projects, scripts, installer, docs, CI ও assets enumerated.
 - **Not Verified:** legacy `.vcxproj`/`.vbproj` Windows build; missing binary dependency-সহ VB runtime; current worktree CI run.
 - **Risk:** Git working tree audit-এর আগে থেকেই dirty ছিল। Implementation isolated worktree-তে চলছে; original checkout untouched.
-

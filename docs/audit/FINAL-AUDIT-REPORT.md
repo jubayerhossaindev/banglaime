@@ -41,4 +41,3 @@ Recommended architecture is a **modular monolith** with selective Clean/Hexagona
 At audit time, recursive inventory found 218 non-build files, 113 tracked + 105 untracked. Prior Linux evidence: Release and direct tests passed, portable layouts 2/2, coverage CTest passed; ASan had 23/24 due timing bound, with no memory finding. Earlier GitHub run 49281838462 passed on commit 521c2e3, not the current dirty snapshot. Windows/MSVC/SDK, legacy VCX/VB builds, COM runtime, installer, managed/native integration and signing are **Not Verified** for the current state.
 
 The audit itself does not claim per-line review of all 218 files or security certification. Findings cite inspected project/source/build references; remaining validation is explicitly in roadmap.
-

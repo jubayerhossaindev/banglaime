@@ -90,7 +90,7 @@ licence file; sources include a private book collection and news text
 of unrecorded licence). Neither may be copied into shipped data.
 
 Rules: every shipped table carries its provenance file; attribution
-for CC BY material goes in `LICENSES/THIRD_PARTY_NOTICES.md`; a source
+for CC BY material goes in `docs/THIRD_PARTY_NOTICES.md`; a source
 whose licence cannot be verified at its primary location does not
 enter the build. CC BY-SA-derived tables live in their own directory
 with their own licence marking, so the C++ code stays

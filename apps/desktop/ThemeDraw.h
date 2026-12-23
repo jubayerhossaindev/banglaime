@@ -13,6 +13,7 @@
 
 #include <string>
 #include <string_view>
+#include <strsafe.h>
 
 #include "Theme.h"
 
@@ -31,7 +32,7 @@ inline const wchar_t *BanglaUiFace() {
   static const wchar_t *face = []() -> const wchar_t * {
     LOGFONTW lf{};
     lf.lfCharSet = DEFAULT_CHARSET;
-    lstrcpynW(lf.lfFaceName, L"Noto Sans Bengali", LF_FACESIZE);
+    StringCchCopyW(lf.lfFaceName, ARRAYSIZE(lf.lfFaceName), L"Noto Sans Bengali");
     bool found = false;
     HDC dc = GetDC(nullptr);
     if (dc != nullptr) {

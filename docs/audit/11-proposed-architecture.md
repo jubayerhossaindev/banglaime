@@ -32,4 +32,3 @@ Current product already has native `Suborno.exe`; it is the default UI recommend
 ## Deliberately excluded
 
 No microservices, runtime layout plugins, C++ modules, C++/CLI bridge, duplicate CMake/MSBuild native graph, or mandatory dependency manager. These add compatibility/supply-chain costs without an evidenced requirement.
-

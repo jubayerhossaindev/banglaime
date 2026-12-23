@@ -5,6 +5,8 @@
 #include "WfstModel.h"
 #include "test_framework.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -31,12 +33,8 @@ void MakeEngine(SuggestionEngine &engine) {
 }
 
 bool Contains(const std::vector<Suggestion> &suggestions, const std::string &text) {
-  for (const Suggestion &item : suggestions) {
-    if (item.text == text) {
-      return true;
-    }
-  }
-  return false;
+  return std::ranges::any_of(suggestions,
+                             [&text](const Suggestion &item) { return item.text == text; });
 }
 
 } // namespace
@@ -142,12 +140,40 @@ SUBORNO_TEST(SuggestionEngine, TransducerDecodeIsFrequencyRanked) {
 
 SUBORNO_TEST(WeightedTransducer, EpsilonArcsAndNBestOrder) {
   WeightedTransducer transducer(0);
-  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{0, 1, 'a', "আ", 0.5, {}}));
-  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{0, 2, '\0', "", 0.1, {}}));
-  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{2, 3, 'a', "অ", 0.1, {}}));
+  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{
+      .from = 0,
+      .to = 1,
+      .input = 'a',
+      .output = "আ",
+      .weight = 0.5,
+      .inputText = {},
+  }));
+  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{
+      .from = 0,
+      .to = 2,
+      .input = '\0',
+      .output = "",
+      .weight = 0.1,
+      .inputText = {},
+  }));
+  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{
+      .from = 2,
+      .to = 3,
+      .input = 'a',
+      .output = "অ",
+      .weight = 0.1,
+      .inputText = {},
+  }));
   EXPECT_TRUE(transducer.SetFinal(1, 0.0));
   EXPECT_TRUE(transducer.SetFinal(3, 0.0));
-  EXPECT_FALSE(transducer.AddArc(WeightedTransducer::Arc{0, 1, 'a', "x", -1.0, {}}));
+  EXPECT_FALSE(transducer.AddArc(WeightedTransducer::Arc{
+      .from = 0,
+      .to = 1,
+      .input = 'a',
+      .output = "x",
+      .weight = -1.0,
+      .inputText = {},
+  }));
 
   const std::vector<Suggestion> decoded = transducer.Decode("a", 6);
   EXPECT_EQ(decoded.size(), std::size_t{2});
@@ -158,13 +184,16 @@ SUBORNO_TEST(WeightedTransducer, EpsilonArcsAndNBestOrder) {
 SUBORNO_TEST(SuggestionEngine, AddEntryMergesDuplicates) {
   SuggestionEngine engine;
   MakeEngine(engine);
-  EXPECT_TRUE(engine.AddLexiconEntry(LexiconEntry{"ami", "আমি", 100}));
+  EXPECT_TRUE(
+      engine.AddLexiconEntry(LexiconEntry{.roman = "ami", .bangla = "আমি", .frequency = 100}));
   EXPECT_EQ(engine.LexiconSize(), std::size_t{13});
-  EXPECT_TRUE(engine.AddLexiconEntry(LexiconEntry{"tumi", "তুমি", 800}));
+  EXPECT_TRUE(
+      engine.AddLexiconEntry(LexiconEntry{.roman = "tumi", .bangla = "তুমি", .frequency = 800}));
   EXPECT_EQ(engine.LexiconSize(), std::size_t{14});
   const std::vector<Suggestion> tumi = engine.Complete("tum", 6);
   EXPECT_EQ(tumi.front().text, "তুমি");
-  EXPECT_FALSE(engine.AddLexiconEntry(LexiconEntry{"bad key", "খারাপ", 1}));
+  EXPECT_FALSE(
+      engine.AddLexiconEntry(LexiconEntry{.roman = "bad key", .bangla = "খারাপ", .frequency = 1}));
 }
 
 SUBORNO_TEST(JointSequenceModel, TrainAndDecodeSeenAndUnseenCombinations) {
@@ -227,7 +256,9 @@ SUBORNO_TEST(SuggestionEngine, LexiconPackRoundTripAndCorruption) {
 
   // Corruption and truncation are rejected atomically.
   std::string corrupt = pack;
-  corrupt[corrupt.size() / 2] = static_cast<char>(corrupt[corrupt.size() / 2] ^ 0x5a);
+  const std::size_t corruptIndex = corrupt.size() / 2;
+  corrupt[corruptIndex] = static_cast<char>(
+      static_cast<unsigned int>(static_cast<unsigned char>(corrupt[corruptIndex])) ^ 0x5aU);
   EXPECT_FALSE(restored.LoadLexiconPack(corrupt));
   EXPECT_EQ(restored.LexiconSize(), engine.LexiconSize());
   EXPECT_FALSE(restored.LoadLexiconPack(pack.substr(0, pack.size() - 3)));

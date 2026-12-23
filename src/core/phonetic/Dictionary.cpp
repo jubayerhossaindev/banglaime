@@ -4,14 +4,21 @@
 #include "Dictionary.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <iterator>
 #include <mutex>
 #include <optional>
+#include <shared_mutex>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace suborno::engine {
 namespace {
@@ -92,18 +99,18 @@ void AppendUtf8(std::string &out, char32_t codePoint) {
   }
   // Continuation bytes are filled from the least significant end, so the
   // lead byte is the only one that depends on the encoded length.
-  char tail[3];
+  std::array<char, 3> tail{};
   int tailLength = 0;
   std::uint32_t rest = bits;
   // Each extra continuation byte leaves fewer bits for the lead byte:
   // five, then four, then three. Keep peeling while the remainder is
   // too wide for the lead byte that the current length would use.
-  constexpr std::uint32_t kLeadCapacity[] = {0x80U, 0x20U, 0x10U};
+  constexpr std::array<std::uint32_t, 3> kLeadCapacity = {0x80U, 0x20U, 0x10U};
   while (tailLength < 3 && rest >= kLeadCapacity[tailLength]) {
     tail[tailLength++] = static_cast<char>(0x80U | (rest & 0x3FU));
     rest >>= 6U;
   }
-  constexpr std::uint32_t kLeadMarks[] = {0U, 0xC0U, 0xE0U, 0xF0U};
+  constexpr std::array<std::uint32_t, 4> kLeadMarks = {0U, 0xC0U, 0xE0U, 0xF0U};
   out.push_back(static_cast<char>(kLeadMarks[tailLength] | rest));
   while (tailLength > 0) {
     out.push_back(tail[--tailLength]);
@@ -261,7 +268,7 @@ std::vector<std::string> SortedKeysOf(const RuleTable &rules) {
   for (const auto &rule : rules) {
     keys.push_back(rule.first);
   }
-  std::sort(keys.begin(), keys.end());
+  std::ranges::sort(keys);
   return keys;
 }
 
@@ -327,7 +334,7 @@ bool AutoCorrectDictionary::ResolveAutoCorrect(std::string_view input, std::stri
 void AutoCorrectDictionary::SetEntry(std::string key, std::string value) {
   const std::unique_lock lock(gate_);
   if (!table_.contains(key)) {
-    const auto slot = std::lower_bound(keyIndex_.begin(), keyIndex_.end(), key);
+    const auto slot = std::ranges::lower_bound(keyIndex_, key);
     keyIndex_.insert(slot, key);
   }
   table_.insert_or_assign(std::move(key), std::move(value));
@@ -345,9 +352,8 @@ std::vector<std::string> AutoCorrectDictionary::FindKeysWithPrefix(std::string_v
   // sorted index. Rank pointers into that stretch and copy only the
   // winners, so a wide prefix does not allocate a string per match.
   std::vector<const std::string *> ranked;
-  auto at = std::lower_bound(
-      keyIndex_.begin(), keyIndex_.end(), prefix,
-      [](const std::string &key, std::string_view value) { return std::string_view(key) < value; });
+  auto at = std::ranges::lower_bound(keyIndex_, prefix, {},
+                                     [](const std::string &key) { return std::string_view(key); });
   for (; at != keyIndex_.end() && at->starts_with(prefix); ++at) {
     if (at->size() > prefix.size()) {
       ranked.push_back(&*at);
@@ -364,7 +370,7 @@ std::vector<std::string> AutoCorrectDictionary::FindKeysWithPrefix(std::string_v
                       ranked.end(), closerFirst);
     ranked.resize(maxResults);
   } else {
-    std::sort(ranked.begin(), ranked.end(), closerFirst);
+    std::ranges::sort(ranked, closerFirst);
   }
   matches.reserve(ranked.size());
   for (const std::string *key : ranked) {

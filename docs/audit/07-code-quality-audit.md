@@ -19,4 +19,3 @@
 ## Recommendation
 
 One canonical CMake graph, narrow public engine headers, localized OS adapters, warnings-as-errors in supported builds, clang-format/clang-tidy CI, and direct regression tests. Keep legacy source preserved until Windows parity comparison; don't bulk-rename or suppress warnings to force a green build.
-

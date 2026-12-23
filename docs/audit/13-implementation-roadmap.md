@@ -17,4 +17,3 @@
 - Do not delete duplicate dictionaries/MIM or old source files until old batch scripts, `.vcxproj`, VB `.resx` and install paths no longer reference them.
 - Windows Debug/Release, COM registration/rollback, app E2E, installer and uninstall must pass before calling a Windows-only move verified.
 - If the build requires unavailable proprietary/untracked binary, mark **Not Verified** rather than silently replacing it.
-

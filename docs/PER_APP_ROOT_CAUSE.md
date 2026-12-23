@@ -16,11 +16,11 @@
 - ব্যবহারকারীর PC-তে "প্রতি app-এর জন্য আলাদা input method" (technical: Local/per-thread scope) চালু। নতুন thread-এর default runtime assertion দিয়ে প্রমাণ করতে হবে।
 - CI runner-এ এটা বন্ধ ছিল, তাই CI pass হলেও PC-তে fail — CI ফাঁক।
 - Hypothesis (target-thread evidence ছাড়া প্রমাণিত নয়): Explorer thread-এ Suborno আগে থেকেই active ছিল, তাই rename কাজ করত; নতুন Notepad/WordPad/Chrome thread US keyboard দিয়ে শুরু হতো। Video-তে বাংলা/Roman output দেখা যায়, কিন্তু শুধু video থেকে active TSF profile-এর identity নিশ্চিত হয় না — নিচের evidence table দরকার।
-- Microsoft Learn: `SPI_SETTHREADLOCALINPUTSETTINGS` TRUE হলে Local (per-thread) scope — https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow
+- Microsoft Learn: `SPI_SETTHREADLOCALINPUTSETTINGS` TRUE হলে Local (per-thread) scope — <https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow>
 
 ## কারণ ২: TIP-কে ভুলভাবে HKL হিসেবে পরিচালনা করা
 
-- Microsoft Learn অনুযায়ী text service-এর `TF_INPUTPROCESSORPROFILE::hkl` NULL — https://learn.microsoft.com/en-us/windows/win32/api/msctf/ns-msctf-tf_inputprocessorprofile । এই NULL নিজে কোনো error নয়, প্রত্যাশিত।
+- Microsoft Learn অনুযায়ী text service-এর `TF_INPUTPROCESSORPROFILE::hkl` NULL — <https://learn.microsoft.com/en-us/windows/win32/api/msctf/ns-msctf-tf_inputprocessorprofile> । এই NULL নিজে কোনো error নয়, প্রত্যাশিত।
 - ভুল ছিল: code `hkl` পড়ে NULL পেয়ে সঠিক TSF activation path-এ না গিয়ে function থেকে return করত (activation request `WM_INPUTLANGCHANGEREQUEST` পাঠানো হতো না, আর সেই message দিয়ে TIP activate-ও হয় না)।
 - তাই অন্য app thread-এ Suborno কখনো activate হতো না।
 
@@ -36,8 +36,8 @@
 
 ## Fix (PR #57)
 
-- Installation ও default selection আলাদা (Mozc-inspired sequence; Mozc নিজে single-profile string দুই API-তেই দিয়ে তারপর `FORPROCESS | FORSESSION` activation করে, Suborno-র complete captured classic LANGID/KLID/TIP list নিজস্ব adaptation, আলাদা preservation/regression testing লাগে): `InstallLayoutOrTip(classicList, 0)` দিয়ে complete captured classic LANGID/KLID/TIP configuration install, তারপর `SetDefaultLayoutOrTip(exactSubornoProfile, 0)` দিয়ে default নির্বাচন। একাধিক profile-সহ list-এ `ILOT_DEFPROFILE` দিলে কোন item default হবে Microsoft document করে না, তাই ordering assumption ব্যবহার হয় না — https://learn.microsoft.com/en-us/windows/win32/tsf/installlayoutortip
-- Format `0x0409:{CLSID}{ProfileGUID}`; IME guidance: https://learn.microsoft.com/en-us/windows/apps/develop/input/input-method-editor-requirements — format ঠিক হলেই identity প্রমাণিত নয়: registered LANGID `0x0409`, CLSID ও ProfileGUID code-এর constant থেকেই বসে এবং CI registration assert দিয়ে যাচাই হয়।
+- Installation ও default selection আলাদা (Mozc-inspired sequence; Mozc নিজে single-profile string দুই API-তেই দিয়ে তারপর `FORPROCESS | FORSESSION` activation করে, Suborno-র complete captured classic LANGID/KLID/TIP list নিজস্ব adaptation, আলাদা preservation/regression testing লাগে): `InstallLayoutOrTip(classicList, 0)` দিয়ে complete captured classic LANGID/KLID/TIP configuration install, তারপর `SetDefaultLayoutOrTip(exactSubornoProfile, 0)` দিয়ে default নির্বাচন। একাধিক profile-সহ list-এ `ILOT_DEFPROFILE` দিলে কোন item default হবে Microsoft document করে না, তাই ordering assumption ব্যবহার হয় না — <https://learn.microsoft.com/en-us/windows/win32/tsf/installlayoutortip>
+- Format `0x0409:{CLSID}{ProfileGUID}`; IME guidance: <https://learn.microsoft.com/en-us/windows/apps/develop/input/input-method-editor-requirements> — format ঠিক হলেই identity প্রমাণিত নয়: registered LANGID `0x0409`, CLSID ও ProfileGUID code-এর constant থেকেই বসে এবং CI registration assert দিয়ে যাচাই হয়।
 - `input.dll` System32 full path থেকে load; already-default হলে rewrite নয় (`EnumEnabledLayoutOrTip` যাচাই)।
 - App startup-এ default TIP যাচাই (installer অন্য account-এ চললেও ঠিক হয়)।
 - Suborno default করার আগে আগের default item (`HKCU\Software\Suborno\PreviousDefaultInputMethod`) ও classic LANGID/KLID/TIP enumerated configuration (`PreviousInputConfiguration`, REG_MULTI_SZ — শুধু backup serialization format; `InstallLayoutOrTip`-এর documented input semicolon-separated item list, backup থেকে সেই format তৈরি করে পাঠানো হয়) একবার capture; capture সম্ভব না হলে বা `LOT_DEFAULT` ambiguous হলে rewrite abort। Enumeration-এর প্রতিটি TIP আলাদা `IsEnabledLanguageProfile` (CLSID/LANGID/ProfileGUID) দিয়ে যাচাই হয়, keyboard layout আলাদাভাবে; enumerated কিন্তু enabled নয় এমন IME অন্ধভাবে reinstall হয় না। Rewrite হয় complete intended list (verified আগের item + Suborno) এক call-এ, partial list নয়; পরে `LOT_DEFAULT` exact identity readback + প্রতিটি আগের item preservation যাচাই, হারালে complete list আবার rebuild (একটা item আলাদা পাঠানো নয়)। Snapshot অবস্থা আলাদা করে: (ক) classic LANGID/KLID/TIP snapshot — capture হয়; (খ) Windows 8+ BCP-47 language-list snapshot — আলাদা representation, এখনো capture/verified নয়; (গ) transient profile preservation — পরীক্ষা বাকি; (ঘ) uninstall restoration — classic অংশ restore হয়, BCP-47 অংশ pending। তাই snapshot এখন **partially verified**, `Complete Snapshot` verified দাবি করা হয় না। Uninstall-এ captured সব item re-install করে captured default restore; capture না থাকলে/সেই item আর enable করা না গেলে US layout `0x0409:0x00000409` শুধু documented exceptional recovery, প্রকৃত restore নয় (`--restore-default-input`)।
@@ -91,8 +91,8 @@
 ### Windows 11-এ indicator নেই, Windows 10-এ আছে — কেন (২০২৬-১২-২২ পর্যবেক্ষণ)
 
 - পর্যবেক্ষণ: Windows 11-এ taskbar ENG indicator দেখা যায়নি, Windows 10-এ দেখা গেছে। এটি Windows version-এর নিশ্চিত নিয়ম নয়; Suborno code দুই জায়গায় আলাদা নয় — পার্থক্য Windows Shell (Explorer taskbar)-এর implementation, user setting, আর enabled input method তালিকায়।
-- দুটি আলাদা surface: (ক) modern taskbar Input Indicator / Input Switcher, (খ) legacy desktop Language Bar। Microsoft-এর নথি অনুযায়ী `SPI_SETSYSTEMLANGUAGEBAR` শুধু legacy language bar চালু/বন্ধ করে, Input Switcher-এ এর কোনো প্রভাব নেই — https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow
-- সম্ভাব্য ব্যাখ্যা (evidence ছাড়া চূড়ান্ত নয়): Windows 11-এ legacy desktop language bar চালু + `ShowStatus=3` (Hidden) থাকলে modern Input Indicator চাপা পড়ে, তাই ENG দেখা যায় না। Windows 10-এ Input Indicator আলাদা system-icon setting; পুরনো Shell legacy Hidden সত্ত্বেও ENG দেখাতে পারে, বিশেষ করে US keyboard + Suborno — দুটি input method enabled থাকলে। Microsoft Support অনুযায়ী দুই বা তার বেশি keyboard layout enabled হলে language bar সাধারণত আসে; hidden থাকলে বা একটিমাত্র layout থাকলে দেখা যায় না — https://support.microsoft.com/en-us/topic/1c2242c0-fe15-4bc3-99bc-535de6f4f258
+- দুটি আলাদা surface: (ক) modern taskbar Input Indicator / Input Switcher, (খ) legacy desktop Language Bar। Microsoft-এর নথি অনুযায়ী `SPI_SETSYSTEMLANGUAGEBAR` শুধু legacy language bar চালু/বন্ধ করে, Input Switcher-এ এর কোনো প্রভাব নেই — <https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow>
+- সম্ভাব্য ব্যাখ্যা (evidence ছাড়া চূড়ান্ত নয়): Windows 11-এ legacy desktop language bar চালু + `ShowStatus=3` (Hidden) থাকলে modern Input Indicator চাপা পড়ে, তাই ENG দেখা যায় না। Windows 10-এ Input Indicator আলাদা system-icon setting; পুরনো Shell legacy Hidden সত্ত্বেও ENG দেখাতে পারে, বিশেষ করে US keyboard + Suborno — দুটি input method enabled থাকলে। Microsoft Support অনুযায়ী দুই বা তার বেশি keyboard layout enabled হলে language bar সাধারণত আসে; hidden থাকলে বা একটিমাত্র layout থাকলে দেখা যায় না — <https://support.microsoft.com/en-us/topic/1c2242c0-fe15-4bc3-99bc-535de6f4f258>
 - Configuration পার্থক্যও কারণ হতে পারে: Windows 11 machine-এ Input Indicator toggle বন্ধ, desktop language bar চালু, অথবা কার্যত একটিমাত্র switchable item; Windows 10 PC-তে US + Suborno দুটোই enabled এবং indicator চালু। শুধু "Windows 10/11" নাম দিয়ে সিদ্ধান্ত নয় — build নম্বর, `ShowStatus`, legacy bar on/off, Input Indicator toggle, enabled input method তালিকা — এই snapshot ছাড়া কারণ প্রমাণিত নয়।
 - CI সতর্কতা: GitHub `windows-latest` = Windows Server 2025, `windows-2022` = Windows Server 2022 — কোনোটাই consumer Windows 11/10 নয়। Artifact video-তে indicator না থাকা consumer Windows 11-এর প্রমাণ নয়, আর Windows 10-এ ENG থাকলে সেই FAIL Windows 11/CI PASS দিয়ে ঢাকা যাবে না।
 - Acceptance: Windows 10 ও Windows 11 — দুটোতেই আলাদা করে আসল taskbar screenshot + উপরের setting snapshot লাগবে। একটিতে indicator থাকলে indicator requirement সেই version-এ FAIL হিসেবেই থাকবে।
@@ -136,7 +136,6 @@
 - নিষিদ্ধ পথ অপরিবর্তিত: `WM_INPUTLANGCHANGEREQUEST` দিয়ে TIP activate নয়, `hklSubstitute` identity নয়, `hkl == NULL`-এ return নয়, hook/injection নয়।
 - Indicator: legacy language bar লুকানো আর modern taskbar Input Indicator আলাদা; official নিশ্চয়তা নেই, আসল PC screenshot-ই প্রমাণ।
 - Acceptance: per-app TRUE readback, fresh Notepad/WordPad/Chrome/Explorer-এ exact বাংলা, English mode-এ Roman, পাঁচ layout-এ একই CLSID/ProfileGUID, restart persistence, uninstall restore — CI সবুজের পর আসল PC test-ই শেষ প্রমাণ।
-
 
 ## Status (আলাদা করে)
 
@@ -225,7 +224,6 @@
 - Treat CI, actual Windows-user acceptance and taskbar indicator acceptance as separate statuses.
 - Record all unresolved LANGID, Windows-version and configuration-preservation limitations explicitly.
 
-
 ## FINAL ARCHITECTURE CLARIFICATIONS
 
 ### 1. Separate installation and default selection
@@ -272,7 +270,6 @@ CI বাস্তবায়ন: per-app (per-thread Local) regression দু�
 - Real-PC typing: pending until human acceptance.
 
 উপরের "verified" শব্দগুলো CI/real-Windows evidence পাওয়ার পরই প্রযোজ্য; evidence ছাড়া প্রতিটি status pending/blocked হিসেবেই রিপোর্ট হবে। MD architecture ঠিক হওয়া, source implementation ঠিক হওয়া এবং আসল PC-তে typing সফল হওয়া তিনটি আলাদা acceptance milestone।
-
 
 ## FINAL REVIEW CORRECTIONS
 
@@ -322,10 +319,12 @@ Code: default selection is an installation preference applied until `DefaultTipC
 ## FINAL P0 CORRECTION — SESSION ACTIVATION AND INTERNAL LAYOUT SEPARATION
 
 ### Non-negotiable rule
+
 Ordinary internal layout selection MUST NEVER trigger TF_IPPMF_FORSESSION.
 The former `explicitSessionRepair` layout-selection instruction is rejected and removed from code and this document.
 
 ### Correct behavior
+
 1. Top Bar layout selection updates only the selected internal layout in HKCU.
 2. The configuration generation/version is updated.
 3. RegNotifyChangeKeyValue notifies active Suborno instances.
@@ -335,6 +334,7 @@ The former `explicitSessionRepair` layout-selection instruction is rejected and 
 7. No global TIP activation occurs during layout switching, mode switching, application startup or ordinary foreground changes.
 
 ### Session activation policy
+
 - TF_IPPMF_FORSESSION affects all threads on the current desktop.
 - It is NOT a target-application activation mechanism.
 - It MUST NOT be called automatically merely because an application reports OtherProfileActive.
@@ -343,11 +343,13 @@ The former `explicitSessionRepair` layout-selection instruction is rejected and 
 - Session-wide activation is isolated from all normal typing and layout-selection paths.
 
 ### Target application limitation
+
 Documented SetDefaultLayoutOrTip with SDLOT_APPLYTOCURRENTTHREAD applies on the calling thread, not an arbitrary foreground HWND's thread.
 TF_IPPMF_FORPROCESS targets the caller process; TF_IPPMF_FORSESSION targets all threads on the current desktop.
 Neither mechanism provides arbitrary foreground-application-only activation from the separate Top Bar process.
 
 ### Root-cause evidence terminology
+
 - Microsoft-confirmed: TIP hkl is NULL.
 - Source-confirmed: early-return defect, only after exact source file/function/line/commit evidence is attached (PENDING).
 - Runtime-confirmed: wrong active TIP, only after target-thread GetActiveProfile evidence (PENDING).
@@ -355,6 +357,7 @@ Neither mechanism provides arbitrary foreground-application-only activation from
 - hklSubstitute runtime KLID evidence must be recorded; never assume US.
 
 ### Configuration terminology
+
 Use "complete captured classic LANGID/KLID/TIP configuration" instead of "complete Windows input configuration" until BCP-47 and transient-profile preservation are fully verified. BCP-47 preservation remains a production blocker.
 
 ## FORENSIC — FALSE PASS CORRECTION (২০২৬-১২-২২ ১৮:৫৬ নির্দেশ)

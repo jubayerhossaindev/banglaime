@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
 """Prepare licence-filtered suggestion sources for build_suggestion_data.py.
 
 Downloads nothing. The caller supplies the two verified archives/files:

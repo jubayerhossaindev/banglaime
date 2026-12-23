@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
 #requires -Version 5.1
 param(
   [Parameter(Mandatory = $true)]
@@ -586,12 +588,12 @@ function Stop-EvidenceRecorder {
     -Arguments @("-hide_banner", "-y", "-i", $script:RawVideoPath, "-c", "copy",
       "-movflags", "+faststart", $script:VideoPath)
   if ($remux.exitCode -ne 0 -or -not (Test-Path -LiteralPath $script:VideoPath)) {
-    $reencode = Invoke-NativeTool -FilePath $ffmpegExe -StderrPath $convertLog `
+    $encodeFallback = Invoke-NativeTool -FilePath $ffmpegExe -StderrPath $convertLog `
       -AppendStderr `
       -Arguments @("-hide_banner", "-y", "-i", $script:RawVideoPath, "-c:v", "libx264",
         "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         $script:VideoPath)
-    if ($reencode.exitCode -ne 0) {
+    if ($encodeFallback.exitCode -ne 0) {
       throw "FFmpeg MKV to MP4 conversion failed; see ffmpeg-convert.log."
     }
   }

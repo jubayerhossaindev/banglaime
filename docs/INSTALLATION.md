@@ -7,9 +7,11 @@ Suborno registers exactly one TSF profile, `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E50
 ## Standard installation
 
 1. Verify the SHA-256 checksum supplied with the release:
+
    ```bat
    certutil -hashfile Suborno-Setup-x64.exe SHA256
    ```
+
 2. Run `Suborno-Setup-x64.exe`. UAC requests administrator privileges so the native 64-bit TSF/COM component can be registered machine-wide.
 3. Accept the **GNU GPL v3.0 or later** license.
 4. Optionally select **Create Desktop shortcut**.

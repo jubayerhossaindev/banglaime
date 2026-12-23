@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 #include "ImeEngine.h"
+#include "Types.h"
 #include "test_framework.h"
 
-#include <sstream>
 #include <string>
-#include <vector>
 
 using namespace suborno::engine;
 
 namespace {
-std::string ConvertSentenceWordByWord(ImeEngine &ime, const std::string &input) {
+std::string ConvertSentenceWordByWord(const ImeEngine &ime, const std::string &input) {
   std::string out;
   std::string token;
-  for (char c : input) {
+  for (const char c : input) {
     if (c == ' ') {
       if (!token.empty()) {
         out += ime.ConvertString(token, true);

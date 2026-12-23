@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 // Suborno's own test-only autocorrect stub (not upstream code).
 //
 // The remaining reference headers under tests/upstream_reference/ expect the
@@ -9,7 +10,8 @@
 // function signature only because the reference headers include/declare it
 // that way; it lives in tests/support/ so it is not mistaken for oracle
 // code, and it can be deleted together with the last reference header.
-#pragma once
+#ifndef SUBORNO_TESTS_SUPPORT_AUTO_CORRECT_MAP_HPP
+#define SUBORNO_TESTS_SUPPORT_AUTO_CORRECT_MAP_HPP
 
 #include <string>
 
@@ -17,3 +19,5 @@ inline bool getAutoCorrect(const std::string &input, std::string &output) {
   output = input;
   return false;
 }
+
+#endif // SUBORNO_TESTS_SUPPORT_AUTO_CORRECT_MAP_HPP

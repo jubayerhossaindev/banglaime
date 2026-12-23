@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
 
-#pragma once
+#ifndef SUBORNO_CORE_PHONETIC_IME_ENGINE_H
+#define SUBORNO_CORE_PHONETIC_IME_ENGINE_H
 
 #include <atomic>
 #include <cstddef>
@@ -122,8 +123,6 @@ private:
 
   SettingsState settings_;
   AutoCorrectDictionary dict_;
-  BornoPhonetic borno_;
-  AvroPhonetic avro_;
   KhiproEngine khipro_;
   std::unique_ptr<SuggestionEngine> suggestion_;
   JointSequenceModel wfst_;
@@ -136,3 +135,5 @@ private:
 };
 
 } // namespace suborno::engine
+
+#endif // SUBORNO_CORE_PHONETIC_IME_ENGINE_H

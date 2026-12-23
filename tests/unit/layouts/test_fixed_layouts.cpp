@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 #include "FixedLayouts.h"
+#include "Types.h"
 #include "test_framework.h"
 
 using suborno::engine::FixedLayouts;

@@ -138,7 +138,7 @@ scripts\build_installer.bat
 
 ## Licence
 
-সুবর্ণ **GPL-3.0-or-later** licence-এ বিতরণ করা হয়। দেখুন [LICENSE](LICENSE) ও [third-party notices](LICENSES/THIRD_PARTY_NOTICES.md)।
+সুবর্ণ **GPL-3.0-or-later** licence-এ বিতরণ করা হয়। দেখুন [LICENSE](LICENSE) ও [third-party notices](docs/THIRD_PARTY_NOTICES.md)।
 
 তৃতীয় পক্ষের অংশের attribution সংশ্লিষ্ট notice ফাইলে রাখা হয়েছে; clean-room পুনর্লিখন শেষ হওয়া অংশে নিজস্ব মালিকানা প্রযোজ্য।
 

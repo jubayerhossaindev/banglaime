@@ -18,6 +18,7 @@ Suborno registers its single TSF language profile (`...E501`) under Bangla (Bang
 ## Release acceptance
 
 A release is not fully Production Ready until:
+
 1. Windows x64 Release builds cleanly with warnings treated as errors.
 2. Linux and Windows C++23 test suites pass.
 3. COM exports, the single English (US) TSF profile (`...E501`, legacy GUIDs absent), and clean registration removal are verified.

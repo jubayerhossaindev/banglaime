@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 
 #include "KhiproEngine.h"
 
@@ -9,10 +10,11 @@
 
 namespace {
 bool ExpectEqual(const std::string &input, const std::string &expected,
-                 suborno::engine::KhiproEngine &engine) {
+                 const suborno::engine::KhiproEngine &engine) {
   const std::string actual = engine.Convert(input);
-  if (actual == expected)
+  if (actual == expected) {
     return true;
+  }
 
   std::cerr << "Khipro input '" << input << "': expected '" << expected << "', got '" << actual
             << "'.\n";
@@ -20,7 +22,7 @@ bool ExpectEqual(const std::string &input, const std::string &expected,
 }
 } // namespace
 
-int main(int argc, char **argv) {
+int main(int argc, char *const *argv) {
   if (argc != 2) {
     std::cerr << "Usage: khipro_port_tests <path-to-bn-khipro.mim>\n";
     return 2;

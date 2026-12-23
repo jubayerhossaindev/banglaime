@@ -1,5 +1,6 @@
 # Suborno IME (BanglaIME) — mécanique মেরামত ও যাচাই প্রতিবেদন
-# Suborno IME Complete Repair, Stability, Debugging & Verification Report
+
+## Suborno IME Complete Repair, Stability, Debugging & Verification Report
 
 লেখক: Cline (ফলেব সিনিয়র ইঞ্জিনিয়ারিং দল)
 তারিখ: ২০২৬-১২-১৬
@@ -12,22 +13,26 @@
 এই সংগ্রহে বাঙলাIME / সুবর্ণIME রেপোজিটরির সম্পূর্ণ রিপære করা হয়েছে এবং য验 가능한 ত্রুটিগুলি মেরামত করা হয়েছে। রেপোজিটরিটি একটি নেটিভ উইন্ডোজ বাঙলা ইনপুট মেথড (TSF টিপি) যা C++23, Win32 API এবং উইন্ডোজ টেক্সট পরিষেবা ফ্রেমওয়ার্কের উপর ভিত্তি করে তৈরি।
 
 ### তদন্তের পরিধি
+
 - সম্পূর্ণ রেপোজিটরি গ্র núcleおよび সোর্স কোড, বিল্ড কনফিগারেশন, টেস্ট, ইনস্টলার, সিএসআই ওয়ার্কফ্লো পর্যালোচনা করা হয়েছে।
 - পোর্টেবল C++23 টাইপিং エンジン (বর্ণo, অভারো, খিপ্রো, ন্যাশনাল, প্রবহট) লিনাক্সে gcc গুলো ব্যবহার করে কম্পাইল এবং টেস্ট করা হয়েছে।
 - উইন্ডোজ TSF/COM কোডের স্ট্যাটিক রিভিউ করা হয়েছে (নেটিভ উইন্ডোজ বিল্ডের এনভায়রনমেন্টে উপলব্ধ না থাকায় রানটাইম টেস্ট করা যায়নি)।
 
 ### মেরামতকৃত ত্রুটি
+
 ১. **Khipro ডিফারেনশিয়াল টেস্টের ভুল অ্যাসেট পাথ** — টেস্টটি অস্তিত্বহীন `resources/layouts/bn-khipro.mim` পড়ছে, যা নেই। সঠিক পথ হল `resources/layouts/phonetic/bn-khipro.mim`। ন cyclone। এখন ২৯ টেস্ট পাস, ০ ফেইল।
 ২. **ব্রকেন `scripts/run_tests.sh`** — স্ক্রিপ্টটি অস্তিত্বহীন `engine/include`, `engine/src/`, `tests/test_main.cpp` পথ ব্যবহার করছিল। সঠিক সোর্স পথ, টেস্ট ফ্রেমওয়ার্ক জেনারেশন এবং ইনclud paths যোগ করে স্ক্রিপ্টটি ঠিক করা হয়েছে। এখন সিটি prácticamente সফল।
 ৩. **COM এন্ট্রি পয়েন্ট এক্সপোর্ট না হওয়া (P0)** — `SubornoTSF.def` ফাইলে `DllGetClassObject`, `DllCanUnloadNow`, `DllRegisterServer`, `DllUnregisterServer`কে `PRIVATE` হিসাবে চিহ্নিত করা ছিল, যার অর্থ COM সার্ভারের এই_ENTRY পয়েন্টগুলো এক্সপোর্ট হয় না। এর ফলে regsvr32 এবং COM অ্যাক্টিভেশন ব্যর্থ হয়। `PRIVATE` শব্দ সরিয়ে দিয়ে এন্ট্রি পয়েন্টগুলো এক্সপোর্ট করা হয়েছে।
 ৪. **ইনস্টলারের ভুল কমেন্ট** — ইনস্টলার ম্যানিফেস্টে টিএসএফ প্রোফাইলকে "বাংলা (বাংলাদেশ) আইডেন্টিটি" বলা ছিল, বাস্তব میں এটি `0x0409` (ইংলিশ ইউএস) ব্যবহার করে। কমেন্টটি ঠিক করা হয়েছে যাতে ভাষা প্যাকের প্রয়োজনীয়তা লংঘন না করে।
 
 ### যাচাই
+
 - পোর্টেবল ইঞ্জিন + টেস্ট सूट gcc -std=c++23 -Wall -Wextra -Wpedantic -Werror দিয়ে ক্লিনলি কম্পাইল করা হয়েছে (কোনো ওয়ার্নিং নেই)।
 - সব ২৯ ইউনিট/ইন্টিগ্রেশন টেস্ট পাস করা হয়েছে।
 - অ্যাড্রেস স্যানিটাইজার (ASan) + অনডেফাইনড বিহেভিয়ার স্যানিটাইজার (UBSan) বিল্ডে ২৯ টেস্ট পাস, メমোরি এরর শূন্য।
 
 ### যা যাচাই করা যায়নি (ব্লকড)
+
 - নেটিভ উইন্ডোজ বিল্ড (এমএসভিসি/উইন্ডোজ সিডিকে/ইননো সেটআপ উপলব্ধ নেই)।
 - TSF রেজিস্ট্রেশন, অ্যাক্টিভেশন, কিবোর্ড ইভেন্ট প্রসেসিং, টেক্সট ইনসারশন (উইন্ডোজ রানটাইমে টেস্ট করা সম্ভব নয়)।
 - ডেস্কটপ অ্যাপ (সুবর্ণ.ইএক্সই), ইনস্টলার বিল্ড এবং ক্লিন/আপগ্রেড/আনইনস্টলেশন টেস্ট।
@@ -49,6 +54,7 @@
 | বিল্ড সিস্টেম | সিemaker উ不পলব্ধ (স্ব}|
 
 ### ন befolkত টুলস
+
 - সিemaker কম্পাইলার: উপলব্ধ নেই (সিemaker প্রিসেট ব্যবহার করা যায়নি)
 - এমএসভিসি (msvc): উপলব্ধ নেই (লিনাক্সে)
 - উইন্ডোজ এসডিকে: উপলব্ধ নেই
@@ -63,6 +69,7 @@
 বেসলাইন সেটআপের আগে গিট স্ট্যাটাস পরিষ্কার ছিল (কোনো অকমিট করা পরিবর্তন নেই)। সর্বশেষ কমিট: `359379b merge: integrate C++23 architecture and TSF lifecycle modernization`।
 
 ### বেসলাইন টেস্ট (gcc -std=c++23)
+
 - পাস: ২৮
 - ফেইল: ১ — `Khipro::DifferentialAgainstPinnedUpstreamKeySpace` (অস্তিত্বহীন `resources/layouts/bn-khipro.mim` পড়ার কারণে)
 - পোর্টেবল ইঞ্জিনের সব সোর্স ফাইল -Wall -Wextra -Wpedantic -Werror দিয়ে ক্লিনলি কম্পাইল করা গিয়েছিল (কোনো ওয়ার্নিং নেই)
@@ -85,6 +92,7 @@
 ## 5. виконিত মেরামত
 
 ### রিপেয়ার ১ — COM এন্ট্রি পয়েন্ট এক্সপোর্ট (P0)
+
 - **সমস্যা:** `SubornoTSF.def`-এ চারটি COM সার্ভার এন্ট্রি পয়েন্ট `PRIVATE` চিহ্নিত ছিল, ফলে এক্সপোর্ট হবে না। regsvr32-এ `DllRegisterServer`/`DllUnregisterServer` পাওয়া যাবে না এবং COM `CoGetClassObject`-এ `DllGetClassObject` পাওয়া যাবে না → টিএসএফ রেজিস্ট্রেশন এবং অ্যাক্টিভেশন পুরোপুরি ভেঙে পড়ে।
 - **সংশোধিত ফাইল:** `src/platform/windows/tsf/SubornoTSF.def`
 - **స當:** `PRIVATE` কিওয়ার্ড সরিয়ে ডিফল্ট এক্সপোর্টে ফিরিয়ে আনা হয়েছে।
@@ -92,6 +100,7 @@
 - **যাচাই:** কোড রিভিউ (লিনাক্সে এমএসভিসি বিল্ড অসম্ভব)। gcc-এ `.def` ফাইলটি কম্পাইল되지 않ে, তাই নেটিভ বিল্ডে যাচাই ব্লকড।
 
 ### রিপেয়ার ২ — Khipro ডিফারেনশিয়াল টেস্ট পাথ (P1)
+
 - **সমস্যা:** `tests/unit/phonetic/test_khipro_upstream_differential.cpp`-এ `AssetPath("layouts/bn-khipro.mim")` লেখা था, কিন্তু ফাইলটি `resources/layouts/bn-khipro.mim`-এ নেই। সঠিক ফাইল `resources/layouts/phonetic/bn-khipro.mim`। ফলস্বরূপ আপস্ট্রিম ইঞ্জিন খালি স্পেক পেয়ে সব ইনপুটের জন্য খালি আউটপুট দিচ্ছিল এবং টেস্ট ফেইল করছিল।
 - **সংশোধিত ফাইল:** `tests/unit/phonetic/test_khipro_upstream_differential.cpp`
 - **స当:** পাথ পরিবর্তন করে `"layouts/phonetic/bn-khipro.mim"` করা হয়েছে, যা `test_khipro.cpp`-এর ব্যবহৃত পথের সাথে মিলে যায়।
@@ -99,6 +108,7 @@
 - **যাচাই:** টেস্ট রানের পর পাস=২৯, ফেইল=০ ( আগে ২৮ পাস, ১ ফেইল)।
 
 ### রিপেয়ার ৩ — বিল্ড টেস্ট স্ক্রিপ্ট ঠিক করা (P1)
+
 - **সমস্যা:** `scripts/run_tests.sh` অস্তিত্বহীন `engine/include`, `engine/src/Unicode.cpp` ইত্যাদি পথ এবং `tests/test_main.cpp` ব্যবহার করছিল যা জেনারেটেড ফাইল। সিটি ফেইল করত।
 - **সংশোধিত ফাইল:** `scripts/run_tests.sh`
 - **స当:** স্ক্রিপ্টটি লিখে দিয়ে সঠিক সোর্স পথ (`src/core/...`), টেস্ট পath (`tests/unit/...`, `tests/upstream_reference/...`), টেস্ট ফ্রেমওয়ার্ক (`test_framework.h`/`test_main.cpp` জেনারেশন) এবং সঠিক include ডিরেক্টরি যোগ করা হয়েছে।
@@ -106,6 +116,7 @@
 - **যাচাই:** `bash scripts/run_tests.sh` সফল — পাস=২৯, ফেইল=০, এক্সিট কোড ০।
 
 ### রিপেয়ার ৪ — ইনস্টলার কমেন্ট (P3)
+
 - **সমস্যা:** ইনস্টলারে ভুল কমেন্ট ছিল যে টিএসএফ প্রোফাইল "বাংলা (বাংলাদেশ) আইডেন্টিটি" ব্যবহার করে, যা ভাষা-প্যাকের প্রয়োজনীয়তা লংঘনের implication ধারণ করে।
 - **সংশোধিত ফাইল:** `installer/windows/suborno_installer.iss`
 - **స当:** কমেন্ট পরিবর্তন করে ইంగলিশ (ইউএস) `0x0409` আইডেন্টিটি এবং কোনো বাংলা ভাষা প্যাক নেই—টскому সত্যি করে ফেলা হয়েছে।
@@ -116,31 +127,38 @@
 ## 6. আর্কিটেকচার এবং TSF অਡিট
 
 ### COM রেজিস্ট্রেশন
+
 - CLSID `{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}`, আপার্টমেন্ট মডেল, `0x0409` ইংলিশ ইউএস।
 - `Register.cpp`-এ `RegisterServer`, `UnregisterServer`, `RegisterProfiles`, `UnregisterProfiles`, `RegisterCategories`, `UnregisterCategories` লাগিшко लागे scheint।
 - **মूल 두ष:** `.def`-এ `PRIVATE` চিহ্নিত চারটি এন্ট্রি পয়েন্ট এক্সপোর্ট হবে না → COM সার্ভার অকার্যকর। ঠিক করা হয়েছে।
 
 ### TSF লাইফসাইকেল
+
 - `SubornoTSF` `ActivateEx`/`Deactivate` সিঙ্কбеллে সিঙ্ক এবং সোর্স এডভাইজ/অডভাইজ কমব্যাক্টুলি করে। পজিটিভ।
 -бориود/deactivate রিপিটেবল। রিসোর্স লিকের কোনো স্পষ্ট লক্ষণ নেই কোড রিভিউতে।
 - **ইউনিকিত:** উইন্ডোজ রানটাইমে যাচাই করা যায়নি।
 
 ### কিবোর্ড ইভেন্ট প্রসেসিং
+
 - `OnTestKeyDown`/`OnKeyDown`-এボরনো ফোনেটিক, অভারো ইত্যাদি লਾਉটের মজবুত হ্যান্ডলিং।
 - ইংলিশ পাস-থ্রু (IME নিষ্ক্রিয় হওয়াとき) — কোড স্ট্রাকচার অনুযায়ী সঠিক মনে হলেও রানটাইমে যাচাই ব্লকড।
 
 ### কম্পোজিশন এবং টেক্সট ইনসারশন
+
 - `ITfEditSession`, `SetCompositionText`, `InsertTextAtSelection` ব্যবহার করে সঠিক TSF এডিট সেশন প্যাটার্ন।
 - বাকস্পেস, কমিট, ক্যানসেল হ্যান্ডলার উপস্থিত।
 
 ### ಯूनিকোড
+
 - `Unicode.h`/`Unicode.cpp` Utf8/Utf16/Utf32 কনভারসiyon। টেস্ট পাস।
 
 ### থ্রেডিং এবং মেমোরি
+
 - `g_cs` ক্রিটিক্যাল সেকশন, `Interlocked` রেফারেন্স কাউন্টিং, `SafeRelease`।
 - ASan/UBSan বিল্ডে কোনো মেমোরি এরর নেই (২৯ টেস্ট পাস)।
 
 ### ভাষা প্রোফাইল
+
 - `static_assert(TEXTSERVICE_LANGID == 0x0409)` — সব প্রোফাইল ইংলিশ ইউএস।
 - রিপোজিটরিতে `0x0845` (বাংলা বাংলাদেশ) রেফারেন্স খুঁজে পাওয়া যায়নি। প্রয়োজনমতো ব 분리।
 
@@ -180,20 +198,25 @@
 ## 9. বিল্ড এবং ইনস্টলার
 
 ### ডিবাগ / রিলিজ বিল্ড
+
 - লিনাক্সে সিemaker অনুপস্থিত থাকায় সিemaker বিল্ড রান করা যায়নি।
 - gcc -std=c++23 দিয়ে পোর্টেবল ইঞ্জিন + টেস্ট सूट ক্লিনলি কম্পাইল করা গিয়েছে (ডেবাগ মোডে -O0 এবং ASan/ UBSan-এও)।
 
 ### এক্সিকিউটেবল আউটপুট
+
 - সুবর্ণ.ইএক্সই এবং সুবর্ণটিএসএফ.ডিএলএল শুধুমাত্র উইন্ডোজে এমএসভিসি দিয়ে বিল্ড করা যায়। লিনাক্সে বিল্ড করা যায়নি।
 
 ### ইনস্টলার আউটপুট
+
 - `installer/windows/suborno_installer.iss` থাকলেও ইননো সেটআপ ৬ উপলব্ধ নেই, তাই ইনস্টলার বিল্ড করা যায়নি।
 
 ### রানটাইম ডিপেনডেন্সি
+
 - পোর্টেবল ইঞ্জিনের কোনো এক্সটার্নাল ডিপেন্ডেন্সি নেই (vcpkg.json ডিপেন্ডেন্সি লিস্ট খালি)।
 - CMakeLists.txt-এ `/MT` (স্ট্যাটিক CRT) ব্যবহার করা হয়েছে, তাই এমএসভিসি রানটাইম ড relève ডೀ এলএল রিকয়ারমেন্ট নেই।__(উইন্ডোজে ভেরিফাই করা যায়নি)
 
 ### ক্লিন ইনস্টলেশন / আপগ্রেড / আনইনস্টলেশন
+
 - ব্লকড (উইন্ডোজ + ইননো সেটআপ প্রয়োজন)।
 
 ---
@@ -222,6 +245,7 @@
 এই নির্দেশনাগুলি রেপোজিটরির আসলেetikストেরcmd স্ক্রিপ্ট এবং সিemaker প্রিসেট ব্যবহার করে। নেটিভ উইন্ডোজ এনভায়রনমেন্টে এমএসভিসি ডেভেলপার কমান্ড প্রম্পট থেকে রান করতে হবে।
 
 ### ক্লিন বিল্ড (উইন্ডোজ x64 রিলিজ, স্ট্যাটিক CRT)
+
 ```bat
 rem يتطلب: CMake, MSVC x64, Windows SDK, Ninja, Inno Setup 6
 cd /d C:\path\to\repo
@@ -231,11 +255,13 @@ cmake --build --preset windows-x64-release --parallel
 ```
 
 ### টেস্ট এক্সিকিউশন (উইন্ডোজ)
+
 ```bat
 ctest --test-dir build\windows-msvc-release --output-on-failure --verbose
 ```
 
 ### ডিবাগ এক্সিকিউশন
+
 ```bat
 cmake --fresh --preset windows-x64-debug
 cmake --build --preset windows-x64-debug --parallel
@@ -243,23 +269,27 @@ ctest --test-dir build\windows-msvc-debug --output-on-failure
 ```
 
 ### লিনাক্সে পোর্টেবল ইঞ্জিন টেস্ট (গ대가 직접)
+
 ```bash
 # প্রয়োজন: g++, C++23 সাপোর্ট
 bash scripts/run_tests.sh
 ```
 
 ### ইনস্টলার বিল্ড (উইন্ডোজ)
+
 ```bat
 scripts\build_installer.bat
 # আউটপুট: dist\installer\Suborno-Setup-x64.exe
 ```
 
 ### スタডিং/অ্যাসেট যাচাই (স্ট্যাটিক CRT)
+
 ```bat
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\windows\verify_static_crt.ps1 -DumpBinPath "dumpbin.exe" -BinaryDirectory "dist\staging-x64"
 ```
 
 ### ক্লিন ইনস্টলেশন → আপগ্রেড → আনইনস্টলেশন (উইন্ডোজ)
+
 ```powershell
 # ইনস্টল (সাইলেন্ট)
 $installer = "dist\installer\Suborno-Setup-x64.exe"
@@ -272,6 +302,7 @@ Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXE
 ```
 
 ### টিএসএফ অনরেজিস্টার ফেইলيوشার টেস্ট (সিআই-অনলি)
+
 ```bat
 cmake --build build\win-x64-release --target SubornoTSFFailureTest suborno_tsf_unregister_failure_test --parallel
 build\win-x64-release\suborno_tsf_unregister_failure_test.exe build\win-x64-release\SubornoTSFFailureTest.dll

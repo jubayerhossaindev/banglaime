@@ -6,11 +6,12 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
+#include "Dictionary.h"
 #include "Unicode.h"
 
 namespace suborno::engine {
@@ -27,7 +28,7 @@ constexpr std::string_view kRiSign = "\xE0\xA7\x83";        // ৃ
 
 // What a recognised key sequence does when it is rendered. The kind also
 // fixes the rendering context the following token starts from.
-enum class Kind {
+enum class Kind : std::uint8_t {
   Symbol,      // anusvara / khanda-ta / candrabindu / visarga style marks
   Digit,       // Bengali digits, optionally after a decimal point
   Punctuation, // danda, taka sign and friends
@@ -42,7 +43,7 @@ enum class Kind {
 
 struct Entry {
   std::string_view key;
-  Kind kind;
+  Kind kind = Kind::Symbol;
   // Rendered text. For Vowel this is the independent letter; for Phola
   // the letter used inside a cluster.
   std::string_view text;
@@ -54,7 +55,7 @@ struct Entry {
 // be found with binary search. A sequence that plays two roles (for
 // example "y" as both a consonant and a phola former) appears once, with
 // the role that wins during rendering and the other form in `alternate`.
-constexpr std::array<Entry, 305> kEntries{{
+constexpr auto kEntries = std::to_array<Entry>({
     {.key = "$", .kind = Kind::Punctuation, .text = "৳", .alternate = ""},
     {.key = "$$", .kind = Kind::Punctuation, .text = "$", .alternate = ""},
     {.key = "$%", .kind = Kind::Punctuation, .text = "₹", .alternate = ""},
@@ -360,7 +361,7 @@ constexpr std::array<Entry, 305> kEntries{{
     {.key = "xx", .kind = Kind::Symbol, .text = "ঁ", .alternate = ""},
     {.key = "y", .kind = Kind::Phola, .text = "য", .alternate = "য়"},
     {.key = "z", .kind = Kind::Phola, .text = "য", .alternate = "য"},
-}};
+});
 
 constexpr std::size_t kLongestKey = [] {
   std::size_t longest = 0;
@@ -372,9 +373,7 @@ constexpr std::size_t kLongestKey = [] {
 static_assert(kLongestKey == 5);
 
 const Entry *Find(std::string_view key) {
-  const auto it = std::lower_bound(
-      kEntries.begin(), kEntries.end(), key,
-      [](const Entry &entry, std::string_view wanted) { return entry.key < wanted; });
+  const auto *const it = std::ranges::lower_bound(kEntries, key, {}, &Entry::key);
   return (it != kEntries.end() && it->key == key) ? &*it : nullptr;
 }
 
@@ -386,7 +385,7 @@ std::string FoldCase(std::string_view input) {
   constexpr std::string_view kCaseSensitive = "aAoOiIuUdDgGjJnNrRsStTyYzZhHxX";
   std::string folded(input);
   for (char &c : folded) {
-    if (c >= 'A' && c <= 'Z' && kCaseSensitive.find(c) == std::string_view::npos) {
+    if (c >= 'A' && c <= 'Z' && !kCaseSensitive.contains(c)) {
       c = static_cast<char>(c - 'A' + 'a');
     }
   }
@@ -428,7 +427,7 @@ std::vector<std::string_view> SplitTokens(std::string_view text) {
 // The rendering context left behind by the previous token. It decides,
 // for instance, whether a vowel becomes a dependent sign, an
 // independent letter, or nothing at all.
-enum class Context { WordStart, Consonant, Vowel, Symbol, Other };
+enum class Context : std::uint8_t { WordStart, Consonant, Vowel, Symbol, Other };
 
 bool IsClusterLetter(const Entry *entry) {
   // Letters that can head a cluster for the য-ফলা joiner rule. "z" is
@@ -600,7 +599,7 @@ std::string RenderSegment(std::string_view input) {
 } // namespace
 
 std::string BornoPhonetic::Convert(std::string_view input, const AutoCorrectDictionary *dict,
-                                   bool autoCorrectEnabled) const {
+                                   bool autoCorrectEnabled) {
   std::string result;
   std::string pending(input);
 

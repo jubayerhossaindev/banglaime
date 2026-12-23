@@ -86,7 +86,7 @@ std::wstring GetUserSubornoDir() {
 // rollback restores exactly what was there before, even if a value was
 // persisted with an unexpected type.
 struct SettingsEntry {
-  const wchar_t *name;
+  const wchar_t *name = nullptr;
   std::variant<DWORD, std::wstring> value;
 };
 
@@ -256,21 +256,21 @@ SettingsState SettingsStore::Load() {
   // General tab
   readBool(L"RememberLastLayout", st.rememberLastLayout);
   readBool(L"HideLanguageIndicator", st.hideLanguageIndicator);
-  if (key.QueryDword(L"StartAs", dw) == ERROR_SUCCESS) {
+  if (key.QueryDword(L"StartAs", dw) == ERROR_SUCCESS && dw <= 2U) {
     st.startAs = static_cast<StartAsMode>(dw);
   }
-  if (key.QueryDword(L"SwitchingMode", dw) == ERROR_SUCCESS) {
+  if (key.QueryDword(L"SwitchingMode", dw) == ERROR_SUCCESS && dw <= 1U) {
     st.switchingMode = static_cast<SwitchingMode>(dw);
   }
 
   // Interface tab
-  if (key.QueryDword(L"Theme", dw) == ERROR_SUCCESS) {
+  if (key.QueryDword(L"Theme", dw) == ERROR_SUCCESS && dw <= 9U) {
     st.theme = static_cast<ThemeId>(dw);
   }
   readBool(L"ShowCandidateWindow", st.showCandidateWindow);
   readBool(L"NextWordPrediction", st.nextWordPrediction);
   readBool(L"SuggestionCandidates", st.suggestionCandidates);
-  if (key.QueryDword(L"Orientation", dw) == ERROR_SUCCESS) {
+  if (key.QueryDword(L"Orientation", dw) == ERROR_SUCCESS && dw <= 1U) {
     st.orientation = static_cast<CandidateOrientation>(dw);
   }
   readBool(L"FixedHeight", st.fixedHeight);
@@ -288,7 +288,7 @@ SettingsState SettingsStore::Load() {
   readInt(L"IdleTimeSeconds", st.idleTimeSeconds);
 
   // Input tab
-  if (key.QueryDword(L"LayoutShortcut", dw) == ERROR_SUCCESS) {
+  if (key.QueryDword(L"LayoutShortcut", dw) == ERROR_SUCCESS && dw <= 9U) {
     st.layoutShortcut = static_cast<LayoutShortcut>(dw);
   }
   readBool(L"DisableEncodingShortcut", st.disableEncodingShortcut);

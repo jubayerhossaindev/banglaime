@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
 root = true
 
 [*]
@@ -6,14 +8,56 @@ end_of_line = lf
 insert_final_newline = true
 trim_trailing_whitespace = true
 
-[*.{c,cc,cpp,cxx,h,hpp,cmake,txt,yml,yaml,json,md}]
+# indent_size is only pinned where no dedicated formatter owns alignment.
+# Where clang-format / cmake-format / markdown list rules align continuation
+# lines, the indent is deliberately NOT a multiple of 2 (e.g. clang-format
+# aligns string literals after the opening bracket), so pinning
+# indent_size there makes editorconfig-checker fight the real formatter.
+[*.{yml,yaml,json}]
 indent_style = space
 indent_size = 2
 
+# clang-format owns C++ indentation and alignment (see .clang-format).
+[*.{c,cc,cpp,cxx,h,hpp}]
+indent_style = space
+indent_size = unset
+
+# cmake-format owns CMake indentation (see .cmake-format.py).
+[*.cmake]
+indent_style = space
+indent_size = unset
+
+[CMakeLists.txt]
+indent_style = space
+indent_size = unset
+
+# Markdown list indentation is not a multiple of 2; trailing spaces are
+# meaningful (hard line breaks).
 [*.md]
+indent_style = space
+indent_size = unset
 trim_trailing_whitespace = false
 
+# Windows scripts/installer: CRLF in the working tree (enforced on checkout
+# by .gitattributes eol=crlf, stored as LF in the repository). Alignment in
+# PowerShell/Inno Setup is not a multiple of 2.
 [*.{bat,cmd,ps1,iss}]
 end_of_line = crlf
 indent_style = space
-indent_size = 2
+indent_size = unset
+
+# This script contains non-ASCII text and must keep its UTF-8 BOM so
+# Windows PowerShell 5.1 reads it correctly.
+[tests/e2e/scripts/audit_native_surfaces.ps1]
+charset = utf-8-bom
+
+# Layout data files are byte-preserved inputs, not hand-formatted text:
+# trailing spaces can be part of a key mapping and the BOM is expected.
+[*.kbl]
+charset = utf-8-bom
+trim_trailing_whitespace = false
+insert_final_newline = false
+
+[*.mim]
+trim_trailing_whitespace = false
+insert_final_newline = false

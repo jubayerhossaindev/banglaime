@@ -11,7 +11,8 @@
 // settings format. They must never be renumbered; new values are appended
 // with fresh numbers instead.
 
-#pragma once
+#ifndef SUBORNO_CORE_COMMON_TYPES_H
+#define SUBORNO_CORE_COMMON_TYPES_H
 
 #include <algorithm>
 #include <array>
@@ -26,7 +27,7 @@ namespace suborno::engine {
 // Which keyboard layout produces Bangla text. The gaps in the numbering are
 // historical: retired layouts keep their numbers reserved so that an old
 // settings file can never be misread as a different layout.
-enum class LayoutId : uint32_t {
+enum class LayoutId : std::uint8_t {
   BornoPhonetic = 1, // Roman-letter phonetic typing, Borno flavour
   Khipro = 2,        // Fixed layout
   AvroPhonetic = 3,  // Roman-letter phonetic typing, Avro flavour
@@ -36,13 +37,13 @@ enum class LayoutId : uint32_t {
 
 // Order in which a pre-base vowel sign (kar) is keyed relative to its
 // consonant in the fixed layouts.
-enum class TypingStyle : uint32_t {
+enum class TypingStyle : std::uint8_t {
   Normal = 0,      // Consonant first, then the kar (Unicode logical order)
   Traditional = 1, // Kar keyed before its consonant, as on a typewriter
 };
 
 // Colour scheme for the candidate window and the floating topbar.
-enum class ThemeId : uint32_t {
+enum class ThemeId : std::uint8_t {
   Default = 0,
   Air = 1,
   Blue = 2,
@@ -56,7 +57,7 @@ enum class ThemeId : uint32_t {
 };
 
 // Input mode the IME starts in when a session begins.
-enum class StartAsMode : uint32_t {
+enum class StartAsMode : std::uint8_t {
   LastState = 0, // Whatever mode was active when the session last ended
   English = 1,
   Bangla = 2,
@@ -65,19 +66,19 @@ enum class StartAsMode : uint32_t {
 // Whether the Bangla/English toggle is shared by every application or kept
 // separately per application. Persisted for compatibility; see
 // ClampSettings, which always normalises this to Global.
-enum class SwitchingMode : uint32_t {
+enum class SwitchingMode : std::uint8_t {
   PerApp = 0,
   Global = 1,
 };
 
 // Direction in which the candidate list grows.
-enum class CandidateOrientation : uint32_t {
+enum class CandidateOrientation : std::uint8_t {
   Vertical = 0,
   Horizontal = 1,
 };
 
 // Key combination the user can assign to cycle through the enabled layouts.
-enum class LayoutShortcut : uint32_t {
+enum class LayoutShortcut : std::uint8_t {
   F1 = 0,
   F2 = 1,
   F3 = 2,
@@ -184,24 +185,24 @@ constexpr const char *LabelFor(const std::array<std::pair<Enum, const char *>, C
 } // namespace detail
 
 inline const char *LayoutDisplayName(LayoutId id) noexcept {
-  constexpr std::array<std::pair<LayoutId, const char *>, 5> kNames{{
+  constexpr auto kNames = std::to_array<std::pair<LayoutId, const char *>>({
       {LayoutId::BornoPhonetic, "Borno Phonetic"},
       {LayoutId::AvroPhonetic, "Avro Phonetic"},
       {LayoutId::Khipro, "Khipro"},
       {LayoutId::National, "National (Jatiyo)"},
       {LayoutId::Probhat, "Probhat"},
-  }};
+  });
   return detail::LabelFor(kNames, id, "Borno Phonetic");
 }
 
 inline const char *LayoutShortName(LayoutId id) noexcept {
-  constexpr std::array<std::pair<LayoutId, const char *>, 5> kNames{{
+  constexpr auto kNames = std::to_array<std::pair<LayoutId, const char *>>({
       {LayoutId::BornoPhonetic, "Borno"},
       {LayoutId::AvroPhonetic, "Avro"},
       {LayoutId::Khipro, "Khipro"},
       {LayoutId::National, "National"},
       {LayoutId::Probhat, "Probhat"},
-  }};
+  });
   return detail::LabelFor(kNames, id, "Borno");
 }
 
@@ -288,7 +289,7 @@ inline void ClampSettings(SettingsState &st) noexcept {
   std::vector<LayoutId> kept;
   kept.reserve(st.enabledLayouts.size());
   for (const LayoutId layout : st.enabledLayouts) {
-    const bool alreadyKept = std::find(kept.begin(), kept.end(), layout) != kept.end();
+    const bool alreadyKept = std::ranges::find(kept, layout) != kept.end();
     if (detail::IsKnownLayout(layout) && !alreadyKept) {
       kept.push_back(layout);
     }
@@ -298,8 +299,8 @@ inline void ClampSettings(SettingsState &st) noexcept {
   }
   st.enabledLayouts = std::move(kept);
 
-  const bool currentIsEnabled = std::find(st.enabledLayouts.begin(), st.enabledLayouts.end(),
-                                          st.currentLayout) != st.enabledLayouts.end();
+  const bool currentIsEnabled =
+      std::ranges::find(st.enabledLayouts, st.currentLayout) != st.enabledLayouts.end();
   if (!currentIsEnabled) {
     st.currentLayout = st.enabledLayouts.front();
   }
@@ -320,3 +321,5 @@ inline void ClampSettings(SettingsState &st) noexcept {
 }
 
 } // namespace suborno::engine
+
+#endif // SUBORNO_CORE_COMMON_TYPES_H

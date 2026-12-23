@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 #include "UsQwertyKey.h"
 #include "test_framework.h"
+
+#include <cstdint>
 
 namespace {
 char Key(std::uint32_t vk, bool shift = false, bool caps = false) {

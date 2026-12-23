@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 #include "Unicode.h"
 #include "test_framework.h"
+
+#include <cstddef>
+#include <string>
 
 namespace u = suborno::engine::unicode;
 
@@ -48,7 +52,7 @@ SUBORNO_TEST(Unicode, NormalizeNuktaFormsToNfc) {
 SUBORNO_TEST(Unicode, GraphemeClustersAndConjuncts) {
   // "ক্ষমা" = [ক্ষ] [মা] -> 2 grapheme clusters despite 5 code points
   const std::string word = "ক্ষমা";
-  EXPECT_EQ(u::CountGraphemeClustersUtf8(word), size_t(2));
+  EXPECT_EQ(u::CountGraphemeClustersUtf8(word), std::size_t{2});
 
   std::string editable = word;
   EXPECT_TRUE(u::PopLastGraphemeClusterUtf8(editable));
@@ -58,5 +62,5 @@ SUBORNO_TEST(Unicode, GraphemeClustersAndConjuncts) {
 
   // "র‍্যাব" (র + ZWJ + ্ + য + া + ব) -> 2 clusters: [র‍্যা] [ব]
   const std::string ryab = "র\u200D্যাব";
-  EXPECT_EQ(u::CountGraphemeClustersUtf8(ryab), size_t(2));
+  EXPECT_EQ(u::CountGraphemeClustersUtf8(ryab), std::size_t{2});
 }

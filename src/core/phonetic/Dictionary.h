@@ -1,7 +1,8 @@
 // Copyright (C) 2026 Jubayer Hossain
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#pragma once
+#ifndef SUBORNO_CORE_PHONETIC_DICTIONARY_H
+#define SUBORNO_CORE_PHONETIC_DICTIONARY_H
 
 #include <cstddef>
 #include <shared_mutex>
@@ -74,3 +75,5 @@ private:
 };
 
 } // namespace suborno::engine
+
+#endif // SUBORNO_CORE_PHONETIC_DICTIONARY_H

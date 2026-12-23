@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Syft SBOM configuration — Suborno IME
+# Generates SPDX 2.3 JSON + CycloneDX JSON. See docs/sbom.md
+source:
+  name: suborno-ime
+  version: 1.0.8
+output:
+  - spdx-json=dist/sbom/sbom.spdx.json
+  - cyclonedx-json=dist/sbom/sbom.cyclonedx.json
+exclude:
+  - "./build/**"
+  - "./dist/**"
+  - "./.git/**"

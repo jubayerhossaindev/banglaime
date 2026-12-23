@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
 """Build Suborno suggestion data from licence-verified sources.
 
 Inputs are deliberately explicit; this tool downloads nothing and bundles

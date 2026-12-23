@@ -11,11 +11,13 @@
 #include <array>
 #include <bitset>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "Types.h"
 #include "Unicode.h"
 
 namespace suborno::engine {
@@ -43,7 +45,7 @@ struct Binding {
   std::u32string_view text;
 };
 
-constexpr std::array<Binding, 98> kNationalBindings = {{
+constexpr auto kNationalBindings = std::to_array<Binding>({
     {.keys = "\"", .text = U"`"}, {.keys = "$", .text = U"৳"},         {.keys = "&", .text = U"ঁ"},
     {.keys = "0", .text = U"০"},  {.keys = "1", .text = U"১"},         {.keys = "2", .text = U"২"},
     {.keys = "3", .text = U"৩"},  {.keys = "4", .text = U"৪"},         {.keys = "5", .text = U"৫"},
@@ -77,9 +79,9 @@ constexpr std::array<Binding, 98> kNationalBindings = {{
     {.keys = "v", .text = U"র"},  {.keys = "vZ", .text = U"র\u200D্য"}, {.keys = "w", .text = U"য"},
     {.keys = "x", .text = U"ও"},  {.keys = "y", .text = U"চ"},         {.keys = "z", .text = U"্র"},
     {.keys = "|", .text = U"ঃ"},  {.keys = "~", .text = U"“"},
-}};
+});
 
-constexpr std::array<Binding, 82> kProbhatBindings = {{
+constexpr auto kProbhatBindings = std::to_array<Binding>({
     {.keys = "\"", .text = U"”"}, {.keys = "$", .text = U"৳"},      {.keys = "&", .text = U"ঁ"},
     {.keys = "/", .text = U"্"},   {.keys = "/,", .text = U"ঋ"},     {.keys = "/[", .text = U"এ"},
     {.keys = "/a", .text = U"আ"}, {.keys = "/e", .text = U"ঈ"},     {.keys = "/i", .text = U"ই"},
@@ -108,13 +110,13 @@ constexpr std::array<Binding, 82> kProbhatBindings = {{
     {.keys = "x", .text = U"শ"},  {.keys = "y", .text = U"এ"},      {.keys = "z", .text = U"য়"},
     {.keys = "{", .text = U"ৈ"},  {.keys = "|", .text = U"\uE001"}, {.keys = "}", .text = U"ৌ"},
     {.keys = "~", .text = U"“"},
-}};
+});
 
 // A single emitted code point plus the key sequence that produced it. The
 // origin matters: a few passes only fire for glyphs that came from specific
 // keys, not for identical glyphs produced some other way.
 struct Glyph {
-  char32_t codePoint;
+  char32_t codePoint = U'\0';
   std::string_view origin;
 };
 
@@ -123,7 +125,7 @@ using Glyphs = std::vector<Glyph>;
 // Which layout is being converted; the two differ in bindings, in the keys
 // that count as "already a consonant" for the reordering passes, and in one
 // extra sign swap that only National performs.
-enum class Layout { National, Probhat };
+enum class Layout : std::uint8_t { National, Probhat };
 
 // The set of single keys a pass treats specially, as a compile-time bitmask.
 consteval std::bitset<128> KeySet(std::string_view keys) {

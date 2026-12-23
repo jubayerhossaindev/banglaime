@@ -23,4 +23,3 @@ Observed earlier: Release CTest pass, direct suite 24/24, standalone portable la
 ## Quality gates to add
 
 `clang-format --dry-run --Werror`, clang-tidy on canonical native sources, sanitizer job isolated from performance measurement, one root CTest discoverable suite, .NET build only if managed app is retained, and Windows clean-install/upgrade/uninstall/typing tests.
-

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 // Native Restart Manager helper used for in-place Suborno upgrades/replacements.
 // It fails closed when an active process still maps a Suborno TSF DLL. During
 // explicit uninstall (--rename-dlls-for-uninstall) it moves each already
@@ -741,14 +742,32 @@ std::vector<std::wstring> CapturedPreviousInputConfiguration() {
           ERROR_SUCCESS &&
       type == REG_MULTI_SZ && bytes > sizeof(wchar_t) && bytes <= 64 * 1024) {
     std::vector<wchar_t> buffer(bytes / sizeof(wchar_t) + 1, L'\0');
+    DWORD returnedBytes = bytes;
     if (RegQueryValueExW(key, L"PreviousInputConfiguration", nullptr, &type,
-                         reinterpret_cast<BYTE *>(buffer.data()), &bytes) == ERROR_SUCCESS) {
-      for (const wchar_t *p = buffer.data(); *p != L'\0'; p += std::wcslen(p) + 1) {
-        std::wstring value(p);
+                         reinterpret_cast<BYTE *>(buffer.data()), &returnedBytes) ==
+            ERROR_SUCCESS &&
+        type == REG_MULTI_SZ && returnedBytes <= bytes) {
+      // Parse strictly inside the byte count the second query actually
+      // returned: the value may have changed between the two queries, and a
+      // malformed or tampered REG_MULTI_SZ is not guaranteed to be
+      // double-null terminated. Scanning with wcslen() would rely on the
+      // spare zero-initialized element past the data instead of an explicit
+      // end bound. A trailing fragment without its own null terminator
+      // inside the returned bytes is incomplete, so it is discarded rather
+      // than trusted as an item; complete items before it are still kept.
+      // An odd byte count likewise drops the incomplete final wchar_t.
+      const wchar_t *const end = buffer.data() + returnedBytes / sizeof(wchar_t);
+      for (const wchar_t *p = buffer.data(); p < end && *p != L'\0';) {
+        const wchar_t *const terminator = std::find(p, end, L'\0');
+        if (terminator == end) {
+          break;
+        }
+        std::wstring value(p, terminator);
         if (value.size() >= 8 && value.find_first_of(L"; \t\r\n") == std::wstring::npos &&
             value.find(L':') != std::wstring::npos) {
           items.push_back(value);
         }
+        p = terminator + 1;
       }
     }
   }

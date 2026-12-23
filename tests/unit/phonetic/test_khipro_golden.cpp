@@ -11,8 +11,11 @@
 #include "golden_digest.h"
 #include "test_framework.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <ios>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -23,7 +26,7 @@ namespace {
 // One digest per leading character of kAlphabet, in alphabet order.
 constexpr std::string_view kAlphabet =
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./;[]{}";
-constexpr std::uint64_t kExpectedDigests[] = {
+constexpr std::array<std::uint64_t, 69> kExpectedDigests = {
     0x81a05e61cc83c0c7ULL, 0xfe402f4091954242ULL, 0x8e1aeb412dc92b12ULL, 0x10ccfe530ce8f199ULL,
     0x7c0250b31b55f9b4ULL, 0x46b40dc6eb511477ULL, 0x3ff5480db5c71081ULL, 0x13a271dca2f6b2f5ULL,
     0x12a49e138163823dULL, 0x00db359b746c1223ULL, 0xa203cd9c8566b563ULL, 0xac1faea89915cbd1ULL,
@@ -47,7 +50,7 @@ constexpr std::uint64_t kExpectedDigests[] = {
 std::string ReadKhiproSpec() {
   std::ifstream file(suborno::test::AssetPath("layouts/phonetic/bn-khipro.mim"), std::ios::binary);
   EXPECT_TRUE(file.good());
-  return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
 suborno::engine::KhiproEngine LoadConverter() {
@@ -63,41 +66,43 @@ SUBORNO_TEST(Khipro, GoldenKeySpace) {
   const suborno::engine::KhiproEngine converter = LoadConverter();
   const std::size_t compared = suborno::test::ExpectGoldenKeySpace3(
       kAlphabet, [&converter](const std::string &input) { return converter.Convert(input); },
-      kExpectedDigests, "khipro");
+      kExpectedDigests.data(), "khipro");
   // 69 + 69^2 + 69^3: the full 1-3 character key space.
   EXPECT_EQ(compared, std::size_t{333339});
 }
 
 SUBORNO_TEST(Khipro, GoldenCommonWords) {
   const suborno::engine::KhiproEngine converter = LoadConverter();
-  constexpr std::pair<std::string_view, std::string_view> kCorpus[] = {
-      {"ami", "আমি"},
-      {"baxla", "বাংলা"},
-      {"bangla", "বাঙলা"},
-      {"kkh", "ক্ষ"},
-      {"kkh/", "কখ"},
-      {"k;kh", "কখ"},
-      {"kqqnf", "ক্ণ"},
-      {"kr", "ক্র"},
-      {"kz", "ক্য"},
-      {"rrk", "র্ক"},
-      {"rz", "র‍্য"},
-      {"desh", "দেশ"},
-      {"12345", "১২৩৪৫"},
-      {"t/", "ৎ"},
-      {".", "।"},
-      {" ", " "},
-      {"aami", "আআমি"},
-      {"bhalobasha", "বহালবাশা"},
-      {"shikkha", "শিক্ষা"},
-      {"kShoma", "কSহমা"},
-      {"jibon", "জিবন"},
-      {"protibad", "প্রতিবাদ"},
-      {"inputmethod", "ইনপুত্মেথদ"},
-      {"keyboard", "কেয়বআরদ"},
-      {"keyboard-layout", "কেয়বআরদ-লায়উত"},
-      {"ra/ka", "রাঁকা"},
-      {"khipro", "খিপ্র"},
+  constexpr std::array<std::pair<std::string_view, std::string_view>, 27> kCorpus = {
+      {
+          {"ami", "আমি"},
+          {"baxla", "বাংলা"},
+          {"bangla", "বাঙলা"},
+          {"kkh", "ক্ষ"},
+          {"kkh/", "কখ"},
+          {"k;kh", "কখ"},
+          {"kqqnf", "ক্ণ"},
+          {"kr", "ক্র"},
+          {"kz", "ক্য"},
+          {"rrk", "র্ক"},
+          {"rz", "র‍্য"},
+          {"desh", "দেশ"},
+          {"12345", "১২৩৪৫"},
+          {"t/", "ৎ"},
+          {".", "।"},
+          {" ", " "},
+          {"aami", "আআমি"},
+          {"bhalobasha", "বহালবাশা"},
+          {"shikkha", "শিক্ষা"},
+          {"kShoma", "কSহমা"},
+          {"jibon", "জিবন"},
+          {"protibad", "প্রতিবাদ"},
+          {"inputmethod", "ইনপুত্মেথদ"},
+          {"keyboard", "কেয়বআরদ"},
+          {"keyboard-layout", "কেয়বআরদ-লায়উত"},
+          {"ra/ka", "রাঁকা"},
+          {"khipro", "খিপ্র"},
+      },
   };
   for (const auto &[input, expected] : kCorpus) {
     EXPECT_EQ(converter.Convert(input), std::string(expected));

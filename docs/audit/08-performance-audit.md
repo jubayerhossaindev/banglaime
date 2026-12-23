@@ -19,4 +19,3 @@
 4. Preserve regression corpus and optimize only demonstrated hot paths.
 
 **Priority P2.** No performance rewrite is justified by current evidence.
-

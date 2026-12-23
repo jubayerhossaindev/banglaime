@@ -16,7 +16,8 @@
 // output changed for at least one input in that chunk. Review the
 // change, confirm it is intended, and only then re-pin the digest.
 
-#pragma once
+#ifndef SUBORNO_TESTS_GOLDEN_DIGEST_H
+#define SUBORNO_TESTS_GOLDEN_DIGEST_H
 
 #include "test_framework.h"
 
@@ -64,7 +65,7 @@ private:
 // against `expectedDigests`, which must hold one entry per alphabet
 // character, in alphabet order. Returns the total number of inputs.
 template <typename Convert>
-std::size_t ExpectGoldenKeySpace3(std::string_view alphabet, Convert &&convert,
+std::size_t ExpectGoldenKeySpace3(std::string_view alphabet, const Convert &convert,
                                   const std::uint64_t *expectedDigests, const char *label) {
   std::size_t total = 0;
   for (std::size_t index = 0; index < alphabet.size(); ++index) {
@@ -94,7 +95,7 @@ std::size_t ExpectGoldenKeySpace3(std::string_view alphabet, Convert &&convert,
 
 // Same contract as ExpectGoldenKeySpace3, for 1- and 2-character inputs.
 template <typename Convert>
-std::size_t ExpectGoldenKeySpace2(std::string_view alphabet, Convert &&convert,
+std::size_t ExpectGoldenKeySpace2(std::string_view alphabet, const Convert &convert,
                                   const std::uint64_t *expectedDigests, const char *label) {
   std::size_t total = 0;
   for (std::size_t index = 0; index < alphabet.size(); ++index) {
@@ -119,3 +120,5 @@ std::size_t ExpectGoldenKeySpace2(std::string_view alphabet, Convert &&convert,
 }
 
 } // namespace suborno::test
+
+#endif // SUBORNO_TESTS_GOLDEN_DIGEST_H

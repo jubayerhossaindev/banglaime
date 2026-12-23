@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Cppcheck suppressions for Suborno IME.
+#
+# Canonical invocation (from the repository root):
+#
+#   cppcheck --std=c++23 --platform=win64 --library=windows \
+#     -I src -I src/platform/windows -I apps/desktop \
+#     --suppressions-list=.cppcheck-suppressions \
+#     --error-exitcode=1 src apps
+#
+# Why --library=windows is required, and why there is deliberately NO
+# unknownMacro / syntaxError suppression in this file:
+#
+#   STDMETHODIMP, STDMETHODIMP_(type), IFACEMETHODIMP and
+#   IFACEMETHODIMP_(type) are Windows SDK macros (objbase.h), not project
+#   code. Without the Windows library configuration Cppcheck does not know
+#   them and reports, for example:
+#
+#     src/platform/windows/tsf/SubornoTSF.h:34: error: unknownMacro:
+#       ... If STDMETHODIMP_ is a macro then please configure it.
+#     src/platform/windows/tsf/languagebar/LanguageBar.h:30: error:
+#       unknownMacro: ... STDMETHODIMP_ ...
+#     apps/desktop/AccessibilityProvider.cpp:83: error: unknownMacro:
+#       ... IFACEMETHODIMP_ ...
+#
+#   windows.cfg shipped with Cppcheck already defines these macros
+#   (STDMETHODIMP -> "HRESULT STDMETHODCALLTYPE",
+#    STDMETHODIMP_(type) -> "type STDMETHODCALLTYPE", and the
+#    IFACEMETHODIMP equivalents), so --library=windows is the correct
+#   configuration. Suppressing unknownMacro instead would NOT fix
+#   anything: Cppcheck stops analysing a file it cannot parse, so the
+#   suppression would only hide the error while silently dropping those
+#   translation units from analysis. That is a weakening of the check and
+#   is explicitly not done here. The same applies to syntaxError: a real
+#   parse failure must stay visible.
+#
+#   The -I paths above are likewise part of the configuration, not
+#   optional: without them project headers such as tsf/Define.h are not
+#   found and macros they define (e.g. SUBORNO_VERSION_SHORT) are
+#   misreported as unknownMacro.
+#
+# Every suppression below is scoped to one finding id, one file and one
+# line, and carries the reason it is a proven false positive. If a line
+# moves, update the line number; do not widen an entry to a whole file or
+# drop the line. Run with --enable=information occasionally so that
+# unmatchedSuppression reports entries that no longer match anything and
+# can be deleted.
+#
+# 1. legacyUninitvar, Server.cpp: "steps" is a const array of function
+#    pointers with a brace initializer
+#    (UnregisterProfiles, UnregisterCategories, UnregisterServer) and is
+#    only read by the range-for below it. Reproduced with Cppcheck 2.22.0
+#    on a minimal example (const array of function pointers + range-for),
+#    so this is a Cppcheck false positive, not an uninitialized read.
+#    Remove this entry when Cppcheck no longer reports it.
+legacyUninitvar:src/platform/windows/tsf/Server.cpp:182
+#
+# 2. deallocuse + doubleFree, SyncTypeWindow.cpp: clipboardMemory is
+#    freed exactly once on every path. When SetClipboardData succeeds,
+#    ownership of the HGLOBAL transfers to the system and the code sets
+#    clipboardMemory = nullptr immediately, so the GlobalFree below is
+#    skipped; when allocation, locking or SetClipboardData fails, the
+#    memory is still owned here and GlobalFree runs once. Cppcheck does
+#    not model the conditional ownership transfer plus nullptr guard, so
+#    both findings are false positives. Remove these entries when
+#    Cppcheck models SetClipboardData ownership correctly.
+deallocuse:apps/desktop/SyncTypeWindow.cpp:283
+doubleFree:apps/desktop/SyncTypeWindow.cpp:284

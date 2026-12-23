@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
 
-#pragma once
+#ifndef SUBORNO_CORE_COMMON_US_QWERTY_KEY_H
+#define SUBORNO_CORE_COMMON_US_QWERTY_KEY_H
 
+#include <array>
 #include <cstdint>
 
 namespace suborno::engine {
@@ -26,7 +28,7 @@ constexpr char UsQwertyChar(std::uint32_t vk, bool shift, bool capsLock) noexcep
     return static_cast<char>((upper ? 'A' : 'a') + (vk - 0x41));
   }
   if (vk >= 0x30 && vk <= 0x39) { // VK_0..VK_9
-    constexpr char kShifted[] = ")!@#$%^&*(";
+    constexpr std::array<char, 10> kShifted{')', '!', '@', '#', '$', '%', '^', '&', '*', '('};
     return shift ? kShifted[vk - 0x30] : static_cast<char>('0' + (vk - 0x30));
   }
   switch (vk) {
@@ -58,3 +60,5 @@ constexpr char UsQwertyChar(std::uint32_t vk, bool shift, bool capsLock) noexcep
 }
 
 } // namespace suborno::engine
+
+#endif // SUBORNO_CORE_COMMON_US_QWERTY_KEY_H

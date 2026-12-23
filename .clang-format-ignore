@@ -1,2 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Upstream reference headers: not our code, do not reformat
 tests/upstream_reference/

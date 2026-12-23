@@ -6,21 +6,33 @@
 #include "Unicode.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <functional>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <queue>
-#include <set>
+#include <ranges>
+#include <shared_mutex>
+#include <span>
+#include <string>
+#include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace suborno::engine {
 namespace {
 
 constexpr std::size_t kMaxLexiconEntries = 2000000;
 constexpr std::size_t kMaxNextWordRows = 4000000;
-constexpr std::size_t kMaxTsvBytes = 64u * 1024u * 1024u;
+constexpr std::size_t kMaxTsvBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr std::size_t kMaxPrefixNodesVisited = 20000;
 
 bool IsRomanKeyChar(char c) {
@@ -62,15 +74,15 @@ bool IsValidWordUtf8(std::string_view text) {
     if (first < 0x80) {
       length = 1;
       codePoint = first;
-    } else if ((first & 0xE0) == 0xC0) {
+    } else if ((first & 0xE0U) == 0xC0U) {
       length = 2;
-      codePoint = first & 0x1F;
-    } else if ((first & 0xF0) == 0xE0) {
+      codePoint = first & 0x1FU;
+    } else if ((first & 0xF0U) == 0xE0U) {
       length = 3;
-      codePoint = first & 0x0F;
-    } else if ((first & 0xF8) == 0xF0) {
+      codePoint = first & 0x0FU;
+    } else if ((first & 0xF8U) == 0xF0U) {
       length = 4;
-      codePoint = first & 0x07;
+      codePoint = first & 0x07U;
     } else {
       return false;
     }
@@ -79,12 +91,20 @@ bool IsValidWordUtf8(std::string_view text) {
     }
     for (std::size_t j = 1; j < length; ++j) {
       const auto next = static_cast<unsigned char>(text[i + j]);
-      if ((next & 0xC0) != 0x80) {
+      if ((next & 0xC0U) != 0x80U) {
         return false;
       }
-      codePoint = (codePoint << 6) | (next & 0x3F);
+      codePoint = (codePoint << 6U) | (next & 0x3FU);
     }
-    const std::uint32_t minimum = length == 2 ? 0x80 : length == 3 ? 0x800 : 0x10000;
+    const std::uint32_t minimum = [length] {
+      if (length == 2) {
+        return 0x80U;
+      }
+      if (length == 3) {
+        return 0x800U;
+      }
+      return 0x10000U;
+    }();
     if (length > 1 && codePoint < minimum) {
       return false; // overlong encoding
     }
@@ -106,7 +126,7 @@ bool ParseCount(std::string_view text, std::uint32_t &value) {
     if (c < '0' || c > '9') {
       return false;
     }
-    parsed = parsed * 10 + static_cast<std::uint64_t>(c - '0');
+    parsed = (parsed * 10) + static_cast<std::uint64_t>(c - '0');
   }
   if (parsed == 0 || parsed > std::numeric_limits<std::uint32_t>::max()) {
     return false;
@@ -129,7 +149,7 @@ std::vector<std::string_view> SplitTabs(std::string_view line) {
   }
 }
 
-template <typename Fn> bool ForEachTsvLine(std::string_view tsv, Fn &&fn) {
+template <typename Fn> bool ForEachTsvLine(std::string_view tsv, Fn fn) {
   if (tsv.size() > kMaxTsvBytes) {
     return false;
   }
@@ -159,7 +179,7 @@ double FrequencyScore(std::uint32_t frequency) {
 }
 
 void SortSuggestions(std::vector<Suggestion> &suggestions, std::size_t maxResults) {
-  std::sort(suggestions.begin(), suggestions.end(), [](const Suggestion &a, const Suggestion &b) {
+  std::ranges::sort(suggestions, [](const Suggestion &a, const Suggestion &b) {
     if (a.score != b.score) {
       return a.score > b.score;
     }
@@ -192,7 +212,7 @@ bool WeightedTransducer::AddArc(Arc arc) {
                                       ? static_cast<unsigned char>(arc.input)
                                       : static_cast<unsigned char>(arc.inputText.front());
   const std::uint64_t key =
-      (static_cast<std::uint64_t>(static_cast<std::uint32_t>(arc.from)) << 8) | firstByte;
+      (static_cast<std::uint64_t>(static_cast<std::uint32_t>(arc.from)) << 8U) | firstByte;
   arcsByFromInput_[key].push_back(arcs_.size());
   arcs_.push_back(std::move(arc));
   return true;
@@ -201,8 +221,9 @@ bool WeightedTransducer::AddArc(Arc arc) {
 void WeightedTransducer::Finalize() {
   for (auto &[key, indices] : arcsByFromInput_) {
     (void)key;
-    std::sort(indices.begin(), indices.end(),
-              [this](std::size_t a, std::size_t b) { return arcs_[a].weight < arcs_[b].weight; });
+    std::ranges::sort(indices, [this](std::size_t a, std::size_t b) {
+      return arcs_[a].weight < arcs_[b].weight;
+    });
   }
 }
 
@@ -241,7 +262,7 @@ std::vector<Suggestion> WeightedTransducer::Decode(std::string_view input, std::
   arena.reserve(maxExpansions + 1);
   arena.push_back(PathNode{});
 
-  std::priority_queue<Path, std::vector<Path>, std::greater<Path>> queue;
+  std::priority_queue<Path, std::vector<Path>, std::greater<>> queue;
   queue.push(Path{.cost = 0.0, .position = 0, .state = startState_, .node = 0});
   // Bound re-visits of the same (position, state) so epsilon cycles and
   // highly ambiguous models terminate; keep enough visits for n-best.
@@ -258,8 +279,8 @@ std::vector<Suggestion> WeightedTransducer::Decode(std::string_view input, std::
       pieces.push_back(arena[static_cast<std::size_t>(current)].outputPiece);
     }
     std::string output;
-    for (auto it = pieces.rbegin(); it != pieces.rend(); ++it) {
-      output.append(*it);
+    for (const std::string_view piece : std::views::reverse(pieces)) {
+      output.append(piece);
     }
     return output;
   };
@@ -270,7 +291,7 @@ std::vector<Suggestion> WeightedTransducer::Decode(std::string_view input, std::
     ++expansions;
 
     const auto visitKey =
-        (static_cast<std::uint64_t>(path.position) << 32) ^ static_cast<std::uint32_t>(path.state);
+        (static_cast<std::uint64_t>(path.position) << 32U) ^ static_cast<std::uint32_t>(path.state);
     if (++visits[visitKey] > visitCap) {
       continue;
     }
@@ -291,7 +312,7 @@ std::vector<Suggestion> WeightedTransducer::Decode(std::string_view input, std::
 
     const auto tryArcs = [&](unsigned char firstByte) {
       const std::uint64_t key =
-          (static_cast<std::uint64_t>(static_cast<std::uint32_t>(path.state)) << 8) | firstByte;
+          (static_cast<std::uint64_t>(static_cast<std::uint32_t>(path.state)) << 8U) | firstByte;
       const auto arcsIt = arcsByFromInput_.find(key);
       if (arcsIt == arcsByFromInput_.end()) {
         return;
@@ -311,10 +332,12 @@ std::vector<Suggestion> WeightedTransducer::Decode(std::string_view input, std::
           nextPosition += 1;
         }
         arena.push_back(PathNode{.parent = path.node, .outputPiece = arc.output});
-        queue.push(Path{.cost = path.cost + arc.weight,
-                        .position = nextPosition,
-                        .state = arc.to,
-                        .node = static_cast<std::int32_t>(arena.size() - 1)});
+        queue.push(Path{
+            .cost = path.cost + arc.weight,
+            .position = nextPosition,
+            .state = arc.to,
+            .node = static_cast<std::int32_t>(arena.size() - 1),
+        });
       }
     };
     tryArcs(0);
@@ -350,14 +373,14 @@ std::vector<Suggestion> WeightedTransducer::DecodeBeam(std::string_view input,
 
   const auto arcsFor = [this](int state, unsigned char firstByte) {
     const std::uint64_t key =
-        (static_cast<std::uint64_t>(static_cast<std::uint32_t>(state)) << 8) | firstByte;
+        (static_cast<std::uint64_t>(static_cast<std::uint32_t>(state)) << 8U) | firstByte;
     const auto it = arcsByFromInput_.find(key);
     return it == arcsByFromInput_.end() ? nullptr : &it->second;
   };
 
   const auto pruneBucket = [&maxResults, beamWidth](std::vector<Hypothesis> &bucket) {
-    std::sort(bucket.begin(), bucket.end(),
-              [](const Hypothesis &a, const Hypothesis &b) { return a.cost < b.cost; });
+    std::ranges::sort(bucket,
+                      [](const Hypothesis &a, const Hypothesis &b) { return a.cost < b.cost; });
     std::unordered_map<int, std::size_t> perState;
     std::vector<Hypothesis> kept;
     kept.reserve(std::min(bucket.size(), beamWidth));
@@ -390,9 +413,11 @@ std::vector<Suggestion> WeightedTransducer::DecodeBeam(std::string_view input,
         for (const std::size_t arcIndex : *arcs) {
           const Arc &arc = arcs_[arcIndex];
           arena.push_back(PathNode{.parent = hypothesis.node, .outputPiece = arc.output});
-          bucket.push_back(Hypothesis{.cost = hypothesis.cost + arc.weight,
-                                      .state = arc.to,
-                                      .node = static_cast<std::int32_t>(arena.size() - 1)});
+          bucket.push_back(Hypothesis{
+              .cost = hypothesis.cost + arc.weight,
+              .state = arc.to,
+              .node = static_cast<std::int32_t>(arena.size() - 1),
+          });
           added = true;
         }
       }
@@ -433,10 +458,11 @@ std::vector<Suggestion> WeightedTransducer::DecodeBeam(std::string_view input,
         }
         ++expanded;
         arena.push_back(PathNode{.parent = hypothesis.node, .outputPiece = arc.output});
-        buckets[position + consumed].push_back(
-            Hypothesis{.cost = hypothesis.cost + arc.weight,
-                       .state = arc.to,
-                       .node = static_cast<std::int32_t>(arena.size() - 1)});
+        buckets[position + consumed].push_back(Hypothesis{
+            .cost = hypothesis.cost + arc.weight,
+            .state = arc.to,
+            .node = static_cast<std::int32_t>(arena.size() - 1),
+        });
       }
     }
   }
@@ -453,8 +479,8 @@ std::vector<Suggestion> WeightedTransducer::DecodeBeam(std::string_view input,
       pieces.push_back(arena[static_cast<std::size_t>(current)].outputPiece);
     }
     std::string output;
-    for (auto it = pieces.rbegin(); it != pieces.rend(); ++it) {
-      output.append(*it);
+    for (const std::string_view piece : std::views::reverse(pieces)) {
+      output.append(piece);
     }
     if (!output.empty() && emitted.insert(output).second) {
       results.push_back(
@@ -487,7 +513,7 @@ bool SuggestionEngine::LoadLexiconTsv(std::string_view tsv) {
     return false;
   }
 
-  std::unique_lock lock(gate_);
+  const std::unique_lock lock(gate_);
   mapped_.reset();
   entries_.clear();
   entryScores_.clear();
@@ -537,7 +563,7 @@ bool SuggestionEngine::LoadNextWordTsv(std::string_view tsv) {
     return false;
   }
 
-  std::unique_lock lock(gate_);
+  const std::unique_lock lock(gate_);
   bigrams_ = std::move(bigrams);
   trigrams_ = std::move(trigrams);
   return true;
@@ -551,9 +577,9 @@ bool SuggestionEngine::AddLexiconEntry(LexiconEntry entry) {
   }
   entry.roman = std::move(roman);
   entry.bangla = unicode::NormalizeNuktaFormsUtf8(entry.bangla);
-  std::unique_lock lock(gate_);
+  const std::unique_lock lock(gate_);
   if (entries_.size() >= kMaxLexiconEntries &&
-      entryIndex_.find(entry.roman + '\x1f' + entry.bangla) == entryIndex_.end()) {
+      !entryIndex_.contains(entry.roman + '\x1f' + entry.bangla)) {
     return false;
   }
   InsertEntryLocked(std::move(entry));
@@ -645,14 +671,14 @@ std::vector<Suggestion> SuggestionEngine::Complete(std::string_view romanPrefix,
   {
     std::shared_ptr<const MappedLexicon> mapped;
     {
-      std::shared_lock lock(gate_);
+      const std::shared_lock lock(gate_);
       mapped = mapped_;
     }
     if (mapped) {
       return MappedComplete(*mapped, prefix, maxResults);
     }
   }
-  std::shared_lock lock(gate_);
+  const std::shared_lock lock(gate_);
   const TrieNode *start = FindNodeLocked(prefix);
   if (start == nullptr) {
     return results;
@@ -684,7 +710,10 @@ std::vector<Suggestion> SuggestionEngine::Complete(std::string_view romanPrefix,
   };
   std::priority_queue<FrontierNode> frontier;
   frontier.push(FrontierNode{
-      .bestPossible = 1000.0 + start->subtreeBestScore, .node = start, .exactLevel = true});
+      .bestPossible = 1000.0 + start->subtreeBestScore,
+      .node = start,
+      .exactLevel = true,
+  });
   std::size_t visited = 0;
   while (!frontier.empty() && visited < kMaxPrefixNodesVisited) {
     const FrontierNode current = frontier.top();
@@ -706,7 +735,10 @@ std::vector<Suggestion> SuggestionEngine::Complete(std::string_view romanPrefix,
       (void)childChar;
       const TrieNode *child = &trie_[static_cast<std::size_t>(childNode)];
       frontier.push(FrontierNode{
-          .bestPossible = child->subtreeBestScore, .node = child, .exactLevel = false});
+          .bestPossible = child->subtreeBestScore,
+          .node = child,
+          .exactLevel = false,
+      });
     }
   }
   while (!pool.empty()) {
@@ -728,14 +760,14 @@ std::vector<Suggestion> SuggestionEngine::Correct(std::string_view romanInput,
   {
     std::shared_ptr<const MappedLexicon> mapped;
     {
-      std::shared_lock lock(gate_);
+      const std::shared_lock lock(gate_);
       mapped = mapped_;
     }
     if (mapped) {
       return MappedCorrect(*mapped, input, maxResults);
     }
   }
-  std::shared_lock lock(gate_);
+  const std::shared_lock lock(gate_);
   for (const auto &[key, cost] : CorrectionVariants(input)) {
     const TrieNode *node = FindNodeLocked(key);
     if (node == nullptr) {
@@ -759,12 +791,12 @@ std::vector<Suggestion> SuggestionEngine::PredictNext(std::string_view previousW
     return results;
   }
   const std::string context = unicode::NormalizeNuktaFormsUtf8(previousWord);
-  std::shared_lock lock(gate_);
+  const std::shared_lock lock(gate_);
   const auto it = bigrams_.rows.find(context);
   if (it == bigrams_.rows.end()) {
     return results;
   }
-  const double total = static_cast<double>(bigrams_.totals.at(context));
+  const auto total = static_cast<double>(bigrams_.totals.at(context));
   for (const auto &[word, count] : it->second) {
     results.push_back(
         Suggestion{.text = word, .score = std::log(static_cast<double>(count) / total)});
@@ -783,14 +815,16 @@ std::vector<Suggestion> SuggestionEngine::PredictNext(std::string_view previousW
   const std::string context = unicode::NormalizeNuktaFormsUtf8(previousWord2) + '\x1f' +
                               unicode::NormalizeNuktaFormsUtf8(previousWord);
   {
-    std::shared_lock lock(gate_);
+    const std::shared_lock lock(gate_);
     const auto it = trigrams_.rows.find(context);
     if (it != trigrams_.rows.end()) {
-      const double total = static_cast<double>(trigrams_.totals.at(context));
+      const auto total = static_cast<double>(trigrams_.totals.at(context));
       for (const auto &[word, count] : it->second) {
         // Trigram evidence outranks any bigram backoff candidate.
         results.push_back(Suggestion{
-            .text = word, .score = 1000.0 + std::log(static_cast<double>(count) / total)});
+            .text = word,
+            .score = 1000.0 + std::log(static_cast<double>(count) / total),
+        });
       }
     }
   }
@@ -804,7 +838,7 @@ std::vector<Suggestion> SuggestionEngine::PredictNext(std::string_view previousW
 }
 
 WeightedTransducer SuggestionEngine::BuildTransducer() const {
-  std::shared_lock lock(gate_);
+  const std::shared_lock lock(gate_);
   WeightedTransducer transducer(0);
   if (entries_.empty()) {
     return transducer;
@@ -821,22 +855,26 @@ WeightedTransducer SuggestionEngine::BuildTransducer() const {
   int nextState = static_cast<int>(trie_.size());
   for (std::size_t nodeIndex = 0; nodeIndex < trie_.size(); ++nodeIndex) {
     for (const auto &[childChar, childNode] : trie_[nodeIndex].children) {
-      transducer.AddArc(WeightedTransducer::Arc{.from = static_cast<int>(nodeIndex),
-                                                .to = childNode,
-                                                .input = childChar,
-                                                .output = {},
-                                                .weight = 0.0,
-                                                .inputText = {}});
+      transducer.AddArc(WeightedTransducer::Arc{
+          .from = static_cast<int>(nodeIndex),
+          .to = childNode,
+          .input = childChar,
+          .output = {},
+          .weight = 0.0,
+          .inputText = {},
+      });
     }
     for (const std::size_t entryIndex : trie_[nodeIndex].entries) {
       const LexiconEntry &entry = entries_[entryIndex];
       const int finalState = nextState++;
-      transducer.AddArc(WeightedTransducer::Arc{.from = static_cast<int>(nodeIndex),
-                                                .to = finalState,
-                                                .input = '\0',
-                                                .output = entry.bangla,
-                                                .weight = 0.0,
-                                                .inputText = {}});
+      transducer.AddArc(WeightedTransducer::Arc{
+          .from = static_cast<int>(nodeIndex),
+          .to = finalState,
+          .input = '\0',
+          .output = entry.bangla,
+          .weight = 0.0,
+          .inputText = {},
+      });
       transducer.SetFinal(finalState, maxScore - FrequencyScore(entry.frequency));
     }
   }
@@ -844,17 +882,17 @@ WeightedTransducer SuggestionEngine::BuildTransducer() const {
 }
 
 std::size_t SuggestionEngine::LexiconSize() const {
-  std::shared_lock lock(gate_);
+  const std::shared_lock lock(gate_);
   return mapped_ ? mapped_->entryCount : entries_.size();
 }
 
 std::size_t SuggestionEngine::BigramContextCount() const {
-  std::shared_lock lock(gate_);
+  const std::shared_lock lock(gate_);
   return bigrams_.rows.size();
 }
 
 std::size_t SuggestionEngine::TrigramContextCount() const {
-  std::shared_lock lock(gate_);
+  const std::shared_lock lock(gate_);
   return trigrams_.rows.size();
 }
 
@@ -874,17 +912,17 @@ constexpr std::size_t kPackHeaderBytes = 64;
 constexpr std::size_t kPoolBlockSize = 16;
 
 std::uint64_t PackChecksum(const std::byte *data, std::size_t size) {
-  std::uint64_t hash = 1469598103934665603ull;
+  std::uint64_t hash = 1469598103934665603ULL;
   for (std::size_t i = 0; i < size; ++i) {
     hash ^= static_cast<unsigned char>(data[i]);
-    hash *= 1099511628211ull;
+    hash *= 1099511628211ULL;
   }
   return hash;
 }
 
 void AppendU32(std::string &out, std::uint32_t value) {
-  for (int i = 0; i < 4; ++i) {
-    out.push_back(static_cast<char>((value >> (8 * i)) & 0xff));
+  for (unsigned int i = 0; i < 4U; ++i) {
+    out.push_back(static_cast<char>((value >> (8U * i)) & 0xffU));
   }
 }
 
@@ -894,8 +932,8 @@ void AppendI32(std::string &out, std::int32_t value) {
 
 std::uint32_t ReadU32(const std::byte *data, std::size_t offset) {
   std::uint32_t value = 0;
-  for (int i = 0; i < 4; ++i) {
-    value |= static_cast<std::uint32_t>(static_cast<unsigned char>(data[offset + i])) << (8 * i);
+  for (unsigned int i = 0; i < 4U; ++i) {
+    value |= static_cast<std::uint32_t>(static_cast<unsigned char>(data[offset + i])) << (8U * i);
   }
   return value;
 }
@@ -906,8 +944,8 @@ std::int32_t ReadI32(const std::byte *data, std::size_t offset) {
 
 void AppendVarint(std::string &out, std::uint64_t value) {
   while (value >= 0x80) {
-    out.push_back(static_cast<char>((value & 0x7f) | 0x80));
-    value >>= 7;
+    out.push_back(static_cast<char>((value & 0x7fU) | 0x80U));
+    value >>= 7U;
   }
   out.push_back(static_cast<char>(value));
 }
@@ -915,14 +953,14 @@ void AppendVarint(std::string &out, std::uint64_t value) {
 bool ReadVarint(const std::byte *data, std::size_t size, std::size_t &offset,
                 std::uint64_t &value) {
   value = 0;
-  int shift = 0;
-  while (offset < size && shift < 64) {
+  unsigned int shift = 0;
+  while (offset < size && shift < 64U) {
     const auto byte = static_cast<unsigned char>(data[offset++]);
-    value |= static_cast<std::uint64_t>(byte & 0x7f) << shift;
-    if ((byte & 0x80) == 0) {
+    value |= static_cast<std::uint64_t>(byte & 0x7fU) << shift;
+    if ((byte & 0x80U) == 0U) {
       return true;
     }
-    shift += 7;
+    shift += 7U;
   }
   return false;
 }
@@ -960,11 +998,12 @@ std::unordered_map<std::string, double> CorrectionVariants(const std::string &in
     }
   };
   addVariant(input, 0.0);
-  static constexpr std::pair<std::string_view, std::string_view> kEquivalences[] = {
-      {"ph", "f"}, {"f", "ph"}, {"sh", "s"}, {"s", "sh"}, {"ch", "c"}, {"c", "ch"}, {"kh", "k"},
-      {"gh", "g"}, {"jh", "j"}, {"th", "t"}, {"dh", "d"}, {"bh", "v"}, {"v", "b"},  {"z", "j"},
-      {"oo", "u"}, {"u", "oo"}, {"ee", "i"}, {"i", "ee"}, {"aa", "a"}, {"a", "aa"},
-  };
+  static constexpr auto kEquivalences =
+      std::to_array<std::pair<std::string_view, std::string_view>>({
+          {"ph", "f"}, {"f", "ph"}, {"sh", "s"}, {"s", "sh"}, {"ch", "c"}, {"c", "ch"}, {"kh", "k"},
+          {"gh", "g"}, {"jh", "j"}, {"th", "t"}, {"dh", "d"}, {"bh", "v"}, {"v", "b"},  {"z", "j"},
+          {"oo", "u"}, {"u", "oo"}, {"ee", "i"}, {"i", "ee"}, {"aa", "a"}, {"a", "aa"},
+      });
   for (const auto &[from, to] : kEquivalences) {
     std::size_t pos = 0;
     while ((pos = input.find(from, pos)) != std::string::npos) {
@@ -1006,7 +1045,7 @@ std::unordered_map<std::string, double> CorrectionVariants(const std::string &in
 std::vector<LexiconEntry> SuggestionEngine::Entries() const {
   std::shared_ptr<const MappedLexicon> mapped;
   {
-    std::shared_lock lock(gate_);
+    const std::shared_lock lock(gate_);
     mapped = mapped_;
     if (!mapped) {
       return entries_;
@@ -1016,7 +1055,7 @@ std::vector<LexiconEntry> SuggestionEngine::Entries() const {
   std::vector<LexiconEntry> entries;
   entries.reserve(mapped->entryCount);
   struct Frame {
-    std::uint32_t node;
+    std::uint32_t node = 0;
     std::string roman;
   };
   std::vector<Frame> stack{{.node = 0, .roman = {}}};
@@ -1028,7 +1067,7 @@ std::vector<LexiconEntry> SuggestionEngine::Entries() const {
       std::size_t hi = mapped->terminalCount;
       while (lo < hi) {
         const std::size_t mid = (lo + hi) / 2;
-        if (ReadU32(mapped->data, mapped->terminalsOffset + mid * 8) < frame.node) {
+        if (ReadU32(mapped->data, mapped->terminalsOffset + (mid * 8)) < frame.node) {
           lo = mid + 1;
         } else {
           hi = mid;
@@ -1037,35 +1076,40 @@ std::vector<LexiconEntry> SuggestionEngine::Entries() const {
       return lo;
     }();
     if (terminal < mapped->terminalCount &&
-        ReadU32(mapped->data, mapped->terminalsOffset + terminal * 8) == frame.node) {
-      const std::uint32_t start = ReadU32(mapped->data, mapped->terminalsOffset + terminal * 8 + 4);
+        ReadU32(mapped->data, mapped->terminalsOffset + (terminal * 8)) == frame.node) {
+      const std::uint32_t start =
+          ReadU32(mapped->data, mapped->terminalsOffset + (terminal * 8) + 4);
       const std::uint32_t end =
           terminal + 1 < mapped->terminalCount
-              ? ReadU32(mapped->data, mapped->terminalsOffset + (terminal + 1) * 8 + 4)
+              ? ReadU32(mapped->data, mapped->terminalsOffset + ((terminal + 1) * 8) + 4)
               : mapped->entryCount;
       for (std::uint32_t i = start; i < end; ++i) {
-        const std::uint32_t packed = ReadU32(mapped->data, mapped->entriesOffset + i * 4);
-        const double score = static_cast<double>(packed >> 24) / 255.0 * mapped->maxScore;
-        entries.push_back(
-            LexiconEntry{.roman = frame.roman,
-                         .bangla = MappedPoolString(*mapped, packed & 0xffffff),
-                         .frequency = static_cast<std::uint32_t>(std::expm1(score)) + 1});
+        const std::uint32_t packed =
+            ReadU32(mapped->data, mapped->entriesOffset + (static_cast<std::size_t>(i) * 4U));
+        const double score = static_cast<double>(packed >> 24U) / 255.0 * mapped->maxScore;
+        entries.push_back(LexiconEntry{
+            .roman = frame.roman,
+            .bangla = MappedPoolString(*mapped, packed & 0xffffffU),
+            .frequency = static_cast<std::uint32_t>(std::expm1(score)) + 1,
+        });
       }
     }
     const std::int32_t base =
-        ReadI32(mapped->data, mapped->nodesOffset + static_cast<std::size_t>(frame.node) * 8);
+        ReadI32(mapped->data, mapped->nodesOffset + (static_cast<std::size_t>(frame.node) * 8));
     if (base <= 0) {
       continue;
     }
     for (int code = 28; code >= 1; --code) {
       const std::int64_t child = static_cast<std::int64_t>(base) + code;
-      if (child < 0 || child >= mapped->nodeCount) {
+      if (child < 0 || std::cmp_greater_equal(child, mapped->nodeCount)) {
         continue;
       }
-      if (ReadI32(mapped->data, mapped->nodesOffset + static_cast<std::size_t>(child) * 8 + 4) ==
+      if (ReadI32(mapped->data, mapped->nodesOffset + (static_cast<std::size_t>(child) * 8) + 4) ==
           static_cast<std::int32_t>(frame.node)) {
-        stack.push_back(Frame{.node = static_cast<std::uint32_t>(child),
-                              .roman = frame.roman + CodeRoman(code)});
+        stack.push_back(Frame{
+            .node = static_cast<std::uint32_t>(child),
+            .roman = frame.roman + CodeRoman(code),
+        });
       }
     }
   }
@@ -1074,23 +1118,25 @@ std::vector<LexiconEntry> SuggestionEngine::Entries() const {
 
 std::string SuggestionEngine::SerializeLexiconPack() const {
   {
-    std::shared_lock lock(gate_);
+    const std::shared_lock lock(gate_);
     if (mapped_) {
-      return std::string(reinterpret_cast<const char *>(mapped_->data), mapped_->size);
+      return {reinterpret_cast<const char *>(mapped_->data), mapped_->size};
     }
   }
   std::vector<LexiconEntry> sorted = Entries();
-  std::sort(sorted.begin(), sorted.end(), [](const LexiconEntry &a, const LexiconEntry &b) {
+  std::ranges::sort(sorted, [](const LexiconEntry &a, const LexiconEntry &b) {
     return a.roman != b.roman ? a.roman < b.roman : a.bangla < b.bangla;
   });
 
   // Front-coded Bangla pool.
   std::vector<std::string> pool;
+  pool.reserve(sorted.size());
   for (const LexiconEntry &entry : sorted) {
     pool.push_back(entry.bangla);
   }
-  std::sort(pool.begin(), pool.end());
-  pool.erase(std::unique(pool.begin(), pool.end()), pool.end());
+  std::ranges::sort(pool);
+  const auto duplicates = std::ranges::unique(pool);
+  pool.erase(duplicates.begin(), duplicates.end());
   std::unordered_map<std::string, std::uint32_t> poolIndex;
   for (std::size_t i = 0; i < pool.size(); ++i) {
     poolIndex.emplace(pool[i], static_cast<std::uint32_t>(i));
@@ -1203,7 +1249,7 @@ std::string SuggestionEngine::SerializeLexiconPack() const {
   for (std::size_t i = 0; i < trie.size(); ++i) {
     nodeOrder[i] = static_cast<int>(i);
   }
-  std::sort(nodeOrder.begin(), nodeOrder.end(), [&daIndex](int a, int b) {
+  std::ranges::sort(nodeOrder, [&daIndex](int a, int b) {
     return daIndex[static_cast<std::size_t>(a)] < daIndex[static_cast<std::size_t>(b)];
   });
   for (const int node : nodeOrder) {
@@ -1217,15 +1263,15 @@ std::string SuggestionEngine::SerializeLexiconPack() const {
       const LexiconEntry &entry = sorted[index];
       const auto quantized = static_cast<std::uint32_t>(
           std::lround(255.0 * FrequencyScore(entry.frequency) / maxScore));
-      packedEntries.push_back(poolIndex.at(entry.bangla) | (quantized << 24));
+      packedEntries.push_back(poolIndex.at(entry.bangla) | (quantized << 24U));
     }
   }
 
   const std::size_t nodesOffset = kPackHeaderBytes;
-  const std::size_t terminalsOffset = nodesOffset + nodeCount * 8;
-  const std::size_t entriesOffset = terminalsOffset + terminals.size() * 8;
-  const std::size_t poolBlocksOffset = entriesOffset + packedEntries.size() * 4;
-  const std::size_t poolOffset = poolBlocksOffset + poolBlocks.size() * 4;
+  const std::size_t terminalsOffset = nodesOffset + (nodeCount * 8);
+  const std::size_t entriesOffset = terminalsOffset + (terminals.size() * 8);
+  const std::size_t poolBlocksOffset = entriesOffset + (packedEntries.size() * 4);
+  const std::size_t poolOffset = poolBlocksOffset + (poolBlocks.size() * 4);
 
   std::string out(kLexiconPackMagic);
   AppendU32(out, 1); // version
@@ -1238,7 +1284,7 @@ std::string SuggestionEngine::SerializeLexiconPack() const {
   AppendU32(out, static_cast<std::uint32_t>(entriesOffset));
   AppendU32(out, static_cast<std::uint32_t>(poolBlocksOffset));
   AppendU32(out, static_cast<std::uint32_t>(poolOffset));
-  const float maxScoreFloat = static_cast<float>(maxScore);
+  const auto maxScoreFloat = static_cast<float>(maxScore);
   std::uint32_t maxScoreBits = 0;
   std::memcpy(&maxScoreBits, &maxScoreFloat, 4);
   AppendU32(out, maxScoreBits);
@@ -1260,14 +1306,14 @@ std::string SuggestionEngine::SerializeLexiconPack() const {
   out.append(poolBytes);
   const std::uint64_t checksum =
       PackChecksum(reinterpret_cast<const std::byte *>(out.data()), out.size());
-  for (int i = 0; i < 8; ++i) {
-    out.push_back(static_cast<char>((checksum >> (8 * i)) & 0xff));
+  for (unsigned int i = 0; i < 8U; ++i) {
+    out.push_back(static_cast<char>((checksum >> (8U * i)) & 0xffU));
   }
   return out;
 }
 
 bool SuggestionEngine::LoadLexiconPack(std::string_view pack) {
-  auto owned = std::make_shared<std::string>(pack);
+  const auto owned = std::make_shared<std::string>(pack);
   const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(owned->data()),
                                          owned->size());
   return LoadLexiconPack(bytes, owned);
@@ -1282,10 +1328,10 @@ bool SuggestionEngine::LoadLexiconPack(std::span<const std::byte> pack,
   }
   const std::byte *data = pack.data();
   std::uint64_t stored = 0;
-  for (int i = 0; i < 8; ++i) {
+  for (unsigned int i = 0; i < 8U; ++i) {
     stored |= static_cast<std::uint64_t>(
                   static_cast<unsigned char>(data[pack.size() - 8 + static_cast<std::size_t>(i)]))
-              << (8 * i);
+              << (8U * i);
   }
   if (stored != PackChecksum(data, pack.size() - 8)) {
     return false;
@@ -1310,15 +1356,15 @@ bool SuggestionEngine::LoadLexiconPack(std::span<const std::byte> pack,
   const std::size_t blockCount = (mapped->poolCount + kPoolBlockSize - 1) / kPoolBlockSize;
   if (version != 1 || mapped->entryCount > kMaxLexiconEntries ||
       mapped->nodesOffset != kPackHeaderBytes ||
-      mapped->terminalsOffset != mapped->nodesOffset + mapped->nodeCount * 8ull ||
-      mapped->entriesOffset != mapped->terminalsOffset + mapped->terminalCount * 8ull ||
-      mapped->poolBlocksOffset != mapped->entriesOffset + mapped->entryCount * 4ull ||
-      mapped->poolOffset != mapped->poolBlocksOffset + blockCount * 4ull ||
+      mapped->terminalsOffset != mapped->nodesOffset + (mapped->nodeCount * 8ULL) ||
+      mapped->entriesOffset != mapped->terminalsOffset + (mapped->terminalCount * 8ULL) ||
+      mapped->poolBlocksOffset != mapped->entriesOffset + (mapped->entryCount * 4ULL) ||
+      mapped->poolOffset != mapped->poolBlocksOffset + (blockCount * 4ULL) ||
       mapped->poolOffset > bodySize || !std::isfinite(mapped->maxScore) ||
-      mapped->maxScore <= 0.0f) {
+      mapped->maxScore <= 0.0F) {
     return false;
   }
-  std::unique_lock lock(gate_);
+  const std::unique_lock lock(gate_);
   mapped_ = std::move(mapped);
   entries_.clear();
   entryScores_.clear();
@@ -1328,7 +1374,7 @@ bool SuggestionEngine::LoadLexiconPack(std::span<const std::byte> pack,
 }
 
 bool SuggestionEngine::HasMappedLexicon() const {
-  std::shared_lock lock(gate_);
+  const std::shared_lock lock(gate_);
   return mapped_ != nullptr;
 }
 
@@ -1339,7 +1385,7 @@ std::string SuggestionEngine::MappedPoolString(const MappedLexicon &mapped,
   }
   const std::size_t block = poolIndex / kPoolBlockSize;
   std::size_t offset =
-      mapped.poolOffset + ReadU32(mapped.data, mapped.poolBlocksOffset + block * 4);
+      mapped.poolOffset + ReadU32(mapped.data, mapped.poolBlocksOffset + (block * 4));
   const std::size_t bodySize = mapped.size - 8;
   std::string current;
   for (std::size_t i = block * kPoolBlockSize; i <= poolIndex; ++i) {
@@ -1367,13 +1413,13 @@ std::int64_t SuggestionEngine::MappedWalk(const MappedLexicon &mapped, std::stri
       return -1;
     }
     const std::int32_t base =
-        ReadI32(mapped.data, mapped.nodesOffset + static_cast<std::size_t>(node) * 8);
+        ReadI32(mapped.data, mapped.nodesOffset + (static_cast<std::size_t>(node) * 8));
     if (base <= 0) {
       return -1;
     }
     const std::int64_t child = static_cast<std::int64_t>(base) + code;
-    if (child < 0 || child >= mapped.nodeCount ||
-        ReadI32(mapped.data, mapped.nodesOffset + static_cast<std::size_t>(child) * 8 + 4) !=
+    if (child < 0 || std::cmp_greater_equal(child, mapped.nodeCount) ||
+        ReadI32(mapped.data, mapped.nodesOffset + (static_cast<std::size_t>(child) * 8) + 4) !=
             node) {
       return -1;
     }
@@ -1388,30 +1434,32 @@ void SuggestionEngine::MappedTerminalSuggestions(const MappedLexicon &mapped, st
   std::size_t hi = mapped.terminalCount;
   while (lo < hi) {
     const std::size_t mid = (lo + hi) / 2;
-    if (ReadU32(mapped.data, mapped.terminalsOffset + mid * 8) < node) {
+    if (ReadU32(mapped.data, mapped.terminalsOffset + (mid * 8)) < node) {
       lo = mid + 1;
     } else {
       hi = mid;
     }
   }
-  if (lo >= mapped.terminalCount || ReadU32(mapped.data, mapped.terminalsOffset + lo * 8) != node) {
+  if (lo >= mapped.terminalCount ||
+      ReadU32(mapped.data, mapped.terminalsOffset + (lo * 8)) != node) {
     return;
   }
-  const std::uint32_t start = ReadU32(mapped.data, mapped.terminalsOffset + lo * 8 + 4);
+  const std::uint32_t start = ReadU32(mapped.data, mapped.terminalsOffset + (lo * 8) + 4);
   const std::uint32_t end = lo + 1 < mapped.terminalCount
-                                ? ReadU32(mapped.data, mapped.terminalsOffset + (lo + 1) * 8 + 4)
+                                ? ReadU32(mapped.data, mapped.terminalsOffset + ((lo + 1) * 8) + 4)
                                 : mapped.entryCount;
   for (std::uint32_t i = start; i < end; ++i) {
-    const std::uint32_t packed = ReadU32(mapped.data, mapped.entriesOffset + i * 4);
-    const double score = bonus + static_cast<double>(packed >> 24) / 255.0 * mapped.maxScore;
+    const std::uint32_t packed =
+        ReadU32(mapped.data, mapped.entriesOffset + (static_cast<std::size_t>(i) * 4U));
+    const double score = bonus + (static_cast<double>(packed >> 24U) / 255.0 * mapped.maxScore);
     results.push_back(
-        Suggestion{.text = MappedPoolString(mapped, packed & 0xffffff), .score = score});
+        Suggestion{.text = MappedPoolString(mapped, packed & 0xffffffU), .score = score});
   }
 }
 
 std::vector<Suggestion> SuggestionEngine::MappedComplete(const MappedLexicon &mapped,
                                                          const std::string &prefix,
-                                                         std::size_t maxResults) const {
+                                                         std::size_t maxResults) {
   std::vector<Suggestion> results;
   const std::int64_t start = MappedWalk(mapped, prefix);
   if (start < 0) {
@@ -1427,14 +1475,14 @@ std::vector<Suggestion> SuggestionEngine::MappedComplete(const MappedLexicon &ma
     ++visited;
     MappedTerminalSuggestions(mapped, node, exactLevel ? 1000.0 : 0.0, results);
     const std::int32_t base =
-        ReadI32(mapped.data, mapped.nodesOffset + static_cast<std::size_t>(node) * 8);
+        ReadI32(mapped.data, mapped.nodesOffset + (static_cast<std::size_t>(node) * 8));
     if (base <= 0) {
       continue;
     }
     for (int code = 1; code <= 28; ++code) {
       const std::int64_t child = static_cast<std::int64_t>(base) + code;
-      if (child >= 0 && child < mapped.nodeCount &&
-          ReadI32(mapped.data, mapped.nodesOffset + static_cast<std::size_t>(child) * 8 + 4) ==
+      if (child >= 0 && std::cmp_less(child, mapped.nodeCount) &&
+          ReadI32(mapped.data, mapped.nodesOffset + (static_cast<std::size_t>(child) * 8) + 4) ==
               static_cast<std::int32_t>(node)) {
         stack.emplace_back(static_cast<std::uint32_t>(child), false);
       }
@@ -1446,7 +1494,7 @@ std::vector<Suggestion> SuggestionEngine::MappedComplete(const MappedLexicon &ma
 
 std::vector<Suggestion> SuggestionEngine::MappedCorrect(const MappedLexicon &mapped,
                                                         const std::string &input,
-                                                        std::size_t maxResults) const {
+                                                        std::size_t maxResults) {
   std::vector<Suggestion> results;
   for (const auto &[key, cost] : CorrectionVariants(input)) {
     const std::int64_t node = MappedWalk(mapped, key);

@@ -1,33 +1,61 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
+#include "Dictionary.h"
 #include "ImeEngine.h"
+#include "SuggestionEngine.h"
+#include "Types.h"
 #include "test_framework.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <iostream>
+#include <memory>
+#include <span>
+#include <string>
 #include <thread>
-#include <type_traits>
+#include <vector>
 
 using namespace suborno::engine;
+
+namespace {
+
+// Per-keystroke latency budget for the [PERF] tests below. ASan/UBSan
+// instrumentation inflates every instrumented call by roughly an order of
+// magnitude, so under a sanitizer build the normal 0.5 ms budget would
+// measure sanitizer overhead, not an engine regression. Relax it 10x
+// there -- still tight enough to catch a pathological slowdown -- while
+// the normal build keeps the strict budget. SUBORNO_SANITIZERS_ENABLED
+// comes from tests/CMakeLists.txt (sanitizer and libFuzzer configurations);
+// __SANITIZE_ADDRESS__ also covers builds instrumented through global
+// compiler flags. (__has_feature is deliberately not used: GCC does not
+// provide it as a function-like macro, so it breaks the #if there.)
+#if defined(SUBORNO_SANITIZERS_ENABLED) || defined(__SANITIZE_ADDRESS__)
+constexpr double kPerfBudgetUs = 5000.0;
+#else
+constexpr double kPerfBudgetUs = 500.0;
+#endif
+
+} // namespace
 
 SUBORNO_TEST(ImeEngine, CompositionLifecycleAndBackspace) {
   ImeEngine ime;
   EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
   EXPECT_TRUE(ime.LoadKhiproSpec(suborno::test::AssetPath("layouts/phonetic/bn-khipro.mim")));
 
-  auto u1 = ime.ProcessChar('a');
+  const auto u1 = ime.ProcessChar('a');
   EXPECT_TRUE(u1.composing);
   EXPECT_EQ(u1.composedUtf8, "আ");
 
-  auto u2 = ime.ProcessChar('m');
-  auto u3 = ime.ProcessChar('i');
+  const auto u2 = ime.ProcessChar('m');
+  const auto u3 = ime.ProcessChar('i');
   EXPECT_EQ(u3.composedUtf8, "আমি");
 
-  auto ub = ime.ProcessBackspace();
+  const auto ub = ime.ProcessBackspace();
   EXPECT_TRUE(ub.composing);
   EXPECT_EQ(ub.composedUtf8, "আম");
 
-  auto uc = ime.ProcessCommit();
+  const auto uc = ime.ProcessCommit();
   EXPECT_FALSE(uc.composing);
   EXPECT_EQ(uc.committedUtf8, "আম");
   EXPECT_FALSE(ime.IsComposing());
@@ -41,7 +69,7 @@ SUBORNO_TEST(ImeEngine, SafeSwitchingAndCtrlAltBToggleWithoutTextLoss) {
   EXPECT_TRUE(ime.IsComposing());
 
   // Switching layout via Ctrl+Alt+B / cycling commits active composition safely
-  auto sw = ime.SwitchToLayout(LayoutId::AvroPhonetic);
+  const auto sw = ime.SwitchToLayout(LayoutId::AvroPhonetic);
   EXPECT_EQ(sw.committedUtf8, "আমি");
   EXPECT_FALSE(ime.IsComposing());
   EXPECT_EQ(ime.GetSettings().currentLayout, LayoutId::AvroPhonetic);
@@ -53,11 +81,11 @@ SUBORNO_TEST(ImeEngine, SafeSwitchingAndCtrlAltBToggleWithoutTextLoss) {
   ime.ProcessChar('g');
   ime.ProcessChar('l');
   ime.ProcessChar('a');
-  auto togOff = ime.ToggleImeEnabled();
+  const auto togOff = ime.ToggleImeEnabled();
   EXPECT_EQ(togOff.committedUtf8, "বাংলা");
   EXPECT_FALSE(ime.GetSettings().imeEnabled);
 
-  auto passthrough = ime.ProcessChar('h');
+  const auto passthrough = ime.ProcessChar('h');
   EXPECT_FALSE(passthrough.handled);
 
   // Toggle back on
@@ -69,7 +97,7 @@ SUBORNO_TEST(ImeEngine, CandidateGenerationAndSelection) {
   ImeEngine ime;
   EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
 
-  for (char c : std::string("wifi")) {
+  for (const char c : std::string("wifi")) {
     ime.ProcessChar(c);
   }
   const auto cands = ime.BuildCandidates();
@@ -78,7 +106,7 @@ SUBORNO_TEST(ImeEngine, CandidateGenerationAndSelection) {
   EXPECT_EQ(cands[1], "ওইফি");    // Direct phonetic
   EXPECT_EQ(cands[2], "wifi");    // Raw ASCII
 
-  auto sel = ime.SelectCandidate(1);
+  const auto sel = ime.SelectCandidate(1);
   EXPECT_EQ(sel.committedUtf8, "ওইফি");
   EXPECT_FALSE(ime.IsComposing());
 }
@@ -103,7 +131,7 @@ SUBORNO_TEST(ImeEngine, PerformanceMeasurement) {
 
   std::cout << "[PERF] AssetLoad(ac.json+bn-khipro.mim)=" << loadUs
             << "us, AvgWordTransliteration=" << avgUs << "us (" << kIterations << " runs)\n";
-  EXPECT_TRUE(avgUs < 500.0); // Well under 0.5 ms per keystroke conversion
+  EXPECT_TRUE(avgUs < kPerfBudgetUs); // 0.5 ms/keystroke; relaxed under sanitizers
 }
 
 SUBORNO_TEST(ImeEngine, CandidateChoiceLearningAndNextWordPrediction) {
@@ -111,14 +139,16 @@ SUBORNO_TEST(ImeEngine, CandidateChoiceLearningAndNextWordPrediction) {
   EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
 
   // Type 'wifi' and pick secondary direct transliteration ('ওইফি')
-  for (char c : std::string("wifi"))
+  for (const char c : std::string("wifi")) {
     ime.ProcessChar(c);
-  auto sel = ime.SelectCandidate(1);
+  }
+  const auto sel = ime.SelectCandidate(1);
   EXPECT_EQ(sel.committedUtf8, "ওইফি");
 
   // Re-typing 'wifi' should now promote the learnt candidate 'ওইফি' first
-  for (char c : std::string("wifi"))
+  for (const char c : std::string("wifi")) {
     ime.ProcessChar(c);
+  }
   const auto promoted = ime.BuildCandidates();
   EXPECT_TRUE(!promoted.empty());
   EXPECT_EQ(promoted[0], "ওইফি");
@@ -141,10 +171,11 @@ SUBORNO_TEST(ImeEngine, PruneLearntChoicesConflictingWithDictionary) {
   ime.Dictionary().SetEntry("zqvrule", "পরীক্ষা-সংশোধিত");
   ime.SetLearntChoices({{"zqvrule", "পরীক্ষা"}, {"otherkey", "অন্য"}});
   const auto removed = ime.PruneLearntChoicesConflictingWithDictionary();
-  EXPECT_EQ(removed.size(), 1u);
+  EXPECT_EQ(removed.size(), 1U);
   EXPECT_EQ(removed[0], "zqvrule");
-  for (char c : std::string("zqvrule"))
+  for (const char c : std::string("zqvrule")) {
     ime.ProcessChar(c);
+  }
   const auto cands = ime.BuildCandidates();
   EXPECT_TRUE(!cands.empty());
   EXPECT_EQ(cands[0], "পরীক্ষা-সংশোধিত");
@@ -173,7 +204,7 @@ SUBORNO_TEST(ImeEngine, UiSettingsClampingAndHelpers) {
 
   EXPECT_EQ(st.idleOpacityPercent, 10);
   EXPECT_EQ(st.idleTimeSeconds, 60);
-  EXPECT_EQ(st.enabledLayouts.size(), 1u);
+  EXPECT_EQ(st.enabledLayouts.size(), 1U);
   EXPECT_EQ(st.enabledLayouts[0], LayoutId::National);
   EXPECT_EQ(st.currentLayout, LayoutId::National);
   EXPECT_EQ(st.typingStyle, TypingStyle::Normal);
@@ -217,7 +248,7 @@ SUBORNO_TEST(AutoCorrectDictionary, StrictJsonEscapingAndValidation) {
   EXPECT_TRUE(legacyDictionary.Lookup("duplicate", value));
   EXPECT_EQ(value, "two");
   const auto snapshot = dictionary.SnapshotEntries();
-  EXPECT_EQ(snapshot.size(), 4u);
+  EXPECT_EQ(snapshot.size(), 4U);
   EXPECT_EQ(snapshot.at("quote"), "a\"b");
 }
 
@@ -225,8 +256,9 @@ SUBORNO_TEST(ImeEngine, DictionaryPrefixCandidatesRankingCapAndRawLast) {
   ImeEngine ime;
   EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
 
-  for (char c : std::string("wi"))
+  for (const char c : std::string("wi")) {
     ime.ProcessChar(c);
+  }
   const auto cands = ime.BuildCandidates();
   // Exact conversion first, dictionary prefix completions next, raw last.
   EXPECT_EQ(cands.size(), ImeEngine::kMaxCandidates);
@@ -236,8 +268,8 @@ SUBORNO_TEST(ImeEngine, DictionaryPrefixCandidatesRankingCapAndRawLast) {
   EXPECT_EQ(cands[1], "উইন");     // "win" completion
   EXPECT_EQ(cands[2], "ওয়াইফাই"); // "wifi" completion
   EXPECT_EQ(cands.back(), "wi");
-  for (size_t i = 0; i < cands.size(); ++i) {
-    for (size_t j = i + 1; j < cands.size(); ++j) {
+  for (std::size_t i = 0; i < cands.size(); ++i) {
+    for (std::size_t j = i + 1; j < cands.size(); ++j) {
       EXPECT_TRUE(cands[i] != cands[j]); // no duplicates
     }
   }
@@ -245,12 +277,13 @@ SUBORNO_TEST(ImeEngine, DictionaryPrefixCandidatesRankingCapAndRawLast) {
   // Number-key range: a prefix completion commits the full completed
   // word, and the sixth candidate (raw) is selectable. Clear the
   // learnt choice each selection records before re-typing.
-  auto prefixSel = ime.SelectCandidate(1);
+  const auto prefixSel = ime.SelectCandidate(1);
   EXPECT_EQ(prefixSel.committedUtf8, "উইন");
   ime.ClearCandidateChoices();
-  for (char c : std::string("wi"))
+  for (const char c : std::string("wi")) {
     ime.ProcessChar(c);
-  auto rawSel = ime.SelectCandidate(5);
+  }
+  const auto rawSel = ime.SelectCandidate(5);
   EXPECT_EQ(rawSel.committedUtf8, "wi");
 }
 
@@ -258,8 +291,9 @@ SUBORNO_TEST(ImeEngine, LearntChoiceOutranksPrefixCandidates) {
   ImeEngine ime;
   EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
   ime.SetLearntChoices({{"wi", "শেখা-পছন্দ"}});
-  for (char c : std::string("wi"))
+  for (const char c : std::string("wi")) {
     ime.ProcessChar(c);
+  }
   const auto cands = ime.BuildCandidates();
   EXPECT_EQ(cands.size(), ImeEngine::kMaxCandidates);
   EXPECT_EQ(cands[0], "শেখা-পছন্দ");
@@ -274,16 +308,17 @@ SUBORNO_TEST(ImeEngine, PrefixCandidatesDeduplicatedAgainstExactAndEachOther) {
   ime.Dictionary().SetEntry("abx", "এক");
   ime.Dictionary().SetEntry("aby", "এক");
   ime.Dictionary().SetEntry("abz", "দুই");
-  for (char c : std::string("ab"))
+  for (const char c : std::string("ab")) {
     ime.ProcessChar(c);
+  }
   const auto cands = ime.BuildCandidates();
   // [exact, direct phonetic, surviving completion, raw]
-  EXPECT_EQ(cands.size(), 4u);
+  EXPECT_EQ(cands.size(), 4U);
   EXPECT_EQ(cands[0], "এক");
   EXPECT_EQ(cands[2], "দুই");
   EXPECT_EQ(cands.back(), "ab");
-  for (size_t i = 0; i < cands.size(); ++i) {
-    for (size_t j = i + 1; j < cands.size(); ++j) {
+  for (std::size_t i = 0; i < cands.size(); ++i) {
+    for (std::size_t j = i + 1; j < cands.size(); ++j) {
       EXPECT_TRUE(cands[i] != cands[j]);
     }
   }
@@ -295,15 +330,16 @@ SUBORNO_TEST(ImeEngine, NoPrefixCandidatesWhenInapplicable) {
 
   // A single typed character gets no completions.
   ime.ProcessChar('w');
-  EXPECT_TRUE(ime.BuildCandidates().size() <= 3u);
+  EXPECT_TRUE(ime.BuildCandidates().size() <= 3U);
   ime.ProcessCancel();
 
   // Exact dictionary word with no longer entries keeps the previous
   // three-candidate list unchanged.
-  for (char c : std::string("wifi"))
+  for (const char c : std::string("wifi")) {
     ime.ProcessChar(c);
+  }
   const auto wifiCands = ime.BuildCandidates();
-  EXPECT_EQ(wifiCands.size(), 3u);
+  EXPECT_EQ(wifiCands.size(), 3U);
   EXPECT_EQ(wifiCands[0], "ওয়াইফাই");
   EXPECT_EQ(wifiCands[1], "ওইফি");
   EXPECT_EQ(wifiCands[2], "wifi");
@@ -313,9 +349,10 @@ SUBORNO_TEST(ImeEngine, NoPrefixCandidatesWhenInapplicable) {
   auto settings = ime.GetSettings();
   settings.phoneticAutoCorrect = false;
   ime.SetSettings(settings);
-  for (char c : std::string("wi"))
+  for (const char c : std::string("wi")) {
     ime.ProcessChar(c);
-  EXPECT_TRUE(ime.BuildCandidates().size() <= 3u);
+  }
+  EXPECT_TRUE(ime.BuildCandidates().size() <= 3U);
   ime.ProcessCancel();
 
   // Fixed layouts never consult the phonetic dictionary for candidates.
@@ -323,9 +360,10 @@ SUBORNO_TEST(ImeEngine, NoPrefixCandidatesWhenInapplicable) {
   settings.phoneticAutoCorrect = true;
   settings.currentLayout = LayoutId::National;
   ime.SetSettings(settings);
-  for (char c : std::string("wi"))
+  for (const char c : std::string("wi")) {
     ime.ProcessChar(c);
-  EXPECT_EQ(ime.BuildCandidates().size(), 1u);
+  }
+  EXPECT_EQ(ime.BuildCandidates().size(), 1U);
   ime.ProcessCancel();
 }
 
@@ -336,24 +374,24 @@ SUBORNO_TEST(AutoCorrectDictionary, FindKeysWithPrefixRankingAndIndexSync) {
                                             R"json("other":"x"})json"));
   // Exact key excluded, shortest first, lexicographic tie-break.
   const auto keys = dictionary.FindKeysWithPrefix("wi", 16);
-  EXPECT_EQ(keys.size(), 4u);
+  EXPECT_EQ(keys.size(), 4U);
   EXPECT_EQ(keys[0], "win");
   EXPECT_EQ(keys[1], "wifi");
   EXPECT_EQ(keys[2], "wiki");
   EXPECT_EQ(keys[3], "wikipedia");
-  EXPECT_EQ(dictionary.FindKeysWithPrefix("wi", 2).size(), 2u);
+  EXPECT_EQ(dictionary.FindKeysWithPrefix("wi", 2).size(), 2U);
   EXPECT_TRUE(dictionary.FindKeysWithPrefix("", 16).empty());
   EXPECT_TRUE(dictionary.FindKeysWithPrefix("zz", 16).empty());
 
   // The sorted index stays in sync across insert, overwrite, reload,
   // and clear.
   dictionary.SetEntry("wireless", "warles");
-  EXPECT_EQ(dictionary.FindKeysWithPrefix("wire", 16).size(), 1u);
+  EXPECT_EQ(dictionary.FindKeysWithPrefix("wire", 16).size(), 1U);
   dictionary.SetEntry("wifi", "wai-fai");
-  EXPECT_EQ(dictionary.FindKeysWithPrefix("wi", 16).size(), 5u);
+  EXPECT_EQ(dictionary.FindKeysWithPrefix("wi", 16).size(), 5U);
   EXPECT_TRUE(dictionary.LoadFromJsonString(R"json({"abx":"1"})json"));
   EXPECT_TRUE(dictionary.FindKeysWithPrefix("wi", 16).empty());
-  EXPECT_EQ(dictionary.FindKeysWithPrefix("ab", 16).size(), 1u);
+  EXPECT_EQ(dictionary.FindKeysWithPrefix("ab", 16).size(), 1U);
   dictionary.Clear();
   EXPECT_TRUE(dictionary.FindKeysWithPrefix("ab", 16).empty());
 }
@@ -361,10 +399,11 @@ SUBORNO_TEST(AutoCorrectDictionary, FindKeysWithPrefixRankingAndIndexSync) {
 SUBORNO_TEST(ImeEngine, CandidateGenerationPerformance) {
   ImeEngine ime;
   EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
-  for (char c : std::string("ba"))
+  for (const char c : std::string("ba")) {
     ime.ProcessChar(c);
+  }
   constexpr int kIterations = 2000;
-  size_t totalCandidates = 0;
+  std::size_t totalCandidates = 0;
   const auto t0 = std::chrono::steady_clock::now();
   for (int i = 0; i < kIterations; ++i) {
     totalCandidates += ime.BuildCandidates().size();
@@ -375,7 +414,7 @@ SUBORNO_TEST(ImeEngine, CandidateGenerationPerformance) {
       kIterations;
   std::cout << "[PERF] CandidateGeneration(ba, " << (totalCandidates / kIterations)
             << " candidates)=" << avgUs << "us (" << kIterations << " runs)\n";
-  EXPECT_TRUE(avgUs < 500.0); // Well under 0.5 ms per keystroke
+  EXPECT_TRUE(avgUs < kPerfBudgetUs); // 0.5 ms/keystroke; relaxed under sanitizers
 }
 
 SUBORNO_TEST(ImeEngine, SuggestionCandidatesBelowRuleConversion) {
@@ -389,7 +428,7 @@ SUBORNO_TEST(ImeEngine, SuggestionCandidatesBelowRuleConversion) {
 
   // The rule conversion keeps rank 1 (no silent autocorrect); the
   // suggestion layer only fills the slots below it.
-  for (char c : std::string("ami")) {
+  for (const char c : std::string("ami")) {
     ime.ProcessChar(c);
   }
   const std::vector<std::string> candidates = ime.BuildCandidates();
@@ -408,12 +447,11 @@ SUBORNO_TEST(ImeEngine, SuggestionCandidatesBelowRuleConversion) {
   SettingsState settings = ime.GetSettings();
   settings.suggestionCandidates = false;
   ime.SetSettings(settings);
-  for (char c : std::string("banglades")) {
+  for (const char c : std::string("banglades")) {
     ime.ProcessChar(c);
   }
   const std::vector<std::string> withoutSuggestions = ime.BuildCandidates();
-  EXPECT_TRUE(std::find(withoutSuggestions.begin(), withoutSuggestions.end(), "বাংলাদেশ") ==
-              withoutSuggestions.end());
+  EXPECT_TRUE(std::ranges::find(withoutSuggestions, "বাংলাদেশ") == withoutSuggestions.end());
   ime.ProcessCancel();
 
   // Malformed data is rejected and previous data stays.
@@ -426,7 +464,7 @@ SUBORNO_TEST(ImeEngine, SuggestionPackLoadTrainsWfstInBackground) {
   SuggestionEngine packer;
   const std::string lexicon = "ami\tআমি\t1000\nbangla\tবাংলা\t900\nbangladesh\tবাংলাদেশ\t800\n";
   EXPECT_TRUE(packer.LoadLexiconTsv(lexicon));
-  auto pack = std::make_shared<const std::string>(packer.SerializeLexiconPack());
+  const auto pack = std::make_shared<const std::string>(packer.SerializeLexiconPack());
   EXPECT_TRUE(!pack->empty());
 
   ImeEngine ime;
@@ -436,7 +474,7 @@ SUBORNO_TEST(ImeEngine, SuggestionPackLoadTrainsWfstInBackground) {
   // Lexicon suggestions are available immediately, before WFST training
   // finishes: activation must not wait for training.
   EXPECT_TRUE(ime.HasSuggestionData());
-  for (char c : std::string("ami")) {
+  for (const char c : std::string("ami")) {
     ime.ProcessChar(c);
   }
   const std::vector<std::string> candidates = ime.BuildCandidates();

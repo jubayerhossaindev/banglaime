@@ -1,0 +1,7 @@
+{
+  "Exclude": [
+    "^tests/upstream_reference/",
+    "^resources/fonts/OFL\\.txt$",
+    "^LICENSES/"
+  ]
+}

@@ -4,6 +4,7 @@
 #include "../../../src/platform/windows/tsf/SettingsTransaction.h"
 #include "test_framework.h"
 
+#include <cstddef>
 #include <map>
 #include <optional>
 #include <string>
@@ -23,7 +24,7 @@ struct FakeStore {
 
 struct Entry {
   std::string name;
-  int value;
+  int value = 0;
 };
 
 bool RunTransaction(FakeStore &store, const std::vector<Entry> &entries) {
@@ -60,7 +61,8 @@ bool RunTransaction(FakeStore &store, const std::vector<Entry> &entries) {
 SUBORNO_TEST(SettingsTransaction, AllWritesAppliedOnSuccess) {
   FakeStore store;
   store.values = {{"a", 1}, {"b", 2}};
-  EXPECT_TRUE(RunTransaction(store, {{"a", 10}, {"b", 20}, {"c", 30}}));
+  EXPECT_TRUE(RunTransaction(
+      store, {{.name = "a", .value = 10}, {.name = "b", .value = 20}, {.name = "c", .value = 30}}));
   EXPECT_EQ(store.values.at("a"), 10);
   EXPECT_EQ(store.values.at("b"), 20);
   EXPECT_EQ(store.values.at("c"), 30);
@@ -71,13 +73,18 @@ SUBORNO_TEST(SettingsTransaction, MidWriteFailureRollsBackEveryWrittenValue) {
   FakeStore store;
   store.values = {{"a", 1}, {"b", 2}, {"c", 3}};
   store.failApplyOn = "c";
-  EXPECT_FALSE(RunTransaction(store, {{"a", 10}, {"b", 20}, {"c", 30}, {"d", 40}}));
+  EXPECT_FALSE(RunTransaction(store, {
+                                         {.name = "a", .value = 10},
+                                         {.name = "b", .value = 20},
+                                         {.name = "c", .value = 30},
+                                         {.name = "d", .value = 40},
+                                     }));
   // Nothing from the failed save remains: written values are back to the
   // previous state and the entry after the failure was never written.
   EXPECT_EQ(store.values.at("a"), 1);
   EXPECT_EQ(store.values.at("b"), 2);
   EXPECT_EQ(store.values.at("c"), 3);
-  EXPECT_TRUE(store.values.find("d") == store.values.end());
+  EXPECT_FALSE(store.values.contains("d"));
   // Rollback runs in reverse order, including the failed entry itself.
   EXPECT_EQ(store.restoreOrder.size(), std::size_t{3});
   EXPECT_EQ(store.restoreOrder.at(0), "c");
@@ -89,17 +96,18 @@ SUBORNO_TEST(SettingsTransaction, RollbackRemovesValuesThatDidNotExistBefore) {
   FakeStore store;
   store.values = {{"a", 1}};
   store.failApplyOn = "c";
-  EXPECT_FALSE(RunTransaction(store, {{"a", 10}, {"b", 20}, {"c", 30}}));
+  EXPECT_FALSE(RunTransaction(
+      store, {{.name = "a", .value = 10}, {.name = "b", .value = 20}, {.name = "c", .value = 30}}));
   EXPECT_EQ(store.values.at("a"), 1);
-  EXPECT_TRUE(store.values.find("b") == store.values.end());
-  EXPECT_TRUE(store.values.find("c") == store.values.end());
+  EXPECT_FALSE(store.values.contains("b"));
+  EXPECT_FALSE(store.values.contains("c"));
 }
 
 SUBORNO_TEST(SettingsTransaction, SnapshotFailureAbortsBeforeAnyWrite) {
   FakeStore store;
   store.values = {{"a", 1}, {"b", 2}};
   store.failSnapshotOn = "b";
-  EXPECT_FALSE(RunTransaction(store, {{"a", 10}, {"b", 20}}));
+  EXPECT_FALSE(RunTransaction(store, {{.name = "a", .value = 10}, {.name = "b", .value = 20}}));
   EXPECT_EQ(store.values.at("a"), 1);
   EXPECT_EQ(store.values.at("b"), 2);
   EXPECT_TRUE(store.restoreOrder.empty());

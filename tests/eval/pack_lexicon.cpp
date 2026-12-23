@@ -15,12 +15,12 @@
 #include <sstream>
 #include <string>
 
-int main(int argc, char **argv) {
+int main(int argc, char *const *argv) {
   if (argc != 3) {
     std::cerr << "usage: pack_lexicon <lexicon.tsv> <lexicon.pack>\n";
     return 2;
   }
-  std::ifstream in(argv[1], std::ios::binary);
+  const std::ifstream in(argv[1], std::ios::binary);
   std::ostringstream buffer;
   buffer << in.rdbuf();
   suborno::engine::SuggestionEngine engine;

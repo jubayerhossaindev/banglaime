@@ -18,7 +18,7 @@ The installed TSF DLL is SubornoIME.dll (no version in the filename, by owner de
 ## 2. Source, license and packaging review
 
 - Review the exact merge commit on main; do not publish from an unmerged feature branch.
-- Confirm GPL-3.0-or-later licensing and the third-party notices in LICENSES/THIRD_PARTY_NOTICES.md and LICENSES/FONT_LICENSES.md.
+- Confirm GPL-3.0-or-later licensing and the third-party notices in docs/THIRD_PARTY_NOTICES.md and docs/FONT_LICENSES.md.
 - Check that pinned upstream parsers are test-only and are not linked into production targets.
 - Check that the staged package contains only required x64 binaries, runtime assets, documentation and license files.
 - Confirm that the MSVC runtime is statically linked and that no separate Visual C++ Redistributable is required.
@@ -72,6 +72,6 @@ The elevated machine-wide uninstaller must preserve per-user preferences, custom
 
 ## 7. Release publication
 
-The GitHub Actions workflow .github/workflows/release.yml runs on tags matching v* or manual dispatch. It builds and tests the Windows package, compiles the Inno Setup installer without warnings, generates SHA256SUMS.txt and an SPDX SBOM, uploads the release artifact, and publishes a GitHub Release for a v* tag.
+The GitHub Actions workflow .github/workflows/release.yml runs on tags matching `v*` or manual dispatch. It builds and tests the Windows package, compiles the Inno Setup installer without warnings, generates SHA256SUMS.txt and an SPDX SBOM, uploads the release artifact, and publishes a GitHub Release for a `v*` tag.
 
 Only create the release tag after all required evidence has been reviewed. The published release must include the x64 installer, checksum file, SBOM, release notes, and links to the exact source commit. Authenticode signing must be reported as pending unless a trusted publisher certificate and timestamp have actually been applied and verified.

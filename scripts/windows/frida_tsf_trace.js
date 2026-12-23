@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Frida TSF diagnostic trace -- CI E2E ONLY. Never shipped in the product,
 // never injected by Suborno itself. Attached by frida_tsf_trace.py to the
 // Notepad/WordPad test process to prove, inside the target PID/TID, whether

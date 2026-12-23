@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Frida TSF diagnostic runner -- CI E2E ONLY, never part of the product.
 
 Attaches to an already-started Notepad/WordPad test process and traces TSF

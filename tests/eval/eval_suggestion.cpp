@@ -25,15 +25,15 @@
 #include <cstddef>
 #include <fstream>
 #include <iostream>
+#include <ratio>
 #include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace {
 
 std::string ReadAll(const char *path) {
-  std::ifstream in(path, std::ios::binary);
+  const std::ifstream in(path, std::ios::binary);
   std::ostringstream buffer;
   buffer << in.rdbuf();
   return buffer.str();
@@ -54,9 +54,10 @@ std::vector<Pair> ReadPairs(const std::string &tsv) {
       continue;
     }
     const std::size_t second = line.find('\t', first + 1);
-    pairs.push_back({.roman = line.substr(0, first),
-                     .bangla = line.substr(
-                         first + 1, second == std::string::npos ? second : second - first - 1)});
+    pairs.push_back({
+        .roman = line.substr(0, first),
+        .bangla = line.substr(first + 1, second == std::string::npos ? second : second - first - 1),
+    });
   }
   return pairs;
 }
@@ -82,9 +83,10 @@ struct Ranking {
   }
 
   void Print(const char *name) const {
-    const double n = static_cast<double>(total == 0 ? 1 : total);
-    std::cout << name << " n=" << total << " top1=" << (100.0 * top1 / n)
-              << "% top6=" << (100.0 * top6 / n) << "% mrr@6=" << (reciprocalRankSum / n) << "\n";
+    const auto n = static_cast<double>(total == 0 ? 1 : total);
+    std::cout << name << " n=" << total << " top1=" << (100.0 * static_cast<double>(top1) / n)
+              << "% top6=" << (100.0 * static_cast<double>(top6) / n)
+              << "% mrr@6=" << (reciprocalRankSum / n) << "\n";
   }
 };
 
@@ -101,7 +103,7 @@ double Percentile(std::vector<double> values, double fraction) {
   if (values.empty()) {
     return 0.0;
   }
-  std::sort(values.begin(), values.end());
+  std::ranges::sort(values);
   const std::size_t index =
       static_cast<std::size_t>(std::min(fraction, 1.0) * static_cast<double>(values.size() - 1));
   return values[index];
@@ -109,7 +111,7 @@ double Percentile(std::vector<double> values, double fraction) {
 
 } // namespace
 
-int main(int argc, char **argv) {
+int main(int argc, char *const *argv) {
   if (argc != 5) {
     std::cerr << "usage: eval_suggestion <lexicon.tsv> <nextword.tsv> "
                  "<heldout_pairs.tsv> <heldout_nextword.txt>\n";
