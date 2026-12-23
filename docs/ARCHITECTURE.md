@@ -44,9 +44,9 @@ Suborno IME separates **pure Bangla Unicode text processing** from **Windows TSF
 ## 3. TSF Registration Model
 
 - **CLSID (`SubornoTSFCLSID`)**: `{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}`
-- **Language ID**: `TEXTSERVICE_LANGID` resolves to English (United States), `0x0409`. The single Suborno TSF profile is registered only under this existing Windows language.
+- **Language ID**: `TEXTSERVICE_LANGID` resolves to Bangla (Bangladesh), `0x0845`. The single Suborno TSF profile is registered only under this existing Windows language.
 - **Keyboard mapping**: The built-in English (US) keyboard HKL is used for physical-key translation. It does not install or register any additional Windows language.
-- **Registration scope**: Registration, profile-state inspection, and unregistration operate only on the single Suborno profile under `0x0409`, plus removal of the legacy per-layout GUIDs below; no cross-language migration is performed.
+- **Registration scope**: Registration, profile-state inspection, and unregistration operate only on the single Suborno profile under `0x0845`, plus removal of the legacy per-layout GUIDs below; no cross-language migration is performed.
 - **Profile GUID** (one profile for all layouts): `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`
 - **Legacy profile GUIDs**: `...E502` (Avro), `...E503` (Khipro), `...E504` (National), and `...E505` (Probhat) were per-layout profiles in older versions. They are never registered now; upgrade and uninstall clean them up.
 - **Layout selection**: The active layout is not a TSF profile choice: it is the `CurrentLayout` DWORD under `HKCU\Software\Suborno`, selected from the Top Bar or tray menu. `LayoutId` values: Borno Phonetic `1`, Khipro `2`, Avro Phonetic `3`, National (Jatiyo) `5`, Probhat `6`. `Win + Space` therefore cycles input methods, not Suborno layouts; there is one Suborno entry.

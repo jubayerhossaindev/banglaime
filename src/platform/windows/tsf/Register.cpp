@@ -4,7 +4,7 @@
 // Registration of the Suborno text service with COM and TSF.
 //
 // The single Suborno profile is attached to the built-in English (United
-// States) language identity (LANGID 0x0409) and to the US keyboard layout
+// Bangladesh) language identity (LANGID 0x0845) and to the US keyboard layout
 // table ("00000409") used for physical-key translation. All five internal
 // layouts run on that one profile; the layout is selected from the per-user
 // registry settings, not by switching TSF profiles. Nothing here installs a
@@ -30,7 +30,8 @@ namespace suborno::tsf {
 
 namespace {
 
-static_assert(TEXTSERVICE_LANGID == 0x0845, "DIAGNOSTIC ONLY: langid A/B build, do not merge.");
+static_assert(TEXTSERVICE_LANGID == 0x0845,
+              "Suborno profile LANGID is Bangla (Bangladesh) 0x0845.");
 
 // Owns one COM interface reference and releases it exactly once.
 struct ComReleaser {
@@ -82,7 +83,7 @@ const std::array<GUID, 6> kDeclaredCategories = {
 };
 
 // Single-profile design: only GuidProfileSuborno is registered, described
-// as "Suborno IME" under English (US) 0x0409.
+// as "Suborno IME" under Bangla (Bangladesh) 0x0845.
 constexpr std::wstring_view kProfileDescription = L"Suborno IME";
 
 // Legacy per-layout profiles from older installs. Registration unregisters
@@ -139,7 +140,7 @@ HRESULT ProfileIsRegistered(LANGID languageId, REFGUID profileGuid, bool *isRegi
     return E_POINTER;
   }
   *isRegistered = false;
-  // DIAGNOSTIC langid A/B: also accept the previous 0x0409 registration so
+  // Upgrade cleanup: also accept the previous 0x0409 registration so
   // upgrade/uninstall cleanup can remove the stale profile.
   if (languageId != TEXTSERVICE_LANGID && languageId != 0x0409) {
     return E_INVALIDARG;
@@ -294,7 +295,7 @@ HRESULT RegisterProfiles() {
   // as a separate keyboard in Windows settings next to the single profile.
   hr = RemoveProfiles(profileManager.get(), TEXTSERVICE_LANGID, kLegacyProfileGuids);
   if (SUCCEEDED(hr)) {
-    // DIAGNOSTIC langid A/B upgrade safety: remove any stale profile
+    // Upgrade safety: remove any stale profile
     // registered under the previous 0x0409 langid.
     hr = RemoveProfiles(profileManager.get(), 0x0409, kAllProfileGuids);
   }
@@ -335,7 +336,7 @@ HRESULT UnregisterProfiles() {
   }
   const HRESULT current =
       RemoveProfiles(profileManager.get(), TEXTSERVICE_LANGID, kAllProfileGuids);
-  // DIAGNOSTIC langid A/B: also remove any stale 0x0409 registration.
+  // Also remove any stale 0x0409 registration from older builds.
   const HRESULT stale = RemoveProfiles(profileManager.get(), 0x0409, kAllProfileGuids);
   return FAILED(current) ? current : stale;
 }

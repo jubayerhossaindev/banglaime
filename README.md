@@ -40,7 +40,7 @@
 | 🪟 **Native TSF/COM** | Windows-এর official input পথ; composition ও candidate windowসহ |
 | 🔢 **৬টি candidate** | শেখা পছন্দ, নিয়ম ও dictionary prefix মিলিয়ে সাজানো |
 | 🌐 **সবখানে typing** | Notepad, Chrome, Edge, WordPad, VS Code, Terminal — CI-তে যাচাইকৃত |
-| 🚫 **Hook নেই, language pack নেই** | একটিমাত্র TSF profile English (US) `0x0409`-এর অধীনে; taskbar language indicator default hidden; Windows-এর ভাষা বদলায় না |
+| 🚫 **Hook নেই, language pack নেই** | একটিমাত্র TSF profile Bangla (Bangladesh) `0x0845`-এর অধীনে; taskbar language indicator default hidden; Windows-এর ভাষা বদলায় না |
 | 🎨 **Top Bar, tray, themes** | layout বাছাই, ১০টি theme, Settings, on-screen keyboard, layout editor |
 | ♿ **Accessibility** | UI Automation provider, keyboard focus, contrast-যাচাইকৃত theme |
 | 🔒 **Offline ও private** | typing data কোথাও পাঠানো হয় না; কোনো account লাগে না |

@@ -151,13 +151,13 @@ var
 begin
   Result := True;
 
-  { TSF profiles use the built-in English (United States) identity (0x0409)
-    with the standard US keyboard table as substitute layout. No en-US entry
-    in the user language list is required: profile registration is
-    machine-wide, activation uses TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE, and
-    the US keyboard table ships with Windows. Setup never adds a language,
-    installs a Bengali language pack, or changes the display language or the
-    user's language/keyboard configuration. }
+  { The single TSF profile uses the Bangla (Bangladesh) identity (0x0845)
+    with the standard US keyboard table as substitute layout. Proven on a
+    real Windows 10 PC (2026-12-23): under 0x0409 CUAS apps never
+    dispatched keys to the sink; under 0x0845 Notepad types Bangla.
+    Setup installs no Bengali language pack and does not change the
+    display language; Windows may show a Bangla input entry for the
+    profile, and uninstall removes it and restores English. }
   Log('No Windows language prerequisite: installing without modifying the user language list or keyboard configuration.');
 
   { Prevent silent downgrades over a newer existing version }
@@ -186,11 +186,11 @@ function IsTsfProfileRegistered(const ProfileGuid: String): Boolean;
 var
   ProfileKey: String;
 begin
-  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid; { DIAGNOSTIC langid A/B }
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid; 
   Result := RegKeyExists(HKLM64, ProfileKey);
 end;
 
-{ DIAGNOSTIC langid A/B: stale profile under previous 0x0409 langid. }
+{ Stale profile under the previous 0x0409 langid (older builds). }
 function IsStaleTsfProfileRegistered(const ProfileGuid: String): Boolean;
 begin
   Result := RegKeyExists(HKLM64,

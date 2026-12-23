@@ -12,25 +12,20 @@
 #define SUBORNO_VERSION_SHORT L"1.0.8"
 
 #define TEXTSERVICE_MODEL L"Apartment"
-// LANGID decision (deliberate product compatibility choice, NOT a
-// Microsoft-mandated recommendation): the single Suborno profile is
-// registered under English (United States) 0x0409, not a Bengali LANGID
-// (0x0845 Bangla (Bangladesh) / 0x0445 Bangla (India)). The intent is that
-// no Bengali Windows language pack / language-list entry is needed, but
-// that is a design assumption to validate, not a Microsoft-verified fact:
-// 0x0409 vs 0x0845 still needs comparison for language-list integration,
-// spelling association, default-TIP persistence, fresh-app activation and
-// candidate/composition on Windows 10/11 (docs/PER_APP_ROOT_CAUSE.md).
-// The five Bangla layouts are internal state, not Windows language
-// profiles. Consequence:
-// when the current input language is not 0x0409, ActivateProfile with
-// TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE only marks deferred activation
-// (see Globals.cpp); immediate activation is never claimed from that flag.
-// DIAGNOSTIC A/B ONLY (2026-12-23, user-approved, NOT a fix, do not merge):
-// profile langid 0x0409 -> 0x0845 (Bangla (Bangladesh)) as the single
-// variable vs the d70625c baseline, after the UIELEMENTENABLED category
-// A/B changed nothing on the user PC. Product contract remains 0x0409
-// unless this test proves the CUAS/HKL binding is the gate.
+// LANGID decision (proven on the user's Windows 10 PC, 2026-12-23):
+// the single Suborno profile is registered under Bangla (Bangladesh)
+// 0x0845. Under English (United States) 0x0409 the profile activated,
+// OPENCLOSE/ImmOpen were 1 and the foreground CLSID was Suborno, yet
+// CUAS apps (Notepad/WordPad) never dispatched keys to the sink --
+// manual TestKeyDown after EnableSystemKeystrokeFeed returned
+// pfEaten=0 with no callback, while Explorer rename typed Bangla.
+// Changing only the langid to 0x0845 made Notepad type Bangla with
+// callback=true. The five Bangla layouts remain internal state, not
+// Windows language profiles, and the US keyboard table stays the
+// substitute layout for physical-key translation. No Bengali Windows
+// language pack is installed; Windows may show a Bangla (Bangladesh)
+// input entry for the profile, which uninstall removes. Stale 0x0409
+// registrations from older builds are removed on upgrade/uninstall.
 #define TEXTSERVICE_LANGID 0x0845
 #define TEXTSERVICE_DESC L"Suborno IME"
 

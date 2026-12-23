@@ -242,7 +242,7 @@ Add-Type -TypeDefinition $code -Language CSharp
 Write-TopbarProgress "Native input/window interop compiled."
 
 # Single-profile contract: Suborno registers exactly one TSF profile
-# ({...E501}) under LANGID 0x0845 (DIAGNOSTIC langid A/B). The five layouts are NOT separate TSF
+# ({...E501}) under LANGID 0x0845. The five layouts are NOT separate TSF
 # profiles any more; the active layout is the CurrentLayout DWORD under
 # HKCU\Software\Suborno (LayoutId values: Borno=1, Khipro=2, Avro=3,
 # National=5, Probhat=6), selected through the Top Bar / tray menu.

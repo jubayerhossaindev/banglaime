@@ -13,7 +13,7 @@ $tipName = "0409:00000409"
 $uninstallPath = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
 $clsidPath = "CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 $profileRegistrationPath = "SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
-# Single-profile contract: only ...E501 is registered (under 0x0845 DIAGNOSTIC); the
+# Single-profile contract: only ...E501 is registered (under 0x0845); the
 # legacy per-layout GUIDs ...E502-...E505 must be absent after install
 # (upgrade cleanup) and after uninstall.
 $subornoProfileGuid = "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}"

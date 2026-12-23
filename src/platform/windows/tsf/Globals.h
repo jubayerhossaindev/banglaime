@@ -12,7 +12,8 @@
 
 // The single Suborno profile is registered under English (United States);
 // the layout choice is carried by registry settings, never by the language id.
-static_assert(TEXTSERVICE_LANGID == 0x0845, "DIAGNOSTIC ONLY: langid A/B build, do not merge.");
+static_assert(TEXTSERVICE_LANGID == 0x0845,
+              "Suborno profile LANGID is Bangla (Bangladesh) 0x0845.");
 
 // DLL-wide COM lifetime counters, defined by the server translation unit.
 void DllAddRef();
@@ -133,7 +134,7 @@ HRESULT RefreshActiveSubornoProfile() noexcept;
 // input method: InstallLayoutOrTip(classicList, 0) installs the complete
 // captured classic LANGID/KLID/TIP configuration, then
 // SetDefaultLayoutOrTip(exact profile, 0) selects the default (documented psz
-// format "0x0409:{CLSID}{ProfileGUID}"; no ILOT_DEFPROFILE multi-item ordering
+// format "0x0845:{CLSID}{ProfileGUID}"; no ILOT_DEFPROFILE multi-item ordering
 // assumption; Mozc-inspired separation, Suborno's complete captured classic
 // LANGID/KLID/TIP list is its own adaptation). Default selection is an
 // installation preference applied until configured once, or an explicit user

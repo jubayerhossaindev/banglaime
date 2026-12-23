@@ -1,5 +1,7 @@
 # Per-App Typing Root Cause — বিস্তারিত নোট
 
+> **Resolution (2026-12-23, real-PC proof):** the profile LANGID was the gate. Under 0x0409, CUAS Notepad never dispatched keys to the sink (manual TestKeyDown pfEaten=0, no callback, even after EnableSystemKeystrokeFeed); changing only the langid to 0x0845 typed Bangla in Notepad with callback=true. The 0x0409 contract below is superseded; the profile now registers under Bangla (Bangladesh) 0x0845, stale 0x0409 registrations are cleaned on upgrade/uninstall, and explicit Top Bar layout selection session-activates the profile. Historical analysis below is kept as evidence.
+
 তারিখ: ২০২৬-১২-২২ (Asia/Dhaka) · PR #57 (`fix/per-app-foreground-activation`)
 
 ## লক্ষণ (ব্যবহারকারীর আসল PC, video প্রমাণ)

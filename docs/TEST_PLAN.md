@@ -39,7 +39,7 @@ The canonical test targets are declared by the root tests/CMakeLists.txt and tes
 
 - Verify x64 COM exports in the staged TSF server.
 - Verify that the registered COM server path points to the installed versioned DLL.
-- Verify only the single Suborno profile GUID (`...E501`) is registered under the existing English (US) LANGID 0x0409, and legacy per-layout GUIDs (`...E502`-`...E505`) are absent after fresh install, upgrade, and uninstall.
+- Verify only the single Suborno profile GUID (`...E501`) is registered under the existing English (US) LANGID 0x0845, and legacy per-layout GUIDs (`...E502`-`...E505`) are absent after fresh install, upgrade, and uninstall.
 - Verify that the installer installs and uninstalls cleanly when the en-US language and standard US keyboard input method 0409:00000409 are absent from the user language list, without modifying that list or the display language.
 - Verify that no Bengali Windows language or Bengali language pack is installed by Suborno.
 - Install, upgrade/reinstall and uninstall the application.

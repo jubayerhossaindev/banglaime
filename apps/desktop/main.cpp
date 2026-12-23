@@ -389,9 +389,10 @@ public:
 
     // Layout switch on the single profile: HKCU + NotifySettingsChanged
     // above already carry the new internal layout to running instances
-    // (registry watcher, OnSetFocus, per-keystroke reload). Ordinary
-    // layout selection must never trigger TF_IPPMF_FORSESSION or cycle
-    // the profile; this call only verifies enablement/default state.
+    // (registry watcher, OnSetFocus, per-keystroke reload). This is an
+    // explicit user action, so the call also session-activates the
+    // 0x0845 profile: clicking the Top Bar menu otherwise deactivates
+    // Suborno in the foreground app (proven on the user PC, 2026-12-23).
     const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout, true, true, true);
     if (activationResult == S_OK) {
       lastForeground_ = nullptr;

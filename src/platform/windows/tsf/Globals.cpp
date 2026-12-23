@@ -40,7 +40,7 @@ constexpr GUID FamilyGuid(unsigned char tag) noexcept {
 
 // TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is deliberately NOT in the base
 // flags: Microsoft documents that when the current input language does not
-// match the requested profile's LANGID (Suborno: 0x0409), that flag only
+// match the requested profile's LANGID (Suborno: 0x0845), that flag only
 // marks the profile for deferred activation when the input language later
 // changes -- it does not make the profile active now. It is added only on
 // a LANGID mismatch (logged), and GetActiveProfile verification decides
@@ -200,8 +200,11 @@ constexpr DWORD kLotDisabled = 0x0002;
 // marker survived, and every later automatic path respected it forever).
 // Within the same version generation the marker matches and a later
 // deliberate user choice of another default is respected.
+// The 0x0845 langid epoch bit forces one default repair on upgrade from
+// 0x0409 builds of the same version, whose marker would otherwise be
+// respected forever while the default still pointed at the old profile.
 constexpr DWORD kDefaultTipConfiguredGeneration =
-    (static_cast<DWORD>(SUBORNO_VERSION_MAJOR) << 16) |
+    (1u << 24) | (static_cast<DWORD>(SUBORNO_VERSION_MAJOR) << 16) |
     (static_cast<DWORD>(SUBORNO_VERSION_MINOR) << 8) | static_cast<DWORD>(SUBORNO_VERSION_PATCH);
 constexpr wchar_t kPreviousDefaultInputMethod[] = L"PreviousDefaultInputMethod";
 constexpr wchar_t kPreviousInputConfiguration[] = L"PreviousInputConfiguration";
@@ -748,7 +751,7 @@ namespace {
 
 // Hybrid activation verification: after ActivateProfile, read the active
 // keyboard TIP back with GetActiveProfile and require the exact Suborno
-// identity (type, LANGID 0x0409, CLSID, single profile GUID). A successful
+// identity (type, LANGID 0x0845, CLSID, single profile GUID). A successful
 // ActivateProfile HRESULT alone is not treated as proof that Suborno is
 // the active profile.
 bool IsSubornoIdentity(const TF_INPUTPROCESSORPROFILE &active) noexcept {
@@ -928,11 +931,11 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
   // Final directive sequence: per-user enablement first, then the default
   // item (state-aware no-op when Suborno already is the default, so the
   // user's whole input configuration is not rewritten on focus changes).
-  // TF_IPPMF_FORSESSION is never run here: ordinary layout selection,
-  // mode switching, startup and foreground changes must not replace other
-  // applications' active input method. The single exception is the
-  // install-moment session activation below, once per version
-  // generation. OtherProfileActive is NOT
+  // TF_IPPMF_FORSESSION runs here only for an explicit user action
+  // (Top Bar layout/mode selection, below); startup and foreground
+  // changes must not replace other applications' active input method.
+  // The install-moment session activation below is the other exception,
+  // once per install. OtherProfileActive is NOT
   // automatically a failure -- the user may intentionally have selected
   // another input method. Global session activation exists only as the
   // separate explicit command below.
@@ -956,6 +959,20 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
   // a real failure and must not be hidden behind S_OK.
   if (explicitUserAction && !defaultTipReady) {
     return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+  }
+  if (explicitUserAction) {
+    // Explicit Top Bar layout/mode selection must also activate the
+    // 0x0845 profile for the session, not only repair the default.
+    // Proven on the user PC (2026-12-23): with the profile under
+    // 0x0845, clicking the Top Bar menu (a separate process/thread on
+    // the English layout) deactivated Suborno in Notepad -- UNADVISE,
+    // INACTIVE, then the US layout became active and typing was Roman
+    // -- because this path never re-activated the profile. Under the
+    // old 0x0409 registration Suborno shared the English language, so
+    // the missing activation was hidden. Automatic paths (startup,
+    // foreground watcher) still never session-activate, so a deliberate
+    // user default/input choice is respected there.
+    return ActivateSubornoProfileAndVerify(manager.get());
   }
   return S_OK;
 }

@@ -4,6 +4,9 @@ All notable changes to **Suborno IME** are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- TSF profile LANGID is now Bangla (Bangladesh) 0x0845. Proven on a real Windows 10 PC (2026-12-23): under English (US) 0x0409, CUAS apps (Notepad/WordPad) never dispatched keys to the Suborno sink; under 0x0845 Notepad types Bangla. Stale 0x0409 registrations are removed on upgrade/uninstall, and explicit Top Bar layout selection session-activates the profile so the menu click cannot deactivate Suborno in the foreground app.
+
 ### Changed
 - Consolidated the native application around the C++23 modular-monolith source tree: portable engine, application services, infrastructure, Windows presentation, native Windows integration, desktop host and diagnostics app.
 - Made the root CMake project consume the canonical version definition in cmake/Version.cmake.

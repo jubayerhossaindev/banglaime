@@ -766,9 +766,8 @@ void ClearCapturedPreviousDefaultInputMethod() {
 
 DWORD RestoreDefaultInputMethod() {
   constexpr DWORD kIlotUninstall = 0x00000001;
-  constexpr wchar_t kSubornoTip[] =
-      L"0x0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}" // DIAGNOSTIC langid A/B
-      L"{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";
+  constexpr wchar_t kSubornoTip[] = L"0x0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+                                    L"{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";
   constexpr wchar_t kStaleSubornoTip[] = L"0x0409:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
                                          L"{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";
   constexpr wchar_t kUsLayout[] = L"0x0409:0x00000409";
@@ -835,7 +834,7 @@ DWORD RestoreDefaultInputMethod() {
                      : FALSE;
     }
     const BOOL disabled = installLayoutOrTip(kSubornoTip, kIlotUninstall);
-    // DIAGNOSTIC langid A/B: also disable any stale 0x0409 item.
+    // Also disable any stale 0x0409 item from older builds.
     installLayoutOrTip(kStaleSubornoTip, kIlotUninstall);
     result = (disabled != FALSE && restored != FALSE) ? ERROR_SUCCESS : ERROR_FUNCTION_FAILED;
     if (result == ERROR_SUCCESS) {
