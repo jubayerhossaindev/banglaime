@@ -7,28 +7,53 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/test_framework.h" [=[
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 namespace suborno::test {
-struct TestCase { std::string suite; std::string name; std::function<void()> fn; };
-inline std::vector<TestCase>& Registry() { static std::vector<TestCase> cases; return cases; }
+struct TestCase {
+  std::string suite;
+  std::string name;
+  std::function<void()> fn;
+};
+inline std::vector<TestCase>& Registry() {
+  static std::vector<TestCase> cases;
+  return cases;
+}
 struct Registrar {
-  Registrar(const char* suite, const char* name, std::function<void()> fn) {
-    Registry().push_back({suite, name, std::move(fn)});
+  // noexcept: a namespace-scope Registrar must not throw during static
+  // initialization (cert-err58-cpp). Registration failure (allocation)
+  // is fatal rather than silently dropping a test.
+  Registrar(const char* suite, const char* name, std::function<void()> fn) noexcept {
+    try {
+      Registry().push_back(TestCase{suite, name, std::move(fn)});
+    } catch (...) {
+      std::terminate();
+    }
   }
 };
-struct Failure : std::runtime_error { using std::runtime_error::runtime_error; };
+struct Failure : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+inline void ExpectTrue(bool condition, const char* message) {
+  if (!condition) {
+    throw Failure(message);
+  }
+}
+template <typename Actual, typename Expected>
+void ExpectEq(const Actual& actual, const Expected& expected) {
+  if (!(actual == expected)) {
+    throw Failure("EXPECT_EQ failed");
+  }
+}
 #define SUBORNO_TEST(suite, name) \
   static void TestFn_##suite##_##name(); \
-  static ::suborno::test::Registrar Reg_##suite##_##name(#suite, #name, TestFn_##suite##_##name); \
+  static const ::suborno::test::Registrar Reg_##suite##_##name(#suite, #name, TestFn_##suite##_##name); \
   static void TestFn_##suite##_##name()
-#define EXPECT_EQ(actual, expected) do { \
-  const auto& actualValue = (actual); const auto& expectedValue = (expected); \
-  if (!(actualValue == expectedValue)) throw ::suborno::test::Failure("EXPECT_EQ failed"); \
-} while (false)
-#define EXPECT_TRUE(condition) do { \
-  if (!(condition)) throw ::suborno::test::Failure("EXPECT_TRUE failed"); \
-} while (false)
-#define EXPECT_FALSE(condition) EXPECT_TRUE(!(condition))
+#define EXPECT_EQ(actual, expected) ::suborno::test::ExpectEq((actual), (expected))
+#define EXPECT_TRUE(condition) \
+  ::suborno::test::ExpectTrue(static_cast<bool>(condition), "EXPECT_TRUE failed")
+#define EXPECT_FALSE(condition) \
+  ::suborno::test::ExpectTrue(!static_cast<bool>(condition), "EXPECT_FALSE failed")
 inline std::string AssetPath(const std::string& relative) {
 #ifdef SUBORNO_ASSETS_DIR
   return std::string(SUBORNO_ASSETS_DIR) + "/" + relative;
