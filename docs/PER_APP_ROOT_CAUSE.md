@@ -384,3 +384,23 @@ Default বদলালে existing thread বদলায় না। পথ: 
 ### Success criteria
 
 Fresh WordPad default-only PASS (session activation ছাড়া), fresh Chrome/Notepad আলাদা PASS, external verifier দিয়ে false target PASS অসম্ভব, পাঁচ layout-এ একই CLSID/ProfileGUID, তারপর আসল PC test বাধ্যতামূলক। এই প্রমাণ ছাড়া merge/সফল দাবি নয়।
+
+## Correction (2026-12-23): external verifier is not target proof
+
+- `GetActiveProfile` in a helper process reports that helper's own
+  thread. A result like type=0x2 / LANGID 0x0409 does NOT prove
+  WordPad/Notepad has US active, especially when the verifier ran
+  before the target app launched.
+- Acceptance = target PID/TID DLL evidence (ActivateEx,
+  InitKeyEventSink, key events) + exact Bengali Unicode readback.
+- `TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE` defers activation until the
+  language switches; it is not immediate cross-language activation.
+  Without it, language mismatch makes `ActivateProfile` fail
+  (Microsoft Learn). `ChangeCurrentLanguage(0x0845)` is a same-thread
+  experiment only, not installer provisioning.
+- BLOCKED legs stay BLOCKED; warnings are not removed to hide them.
+- Separate experiments, never mixed: A default-TIP only,
+  B fresh target per-thread, C same-thread ChangeCurrentLanguage then
+  ActivateProfile, D explicit session activation,
+  E input-configuration preservation, F English-only user
+  (no bn-BD entry / language pack).

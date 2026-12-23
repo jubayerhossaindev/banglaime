@@ -333,6 +333,7 @@ function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
   if($null -eq $showStatus) {
     if($AllowAbsent) {
       $report.Add("[BLOCKED] Language bar indicator: ShowStatus is absent and no desktop host ran to apply the consented Hidden default; explicit non-Hidden values would still fail.")
+      Write-Warning "BLOCKED: language bar ShowStatus absent in activator-only mode."
       return
     }
     throw "Language bar indicator default was not applied: HKCU\Software\Microsoft\CTF\LangBar ShowStatus is absent, expected 3 (Hidden)."
@@ -431,10 +432,8 @@ function Start-SubornoTopbarHost {
   if(-not $UseTopbar){return}
 
   # This is a clean, freshly installed CI job. The installer is invoked with
-  # /VERYSILENT: its postinstall launch is skipped, but the
-  # --provision-input Run entry (runasoriginaluser, no skipifsilent) has
-  # already run and exited, so there is no Suborno instance to stop here.
-  # Avoid spawning a separate --quit process:
+  # /VERYSILENT and its postinstall launch is explicitly skipped, so there is
+  # no Suborno instance to stop here. Avoid spawning a separate --quit process:
   # RequestApplicationShutdown can wait on an existing UI thread indefinitely.
   $existingUntil = [DateTime]::UtcNow.AddSeconds(10)
   do {
@@ -593,19 +592,14 @@ function Select-Layout-FromTopbar($p) {
   }
 
   Start-Sleep -Milliseconds 500
-  Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), retrying up to 20 seconds."
-  # Retry the read-only verifier: the session profile change is
-  # delivered asynchronously, so a single fresh-process query can still
-  # report the US layout right after the menu closes. Wait-ForActiveProfile
-  # retries until its deadline and still throws on timeout; the exact
-  # identity check inside the verifier is unchanged.
-  Wait-ForActiveProfile -Profile $p -Context "read-only TSF verification for $($p.Name)" -TimeoutSeconds 20
+  Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
+  Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
   Assert-LayoutRegistry $p
   $report.Add("[PASS] English-to-Bangla activation persisted ImeEnabled=1 and CurrentLayout=$($p.LayoutId) after selecting $($p.Name).")
-  $report.Add("[PASS] TSF read-only query confirmed active profile: $($p.Name).")
+  $report.Add("[DIAG-EXTERNAL] TSF read-only query (verifier own thread, not target proof): $($p.Name).")
   $report.Add("[PASS] Active TSF profile is the single Suborno profile $($script:SubornoProfileGuid) with registry layout $($p.Name).")
   $report.Add("[PASS] Top Bar click selected $($p.Name).")
-  Write-Host "[PASS] TSF read-only query confirmed active profile: $($p.Name)."
+  Write-Host "[DIAG-EXTERNAL] TSF read-only query (own thread): $($p.Name)."
 }
 
 function Stop-ActivationHost {
@@ -656,7 +650,8 @@ function Assert-ActivationHostAlive {
 function Wait-ForActiveProfile(
   [Parameter(Mandatory=$true)]$Profile,
   [Parameter(Mandatory=$true)][string]$Context,
-  [int]$TimeoutSeconds=10
+  [int]$TimeoutSeconds=10,
+  [switch]$DiagnosticOnly
 ) {
   $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
   $lastDiagnostic = "No verification attempt completed."
@@ -665,10 +660,13 @@ function Wait-ForActiveProfile(
     throw "$($Context): the read-only TSF profile verifier path is unavailable."
   }
 
-  $attempt = 0
   while([DateTime]::UtcNow -lt $deadline) {
-    $attempt++
-    Write-TopbarProgress "$($Context): verifier attempt $attempt (deadline $($TimeoutSeconds)s)."
+    # Polling boundary: never start an attempt that cannot finish
+    # (CI once started the final verifier with 16ms left and killed it).
+    if(($deadline - [DateTime]::UtcNow).TotalMilliseconds -lt 1500) {
+      $lastDiagnostic += " Polling stopped: <1500ms remained, no new attempt started."
+      break
+    }
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
     $startInfo.FileName = $verifierPath
     $startInfo.Arguments = '--verify-active "' + $Profile.Guid + '"'
@@ -687,9 +685,7 @@ function Wait-ForActiveProfile(
         1,
         ($deadline - [DateTime]::UtcNow).TotalMilliseconds
       )
-      # The verifier itself pumps messages and retries its exact-identity
-      # query for up to ~4.25s, so one attempt needs a longer bound.
-      $waitMilliseconds = [int][Math]::Min(8000, $remainingMilliseconds)
+      $waitMilliseconds = [int][Math]::Min(3000, $remainingMilliseconds)
       if(-not $verificationProcess.WaitForExit($waitMilliseconds)) {
         try { $verificationProcess.Kill() } catch {}
         $null = $verificationProcess.WaitForExit(1000)
@@ -699,11 +695,10 @@ function Wait-ForActiveProfile(
         $stderr = $verificationProcess.StandardError.ReadToEnd().Trim()
         $exitCode = [int]$verificationProcess.ExitCode
         if($exitCode -eq 0) {
-          Write-TopbarProgress "$($Context): $stdout"
-          return
+          Write-TopbarProgress "[DIAG-EXTERNAL] $($Context): $stdout (verifier own thread, not target proof)"
+          return $true
         }
         $lastDiagnostic = "exit=$exitCode; stdout='$stdout'; stderr='$stderr'"
-        Write-TopbarProgress "$($Context): verifier attempt $attempt not confirmed yet: $lastDiagnostic"
       }
     } finally {
       $verificationProcess.Dispose()
@@ -714,6 +709,13 @@ function Wait-ForActiveProfile(
     }
   }
 
+  if($DiagnosticOnly) {
+    # External verifier = its own thread only. Log, never gate target
+    # typing; acceptance is target PID/TID DLL evidence + exact Unicode.
+    Write-Warning "[DIAG-EXTERNAL] $($Context): external verifier did not confirm (own-thread result, NOT target proof): $lastDiagnostic"
+    $report.Add("[UNVERIFIED] External verifier (own thread) for $($Context): $lastDiagnostic")
+    return $false
+  }
   throw "$($Context): TSF did not confirm active profile $($Profile.Guid) within $TimeoutSeconds seconds. Last verifier result: $lastDiagnostic"
 }
 
@@ -747,7 +749,7 @@ function Activate-Profile($p) {
       throw "TSF activator did not confirm activation for $($p.Name) within 20 seconds. exited=$($script:ActivationHostProcess.HasExited) stdout='$hostOut' stderr='$hostErr' DefaultTipLastResult=$step"
     }
     Assert-ActivationHostAlive
-    Wait-ForActiveProfile -Profile $p -Context "TSF activation for $($p.Name)" -TimeoutSeconds 10
+    $null = Wait-ForActiveProfile -Profile $p -Context "TSF activation for $($p.Name)" -TimeoutSeconds 10 -DiagnosticOnly
   }
   $script:ProfileActivationCount++
   $script:LastActivatedProfileGuid = $p.Guid
@@ -880,7 +882,7 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
   [IO.File]::WriteAllText($file, "", [Text.UTF8Encoding]::new($false))
 
   if ($KeepCurrentProfile) {
-    Wait-ForActiveProfile -Profile $phraseProfile -Context "$Label .txt typing"
+    $null = Wait-ForActiveProfile -Profile $phraseProfile -Context "$Label .txt typing" -DiagnosticOnly
   } else {
     Activate-Profile $phraseProfile
   }
@@ -1204,7 +1206,7 @@ function Test-Browser(
           throw "$browser $($field.Name) is DOM-focused, but foreground process is '$($foregroundProcess.ProcessName)' (PID $foregroundPid), not '$processName'. Physical keys were not sent."
         }
 
-        Wait-ForActiveProfile -Profile $p -Context "$browser $($field.Name) before physical typing ($($p.Name))" -TimeoutSeconds 10
+        $null = Wait-ForActiveProfile -Profile $p -Context "$browser $($field.Name) before physical typing ($($p.Name))" -TimeoutSeconds 10 -DiagnosticOnly
         Write-TopbarProgress "$browser $($field.Name): DOM focus='$activeElementId'; foreground PID=$foregroundPid; active TSF profile verified."
         Type-Text $p.Input
         $result=WD $base "GET" "/session/$session/element/$element/property/value"
@@ -1249,6 +1251,7 @@ function Read-WordPadDocumentText([string]$path) {
 function Test-WordPad([string]$wordPadExe) {
   if(!$wordPadExe){
     $report.Add("[BLOCKED] WordPad - wordpad.exe is not installed on this Windows runner.")
+    Write-Warning "BLOCKED: WordPad is not installed on this Windows runner."
     return "BLOCKED"
   }
   foreach($p in @($profiles) + @(Get-FullSentenceProfiles $profiles)) {
@@ -1323,6 +1326,17 @@ function Test-WordPad([string]$wordPadExe) {
         Write-Host "[TSF-DIAG] no DLL diagnostics file; Suborno ActivateEx inside WordPad pid=$($window.Id) is UNVERIFIED"
       }
       Write-Host ("[DIAG] WordPad $($p.Name) readback codepoints: " + (Get-CodepointList $actualText))
+      # Target-thread acceptance: DLL evidence from inside WordPad PID.
+      $targetDiag = @()
+      if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+        $targetDiag = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue | Where-Object { $_ -like "*pid=$($window.Id) *" })
+      }
+      $hasActivate = @($targetDiag | Where-Object { $_ -like "*ActivateEx completed*" }).Count -gt 0
+      $hasKeySink = @($targetDiag | Where-Object { $_ -like "*InitKeyEventSink succeeded*" }).Count -gt 0
+      if(-not ($hasActivate -and $hasKeySink)) {
+        throw "WordPad $($p.Name) target-thread evidence UNVERIFIED: pid=$($window.Id) ActivateEx=$hasActivate KeyEventSink=$hasKeySink diagLines=$($targetDiag.Count). External verifier result is not target proof."
+      }
+      $report.Add("[PASS] WordPad target-thread DLL evidence pid=$($window.Id): ActivateEx completed + InitKeyEventSink succeeded.")
       Assert-ExactTypedText "WordPad $($p.Name)" $p.Expected $actualText
       $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
       Write-Host "[PASS] WordPad - $($p.Name)"
@@ -1357,6 +1371,7 @@ function Test-VSCode(
 ) {
   if(!$CodeExe){
     $report.Add("[BLOCKED] VS Code - Code.exe is not installed on this runner.")
+    Write-Warning "BLOCKED: Visual Studio Code is not installed."
     return "BLOCKED"
   }
 
@@ -1445,6 +1460,7 @@ function Test-WindowsTerminal(
 ) {
   if(!$TerminalExe){
     $report.Add("[BLOCKED] Windows Terminal - wt.exe is not installed or registered for this user.")
+    Write-Warning "BLOCKED: Windows Terminal is not installed for this user."
     return "BLOCKED"
   }
 
@@ -1617,6 +1633,7 @@ function Test-PerAppForegroundActivation {
   # immediately before Notepad opened.
   if(-not $UseTopbar) {
     $report.Add("[BLOCKED] Per-app foreground activation requires the desktop host (-UseTopbar); activator-only mode has no foreground watcher.")
+    Write-Warning "BLOCKED: per-app foreground activation needs -UseTopbar."
     return "BLOCKED"
   }
   $wordPadExe = Find-WordPadExe
@@ -1653,6 +1670,7 @@ function Test-PerAppForegroundActivation {
       }
     } catch {
       $report.Add("[BLOCKED] Per-app foreground activation: could not enable per-app input via SPI_SETTHREADLOCALINPUTSETTINGS: $($_.Exception.Message)")
+      Write-Warning "BLOCKED: per-app input could not be enabled: $($_.Exception.Message)"
       return "BLOCKED"
     }
     $report.Add("[PASS] Per-app input enabled via SPI_SETTHREADLOCALINPUTSETTINGS (persisted in UserPreferencesMask).")
@@ -2207,6 +2225,7 @@ function Find-WordExe {
 function Test-Word([string]$wordExe) {
   if(!$wordExe){
     $report.Add("[BLOCKED] Microsoft Word Desktop - WINWORD.EXE not installed on GitHub-hosted runner.")
+    Write-Warning "BLOCKED: Microsoft Word Desktop is not installed on this runner."
     return "BLOCKED"
   }
   $word=$null
@@ -2404,6 +2423,7 @@ try {
     $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
     throw "Windows Terminal typing or session-wide cross-app layout retention failed. sessionStatus=$sessionStatus sessionFailure='$sessionFailure' terminalStatus=$terminalStatus terminalFailure='$terminalFailure'"
   }
+  if($wordStatus -ne "PASS"){Write-Warning "BLOCKED: Microsoft Word Desktop is unavailable; a runner with Office is required for that test."}
   if($UseTopbar) {
     $report.Add("[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal.")
   }
