@@ -1494,6 +1494,22 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
   }
   $leaf = [IO.Path]::GetFileName($file)
   $window = $null
+  # CI #1182: all five fresh Notepad layouts passed with post-launch
+  # activation in Wait-TargetBanglaReady, then this .txt round-trip
+  # leg typed Roman because it still used pre-launch activation only.
+  # Same one variable for this leg (activator-only, non-session):
+  # fresh diag file before launch, then Wait-TargetBanglaReady runs
+  # the hidden post-launch activator once and gates on target-PID
+  # ActivateEx evidence before exact typing. KeepCurrentProfile and
+  # Top Bar legs are unchanged.
+  $postLaunchTxt = (-not $KeepCurrentProfile -and -not $UseTopbar)
+  if ($postLaunchTxt) {
+    $script:TsfDiagnosticsPath = Join-Path $env:RUNNER_TEMP "suborno-tsf-diagnostics.log"
+    Remove-Item -LiteralPath $script:TsfDiagnosticsPath -Force -ErrorAction SilentlyContinue
+    $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
+    [Environment]::SetEnvironmentVariable("SUBORNO_TSF_DIAGNOSTICS",$script:TsfDiagnosticsPath,"Process")
+    [IO.File]::WriteAllText($script:TsfDiagnosticsPath,"")
+  }
 
   try {
     Write-TopbarProgress "$Label .txt test: opening a new file and sending real keys."
@@ -1510,7 +1526,11 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
     }
 
     [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-    Start-Sleep -Milliseconds 200
+    if ($postLaunchTxt) {
+      Wait-TargetBanglaReady $window "Notepad" $phraseProfile
+    } else {
+      Start-Sleep -Milliseconds 200
+    }
     Type-Text $inputText
     [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
     Write-TopbarProgress "$Label .txt test: saved typed text; validating UTF-8 bytes and exact Unicode."
