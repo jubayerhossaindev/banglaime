@@ -373,8 +373,10 @@ constexpr std::size_t kLongestKey = [] {
 static_assert(kLongestKey == 5);
 
 const Entry *Find(std::string_view key) {
-  const auto *const it = std::ranges::lower_bound(kEntries, key, {}, &Entry::key);
-  return (it != kEntries.end() && it->key == key) ? &*it : nullptr;
+  const auto index = std::ranges::lower_bound(kEntries, key, {}, &Entry::key) - kEntries.begin();
+  const auto position = static_cast<std::size_t>(index);
+  return (position < kEntries.size() && kEntries[position].key == key) ? &kEntries[position]
+                                                                       : nullptr;
 }
 
 // Letters whose upper and lower case mean different Bengali letters keep

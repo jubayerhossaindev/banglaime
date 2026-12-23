@@ -744,8 +744,8 @@ std::vector<std::wstring> CapturedPreviousInputConfiguration() {
     std::vector<wchar_t> buffer(bytes / sizeof(wchar_t) + 1, L'\0');
     DWORD returnedBytes = bytes;
     if (RegQueryValueExW(key, L"PreviousInputConfiguration", nullptr, &type,
-                         reinterpret_cast<BYTE *>(buffer.data()), &returnedBytes) ==
-            ERROR_SUCCESS &&
+                         reinterpret_cast<BYTE *>(buffer.data()),
+                         &returnedBytes) == ERROR_SUCCESS &&
         type == REG_MULTI_SZ && returnedBytes <= bytes) {
       // Parse strictly inside the byte count the second query actually
       // returned: the value may have changed between the two queries, and a

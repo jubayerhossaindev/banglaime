@@ -895,20 +895,20 @@ void RunFrameStack(std::deque<RunFrame> &stack, Session &session) {
     frame.next += 1;
     std::u32string &text = *frame.text;
     std::size_t &cursor = *frame.cursor;
-    if (const auto *kind = std::get_if<AssignVariable>(&instruction.kind)) {
-      int value = IntegerOr(kind->source, 0);
-      if (const auto found = session.variables.find(kind->source);
+    if (const auto *assign = std::get_if<AssignVariable>(&instruction.kind)) {
+      int value = IntegerOr(assign->source, 0);
+      if (const auto found = session.variables.find(assign->source);
           found != session.variables.end()) {
         value = found->second;
       }
-      session.variables[kind->variable] = value;
-    } else if (const auto *kind = std::get_if<InsertText>(&instruction.kind)) {
-      text.insert(text.begin() + static_cast<std::ptrdiff_t>(cursor), kind->text.begin(),
-                  kind->text.end());
-      cursor += kind->text.size();
-    } else if (const auto *kind = std::get_if<EraseBeforeCursor>(&instruction.kind)) {
-      if (cursor != 0 && kind->count > 0) {
-        const auto count = static_cast<std::size_t>(kind->count);
+      session.variables[assign->variable] = value;
+    } else if (const auto *insert = std::get_if<InsertText>(&instruction.kind)) {
+      text.insert(text.begin() + static_cast<std::ptrdiff_t>(cursor), insert->text.begin(),
+                  insert->text.end());
+      cursor += insert->text.size();
+    } else if (const auto *erase = std::get_if<EraseBeforeCursor>(&instruction.kind)) {
+      if (cursor != 0 && erase->count > 0) {
+        const auto count = static_cast<std::size_t>(erase->count);
         const std::size_t from = cursor > count ? cursor - count : 0;
         const std::size_t to = std::min(cursor, text.size());
         if (from < to) {
@@ -917,16 +917,16 @@ void RunFrameStack(std::deque<RunFrame> &stack, Session &session) {
           cursor = from;
         }
       }
-    } else if (const auto *kind = std::get_if<MoveCursor>(&instruction.kind)) {
-      if (!kind->delta.has_value()) {
+    } else if (const auto *move = std::get_if<MoveCursor>(&instruction.kind)) {
+      if (!move->delta.has_value()) {
         cursor = text.size();
       } else {
-        const long long wanted = static_cast<long long>(cursor) + *kind->delta;
+        const long long wanted = static_cast<long long>(cursor) + *move->delta;
         cursor = static_cast<std::size_t>(
             std::clamp<long long>(wanted, 0, static_cast<long long>(text.size())));
       }
-    } else if (const auto *kind = std::get_if<EnterState>(&instruction.kind)) {
-      session.state = kind->state;
+    } else if (const auto *enter = std::get_if<EnterState>(&instruction.kind)) {
+      session.state = enter->state;
       PushEntryFrame(stack, session);
     } else if (std::get_if<CommitText>(&instruction.kind) != nullptr) {
       // Composition is already materialised in the session text.
@@ -935,8 +935,8 @@ void RunFrameStack(std::deque<RunFrame> &stack, Session &session) {
         text.erase(text.begin() + static_cast<std::ptrdiff_t>(cursor - 1));
         cursor -= 1;
       }
-    } else if (const auto *kind = std::get_if<Conditional>(&instruction.kind)) {
-      for (const Conditional::Branch &branch : kind->branches) {
+    } else if (const auto *conditional = std::get_if<Conditional>(&instruction.kind)) {
+      for (const Conditional::Branch &branch : conditional->branches) {
         if (Holds(branch.condition, session)) {
           stack.push_back(RunFrame{
               .actions = &branch.body,
