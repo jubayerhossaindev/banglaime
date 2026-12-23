@@ -56,14 +56,14 @@ jobs:
           )
           $languageProfileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\LanguageProfile\0x00000845"
           if (-not (Test-Path -LiteralPath (Join-Path $languageProfileRoot $profiles[0]))) {
-            throw "Single Suborno TSF profile is not registered under English (US) 0x0409: $($profiles[0])"
+            throw "Single Suborno TSF profile is not registered under Bangla (Bangladesh) 0x0845: $($profiles[0])"
           }
           foreach ($legacyProfile in $profiles[1..4]) {
             if (Test-Path -LiteralPath (Join-Path $languageProfileRoot $legacyProfile)) {
               throw "Legacy Suborno TSF profile must not remain registered: $legacyProfile"
             }
           }
-          Write-Host "PASS: single TSF profile registered under English (US) 0x0409; legacy profiles absent."
+          Write-Host "PASS: single TSF profile registered under Bangla (Bangladesh) 0x0845; legacy profiles absent."
           Write-Host "Active-profile switching is exercised by the interactive Top Bar click-to-typing E2E."
 
           $uninstaller = Join-Path $installDir 'unins000.exe'
