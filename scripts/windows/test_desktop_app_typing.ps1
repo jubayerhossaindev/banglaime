@@ -1312,6 +1312,15 @@ function Activate-Profile($p, [switch]$NoActivate) {
   if($UseTopbar) {
     Select-Layout-FromTopbar $p
   } else {
+    # CI #1180: the Top Bar experiment leg passed exact ami with a
+    # hidden/no-activate activator (noActivate=1, target stayed
+    # foreground), while fresh WordPad Avro and fresh Notepad legs
+    # still used a foreground activator (noActivate=0) and the fresh
+    # app thread stayed English with no DLL evidence. One variable:
+    # every activator leg now launches hidden/no-activate, so the
+    # activator never takes foreground before a fresh app starts.
+    # Ready-check and exact readback gates are unchanged.
+    $NoActivate = $true
     Stop-ActivationHost
     Set-LayoutRegistry $p
     $arguments = '"' + $p.Guid + '"' + $(if($NoActivate){' --no-activate'}else{''}) + ' --hold-ms 240000'
