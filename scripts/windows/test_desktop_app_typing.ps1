@@ -1171,11 +1171,13 @@ function Write-FullDiag([string]$Stage, $Window) {
 }
 
 function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
-  # Typing must start only after target-thread evidence: foreground is
-  # the target, its thread LANGID is 0x0845, and (when diagnostics are
-  # on) the DLL logged ActivateEx inside the target PID. CI 2026-12-23:
-  # ActivateEx succeeded in WordPad yet readback was 'ami' with no key
-  # sink lines -- keys were sent before activation/focus was stable.
+  # Ready = foreground is target AND DLL logged ActivateEx completed
+  # (langid 0x0845) inside target PID, not deactivated since.
+  # GetKeyboardLayout LANGID is DIAGNOSTIC ONLY: CI 2026-12-23 WordPad
+  # ActivateEx completed 0x0845 + foreground + evidence True, yet HKL
+  # langId stayed 0x0409 (TIP has no HKL); waiting for 0x0845 timed out
+  # and focus steal deactivated it 10s later. Exact Bangla readback
+  # after typing remains the PASS gate, unchanged.
   $deadline=[DateTime]::UtcNow.AddSeconds(25)
   while([DateTime]::UtcNow -lt $deadline){
     [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
@@ -1184,11 +1186,16 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     $evidence=$true
     if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)){
       $lines=@(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue | Where-Object { $_ -like "*pid=$($Window.Id) *" })
-      $evidence=(@($lines | Where-Object { $_ -like "*ActivateEx completed*" }).Count -gt 0)
+      $lastActivate=-1; $lastDeactivate=-1
+      for($i=0;$i -lt $lines.Count;$i++){
+        if($lines[$i] -like "*ActivateEx completed*"){$lastActivate=$i}
+        if($lines[$i] -like "*Deactivate called*"){$lastDeactivate=$i}
+      }
+      $evidence=($lastActivate -ge 0 -and $lastActivate -gt $lastDeactivate)
     }
     Write-FullDiag "$AppName-ready-check" $Window
     Write-Host "[DIAG] $AppName ready-check foregroundPid=$fg targetPid=$($Window.Id) langId=0x$($lang.ToString('X4')) activateExEvidence=$evidence"
-    if($fg -eq $Window.Id -and $lang -eq 0x0845 -and $evidence){ Start-Sleep -Milliseconds 300; return }
+    if($fg -eq $Window.Id -and $evidence){ return }
     Write-Host ("[DIAG] $AppName language request retry: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($Window.MainWindowHandle))
     # Do NOT Activate-Profile here: it kills and restarts the activator
     # host every iteration, stealing foreground and undoing the session
@@ -1199,7 +1206,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     Start-Sleep -Milliseconds 500
   }
   Write-FullDiag "$AppName-READY-FAILED" $Window
-  throw "$AppName target not Bangla-ready before typing (foreground/lang/ActivateEx evidence missing); keys not sent."
+  throw "$AppName target not Bangla-ready before typing (foreground/ActivateEx evidence missing; HKL langId diagnostic only); keys not sent."
 }
 
 function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurrentProfile) {
@@ -1227,8 +1234,6 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       }
       Write-TopbarProgress "Notepad: $($p.Name) layout selected on the single Suborno profile; sending real keys."
       Wait-TargetBanglaReady $window "Notepad" $(if($KeepCurrentProfile){$null}else{$p})
-      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      Start-Sleep -Milliseconds 200
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
@@ -1468,8 +1473,6 @@ function Test-WordPad([string]$wordPadExe) {
       $diagSettings = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name CurrentLayout,ImeEnabled -ErrorAction SilentlyContinue
       Write-Host ("[DIAG] WordPad $($p.Name): startedPid=$($startedProcess.Id) wordpadPid=$($window.Id) foregroundPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) CurrentLayout=$($diagSettings.CurrentLayout) ImeEnabled=$($diagSettings.ImeEnabled) verifierNote=external-verifier-PASS-does-not-prove-this-thread")
       Wait-TargetBanglaReady $window "WordPad" $p
-      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      Start-Sleep -Milliseconds 200
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
