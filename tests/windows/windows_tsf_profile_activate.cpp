@@ -129,6 +129,13 @@ struct StaWindow {
 } // namespace
 
 int wmain(int argc, wchar_t **argv) {
+  // Earliest flushed diagnostic: CI #1168 saw this process alive for
+  // 20s with completely empty stdout/stderr. If even this line is
+  // missing, the child never ran wmain or its std handles were not
+  // delivered; if it appears, the block is after this point. Log
+  // only, no behavior change.
+  std::wcout << L"[DIAG] activator wmain entry pid=" << GetCurrentProcessId() << L" argc=" << argc
+             << std::endl;
   const bool verifyActiveProfile = argc == 3 && std::wcscmp(argv[1], L"--verify-active") == 0;
   DWORD holdMilliseconds = 0;
   if (!verifyActiveProfile && !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
@@ -140,6 +147,8 @@ int wmain(int argc, wchar_t **argv) {
   }
 
   const HRESULT apartmentResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  std::wcout << L"[DIAG] activator CoInitializeEx(STA) hr=0x" << std::hex
+             << static_cast<unsigned long>(apartmentResult) << std::dec << std::endl;
   if (FAILED(apartmentResult)) {
     std::wcerr << L"FAIL: STA COM initialization HRESULT=0x" << std::hex
                << static_cast<unsigned long>(apartmentResult) << L"\n";
@@ -290,11 +299,16 @@ int wmain(int argc, wchar_t **argv) {
   // repeats this immediately before its ActivateProfile call, after
   // enable + InstallLayoutOrTip + SetDefaultLayoutOrTip). Logged, not
   // fatal here: the verified activation result below is the gate.
+  std::wcout << L"[DIAG] activator before ChangeCurrentLanguage(0x0845)" << std::endl;
   const HRESULT languageHr = suborno::tsf::ChangeCurrentLanguageToSuborno();
   std::wcout << L"[DIAG] activator ChangeCurrentLanguage(0x0845) hr=0x" << std::hex
              << static_cast<unsigned long>(languageHr) << std::dec << L"\n"
              << std::flush;
+  std::wcout << L"[DIAG] activator before ActivateLayoutProfile layout="
+             << static_cast<unsigned long>(layout) << std::endl;
   hr = suborno::tsf::ActivateLayoutProfile(layout, true, true, true);
+  std::wcout << L"[DIAG] activator ActivateLayoutProfile hr=0x" << std::hex
+             << static_cast<unsigned long>(hr) << std::dec << std::endl;
   PumpStaMessagesFor(250);
   if (hr != S_OK) {
     DWORD step = 0xFFFFFFFF;

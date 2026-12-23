@@ -337,6 +337,21 @@ public static class SubornoPhysicalKeyboard {
   // runas /trustlevel:0x20000 creates, but keeping the real child PID
   // and std handles runas would lose. Throws on any failure: silently
   // falling back to an elevated child would hide the exact gate.
+  // Launch API (CI #1168): CreateProcessWithTokenW has no
+  // bInheritHandles parameter; Secondary Logon must duplicate the
+  // std handles itself, and the activator child stayed alive 20s
+  // with empty stdout/stderr (exit 0x103 = STILL_ACTIVE), i.e. it
+  // blocked before its first flushed [DIAG] or never received the
+  // file handles. CreateProcessAsUserW is the documented path for
+  // a restricted token (CreateRestrictedToken docs): a restricted
+  // version of the caller's own primary token needs no
+  // SE_ASSIGNPRIMARYTOKEN_NAME, AsUser enables the other necessary
+  // privileges for the call, and bInheritHandles=TRUE gives the
+  // child the inheritable std file handles directly, exactly like
+  // CreateProcess. lpDesktop names the same-session interactive
+  // desktop (winsta0\default) the activator's STA window and TSF
+  // session activation need; CREATE_NO_WINDOW only suppresses a
+  // console window (ignored for GUI apps: Notepad/WordPad).
   [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
   [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
   [DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(IntPtr handle);
@@ -365,7 +380,7 @@ public static class SubornoPhysicalKeyboard {
     public int nLength; public IntPtr lpSecurityDescriptor; public bool bInheritHandle;
   }
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CreateFileW(string fileName, uint desiredAccess, uint shareMode, ref SECURITY_ATTRIBUTES securityAttributes, uint creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
-  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string applicationName, StringBuilder commandLine, uint creationFlags, IntPtr environment, string currentDirectory, ref STARTUPINFO startupInfo, out PROCESS_INFORMATION processInformation);
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcessAsUserW(IntPtr token, string applicationName, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles, uint creationFlags, IntPtr environment, string currentDirectory, ref STARTUPINFO startupInfo, out PROCESS_INFORMATION processInformation);
   [DllImport("advapi32.dll")] static extern uint GetLengthSid(IntPtr psid);
   private static void EnablePrivilege(IntPtr token, string name) {
     LUID luid;
@@ -391,24 +406,30 @@ public static class SubornoPhysicalKeyboard {
   public static int StartNonElevated(string exe, string arguments, string stdoutPath, string stderrPath) {
     IntPtr token = IntPtr.Zero, restricted = IntPtr.Zero;
     IntPtr adminSid = IntPtr.Zero, mediumSid = IntPtr.Zero;
-    IntPtr stdoutHandle = IntPtr.Zero, stderrHandle = IntPtr.Zero;
+    IntPtr stdinHandle = IntPtr.Zero, stdoutHandle = IntPtr.Zero, stderrHandle = IntPtr.Zero;
     try {
       // TOKEN_ASSIGN_PRIMARY|TOKEN_DUPLICATE|TOKEN_IMPERSONATE|
       // TOKEN_QUERY|TOKEN_ADJUST_PRIVILEGES|TOKEN_ADJUST_DEFAULT|
-      // TOKEN_ADJUST_SESSIONID: the full basic set for
-      // CreateProcessWithTokenW plus the two adjust rights below.
-      // ADJUST_DEFAULT (0x0080) is required by
-      // SetTokenInformation(TokenIntegrityLevel) below; ADJUST_SESSIONID
-      // (0x0100) is required by CreateProcessWithTokenW: Secondary Logon
-      // adjusts session id/default DACL; without it CI failed there with
-      // ERROR_ACCESS_DENIED (5) on 2026-12-24; without ADJUST_DEFAULT
-      // CI failed earlier at SetTokenInformation on 2026-12-23. CreateRestrictedToken's new handle carries the
-      // access granted here, so it must be requested up front.
+      // TOKEN_ADJUST_SESSIONID. CreateProcessAsUserW requires the
+      // token handle to carry TOKEN_QUERY|TOKEN_DUPLICATE|
+      // TOKEN_ASSIGN_PRIMARY (Microsoft Learn). ADJUST_DEFAULT
+      // (0x0080) is required by SetTokenInformation(
+      // TokenIntegrityLevel) below; without it CI failed at
+      // SetTokenInformation on 2026-12-23. ADJUST_SESSIONID (0x0100)
+      // was required by the old CreateProcessWithTokenW path
+      // (Secondary Logon adjusts session id/default DACL; without
+      // it CI failed there with ERROR_ACCESS_DENIED (5) on
+      // 2026-12-24); kept so the restricted handle's access set is
+      // unchanged by the AsUser switch. CreateRestrictedToken's new
+      // handle carries the access granted here, so it must be
+      // requested up front.
       if(!OpenProcessToken(GetCurrentProcess(), 0x0001|0x0002|0x0004|0x0008|0x0020|0x0080|0x0100, out token))
         throw new InvalidOperationException("OpenProcessToken failed: "+Marshal.GetLastWin32Error());
-      // CreateProcessWithTokenW requires SE_IMPERSONATE_NAME (Microsoft
-      // Learn); an elevated admin token holds it, unlike
-      // SeAssignPrimaryTokenPrivilege which CreateProcessAsUser needs.
+      // CreateProcessAsUserW must be able to open the caller's
+      // primary token for TOKEN_DUPLICATE|TOKEN_IMPERSONATE
+      // (Microsoft Learn); enabling SeImpersonatePrivilege on our
+      // own elevated token is harmless and kept from the old
+      // CreateProcessWithTokenW path, which required it.
       EnablePrivilege(token, "SeImpersonatePrivilege");
       if(!ConvertStringSidToSidW("S-1-5-32-544", out adminSid))
         throw new InvalidOperationException("ConvertStringSidToSidW(Administrators) failed: "+Marshal.GetLastWin32Error());
@@ -441,8 +462,24 @@ public static class SubornoPhysicalKeyboard {
           stderrHandle = CreateFileW(stderrPath, 0x40000000, 0x1|0x2, ref security, 2, 0x80, IntPtr.Zero);
           if(stderrHandle == new IntPtr(-1)) throw new InvalidOperationException("CreateFileW(stderr) failed: "+Marshal.GetLastWin32Error());
         }
+        // Never NULL std handles with STARTF_USESTDHANDLES: a NULL
+        // hStdInput is the classic invalid-handle pitfall (child
+        // CRT/console code can block or fail on it). Stdin is the
+        // inheritable NUL device; a stream with no redirect path
+        // also gets NUL instead of NULL.
+        // GENERIC_READ, FILE_SHARE_READ|FILE_SHARE_WRITE, OPEN_EXISTING
+        stdinHandle = CreateFileW("NUL", 0x80000000, 0x1|0x2, ref security, 3, 0x80, IntPtr.Zero);
+        if(stdinHandle == new IntPtr(-1)) throw new InvalidOperationException("CreateFileW(NUL stdin) failed: "+Marshal.GetLastWin32Error());
+        if(stdoutHandle == IntPtr.Zero) {
+          stdoutHandle = CreateFileW("NUL", 0x40000000, 0x1|0x2, ref security, 3, 0x80, IntPtr.Zero);
+          if(stdoutHandle == new IntPtr(-1)) throw new InvalidOperationException("CreateFileW(NUL stdout) failed: "+Marshal.GetLastWin32Error());
+        }
+        if(stderrHandle == IntPtr.Zero) {
+          stderrHandle = CreateFileW("NUL", 0x40000000, 0x1|0x2, ref security, 3, 0x80, IntPtr.Zero);
+          if(stderrHandle == new IntPtr(-1)) throw new InvalidOperationException("CreateFileW(NUL stderr) failed: "+Marshal.GetLastWin32Error());
+        }
         startup.dwFlags = 0x00000100; // STARTF_USESTDHANDLES
-        startup.hStdInput = IntPtr.Zero;
+        startup.hStdInput = stdinHandle;
         startup.hStdOutput = stdoutHandle;
         startup.hStdError = stderrHandle;
       }
@@ -450,17 +487,28 @@ public static class SubornoPhysicalKeyboard {
       commandLine.Append('"').Append(exe).Append('"');
       if(!string.IsNullOrEmpty(arguments)) commandLine.Append(' ').Append(arguments);
       PROCESS_INFORMATION process;
-      // Null environment/desktop inherit the caller's (SUBORNO_TSF_DIAGNOSTICS
-      // and the interactive desktop reach the de-elevated child).
-      if(!CreateProcessWithTokenW(restricted, 0, exe, commandLine,
-          0, IntPtr.Zero, null, ref startup, out process))
-        throw new InvalidOperationException("CreateProcessWithTokenW(non-elevated "+exe+") failed: "+Marshal.GetLastWin32Error());
+      // Same-session interactive desktop, explicitly: the activator
+      // creates an STA window and TSF activation is per-session, and
+      // GUI targets (Notepad/WordPad) must land on the visible
+      // desktop. Null environment inherits the caller's
+      // (SUBORNO_TSF_DIAGNOSTICS reaches the de-elevated child), so
+      // no CREATE_UNICODE_ENVIRONMENT. CREATE_NO_WINDOW suppresses
+      // only a console window; GUI apps ignore it.
+      startup.lpDesktop = "winsta0\\default";
+      // CREATE_NO_WINDOW = 0x08000000. bInheritHandles=TRUE is the
+      // point of the AsUser switch: the inheritable std file/NUL
+      // handles above reach the child directly.
+      if(!CreateProcessAsUserW(restricted, exe, commandLine,
+          IntPtr.Zero, IntPtr.Zero, true, 0x08000000, IntPtr.Zero, null,
+          ref startup, out process))
+        throw new InvalidOperationException("CreateProcessAsUserW(non-elevated "+exe+") failed: "+Marshal.GetLastWin32Error());
       int pid = process.dwProcessId;
       CloseHandle(process.hThread);
       if(lastChild != IntPtr.Zero) CloseHandle(lastChild);
       lastChild = process.hProcess;
       return pid;
     } finally {
+      if(stdinHandle != IntPtr.Zero && stdinHandle != new IntPtr(-1)) CloseHandle(stdinHandle);
       if(stdoutHandle != IntPtr.Zero && stdoutHandle != new IntPtr(-1)) CloseHandle(stdoutHandle);
       if(stderrHandle != IntPtr.Zero && stderrHandle != new IntPtr(-1)) CloseHandle(stderrHandle);
       if(adminSid != IntPtr.Zero) LocalFree(adminSid);
@@ -964,6 +1012,40 @@ function Read-HostLog([string]$Path) {
   return "$(Get-Content -Raw -LiteralPath $Path -ErrorAction SilentlyContinue)".Trim()
 }
 
+function Write-HungChildProbe($Child) {
+  # Log-only, failure path only. Never changes the verdict.
+  # [PROBE] child line: pid/session/cpuMs/threads/title prove whether
+  # the activator is alive in the interactive session, burning CPU
+  # (spin) or idle (blocked), and whether its STA window exists.
+  # [PROBE] thread lines: per-thread state/wait reason prove where
+  # it waits (e.g. UserRequest/LpcReply = blocked on a call out).
+  # [PROBE] modules: proves how far process init got (msctf.dll /
+  # SubornoTSF.dll loaded or not) before the silence.
+  try {
+    $Child.Refresh()
+    Write-Host "[PROBE] child pid=$($Child.Id) session=$($Child.SessionId) cpuMs=$($Child.TotalProcessorTime.TotalMilliseconds) threads=$($Child.Threads.Count) title='$($Child.MainWindowTitle)'"
+    foreach($t in $Child.Threads) { Write-Host "[PROBE] thread=$($t.Id) state=$($t.ThreadState) wait=$(if("$($t.ThreadState)" -eq 'Wait'){$t.WaitReason})" }
+    Write-Host "[PROBE] modules=$(@($Child.Modules | ForEach-Object { $_.ModuleName }) -join ',')"
+  } catch { Write-Host "[PROBE] child inspect failed: $($_.Exception.Message)" }
+  # Control: same token and redirect path with a known-good program.
+  # [PROBE] control line proves the launch plumbing itself: cmd.exe
+  # echo through the same restricted-token + inheritable-handle path
+  # must exit 0 with stdout='probe-ok'. Control OK + activator silent
+  # = activator-specific block; control empty/hung = launch path
+  # still broken. Runs after the activator exit code is captured, so
+  # overwriting the tracked last-child handle cannot corrupt it.
+  try {
+    $out = Join-Path $env:TEMP "suborno-probe-stdout.txt"
+    $err = Join-Path $env:TEMP "suborno-probe-stderr.txt"
+    Remove-Item -LiteralPath $out,$err -Force -ErrorAction SilentlyContinue
+    $comSpec = if($env:ComSpec) { $env:ComSpec } else { Join-Path $env:SystemRoot "System32\cmd.exe" }
+    $null = Start-SubornoProcessUserContext -FilePath $comSpec -Arguments '/d /c echo probe-ok' -RedirectStandardOutput $out -RedirectStandardError $err -AllowImmediateExit
+    Start-Sleep -Seconds 3
+    $code = if(Test-CurrentProcessElevated){[SubornoPhysicalKeyboard]::LastChildExitCode()}else{"n/a"}
+    Write-Host "[PROBE] control cmd.exe exitCode=$code stdout='$(Read-HostLog $out)' stderr='$(Read-HostLog $err)'"
+  } catch { Write-Host "[PROBE] control launch failed: $($_.Exception.Message)" }
+}
+
 function Stop-ActivationHost {
   if($UseTopbar -or $null -eq $script:ActivationHostProcess){return}
   try {
@@ -1108,7 +1190,9 @@ function Activate-Profile($p) {
       $hostOut = Read-HostLog $script:ActivationHostStdout
       $hostErr = Read-HostLog $script:ActivationHostStderr
       $step = (Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name DefaultTipLastResult -ErrorAction SilentlyContinue).DefaultTipLastResult
-      throw "TSF activator did not confirm activation for $($p.Name) within 20 seconds. exited=$($script:ActivationHostProcess.HasExited) exitCode=$(if(Test-CurrentProcessElevated){[SubornoPhysicalKeyboard]::LastChildExitCode()}else{$script:ActivationHostProcess.ExitCode}) stdout='$hostOut' stderr='$hostErr' DefaultTipLastResult=$step"
+      $childExit = if(Test-CurrentProcessElevated){[SubornoPhysicalKeyboard]::LastChildExitCode()}else{$script:ActivationHostProcess.ExitCode}
+      Write-HungChildProbe $script:ActivationHostProcess
+      throw "TSF activator did not confirm activation for $($p.Name) within 20 seconds. exited=$($script:ActivationHostProcess.HasExited) exitCode=$childExit stdout='$hostOut' stderr='$hostErr' DefaultTipLastResult=$step"
     }
     Assert-ActivationHostAlive
     Write-Host "[DIAG-EXTERNAL] verifier skipped after activator PASS (own-thread only, delay/focus steal removed)"
