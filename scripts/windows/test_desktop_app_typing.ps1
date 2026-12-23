@@ -176,6 +176,33 @@ public static class SubornoPhysicalKeyboard {
   [StructLayout(LayoutKind.Sequential)] private struct GUITHREADINFO { public int cbSize; public int flags; public IntPtr hwndActive; public IntPtr hwndFocus; public IntPtr hwndCapture; public IntPtr hwndMenuOwner; public IntPtr hwndMoveSize; public IntPtr hwndCaret; public RECT rcCaret; }
   [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO info);
   public static int CurrentLangId(IntPtr hwnd){ uint pid; uint tid=GetWindowThreadProcessId(hwnd,out pid); return (int)(GetKeyboardLayout(tid).ToInt64() & 0xFFFF); }
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int maxCount);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  public static string DescribeWindow(string stage, IntPtr hwnd) {
+    uint pid=0; uint tid=hwnd==IntPtr.Zero?0:GetWindowThreadProcessId(hwnd,out pid);
+    IntPtr fg=GetForegroundWindow(); uint fgPid=0; uint fgTid=fg==IntPtr.Zero?0:GetWindowThreadProcessId(fg,out fgPid);
+    GUITHREADINFO gti=new GUITHREADINFO(); gti.cbSize=Marshal.SizeOf(gti);
+    bool gtiOk=tid!=0 && GetGUIThreadInfo(tid,ref gti);
+    StringBuilder cls=new StringBuilder(256); if(hwnd!=IntPtr.Zero) GetClassName(hwnd,cls,cls.Capacity);
+    StringBuilder title=new StringBuilder(256); if(hwnd!=IntPtr.Zero) GetWindowText(hwnd,title,title.Capacity);
+    long hkl=tid==0?0:GetKeyboardLayout(tid).ToInt64();
+    long fgHkl=fgTid==0?0:GetKeyboardLayout(fgTid).ToInt64();
+    int count=GetKeyboardLayoutList(0,null); IntPtr[] layouts=new IntPtr[Math.Max(count,1)];
+    if(count>0) GetKeyboardLayoutList(count,layouts); string seen="";
+    for(int i=0;i<count;i++) seen+=" 0x"+layouts[i].ToInt64().ToString("X8");
+    return "[FULL-DIAG] stage="+stage+" utc="+DateTime.UtcNow.ToString("o")+
+      " selfPid="+GetCurrentProcessId()+" selfTid="+GetCurrentThreadId()+
+      " targetPid="+pid+" targetTid="+tid+" hwnd=0x"+hwnd.ToInt64().ToString("X")+
+      " class="+cls+" title='"+title+"' visible="+(hwnd!=IntPtr.Zero && IsWindowVisible(hwnd))+
+      " hkl=0x"+hkl.ToString("X8")+" langId=0x"+(hkl&0xFFFF).ToString("X4")+
+      " fgHwnd=0x"+fg.ToInt64().ToString("X")+" fgPid="+fgPid+" fgTid="+fgTid+
+      " fgHkl=0x"+fgHkl.ToString("X8")+" fgLangId=0x"+(fgHkl&0xFFFF).ToString("X4")+
+      " gtiOk="+gtiOk+" hwndActive=0x"+(gtiOk?gti.hwndActive.ToInt64():0).ToString("X")+
+      " hwndFocus=0x"+(gtiOk?gti.hwndFocus.ToInt64():0).ToString("X")+
+      " hwndCaret=0x"+(gtiOk?gti.hwndCaret.ToInt64():0).ToString("X")+
+      " layouts:"+seen+" win32Error="+Marshal.GetLastWin32Error();
+  }
   // Language-bar equivalent for an EXISTING target thread: FORSESSION
   // ActivateProfile from a helper cannot switch a per-thread English
   // (0x0409) target to the Bangla (0x0845) profile (Microsoft: language
@@ -1117,105 +1144,16 @@ function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
 }
 
 
-# --- Frida TSF diagnostic (CI E2E only, fail-open) -------------------------
-# Attaches Frida to the Notepad/WordPad test process to trace, inside the
-# target PID/TID, DLL load, active HKL, ImmProcessKey and key messages.
-# Diagnostic only: any Frida failure is a warning, never a PASS/FAIL, and
-# Suborno itself never injects anything. Disable with SUBORNO_FRIDA_TRACE=0.
-$script:FridaReady = $null
-$script:FridaServerProcess = $null
-function Ensure-FridaServer([string]$Python) {
-  # frida-server + client mode, CI only: server binds 127.0.0.1 only and
-  # requires a random per-run token (passed to the client via env, never
-  # logged). Fail-open: on any failure the client falls back to local
-  # attach and the typing test is unaffected.
-  if($script:FridaServerProcess -and !$script:FridaServerProcess.HasExited){ return }
-  try {
-    $version = "17.32.1"
-    $tempRoot = $env:RUNNER_TEMP; if(!$tempRoot){ $tempRoot = [IO.Path]::GetTempPath() }
-    $workDir = Join-Path $tempRoot "suborno-frida-server"
-    New-Item -ItemType Directory -Force -Path $workDir | Out-Null
-    $serverExe = Join-Path $workDir "frida-server.exe"
-    if(!(Test-Path -LiteralPath $serverExe)){
-      $base = "https://github.com/frida/frida/releases/download/$version"
-      $asset = "frida-server-$version-windows-x86_64.exe"
-      $downloaded = $false
-      foreach($candidate in @("$asset.xz", $asset)){
-        try {
-          $archive = Join-Path $workDir $candidate
-          Invoke-WebRequest -Uri "$base/$candidate" -OutFile $archive -UseBasicParsing -TimeoutSec 120
-          if($candidate.EndsWith(".xz")){
-            & $Python -c "import lzma,shutil,sys; shutil.copyfileobj(lzma.open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" $archive $serverExe
-            if($LASTEXITCODE -ne 0){ throw "xz decompress failed" }
-          } else {
-            Copy-Item -LiteralPath $archive -Destination $serverExe -Force
-          }
-          $downloaded = $true; break
-        } catch {
-          Write-Warning "[FRIDA] frida-server download $candidate failed (diagnostic only): $($_.Exception.Message)"
-        }
-      }
-      if(!$downloaded){ return }
-    }
-    $env:SUBORNO_FRIDA_TOKEN = [Guid]::NewGuid().ToString("N")
-    $script:FridaServerProcess = Start-Process -FilePath $serverExe `
-      -ArgumentList @("-l", "127.0.0.1:27042", "--token", $env:SUBORNO_FRIDA_TOKEN) `
-      -WindowStyle Hidden -PassThru
-    Write-Host "[FRIDA] frida-server started pid=$($script:FridaServerProcess.Id) on 127.0.0.1:27042 (localhost, token auth); client connects via SUBORNO_FRIDA_TOKEN."
-  } catch {
-    Write-Warning "[FRIDA] frida-server start failed, client falls back to local attach (diagnostic only): $($_.Exception.Message)"
-  }
-}
-function Start-FridaTrace([int]$TargetPid, [string]$AppName) {
-  if($env:SUBORNO_FRIDA_TRACE -eq "0"){ return $null }
-  try {
-    $python = (Get-Command python -ErrorAction SilentlyContinue).Source
-    if(!$python){ $python = (Get-Command py -ErrorAction SilentlyContinue).Source }
-    if(!$python){ Write-Warning "[FRIDA] python not found; trace skipped (diagnostic only)."; return $null }
-    if($null -eq $script:FridaReady){
-      & $python -c "import frida" 2>$null
-      if($LASTEXITCODE -ne 0){
-        Write-Host "[FRIDA] installing frida python package (diagnostic only)..."
-        & $python -m pip install --quiet --disable-pip-version-check "frida==17.32.1" 2>$null
-      }
-      & $python -c "import frida" 2>$null
-      $script:FridaReady = ($LASTEXITCODE -eq 0)
-      if(!$script:FridaReady){ Write-Warning "[FRIDA] frida package unavailable; trace skipped (diagnostic only)." }
-    }
-    if(!$script:FridaReady){ return $null }
-    Ensure-FridaServer $python
-    $runner = Join-Path $PSScriptRoot "frida_tsf_trace.py"
-    $log = Join-Path $env:RUNNER_TEMP ("suborno-frida-" + $AppName + "-" + $TargetPid + ".log")
-    Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
-    $proc = Start-Process -FilePath $python -ArgumentList @($runner, "--pid", $TargetPid, "--log", $log) -WindowStyle Hidden -PassThru
-    $until = [DateTime]::UtcNow.AddSeconds(15)
-    while([DateTime]::UtcNow -lt $until){
-      if((Test-Path -LiteralPath $log) -and (Select-String -LiteralPath $log -Pattern "FRIDA-READY" -Quiet)){ break }
-      if($proc.HasExited){ break }
-      Start-Sleep -Milliseconds 250
-    }
-    Write-Host "[FRIDA] trace attached app=$AppName pid=$TargetPid log=$log"
-    return @{ Process = $proc; Log = $log; App = $AppName; Pid = $TargetPid }
-  } catch {
-    Write-Warning "[FRIDA] start failed (diagnostic only): $($_.Exception.Message)"
-    return $null
-  }
-}
-function Stop-FridaTrace($Trace) {
-  if(!$Trace){ return }
-  try {
-    Start-Sleep -Milliseconds 300
-    if(!$Trace.Process.HasExited){ Stop-Process -Id $Trace.Process.Id -Force -ErrorAction SilentlyContinue }
-    if(Test-Path -LiteralPath $Trace.Log){
-      Get-Content -LiteralPath $Trace.Log -ErrorAction SilentlyContinue |
-        Select-Object -Last 200 |
-        ForEach-Object { Write-Host "[FRIDA] $($Trace.App) pid=$($Trace.Pid) $_" }
-    } else {
-      Write-Host "[FRIDA] $($Trace.App) pid=$($Trace.Pid) no trace log produced (diagnostic only)."
-    }
-  } catch {
-    Write-Warning "[FRIDA] stop failed (diagnostic only): $($_.Exception.Message)"
-  }
+function Write-FullDiag([string]$Stage, $Window) {
+  try { Write-Host ([SubornoPhysicalKeyboard]::DescribeWindow($Stage, $Window.MainWindowHandle)) }
+  catch { Write-Host "[FULL-DIAG] stage=$Stage DescribeWindow failed: $($_.Exception.Message)" }
+  Write-Host "[FULL-DIAG] stage=$Stage env SUBORNO_TSF_DIAGNOSTICS=$env:SUBORNO_TSF_DIAGNOSTICS diagPath=$script:TsfDiagnosticsPath"
+  if ($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+    $all = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue)
+    $mine = @($all | Where-Object { $_ -like "*pid=$($Window.Id) *" })
+    Write-Host "[FULL-DIAG] stage=$Stage tsfDiagTotalLines=$($all.Count) targetPidLines=$($mine.Count)"
+    $mine | Select-Object -Last 20 | ForEach-Object { Write-Host "[FULL-DIAG-TSF] $_" }
+  } else { Write-Host "[FULL-DIAG] stage=$Stage tsfDiagFile=MISSING" }
 }
 
 function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
@@ -1234,12 +1172,14 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
       $lines=@(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue | Where-Object { $_ -like "*pid=$($Window.Id) *" })
       $evidence=(@($lines | Where-Object { $_ -like "*ActivateEx completed*" }).Count -gt 0)
     }
+    Write-FullDiag "$AppName-ready-check" $Window
     Write-Host "[DIAG] $AppName ready-check foregroundPid=$fg targetPid=$($Window.Id) langId=0x$($lang.ToString('X4')) activateExEvidence=$evidence"
     if($fg -eq $Window.Id -and $lang -eq 0x0845 -and $evidence){ Start-Sleep -Milliseconds 300; return }
     Write-Host ("[DIAG] $AppName language request retry: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($Window.MainWindowHandle))
     if($Profile){ Activate-Profile $Profile }
     Start-Sleep -Milliseconds 500
   }
+  Write-FullDiag "$AppName-READY-FAILED" $Window
   throw "$AppName target not Bangla-ready before typing (foreground/lang/ActivateEx evidence missing); keys not sent."
 }
 
@@ -1251,8 +1191,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     $file=Join-Path $env:RUNNER_TEMP ("suborno-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
     $leaf=[IO.Path]::GetFileName($file)
-    $startedNotepad=Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34) -PassThru
-    $fridaTrace=Start-FridaTrace $startedNotepad.Id "Notepad"
+    $null=Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
     do {
       $window=Get-Process notepad -ErrorAction SilentlyContinue |
@@ -1280,7 +1219,6 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       Write-TopbarProgress "Notepad: PASS for $($p.Name); verified '$actual'."
       Write-Host "[PASS] Notepad .txt - $($p.Name)"
     } finally {
-      Stop-FridaTrace $fridaTrace
       Get-Process notepad -ErrorAction SilentlyContinue |
         Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
         Stop-Process -Force -ErrorAction SilentlyContinue
@@ -1485,7 +1423,6 @@ function Test-WordPad([string]$wordPadExe) {
     $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
     $startedAt=Get-Date
     $startedProcess=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34) -PassThru
-    $fridaTrace=Start-FridaTrace $startedProcess.Id "WordPad"
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
     do {
       $window=Get-Process wordpad -ErrorAction SilentlyContinue |
@@ -1546,7 +1483,6 @@ function Test-WordPad([string]$wordPadExe) {
       $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
       Write-Host "[PASS] WordPad - $($p.Name)"
     } finally {
-      Stop-FridaTrace $fridaTrace
       Get-Process wordpad -ErrorAction SilentlyContinue |
         Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
         Stop-Process -Force -ErrorAction SilentlyContinue
