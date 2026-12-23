@@ -586,12 +586,27 @@ function Test-CurrentProcessElevated {
 }
 
 function Test-NeedsDeElevation {
-  # With UAC disabled (EnableLUA=0, as on GitHub-hosted Windows runners)
-  # there is no split token: launch with the session's own token. The
-  # restricted-token child died with 0xC0000142 there, even cmd.exe (#1170).
+  # Decide by evidence, once: can a restricted-token child start at all?
+  # On the GitHub runner even cmd.exe died with 0xC0000142 (#1170, #1171),
+  # so there the session's own token is used and the log says so.
   if(-not (Test-CurrentProcessElevated)) { return $false }
-  $lua = (Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name EnableLUA -ErrorAction SilentlyContinue).EnableLUA
-  return ("$lua" -ne "0")
+  if($null -ne $script:RestrictedLaunchUsable) { return $script:RestrictedLaunchUsable }
+  $code = "not-started"; $text = ""
+  try {
+    $out = Join-Path $env:TEMP "suborno-selftest-stdout.txt"
+    Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+    $cmd = if($env:ComSpec) { $env:ComSpec } else { Join-Path $env:SystemRoot "System32\cmd.exe" }
+    $null = [SubornoPhysicalKeyboard]::StartNonElevated($cmd, '/d /c echo probe-ok', $out, '')
+    for($i=0; $i -lt 40; $i++) {
+      $code = [SubornoPhysicalKeyboard]::LastChildExitCode()
+      if($code -ne "0x00000103") { break }
+      Start-Sleep -Milliseconds 250
+    }
+    $text = Read-HostLog $out
+  } catch { $code = "launch-failed: $($_.Exception.Message)" }
+  $script:RestrictedLaunchUsable = ($code -eq "0x00000000" -and $text -eq "probe-ok")
+  Write-Host "[CI-DIAG] restricted-token self-test: exit=$code stdout='$text' usable=$($script:RestrictedLaunchUsable)"
+  return $script:RestrictedLaunchUsable
 }
 
 function Start-SubornoProcessUserContext {
