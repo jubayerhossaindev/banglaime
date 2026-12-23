@@ -1230,7 +1230,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       if(!$KeepCurrentProfile){
         Write-Host ("[DIAG] Notepad language request: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($window.MainWindowHandle))
-        Activate-Profile $p
+        # No external verifier here: it steals focus/deactivates target.
       }
       Write-TopbarProgress "Notepad: $($p.Name) layout selected on the single Suborno profile; sending real keys."
       Wait-TargetBanglaReady $window "Notepad" $(if($KeepCurrentProfile){$null}else{$p})
@@ -1467,7 +1467,8 @@ function Test-WordPad([string]$wordPadExe) {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 250
       Write-Host ("[DIAG] WordPad language request: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($window.MainWindowHandle))
-      Activate-Profile $p
+      # No external verifier after WordPad start: CI proof ActivateEx
+      # 12:23:57 then verifier timeouts deactivated 12:24:07.
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 250
       $diagSettings = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name CurrentLayout,ImeEnabled -ErrorAction SilentlyContinue
