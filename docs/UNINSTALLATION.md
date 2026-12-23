@@ -18,7 +18,7 @@ Use the actual installation directory if you selected a custom path.
 
 ## Per-user data and startup settings
 
-The elevated machine-wide uninstaller preserves `HKCU\Software\Suborno` preferences and `%APPDATA%\Suborno` dictionaries/custom files. It removes the per-user `SubornoIME` Run value only when its command exactly matches the current installation's `Suborno.exe --tray` path. If the value points to a different installation or custom command, it is preserved. All unrelated Run values remain untouched.
+The elevated machine-wide uninstaller preserves `HKCU\Software\Suborno` preferences and `%APPDATA%\Suborno` dictionaries/custom files by default (owner decision 2026-12-23). Choosing "সব data মুছে ফেলো" at the uninstall prompt, or passing `/DELETEALLDATA=1` for a silent uninstall, deletes those settings and learned words as well. It removes the per-user `SubornoIME` Run value only when its command exactly matches the current installation's `Suborno.exe --tray` path. If the value points to a different installation or custom command, it is preserved. All unrelated Run values remain untouched.
 
 If uninstall logged a warning because the matching startup value could not be deleted, or if a value points to an old installation path, inspect it from the same Windows user account before removing it:
 

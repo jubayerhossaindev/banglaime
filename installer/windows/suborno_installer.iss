@@ -833,11 +833,50 @@ begin
         'uninstall; exit code ' + IntToStr(ResultCode) + '.');
 end;
 
+var
+  DeleteAllUserData: Boolean;
+
+{ Owner decision 2026-12-23: uninstall keeps settings and learned words
+  by default. Only an explicit opt-in (the "delete all data" prompt, or
+  /DELETEALLDATA=1 for silent uninstall) removes HKCU\Software\Suborno
+  and the per-user Suborno data folders. Program files, the DLL and the
+  TSF profile are always removed and English is restored. }
+function AskDeleteAllUserData(): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/DELETEALLDATA=1') = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  if UninstallSilent then
+    Exit;
+  Result := MsgBox(
+    'সব data মুছে ফেলো? (Delete all Suborno settings and learned words?)' +
+    #13#10 + 'No = settings and learned words are kept for reinstall.',
+    mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+end;
+
+procedure DeleteAllUserDataNow();
+begin
+  if RegDeleteKeyIncludingSubkeys(HKCU64, 'Software\Suborno') then
+    Log('Deleted HKCU\Software\Suborno (delete-all-data opt-in).')
+  else
+    Log('WARNING: Could not delete HKCU\Software\Suborno.');
+  DelTree(ExpandConstant('{userappdata}\Suborno'), True, True, True);
+  DelTree(ExpandConstant('{localappdata}\Suborno'), True, True, True);
+  Log('Deleted per-user Suborno data folders (delete-all-data opt-in).');
+end;
+
 function InitializeUninstall(): Boolean;
 var
   ErrorMessage: String;
 begin
   Result := False;
+  DeleteAllUserData := AskDeleteAllUserData();
 
 { Unregister the TSF service before the installer removes files, then let
     the native helper rename the DLL to a unique name and delete/queue that
@@ -953,6 +992,10 @@ begin
   { Only after a completed uninstall: an aborted uninstall leaves
     Suborno installed with the indicator still hidden. }
   RestoreLanguageIndicator();
+  if DeleteAllUserData then
+    DeleteAllUserDataNow()
+  else
+    Log('Keeping Suborno settings and learned words for reinstall.');
 
   SweepRenamedTsfDllLeftoversIn(ExpandConstant('{app}'));
   SweepRenamedTsfDllLeftoversIn(ExpandConstant('{%TEMP}'));
@@ -1013,4 +1056,4 @@ begin
   end;
 end;
 
-{ A full uninstall removes Suborno application files, TSF registration, and user data. }
+{ Uninstall removes application files and TSF registration; user data is kept unless the delete-all-data opt-in was chosen. }
