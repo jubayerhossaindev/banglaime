@@ -7,6 +7,7 @@ any error is logged and exits non-zero; the E2E script treats that as a
 diagnostic warning, never as a typing PASS/FAIL.
 """
 import argparse
+import os
 import datetime
 import pathlib
 import sys
@@ -40,7 +41,17 @@ def main() -> int:
 
     js_path = pathlib.Path(__file__).with_name("frida_tsf_trace.js")
     try:
-        session = frida.attach(args.pid)
+        token = os.environ.get("SUBORNO_FRIDA_TOKEN", "")
+        if token:
+            # Server+client mode: frida-server on localhost only, token
+            # auth, started by the E2E script. Token is never logged.
+            device = frida.get_device_manager().add_remote_device(
+                "127.0.0.1:27042", token=token)
+            session = device.attach(args.pid)
+            write("FRIDA-MODE server+client 127.0.0.1:27042 token-auth")
+        else:
+            session = frida.attach(args.pid)
+            write("FRIDA-MODE local-attach (no server token)")
         script = session.create_script(js_path.read_text(encoding="utf-8"))
 
         def on_message(message, _data):

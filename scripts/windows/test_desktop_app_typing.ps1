@@ -1123,6 +1123,49 @@ function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
 # Diagnostic only: any Frida failure is a warning, never a PASS/FAIL, and
 # Suborno itself never injects anything. Disable with SUBORNO_FRIDA_TRACE=0.
 $script:FridaReady = $null
+$script:FridaServerProcess = $null
+function Ensure-FridaServer([string]$Python) {
+  # frida-server + client mode, CI only: server binds 127.0.0.1 only and
+  # requires a random per-run token (passed to the client via env, never
+  # logged). Fail-open: on any failure the client falls back to local
+  # attach and the typing test is unaffected.
+  if($script:FridaServerProcess -and !$script:FridaServerProcess.HasExited){ return }
+  try {
+    $version = "17.32.1"
+    $tempRoot = $env:RUNNER_TEMP; if(!$tempRoot){ $tempRoot = [IO.Path]::GetTempPath() }
+    $workDir = Join-Path $tempRoot "suborno-frida-server"
+    New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+    $serverExe = Join-Path $workDir "frida-server.exe"
+    if(!(Test-Path -LiteralPath $serverExe)){
+      $base = "https://github.com/frida/frida/releases/download/$version"
+      $asset = "frida-server-$version-windows-x86_64.exe"
+      $downloaded = $false
+      foreach($candidate in @("$asset.xz", $asset)){
+        try {
+          $archive = Join-Path $workDir $candidate
+          Invoke-WebRequest -Uri "$base/$candidate" -OutFile $archive -UseBasicParsing -TimeoutSec 120
+          if($candidate.EndsWith(".xz")){
+            & $Python -c "import lzma,shutil,sys; shutil.copyfileobj(lzma.open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" $archive $serverExe
+            if($LASTEXITCODE -ne 0){ throw "xz decompress failed" }
+          } else {
+            Copy-Item -LiteralPath $archive -Destination $serverExe -Force
+          }
+          $downloaded = $true; break
+        } catch {
+          Write-Warning "[FRIDA] frida-server download $candidate failed (diagnostic only): $($_.Exception.Message)"
+        }
+      }
+      if(!$downloaded){ return }
+    }
+    $env:SUBORNO_FRIDA_TOKEN = [Guid]::NewGuid().ToString("N")
+    $script:FridaServerProcess = Start-Process -FilePath $serverExe `
+      -ArgumentList @("-l", "127.0.0.1:27042", "--token", $env:SUBORNO_FRIDA_TOKEN) `
+      -WindowStyle Hidden -PassThru
+    Write-Host "[FRIDA] frida-server started pid=$($script:FridaServerProcess.Id) on 127.0.0.1:27042 (localhost, token auth); client connects via SUBORNO_FRIDA_TOKEN."
+  } catch {
+    Write-Warning "[FRIDA] frida-server start failed, client falls back to local attach (diagnostic only): $($_.Exception.Message)"
+  }
+}
 function Start-FridaTrace([int]$TargetPid, [string]$AppName) {
   if($env:SUBORNO_FRIDA_TRACE -eq "0"){ return $null }
   try {
@@ -1133,13 +1176,14 @@ function Start-FridaTrace([int]$TargetPid, [string]$AppName) {
       & $python -c "import frida" 2>$null
       if($LASTEXITCODE -ne 0){
         Write-Host "[FRIDA] installing frida python package (diagnostic only)..."
-        & $python -m pip install --quiet --disable-pip-version-check frida 2>$null
+        & $python -m pip install --quiet --disable-pip-version-check "frida==17.32.1" 2>$null
       }
       & $python -c "import frida" 2>$null
       $script:FridaReady = ($LASTEXITCODE -eq 0)
       if(!$script:FridaReady){ Write-Warning "[FRIDA] frida package unavailable; trace skipped (diagnostic only)." }
     }
     if(!$script:FridaReady){ return $null }
+    Ensure-FridaServer $python
     $runner = Join-Path $PSScriptRoot "frida_tsf_trace.py"
     $log = Join-Path $env:RUNNER_TEMP ("suborno-frida-" + $AppName + "-" + $TargetPid + ".log")
     Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
