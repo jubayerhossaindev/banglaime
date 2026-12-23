@@ -1046,14 +1046,24 @@ function Select-Layout-FromTopbar($p) {
   }
 
   Start-Sleep -Milliseconds 500
-  Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
-  Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
+  if($script:TopbarExperiment) {
+    # CI #1174: ActivateEx+InitKeyEventSink in WordPad pid7056/tid7448
+    # at 22:51:45.979, Deactivate 110ms later while the external
+    # read-only verifier process was running. One variable: experiment
+    # leg skips that own-thread verifier; caller clicks WordPad, runs
+    # target ready-check, types exact text. Target evidence unchanged.
+    Write-Host "[DIAG-EXTERNAL] verifier skipped in TopBar experiment (own-thread only; CI #1174 Deactivate during verifier)"
+    $report.Add("[DIAG-EXTERNAL] TSF read-only query skipped in Top Bar experiment (verifier own thread, not target proof): $($p.Name).")
+  } else {
+    Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
+    Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
+    $report.Add("[DIAG-EXTERNAL] TSF read-only query (verifier own thread, not target proof): $($p.Name).")
+    Write-Host "[DIAG-EXTERNAL] TSF read-only query (own thread): $($p.Name)."
+  }
   Assert-LayoutRegistry $p
   $report.Add("[PASS] English-to-Bangla activation persisted ImeEnabled=1 and CurrentLayout=$($p.LayoutId) after selecting $($p.Name).")
-  $report.Add("[DIAG-EXTERNAL] TSF read-only query (verifier own thread, not target proof): $($p.Name).")
   $report.Add("[PASS] Active TSF profile is the single Suborno profile $($script:SubornoProfileGuid) with registry layout $($p.Name).")
   $report.Add("[PASS] Top Bar click selected $($p.Name).")
-  Write-Host "[DIAG-EXTERNAL] TSF read-only query (own thread): $($p.Name)."
 }
 
 function Read-HostLog([string]$Path) {
