@@ -72,19 +72,27 @@ struct FirstFailure {
 
 // The TSF categories this text service declares support for. The SDK
 // exports these GUIDs as extern objects, so the table cannot be constexpr.
-// GUID_TFCAT_TIPCAP_UIELEMENTENABLED is deliberately NOT declared: the
-// service implements no ITfUIElementSink, and declaring UI-element support
-// without the implementation lets UI-less hosts (Edge) activate the TIP in
-// a mode whose key delivery then bypasses the key sink (CI: Edge input
-// received raw Roman while the profile verified active). Declare only what
-// is implemented; re-add together with a real UI-element sink.
-const std::array<GUID, 6> kDeclaredCategories = {
+//
+// DIAGNOSTIC A/B ONLY (2026-12-23, user-approved diagnostic push, NOT a
+// production fix, do not merge as-is): GUID_TFCAT_TIPCAP_UIELEMENTENABLED
+// is declared WITHOUT an ITfUIElement implementation to test whether the
+// category alone changes key dispatch on the user's PC, where Notepad
+// never calls the key sink (feed drained, mode on, foreground sink and
+// docMgr verified, manual TestKeyDown pfEaten=0 callback=false, Resume
+// E_FAIL; Explorer rename works). This knowingly breaks
+// declaration=implementation for one throwaway build. If the category
+// proves to be the gate, the production fix is a real
+// ITfUIElement/ITfCandidateListUIElement implementation; if it changes
+// nothing, remove the category again (restoring the stale-category
+// unregister in RegisterCategories below).
+const std::array<GUID, 7> kDeclaredCategories = {
     GUID_TFCAT_TIP_KEYBOARD,
     GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
     GUID_TFCAT_TIPCAP_SECUREMODE,
     GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
     GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
     GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
+    GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
 };
 
 // Single-profile design: only GuidProfileSuborno is registered, described
@@ -354,13 +362,13 @@ HRESULT RegisterCategories() {
     return hr;
   }
 
-  // Upgrade cleanup: earlier builds declared COMLESS and UIELEMENTENABLED
-  // without matching implementations. Category registration persists in the
-  // registry across upgrades, so explicitly drop both; failure only means
-  // the category was never registered on this machine.
+  // Upgrade cleanup: earlier builds declared COMLESS without a matching
+  // implementation. Category registration persists in the registry across
+  // upgrades, so explicitly drop it; failure only means the category was
+  // never registered on this machine. (UIELEMENTENABLED is not dropped
+  // here while the diagnostic A/B above declares it; UnregisterCategories
+  // removes it on uninstall because it is in kDeclaredCategories.)
   categoryManager->UnregisterCategory(SubornoTSFCLSID, GUID_TFCAT_TIPCAP_COMLESS, SubornoTSFCLSID);
-  categoryManager->UnregisterCategory(SubornoTSFCLSID, GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
-                                      SubornoTSFCLSID);
 
   std::size_t registeredCount = 0;
   for (const GUID &category : kDeclaredCategories) {
