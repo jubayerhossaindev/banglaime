@@ -409,12 +409,51 @@ function Assert-SingleProfileRegistration {
 }
 
 
+function Write-CiDiagnosticSnapshot([string]$Stage) {
+  # Diagnostic only (2026-12-23 research): no behavior change, never throws.
+  # Discriminators: ctfmon/TabletInputService, helper user/session/elevation,
+  # DefaultTipLastResult step/HRESULT marker, language list GUID-form TIP.
+  try {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($id)
+    $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $session = (Get-Process -Id $PID).SessionId
+    Write-Host "[CI-DIAG] stage=$Stage user=$($id.Name) session=$session elevated=$isAdmin pid=$PID"
+  } catch { Write-Host "[CI-DIAG] stage=$Stage identity failed: $($_.Exception.Message)" }
+  try {
+    $ctf = @(Get-Process ctfmon -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id)/s$($_.SessionId)" })
+    Write-Host "[CI-DIAG] stage=$Stage ctfmon=$(if($ctf.Count){$ctf -join ','}else{'NOT-RUNNING'})"
+  } catch { Write-Host "[CI-DIAG] stage=$Stage ctfmon query failed: $($_.Exception.Message)" }
+  try {
+    $svc = Get-Service TabletInputService -ErrorAction SilentlyContinue
+    if($svc) { Write-Host "[CI-DIAG] stage=$Stage TabletInputService status=$($svc.Status) startType=$($svc.StartType)" }
+    else { Write-Host "[CI-DIAG] stage=$Stage TabletInputService NOT-FOUND" }
+  } catch { Write-Host "[CI-DIAG] stage=$Stage TabletInputService query failed: $($_.Exception.Message)" }
+  try {
+    $step = (Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name DefaultTipLastResult -ErrorAction SilentlyContinue).DefaultTipLastResult
+    Write-Host "[CI-DIAG] stage=$Stage DefaultTipLastResult=$step"
+  } catch { Write-Host "[CI-DIAG] stage=$Stage DefaultTipLastResult read failed: $($_.Exception.Message)" }
+  try {
+    $list = Get-WinUserLanguageList | ForEach-Object { $_.LanguageTag + "(" + ($_.InputMethodTips -join ",") + ")" }
+    Write-Host "[CI-DIAG] stage=$Stage languageList=$($list -join ' ')"
+  } catch { Write-Host "[CI-DIAG] stage=$Stage languageList failed: $($_.Exception.Message)" }
+  # GetDefaultLayoutOrTip has no PowerShell cmdlet; the override readback
+  # below is the closest documented surface. Log registry preload/sort too.
+  try {
+    $preload = Get-ItemProperty -LiteralPath "HKCU:\Keyboard Layout\Preload" -ErrorAction SilentlyContinue
+    $vals = @()
+    if($preload) { $preload.PSObject.Properties | Where-Object { $_.Name -match '^\d+$' } | Sort-Object Name | ForEach-Object { $vals += "$($_.Name)=$($_.Value)" } }
+    Write-Host "[CI-DIAG] stage=$Stage preload=$($vals -join ',')"
+  } catch { Write-Host "[CI-DIAG] stage=$Stage preload read failed: $($_.Exception.Message)" }
+}
+
 function Set-SubornoDefaultInputOverride {
   # LOT_DEFAULT readback is not the effective fresh-thread default:
   # without an override Windows derives it from the language list
   # (en-US on CI), so fresh threads start on the US layout even when
   # InstallLayoutOrTip/SetDefaultLayoutOrTip report Suborno default.
   # Set-WinDefaultInputMethodOverride is the documented override.
+  Write-CiDiagnosticSnapshot "before-override"
   try { Write-Host ("[DIAG] WinUserLanguageList: " + ((Get-WinUserLanguageList | ForEach-Object { $_.LanguageTag + "(" + ($_.InputMethodTips -join ",") + ")" }) -join " ")) } catch { Write-Host "[DIAG] Get-WinUserLanguageList failed: $($_.Exception.Message)" }
   # Get-WinDefaultInputMethodOverride returns a WinKeyboardInfo object;
   # its TIP string is the InputMethodTip property (Microsoft Learn).
@@ -446,6 +485,7 @@ function Set-SubornoDefaultInputOverride {
   Set-WinDefaultInputMethodOverride -InputTip $tip
   $after = & $readOverrideTip
   Write-Host "[DIAG] DefaultInputMethodOverride after: $after"
+  Write-CiDiagnosticSnapshot "after-override"
   if($after -cne $tip) { throw "Default input method override readback mismatch: expected $tip got $after" }
   $report.Add("[PASS] Default input method override is Suborno 0x0845 (fresh-thread effective default).")
 }
