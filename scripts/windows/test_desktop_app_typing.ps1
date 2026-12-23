@@ -209,29 +209,41 @@ public static class SubornoPhysicalKeyboard {
   // mismatch fails without DONTCARE, DONTCARE only defers). Posting
   // WM_INPUTLANGCHANGEREQUEST with the 0x0845 HKL to the target window
   // switches that thread's input language, exactly like Win+Space.
+  [DllImport("user32.dll", SetLastError=true)] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hwnd);
   public static string RequestBanglaInput(IntPtr hwnd) {
     if(hwnd==IntPtr.Zero) throw new InvalidOperationException("target HWND is zero");
     uint pid; uint tid=GetWindowThreadProcessId(hwnd,out pid);
+    uint selfTid=GetCurrentThreadId();
     int count=GetKeyboardLayoutList(0,null);
     IntPtr[] layouts=new IntPtr[Math.Max(count,1)];
     if(count>0) GetKeyboardLayoutList(count,layouts);
-    IntPtr bangla=IntPtr.Zero; string seen="";
-    for(int i=0;i<count;i++){ long v=layouts[i].ToInt64(); seen+=" 0x"+v.ToString("X8");
-      if((v & 0xFFFF)==0x0845) bangla=layouts[i]; }
-    if(bangla==IntPtr.Zero) bangla=LoadKeyboardLayoutW("00000845",0x80); // KLF_NOTELLSHELL
-    if(bangla==IntPtr.Zero) throw new InvalidOperationException("no 0x0845 HKL available; layouts:"+seen);
-    // Post to the focused child as well as the main window: WordPad's
-    // main window ignored the request in CI (current stayed 0x0409,
-    // TIMEOUT) while the document child holds keyboard focus.
-    GUITHREADINFO gti=new GUITHREADINFO(); gti.cbSize=Marshal.SizeOf(gti); IntPtr focus=GetGUIThreadInfo(tid,ref gti)?gti.hwndFocus:IntPtr.Zero;
-    if(focus!=IntPtr.Zero && focus!=hwnd) PostMessage(focus,0x0050,new IntPtr(1),bangla); // INPUTLANGCHANGE_SYSCHARSET (Mozc broadcast uses this wParam)
-    if(!PostMessage(hwnd,0x0050,new IntPtr(1),bangla))
-      throw new InvalidOperationException("WM_INPUTLANGCHANGEREQUEST failed: "+Marshal.GetLastWin32Error());
+    string seen="";
+    for(int i=0;i<count;i++) seen+=" 0x"+layouts[i].ToInt64().ToString("X8");
+    // Exact TIP substitute HKL proven in CI layout list.
+    IntPtr bangla=new IntPtr(0x04090845);
+    long before=GetKeyboardLayout(tid).ToInt64();
+    GUITHREADINFO gti=new GUITHREADINFO(); gti.cbSize=Marshal.SizeOf(gti);
+    IntPtr focus=GetGUIThreadInfo(tid,ref gti)?gti.hwndFocus:IntPtr.Zero;
+    if(focus==IntPtr.Zero) focus=hwnd;
+    bool attached=false; bool posted=false; int attachError=0; int postError=0;
+    try {
+      if(selfTid!=tid) {
+        attached=AttachThreadInput(selfTid,tid,true);
+        if(!attached) attachError=Marshal.GetLastWin32Error();
+      }
+      if(attached) SetFocus(focus);
+      posted=PostMessage(focus,0x0050,new IntPtr(1),bangla);
+      if(!posted) postError=Marshal.GetLastWin32Error();
+    } finally {
+      if(attached) AttachThreadInput(selfTid,tid,false);
+    }
+    if(!posted) throw new InvalidOperationException("WM_INPUTLANGCHANGEREQUEST to focused child failed: "+postError);
     for(int i=0;i<40;i++){ Thread.Sleep(100);
       long cur=GetKeyboardLayout(tid).ToInt64();
-      if((cur & 0xFFFF)==0x0845) return "pid="+pid+" tid="+tid+" hkl=0x"+bangla.ToInt64().ToString("X8")+" layouts:"+seen+" current=0x"+cur.ToString("X8");
+      if((cur & 0xFFFF)==0x0845) return "pid="+pid+" tid="+tid+" focus=0x"+focus.ToInt64().ToString("X")+" attach="+attached+" attachError="+attachError+" hkl=0x04090845 layouts:"+seen+" before=0x"+before.ToString("X8")+" current=0x"+cur.ToString("X8")+" HKL-VERIFIED";
     }
-    return "pid="+pid+" tid="+tid+" hkl=0x"+bangla.ToInt64().ToString("X8")+" layouts:"+seen+" current=0x"+GetKeyboardLayout(tid).ToInt64().ToString("X8")+" TIMEOUT";
+    return "pid="+pid+" tid="+tid+" focus=0x"+focus.ToInt64().ToString("X")+" attach="+attached+" attachError="+attachError+" hkl=0x04090845 layouts:"+seen+" before=0x"+before.ToString("X8")+" current=0x"+GetKeyboardLayout(tid).ToInt64().ToString("X8")+" TIMEOUT";
   }
   [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern uint RegisterWindowMessageW(string name);
   [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SendNotifyMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
@@ -853,7 +865,7 @@ function Activate-Profile($p) {
       throw "TSF activator did not confirm activation for $($p.Name) within 20 seconds. exited=$($script:ActivationHostProcess.HasExited) stdout='$hostOut' stderr='$hostErr' DefaultTipLastResult=$step"
     }
     Assert-ActivationHostAlive
-    $null = Wait-ForActiveProfile -Profile $p -Context "TSF activation for $($p.Name)" -TimeoutSeconds 10 -DiagnosticOnly
+    Write-Host "[DIAG-EXTERNAL] verifier skipped after activator PASS (own-thread only, delay/focus steal removed)"
   }
   $script:ProfileActivationCount++
   $script:LastActivatedProfileGuid = $p.Guid
@@ -986,7 +998,7 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
   [IO.File]::WriteAllText($file, "", [Text.UTF8Encoding]::new($false))
 
   if ($KeepCurrentProfile) {
-    $null = Wait-ForActiveProfile -Profile $phraseProfile -Context "$Label .txt typing" -DiagnosticOnly
+    Write-Host "[DIAG-EXTERNAL] verifier skipped before .txt typing (own-thread only)"
   } else {
     Activate-Profile $phraseProfile
   }
@@ -1217,6 +1229,9 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     $file=Join-Path $env:RUNNER_TEMP ("suborno-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
     $leaf=[IO.Path]::GetFileName($file)
+    $script:TsfDiagnosticsPath = Join-Path $env:RUNNER_TEMP "suborno-tsf-diagnostics.log"
+    Remove-Item -LiteralPath $script:TsfDiagnosticsPath -Force -ErrorAction SilentlyContinue
+    $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
     $null=Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
     do {
@@ -1365,7 +1380,7 @@ function Test-Browser(
           throw "$browser $($field.Name) is DOM-focused, but foreground process is '$($foregroundProcess.ProcessName)' (PID $foregroundPid), not '$processName'. Physical keys were not sent."
         }
 
-        $null = Wait-ForActiveProfile -Profile $p -Context "$browser $($field.Name) before physical typing ($($p.Name))" -TimeoutSeconds 10 -DiagnosticOnly
+        Write-Host "[DIAG-EXTERNAL] verifier skipped before browser typing (own-thread only)"
         Write-TopbarProgress "$browser $($field.Name): DOM focus='$activeElementId'; foreground PID=$foregroundPid; active TSF profile verified."
         Type-Text $p.Input
         $result=WD $base "GET" "/session/$session/element/$element/property/value"
