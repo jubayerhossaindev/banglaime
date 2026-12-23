@@ -238,7 +238,7 @@ jobs:
           $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
           if (Test-Path $installLog) { Get-Content $installLog -Tail 100 }
           if ($process.ExitCode -ne 0) { throw "Suborno installer failed on Windows Server 2022: $($process.ExitCode)" }
-          foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll")) {
+          foreach ($file in @("Suborno.exe", "SubornoIME.dll")) {
             if (-not (Test-Path (Join-Path $installDir $file))) { throw "Missing installed file: $file" }
           }
           $wordPadCandidates = @(
@@ -387,11 +387,11 @@ jobs:
             throw "Fresh Suborno 1.0.8 installation failed with exit code $($install.ExitCode)"
           }
 
-          foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll", "unins000.exe")) {
+          foreach ($file in @("Suborno.exe", "SubornoIME.dll", "unins000.exe")) {
             $path = Join-Path $installDir $file
             if (-not (Test-Path $path)) { throw "Fresh 1.0.8 installation is missing $file" }
           }
-          foreach ($file in @("Suborno.exe", "SubornoTSF-1.0.8.dll")) {
+          foreach ($file in @("Suborno.exe", "SubornoIME.dll")) {
             $version = (Get-Item (Join-Path $installDir $file)).VersionInfo.FileVersion
             if ($version -ne "1.0.8.0") {
               throw "Expected Suborno 1.0.8.0 in $file, found $version"
@@ -406,7 +406,7 @@ jobs:
 
           $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
           $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
-          $expectedDll = Join-Path $installDir "SubornoTSF-1.0.8.dll"
+          $expectedDll = Join-Path $installDir "SubornoIME.dll"
           if (-not (Test-Path $inprocPath)) { throw "COM InProcServer32 missing after fresh install." }
           if ((Get-Item -Path $inprocPath).GetValue("") -ine $expectedDll) {
             throw "COM InProcServer32 does not point to the 1.0.8 install path."
@@ -743,9 +743,9 @@ jobs:
             }
 
             Write-Host "Loaded Suborno TSF DLL module owners:"
-            & tasklist.exe /m "SubornoTSF-1.0.8.dll" 2>&1 | Out-Host
+            & tasklist.exe /m "SubornoIME.dll" 2>&1 | Out-Host
             if ($LASTEXITCODE -ne 0) {
-              Write-Warning "tasklist could not enumerate SubornoTSF-1.0.8.dll module owners (exit $LASTEXITCODE)."
+              Write-Warning "tasklist could not enumerate SubornoIME.dll module owners (exit $LASTEXITCODE)."
             }
           } elseif ($helperExitCode -ne 0) {
             throw "Suborno pre-uninstall diagnostic failed with exit code $helperExitCode."
@@ -857,27 +857,27 @@ jobs:
           if (Test-Path (Join-Path $installDir "Suborno.exe")) {
             throw "Installed Suborno.exe remains after uninstall."
           }
-          $dllPath = Join-Path $installDir "SubornoTSF-1.0.8.dll"
+          $dllPath = Join-Path $installDir "SubornoIME.dll"
           if (Test-Path $dllPath) {
             $dllScheduledForRestartDelete = @(
               $pendingAfter | Where-Object {
-                $_ -and $_.IndexOf("SubornoTSF-1.0.8.dll", [StringComparison]::OrdinalIgnoreCase) -ge 0
+                $_ -and $_.IndexOf("SubornoIME.dll", [StringComparison]::OrdinalIgnoreCase) -ge 0
               }
             ).Count -gt 0
             if (-not $dllScheduledForRestartDelete) {
-              throw "SubornoTSF-1.0.8.dll remains locked, but Inno Setup did not queue it in PendingFileRenameOperations."
+              throw "SubornoIME.dll remains locked, but Inno Setup did not queue it in PendingFileRenameOperations."
             }
-            Write-Host "PASS: SubornoTSF-1.0.8.dll is still mapped by Windows TSF hosts and is queued for deletion at the next restart."
+            Write-Host "PASS: SubornoIME.dll is still mapped by Windows TSF hosts and is queued for deletion at the next restart."
           } else {
-            Write-Host "PASS: SubornoTSF-1.0.8.dll was removed immediately because Windows released its file handle."
+            Write-Host "PASS: SubornoIME.dll was removed immediately because Windows released its file handle."
           }
           $remainingFiles = Get-ChildItem -Path $installDir -File -ErrorAction SilentlyContinue
-          if ($remainingFiles | Where-Object { $_.Name -ne "SubornoTSF-1.0.8.dll" }) {
+          if ($remainingFiles | Where-Object { $_.Name -ne "SubornoIME.dll" }) {
             throw "Non-TSF files remain in installation directory after uninstall: $($remainingFiles.Name -join ', ')"
           }
           if (Test-Path $installDir) {
             $dirContents = Get-ChildItem -Path $installDir -ErrorAction SilentlyContinue
-            if ($dirContents | Where-Object { $_.Name -ne "SubornoTSF-1.0.8.dll" }) {
+            if ($dirContents | Where-Object { $_.Name -ne "SubornoIME.dll" }) {
               throw "Installation directory $installDir contains non-TSF files after uninstall."
             }
           }
