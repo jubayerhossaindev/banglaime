@@ -944,8 +944,10 @@ void RequestForegroundBanglaInput() noexcept {
     OutputDebugStringW(L"Suborno P0DIAG foreground language request: no 0x0845 HKL.\n");
     return;
   }
-  const BOOL posted =
-      PostMessageW(foreground, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(bangla));
+  // INPUTLANGCHANGE_SYSCHARSET: the wParam Mozc's session broadcast
+  // uses; wParam=0 requests were ignored by WordPad in CI.
+  const BOOL posted = PostMessageW(foreground, WM_INPUTLANGCHANGEREQUEST,
+                                   INPUTLANGCHANGE_SYSCHARSET, reinterpret_cast<LPARAM>(bangla));
   for (int i = 0; i < 40; ++i) {
     if ((reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(foregroundTid)) & 0xFFFF) ==
         TEXTSERVICE_LANGID) {

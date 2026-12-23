@@ -224,8 +224,8 @@ public static class SubornoPhysicalKeyboard {
     // main window ignored the request in CI (current stayed 0x0409,
     // TIMEOUT) while the document child holds keyboard focus.
     GUITHREADINFO gti=new GUITHREADINFO(); gti.cbSize=Marshal.SizeOf(gti); IntPtr focus=GetGUIThreadInfo(tid,ref gti)?gti.hwndFocus:IntPtr.Zero;
-    if(focus!=IntPtr.Zero && focus!=hwnd) PostMessage(focus,0x0050,IntPtr.Zero,bangla);
-    if(!PostMessage(hwnd,0x0050,IntPtr.Zero,bangla))
+    if(focus!=IntPtr.Zero && focus!=hwnd) PostMessage(focus,0x0050,new IntPtr(1),bangla); // INPUTLANGCHANGE_SYSCHARSET (Mozc broadcast uses this wParam)
+    if(!PostMessage(hwnd,0x0050,new IntPtr(1),bangla))
       throw new InvalidOperationException("WM_INPUTLANGCHANGEREQUEST failed: "+Marshal.GetLastWin32Error());
     for(int i=0;i<40;i++){ Thread.Sleep(100);
       long cur=GetKeyboardLayout(tid).ToInt64();
@@ -404,6 +404,20 @@ function Set-SubornoDefaultInputOverride {
   }
   try { Write-Host "[DIAG] DefaultInputMethodOverride before: $(& $readOverrideTip)" } catch { Write-Host "[DIAG] Get-WinDefaultInputMethodOverride failed: $($_.Exception.Message)" }
   $tip = '0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}'
+  # CI proof 2026-12-23: language list was en-US only; override readback
+  # passed yet fresh WordPad thread stayed 0x0409 and WM_INPUTLANGCHANGE-
+  # REQUEST timed out. A TIP whose language is absent from the user
+  # language list is not in the Win+Space cycle / fresh-thread default.
+  # Preserve every existing language; add bn-BD carrying only Suborno.
+  $langList = Get-WinUserLanguageList
+  $bn = $langList | Where-Object { $_.LanguageTag -eq 'bn-BD' } | Select-Object -First 1
+  if(-not $bn) { $langList.Add('bn-BD'); $bn = $langList | Where-Object { $_.LanguageTag -eq 'bn-BD' } | Select-Object -First 1 }
+  if($bn) {
+    $bn.InputMethodTips.Clear()
+    $bn.InputMethodTips.Add($tip)
+    Set-WinUserLanguageList $langList -Force
+  }
+  try { Write-Host ("[DIAG] WinUserLanguageList after bn-BD: " + ((Get-WinUserLanguageList | ForEach-Object { $_.LanguageTag + "(" + ($_.InputMethodTips -join ",") + ")" }) -join " ")) } catch { Write-Host "[DIAG] Get-WinUserLanguageList after failed: $($_.Exception.Message)" }
   Set-WinDefaultInputMethodOverride -InputTip $tip
   $after = & $readOverrideTip
   Write-Host "[DIAG] DefaultInputMethodOverride after: $after"
@@ -1176,7 +1190,12 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     Write-Host "[DIAG] $AppName ready-check foregroundPid=$fg targetPid=$($Window.Id) langId=0x$($lang.ToString('X4')) activateExEvidence=$evidence"
     if($fg -eq $Window.Id -and $lang -eq 0x0845 -and $evidence){ Start-Sleep -Milliseconds 300; return }
     Write-Host ("[DIAG] $AppName language request retry: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($Window.MainWindowHandle))
-    if($Profile){ Activate-Profile $Profile }
+    # Do NOT Activate-Profile here: it kills and restarts the activator
+    # host every iteration, stealing foreground and undoing the session
+    # activation the target just received. Activation already ran once
+    # before Wait-TargetBanglaReady; only the per-thread language
+    # request is retried.
+    [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
     Start-Sleep -Milliseconds 500
   }
   Write-FullDiag "$AppName-READY-FAILED" $Window
