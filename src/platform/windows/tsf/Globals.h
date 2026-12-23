@@ -12,8 +12,7 @@
 
 // The single Suborno profile is registered under English (United States);
 // the layout choice is carried by registry settings, never by the language id.
-static_assert(TEXTSERVICE_LANGID == 0x0409,
-              "All Suborno TSF profiles must use English (United States) only.");
+static_assert(TEXTSERVICE_LANGID == 0x0845, "DIAGNOSTIC ONLY: langid A/B build, do not merge.");
 
 // DLL-wide COM lifetime counters, defined by the server translation unit.
 void DllAddRef();

@@ -28,7 +28,7 @@ $profileGuids = @(
   "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}"
 )
 $inprocPath = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InProcServer32"
-$profileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000409"
+$profileRoot = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000845"
 $pendingOperationsKey = "Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager"
 $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall-locked-dll.log"
 $lockProcess = $null
@@ -126,7 +126,7 @@ try {
 
   Write-Host "[PASS] Silent uninstall completed while the TSF DLL was still mapped."
   Write-Host "[PASS] Lock-holder remained alive; no unrelated process was terminated."
-  Write-Host "[PASS] COM registration and the single 0x0409 Suborno profile were removed; legacy E502-E505 are absent too."
+  Write-Host "[PASS] COM registration and the single 0x0845 Suborno profile were removed; legacy E502-E505 are absent too."
   Write-Host "[PASS] Original DLL name is free immediately; only the unique renamed leftover is queued for restart deletion, so reinstall needs no restart."
 }
 catch {

@@ -30,8 +30,7 @@ namespace suborno::tsf {
 
 namespace {
 
-static_assert(TEXTSERVICE_LANGID == 0x0409,
-              "Suborno profiles register under English (United States) only.");
+static_assert(TEXTSERVICE_LANGID == 0x0845, "DIAGNOSTIC ONLY: langid A/B build, do not merge.");
 
 // Owns one COM interface reference and releases it exactly once.
 struct ComReleaser {
@@ -73,26 +72,13 @@ struct FirstFailure {
 // The TSF categories this text service declares support for. The SDK
 // exports these GUIDs as extern objects, so the table cannot be constexpr.
 //
-// DIAGNOSTIC A/B ONLY (2026-12-23, user-approved diagnostic push, NOT a
-// production fix, do not merge as-is): GUID_TFCAT_TIPCAP_UIELEMENTENABLED
-// is declared WITHOUT an ITfUIElement implementation to test whether the
-// category alone changes key dispatch on the user's PC, where Notepad
-// never calls the key sink (feed drained, mode on, foreground sink and
-// docMgr verified, manual TestKeyDown pfEaten=0 callback=false, Resume
-// E_FAIL; Explorer rename works). This knowingly breaks
-// declaration=implementation for one throwaway build. If the category
-// proves to be the gate, the production fix is a real
-// ITfUIElement/ITfCandidateListUIElement implementation; if it changes
-// nothing, remove the category again (restoring the stale-category
-// unregister in RegisterCategories below).
-const std::array<GUID, 7> kDeclaredCategories = {
+const std::array<GUID, 6> kDeclaredCategories = {
     GUID_TFCAT_TIP_KEYBOARD,
     GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
     GUID_TFCAT_TIPCAP_SECUREMODE,
     GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
     GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
     GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
-    GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
 };
 
 // Single-profile design: only GuidProfileSuborno is registered, described
@@ -153,7 +139,9 @@ HRESULT ProfileIsRegistered(LANGID languageId, REFGUID profileGuid, bool *isRegi
     return E_POINTER;
   }
   *isRegistered = false;
-  if (languageId != TEXTSERVICE_LANGID) {
+  // DIAGNOSTIC langid A/B: also accept the previous 0x0409 registration so
+  // upgrade/uninstall cleanup can remove the stale profile.
+  if (languageId != TEXTSERVICE_LANGID && languageId != 0x0409) {
     return E_INVALIDARG;
   }
 
@@ -305,6 +293,11 @@ HRESULT RegisterProfiles() {
   // Upgrade cleanup first: a leftover legacy profile would keep showing up
   // as a separate keyboard in Windows settings next to the single profile.
   hr = RemoveProfiles(profileManager.get(), TEXTSERVICE_LANGID, kLegacyProfileGuids);
+  if (SUCCEEDED(hr)) {
+    // DIAGNOSTIC langid A/B upgrade safety: remove any stale profile
+    // registered under the previous 0x0409 langid.
+    hr = RemoveProfiles(profileManager.get(), 0x0409, kAllProfileGuids);
+  }
   bool registrationAttempted = false;
   if (SUCCEEDED(hr)) {
     registrationAttempted = true;
@@ -340,7 +333,11 @@ HRESULT UnregisterProfiles() {
   if (FAILED(hr)) {
     return hr;
   }
-  return RemoveProfiles(profileManager.get(), TEXTSERVICE_LANGID, kAllProfileGuids);
+  const HRESULT current =
+      RemoveProfiles(profileManager.get(), TEXTSERVICE_LANGID, kAllProfileGuids);
+  // DIAGNOSTIC langid A/B: also remove any stale 0x0409 registration.
+  const HRESULT stale = RemoveProfiles(profileManager.get(), 0x0409, kAllProfileGuids);
+  return FAILED(current) ? current : stale;
 }
 
 BOOL UpdateProfileRegistration(REFGUID guidProfile, BOOL enable) {
@@ -365,10 +362,13 @@ HRESULT RegisterCategories() {
   // Upgrade cleanup: earlier builds declared COMLESS without a matching
   // implementation. Category registration persists in the registry across
   // upgrades, so explicitly drop it; failure only means the category was
-  // never registered on this machine. (UIELEMENTENABLED is not dropped
-  // here while the diagnostic A/B above declares it; UnregisterCategories
-  // removes it on uninstall because it is in kDeclaredCategories.)
+  // never registered on this machine.
   categoryManager->UnregisterCategory(SubornoTSFCLSID, GUID_TFCAT_TIPCAP_COMLESS, SubornoTSFCLSID);
+  // The 2026-12-23 UIELEMENTENABLED category-only diagnostic build declared
+  // this category; it changed nothing on the user PC, so drop any stale
+  // registration left by that build.
+  categoryManager->UnregisterCategory(SubornoTSFCLSID, GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
+                                      SubornoTSFCLSID);
 
   std::size_t registeredCount = 0;
   for (const GUID &category : kDeclaredCategories) {

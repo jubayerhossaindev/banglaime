@@ -213,7 +213,7 @@ int wmain(int argc, wchar_t **argv) {
                << activeProfile.dwFlags << L"\n";
     std::wcout << L"[PASS] Verifier-thread active profile is Suborno (single "
                   L"profile); this does NOT prove any target app thread"
-               << L"; LANGID=0x0409; flags=0x" << std::hex << activeProfile.dwFlags << L"\n";
+               << L"; LANGID=0x0845; flags=0x" << std::hex << activeProfile.dwFlags << L"\n";
     CoUninitialize();
     return 0;
   }
@@ -240,7 +240,7 @@ int wmain(int argc, wchar_t **argv) {
   }
 
   std::wcout << L"PASS: single Suborno profile enabled and default TIP ensured "
-                L"(existing app threads not switched); LANGID=0x0409; "
+                L"(existing app threads not switched); LANGID=0x0845; "
                 L"registry LayoutId="
              << static_cast<unsigned long>(layout) << L"\n";
   if (holdMilliseconds != 0) {

@@ -242,7 +242,7 @@ Add-Type -TypeDefinition $code -Language CSharp
 Write-TopbarProgress "Native input/window interop compiled."
 
 # Single-profile contract: Suborno registers exactly one TSF profile
-# ({...E501}) under LANGID 0x0409. The five layouts are NOT separate TSF
+# ({...E501}) under LANGID 0x0845 (DIAGNOSTIC langid A/B). The five layouts are NOT separate TSF
 # profiles any more; the active layout is the CurrentLayout DWORD under
 # HKCU\Software\Suborno (LayoutId values: Borno=1, Khipro=2, Avro=3,
 # National=5, Probhat=6), selected through the Top Bar / tray menu.
@@ -264,7 +264,7 @@ $profiles = @(
   @{Name="Probhat";LayoutId=6;Guid=$script:SubornoProfileGuid;Input="baLla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")}
 )
 $report = New-Object System.Collections.Generic.List[string]
-$report.Add("Suborno real desktop typing tests; single TSF profile " + $script:SubornoProfileGuid + "; LANGID=0x0409; layout from HKCU\\Software\\Suborno CurrentLayout")
+$report.Add("Suborno real desktop typing tests; single TSF profile " + $script:SubornoProfileGuid + "; LANGID=0x0845; layout from HKCU\\Software\\Suborno CurrentLayout")
 Write-TopbarProgress "Preparing E2E layout list (single Suborno profile) and loading English (US) keyboard."
 $hkl = [SubornoPhysicalKeyboard]::ActivateUS()
 Write-TopbarProgress "English (US) keyboard layout activated for physical keystroke injection."
@@ -299,12 +299,12 @@ $script:SubornoTopbarProcess = $null
 
 function Assert-SingleProfileRegistration {
   # Exactly one registered profile: ...E501 present, legacy ...E502-...E505
-  # absent under 0x0409 (upgrade/uninstall cleanup contract).
-  $basePath = "SOFTWARE\Microsoft\CTF\TIP\" + $script:SubornoClsid + "\LanguageProfile\0x00000409"
+  # absent under 0x0845 (upgrade/uninstall cleanup contract).
+  $basePath = "SOFTWARE\Microsoft\CTF\TIP\" + $script:SubornoClsid + "\LanguageProfile\0x00000845"
   $singleKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
     "$basePath\" + $script:SubornoProfileGuid, $false)
   if(-not $singleKey) {
-    throw "Single Suborno TSF profile $($script:SubornoProfileGuid) is not registered under 0x0409."
+    throw "Single Suborno TSF profile $($script:SubornoProfileGuid) is not registered under 0x0845."
   }
   $singleKey.Dispose()
   foreach($legacyGuid in $script:LegacyProfileGuids) {
@@ -312,11 +312,11 @@ function Assert-SingleProfileRegistration {
       "$basePath\$legacyGuid", $false)
     if($legacyKey) {
       $legacyKey.Dispose()
-      throw "Legacy per-layout TSF profile $legacyGuid is still registered under 0x0409; upgrade cleanup did not remove it."
+      throw "Legacy per-layout TSF profile $legacyGuid is still registered under 0x0845; upgrade cleanup did not remove it."
     }
   }
-  $report.Add("[PASS] Single-profile registration verified: $($script:SubornoProfileGuid) present under 0x0409; legacy profile GUIDs E502-E505 absent.")
-  Write-Host "[PASS] Single Suborno profile registered under 0x0409; legacy E502-E505 absent."
+  $report.Add("[PASS] Single-profile registration verified: $($script:SubornoProfileGuid) present under 0x0845; legacy profile GUIDs E502-E505 absent.")
+  Write-Host "[PASS] Single Suborno profile registered under 0x0845; legacy E502-E505 absent."
 }
 
 function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
@@ -1781,7 +1781,7 @@ public static class SubornoDefaultTipProbe {
 }
 '@
   }
-  $subornoItem = "0x0409:" + $script:SubornoClsid + $script:SubornoProfileGuid
+  $subornoItem = "0x0845:" + $script:SubornoClsid + $script:SubornoProfileGuid
   $usItem = "0x0409:0x00000409"
   $key = "HKCU:\Software\Suborno"
   # Leg 0: exact real-PC state (Windows 10): marker absent, previous

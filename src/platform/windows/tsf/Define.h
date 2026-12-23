@@ -26,7 +26,12 @@
 // when the current input language is not 0x0409, ActivateProfile with
 // TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE only marks deferred activation
 // (see Globals.cpp); immediate activation is never claimed from that flag.
-#define TEXTSERVICE_LANGID MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US)
+// DIAGNOSTIC A/B ONLY (2026-12-23, user-approved, NOT a fix, do not merge):
+// profile langid 0x0409 -> 0x0845 (Bangla (Bangladesh)) as the single
+// variable vs the d70625c baseline, after the UIELEMENTENABLED category
+// A/B changed nothing on the user PC. Product contract remains 0x0409
+// unless this test proves the CUAS/HKL binding is the gate.
+#define TEXTSERVICE_LANGID 0x0845
 #define TEXTSERVICE_DESC L"Suborno IME"
 
 #define SUBORNO_REG_KEY L"Software\\Suborno"
