@@ -1952,14 +1952,14 @@ function Test-WordPadTopbarExperiment([string]$wordPadExe) {
       $script:TopbarExperimentWindow = $window
       Write-TopbarProbe "experiment-before-select"
       Select-Layout-FromTopbar $p
-      # One variable vs CI #1176: #1176 handler ran (registry 3/0->1/1,
-      # menu closed 125ms, WordPad foreground) yet 10.6s passive wait
-      # produced no DLL evidence. Hypothesis: foreground at handler time
-      # was the TopBar menu, so RequestForegroundBanglaInput early-returned
-      # on own pid and the WordPad thread never got a language request.
-      # Send that request now, message-only, then passive-wait as before.
-      Write-Host ("[PROBE-TOPBAR] langRequest " + [SubornoPhysicalKeyboard]::PostBanglaInputRequest($window.MainWindowHandle))
-      Write-TopbarProbe "after-lang-request"
+      # Technique change after three eliminated hypotheses (#1175 verifier,
+      # #1176 click/focus, #1177 WM_INPUTLANGCHANGEREQUEST posted=True yet
+      # no DLL): post-launch activation. WordPad is foreground now; run
+      # the activator (ActivateLayoutProfile, TF_IPPMF_FORPROCESS|
+      # FORSESSION per Globals.cpp kActivateFlags) and passive-wait.
+      Write-Host "[PROBE-TOPBAR] post-launch activator start fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) wordpadPid=$($window.Id)"
+      Activate-Profile $p
+      Write-TopbarProbe "after-post-launch-activator"
       # Discriminating passive wait (CI #1174 vs #1175): in #1174 the
       # DLL activated in WordPad ~2.95s after the menu click while the
       # verifier ran and nobody clicked WordPad; in #1175 the harness
