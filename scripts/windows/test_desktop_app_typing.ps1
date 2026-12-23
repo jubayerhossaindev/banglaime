@@ -619,7 +619,13 @@ function Start-SubornoProcessUserContext {
     Write-Host "[CI-DIAG] non-elevated launch stub exited immediately (expected for notepad.exe): $FilePath pid=$childPid"
     return $null
   }
-  throw "Non-elevated child $FilePath pid=$childPid exited before it could be tracked."
+  # Log-only: keep the evidence of a child that died at once.
+  $deadCode = [SubornoPhysicalKeyboard]::LastChildExitCode()
+  $deadOut = Read-HostLog $RedirectStandardOutput
+  $deadErr = Read-HostLog $RedirectStandardError
+  Write-Host "[PROBE] dead child exitCode=$deadCode stdout='$deadOut' stderr='$deadErr'"
+  Write-HungChildProbe $null   # child inspect reports failure; the cmd.exe control still runs
+  throw "Non-elevated child $FilePath pid=$childPid exited before it could be tracked. exitCode=$deadCode stdout='$deadOut' stderr='$deadErr'"
 }
 
 function Assert-SingleProfileRegistration {
