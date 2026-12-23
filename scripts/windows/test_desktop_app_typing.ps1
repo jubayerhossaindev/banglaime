@@ -1117,6 +1117,63 @@ function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
 }
 
 
+# --- Frida TSF diagnostic (CI E2E only, fail-open) -------------------------
+# Attaches Frida to the Notepad/WordPad test process to trace, inside the
+# target PID/TID, DLL load, active HKL, ImmProcessKey and key messages.
+# Diagnostic only: any Frida failure is a warning, never a PASS/FAIL, and
+# Suborno itself never injects anything. Disable with SUBORNO_FRIDA_TRACE=0.
+$script:FridaReady = $null
+function Start-FridaTrace([int]$TargetPid, [string]$AppName) {
+  if($env:SUBORNO_FRIDA_TRACE -eq "0"){ return $null }
+  try {
+    $python = (Get-Command python -ErrorAction SilentlyContinue).Source
+    if(!$python){ $python = (Get-Command py -ErrorAction SilentlyContinue).Source }
+    if(!$python){ Write-Warning "[FRIDA] python not found; trace skipped (diagnostic only)."; return $null }
+    if($null -eq $script:FridaReady){
+      & $python -c "import frida" 2>$null
+      if($LASTEXITCODE -ne 0){
+        Write-Host "[FRIDA] installing frida python package (diagnostic only)..."
+        & $python -m pip install --quiet --disable-pip-version-check frida 2>$null
+      }
+      & $python -c "import frida" 2>$null
+      $script:FridaReady = ($LASTEXITCODE -eq 0)
+      if(!$script:FridaReady){ Write-Warning "[FRIDA] frida package unavailable; trace skipped (diagnostic only)." }
+    }
+    if(!$script:FridaReady){ return $null }
+    $runner = Join-Path $PSScriptRoot "frida_tsf_trace.py"
+    $log = Join-Path $env:RUNNER_TEMP ("suborno-frida-" + $AppName + "-" + $TargetPid + ".log")
+    Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+    $proc = Start-Process -FilePath $python -ArgumentList @($runner, "--pid", $TargetPid, "--log", $log) -WindowStyle Hidden -PassThru
+    $until = [DateTime]::UtcNow.AddSeconds(15)
+    while([DateTime]::UtcNow -lt $until){
+      if((Test-Path -LiteralPath $log) -and (Select-String -LiteralPath $log -Pattern "FRIDA-READY" -Quiet)){ break }
+      if($proc.HasExited){ break }
+      Start-Sleep -Milliseconds 250
+    }
+    Write-Host "[FRIDA] trace attached app=$AppName pid=$TargetPid log=$log"
+    return @{ Process = $proc; Log = $log; App = $AppName; Pid = $TargetPid }
+  } catch {
+    Write-Warning "[FRIDA] start failed (diagnostic only): $($_.Exception.Message)"
+    return $null
+  }
+}
+function Stop-FridaTrace($Trace) {
+  if(!$Trace){ return }
+  try {
+    Start-Sleep -Milliseconds 300
+    if(!$Trace.Process.HasExited){ Stop-Process -Id $Trace.Process.Id -Force -ErrorAction SilentlyContinue }
+    if(Test-Path -LiteralPath $Trace.Log){
+      Get-Content -LiteralPath $Trace.Log -ErrorAction SilentlyContinue |
+        Select-Object -Last 200 |
+        ForEach-Object { Write-Host "[FRIDA] $($Trace.App) pid=$($Trace.Pid) $_" }
+    } else {
+      Write-Host "[FRIDA] $($Trace.App) pid=$($Trace.Pid) no trace log produced (diagnostic only)."
+    }
+  } catch {
+    Write-Warning "[FRIDA] stop failed (diagnostic only): $($_.Exception.Message)"
+  }
+}
+
 function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
   # Typing must start only after target-thread evidence: foreground is
   # the target, its thread LANGID is 0x0845, and (when diagnostics are
@@ -1150,7 +1207,8 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     $file=Join-Path $env:RUNNER_TEMP ("suborno-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
     [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
     $leaf=[IO.Path]::GetFileName($file)
-    $null=Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
+    $startedNotepad=Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34) -PassThru
+    $fridaTrace=Start-FridaTrace $startedNotepad.Id "Notepad"
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
     do {
       $window=Get-Process notepad -ErrorAction SilentlyContinue |
@@ -1178,6 +1236,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       Write-TopbarProgress "Notepad: PASS for $($p.Name); verified '$actual'."
       Write-Host "[PASS] Notepad .txt - $($p.Name)"
     } finally {
+      Stop-FridaTrace $fridaTrace
       Get-Process notepad -ErrorAction SilentlyContinue |
         Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
         Stop-Process -Force -ErrorAction SilentlyContinue
@@ -1382,6 +1441,7 @@ function Test-WordPad([string]$wordPadExe) {
     $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
     $startedAt=Get-Date
     $startedProcess=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34) -PassThru
+    $fridaTrace=Start-FridaTrace $startedProcess.Id "WordPad"
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
     do {
       $window=Get-Process wordpad -ErrorAction SilentlyContinue |
@@ -1442,6 +1502,7 @@ function Test-WordPad([string]$wordPadExe) {
       $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
       Write-Host "[PASS] WordPad - $($p.Name)"
     } finally {
+      Stop-FridaTrace $fridaTrace
       Get-Process wordpad -ErrorAction SilentlyContinue |
         Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
         Stop-Process -Force -ErrorAction SilentlyContinue
