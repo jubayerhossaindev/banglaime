@@ -3,8 +3,8 @@
 //
 // Registration of the Suborno text service with COM and TSF.
 //
-// The single Suborno profile is attached to the built-in English (United
-// Bangladesh) language identity (LANGID 0x0845) and to the US keyboard layout
+// The single Suborno profile is attached to the Bangla (Bangladesh)
+// language identity (LANGID 0x0845) and to the US keyboard layout
 // table ("00000409") used for physical-key translation. All five internal
 // layouts run on that one profile; the layout is selected from the per-user
 // registry settings, not by switching TSF profiles. Nothing here installs a

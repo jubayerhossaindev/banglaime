@@ -423,7 +423,9 @@ int wmain() {
   ShowWindow(hostWindow, SW_SHOW);
   UpdateWindow(hostWindow);
 
-  HKL keyboardLayout = LoadKeyboardLayoutW(L"00000409", KLF_ACTIVATE | KLF_NOTELLSHELL);
+  // Load only: activating English would switch away from the Bangla
+  // (0x0845) Suborno profile this smoke test is about to activate.
+  HKL keyboardLayout = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
   if (!keyboardLayout) {
     std::cerr << "[FAIL] English (United States) keyboard layout is unavailable.\n";
     DestroyWindow(hostWindow);
@@ -431,7 +433,6 @@ int wmain() {
     CoUninitialize();
     return 1;
   }
-  ActivateKeyboardLayout(keyboardLayout, KLF_SETFORPROCESS);
 
   ITfInputProcessorProfileMgr *profileManager = nullptr;
   HRESULT hr =

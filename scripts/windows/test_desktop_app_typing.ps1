@@ -64,7 +64,6 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll", SetLastError=true)] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern short VkKeyScanExW(char ch, IntPtr hkl);
   [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr LoadKeyboardLayoutW(string id, uint flags);
-  [DllImport("user32.dll")] static extern IntPtr ActivateKeyboardLayout(IntPtr hkl, uint flags);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
   private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extra);
@@ -163,10 +162,13 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref POINT point);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
-  public static IntPtr ActivateUS() {
-    IntPtr h=LoadKeyboardLayoutW("00000409",0x81);
+  // Load (never activate) the US layout table for VkKeyScanExW key mapping.
+  // Activating English here switches the session away from the Bangla
+  // (0x0845) Suborno profile and breaks the typing E2E.
+  public static IntPtr LoadUS() {
+    IntPtr h=LoadKeyboardLayoutW("00000409",0x80); // KLF_NOTELLSHELL only
     if(h==IntPtr.Zero) throw new Exception("English US keyboard table unavailable");
-    ActivateKeyboardLayout(h,0); return h;
+    return h;
   }
   public static void Foreground(IntPtr h) { if(h!=IntPtr.Zero){ShowWindow(h,9);SetForegroundWindow(h);} }
   [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern uint RegisterWindowMessageW(string name);
@@ -266,8 +268,8 @@ $profiles = @(
 $report = New-Object System.Collections.Generic.List[string]
 $report.Add("Suborno real desktop typing tests; single TSF profile " + $script:SubornoProfileGuid + "; LANGID=0x0845; layout from HKCU\\Software\\Suborno CurrentLayout")
 Write-TopbarProgress "Preparing E2E layout list (single Suborno profile) and loading English (US) keyboard."
-$hkl = [SubornoPhysicalKeyboard]::ActivateUS()
-Write-TopbarProgress "English (US) keyboard layout activated for physical keystroke injection."
+$hkl = [SubornoPhysicalKeyboard]::LoadUS()
+Write-TopbarProgress "English (US) keyboard layout loaded for key mapping (not activated)."
 $activator = $null
 if($UseTopbar) {
   if([string]::IsNullOrWhiteSpace($SubornoExePath)) {

@@ -10,8 +10,8 @@
 #include <atomic>
 #include <string>
 
-// The single Suborno profile is registered under English (United States);
-// the layout choice is carried by registry settings, never by the language id.
+// The single Suborno profile is registered under Bangla (Bangladesh)
+// 0x0845; the layout choice is carried by registry settings.
 static_assert(TEXTSERVICE_LANGID == 0x0845,
               "Suborno profile LANGID is Bangla (Bangladesh) 0x0845.");
 
