@@ -18,6 +18,7 @@
 // clang-format on
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cwchar>
 #include <filesystem>
@@ -246,7 +247,11 @@ DWORD FindSubornoTsfDlls(const std::filesystem::path &directory,
 
     if (regularFile) {
       const std::wstring filename = entry.path().filename().wstring();
-      if (filename.size() >= 13 && _wcsnicmp(filename.c_str(), L"SubornoTSF", 10) == 0 &&
+      // Current SubornoIME.dll plus legacy SubornoTSF*.dll from older
+      // installs, so upgrades/uninstall leave no DLL behind.
+      if (filename.size() >= 13 &&
+          (_wcsnicmp(filename.c_str(), L"SubornoIME", 10) == 0 ||
+           _wcsnicmp(filename.c_str(), L"SubornoTSF", 10) == 0) &&
           _wcsicmp(entry.path().extension().c_str(), L".dll") == 0) {
         filePaths.push_back(entry.path().native());
       }
@@ -367,7 +372,8 @@ void SweepRenamedLeftovers(const std::filesystem::path &directory) {
     const std::filesystem::directory_entry &entry = *iterator;
     if (entry.is_regular_file(error) && !error) {
       const std::wstring filename = entry.path().filename().wstring();
-      if (_wcsnicmp(filename.c_str(), L"SubornoTSF", 10) == 0 &&
+      if ((_wcsnicmp(filename.c_str(), L"SubornoIME", 10) == 0 ||
+           _wcsnicmp(filename.c_str(), L"SubornoTSF", 10) == 0) &&
           filename.find(L".dll.delete-") != std::wstring::npos) {
         if (DeleteFileW(entry.path().c_str())) {
           std::wcout << L"Removed renamed TSF DLL leftover: " << entry.path().native() << L"\n";
@@ -674,13 +680,183 @@ int CloseTsfDllUsers(const std::filesystem::path &directory, bool silent, bool g
   return ERROR_SUCCESS;
 }
 
+// Uninstall restore for the default input method. While installed, Suborno
+// sets itself as the user's default input method (InstallLayoutOrTip
+// (classicList, 0) then SetDefaultLayoutOrTip(exact profile, 0)) so
+// per-app mode starts new app threads on its profile.
+// Before doing so it captures the previous default item once in
+// HKCU\Software\Suborno\PreviousDefaultInputMethod and the complete
+// enumerated configuration in PreviousInputConfiguration (REG_MULTI_SZ).
+// Uninstall rebuilds the complete captured configuration as one
+// semicolon-separated InstallLayoutOrTip list (REG_MULTI_SZ is only the
+// backup serialization format), then restores the captured default with
+// SetDefaultLayoutOrTip. Items are never re-installed one by one: a
+// partial list could replace the user's whole configuration. Only when nothing was captured (or the
+// captured item can no longer be enabled, e.g. that IME was removed) does it fall back to the US
+// layout -- that is documented exceptional recovery, NOT a restore of the user's earlier
+// configuration, and it is logged as such. Forcing US unconditionally would not be a restore. The
+// Suborno TIP is disabled with ILOT_UNINSTALL (0x00000001, documented as the same as ILOT_DISABLED)
+// after a replacement default is in place, so the default never points at
+// a removed text service. psz uses the documented InstallLayoutOrTip
+// format "0x<LangID>:{CLSID}{ProfileGUID}" or "0x<LangID>:0x<KLID>"; the
+// flags are not in a public header, so they are defined here. input.dll is
+// loaded by full System32 path (DLL search-order safety).
+std::wstring CapturedPreviousDefaultInputMethod() {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, KEY_READ | KEY_WRITE, &key) !=
+      ERROR_SUCCESS) {
+    return {};
+  }
+  std::array<wchar_t, 192> item{};
+  DWORD type = 0;
+  DWORD bytes = static_cast<DWORD>(item.size() * sizeof(wchar_t));
+  const LONG status = RegQueryValueExW(key, L"PreviousDefaultInputMethod", nullptr, &type,
+                                       reinterpret_cast<BYTE *>(item.data()), &bytes);
+  RegCloseKey(key);
+  if (status != ERROR_SUCCESS || type != REG_SZ || bytes <= sizeof(wchar_t)) {
+    return {};
+  }
+  item.back() = L'\0';
+  std::wstring value(item.data());
+  // A captured value names one item; reject a list or whitespace rather
+  // than letting a tampered registry value enable extra input methods.
+  if (value.size() < 8 || value.find_first_of(L"; \t\r\n") != std::wstring::npos ||
+      value.find(L':') == std::wstring::npos) {
+    return {};
+  }
+  return value;
+}
+
+// Complete captured configuration items (validated one by one; a tampered
+// value cannot smuggle extra items past the per-item checks).
+std::vector<std::wstring> CapturedPreviousInputConfiguration() {
+  std::vector<std::wstring> items;
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, KEY_READ, &key) != ERROR_SUCCESS) {
+    return items;
+  }
+  DWORD type = 0;
+  DWORD bytes = 0;
+  if (RegQueryValueExW(key, L"PreviousInputConfiguration", nullptr, &type, nullptr, &bytes) ==
+          ERROR_SUCCESS &&
+      type == REG_MULTI_SZ && bytes > sizeof(wchar_t) && bytes <= 64 * 1024) {
+    std::vector<wchar_t> buffer(bytes / sizeof(wchar_t) + 1, L'\0');
+    if (RegQueryValueExW(key, L"PreviousInputConfiguration", nullptr, &type,
+                         reinterpret_cast<BYTE *>(buffer.data()), &bytes) == ERROR_SUCCESS) {
+      for (const wchar_t *p = buffer.data(); *p != L'\0'; p += std::wcslen(p) + 1) {
+        std::wstring value(p);
+        if (value.size() >= 8 && value.find_first_of(L"; \t\r\n") == std::wstring::npos &&
+            value.find(L':') != std::wstring::npos) {
+          items.push_back(value);
+        }
+      }
+    }
+  }
+  RegCloseKey(key);
+  return items;
+}
+
+void ClearCapturedPreviousDefaultInputMethod() {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, KEY_WRITE, &key) == ERROR_SUCCESS) {
+    RegDeleteValueW(key, L"PreviousDefaultInputMethod");
+    RegDeleteValueW(key, L"PreviousInputConfiguration");
+    // Reinstall of the same version must run its one install-moment
+    // session activation again.
+    RegDeleteValueW(key, L"SessionActivatedGeneration");
+    RegDeleteValueW(key, L"InstallSessionActivationPending");
+    RegCloseKey(key);
+  }
+}
+
+DWORD RestoreDefaultInputMethod() {
+  constexpr DWORD kIlotUninstall = 0x00000001;
+  constexpr wchar_t kSubornoTip[] = L"0x0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+                                    L"{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";
+  constexpr wchar_t kStaleSubornoTip[] = L"0x0409:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+                                         L"{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";
+  constexpr wchar_t kUsLayout[] = L"0x0409:0x00000409";
+
+  WCHAR systemDirectory[MAX_PATH]{};
+  const UINT length = GetSystemDirectoryW(systemDirectory, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) {
+    return ERROR_PATH_NOT_FOUND;
+  }
+  const std::wstring inputDllPath = std::wstring(systemDirectory, length) + L"\\input.dll";
+  const HMODULE inputDll =
+      LoadLibraryExW(inputDllPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (inputDll == nullptr) {
+    return GetLastError();
+  }
+  using InstallLayoutOrTipFn = BOOL(WINAPI *)(LPCWSTR, DWORD);
+  const auto installLayoutOrTip =
+      reinterpret_cast<InstallLayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
+  const auto setDefaultLayoutOrTip =
+      reinterpret_cast<InstallLayoutOrTipFn>(GetProcAddress(inputDll, "SetDefaultLayoutOrTip"));
+  DWORD result = ERROR_PROC_NOT_FOUND;
+  if (installLayoutOrTip != nullptr && setDefaultLayoutOrTip != nullptr) {
+    const std::vector<std::wstring> captured = CapturedPreviousInputConfiguration();
+    const std::wstring previous = CapturedPreviousDefaultInputMethod();
+    const auto joinItems = [](const std::vector<std::wstring> &items, const std::wstring &extra) {
+      std::wstring list;
+      for (const std::wstring &item : items) {
+        if (!list.empty()) {
+          list.push_back(L';');
+        }
+        list += item;
+      }
+      if (!extra.empty() && std::find(items.begin(), items.end(), extra) == items.end()) {
+        if (!list.empty()) {
+          list.push_back(L';');
+        }
+        list += extra;
+      }
+      return list;
+    };
+    BOOL restored = FALSE;
+    if (!previous.empty()) {
+      // Complete intended configuration in one call, then pinpoint the
+      // captured default. An API TRUE alone is not acceptance, but the
+      // uninstaller has no TSF thread context for GetActiveProfile; the
+      // next sign-in/app start is the runtime verification.
+      const std::wstring classicList = joinItems(captured, previous);
+      restored = installLayoutOrTip(classicList.c_str(), 0) != FALSE &&
+                         setDefaultLayoutOrTip(previous.c_str(), 0) != FALSE
+                     ? TRUE
+                     : FALSE;
+    }
+    if (restored == FALSE) {
+      // Exceptional recovery only: no captured default (or it can no
+      // longer be enabled). This is not a restore of the user's previous
+      // configuration and must not be reported as one. Any captured items
+      // are still preserved in the complete list.
+      std::wcerr << L"Warning: no captured previous default input method; exceptional "
+                    L"recovery to the US layout (not a configuration restore).\n";
+      const std::wstring classicList = joinItems(captured, kUsLayout);
+      restored = installLayoutOrTip(classicList.c_str(), 0) != FALSE &&
+                         setDefaultLayoutOrTip(kUsLayout, 0) != FALSE
+                     ? TRUE
+                     : FALSE;
+    }
+    const BOOL disabled = installLayoutOrTip(kSubornoTip, kIlotUninstall);
+    // Also disable any stale 0x0409 item from older builds.
+    installLayoutOrTip(kStaleSubornoTip, kIlotUninstall);
+    result = (disabled != FALSE && restored != FALSE) ? ERROR_SUCCESS : ERROR_FUNCTION_FAILED;
+    if (result == ERROR_SUCCESS) {
+      ClearCapturedPreviousDefaultInputMethod();
+    }
+  }
+  FreeLibrary(inputDll);
+  return result;
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t *argv[]) {
   if (argc < 2 || argv[1] == nullptr || argv[1][0] == L'\0') {
     std::wcerr << L"Usage: SubornoTsfCleanup.exe <install-directory> "
                   L"[--silent|--graceful-only|--delete-dlls|"
-                  L"--rename-dlls-for-uninstall]\n";
+                  L"--rename-dlls-for-uninstall|--restore-default-input]\n";
     return ERROR_INVALID_PARAMETER;
   }
 
@@ -690,14 +866,19 @@ int wmain(int argc, wchar_t *argv[]) {
       argc >= 3 && _wcsicmp(argv[2], L"--rename-dlls-for-uninstall") == 0;
   const bool silent = argc >= 3 && _wcsicmp(argv[2], L"--silent") == 0;
   const bool gracefulOnly = argc >= 3 && _wcsicmp(argv[2], L"--graceful-only") == 0;
+  const bool restoreDefaultInput = argc >= 3 && _wcsicmp(argv[2], L"--restore-default-input") == 0;
   if (argc > 3 ||
-      (argc >= 3 && !deleteDlls && !renameDllsForUninstall && !silent && !gracefulOnly) ||
+      (argc >= 3 && !deleteDlls && !renameDllsForUninstall && !silent && !gracefulOnly &&
+       !restoreDefaultInput) ||
       (silent && gracefulOnly)) {
     return ERROR_INVALID_PARAMETER;
   }
   try {
     if (deleteDlls) {
       return static_cast<int>(DeleteSubornoTsfDlls(installDirectory));
+    }
+    if (restoreDefaultInput) {
+      return static_cast<int>(RestoreDefaultInputMethod());
     }
     if (renameDllsForUninstall) {
       return static_cast<int>(RenameDllsForUninstall(installDirectory));

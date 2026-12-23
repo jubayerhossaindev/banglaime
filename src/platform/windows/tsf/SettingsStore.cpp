@@ -143,7 +143,13 @@ bool RestoreRegistryValue(HKEY key, const SettingsEntry &entry,
 // HKCU\Software\Microsoft\CTF\LangBar\ShowStatus = 3 (0 = floating on
 // desktop, 4 = docked in the taskbar, 3 = hidden). ShowStatus = 3 alone
 // does not remove ENG while the modern switcher is active, so both parts
-// are applied together and both previous values are saved first, under
+// are applied together. These are three separate surfaces, however:
+// ShowStatus and ITfLangBarMgr::ShowFloating(TF_SFT_HIDDEN) govern the
+// legacy/floating language bar, SPI_SETSYSTEMLANGUAGEBAR enables that
+// legacy bar, and neither Microsoft API guarantees that the Windows 10/11
+// taskbar Input Indicator (ENG) disappears. Registry/SPI state is therefore
+// not proof by itself; the actual taskbar must be checked in screenshot
+// evidence on real Windows. Both previous values are saved first, under
 // HKCU\Software\Suborno, so the choice can be undone exactly:
 //   PreviousLangBarShowStatus          previous ShowStatus value
 //   PreviousLangBarShowStatusExisted   1/0; its presence is the marker
@@ -161,7 +167,15 @@ constexpr DWORD kLangBarShowStatusHidden = 3;
 // must never fail the setting itself, because the registry + SPI state
 // above is what Windows reads at sign-in.
 void NotifyLangBarVisibility(DWORD showFloatingFlags) {
-  HMODULE msctf = LoadLibraryW(L"msctf.dll");
+  // Full System32 path: never resolve a system DLL through the search
+  // order, which can pick a same-named DLL planted beside the executable.
+  wchar_t systemDirectory[MAX_PATH] = {};
+  const UINT length = GetSystemDirectoryW(systemDirectory, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) {
+    return;
+  }
+  const std::wstring msctfPath = std::wstring(systemDirectory, length) + L"\\msctf.dll";
+  HMODULE msctf = LoadLibraryExW(msctfPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (msctf == nullptr) {
     return;
   }
@@ -414,9 +428,14 @@ bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide) {
       if (langBarKey.SetDword(L"ShowStatus", kLangBarShowStatusHidden) != ERROR_SUCCESS) {
         return false;
       }
-      NotifyLangBarVisibility(TF_SFT_HIDDEN);
     }
-    if (!legacyEnabled && !SetLegacyLanguageBarEnabled(true)) {
+    // Always re-assert both parts, even when the stored state already
+    // matches: the installer runs elevated (possibly another account) and
+    // the shell does not always drop the ENG indicator on the first
+    // SPIF_SENDCHANGE broadcast, so a later app start must be able to
+    // finish the job instead of treating "already hidden" as done.
+    NotifyLangBarVisibility(TF_SFT_HIDDEN);
+    if (!SetLegacyLanguageBarEnabled(true)) {
       return false;
     }
     return true;

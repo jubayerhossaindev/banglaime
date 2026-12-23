@@ -103,7 +103,7 @@ function(suborno_add_tsf_library target output_name)
 endfunction()
 
 # The shipping text service.
-suborno_add_tsf_library(SubornoTSF "SubornoTSF")
+suborno_add_tsf_library(SubornoTSF "SubornoIME")
 
 # CI-only twin with deterministic unregister-failure injection, used to
 # prove partial cleanup, retry and idempotency. Built on demand only;

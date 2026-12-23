@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Jubayer Hossain
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Resources compiled into SubornoTSF.dll: the language-bar icons (one per
+// Resources compiled into SubornoIME.dll: the language-bar icons (one per
 // layout, plus the IME-on indicator) and the version block Explorer and
 // the installer read back. Resource identifiers come from Define.h and
 // must stay stable, because registration records the icon resource.
@@ -41,9 +41,9 @@ BEGIN
             VALUE "CompanyName", "Suborno IME Contributors"
             VALUE "FileDescription", "Suborno IME - Windows Text Services Framework Processor"
             VALUE "FileVersion", "1.0.8.0"
-            VALUE "InternalName", "SubornoTSF.dll"
+            VALUE "InternalName", "SubornoIME.dll"
             VALUE "LegalCopyright", "GPL-3.0-or-later (Derived from BornoTSF)"
-            VALUE "OriginalFilename", "SubornoTSF.dll"
+            VALUE "OriginalFilename", "SubornoIME.dll"
             VALUE "ProductName", "Suborno IME"
             VALUE "ProductVersion", "1.0.8.0"
         END

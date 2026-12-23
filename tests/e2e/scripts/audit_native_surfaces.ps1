@@ -321,9 +321,14 @@ function Get-OutsideMenuPoint($receiverWindow,[int]$processId){
 }
 function Close-MenusBestEffort([int]$processId){
  try{
-  if(@(Get-MenuWindows $processId).Count){
+  # A foreign context menu (e.g. Notepad's, opened by the outside
+  # right-click under test) can swallow the first Escape, so repeat
+  # until the themed menu is actually gone instead of assuming one
+  # Escape reached it. Cleanup only; assertions are unchanged.
+  foreach($attempt in 1..3){
+   if(-not @(Get-MenuWindows $processId).Count){return}
    [BanglaAuditNative]::PressKey(0x1B)
-   Wait-NoMenu $processId
+   try{Wait-NoMenu $processId;return}catch{Start-Sleep -Milliseconds 200}
   }
  }catch{Write-Verbose -Message ("Best-effort menu cleanup failed: "+$_.Exception.Message)}
 }
@@ -796,6 +801,11 @@ function Get-SubornoRegistrySnapshot{
   $key=$item.Key
   try{
    foreach($name in @($key.GetValueNames())){
+    # Diagnostic/default-TIP bookkeeping is written by background
+    # activation checks, not by the Settings draft. Excluding only these
+    # root values keeps the Cancel assertion exact for every user setting
+    # while ignoring diagnostic noise (e.g. the step timestamp).
+    if($item.Path -eq "" -and $name -in @("DefaultTipLastResult","DefaultTipLastResultTimestamp","DefaultTipConfigured","SessionActivatedGeneration","InstallSessionActivationPending","PreviousDefaultInputMethod","PreviousInputConfiguration")){continue}
     $kind=$key.GetValueKind($name)
     $raw=$key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     $label=if([string]::IsNullOrEmpty($name)){"(default)"}else{$name}

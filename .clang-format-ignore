@@ -1,0 +1,2 @@
+# Upstream reference headers: not our code, do not reformat
+tests/upstream_reference/

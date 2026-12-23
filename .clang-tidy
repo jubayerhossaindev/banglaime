@@ -1,11 +1,27 @@
 Checks: >
   -*,
-  bugprone-use-after-move,
-  bugprone-virtual-near-miss,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  cert-*,
   clang-analyzer-*,
-  modernize-use-nullptr,
-  modernize-use-override,
-  performance-move-const-arg
+  concurrency-*,
+  cppcoreguidelines-*,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-pro-bounds-*,
+  -cppcoreguidelines-pro-type-*,
+  -cppcoreguidelines-special-member-functions,
+  misc-*,
+  -misc-non-private-member-variables-in-classes,
+  -misc-use-anonymous-namespace,
+  modernize-*,
+  -modernize-use-trailing-return-type,
+  performance-*,
+  portability-*,
+  readability-*,
+  -readability-identifier-length,
+  -readability-magic-numbers,
+  -readability-function-cognitive-complexity
 WarningsAsErrors: ''
-HeaderFilterRegex: '(^|/)(engine|apps|platform)/'
+HeaderFilterRegex: '(^|/)(src|apps|tests)/'
 FormatStyle: file

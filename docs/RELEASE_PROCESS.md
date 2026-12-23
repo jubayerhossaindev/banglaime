@@ -13,7 +13,7 @@ Before preparing a release, verify that these sources agree:
 - installer/windows/suborno_installer.iss application and file version definitions.
 - CHANGELOG.md release notes.
 
-The installed TSF DLL is versioned (currently SubornoTSF-1.0.8.dll); the staged build input remains SubornoTSF.dll. Keep the installer AppId stable across upgrades. Do not change the AppId to resolve an upgrade problem.
+The installed TSF DLL is SubornoIME.dll (no version in the filename, by owner decision 2026-12-23); upgrades delete any older versioned DLL (e.g. SubornoTSF-1.0.8.dll) via the cleanup helper before re-registering COM. Keep the installer AppId stable across upgrades. Do not change the AppId to resolve an upgrade problem.
 
 ## 2. Source, license and packaging review
 
@@ -54,10 +54,10 @@ Record the actual compiler/toolchain versions, CTest results, installer build ou
 
 ## 5. TSF language and layout acceptance
 
-Suborno registers exactly one TSF profile, `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`, under the built-in **English (United States)** identity (LANGID `0x0409`). Before release, verify:
+Suborno registers exactly one TSF profile, `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`, under the **Bangla (Bangladesh)** identity (LANGID `0x0845`). Before release, verify:
 
 - Installation succeeds with no en-US entry and no standard US keyboard in the user language list, without modifying that list.
-- Only the single profile GUID (`...E501`) registers and activates under 0x0409; legacy GUIDs `...E502`-`...E505` are absent after fresh install, upgrade, and uninstall.
+- Only the single profile GUID (`...E501`) registers and activates under 0x0845; legacy GUIDs `...E502`-`...E505` are absent after fresh install, upgrade, and uninstall.
 - The Top Bar and tray menu can select Borno, Avro, Khipro, National and Probhat (registry `CurrentLayout`), the language bar indicator is Hidden by default (previous value restored on uninstall), and per-app foreground activation types Bangla in a newly focused app without layout re-selection.
 - No Bengali Windows language or language pack is installed.
 - Switching the active layout and typing into the supported applications works as documented.

@@ -10,10 +10,10 @@
 #include <atomic>
 #include <string>
 
-// The single Suborno profile is registered under English (United States);
-// the layout choice is carried by registry settings, never by the language id.
-static_assert(TEXTSERVICE_LANGID == 0x0409,
-              "All Suborno TSF profiles must use English (United States) only.");
+// The single Suborno profile is registered under Bangla (Bangladesh)
+// 0x0845; the layout choice is carried by registry settings.
+static_assert(TEXTSERVICE_LANGID == 0x0845,
+              "Suborno profile LANGID is Bangla (Bangladesh) 0x0845.");
 
 // DLL-wide COM lifetime counters, defined by the server translation unit.
 void DllAddRef();
@@ -64,20 +64,93 @@ std::wstring GetModuleDirectory(HINSTANCE hInst);
 // First existing file for a relative asset path, searching the per-user
 // override, the install directory, then the machine-wide folder.
 std::wstring ResolveAssetPath(HINSTANCE hInst, const wchar_t *relativeSubPath);
-// Activates the single Suborno profile (GuidProfileSuborno) for the session,
-// whatever internal layout is selected; the layout itself comes from the
-// registry settings. When requestForegroundActivation is true, the profile's
-// HKL is also requested in the current foreground window so the profile takes
-// effect there immediately even in per-app input-method mode. Pass false when
-// Bangla mode is off and the foreground app must not be pulled away from its
-// current input method. When refreshIfAlreadyActive is true (a layout switch,
-// not a focus/startup restore) and the single profile is already the active
-// session profile, it is deactivated and reactivated: ActivateProfile alone
-// is a no-op in that state, so already-running apps would keep the previous
-// internal layout instead of re-reading CurrentLayout from the registry.
+// Diagnosis of the calling thread's active keyboard profile, read with
+// ITfInputProcessorProfileMgr::GetActiveProfile. This separates the two
+// failure families: Suborno not active (Windows TIP selection/default
+// problem) versus Suborno active but Roman output (key-event/composition
+// problem inside the TIP, which default-TIP repair cannot fix).
+enum class ActiveProfileDiagnosis {
+  SubornoActive,
+  OtherProfileActive,
+  NoActiveProfile,
+  QueryFailed,
+};
+ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept;
+
+// State-aware verification, not routine activation. When
+// requestForegroundActivation is true: verify the single profile is
+// enabled for this user (EnableLanguageProfile when needed), make Suborno
+// the default input method (EnsureSubornoIsDefaultTip, a no-op when it
+// already is) so newly started app threads begin on this profile even in
+// per-thread (Local) input-method mode, then diagnose the active profile.
+// Ordinary internal layout selection, mode switching, application startup
+// and foreground changes MUST NEVER trigger TF_IPPMF_FORSESSION: layout
+// is HKCU registry state that TSF instances reload on focus
+// (ITfKeyEventSink::OnSetFocus), on registry change notification, and
+// before each keystroke. Pass requestForegroundActivation=false when
+// Bangla mode is off and the foreground app must not be pulled away from
+// its current input method. refreshIfAlreadyActive is kept for call-site
+// compatibility; a layout switch never cycles the profile.
+// explicitUserAction is true only when the user personally picked a
+// layout/mode in the Top Bar (or an equivalent explicit command): that
+// choice repairs the default input method even when the version marker
+// already matches. Startup and foreground-watcher calls pass false, so a
+// deliberate later user default choice is respected.
 HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
                               bool requestForegroundActivation = true,
-                              bool refreshIfAlreadyActive = false) noexcept;
+                              bool refreshIfAlreadyActive = false,
+                              bool explicitUserAction = false) noexcept;
+// Explicit, separately labelled GLOBAL recovery command: activate Suborno
+// on every thread of the current desktop (TF_IPPMF_FORSESSION). This is
+// NOT a target-application activation mechanism and may replace other
+// applications' active input method, so it is never called from layout
+// selection, ordinary startup, or foreground handling -- only from the
+// explicit --activate-suborno-whole-desktop command and from the user
+// personally toggling Bangla mode ON (Ctrl+Alt+B host hotkey or Top Bar
+// shield), where the foreground app may still be on the US layout and a
+// default-only repair would leave the toggle looking broken. The
+// install-moment once-per-install activation is the separate function
+// below.
+HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept;
+// Switch the calling thread's current input language to Bangla (0x0845)
+// with ITfInputProcessorProfiles::ChangeCurrentLanguage and log the
+// HRESULT (plus GetCurrentLanguage before/after) via OutputDebugString.
+// Explicit activation calls this immediately before ActivateProfile:
+// without it, a thread whose current language is English (0x0409) can
+// keep the US layout active (type 0x2) even though the 0x0845 profile is
+// registered, enabled and default -- the CI E2E fresh-thread failure.
+// The HRESULT is diagnostic; GetActiveProfile verification after
+// ActivateProfile remains the acceptance gate.
+HRESULT ChangeCurrentLanguageToSuborno() noexcept;
+// Install-moment session activation (Mozc enable -> default -> session
+// activation), once per install: the installer re-arms
+// InstallSessionActivationPending on every install (same version too),
+// and the first user-context Suborno.exe startup after it consumes the
+// request when Bangla mode is on and the default verified. The version
+// generation marker alone never gates a new install, because
+// GetActiveProfile verifies only the calling thread. S_FALSE when no
+// install is pending and this generation already activated, or Bangla
+// mode is off (request not consumed); failure records
+// DefaultTipLastResult step 14, never silent, and keeps the request
+// pending. Layout, mode, ordinary startup and foreground paths never
+// repeat this, and a later deliberate Win+Space choice is respected.
+HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept;
+// Layout-editor refresh: diagnose only. When Suborno is active, instances
+// pick the new configuration up via registry notification/focus/keystroke
+// reload, so no deactivate/reactivate cycle is performed. S_FALSE when
+// another input method is active (session left untouched).
 HRESULT RefreshActiveSubornoProfile() noexcept;
+// Enable the single Suborno profile for the user and set it as the default
+// input method: InstallLayoutOrTip(classicList, 0) installs the complete
+// captured classic LANGID/KLID/TIP configuration, then
+// SetDefaultLayoutOrTip(exact profile, 0) selects the default (documented psz
+// format "0x0845:{CLSID}{ProfileGUID}"; no ILOT_DEFPROFILE multi-item ordering
+// assumption; Mozc-inspired separation, Suborno's complete captured classic
+// LANGID/KLID/TIP list is its own adaptation). Default selection is an
+// installation preference applied until configured once, or an explicit user
+// action (explicitUserAction); a later deliberate user choice of another
+// default is respected on automatic calls. False when Suborno is not
+// the default afterwards.
+bool EnsureSubornoIsDefaultTip(bool explicitUserAction = false) noexcept;
 
 } // namespace suborno::tsf

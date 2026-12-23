@@ -1,0 +1,4 @@
+[codespell]
+skip = .git,tests/upstream_reference,*.json,*.mim,LICENSES
+ignore-words-list = consonent,begining,teh,nd,fo,ba,ist
+check-filenames = true

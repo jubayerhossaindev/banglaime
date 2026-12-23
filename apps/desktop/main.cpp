@@ -15,6 +15,8 @@
 #include <shellapi.h> // NOLINT(build/include_order)
 
 #include <algorithm>
+#include <array>
+#include <cwchar>
 #include <memory>
 #include <string>
 #include <vector>
@@ -47,6 +49,13 @@ using suborno::tsf::RegKey;
 using suborno::tsf::SettingsStore;
 
 constexpr UINT WM_TRAY_ICON = WM_APP + 101;
+// Ctrl+Alt+B is owned by this host process through RegisterHotKey, not by
+// the TSF key sink: a preserved key only reaches the thread where the
+// Suborno profile is already active, so in an app still on the US layout
+// the toggle never arrived (real-PC proof: mode off after restart,
+// Ctrl+Alt+B in Notepad did nothing). RegisterHotKey is not a keyboard
+// hook; the system delivers WM_HOTKEY to this window from any app.
+constexpr int kToggleHotkeyId = 1;
 constexpr wchar_t kTrayClassName[] = L"SubornoIME_TrayHostWindow";
 constexpr DWORD kApplicationShutdownTimeoutMs = 5000;
 // Foreground events can arrive in bursts for one focus change; ignore a
@@ -91,6 +100,22 @@ public:
 
   bool Create() {
     settings_ = SettingsStore::Load();
+    // Install/restart contract: Bangla mode starts ON by itself, the user
+    // does nothing. StartAs=LastState (0, the saved default) used to
+    // preserve a mode-off state across restart, and with mode off every
+    // automatic path stood down (startup activation, install session
+    // activation, foreground watcher), so typing stayed Roman until the
+    // user found a toggle that itself only worked where Suborno was
+    // already active. Only an explicit StartAs=English choice in
+    // Settings keeps the mode off at session start.
+    if (settings_.startAs != suborno::engine::StartAsMode::English && !settings_.imeEnabled) {
+      settings_.imeEnabled = true;
+      if (!SettingsStore::Save(settings_)) {
+        OutputDebugStringW(L"Suborno: could not persist Bangla mode on at startup.\n");
+      } else {
+        SettingsStore::NotifySettingsChanged();
+      }
+    }
     lastPersistedSettings_ = settings_;
 
     WNDCLASSEXW wc{};
@@ -104,6 +129,12 @@ public:
                                 0, 0, nullptr, nullptr, hInst_, this);
     if (!hwndHost_)
       return false;
+
+    if (!RegisterHotKey(hwndHost_, kToggleHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'B')) {
+      // Another application owns Ctrl+Alt+B; the Top Bar shield click
+      // remains as the toggle path. Never silent.
+      OutputDebugStringW(L"Suborno: Ctrl+Alt+B hotkey registration failed.\n");
+    }
 
     wmSettingsChanged_ = RegisterWindowMessageW(SUBORNO_SYNC_MSG_NAME);
 
@@ -137,10 +168,26 @@ public:
     if (activationResult != S_OK) {
       OutputDebugStringW(L"Suborno: failed to restore the selected TSF profile at startup.\n");
     }
+    // Install moment, silently: the installer re-arms a pending
+    // session-activation request on every install and launches this
+    // first user-context Suborno.exe; with Bangla mode on and the
+    // default verified, activate Suborno for the whole session (Mozc
+    // sequence) so already-open apps type Bangla too. The user only
+    // changes layout and types; later Win+Space choices are respected
+    // and ordinary startups never repeat this.
+    const HRESULT sessionResult =
+        suborno::tsf::ActivateSubornoSessionOnceAtInstall(settings_.imeEnabled);
+    if (FAILED(sessionResult)) {
+      OutputDebugStringW(L"Suborno: install session activation failed; see "
+                         L"DefaultTipLastResult step code.\n");
+    }
     return true;
   }
 
   void Shutdown() {
+    if (hwndHost_) {
+      UnregisterHotKey(hwndHost_, kToggleHotkeyId);
+    }
     if (foregroundHook_) {
       UnhookWinEvent(foregroundHook_);
       foregroundHook_ = nullptr;
@@ -174,7 +221,9 @@ public:
     // Dedicated launch switches let the isolated Windows UI audit open every
     // existing native surface without relying on tray coordinates or changing
     // application settings. These switches expose existing windows only.
-    if (cmdLine.find(L"--settings") != std::wstring::npos) {
+    if (cmdLine.find(L"--welcome") != std::wstring::npos) {
+      ShowWelcome();
+    } else if (cmdLine.find(L"--settings") != std::wstring::npos) {
       ShowSettings();
     } else if (cmdLine.find(L"--osk") != std::wstring::npos) {
       ShowOsk();
@@ -186,10 +235,6 @@ public:
       ShowLicenseViewer();
     } else if (cmdLine.find(L"--about") != std::wstring::npos) {
       ShowAbout();
-    } else if (cmdLine.find(L"--welcome") != std::wstring::npos) {
-      if (topbar_)
-        topbar_->Show(true);
-      ShowWelcome();
     } else if (cmdLine.find(L"--tray") != std::wstring::npos) {
       if (topbar_ && settings_.topbarVisible) {
         topbar_->Show(true);
@@ -197,37 +242,36 @@ public:
     } else {
       settings_.topbarVisible = true;
       if (!PersistAndSync()) {
-        // PersistAndSync restores the last-known-good state and informs the user.
+        // PersistAndSync restores the last-known-good state and informs the
+        // user.
       }
       if (topbar_ && settings_.topbarVisible)
         topbar_->Show(true);
-      // First launch only: the welcome surface appears once and the seen
-      // marker is persisted when the user starts, defers or closes it.
-      if (!IsWelcomeSeen())
+      // First launch only: --tray autostart and the audit switches above
+      // never show the welcome surface.
+      if (!WelcomeAlreadyShown())
         ShowWelcome();
     }
   }
 
+  bool WelcomeAlreadyShown() {
+    RegKey settingsKey;
+    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) != ERROR_SUCCESS)
+      return true; // cannot persist the marker; do not nag on every launch
+    DWORD shown = 0;
+    return settingsKey.QueryDword(L"WelcomeShown", shown) == ERROR_SUCCESS && shown != 0;
+  }
+
   void ShowWelcome() {
-    if (welcomeWin_) {
-      welcomeWin_->Show(settings_.theme, settings_.currentLayout, settings_.typingStyle,
-                        [this]() { MarkWelcomeSeen(); });
-    }
-  }
-
-  bool IsWelcomeSeen() {
-    RegKey key;
-    if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) != ERROR_SUCCESS)
-      return false;
-    DWORD seen = 0;
-    return key.QueryDword(L"WelcomeShown", seen) == ERROR_SUCCESS && seen != 0;
-  }
-
-  void MarkWelcomeSeen() {
-    RegKey key;
-    if (key.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) == ERROR_SUCCESS) {
-      key.SetDword(L"WelcomeShown", 1);
-    }
+    if (!welcomeWin_)
+      return;
+    welcomeWin_->Show(settings_.theme, settings_.currentLayout, settings_.typingStyle, [] {
+      RegKey settingsKey;
+      if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) ==
+          ERROR_SUCCESS) {
+        settingsKey.SetDword(L"WelcomeShown", 1);
+      }
+    });
   }
 
   // IAppController
@@ -245,14 +289,16 @@ public:
       }
       SettingsStore::NotifySettingsChanged();
       BroadcastRefreshToWindows();
-      MessageBoxW(
-          hwndHost_,
-          preferencesRestored
-              ? L"Suborno could not save your preferences. The previous saved preferences were "
-                L"restored; the Settings window will remain open so you can retry or cancel."
-              : L"Suborno could not save your preferences or restore the previous registry values. "
-                L"The current Windows user profile has been reloaded; please review Settings.",
-          L"Suborno - Settings Not Saved", MB_OK | MB_ICONERROR);
+      MessageBoxW(hwndHost_,
+                  preferencesRestored ? L"Suborno could not save your preferences. The "
+                                        L"previous saved preferences were "
+                                        L"restored; the Settings window will remain open so "
+                                        L"you can retry or cancel."
+                                      : L"Suborno could not save your preferences or restore "
+                                        L"the previous registry values. "
+                                        L"The current Windows user profile has been reloaded; "
+                                        L"please review Settings.",
+                  L"Suborno - Settings Not Saved", MB_OK | MB_ICONERROR);
       return false;
     }
 
@@ -260,8 +306,10 @@ public:
     lastPersistedSettings_ = settings_;
     if (updateAutoStart && !SetAutoStartEnabled(autoStartEnabled)) {
       MessageBoxW(hwndHost_,
-                  L"Your other preferences were saved, but Windows could not update Suborno's "
-                  L"startup registration. The Settings window will remain open so you can retry "
+                  L"Your other preferences were saved, but Windows could not "
+                  L"update Suborno's "
+                  L"startup registration. The Settings window will remain open "
+                  L"so you can retry "
                   L"or cancel.",
                   L"Suborno - Startup Settings", MB_OK | MB_ICONERROR);
       SettingsStore::NotifySettingsChanged();
@@ -286,6 +334,21 @@ public:
   void ToggleImeEnabled() override {
     settings_.imeEnabled = !settings_.imeEnabled;
     PersistAndSync();
+    if (settings_.imeEnabled) {
+      // Turning Bangla mode on (Ctrl+Alt+B hotkey or Top Bar shield) is
+      // an explicit user action in whatever app is foreground, including
+      // one still on the US layout where the TSF toggle never arrives.
+      // Repairing only the default would leave that app Roman and the
+      // toggle would look broken, so this explicit action activates
+      // Suborno for the whole desktop session. Automatic paths
+      // (startup, foreground, layout) still never do this.
+      const HRESULT activationResult = suborno::tsf::ActivateSubornoForWholeDesktopExplicitly();
+      if (FAILED(activationResult)) {
+        OutputDebugStringW(L"Suborno: explicit toggle-on session activation failed; see "
+                           L"DefaultTipLastResult step code.\n");
+      }
+      lastForeground_ = nullptr;
+    }
   }
 
   void SetLayoutAndStyle(LayoutId layout, TypingStyle style) override {
@@ -308,15 +371,16 @@ public:
       lastPersistedSettings_ = settings_;
       SettingsStore::NotifySettingsChanged();
       BroadcastRefreshToWindows();
-      MessageBoxW(
-          hwndHost_,
-          restored
-              ? L"Suborno could not save the selected layout. Your previous saved preferences "
-                L"were restored; no layout switch was attempted."
-              : L"Suborno could not save the selected layout or restore every previous setting. "
-                L"The current Windows user settings have been reloaded. Please review Settings "
-                L"before continuing.",
-          L"Suborno - Layout Not Saved", MB_OK | MB_ICONERROR);
+      MessageBoxW(hwndHost_,
+                  restored ? L"Suborno could not save the selected layout. "
+                             L"Your previous saved preferences "
+                             L"were restored; no layout switch was attempted."
+                           : L"Suborno could not save the selected layout or "
+                             L"restore every previous setting. "
+                             L"The current Windows user settings have been "
+                             L"reloaded. Please review Settings "
+                             L"before continuing.",
+                  L"Suborno - Layout Not Saved", MB_OK | MB_ICONERROR);
       return;
     }
 
@@ -325,10 +389,13 @@ public:
     SettingsStore::NotifySettingsChanged();
     BroadcastRefreshToWindows();
 
-    // Layout switch on the single profile: refresh an already-active
-    // profile so running apps re-read CurrentLayout instead of keeping the
-    // previous internal layout.
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout, true, true);
+    // Layout switch on the single profile: HKCU + NotifySettingsChanged
+    // above already carry the new internal layout to running instances
+    // (registry watcher, OnSetFocus, per-keystroke reload). This is an
+    // explicit user action, so the call also session-activates the
+    // 0x0845 profile: clicking the Top Bar menu otherwise deactivates
+    // Suborno in the foreground app (proven on the user PC, 2026-12-23).
+    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout, true, true, true);
     if (activationResult == S_OK) {
       lastForeground_ = nullptr;
       return;
@@ -345,9 +412,9 @@ public:
     const HRESULT profileRestoreResult =
         suborno::tsf::ActivateLayoutProfile(settings_.currentLayout, settings_.imeEnabled);
     std::wstring message = L"Windows could not activate the selected Suborno keyboard layout. ";
-    message += settingsRestored
-                   ? L"The previous saved preferences were restored. "
-                   : L"Windows could not fully restore the previous saved preferences. ";
+    message += settingsRestored ? L"The previous saved preferences were restored. "
+                                : L"Windows could not fully restore the previous saved "
+                                  L"preferences. ";
     message += (profileRestoreResult == S_OK)
                    ? L"The previously saved TSF profile is active again."
                    : L"Windows also failed to reactivate the saved TSF profile.";
@@ -510,14 +577,15 @@ private:
         lastPersistedSettings_ = settings_;
       }
       SettingsStore::NotifySettingsChanged();
-      MessageBoxW(
-          hwndHost_,
-          preferencesRestored
-              ? L"Suborno could not save this preference. The previous saved preferences were "
-                L"restored in the current Windows user profile."
-              : L"Suborno could not save this preference or restore the previous registry values. "
-                L"The current Windows user profile has been reloaded; please review Settings.",
-          L"Suborno - Preference Not Saved", MB_OK | MB_ICONERROR);
+      MessageBoxW(hwndHost_,
+                  preferencesRestored ? L"Suborno could not save this preference. The previous "
+                                        L"saved preferences were "
+                                        L"restored in the current Windows user profile."
+                                      : L"Suborno could not save this preference or restore "
+                                        L"the previous registry values. "
+                                        L"The current Windows user profile has been reloaded; "
+                                        L"please review Settings.",
+                  L"Suborno - Preference Not Saved", MB_OK | MB_ICONERROR);
       BroadcastRefreshToWindows();
       return false;
     }
@@ -543,8 +611,6 @@ private:
       syncTypeWin_->RefreshTheme(settings_.theme);
     if (aboutWin_)
       aboutWin_->RefreshTheme(settings_.theme);
-    if (welcomeWin_)
-      welcomeWin_->RefreshTheme(settings_.theme);
   }
 
   void UpdateTrayTooltip() {
@@ -575,7 +641,6 @@ private:
       T_SETTINGS,
       T_OSK,
       T_LICENSE,
-      T_WELCOME,
       T_EXIT,
     };
 
@@ -631,7 +696,6 @@ private:
         suborno::app::ThemedMenuItem::Action(T_SETTINGS, L"Settings..."),
         suborno::app::ThemedMenuItem::Action(T_OSK, L"On-Screen Keyboard"),
         suborno::app::ThemedMenuItem::Action(T_LICENSE, L"License & Credits..."),
-        suborno::app::ThemedMenuItem::Action(T_WELCOME, L"Welcome..."),
         suborno::app::ThemedMenuItem::Separator(),
         suborno::app::ThemedMenuItem::Action(T_EXIT, L"Exit"),
     };
@@ -688,9 +752,6 @@ private:
     case T_LICENSE:
       ShowAbout();
       break;
-    case T_WELCOME:
-      ShowWelcome();
-      break;
     case T_EXIT:
       ExitApp();
       break;
@@ -699,13 +760,18 @@ private:
     }
   }
 
-  // In per-app input-method mode each app keeps its own input method, so
-  // activating the single Suborno profile for the session is not enough:
-  // when focus moves to another app while Bangla mode is on, request the
-  // profile in that app too (ActivateLayoutProfile posts
-  // WM_INPUTLANGCHANGEREQUEST to the foreground window). This is a WinEvent
-  // hook, not a keyboard hook; WINEVENT_SKIPOWNPROCESS keeps Suborno's own
-  // windows out, and the pid check below is belt-and-braces.
+  // In per-app input-method mode each app thread starts on the user's
+  // default input item, so the durable fix is the default-TIP
+  // configuration, not an activation message to the foreground app
+  // (WM_INPUTLANGCHANGEREQUEST cannot name a TIP). On foreground change
+  // while Bangla mode is on, ActivateLayoutProfile only verifies state:
+  // enablement, default item, and the active profile via GetActiveProfile.
+  // Foreground change is not an explicit repair operation, so no
+  // session-wide activation runs here and another active input method
+  // (possibly the user's deliberate choice) is left untouched.
+  // This is a WinEvent hook, not a keyboard hook; WINEVENT_SKIPOWNPROCESS
+  // keeps Suborno's own windows out, and the pid check below is
+  // belt-and-braces.
   void InstallForegroundHook() {
     s_instance_ = this;
     foregroundHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
@@ -778,6 +844,11 @@ private:
     }
 
     switch (msg) {
+    case WM_HOTKEY:
+      if (wParam == kToggleHotkeyId) {
+        self->ToggleImeEnabled();
+      }
+      return 0;
     case WM_TRAY_ICON:
       if (lParam == WM_LBUTTONUP) {
         self->settings_.topbarVisible = true;
@@ -837,6 +908,33 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     return RequestApplicationShutdown();
   }
 
+  if (cmdLine == L"--provision-input") {
+    // Installer provisioning, run by Inno Setup with runasoriginaluser
+    // even for silent installs (no skipifsilent/postinstall barrier):
+    // in the original user's context, enable the profile, always
+    // InstallLayoutOrTip + SetDefaultLayoutOrTip, switch the current
+    // language to 0x0845 and ActivateProfile-verify, then exit. This
+    // must never run elevated (HKCU/input configuration would land on
+    // the admin account) and never starts the Top Bar host.
+    const HRESULT provisionResult = suborno::tsf::ActivateSubornoForWholeDesktopExplicitly();
+    std::array<wchar_t, 192> message{};
+    _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+                 L"Suborno P0DIAG --provision-input hr=0x%08lX pid=%lu tid=%lu\n",
+                 static_cast<unsigned long>(provisionResult),
+                 static_cast<unsigned long>(GetCurrentProcessId()),
+                 static_cast<unsigned long>(GetCurrentThreadId()));
+    OutputDebugStringW(message.data());
+    return SUCCEEDED(provisionResult) ? 0 : 1;
+  }
+
+  if (cmdLine == L"--activate-suborno-whole-desktop") {
+    // Explicit global recovery command: activates Suborno on every thread
+    // of the current desktop and may replace other applications' active
+    // input method. Never invoked by layout selection, mode switching,
+    // startup, or foreground handling.
+    return SUCCEEDED(suborno::tsf::ActivateSubornoForWholeDesktopExplicitly()) ? 0 : 1;
+  }
+
   HANDLE hMutex = CreateMutexW(nullptr, TRUE, SUBORNO_SINGLE_MUTEX);
   if (!hMutex)
     return 1;
@@ -851,7 +949,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
 
   const HRESULT comInitializationResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   if (FAILED(comInitializationResult)) {
-    MessageBoxW(nullptr, L"Suborno could not initialize its Windows Text Services COM apartment.",
+    MessageBoxW(nullptr,
+                L"Suborno could not initialize its Windows Text Services COM "
+                L"apartment.",
                 L"Suborno", MB_OK | MB_ICONERROR);
     CloseHandle(hMutex);
     return 1;

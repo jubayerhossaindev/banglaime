@@ -1,0 +1,6 @@
+title = "Suborno IME gitleaks config"
+[extend]
+useDefault = true
+[allowlist]
+description = "Test fixtures and docs"
+paths = ['''tests/upstream_reference/.*''']

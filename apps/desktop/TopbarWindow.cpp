@@ -77,7 +77,7 @@ bool TopbarWindow::Create() {
   dpi_ = GetDpiForWindow(hwnd_);
   if (dpi_ == 0)
     dpi_ = 96;
-  font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
+  font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Nirmala UI");
   RecalcLayout();
 
   // Position top-center or restore saved position
@@ -177,7 +177,7 @@ void TopbarWindow::OnDpiChanged(UINT newDpi) {
   dpi_ = newDpi;
   if (font_)
     DeleteObject(font_);
-  font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
+  font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Nirmala UI");
   RecalcLayout();
   SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
   draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(12, dpi_));
@@ -525,12 +525,14 @@ void TopbarWindow::OnPaint(HWND hwnd) {
     draw::DrawShieldBornoBadge(hdc, shieldRc, pal.accent, settings_.imeEnabled);
 
     // Zone 1: Mode or layout name
+    // Bangla mode off must be unmistakable (real-PC proof: the plain
+    // "English" label was missed and typing silently stayed Roman).
     const std::wstring label =
         settings_.imeEnabled
             ? draw::Utf8ToWide(suborno::engine::LayoutShortName(settings_.currentLayout))
-            : L"English";
+            : L"\u09AC\u09BE\u0982\u09B2\u09BE \u09AC\u09A8\u09CD\u09A7!";
     SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, pal.textPrimary);
+    SetTextColor(hdc, settings_.imeEnabled ? pal.textPrimary : RGB(200, 40, 40));
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, font_));
     DrawTextW(hdc, label.c_str(), -1, &zoneRects_[1],
               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);

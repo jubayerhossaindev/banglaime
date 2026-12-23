@@ -1,0 +1,5 @@
+version = 1
+[[annotations]]
+path = ["tests/upstream_reference/**"]
+SPDX-FileCopyrightText = "Upstream authors"
+SPDX-License-Identifier = "GPL-3.0-or-later"

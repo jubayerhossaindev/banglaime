@@ -12,7 +12,21 @@
 #define SUBORNO_VERSION_SHORT L"1.0.8"
 
 #define TEXTSERVICE_MODEL L"Apartment"
-#define TEXTSERVICE_LANGID MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US)
+// LANGID decision (proven on the user's Windows 10 PC, 2026-12-23):
+// the single Suborno profile is registered under Bangla (Bangladesh)
+// 0x0845. Under English (United States) 0x0409 the profile activated,
+// OPENCLOSE/ImmOpen were 1 and the foreground CLSID was Suborno, yet
+// CUAS apps (Notepad/WordPad) never dispatched keys to the sink --
+// manual TestKeyDown after EnableSystemKeystrokeFeed returned
+// pfEaten=0 with no callback, while Explorer rename typed Bangla.
+// Changing only the langid to 0x0845 made Notepad type Bangla with
+// callback=true. The five Bangla layouts remain internal state, not
+// Windows language profiles, and the US keyboard table stays the
+// substitute layout for physical-key translation. No Bengali Windows
+// language pack is installed; Windows may show a Bangla (Bangladesh)
+// input entry for the profile, which uninstall removes. Stale 0x0409
+// registrations from older builds are removed on upgrade/uninstall.
+#define TEXTSERVICE_LANGID 0x0845
 #define TEXTSERVICE_DESC L"Suborno IME"
 
 #define SUBORNO_REG_KEY L"Software\\Suborno"

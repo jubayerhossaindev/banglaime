@@ -76,6 +76,7 @@ add_executable(suborno_tests
   unit/settings/test_settings_transaction.cpp
   unit/settings/test_settings_persistence.cpp
   unit/layouts/test_layout_editor_rules.cpp
+  unit/layouts/test_us_qwerty_key.cpp
   unit/theme/test_theme_contrast.cpp
   unit/com/test_com_ptr.cpp
   unit/phonetic/test_suggestion_engine.cpp

@@ -67,7 +67,7 @@ confirmed against an upstream source). The duplicate copy formerly at
 ## 4. Distribution obligations under GPL-3.0-or-later
 
 When distributing binary releases (`Suborno-Setup-x64.exe`, `Suborno.exe`,
-`SubornoTSF.dll`):
+`SubornoIME.dll`):
 
 1. Include the verbatim root `LICENSE` (GNU GPL v3) in the installer
    wizard and the installed application directory, and the Noto Sans

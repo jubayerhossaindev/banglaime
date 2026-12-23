@@ -60,7 +60,7 @@ mkdir "%STAGING%\docs"
 
 copy /y "build\windows-msvc-release\Suborno.exe" "%STAGING%\Suborno.exe" >nul
 if errorlevel 1 exit /b 1
-copy /y "build\windows-msvc-release\SubornoTSF.dll" "%STAGING%\SubornoTSF.dll" >nul
+copy /y "build\windows-msvc-release\SubornoIME.dll" "%STAGING%\SubornoIME.dll" >nul
 if errorlevel 1 exit /b 1
 copy /y "build\windows-msvc-release\SubornoTsfCleanup.exe" "%STAGING%\SubornoTsfCleanup.exe" >nul
 if errorlevel 1 exit /b 1

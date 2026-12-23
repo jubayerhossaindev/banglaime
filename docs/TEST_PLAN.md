@@ -39,13 +39,13 @@ The canonical test targets are declared by the root tests/CMakeLists.txt and tes
 
 - Verify x64 COM exports in the staged TSF server.
 - Verify that the registered COM server path points to the installed versioned DLL.
-- Verify only the single Suborno profile GUID (`...E501`) is registered under the existing English (US) LANGID 0x0409, and legacy per-layout GUIDs (`...E502`-`...E505`) are absent after fresh install, upgrade, and uninstall.
+- Verify only the single Suborno profile GUID (`...E501`) is registered under the existing English (US) LANGID 0x0845, and legacy per-layout GUIDs (`...E502`-`...E505`) are absent after fresh install, upgrade, and uninstall.
 - Verify that the installer installs and uninstalls cleanly when the en-US language and standard US keyboard input method 0409:00000409 are absent from the user language list, without modifying that list or the display language.
 - Verify that no Bengali Windows language or Bengali language pack is installed by Suborno.
 - Install, upgrade/reinstall and uninstall the application.
 - Verify Restart Manager behavior when a process holds the TSF DLL; installation must fail safely when a file cannot be released and must not force-close unrelated applications.
 - Verify COM/TSF cleanup and removal of application binaries; preserve HKCU preferences and AppData, remove only the matching SubornoIME Run command, and keep unrelated Run values and other-installation commands unchanged.
-- Verify the installed TSF DLL uses the current versioned filename (currently SubornoTSF-1.0.8.dll) while the staged build filename remains SubornoTSF.dll.
+- Verify the installed TSF DLL is named SubornoIME.dll (no version in the filename) and that an upgrade removes any older versioned DLL.
 
 ## 4. Real desktop typing matrix
 

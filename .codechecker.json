@@ -1,0 +1,4 @@
+{
+  "analyzers": ["clangsa", "clang-tidy"],
+  "skip": ["tests/upstream_reference/*"]
+}

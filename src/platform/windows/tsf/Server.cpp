@@ -173,7 +173,8 @@ STDAPI DllUnregisterServer() {
   // Profiles and categories go first, COM registration last, stopping at
   // the first failure: if TSF data remains registered, the COM entry must
   // stay too so a later uninstall retry can still find and remove it.
-  HRESULT (*const steps[])() = {
+  using Step = HRESULT (*)();
+  const Step steps[] = {
       suborno::tsf::UnregisterProfiles,
       suborno::tsf::UnregisterCategories,
       suborno::tsf::UnregisterServer,

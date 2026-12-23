@@ -9,6 +9,7 @@
 #include <shlobj.h>
 
 #include <array>
+#include <cwchar>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -37,8 +38,19 @@ constexpr GUID FamilyGuid(unsigned char tag) noexcept {
   return GUID{0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, tag}};
 }
 
-constexpr DWORD kActivateFlags =
-    TF_IPPMF_ENABLEPROFILE | TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+// TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is deliberately never used:
+// Microsoft documents that when the current input language does not match
+// the requested profile's LANGID (Suborno: 0x0845), that flag only marks
+// the profile for deferred activation when the input language later
+// changes -- it does not make the profile active now. Adding it on a
+// LANGID mismatch (the old code) therefore guaranteed the explicit
+// activation verified as still-US on an English-current thread (WordPad
+// CI leg, 2026-12-23). Mozc activates with FORPROCESS|FORSESSION only,
+// which switches the session input language to the profile's language;
+// GetActiveProfile verification below decides whether it happened.
+// Mozc sequence flags: ActivateProfile for this process and every thread
+// of the current desktop session.
+constexpr DWORD kActivateFlags = TF_IPPMF_FORPROCESS | TF_IPPMF_FORSESSION;
 
 // Balances one CoInitializeEx call. A thread already in another apartment
 // mode (RPC_E_CHANGED_MODE) is usable as-is but must not be uninitialized
@@ -91,50 +103,657 @@ HRESULT CreateProfileMgr(ProfileMgrPtr &out) noexcept {
   return hr;
 }
 
-// Best-effort: ask the foreground window to switch to the Suborno profile's
-// HKL. ActivateProfile(TF_IPPMF_FORSESSION) alone does not change the input
-// method of an already-running foreground app in per-app input-method mode;
-// WM_INPUTLANGCHANGEREQUEST is the documented way to request the switch in
-// that window's thread. Failures here must not fail the activation itself:
-// the session profile is already active and the next focus change retries.
-void RequestForegroundProfileActivation(ITfInputProcessorProfileMgr *manager) noexcept {
-  // The HKL assigned to a TSF profile is only known to TSF, so read it back
-  // from the profile record instead of guessing a keyboard-layout handle.
-  HKL profileHkl = nullptr;
-  TF_INPUTPROCESSORPROFILE activeProfile{};
-  if (manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile) == S_OK &&
-      IsEqualCLSID(activeProfile.clsid, SubornoTSFCLSID) &&
-      IsEqualGUID(activeProfile.guidProfile, GuidProfileSuborno)) {
-    profileHkl = activeProfile.hkl;
+// Best-effort: make Suborno the user's default input method so a newly
+// started app thread begins on the Suborno profile even in per-app
+// input-method mode. The activation API used below is
+// ITfInputProcessorProfileMgr::ActivateProfile (not a method of
+// ITfInputProcessorProfiles, whose activation entry point is
+// ActivateLanguageProfile). Microsoft documents TF_IPPMF_FORPROCESS as
+// all threads in the process, TF_IPPMF_FORSESSION as all threads in the
+// current desktop, and TF_IPPMF_ENABLEPROFILE as enabling the profile for
+// the user; it is therefore not a calling-thread-only API. Even so, the
+// observed per-app failure showed that session activation alone did not
+// make a later-started app thread begin on Suborno, so the default item
+// must also be set. In addition,
+// WM_INPUTLANGCHANGEREQUEST cannot name this TIP: a text service has no HKL
+// (TF_INPUTPROCESSORPROFILE::hkl is NULL for a text service, Microsoft
+// Learn -- that NULL is expected, not an error; the bug was treating the
+// TIP as an HKL and returning early). Its hklSubstitute is a separate
+// substitute keyboard-layout handle (observed as the US layout in the CI
+// per-app reproduction, where Notepad typed Roman "bangla"; never assume
+// every TIP's substitute is US -- verify the runtime value/KLID), so
+// posting that HKL selects a layout, not Suborno.
+// Microsoft Learn (InstallLayoutOrTip) documents the psz text-service
+// format "0x<LangID>:{CLSID}{ProfileGUID}" -- note the 0x prefix in every
+// example on that page. Installation and default selection are kept
+// separate (Mozc-inspired sequence; Mozc itself passes one single-profile
+// string to both APIs and then activates FORPROCESS|FORSESSION, while
+// Suborno's complete captured classic LANGID/KLID/TIP list is its own
+// adaptation needing separate preservation/regression testing):
+// InstallLayoutOrTip(exactSubornoProfile, 0) installs only the Suborno item
+// (complete-list rebuilds proved fragile on consumer Windows), then the
+// documented SetDefaultLayoutOrTip(exactSubornoProfile, 0) selects the default
+// item. ILOT_DEFPROFILE is deliberately NOT combined with a multi-item list:
+// Microsoft does not document which item of such a list becomes default,
+// so relying on list ordering would be undocumented behaviour. There is no
+// import library for either API, so both are resolved with
+// LoadLibrary/GetProcAddress; input.dll is loaded by full System32 path, as
+// that page warns loading the wrong DLL compromises the application (DLL search
+// order). Bangla/English stays an internal mode, so defaulting to Suborno does
+// not force Bangla typing. Returns true when Suborno already is, or Windows
+// accepted it as, the default; activation callers may ignore it, app startup
+// verifies it.
+//
+// This runs on every foreground change while Bangla mode is on, so it must
+// be a no-op once Suborno already is the default: InstallLayoutOrTip
+// rewrites the user's whole input-method configuration, and doing that on
+// every focus change can lose changes other processes just made (the
+// asynchronous behaviour Keyman's Windows layout-registration notes warn
+// about). EnumEnabledLayoutOrTip (same input.dll) enumerates items;
+// LOT_DEFAULT in LAYOUTORTIPPROFILE::dwFlags identifies the default item
+// (Mozc uses it the same way). Microsoft warns that for an IME language it
+// may return more than one IME even when only one is enabled, so count or
+// mere presence in the list is never treated as proof of enablement:
+// default state comes from LOT_DEFAULT, enablement from the separate TSF
+// IsEnabledLanguageProfile check, and active state only from
+// GetActiveProfile on the relevant thread. Before any rewrite the classic
+// LANGID/KLID/TIP enumerated configuration (not only the previous
+// default) is captured. That snapshot is only partially verified:
+// Windows 8+ BCP-47 language-list / transient-LANGID preservation is a
+// separate representation that EnumEnabledLayoutOrTip does not prove, so
+// it is never claimed as a complete configuration backup until tested;
+// if capture is impossible or the default is ambiguous, the rewrite is
+// aborted instead of risking the user's configuration. After the rewrite
+// every pre-existing item is verified present again and re-installed if
+// the rewrite dropped it, so a partial list never silently replaces the
+// user's configuration. Only rewrite when Suborno is not already the
+// exact LOT_DEFAULT entry.
+
+HMODULE LoadSystem32Library(const wchar_t *fileName) noexcept {
+  std::array<wchar_t, MAX_PATH> systemDirectory{};
+  const UINT length =
+      GetSystemDirectoryW(systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
+  if (length == 0 || length >= systemDirectory.size()) {
+    return nullptr;
   }
-  if (profileHkl == nullptr) {
-    TF_INPUTPROCESSORPROFILE profile{};
-    if (SUCCEEDED(manager->GetProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
-                                      SubornoTSFCLSID, GuidProfileSuborno, nullptr, &profile))) {
-      profileHkl = profile.hkl;
+  std::wstring path(systemDirectory.data(), length);
+  path += L"\\";
+  path += fileName;
+  return LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+}
+
+struct LayoutOrTipProfile {
+  DWORD dwProfileType;
+  LANGID langid;
+  CLSID clsid;
+  GUID guidProfile;
+  GUID catid;
+  DWORD dwSubstituteLayout;
+  DWORD dwFlags;
+  WCHAR szId[MAX_PATH];
+};
+
+constexpr DWORD kLotDefault = 0x0001;
+constexpr DWORD kLotDisabled = 0x0002;
+// DefaultTipConfigured stores the app-version generation for which the
+// default-TIP preference was last applied, not a plain boolean. Legacy
+// builds wrote 1; that value never equals a real generation, so an
+// upgrade/reinstall over a stale marker repairs the default exactly once
+// (the proven real-PC failure: uninstall restored the US default but the
+// marker survived, and every later automatic path respected it forever).
+// Within the same version generation the marker matches and a later
+// deliberate user choice of another default is respected.
+// The 0x0845 langid epoch bit forces one default repair on upgrade from
+// 0x0409 builds of the same version, whose marker would otherwise be
+// respected forever while the default still pointed at the old profile.
+constexpr DWORD kDefaultTipConfiguredGeneration =
+    (1u << 24) | (static_cast<DWORD>(SUBORNO_VERSION_MAJOR) << 16) |
+    (static_cast<DWORD>(SUBORNO_VERSION_MINOR) << 8) | static_cast<DWORD>(SUBORNO_VERSION_PATCH);
+constexpr wchar_t kPreviousDefaultInputMethod[] = L"PreviousDefaultInputMethod";
+constexpr wchar_t kPreviousInputConfiguration[] = L"PreviousInputConfiguration";
+
+// Every default-TIP attempt records its outcome step in
+// HKCU\Software\Suborno\DefaultTipLastResult (and OutputDebugString), so
+// a failure on a real PC is diagnosable from one registry query instead
+// of being a silent return. 0 = Suborno is the verified default.
+enum class DefaultTipStep : DWORD {
+  Ok = 0,
+  InputDllLoadFailed = 1,
+  ComUnavailable = 2,
+  EnumerationEmpty = 3,
+  MarkerRespected = 4,
+  VerifiedProfilesFailed = 5,
+  CaptureConfigurationFailed = 6,
+  CaptureDefaultFailed = 7,
+  ProcAddressFailed = 8,
+  GuidFormatFailed = 9,
+  InstallFailed = 10,
+  SetDefaultFailed = 11,
+  PreservationFailed = 12,
+  ReadbackNotDefault = 13,
+  SessionActivationFailed = 14,
+  // Intermediate explicit-path steps: recorded before each call so a
+  // process that dies mid-sequence still leaves where it stopped in
+  // DefaultTipLastResult. A completed sequence overwrites them with 0
+  // (Ok) or the specific failure step above.
+  InstallStarted = 15,
+  SetDefaultStarted = 16,
+};
+
+void RecordDefaultTipStep(DefaultTipStep step) noexcept {
+  const DWORD value = static_cast<DWORD>(step);
+  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipLastResult", REG_DWORD,
+                  &value, sizeof(value));
+  // Timestamp beside the step code: a step 0 with no time cannot prove
+  // the default is still Suborno now (the stale-verification trap).
+  FILETIME fileTime{};
+  GetSystemTimeAsFileTime(&fileTime);
+  ULARGE_INTEGER ticks{};
+  ticks.LowPart = fileTime.dwLowDateTime;
+  ticks.HighPart = fileTime.dwHighDateTime;
+  const ULONGLONG unixSeconds = (ticks.QuadPart - 116444736000000000ULL) / 10000000ULL;
+  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipLastResultTimestamp",
+                  REG_QWORD, &unixSeconds, sizeof(unixSeconds));
+  std::array<wchar_t, 128> message{};
+  _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+               L"Suborno diagnostic: default-TIP step result %lu.\n", value);
+  OutputDebugStringW(message.data());
+}
+
+// Documented InstallLayoutOrTip item string for one enumerated profile:
+// "0x<LangID>:{CLSID}{ProfileGUID}" for a TIP, "0x<LangID>:0x<KLID>" for a
+// keyboard layout. Empty when the profile cannot be named safely.
+bool IsSubornoProfile(const LayoutOrTipProfile &profile) noexcept;
+
+std::wstring FormatLayoutOrTipItem(const LayoutOrTipProfile &profile) noexcept {
+  const GUID nullGuid{};
+  std::array<wchar_t, 192> item{};
+  int written = 0;
+  if (!IsEqualGUID(profile.clsid, nullGuid) && !IsEqualGUID(profile.guidProfile, nullGuid)) {
+    std::array<wchar_t, 64> clsidText{};
+    std::array<wchar_t, 64> profileText{};
+    if (StringFromGUID2(profile.clsid, clsidText.data(), static_cast<int>(clsidText.size())) <= 0 ||
+        StringFromGUID2(profile.guidProfile, profileText.data(),
+                        static_cast<int>(profileText.size())) <= 0) {
+      return {};
+    }
+    written = _snwprintf_s(item.data(), item.size(), _TRUNCATE, L"0x%04X:%s%s", profile.langid,
+                           clsidText.data(), profileText.data());
+  } else {
+    // Keyboard layout: the KLID lives in szId ("KLID or TIP profile for
+    // string" in the LAYOUTORTIPPROFILE definition). dwSubstituteLayout
+    // is the substitute HKL of a TIP and is 0 for a plain layout, so
+    // reading it here produced the null KLID 0x00000000 seen in CI; the
+    // old LANGID fallback only coincidentally named the US layout
+    // (0x00000409) and would capture/reinstall the wrong item for any
+    // layout whose KLID differs from its LANGID (e.g. Dvorak
+    // 0x00010409 under 0x0409). Parse szId as hex; an unparsable or zero
+    // KLID cannot be named safely, so return empty and let the caller
+    // skip/abort instead of rewriting with a fabricated item.
+    // szId is documented only as "KLID or TIP profile for string"; in
+    // the wild it appears as a bare KLID ("00000409"), a 0x-prefixed
+    // KLID, or a full item string ("0x0409:0x00000409"). Accept all
+    // three: rejecting a formattable layout here emptied the verified
+    // set on a fresh runner, capture failed (step 6), and the whole
+    // Mozc enable/default sequence never ran.
+    const wchar_t *id = profile.szId;
+    if (id[0] == L'0' && (id[1] == L'x' || id[1] == L'X')) {
+      const wchar_t *colon = wcschr(id, L':');
+      if (colon != nullptr) {
+        id = colon + 1;
+        if (id[0] == L'0' && (id[1] == L'x' || id[1] == L'X')) {
+          id += 2;
+        }
+      } else {
+        id += 2;
+      }
+    }
+    DWORD layoutId = 0;
+    size_t digits = 0;
+    for (const wchar_t *p = id; *p != L'\0' && digits < 8; ++p) {
+      DWORD digit = 0;
+      if (*p >= L'0' && *p <= L'9') {
+        digit = static_cast<DWORD>(*p - L'0');
+      } else if (*p >= L'a' && *p <= L'f') {
+        digit = static_cast<DWORD>(*p - L'a') + 10;
+      } else if (*p >= L'A' && *p <= L'F') {
+        digit = static_cast<DWORD>(*p - L'A') + 10;
+      } else {
+        return {};
+      }
+      layoutId = (layoutId << 4) | digit;
+      ++digits;
+    }
+    if (digits == 0 || layoutId == 0 || id[digits] != L'\0') {
+      return {};
+    }
+    written = _snwprintf_s(item.data(), item.size(), _TRUNCATE, L"0x%04X:0x%08X", profile.langid,
+                           layoutId);
+  }
+  return written > 0 ? std::wstring(item.data(), static_cast<size_t>(written)) : std::wstring{};
+}
+
+bool SameLayoutOrTipItem(const LayoutOrTipProfile &a, const LayoutOrTipProfile &b) noexcept {
+  // szId carries the KLID for a layout (dwSubstituteLayout is 0 there),
+  // so without it two different layouts under one LANGID (US vs Dvorak)
+  // would compare equal and preservation could pass with an item lost.
+  return a.dwProfileType == b.dwProfileType && a.langid == b.langid &&
+         IsEqualCLSID(a.clsid, b.clsid) && IsEqualGUID(a.guidProfile, b.guidProfile) &&
+         a.dwSubstituteLayout == b.dwSubstituteLayout && _wcsnicmp(a.szId, b.szId, MAX_PATH) == 0;
+}
+
+// Capture the complete pre-Suborno input configuration exactly once
+// (REG_MULTI_SZ of item strings; the previous default is captured
+// separately). Returns false when the configuration cannot be captured,
+// in which case the caller must abort the InstallLayoutOrTip rewrite
+// rather than risk losing user items.
+// EnumEnabledLayoutOrTip may return every IME of a language even when
+// only one is enabled (Microsoft caveat), so enumeration presence alone
+// never proves enablement. Each returned TIP is verified individually
+// with IsEnabledLanguageProfile (CLSID/LANGID/ProfileGUID); keyboard
+// layouts are verified independently (LOT_DISABLED clear and a safely
+// formattable KLID item). Non-enabled entries are excluded -- they are
+// never blindly reinstalled -- and a failed query aborts the rewrite.
+// Transient BCP-47 language profiles (Windows 8+) are not represented by
+// this LANGID-based snapshot; that preservation gap is documented in
+// docs/PER_APP_ROOT_CAUSE.md and must be validated on real Windows.
+std::optional<std::vector<LayoutOrTipProfile>>
+VerifiedEnabledProfiles(const std::vector<LayoutOrTipProfile> &profiles) noexcept {
+  ITfInputProcessorProfiles *tsfProfiles = nullptr;
+  const HRESULT hr =
+      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                       IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&tsfProfiles));
+  if (FAILED(hr) || tsfProfiles == nullptr) {
+    return std::nullopt;
+  }
+  const GUID nullGuid{};
+  std::vector<LayoutOrTipProfile> verified;
+  for (const LayoutOrTipProfile &profile : profiles) {
+    if ((profile.dwFlags & kLotDisabled) != 0 || IsSubornoProfile(profile)) {
+      continue;
+    }
+    if (!IsEqualGUID(profile.clsid, nullGuid) && !IsEqualGUID(profile.guidProfile, nullGuid)) {
+      // Consumer Windows enumerates non-keyboard TIPs (handwriting,
+      // speech) for the same LANGID; they are not keyboard input
+      // methods, must not enter the captured configuration, and a
+      // failed enablement query for one must never abort the default
+      // repair (the suspected real-PC silent abort: Server CI has no
+      // such TIPs, Windows 10 does).
+      if (!IsEqualGUID(profile.catid, GUID_TFCAT_TIP_KEYBOARD)) {
+        continue;
+      }
+      BOOL enabled = FALSE;
+      if (FAILED(tsfProfiles->IsEnabledLanguageProfile(profile.clsid, profile.langid,
+                                                       profile.guidProfile, &enabled))) {
+        OutputDebugStringW(L"Suborno diagnostic: IsEnabledLanguageProfile failed for an "
+                           L"enumerated TIP; skipping it instead of aborting.\n");
+        continue;
+      }
+      if (enabled == FALSE) {
+        continue; // Enumerated but not enabled: do not reinstall it.
+      }
+    } else if (FormatLayoutOrTipItem(profile).empty()) {
+      continue; // Unformattable layout entry: skip, never abort the repair.
+    }
+    verified.push_back(profile);
+  }
+  tsfProfiles->Release();
+  return verified;
+}
+
+bool CapturePreviousInputConfiguration(const std::vector<LayoutOrTipProfile> &profiles) noexcept {
+  HKEY key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, nullptr, 0, KEY_READ | KEY_WRITE,
+                      nullptr, &key, nullptr) != ERROR_SUCCESS) {
+    return false;
+  }
+  DWORD existingType = 0;
+  DWORD existingBytes = 0;
+  const bool alreadyCaptured =
+      RegQueryValueExW(key, kPreviousInputConfiguration, nullptr, &existingType, nullptr,
+                       &existingBytes) == ERROR_SUCCESS &&
+      existingType == REG_MULTI_SZ && existingBytes > sizeof(wchar_t);
+  if (alreadyCaptured) {
+    RegCloseKey(key);
+    return true;
+  }
+  if (profiles.empty()) {
+    RegCloseKey(key);
+    return false; // Nothing verified to capture: do not rewrite blind.
+  }
+  std::wstring multi;
+  for (const LayoutOrTipProfile &profile : profiles) {
+    // Input is the verified-enabled set (see VerifiedEnabledProfiles).
+    if ((profile.dwFlags & kLotDisabled) != 0 || IsSubornoProfile(profile)) {
+      continue;
+    }
+    const std::wstring item = FormatLayoutOrTipItem(profile);
+    if (item.empty()) {
+      RegCloseKey(key);
+      return false;
+    }
+    multi += item;
+    multi.push_back(L'\0');
+  }
+  if (multi.empty()) {
+    RegCloseKey(key);
+    return false;
+  }
+  multi.push_back(L'\0');
+  const bool saved =
+      RegSetValueExW(key, kPreviousInputConfiguration, 0, REG_MULTI_SZ,
+                     reinterpret_cast<const BYTE *>(multi.data()),
+                     static_cast<DWORD>(multi.size() * sizeof(wchar_t))) == ERROR_SUCCESS;
+  RegCloseKey(key);
+  return saved;
+}
+
+std::vector<LayoutOrTipProfile> EnabledLayoutOrTipProfiles(HMODULE inputDll) noexcept {
+  using EnumEnabledFn = UINT(WINAPI *)(LPCWSTR, LPCWSTR, LPCWSTR, LayoutOrTipProfile *, UINT);
+  const auto enumEnabled =
+      reinterpret_cast<EnumEnabledFn>(GetProcAddress(inputDll, "EnumEnabledLayoutOrTip"));
+  if (enumEnabled == nullptr) {
+    return {};
+  }
+  const UINT count = enumEnabled(nullptr, nullptr, nullptr, nullptr, 0);
+  if (count == 0 || count > 256) {
+    return {};
+  }
+  std::vector<LayoutOrTipProfile> profiles(count);
+  const UINT copied = enumEnabled(nullptr, nullptr, nullptr, profiles.data(), count);
+  profiles.resize(copied < count ? copied : count);
+  return profiles;
+}
+
+bool IsSubornoProfile(const LayoutOrTipProfile &profile) noexcept {
+  return IsEqualCLSID(profile.clsid, SubornoTSFCLSID) &&
+         IsEqualGUID(profile.guidProfile, GuidProfileSuborno) &&
+         profile.langid == TEXTSERVICE_LANGID;
+}
+
+bool SubornoIsAlreadyDefaultTip(const std::vector<LayoutOrTipProfile> &profiles) noexcept {
+  for (const LayoutOrTipProfile &profile : profiles) {
+    if (IsSubornoProfile(profile) && (profile.dwFlags & kLotDefault) != 0 &&
+        (profile.dwFlags & kLotDisabled) == 0) {
+      return true;
     }
   }
-  if (profileHkl == nullptr) {
-    return;
+  return false;
+}
+
+// Capture the user's pre-Suborno default exactly once, before Suborno is
+// made default, so uninstall can restore that item instead of always
+// forcing the US layout. The default is the unique non-Suborno entry with
+// LOT_DEFAULT set and LOT_DISABLED clear. Returns false -- aborting the
+// rewrite -- when no such entry exists, when several claim LOT_DEFAULT
+// (ambiguous; never guess), or when the value cannot be saved. Silently
+// replacing an unknown previous default with the US layout at uninstall
+// would not be a restore, so the destructive step is not taken.
+bool CapturePreviousDefaultInputMethod(const std::vector<LayoutOrTipProfile> &profiles) noexcept {
+  HKEY key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, nullptr, 0, KEY_READ | KEY_WRITE,
+                      nullptr, &key, nullptr) != ERROR_SUCCESS) {
+    return false;
+  }
+  DWORD existingType = 0;
+  DWORD existingBytes = 0;
+  const bool alreadyCaptured =
+      RegQueryValueExW(key, kPreviousDefaultInputMethod, nullptr, &existingType, nullptr,
+                       &existingBytes) == ERROR_SUCCESS &&
+      existingType == REG_SZ && existingBytes > sizeof(wchar_t);
+  if (alreadyCaptured) {
+    RegCloseKey(key);
+    return true;
   }
 
-  const HWND foreground = GetForegroundWindow();
-  if (foreground == nullptr) {
-    return;
+  const LayoutOrTipProfile *previous = nullptr;
+  for (const LayoutOrTipProfile &profile : profiles) {
+    if ((profile.dwFlags & kLotDefault) == 0 || (profile.dwFlags & kLotDisabled) != 0 ||
+        IsSubornoProfile(profile)) {
+      continue;
+    }
+    if (previous != nullptr) {
+      RegCloseKey(key);
+      return false; // Ambiguous LOT_DEFAULT: abort, do not guess.
+    }
+    previous = &profile;
   }
-  DWORD foregroundProcessId = 0;
-  const DWORD foregroundThreadId = GetWindowThreadProcessId(foreground, &foregroundProcessId);
-  if (foregroundThreadId == 0 || foregroundProcessId == GetCurrentProcessId()) {
-    return;
+  if (previous == nullptr) {
+    RegCloseKey(key);
+    return false; // No identifiable previous default: abort the rewrite.
   }
-  // Already active in that thread: posting again would only churn the app
-  // (and could bounce back as another foreground/input-language event).
-  if (GetKeyboardLayout(foregroundThreadId) == profileHkl) {
-    return;
+
+  const std::wstring item = FormatLayoutOrTipItem(*previous);
+  bool saved = false;
+  if (!item.empty()) {
+    saved =
+        RegSetValueExW(key, kPreviousDefaultInputMethod, 0, REG_SZ,
+                       reinterpret_cast<const BYTE *>(item.c_str()),
+                       static_cast<DWORD>((item.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
   }
-  // Post, never send: a hung foreground app must not block the caller.
-  PostMessageW(foreground, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(profileHkl));
+  RegCloseKey(key);
+  return saved;
 }
+
+} // namespace
+
+bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
+  // Language-switch latency (real-PC report): foreground/layout paths call
+  // this on every focus change, and each call loaded input.dll and
+  // enumerated every enabled layout/TIP. A non-explicit call shortly after
+  // a verified-default result in this process can trust it; explicit user
+  // action always re-verifies, and the window is short enough that an
+  // external default change is picked up within seconds.
+  static std::atomic<ULONGLONG> lastVerifiedDefaultTick{0};
+  constexpr ULONGLONG kVerifiedDefaultCacheMs = 5000;
+  if (!explicitUserAction) {
+    const ULONGLONG last = lastVerifiedDefaultTick.load(std::memory_order_relaxed);
+    if (last != 0 && GetTickCount64() - last < kVerifiedDefaultCacheMs) {
+      return true;
+    }
+  }
+  using LayoutOrTipFn = BOOL(WINAPI *)(LPCWSTR, DWORD);
+  const HMODULE inputDll = LoadSystem32Library(L"input.dll");
+  if (inputDll == nullptr) {
+    RecordDefaultTipStep(DefaultTipStep::InputDllLoadFailed);
+    return false;
+  }
+  const ComApartment com;
+  if (!com.usable()) {
+    RecordDefaultTipStep(DefaultTipStep::ComUnavailable);
+    FreeLibrary(inputDll);
+    return false;
+  }
+  const std::vector<LayoutOrTipProfile> profiles = EnabledLayoutOrTipProfiles(inputDll);
+  if (profiles.empty()) {
+    RecordDefaultTipStep(DefaultTipStep::EnumerationEmpty);
+    FreeLibrary(inputDll);
+    return false;
+  }
+  bool isDefault = SubornoIsAlreadyDefaultTip(profiles);
+  if (!isDefault && !explicitUserAction) {
+    // User-preference preservation: default selection is an installation
+    // preference applied once per app-version generation (see
+    // kDefaultTipConfiguredGeneration) or by an explicit user action
+    // (layout/mode selection). When the marker already holds the current
+    // generation, a later non-default state means the user deliberately
+    // chose another input method; automatic startup / foreground
+    // verification must not silently force Suborno back. A stale or
+    // absent marker means this install has not applied its preference
+    // yet, so repair proceeds once below.
+    DWORD configured = 0;
+    DWORD bytes = sizeof(configured);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured",
+                     RRF_RT_REG_DWORD, nullptr, &configured, &bytes) == ERROR_SUCCESS &&
+        configured == kDefaultTipConfiguredGeneration) {
+      RecordDefaultTipStep(DefaultTipStep::MarkerRespected);
+      FreeLibrary(inputDll);
+      return false; // Respect the user's later choice; not an error to repair.
+    }
+  }
+  // Explicit user action always runs InstallLayoutOrTip +
+  // SetDefaultLayoutOrTip, even when enumeration already shows Suborno
+  // as LOT_DEFAULT: on the CI runner that state coexisted with a fresh
+  // thread starting on the US layout (type 0x2, LANGID 0x0409), so the
+  // enumerated default alone is not proof the per-user input
+  // configuration was actually applied. Re-running the documented
+  // single-item install + set-default is idempotent. Automatic paths
+  // keep the state-aware no-op above (no rewrite on focus changes, and
+  // a deliberate later user default is respected via the marker).
+  if (!isDefault || explicitUserAction) {
+    OutputDebugStringW(explicitUserAction
+                           ? L"Suborno diagnostic: explicit default-TIP path; always "
+                             L"InstallLayoutOrTip + SetDefaultLayoutOrTip.\n"
+                           : L"Suborno diagnostic: automatic default-TIP repair.\n");
+    // The verified-default state must be re-earned by the readback
+    // below; otherwise a failed explicit re-install would still fall
+    // through to step 0 (Ok) on the stale enumeration.
+    isDefault = false;
+    const std::optional<std::vector<LayoutOrTipProfile>> verified =
+        VerifiedEnabledProfiles(profiles);
+    const std::vector<LayoutOrTipProfile> verifiedProfiles =
+        verified.has_value() ? *verified : std::vector<LayoutOrTipProfile>{};
+    if (!verified.has_value() && !explicitUserAction) {
+      RecordDefaultTipStep(DefaultTipStep::VerifiedProfilesFailed);
+    } else {
+      if (!verified.has_value()) {
+        // Explicit path: preservation capture is best-effort (below);
+        // an unverifiable enumeration must not block the documented
+        // install/set-default the user explicitly asked for.
+        OutputDebugStringW(L"Suborno diagnostic: verified-profile enumeration failed; "
+                           L"explicit install/set-default continues.\n");
+      }
+      // Capture is best-effort bookkeeping for uninstall restore; it
+      // must never gate the Mozc enable -> default sequence. Mozc does
+      // not capture a complete configuration before installing/setting
+      // its default, and its uninstall falls back to another enabled
+      // keyboard when no previous default is known. Gating on capture
+      // was the WordPad CI failure: step 6
+      // (CaptureConfigurationFailed) aborted before InstallLayoutOrTip
+      // ever ran, so Suborno never became default. Preservation of
+      // every verified item is still checked after the rewrite below.
+      if (!SubornoIsAlreadyDefaultTip(profiles) &&
+          !CapturePreviousInputConfiguration(verifiedProfiles)) {
+        OutputDebugStringW(L"Suborno diagnostic: previous-configuration capture failed; "
+                           L"continuing with enable/default (step 6 is not fatal).\n");
+      }
+      if (!SubornoIsAlreadyDefaultTip(profiles) &&
+          !CapturePreviousDefaultInputMethod(verifiedProfiles)) {
+        OutputDebugStringW(L"Suborno diagnostic: previous-default capture failed; "
+                           L"continuing with enable/default (step 7 is not fatal).\n");
+      }
+      const auto installLayoutOrTip =
+          reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
+      const auto setDefaultLayoutOrTip =
+          reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "SetDefaultLayoutOrTip"));
+      std::array<wchar_t, 64> clsidText{};
+      std::array<wchar_t, 64> profileText{};
+      std::array<wchar_t, 160> tip{};
+      int written = 0;
+      if (installLayoutOrTip == nullptr || setDefaultLayoutOrTip == nullptr) {
+        RecordDefaultTipStep(DefaultTipStep::ProcAddressFailed);
+      } else if (StringFromGUID2(SubornoTSFCLSID, clsidText.data(),
+                                 static_cast<int>(clsidText.size())) <= 0 ||
+                 StringFromGUID2(GuidProfileSuborno, profileText.data(),
+                                 static_cast<int>(profileText.size())) <= 0 ||
+                 (written = _snwprintf_s(tip.data(), tip.size(), _TRUNCATE, L"0x%04X:%s%s",
+                                         TEXTSERVICE_LANGID, clsidText.data(),
+                                         profileText.data())) <= 0) {
+        RecordDefaultTipStep(DefaultTipStep::GuidFormatFailed);
+      } else if ((RecordDefaultTipStep(DefaultTipStep::InstallStarted),
+                  installLayoutOrTip(tip.data(), 0)) == FALSE) {
+        // Single-item install (the Mozc sequence): passing a rebuilt
+        // complete list lets one unformattable or stale enumerated item
+        // fail the whole call on consumer Windows, which is exactly the
+        // state the real PC was in (profile enabled, US default, marker
+        // absent, yet no repair). Installing only the Suborno item is
+        // idempotent and leaves every other item untouched; preservation
+        // is verified below and any dropped item is re-installed
+        // individually before the default is re-confirmed.
+        RecordDefaultTipStep(DefaultTipStep::InstallFailed);
+      } else if ((RecordDefaultTipStep(DefaultTipStep::SetDefaultStarted),
+                  setDefaultLayoutOrTip(tip.data(), 0)) == FALSE) {
+        RecordDefaultTipStep(DefaultTipStep::SetDefaultFailed);
+      } else {
+        const auto droppedItems =
+            [&verifiedProfiles](const std::vector<LayoutOrTipProfile> &after) {
+              std::vector<LayoutOrTipProfile> dropped;
+              for (const LayoutOrTipProfile &before : verifiedProfiles) {
+                bool present = false;
+                for (const LayoutOrTipProfile &now : after) {
+                  if (SameLayoutOrTipItem(before, now) && (now.dwFlags & kLotDisabled) == 0) {
+                    present = true;
+                    break;
+                  }
+                }
+                if (!present) {
+                  dropped.push_back(before);
+                }
+              }
+              return dropped;
+            };
+        // Independent readback: an InstallLayoutOrTip TRUE alone is not
+        // acceptance. The LOT_DEFAULT entry must be the exact Suborno
+        // identity and every verified item must still be present.
+        // Input-configuration changes are applied asynchronously (TSF
+        // coalesces refreshes across processes -- the behaviour Keyman's
+        // layout-registration notes warn about), so a single immediate
+        // enumeration can still show the previous default even though
+        // SetDefaultLayoutOrTip returned TRUE. Poll the readback for a
+        // bounded window instead of declaring failure on the first stale
+        // snapshot; dropped items are re-installed once, then polling
+        // continues. This is the WordPad CI failure: the explicit
+        // activator surfaced ERROR_INVALID_STATE (0x8007139F) because
+        // this readback raced the asynchronous refresh.
+        bool reinstalledDropped = false;
+        std::vector<LayoutOrTipProfile> after;
+        std::vector<LayoutOrTipProfile> dropped;
+        for (int attempt = 0; attempt < 50; ++attempt) {
+          after = EnabledLayoutOrTipProfiles(inputDll);
+          dropped = droppedItems(after);
+          if (!dropped.empty() && !reinstalledDropped) {
+            reinstalledDropped = true;
+            for (const LayoutOrTipProfile &item : dropped) {
+              const std::wstring itemText = FormatLayoutOrTipItem(item);
+              if (!itemText.empty()) {
+                installLayoutOrTip(itemText.c_str(), 0);
+              }
+            }
+            setDefaultLayoutOrTip(tip.data(), 0);
+            continue;
+          }
+          if (dropped.empty() && SubornoIsAlreadyDefaultTip(after)) {
+            break;
+          }
+          Sleep(100);
+        }
+        if (!dropped.empty()) {
+          RecordDefaultTipStep(DefaultTipStep::PreservationFailed);
+        } else if (!SubornoIsAlreadyDefaultTip(after)) {
+          RecordDefaultTipStep(DefaultTipStep::ReadbackNotDefault);
+        } else {
+          isDefault = true;
+        }
+      }
+    }
+  }
+  if (isDefault) {
+    // Record the current generation even when Suborno was already the
+    // default, so a deliberate later user choice in this version is
+    // respected by the automatic paths above.
+    const DWORD configured = kDefaultTipConfiguredGeneration;
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured", REG_DWORD,
+                    &configured, sizeof(configured));
+    RecordDefaultTipStep(DefaultTipStep::Ok);
+    lastVerifiedDefaultTick.store(GetTickCount64(), std::memory_order_relaxed);
+  } else {
+    lastVerifiedDefaultTick.store(0, std::memory_order_relaxed);
+  }
+  FreeLibrary(inputDll);
+  return isDefault;
+}
+
+namespace {
 
 bool IsRegularFile(const std::wstring &path) noexcept {
   const DWORD attrs = GetFileAttributesW(path.c_str());
@@ -168,49 +787,289 @@ const GUID GuidLangBarIMEMode = FamilyGuid(0x11);
 const GUID GuidDisplayAttributeInput = FamilyGuid(0x12);
 const GUID GuidDisplayAttributeConverted = FamilyGuid(0x13);
 
-HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
-                              bool requestForegroundActivation,
-                              bool refreshIfAlreadyActive) noexcept {
-  // Single-profile design: every internal layout uses GuidProfileSuborno.
-  // The layout argument is kept for call-site clarity; the TSF instance reads
-  // the selected layout from the per-user registry settings on activation.
-  const ComApartment com;
-  if (!com.usable()) {
-    return com.result();
-  }
+namespace {
 
-  ProfileMgrPtr manager;
-  HRESULT hr = CreateProfileMgr(manager);
-  if (FAILED(hr)) {
-    return hr;
-  }
+// Hybrid activation verification: after ActivateProfile, read the active
+// keyboard TIP back with GetActiveProfile and require the exact Suborno
+// identity (type, LANGID 0x0845, CLSID, single profile GUID). A successful
+// ActivateProfile HRESULT alone is not treated as proof that Suborno is
+// the active profile.
+bool IsSubornoIdentity(const TF_INPUTPROCESSORPROFILE &active) noexcept {
+  // Exact identity plus TF_IPP_FLAG_ACTIVE | TF_IPP_FLAG_ENABLED: a merely
+  // registered profile is not the active one.
+  // profile is not the active one. GetActiveProfile reports the calling
+  // thread's active profile, so this verifies this thread only; another
+  // application's thread is proven by typing readback in that application,
+  // never by querying from a controller/installer process.
+  return active.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+         active.langid == TEXTSERVICE_LANGID && IsEqualCLSID(active.clsid, SubornoTSFCLSID) &&
+         IsEqualGUID(active.guidProfile, GuidProfileSuborno) &&
+         (active.dwFlags & (TF_IPP_FLAG_ACTIVE | TF_IPP_FLAG_ENABLED)) ==
+             (TF_IPP_FLAG_ACTIVE | TF_IPP_FLAG_ENABLED);
+}
 
-  if (refreshIfAlreadyActive) {
-    // Single-profile layout switch: the profile GUID does not change, so a
-    // plain ActivateProfile does not re-fire OnActivated in running apps
-    // and their TSF instances keep converting with the previous layout
-    // (seen in WordPad: Khipro selected, previous phonetic layout typed).
-    // Cycle the session profile so every instance is recreated and reads
-    // the new CurrentLayout. Best-effort: if deactivation fails, the
-    // ActivateProfile below still leaves the profile active.
-    TF_INPUTPROCESSORPROFILE activeProfile{};
-    if (manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile) == S_OK &&
-        IsEqualCLSID(activeProfile.clsid, SubornoTSFCLSID) &&
-        IsEqualGUID(activeProfile.guidProfile, GuidProfileSuborno)) {
-      manager->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
-                                 GuidProfileSuborno, nullptr, TF_IPPMF_FORSESSION);
+bool ActiveProfileIsSuborno(ITfInputProcessorProfileMgr *manager) noexcept {
+  TF_INPUTPROCESSORPROFILE active{};
+  return manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active) == S_OK &&
+         IsSubornoIdentity(active);
+}
+
+// Per-user enablement is separate from machine registration and from the
+// default-item choice: a registered profile that is not enabled for the
+// logged-in user can never become that user's default or active TIP.
+// IsEnabledLanguageProfile/EnableLanguageProfile are the documented
+// ITfInputProcessorProfiles entry points for this state.
+bool EnsureSubornoProfileEnabledForUser() noexcept {
+  ITfInputProcessorProfiles *profiles = nullptr;
+  const HRESULT hr =
+      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                       IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&profiles));
+  if (FAILED(hr) || profiles == nullptr) {
+    return false;
+  }
+  BOOL enabled = FALSE;
+  HRESULT result = profiles->IsEnabledLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID,
+                                                      GuidProfileSuborno, &enabled);
+  if (SUCCEEDED(result) && enabled == FALSE) {
+    result = profiles->EnableLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID,
+                                             GuidProfileSuborno, TRUE);
+    if (SUCCEEDED(result)) {
+      result = profiles->IsEnabledLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID,
+                                                  GuidProfileSuborno, &enabled);
     }
   }
+  profiles->Release();
+  return SUCCEEDED(result) && enabled != FALSE;
+}
 
-  hr = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
-                                GuidProfileSuborno, nullptr, kActivateFlags);
-  if (SUCCEEDED(hr) && requestForegroundActivation) {
-    RequestForegroundProfileActivation(manager.get());
+// ActivateProfile with TF_IPPMF_FORSESSION (kActivateFlags), then verify
+// with GetActiveProfile. One retry covers a transient race with another
+// input-method switch; a still-mismatched active profile is reported as
+// failure instead of being claimed as activated.
+
+// P0 diagnostic: the actual ActivateProfile call, logged separately so
+// ActivateLayoutProfile timing is never mistaken for session activation.
+void LogActivateProfileCall(DWORD flags, HRESULT hr, int attempt) noexcept {
+  std::array<wchar_t, 256> message{};
+  _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+               L"Suborno P0DIAG ActivateProfile attempt=%d flags=0x%08lX langid=0x%04X "
+               L"hr=0x%08lX sOk=%d pid=%lu tid=%lu tick=%llu\n",
+               attempt, static_cast<unsigned long>(flags), TEXTSERVICE_LANGID,
+               static_cast<unsigned long>(hr), hr == S_OK ? 1 : 0,
+               static_cast<unsigned long>(GetCurrentProcessId()),
+               static_cast<unsigned long>(GetCurrentThreadId()),
+               static_cast<unsigned long long>(GetTickCount64()));
+  OutputDebugStringW(message.data());
+}
+
+// Switch the calling thread's current input language to 0x0845 before
+// ActivateProfile (see Globals.h). Logged with the language before and
+// after, so a CI/PC trace shows whether the thread actually left
+// English (0x0409) or ChangeCurrentLanguage itself failed.
+HRESULT ChangeCurrentLanguageToSubornoImpl() noexcept {
+  const ComApartment com;
+  if (!com.usable()) {
+    std::array<wchar_t, 192> message{};
+    _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+                 L"Suborno P0DIAG ChangeCurrentLanguage langid=0x%04X hr=0x%08lX "
+                 L"(COM apartment unavailable) pid=%lu tid=%lu tick=%llu\n",
+                 TEXTSERVICE_LANGID, static_cast<unsigned long>(com.result()),
+                 static_cast<unsigned long>(GetCurrentProcessId()),
+                 static_cast<unsigned long>(GetCurrentThreadId()),
+                 static_cast<unsigned long long>(GetTickCount64()));
+    OutputDebugStringW(message.data());
+    return com.result();
   }
+  ITfInputProcessorProfiles *profiles = nullptr;
+  HRESULT hr =
+      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                       IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&profiles));
+  LANGID before = 0;
+  LANGID after = 0;
+  HRESULT beforeHr = E_UNEXPECTED;
+  HRESULT afterHr = E_UNEXPECTED;
+  if (SUCCEEDED(hr) && profiles != nullptr) {
+    beforeHr = profiles->GetCurrentLanguage(&before);
+    hr = profiles->ChangeCurrentLanguage(TEXTSERVICE_LANGID);
+    afterHr = profiles->GetCurrentLanguage(&after);
+    profiles->Release();
+  } else if (SUCCEEDED(hr)) {
+    hr = E_UNEXPECTED;
+  }
+  std::array<wchar_t, 320> message{};
+  _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+               L"Suborno P0DIAG ChangeCurrentLanguage langid=0x%04X hr=0x%08lX "
+               L"before=0x%04X beforeHr=0x%08lX after=0x%04X afterHr=0x%08lX "
+               L"pid=%lu tid=%lu tick=%llu\n",
+               TEXTSERVICE_LANGID, static_cast<unsigned long>(hr), before,
+               static_cast<unsigned long>(beforeHr), after, static_cast<unsigned long>(afterHr),
+               static_cast<unsigned long>(GetCurrentProcessId()),
+               static_cast<unsigned long>(GetCurrentThreadId()),
+               static_cast<unsigned long long>(GetTickCount64()));
+  OutputDebugStringW(message.data());
   return hr;
 }
 
-HRESULT RefreshActiveSubornoProfile() noexcept {
+// Switch the FOREGROUND thread's input language to Bangla (0x0845),
+// language-bar style. ChangeCurrentLanguage only changes the calling
+// thread, and FORSESSION ActivateProfile cannot switch a per-thread
+// English target (language mismatch fails; DONTCARE only defers) --
+// proven in CI: helper verified Suborno in its own thread while fresh
+// Notepad typed Roman and WordPad never loaded the DLL. Posting
+// WM_INPUTLANGCHANGEREQUEST with an 0x0845 HKL to the foreground window
+// is the documented per-thread language switch (Win+Space equivalent).
+void RequestForegroundBanglaInput() noexcept {
+  HWND foreground = GetForegroundWindow();
+  if (foreground == nullptr) {
+    return;
+  }
+  DWORD foregroundPid = 0;
+  const DWORD foregroundTid = GetWindowThreadProcessId(foreground, &foregroundPid);
+  if (foregroundPid == GetCurrentProcessId()) {
+    return; // Top Bar itself; ChangeCurrentLanguage covers this thread.
+  }
+  std::array<HKL, 32> layouts{};
+  const int count = GetKeyboardLayoutList(static_cast<int>(layouts.size()), layouts.data());
+  HKL bangla = nullptr;
+  for (int i = 0; i < count; ++i) {
+    if ((reinterpret_cast<ULONG_PTR>(layouts[static_cast<size_t>(i)]) & 0xFFFF) ==
+        TEXTSERVICE_LANGID) {
+      bangla = layouts[static_cast<size_t>(i)];
+    }
+  }
+  if (bangla == nullptr) {
+    bangla = LoadKeyboardLayoutW(L"00000845", KLF_NOTELLSHELL);
+  }
+  if (bangla == nullptr) {
+    OutputDebugStringW(L"Suborno P0DIAG foreground language request: no 0x0845 HKL.\n");
+    return;
+  }
+  // INPUTLANGCHANGE_SYSCHARSET: the wParam Mozc's session broadcast
+  // uses; wParam=0 requests were ignored by WordPad in CI.
+  const BOOL posted = PostMessageW(foreground, WM_INPUTLANGCHANGEREQUEST,
+                                   INPUTLANGCHANGE_SYSCHARSET, reinterpret_cast<LPARAM>(bangla));
+  for (int i = 0; i < 40; ++i) {
+    if ((reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(foregroundTid)) & 0xFFFF) ==
+        TEXTSERVICE_LANGID) {
+      break;
+    }
+    Sleep(50);
+  }
+  std::array<wchar_t, 224> message{};
+  _snwprintf_s(
+      message.data(), message.size(), _TRUNCATE,
+      L"Suborno P0DIAG foreground language request posted=%d pid=%lu tid=%lu "
+      L"hkl=0x%08lX current=0x%08lX\n",
+      posted != FALSE ? 1 : 0, static_cast<unsigned long>(foregroundPid),
+      static_cast<unsigned long>(foregroundTid),
+      static_cast<unsigned long>(reinterpret_cast<ULONG_PTR>(bangla)),
+      static_cast<unsigned long>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(foregroundTid))));
+  OutputDebugStringW(message.data());
+}
+
+HRESULT
+ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
+  const LANGID currentLangId =
+      static_cast<LANGID>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) & 0xFFFF);
+  const DWORD flags = kActivateFlags;
+  if (currentLangId != TEXTSERVICE_LANGID) {
+    // LANGID mismatch is the normal explicit-activation case (English
+    // current, Bangla profile): log it, but never add DONTCARE, which
+    // would defer activation instead of switching now (see above).
+    std::array<wchar_t, 192> message{};
+    _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+                 L"Suborno diagnostic: current input LANGID 0x%04X != profile LANGID "
+                 L"0x%04X; activating with FORPROCESS|FORSESSION only.\n",
+                 currentLangId, TEXTSERVICE_LANGID);
+    OutputDebugStringW(message.data());
+  }
+  // Every explicit attempt first switches the current input language
+  // to 0x0845, then activates the profile. A ChangeCurrentLanguage
+  // failure is logged (inside the helper) but does not short-circuit:
+  // ActivateProfile + GetActiveProfile verification below is the gate,
+  // so a language switch that already happened is never failed twice.
+  const auto attemptActivation = [manager](int attempt) noexcept {
+    RequestForegroundBanglaInput();
+    const HRESULT languageHr = ChangeCurrentLanguageToSubornoImpl();
+    if (FAILED(languageHr)) {
+      OutputDebugStringW(L"Suborno diagnostic: ChangeCurrentLanguage(0x0845) failed; "
+                         L"continuing to ActivateProfile, verification decides.\n");
+    }
+    const HRESULT hr =
+        manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
+                                 GuidProfileSuborno, nullptr, flags);
+    LogActivateProfileCall(flags, hr, attempt);
+    return hr;
+  };
+  HRESULT hr = attemptActivation(1);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  if (ActiveProfileIsSuborno(manager)) {
+    return S_OK;
+  }
+  hr = attemptActivation(2);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  return ActiveProfileIsSuborno(manager) ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+}
+
+} // namespace
+
+HRESULT ChangeCurrentLanguageToSuborno() noexcept {
+  return ChangeCurrentLanguageToSubornoImpl();
+}
+
+ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept {
+  const ComApartment com;
+  if (!com.usable()) {
+    return ActiveProfileDiagnosis::QueryFailed;
+  }
+  ProfileMgrPtr manager;
+  if (FAILED(CreateProfileMgr(manager))) {
+    return ActiveProfileDiagnosis::QueryFailed;
+  }
+  TF_INPUTPROCESSORPROFILE active{};
+  const HRESULT hr = manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
+  if (hr == S_FALSE) {
+    OutputDebugStringW(L"Suborno diagnostic: no active keyboard profile (S_FALSE).\n");
+    return ActiveProfileDiagnosis::NoActiveProfile;
+  }
+  if (hr != S_OK) {
+    OutputDebugStringW(L"Suborno diagnostic: GetActiveProfile query failed.\n");
+    return ActiveProfileDiagnosis::QueryFailed;
+  }
+  if (IsSubornoIdentity(active)) {
+    OutputDebugStringW(L"Suborno diagnostic: Suborno TIP is the active profile.\n");
+    return ActiveProfileDiagnosis::SubornoActive;
+  }
+  // Case A of the final directive: another profile (typically the US
+  // keyboard) owns this thread, so Roman output is a Windows TIP
+  // selection/default problem, not an internal layout problem.
+  std::array<wchar_t, 64> clsidText{};
+  std::array<wchar_t, 64> profileText{};
+  StringFromGUID2(active.clsid, clsidText.data(), static_cast<int>(clsidText.size()));
+  StringFromGUID2(active.guidProfile, profileText.data(), static_cast<int>(profileText.size()));
+  std::array<wchar_t, 256> message{};
+  _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+               L"Suborno diagnostic: other profile active (type=%lu "
+               L"langid=0x%04X clsid=%s "
+               L"profile=%s flags=0x%08lX).\n",
+               active.dwProfileType, active.langid, clsidText.data(), profileText.data(),
+               active.dwFlags);
+  OutputDebugStringW(message.data());
+  return ActiveProfileDiagnosis::OtherProfileActive;
+}
+
+HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
+                              bool requestForegroundActivation, bool /*refreshIfAlreadyActive*/,
+                              bool explicitUserAction) noexcept {
+  const ULONGLONG startedAt = GetTickCount64();
+  // Single-profile design: every internal layout uses GuidProfileSuborno.
+  // The layout argument is kept for call-site clarity; TSF instances reload
+  // the selected layout from HKCU on focus, on registry change, and before
+  // each keystroke, so a layout switch never cycles the profile.
   const ComApartment com;
   if (!com.usable()) {
     return com.result();
@@ -222,42 +1081,178 @@ HRESULT RefreshActiveSubornoProfile() noexcept {
     return hr;
   }
 
-  TF_INPUTPROCESSORPROFILE active{};
-  hr = manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
-  if (hr != S_OK) {
-    return hr;
-  }
-  // Another input method, or Suborno under another language: leave the
-  // session exactly as it is.
-  if (IsEqualCLSID(active.clsid, SubornoTSFCLSID) == FALSE || active.langid != TEXTSERVICE_LANGID) {
-    return S_FALSE;
+  if (!requestForegroundActivation) {
+    // Bangla mode off: diagnose only, never pull the foreground app away
+    // from its current input method and never rewrite the default item.
+    return DiagnoseActiveKeyboardProfile() == ActiveProfileDiagnosis::QueryFailed
+               ? HRESULT_FROM_WIN32(ERROR_INVALID_STATE)
+               : S_OK;
   }
 
-  // Snapshot the identity before cycling; deactivation may rewrite the
-  // profile record the values came from.
-  const LANGID langid = active.langid;
-  const CLSID clsid = active.clsid;
-  const GUID profileGuid = active.guidProfile;
+  // Final directive sequence: per-user enablement first, then the default
+  // item (state-aware no-op when Suborno already is the default, so the
+  // user's whole input configuration is not rewritten on focus changes).
+  // TF_IPPMF_FORSESSION runs here only for an explicit user action
+  // (Top Bar layout/mode selection, below); startup and foreground
+  // changes must not replace other applications' active input method.
+  // The install-moment session activation below is the other exception,
+  // once per install. OtherProfileActive is NOT
+  // automatically a failure -- the user may intentionally have selected
+  // another input method. Global session activation exists only as the
+  // separate explicit command below.
+  const bool enabledForUser = EnsureSubornoProfileEnabledForUser();
+  const bool defaultTipReady = EnsureSubornoIsDefaultTip(explicitUserAction);
+  {
+    std::array<wchar_t, 160> timing{};
+    _snwprintf_s(timing.data(), timing.size(), _TRUNCATE,
+                 L"Suborno timing: ActivateLayoutProfile explicit=%d took %llu ms.\n",
+                 explicitUserAction ? 1 : 0,
+                 static_cast<unsigned long long>(GetTickCount64() - startedAt));
+    OutputDebugStringW(timing.data());
+  }
+  if (!enabledForUser) {
+    return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+  }
+  // A non-default state on this automatic path may be the user's
+  // deliberate later choice, which is respected instead of reported as a
+  // failure. An explicit user action (layout/mode selection) is different:
+  // the user asked for Suborno, so a default that could not be ensured is
+  // a real failure and must not be hidden behind S_OK.
+  if (explicitUserAction && !defaultTipReady) {
+    return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+  }
+  if (explicitUserAction) {
+    // Explicit Top Bar layout/mode selection must also activate the
+    // 0x0845 profile for the session, not only repair the default.
+    // Proven on the user PC (2026-12-23): with the profile under
+    // 0x0845, clicking the Top Bar menu (a separate process/thread on
+    // the English layout) deactivated Suborno in Notepad -- UNADVISE,
+    // INACTIVE, then the US layout became active and typing was Roman
+    // -- because this path never re-activated the profile. Under the
+    // old 0x0409 registration Suborno shared the English language, so
+    // the missing activation was hidden. Automatic paths (startup,
+    // foreground watcher) still never session-activate, so a deliberate
+    // user default/input choice is respected there.
+    return ActivateSubornoProfileAndVerify(manager.get());
+  }
+  return S_OK;
+}
 
-  hr = manager->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, langid, clsid, profileGuid,
-                                  nullptr, TF_IPPMF_FORSESSION);
+HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept {
+  // Explicit global recovery only (see Globals.h): FORSESSION affects
+  // every thread on the current desktop and may replace other
+  // applications' active input method.
+  const ComApartment com;
+  if (!com.usable()) {
+    return com.result();
+  }
+  ProfileMgrPtr manager;
+  const HRESULT hr = CreateProfileMgr(manager);
   if (FAILED(hr)) {
     return hr;
   }
-
-  // Always come back on the single profile, even if the outgoing active
-  // profile was a legacy per-layout GUID from an old install.
-  const HRESULT activated = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, langid, clsid,
-                                                     GuidProfileSuborno, nullptr, kActivateFlags);
-  if (SUCCEEDED(activated)) {
-    return S_OK;
+  if (!EnsureSubornoProfileEnabledForUser() || !EnsureSubornoIsDefaultTip(true)) {
+    return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
   }
-  // Best effort: one more attempt so a failed refresh does not strand the
-  // user with their Suborno profile switched off. The first failure is
-  // still the one reported.
-  manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, langid, clsid, GuidProfileSuborno,
-                           nullptr, kActivateFlags);
-  return activated;
+  return ActivateSubornoProfileAndVerify(manager.get());
+}
+
+HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept {
+  // Mozc install sequence (enable -> default -> session activation),
+  // applied once per install from the first user-context Suborno.exe
+  // startup after that install -- never from the elevated installer,
+  // layout selection, mode switching, ordinary startup, or foreground
+  // handling. The installer re-arms InstallSessionActivationPending on
+  // every install, including a same-version reinstall: the version
+  // generation alone cannot be the gate, because GetActiveProfile
+  // verifies only this thread, so a consumed generation marker proved
+  // nothing about Explorer or any other app thread (the real-PC
+  // regression: marker 0x10008, default verified, mode on, yet rename
+  // and text files typed Roman and no later same-version setup ever
+  // retried). Without a pending install request, a matching generation
+  // marker means a later deliberate Win+Space choice is respected.
+  DWORD pending = 0;
+  DWORD pendingBytes = sizeof(pending);
+  const bool installPending =
+      RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"InstallSessionActivationPending",
+                   RRF_RT_REG_DWORD, nullptr, &pending, &pendingBytes) == ERROR_SUCCESS &&
+      pending != 0;
+  if (!banglaModeEnabled) {
+    OutputDebugStringW(L"Suborno diagnostic: install session activation skipped, "
+                       L"Bangla mode is off; pending request not consumed.\n");
+    return S_FALSE;
+  }
+  DWORD activated = 0;
+  DWORD bytes = sizeof(activated);
+  if (!installPending &&
+      RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"SessionActivatedGeneration",
+                   RRF_RT_REG_DWORD, nullptr, &activated, &bytes) == ERROR_SUCCESS &&
+      activated == kDefaultTipConfiguredGeneration) {
+    return S_FALSE; // No new install; respect later choices.
+  }
+  const ComApartment com;
+  if (!com.usable()) {
+    RecordDefaultTipStep(DefaultTipStep::SessionActivationFailed);
+    return com.result();
+  }
+  ProfileMgrPtr manager;
+  const HRESULT hr = CreateProfileMgr(manager);
+  if (FAILED(hr)) {
+    RecordDefaultTipStep(DefaultTipStep::SessionActivationFailed);
+    return hr;
+  }
+  // Enable, then default (non-explicit: a same-version deliberate user
+  // default is respected and session activation does not run), then the
+  // one session activation. Default verification must succeed first.
+  if (!EnsureSubornoProfileEnabledForUser() || !EnsureSubornoIsDefaultTip(false)) {
+    OutputDebugStringW(L"Suborno diagnostic: install session activation not run; "
+                       L"enable/default verification did not succeed (see "
+                       L"DefaultTipLastResult).\n");
+    if (installPending) {
+      // A deliberate same-version US default (step 4) is a user choice,
+      // not a failure to retry on every startup: consume the install
+      // request so ordinary startups stay quiet. Any other step keeps
+      // the request pending for the next startup.
+      DWORD step = 0;
+      DWORD stepBytes = sizeof(step);
+      if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipLastResult",
+                       RRF_RT_REG_DWORD, nullptr, &step, &stepBytes) == ERROR_SUCCESS &&
+          step == static_cast<DWORD>(DefaultTipStep::MarkerRespected)) {
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno",
+                           L"InstallSessionActivationPending");
+      }
+    }
+    return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+  }
+  const HRESULT activation = ActivateSubornoProfileAndVerify(manager.get());
+  if (FAILED(activation)) {
+    RecordDefaultTipStep(DefaultTipStep::SessionActivationFailed);
+    return activation;
+  }
+  const DWORD generation = kDefaultTipConfiguredGeneration;
+  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"SessionActivatedGeneration", REG_DWORD,
+                  &generation, sizeof(generation));
+  RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"InstallSessionActivationPending");
+  RecordDefaultTipStep(DefaultTipStep::Ok);
+  OutputDebugStringW(L"Suborno diagnostic: install session activation completed for "
+                     L"this install; pending request consumed.\n");
+  return S_OK;
+}
+
+HRESULT RefreshActiveSubornoProfile() noexcept {
+  // Diagnose only: no deactivate/reactivate cycle. Active instances reload
+  // configuration via RegNotifyChangeKeyValue notification marshalled to
+  // their owning TSF thread, on OnSetFocus, and before each keystroke.
+  switch (DiagnoseActiveKeyboardProfile()) {
+  case ActiveProfileDiagnosis::SubornoActive:
+    return S_OK;
+  case ActiveProfileDiagnosis::OtherProfileActive:
+  case ActiveProfileDiagnosis::NoActiveProfile:
+    return S_FALSE; // Another input method owns the session; leave it.
+  case ActiveProfileDiagnosis::QueryFailed:
+    return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+  }
+  return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
 }
 
 bool CLSIDToString(REFGUID refGUID, wchar_t *pchA, size_t cchMax) {

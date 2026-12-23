@@ -1,6 +1,6 @@
 # Building Suborno IME
 
-## 1. Windows x64 Production Build (Suborno.exe + SubornoTSF.dll + Installer)
+## 1. Windows x64 Production Build (Suborno.exe + SubornoIME.dll + Installer)
 
 ### Prerequisites (Windows 10/11 x64)
 - **Supported Visual Studio Stable Build Tools** with the C++ workload and a C++23-capable MSVC toolset (the legacy `.vcxproj` separately specifies v145).
@@ -12,7 +12,7 @@
 
 All MSVC targets use the statically linked runtime: **/MT for Release** and **/MTd for Debug**. CMake policy **CMP0091=NEW** is set before project(), and **CMAKE_MSVC_RUNTIME_LIBRARY** initializes every target consistently, including the typing engine, host application, TSF DLL, and test targets.
 
-The Windows staging step inspects both **Suborno.exe** and **SubornoTSF.dll** with **dumpbin /DEPENDENTS** and **dumpbin /IMPORTS**. The build fails if either binary imports dynamic MSVC/UCRT runtime DLLs, including release and debug variants such as MSVCP140.dll, MSVCP140D.dll, VCRUNTIME140.dll, VCRUNTIME140_1.dll, and ucrtbase.dll.
+The Windows staging step inspects both **Suborno.exe** and **SubornoIME.dll** with **dumpbin /DEPENDENTS** and **dumpbin /IMPORTS**. The build fails if either binary imports dynamic MSVC/UCRT runtime DLLs, including release and debug variants such as MSVCP140.dll, MSVCP140D.dll, VCRUNTIME140.dll, VCRUNTIME140_1.dll, and ucrtbase.dll.
 
 The installer does not install or require the Microsoft Visual C++ Redistributable for these binaries. Windows system DLLs remain normal operating-system dependencies; static CRT linking does not bundle or replace Windows itself.
 
@@ -69,4 +69,4 @@ gcovr --root . --filter 'engine/src/' --print-summary
 
 ## 3. Environment Status Note
 
-In a Linux-only container without MSVC, Windows SDK, or ISCC.exe, building Suborno.exe, SubornoTSF.dll, and Suborno-Setup-x64.exe is **BLOCKED** until executed on a Windows x64 build host or GitHub Actions windows-latest runner.
+In a Linux-only container without MSVC, Windows SDK, or ISCC.exe, building Suborno.exe, SubornoIME.dll, and Suborno-Setup-x64.exe is **BLOCKED** until executed on a Windows x64 build host or GitHub Actions windows-latest runner.
