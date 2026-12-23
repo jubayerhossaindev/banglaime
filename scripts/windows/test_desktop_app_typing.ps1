@@ -438,7 +438,7 @@ public static class SubornoPhysicalKeyboard {
     return "before=0x"+before.ToInt64().ToString("X8")+" target=0x"+target.ToInt64().ToString("X8")+
       " ok="+ok+" error="+(ok?0:error)+" after=0x"+after.ToInt64().ToString("X8");
   }
-  public static int StartNonElevated(string exe, string arguments, string stdoutPath, string stderrPath) {
+  public static int StartNonElevated(string exe, string arguments, string stdoutPath, string stderrPath, bool hidden) {
     IntPtr token = IntPtr.Zero, restricted = IntPtr.Zero;
     IntPtr adminSid = IntPtr.Zero, mediumSid = IntPtr.Zero;
     IntPtr stdinHandle = IntPtr.Zero, stdoutHandle = IntPtr.Zero, stderrHandle = IntPtr.Zero;
@@ -514,6 +514,12 @@ public static class SubornoPhysicalKeyboard {
           if(stderrHandle == new IntPtr(-1)) throw new InvalidOperationException("CreateFileW(NUL stderr) failed: "+Marshal.GetLastWin32Error());
         }
         startup.dwFlags = 0x00000100; // STARTF_USESTDHANDLES
+        if(hidden) {
+          // STARTF_USESHOWWINDOW + SW_HIDE: first window hidden, so a
+          // console/STA window cannot take the foreground (CI #1179).
+          startup.dwFlags |= 0x00000001;
+          startup.wShowWindow = 0; // SW_HIDE
+        }
         startup.hStdInput = stdinHandle;
         startup.hStdOutput = stdoutHandle;
         startup.hStdError = stderrHandle;
@@ -631,7 +637,7 @@ function Test-NeedsDeElevation {
     $out = Join-Path $env:TEMP "suborno-selftest-stdout.txt"
     Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
     $cmd = if($env:ComSpec) { $env:ComSpec } else { Join-Path $env:SystemRoot "System32\cmd.exe" }
-    $null = [SubornoPhysicalKeyboard]::StartNonElevated($cmd, '/d /c echo probe-ok', $out, '')
+    $null = [SubornoPhysicalKeyboard]::StartNonElevated($cmd, '/d /c echo probe-ok', $out, '', $false)
     for($i=0; $i -lt 40; $i++) {
       $code = [SubornoPhysicalKeyboard]::LastChildExitCode()
       if($code -ne "0x00000103") { break }
@@ -658,18 +664,26 @@ function Start-SubornoProcessUserContext {
     # notepad.exe on Windows 11/Server 2025 is a stub that forwards to
     # the packaged Notepad and exits at once; its window is found by
     # title afterwards, so an already-exited stub PID is not a failure.
-    [switch]$AllowImmediateExit
+    [switch]$AllowImmediateExit,
+    # Hidden/no-activate launch (CI #1179): activator must not take the
+    # foreground from the already-foreground target app.
+    [switch]$Hidden
   )
   $deElevate = Test-NeedsDeElevation
-  Write-Host "[CI-DIAG] launch mode: elevated=$(Test-CurrentProcessElevated) deElevate=$deElevate file=$FilePath"
+  Write-Host "[CI-DIAG] launch mode: elevated=$(Test-CurrentProcessElevated) deElevate=$deElevate hidden=$Hidden file=$FilePath"
   if(-not $deElevate) {
     $startParams = @{ FilePath = $FilePath; PassThru = $true }
     if($Arguments) { $startParams.ArgumentList = $Arguments }
-    if($RedirectStandardOutput) { $startParams.RedirectStandardOutput = $RedirectStandardOutput; $startParams.NoNewWindow = $true }
-    if($RedirectStandardError) { $startParams.RedirectStandardError = $RedirectStandardError; $startParams.NoNewWindow = $true }
+    if($RedirectStandardOutput) { $startParams.RedirectStandardOutput = $RedirectStandardOutput }
+    if($RedirectStandardError) { $startParams.RedirectStandardError = $RedirectStandardError }
+    # Start-Process: -NoNewWindow and -WindowStyle cannot be combined
+    # (Microsoft Learn). Hidden uses WindowStyle Hidden (SW_HIDE via
+    # STARTUPINFO); the normal redirected path keeps NoNewWindow.
+    if($Hidden) { $startParams.WindowStyle = 'Hidden' }
+    elseif($RedirectStandardOutput -or $RedirectStandardError) { $startParams.NoNewWindow = $true }
     return Start-Process @startParams
   }
-  $childPid = [SubornoPhysicalKeyboard]::StartNonElevated($FilePath, $Arguments, $RedirectStandardOutput, $RedirectStandardError)
+  $childPid = [SubornoPhysicalKeyboard]::StartNonElevated($FilePath, $Arguments, $RedirectStandardOutput, $RedirectStandardError, [bool]$Hidden)
   Write-Host "[CI-DIAG] non-elevated launch: $FilePath pid=$childPid (restricted token, medium integrity)"
   for($attempt=0; $attempt -lt 20; $attempt++) {
     $child = Get-Process -Id $childPid -ErrorAction SilentlyContinue
@@ -1294,16 +1308,16 @@ function Wait-ForActiveProfile(
   throw "$($Context): TSF did not confirm active profile $($Profile.Guid) within $TimeoutSeconds seconds. Last verifier result: $lastDiagnostic"
 }
 
-function Activate-Profile($p) {
+function Activate-Profile($p, [switch]$NoActivate) {
   if($UseTopbar) {
     Select-Layout-FromTopbar $p
   } else {
     Stop-ActivationHost
     Set-LayoutRegistry $p
-    $arguments = '"' + $p.Guid + '" --hold-ms 240000'
+    $arguments = '"' + $p.Guid + '"' + $(if($NoActivate){' --no-activate'}else{''}) + ' --hold-ms 240000'
     $script:ActivationHostStdout = Join-Path $env:TEMP "suborno-activator-stdout.txt"
     $script:ActivationHostStderr = Join-Path $env:TEMP "suborno-activator-stderr.txt"
-    $script:ActivationHostProcess = Start-SubornoProcessUserContext -FilePath $activator -Arguments $arguments -RedirectStandardOutput $script:ActivationHostStdout -RedirectStandardError $script:ActivationHostStderr
+    $script:ActivationHostProcess = Start-SubornoProcessUserContext -FilePath $activator -Arguments $arguments -RedirectStandardOutput $script:ActivationHostStdout -RedirectStandardError $script:ActivationHostStderr -Hidden:$NoActivate
     # Wait for the activator's own PASS line (enable -> default -> session
     # activation verified in its thread) instead of a blind 500ms sleep:
     # a failed activator used to exit unnoticed while the verifier then
@@ -1969,7 +1983,12 @@ function Test-WordPadTopbarExperiment([string]$wordPadExe) {
       # the activator (ActivateLayoutProfile, TF_IPPMF_FORPROCESS|
       # FORSESSION per Globals.cpp kActivateFlags) and passive-wait.
       Write-Host "[PROBE-TOPBAR] post-launch activator start fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) wordpadPid=$($window.Id)"
-      Activate-Profile $p
+      # CI #1179: activator pid took foreground from WordPad; the later
+      # Foreground(WordPad) transition delivered OnSetFocus(background)
+      # + Deactivate. One variable: launch activator hidden/no-activate
+      # (WS_EX_NOACTIVATE STA window, no SetFocus) so WordPad stays
+      # foreground throughout, then ready-check + ami exact unchanged.
+      Activate-Profile $p -NoActivate
       Write-TopbarProbe "after-post-launch-activator"
       # CI #1178: the post-launch activator did load the DLL in
       # WordPad (ActivateEx + InitKeyEventSink at 23:19:35), but the
@@ -1989,12 +2008,11 @@ function Test-WordPadTopbarExperiment([string]$wordPadExe) {
       }
       Write-Host "[PROBE-TOPBAR] passiveWaitEvidence=$(Test-TargetActivateExEvidence $window) elapsedSinceMenuClickMs=$([int]([DateTime]::UtcNow - $script:TopbarMenuClickUtc).TotalMilliseconds)"
       Write-TopbarProbe "passive-wait-done"
-      # No WordPad mouse click (CI #1178 Deactivate at that click):
-      # foreground once via SetForegroundWindow, then direct
-      # ready-check with diag-flush wait.
-      [SubornoPhysicalKeyboard]::Foreground($window.MainWindowHandle)
-      Start-Sleep -Milliseconds 250
-      Write-TopbarProbe "after-foreground-no-click"
+      # No WordPad mouse click and NO Foreground() call either: any
+      # foreground transition is the suspected Deactivate trigger
+      # (CI #1179). WordPad must already be foreground; ready-check
+      # fails honestly if it is not.
+      Write-TopbarProbe "after-passive-no-foreground-call"
       Write-Host "[CI-DIAG] TopBar experiment after select: wordpadPid=$($window.Id) foregroundPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) langId=0x$([SubornoPhysicalKeyboard]::CurrentLangId($window.MainWindowHandle).ToString('X4'))"
       Write-FullDiag "WordPad-topbar-after-select" $window
       Wait-TargetBanglaReady $window "WordPad" $null

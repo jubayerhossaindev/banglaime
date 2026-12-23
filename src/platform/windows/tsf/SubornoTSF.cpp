@@ -841,6 +841,13 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
                 g_isImeEnabled.load() ? "imeEnabled-true" : "imeEnabled-FALSE");
   SyncKeyboardOpenCloseCompartment();
   TraceTsfActivation("ActivateEx completed");
+  // Evidence must be observable while this thread stays active and
+  // focused: the buffer otherwise flushes only at 8 KiB, on focus loss,
+  // or on Deactivate, so a ready-check polling the diagnostic file can
+  // never see ActivateEx evidence for a healthy foreground target
+  // (CI #1178/#1179: lines appeared only together with Deactivate).
+  // Opt-in diagnostics only, once per activation, never per keystroke.
+  FlushTsfDiagnostics();
   return S_OK;
 }
 

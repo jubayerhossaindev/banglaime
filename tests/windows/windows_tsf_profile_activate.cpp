@@ -56,16 +56,23 @@ suborno::engine::LayoutId ReadLayoutFromRegistry() {
   }
 }
 
-bool ParseHoldDuration(int argc, wchar_t **argv, DWORD *holdMilliseconds) noexcept {
+bool ParseHoldDuration(int argc, wchar_t **argv, DWORD *holdMilliseconds,
+                       bool *noActivate) noexcept {
   *holdMilliseconds = 0;
-  if (argc == 2)
+  *noActivate = false;
+  int index = 2;
+  if (index < argc && std::wcscmp(argv[index], L"--no-activate") == 0) {
+    *noActivate = true;
+    ++index;
+  }
+  if (index == argc)
     return true;
-  if (argc != 4 || std::wcscmp(argv[2], L"--hold-ms") != 0)
+  if (argc - index != 2 || std::wcscmp(argv[index], L"--hold-ms") != 0)
     return false;
 
   wchar_t *end = nullptr;
-  const unsigned long parsed = std::wcstoul(argv[3], &end, 10);
-  if (end == argv[3] || *end != L'\0' || parsed < 1000UL || parsed > 300000UL) {
+  const unsigned long parsed = std::wcstoul(argv[index + 1], &end, 10);
+  if (end == argv[index + 1] || *end != L'\0' || parsed < 1000UL || parsed > 300000UL) {
     return false;
   }
   *holdMilliseconds = static_cast<DWORD>(parsed);
@@ -105,17 +112,27 @@ void PumpStaMessagesFor(DWORD durationMilliseconds) noexcept {
 // itself is unchanged and S_FALSE is still never a pass.
 struct StaWindow {
   HWND hwnd = nullptr;
-  StaWindow() noexcept {
+  // CI #1179: the activator process (pid=1120) took the foreground from
+  // WordPad (pid=952); returning foreground to WordPad then delivered
+  // OnSetFocus(background) + Deactivate in the target thread. With
+  // --no-activate the STA window is WS_EX_NOACTIVATE (a top-level window
+  // with this style cannot be activated / get focus, Microsoft Learn
+  // extended window styles) and SetFocus is skipped, so the already
+  // foreground target app stays foreground throughout activation.
+  explicit StaWindow(bool noActivate = false) noexcept {
     WNDCLASSW windowClass{};
     windowClass.lpfnWndProc = DefWindowProcW;
     windowClass.hInstance = GetModuleHandleW(nullptr);
     windowClass.lpszClassName = L"SubornoTsfProfileActivateStaWindow";
     RegisterClassW(&windowClass); // ERROR_CLASS_ALREADY_EXISTS is fine.
-    hwnd = CreateWindowExW(0, windowClass.lpszClassName, L"Suborno TSF verifier", WS_POPUP, 0, 0, 1,
-                           1, nullptr, nullptr, windowClass.hInstance, nullptr);
+    const DWORD exStyle = noActivate ? (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) : 0;
+    hwnd = CreateWindowExW(exStyle, windowClass.lpszClassName, L"Suborno TSF verifier", WS_POPUP, 0,
+                           0, 1, 1, nullptr, nullptr, windowClass.hInstance, nullptr);
     if (hwnd != nullptr) {
       ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-      SetFocus(hwnd);
+      if (!noActivate) {
+        SetFocus(hwnd);
+      }
     }
   }
   ~StaWindow() {
@@ -138,9 +155,10 @@ int wmain(int argc, wchar_t **argv) {
              << std::endl;
   const bool verifyActiveProfile = argc == 3 && std::wcscmp(argv[1], L"--verify-active") == 0;
   DWORD holdMilliseconds = 0;
-  if (!verifyActiveProfile && !ParseHoldDuration(argc, argv, &holdMilliseconds)) {
+  bool noActivate = false;
+  if (!verifyActiveProfile && !ParseHoldDuration(argc, argv, &holdMilliseconds, &noActivate)) {
     std::wcerr << L"Usage: SubornoTsfProfileActivate.exe {PROFILE-GUID} "
-                  L"[--hold-ms 1000..300000]\n"
+                  L"[--no-activate] [--hold-ms 1000..300000]\n"
                << L"       SubornoTsfProfileActivate.exe --verify-active "
                   L"{PROFILE-GUID}\n";
     return 2;
@@ -289,9 +307,15 @@ int wmain(int argc, wchar_t **argv) {
   // Explicit user action, mirroring a Top Bar layout click: a current
   // marker must not block default repair here (WordPad CI leg: verifier
   // saw the plain US layout, type=0x2, because this call was non-explicit).
-  const StaWindow staWindow;
+  const StaWindow staWindow(noActivate);
+  DWORD foregroundPid = 0;
+  if (HWND foreground = GetForegroundWindow()) {
+    GetWindowThreadProcessId(foreground, &foregroundPid);
+  }
   std::wcout << L"[DIAG] activator window hwnd=0x" << std::hex
-             << reinterpret_cast<uintptr_t>(staWindow.hwnd) << std::dec << L"\n"
+             << reinterpret_cast<uintptr_t>(staWindow.hwnd) << std::dec << L" noActivate="
+             << (noActivate ? 1 : 0) << L" foregroundPid=" << foregroundPid << L" activatorPid="
+             << GetCurrentProcessId() << L"\n"
              << std::flush;
   PumpStaMessagesFor(250);
   // Explicit activation sequence: switch the current input language to
