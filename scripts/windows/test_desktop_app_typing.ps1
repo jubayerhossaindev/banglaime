@@ -386,13 +386,18 @@ public static class SubornoPhysicalKeyboard {
     IntPtr adminSid = IntPtr.Zero, mediumSid = IntPtr.Zero;
     IntPtr stdoutHandle = IntPtr.Zero, stderrHandle = IntPtr.Zero;
     try {
-      // TOKEN_ASSIGN_PRIMARY|TOKEN_DUPLICATE|TOKEN_QUERY|
-      // TOKEN_ADJUST_PRIVILEGES|TOKEN_ADJUST_DEFAULT. The last one
-      // (0x0080) is required by SetTokenInformation(TokenIntegrityLevel)
-      // below; without it CI failed with ERROR_ACCESS_DENIED (5) on
-      // 2026-12-23. CreateRestrictedToken's new handle carries the
+      // TOKEN_ASSIGN_PRIMARY|TOKEN_DUPLICATE|TOKEN_IMPERSONATE|
+      // TOKEN_QUERY|TOKEN_ADJUST_PRIVILEGES|TOKEN_ADJUST_DEFAULT|
+      // TOKEN_ADJUST_SESSIONID: the full basic set for
+      // CreateProcessWithTokenW plus the two adjust rights below.
+      // ADJUST_DEFAULT (0x0080) is required by
+      // SetTokenInformation(TokenIntegrityLevel) below; ADJUST_SESSIONID
+      // (0x0100) is required by CreateProcessWithTokenW: Secondary Logon
+      // adjusts session id/default DACL; without it CI failed there with
+      // ERROR_ACCESS_DENIED (5) on 2026-12-24; without ADJUST_DEFAULT
+      // CI failed earlier at SetTokenInformation on 2026-12-23. CreateRestrictedToken's new handle carries the
       // access granted here, so it must be requested up front.
-      if(!OpenProcessToken(GetCurrentProcess(), 0x0001|0x0002|0x0008|0x0020|0x0080, out token))
+      if(!OpenProcessToken(GetCurrentProcess(), 0x0001|0x0002|0x0004|0x0008|0x0020|0x0080|0x0100, out token))
         throw new InvalidOperationException("OpenProcessToken failed: "+Marshal.GetLastWin32Error());
       // CreateProcessWithTokenW requires SE_IMPERSONATE_NAME (Microsoft
       // Learn); an elevated admin token holds it, unlike
@@ -534,7 +539,11 @@ function Start-SubornoProcessUserContext {
     [Parameter(Mandatory=$true)][string]$FilePath,
     [string]$Arguments = "",
     [string]$RedirectStandardOutput = "",
-    [string]$RedirectStandardError = ""
+    [string]$RedirectStandardError = "",
+    # notepad.exe on Windows 11/Server 2025 is a stub that forwards to
+    # the packaged Notepad and exits at once; its window is found by
+    # title afterwards, so an already-exited stub PID is not a failure.
+    [switch]$AllowImmediateExit
   )
   if(-not (Test-CurrentProcessElevated)) {
     $startParams = @{ FilePath = $FilePath; PassThru = $true }
@@ -549,6 +558,10 @@ function Start-SubornoProcessUserContext {
     $child = Get-Process -Id $childPid -ErrorAction SilentlyContinue
     if($child) { return $child }
     Start-Sleep -Milliseconds 100
+  }
+  if($AllowImmediateExit) {
+    Write-Host "[CI-DIAG] non-elevated launch stub exited immediately (expected for notepad.exe): $FilePath pid=$childPid"
+    return $null
   }
   throw "Non-elevated child $FilePath pid=$childPid exited before it could be tracked."
 }
@@ -1232,7 +1245,7 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
 
   try {
     Write-TopbarProgress "$Label .txt test: opening a new file and sending real keys."
-    $null = Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
+    $null = Start-SubornoProcessUserContext -FilePath $exe -Arguments ([char]34 + $file + [char]34) -AllowImmediateExit
     $windowDeadline = [DateTime]::UtcNow.AddSeconds(20)
     do {
       $window = Get-Process notepad -ErrorAction SilentlyContinue |
@@ -1306,7 +1319,7 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
     }
 
     Write-TopbarProgress "$Label .txt test: reopening the saved file for editor readback."
-    $null = Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
+    $null = Start-SubornoProcessUserContext -FilePath $exe -Arguments ([char]34 + $file + [char]34) -AllowImmediateExit
     $window = $null
     $reopenDeadline = [DateTime]::UtcNow.AddSeconds(20)
     do {
@@ -1454,7 +1467,14 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
     [Environment]::SetEnvironmentVariable("SUBORNO_TSF_DIAGNOSTICS",$script:TsfDiagnosticsPath,"Process")
     [IO.File]::WriteAllText($script:TsfDiagnosticsPath,"")
-    $null=Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
+    # Activate BEFORE fresh Notepad starts (same proven pattern as
+    # WordPad): this leg previously never called Activate-Profile, so in
+    # activator-only CI mode no default/session activation had run when
+    # Notepad opened, the DLL never loaded in its thread
+    # (tsfDiagTotalLines=0, 2026-12-24) and Wait-TargetBanglaReady timed
+    # out. KeepCurrentProfile legs already activated once by design.
+    if(!$KeepCurrentProfile){Activate-Profile $p}
+    $null=Start-SubornoProcessUserContext -FilePath $exe -Arguments ([char]34 + $file + [char]34) -AllowImmediateExit
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
     do {
       $window=Get-Process notepad -ErrorAction SilentlyContinue |
