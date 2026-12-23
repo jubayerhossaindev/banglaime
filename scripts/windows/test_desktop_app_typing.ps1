@@ -239,11 +239,24 @@ public static class SubornoPhysicalKeyboard {
       if(attached) AttachThreadInput(selfTid,tid,false);
     }
     if(!posted) throw new InvalidOperationException("WM_INPUTLANGCHANGEREQUEST to focused child failed: "+postError);
+    bool winSpace=false;
     for(int i=0;i<40;i++){ Thread.Sleep(100);
       long cur=GetKeyboardLayout(tid).ToInt64();
-      if((cur & 0xFFFF)==0x0845) return "pid="+pid+" tid="+tid+" focus=0x"+focus.ToInt64().ToString("X")+" attach="+attached+" attachError="+attachError+" hkl=0x04090845 layouts:"+seen+" before=0x"+before.ToString("X8")+" current=0x"+cur.ToString("X8")+" HKL-VERIFIED";
+      // Proven fallback: WM_INPUTLANGCHANGEREQUEST+AttachThreadInput left
+      // CI WordPad at 0x0409 (2026-12-23). Win+Space is the system switch
+      // (exactly what a user presses); send it once, only while target is
+      // foreground and still English, so it can never toggle Bangla off.
+      if(i==10 && !winSpace && (cur & 0xFFFF)==0x0409 &&
+         GetWindowProcessId(GetForegroundWindow())==(int)pid){
+        winSpace=true;
+        keybd_event(0x5B,0,0,UIntPtr.Zero); Thread.Sleep(50);
+        keybd_event(0x20,0,0,UIntPtr.Zero); Thread.Sleep(50);
+        keybd_event(0x20,0,2,UIntPtr.Zero); Thread.Sleep(50);
+        keybd_event(0x5B,0,2,UIntPtr.Zero);
+      }
+      if((cur & 0xFFFF)==0x0845) return "pid="+pid+" tid="+tid+" focus=0x"+focus.ToInt64().ToString("X")+" attach="+attached+" attachError="+attachError+" hkl=0x04090845 layouts:"+seen+" before=0x"+before.ToString("X8")+" current=0x"+cur.ToString("X8")+" winSpace="+winSpace+" HKL-VERIFIED";
     }
-    return "pid="+pid+" tid="+tid+" focus=0x"+focus.ToInt64().ToString("X")+" attach="+attached+" attachError="+attachError+" hkl=0x04090845 layouts:"+seen+" before=0x"+before.ToString("X8")+" current=0x"+GetKeyboardLayout(tid).ToInt64().ToString("X8")+" TIMEOUT";
+    return "pid="+pid+" tid="+tid+" focus=0x"+focus.ToInt64().ToString("X")+" attach="+attached+" attachError="+attachError+" hkl=0x04090845 layouts:"+seen+" before=0x"+before.ToString("X8")+" current=0x"+GetKeyboardLayout(tid).ToInt64().ToString("X8")+" winSpace="+winSpace+" TIMEOUT";
   }
   [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern uint RegisterWindowMessageW(string name);
   [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SendNotifyMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
@@ -1195,7 +1208,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
     $fg=[SubornoPhysicalKeyboard]::GetForegroundProcessId()
     $lang=[SubornoPhysicalKeyboard]::CurrentLangId($Window.MainWindowHandle)
-    $evidence=$true
+    $evidence=$false # missing diag file = DLL not yet active in target; never send keys
     if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)){
       $lines=@(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue | Where-Object { $_ -like "*pid=$($Window.Id) *" })
       $lastActivate=-1; $lastDeactivate=-1
@@ -1232,6 +1245,8 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     $script:TsfDiagnosticsPath = Join-Path $env:RUNNER_TEMP "suborno-tsf-diagnostics.log"
     Remove-Item -LiteralPath $script:TsfDiagnosticsPath -Force -ErrorAction SilentlyContinue
     $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
+    [Environment]::SetEnvironmentVariable("SUBORNO_TSF_DIAGNOSTICS",$script:TsfDiagnosticsPath,"Process")
+    [IO.File]::WriteAllText($script:TsfDiagnosticsPath,"")
     $null=Start-Process -FilePath $exe -ArgumentList ([char]34 + $file + [char]34)
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
     do {
@@ -1460,6 +1475,8 @@ function Test-WordPad([string]$wordPadExe) {
     $script:TsfDiagnosticsPath = Join-Path $env:RUNNER_TEMP "suborno-tsf-diagnostics.log"
     Remove-Item -LiteralPath $script:TsfDiagnosticsPath -Force -ErrorAction SilentlyContinue
     $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
+    [Environment]::SetEnvironmentVariable("SUBORNO_TSF_DIAGNOSTICS",$script:TsfDiagnosticsPath,"Process")
+    [IO.File]::WriteAllText($script:TsfDiagnosticsPath,"")
     $startedAt=Get-Date
     $startedProcess=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34) -PassThru
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
