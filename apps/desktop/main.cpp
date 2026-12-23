@@ -15,6 +15,8 @@
 #include <shellapi.h> // NOLINT(build/include_order)
 
 #include <algorithm>
+#include <array>
+#include <cwchar>
 #include <memory>
 #include <string>
 #include <vector>
@@ -904,6 +906,25 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
 
   if (cmdLine == L"--quit") {
     return RequestApplicationShutdown();
+  }
+
+  if (cmdLine == L"--provision-input") {
+    // Installer provisioning, run by Inno Setup with runasoriginaluser
+    // even for silent installs (no skipifsilent/postinstall barrier):
+    // in the original user's context, enable the profile, always
+    // InstallLayoutOrTip + SetDefaultLayoutOrTip, switch the current
+    // language to 0x0845 and ActivateProfile-verify, then exit. This
+    // must never run elevated (HKCU/input configuration would land on
+    // the admin account) and never starts the Top Bar host.
+    const HRESULT provisionResult = suborno::tsf::ActivateSubornoForWholeDesktopExplicitly();
+    std::array<wchar_t, 192> message{};
+    _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+                 L"Suborno P0DIAG --provision-input hr=0x%08lX pid=%lu tid=%lu\n",
+                 static_cast<unsigned long>(provisionResult),
+                 static_cast<unsigned long>(GetCurrentProcessId()),
+                 static_cast<unsigned long>(GetCurrentThreadId()));
+    OutputDebugStringW(message.data());
+    return SUCCEEDED(provisionResult) ? 0 : 1;
   }
 
   if (cmdLine == L"--activate-suborno-whole-desktop") {

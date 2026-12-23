@@ -98,6 +98,16 @@ Name: "{autodesktop}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; Tasks: des
 
 
 [Run]
+; Input provisioning runs on EVERY install, including /VERYSILENT: no
+; postinstall checkbox and no skipifsilent barrier, and
+; runasoriginaluser so enable/default/language state lands in the
+; original user's HKCU/input configuration, never the elevated admin
+; account. It waits for --provision-input to finish (enable + always
+; InstallLayoutOrTip/SetDefaultLayoutOrTip + ChangeCurrentLanguage
+; 0x0845 + ActivateProfile verify, then exit; no Top Bar host). This
+; entry runs after ssPostInstall TSF registration. The interactive
+; launch below keeps its postinstall/skipifsilent behaviour.
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--provision-input"; StatusMsg: "Provisioning Bangla input..."; Flags: waituntilterminated runasoriginaluser
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
 

@@ -333,7 +333,6 @@ function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
   if($null -eq $showStatus) {
     if($AllowAbsent) {
       $report.Add("[BLOCKED] Language bar indicator: ShowStatus is absent and no desktop host ran to apply the consented Hidden default; explicit non-Hidden values would still fail.")
-      Write-Warning "BLOCKED: language bar ShowStatus absent in activator-only mode."
       return
     }
     throw "Language bar indicator default was not applied: HKCU\Software\Microsoft\CTF\LangBar ShowStatus is absent, expected 3 (Hidden)."
@@ -432,8 +431,10 @@ function Start-SubornoTopbarHost {
   if(-not $UseTopbar){return}
 
   # This is a clean, freshly installed CI job. The installer is invoked with
-  # /VERYSILENT and its postinstall launch is explicitly skipped, so there is
-  # no Suborno instance to stop here. Avoid spawning a separate --quit process:
+  # /VERYSILENT: its postinstall launch is skipped, but the
+  # --provision-input Run entry (runasoriginaluser, no skipifsilent) has
+  # already run and exited, so there is no Suborno instance to stop here.
+  # Avoid spawning a separate --quit process:
   # RequestApplicationShutdown can wait on an existing UI thread indefinitely.
   $existingUntil = [DateTime]::UtcNow.AddSeconds(10)
   do {
@@ -592,8 +593,13 @@ function Select-Layout-FromTopbar($p) {
   }
 
   Start-Sleep -Milliseconds 500
-  Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
-  Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
+  Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), retrying up to 20 seconds."
+  # Retry the read-only verifier: the session profile change is
+  # delivered asynchronously, so a single fresh-process query can still
+  # report the US layout right after the menu closes. Wait-ForActiveProfile
+  # retries until its deadline and still throws on timeout; the exact
+  # identity check inside the verifier is unchanged.
+  Wait-ForActiveProfile -Profile $p -Context "read-only TSF verification for $($p.Name)" -TimeoutSeconds 20
   Assert-LayoutRegistry $p
   $report.Add("[PASS] English-to-Bangla activation persisted ImeEnabled=1 and CurrentLayout=$($p.LayoutId) after selecting $($p.Name).")
   $report.Add("[PASS] TSF read-only query confirmed active profile: $($p.Name).")
@@ -659,7 +665,10 @@ function Wait-ForActiveProfile(
     throw "$($Context): the read-only TSF profile verifier path is unavailable."
   }
 
+  $attempt = 0
   while([DateTime]::UtcNow -lt $deadline) {
+    $attempt++
+    Write-TopbarProgress "$($Context): verifier attempt $attempt (deadline $($TimeoutSeconds)s)."
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
     $startInfo.FileName = $verifierPath
     $startInfo.Arguments = '--verify-active "' + $Profile.Guid + '"'
@@ -678,7 +687,9 @@ function Wait-ForActiveProfile(
         1,
         ($deadline - [DateTime]::UtcNow).TotalMilliseconds
       )
-      $waitMilliseconds = [int][Math]::Min(3000, $remainingMilliseconds)
+      # The verifier itself pumps messages and retries its exact-identity
+      # query for up to ~4.25s, so one attempt needs a longer bound.
+      $waitMilliseconds = [int][Math]::Min(8000, $remainingMilliseconds)
       if(-not $verificationProcess.WaitForExit($waitMilliseconds)) {
         try { $verificationProcess.Kill() } catch {}
         $null = $verificationProcess.WaitForExit(1000)
@@ -692,6 +703,7 @@ function Wait-ForActiveProfile(
           return
         }
         $lastDiagnostic = "exit=$exitCode; stdout='$stdout'; stderr='$stderr'"
+        Write-TopbarProgress "$($Context): verifier attempt $attempt not confirmed yet: $lastDiagnostic"
       }
     } finally {
       $verificationProcess.Dispose()
@@ -1237,7 +1249,6 @@ function Read-WordPadDocumentText([string]$path) {
 function Test-WordPad([string]$wordPadExe) {
   if(!$wordPadExe){
     $report.Add("[BLOCKED] WordPad - wordpad.exe is not installed on this Windows runner.")
-    Write-Warning "BLOCKED: WordPad is not installed on this Windows runner."
     return "BLOCKED"
   }
   foreach($p in @($profiles) + @(Get-FullSentenceProfiles $profiles)) {
@@ -1346,7 +1357,6 @@ function Test-VSCode(
 ) {
   if(!$CodeExe){
     $report.Add("[BLOCKED] VS Code - Code.exe is not installed on this runner.")
-    Write-Warning "BLOCKED: Visual Studio Code is not installed."
     return "BLOCKED"
   }
 
@@ -1435,7 +1445,6 @@ function Test-WindowsTerminal(
 ) {
   if(!$TerminalExe){
     $report.Add("[BLOCKED] Windows Terminal - wt.exe is not installed or registered for this user.")
-    Write-Warning "BLOCKED: Windows Terminal is not installed for this user."
     return "BLOCKED"
   }
 
@@ -1608,7 +1617,6 @@ function Test-PerAppForegroundActivation {
   # immediately before Notepad opened.
   if(-not $UseTopbar) {
     $report.Add("[BLOCKED] Per-app foreground activation requires the desktop host (-UseTopbar); activator-only mode has no foreground watcher.")
-    Write-Warning "BLOCKED: per-app foreground activation needs -UseTopbar."
     return "BLOCKED"
   }
   $wordPadExe = Find-WordPadExe
@@ -1645,7 +1653,6 @@ function Test-PerAppForegroundActivation {
       }
     } catch {
       $report.Add("[BLOCKED] Per-app foreground activation: could not enable per-app input via SPI_SETTHREADLOCALINPUTSETTINGS: $($_.Exception.Message)")
-      Write-Warning "BLOCKED: per-app input could not be enabled: $($_.Exception.Message)"
       return "BLOCKED"
     }
     $report.Add("[PASS] Per-app input enabled via SPI_SETTHREADLOCALINPUTSETTINGS (persisted in UserPreferencesMask).")
@@ -2200,7 +2207,6 @@ function Find-WordExe {
 function Test-Word([string]$wordExe) {
   if(!$wordExe){
     $report.Add("[BLOCKED] Microsoft Word Desktop - WINWORD.EXE not installed on GitHub-hosted runner.")
-    Write-Warning "BLOCKED: Microsoft Word Desktop is not installed on this runner."
     return "BLOCKED"
   }
   $word=$null
@@ -2398,7 +2404,6 @@ try {
     $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
     throw "Windows Terminal typing or session-wide cross-app layout retention failed. sessionStatus=$sessionStatus sessionFailure='$sessionFailure' terminalStatus=$terminalStatus terminalFailure='$terminalFailure'"
   }
-  if($wordStatus -ne "PASS"){Write-Warning "BLOCKED: Microsoft Word Desktop is unavailable; a runner with Office is required for that test."}
   if($UseTopbar) {
     $report.Add("[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal.")
   }

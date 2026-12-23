@@ -112,6 +112,16 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
 // install-moment once-per-install activation is the separate function
 // below.
 HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept;
+// Switch the calling thread's current input language to Bangla (0x0845)
+// with ITfInputProcessorProfiles::ChangeCurrentLanguage and log the
+// HRESULT (plus GetCurrentLanguage before/after) via OutputDebugString.
+// Explicit activation calls this immediately before ActivateProfile:
+// without it, a thread whose current language is English (0x0409) can
+// keep the US layout active (type 0x2) even though the 0x0845 profile is
+// registered, enabled and default -- the CI E2E fresh-thread failure.
+// The HRESULT is diagnostic; GetActiveProfile verification after
+// ActivateProfile remains the acceptance gate.
+HRESULT ChangeCurrentLanguageToSuborno() noexcept;
 // Install-moment session activation (Mozc enable -> default -> session
 // activation), once per install: the installer re-arms
 // InstallSessionActivationPending on every install (same version too),

@@ -232,6 +232,12 @@ enum class DefaultTipStep : DWORD {
   PreservationFailed = 12,
   ReadbackNotDefault = 13,
   SessionActivationFailed = 14,
+  // Intermediate explicit-path steps: recorded before each call so a
+  // process that dies mid-sequence still leaves where it stopped in
+  // DefaultTipLastResult. A completed sequence overwrites them with 0
+  // (Ok) or the specific failure step above.
+  InstallStarted = 15,
+  SetDefaultStarted = 16,
 };
 
 void RecordDefaultTipStep(DefaultTipStep step) noexcept {
@@ -585,12 +591,38 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
       return false; // Respect the user's later choice; not an error to repair.
     }
   }
-  if (!isDefault) {
+  // Explicit user action always runs InstallLayoutOrTip +
+  // SetDefaultLayoutOrTip, even when enumeration already shows Suborno
+  // as LOT_DEFAULT: on the CI runner that state coexisted with a fresh
+  // thread starting on the US layout (type 0x2, LANGID 0x0409), so the
+  // enumerated default alone is not proof the per-user input
+  // configuration was actually applied. Re-running the documented
+  // single-item install + set-default is idempotent. Automatic paths
+  // keep the state-aware no-op above (no rewrite on focus changes, and
+  // a deliberate later user default is respected via the marker).
+  if (!isDefault || explicitUserAction) {
+    OutputDebugStringW(explicitUserAction
+                           ? L"Suborno diagnostic: explicit default-TIP path; always "
+                             L"InstallLayoutOrTip + SetDefaultLayoutOrTip.\n"
+                           : L"Suborno diagnostic: automatic default-TIP repair.\n");
+    // The verified-default state must be re-earned by the readback
+    // below; otherwise a failed explicit re-install would still fall
+    // through to step 0 (Ok) on the stale enumeration.
+    isDefault = false;
     const std::optional<std::vector<LayoutOrTipProfile>> verified =
         VerifiedEnabledProfiles(profiles);
-    if (!verified.has_value()) {
+    const std::vector<LayoutOrTipProfile> verifiedProfiles =
+        verified.has_value() ? *verified : std::vector<LayoutOrTipProfile>{};
+    if (!verified.has_value() && !explicitUserAction) {
       RecordDefaultTipStep(DefaultTipStep::VerifiedProfilesFailed);
     } else {
+      if (!verified.has_value()) {
+        // Explicit path: preservation capture is best-effort (below);
+        // an unverifiable enumeration must not block the documented
+        // install/set-default the user explicitly asked for.
+        OutputDebugStringW(L"Suborno diagnostic: verified-profile enumeration failed; "
+                           L"explicit install/set-default continues.\n");
+      }
       // Capture is best-effort bookkeeping for uninstall restore; it
       // must never gate the Mozc enable -> default sequence. Mozc does
       // not capture a complete configuration before installing/setting
@@ -600,11 +632,13 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
       // (CaptureConfigurationFailed) aborted before InstallLayoutOrTip
       // ever ran, so Suborno never became default. Preservation of
       // every verified item is still checked after the rewrite below.
-      if (!CapturePreviousInputConfiguration(*verified)) {
+      if (!SubornoIsAlreadyDefaultTip(profiles) &&
+          !CapturePreviousInputConfiguration(verifiedProfiles)) {
         OutputDebugStringW(L"Suborno diagnostic: previous-configuration capture failed; "
                            L"continuing with enable/default (step 6 is not fatal).\n");
       }
-      if (!CapturePreviousDefaultInputMethod(*verified)) {
+      if (!SubornoIsAlreadyDefaultTip(profiles) &&
+          !CapturePreviousDefaultInputMethod(verifiedProfiles)) {
         OutputDebugStringW(L"Suborno diagnostic: previous-default capture failed; "
                            L"continuing with enable/default (step 7 is not fatal).\n");
       }
@@ -626,7 +660,8 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
                                          TEXTSERVICE_LANGID, clsidText.data(),
                                          profileText.data())) <= 0) {
         RecordDefaultTipStep(DefaultTipStep::GuidFormatFailed);
-      } else if (installLayoutOrTip(tip.data(), 0) == FALSE) {
+      } else if ((RecordDefaultTipStep(DefaultTipStep::InstallStarted),
+                  installLayoutOrTip(tip.data(), 0)) == FALSE) {
         // Single-item install (the Mozc sequence): passing a rebuilt
         // complete list lets one unformattable or stale enumerated item
         // fail the whole call on consumer Windows, which is exactly the
@@ -636,25 +671,27 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
         // is verified below and any dropped item is re-installed
         // individually before the default is re-confirmed.
         RecordDefaultTipStep(DefaultTipStep::InstallFailed);
-      } else if (setDefaultLayoutOrTip(tip.data(), 0) == FALSE) {
+      } else if ((RecordDefaultTipStep(DefaultTipStep::SetDefaultStarted),
+                  setDefaultLayoutOrTip(tip.data(), 0)) == FALSE) {
         RecordDefaultTipStep(DefaultTipStep::SetDefaultFailed);
       } else {
-        const auto droppedItems = [&verified](const std::vector<LayoutOrTipProfile> &after) {
-          std::vector<LayoutOrTipProfile> dropped;
-          for (const LayoutOrTipProfile &before : *verified) {
-            bool present = false;
-            for (const LayoutOrTipProfile &now : after) {
-              if (SameLayoutOrTipItem(before, now) && (now.dwFlags & kLotDisabled) == 0) {
-                present = true;
-                break;
+        const auto droppedItems =
+            [&verifiedProfiles](const std::vector<LayoutOrTipProfile> &after) {
+              std::vector<LayoutOrTipProfile> dropped;
+              for (const LayoutOrTipProfile &before : verifiedProfiles) {
+                bool present = false;
+                for (const LayoutOrTipProfile &now : after) {
+                  if (SameLayoutOrTipItem(before, now) && (now.dwFlags & kLotDisabled) == 0) {
+                    present = true;
+                    break;
+                  }
+                }
+                if (!present) {
+                  dropped.push_back(before);
+                }
               }
-            }
-            if (!present) {
-              dropped.push_back(before);
-            }
-          }
-          return dropped;
-        };
+              return dropped;
+            };
         // Independent readback: an InstallLayoutOrTip TRUE alone is not
         // acceptance. The LOT_DEFAULT entry must be the exact Suborno
         // identity and every verified item must still be present.
@@ -825,6 +862,54 @@ void LogActivateProfileCall(DWORD flags, HRESULT hr, int attempt) noexcept {
   OutputDebugStringW(message.data());
 }
 
+// Switch the calling thread's current input language to 0x0845 before
+// ActivateProfile (see Globals.h). Logged with the language before and
+// after, so a CI/PC trace shows whether the thread actually left
+// English (0x0409) or ChangeCurrentLanguage itself failed.
+HRESULT ChangeCurrentLanguageToSubornoImpl() noexcept {
+  const ComApartment com;
+  if (!com.usable()) {
+    std::array<wchar_t, 192> message{};
+    _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+                 L"Suborno P0DIAG ChangeCurrentLanguage langid=0x%04X hr=0x%08lX "
+                 L"(COM apartment unavailable) pid=%lu tid=%lu tick=%llu\n",
+                 TEXTSERVICE_LANGID, static_cast<unsigned long>(com.result()),
+                 static_cast<unsigned long>(GetCurrentProcessId()),
+                 static_cast<unsigned long>(GetCurrentThreadId()),
+                 static_cast<unsigned long long>(GetTickCount64()));
+    OutputDebugStringW(message.data());
+    return com.result();
+  }
+  ITfInputProcessorProfiles *profiles = nullptr;
+  HRESULT hr =
+      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                       IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&profiles));
+  LANGID before = 0;
+  LANGID after = 0;
+  HRESULT beforeHr = E_UNEXPECTED;
+  HRESULT afterHr = E_UNEXPECTED;
+  if (SUCCEEDED(hr) && profiles != nullptr) {
+    beforeHr = profiles->GetCurrentLanguage(&before);
+    hr = profiles->ChangeCurrentLanguage(TEXTSERVICE_LANGID);
+    afterHr = profiles->GetCurrentLanguage(&after);
+    profiles->Release();
+  } else if (SUCCEEDED(hr)) {
+    hr = E_UNEXPECTED;
+  }
+  std::array<wchar_t, 320> message{};
+  _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+               L"Suborno P0DIAG ChangeCurrentLanguage langid=0x%04X hr=0x%08lX "
+               L"before=0x%04X beforeHr=0x%08lX after=0x%04X afterHr=0x%08lX "
+               L"pid=%lu tid=%lu tick=%llu\n",
+               TEXTSERVICE_LANGID, static_cast<unsigned long>(hr), before,
+               static_cast<unsigned long>(beforeHr), after, static_cast<unsigned long>(afterHr),
+               static_cast<unsigned long>(GetCurrentProcessId()),
+               static_cast<unsigned long>(GetCurrentThreadId()),
+               static_cast<unsigned long long>(GetTickCount64()));
+  OutputDebugStringW(message.data());
+  return hr;
+}
+
 HRESULT
 ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
   const LANGID currentLangId =
@@ -841,18 +926,31 @@ ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
                  currentLangId, TEXTSERVICE_LANGID);
     OutputDebugStringW(message.data());
   }
-  HRESULT hr = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
-                                        SubornoTSFCLSID, GuidProfileSuborno, nullptr, flags);
-  LogActivateProfileCall(flags, hr, 1);
+  // Every explicit attempt first switches the current input language
+  // to 0x0845, then activates the profile. A ChangeCurrentLanguage
+  // failure is logged (inside the helper) but does not short-circuit:
+  // ActivateProfile + GetActiveProfile verification below is the gate,
+  // so a language switch that already happened is never failed twice.
+  const auto attemptActivation = [manager](int attempt) noexcept {
+    const HRESULT languageHr = ChangeCurrentLanguageToSubornoImpl();
+    if (FAILED(languageHr)) {
+      OutputDebugStringW(L"Suborno diagnostic: ChangeCurrentLanguage(0x0845) failed; "
+                         L"continuing to ActivateProfile, verification decides.\n");
+    }
+    const HRESULT hr =
+        manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
+                                 GuidProfileSuborno, nullptr, flags);
+    LogActivateProfileCall(flags, hr, attempt);
+    return hr;
+  };
+  HRESULT hr = attemptActivation(1);
   if (FAILED(hr)) {
     return hr;
   }
   if (ActiveProfileIsSuborno(manager)) {
     return S_OK;
   }
-  hr = manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
-                                GuidProfileSuborno, nullptr, flags);
-  LogActivateProfileCall(flags, hr, 2);
+  hr = attemptActivation(2);
   if (FAILED(hr)) {
     return hr;
   }
@@ -860,6 +958,10 @@ ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
 }
 
 } // namespace
+
+HRESULT ChangeCurrentLanguageToSuborno() noexcept {
+  return ChangeCurrentLanguageToSubornoImpl();
+}
 
 ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept {
   const ComApartment com;

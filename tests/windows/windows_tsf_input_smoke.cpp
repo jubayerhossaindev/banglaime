@@ -280,6 +280,11 @@ bool RunLayoutTest(HWND hostWindow, HWND editControl, HKL keyboardLayout,
   profileManager->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
                                     suborno::tsf::SubornoTSFCLSID, suborno::tsf::GuidProfileSuborno,
                                     nullptr, TF_IPPMF_FORPROCESS);
+  // Switch the current input language to 0x0845 first (logged inside);
+  // ActivateProfile verification below remains the gate.
+  const HRESULT languageResult = suborno::tsf::ChangeCurrentLanguageToSuborno();
+  std::cerr << "[DIAG] ChangeCurrentLanguage(0x0845) HRESULT=0x" << std::hex
+            << static_cast<unsigned long>(languageResult) << std::dec << '\n';
   const HRESULT activationResult = profileManager->ActivateProfile(
       TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, suborno::tsf::SubornoTSFCLSID,
       suborno::tsf::GuidProfileSuborno, nullptr, TF_IPPMF_FORPROCESS | TF_IPPMF_FORSESSION);
