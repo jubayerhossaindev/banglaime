@@ -260,6 +260,25 @@ public static class SubornoPhysicalKeyboard {
     }
     return "pid="+pid+" tid="+tid+" focus=0x"+focus.ToInt64().ToString("X")+" attach="+attached+" attachError="+attachError+" hkl=0x04090845 layouts:"+seen+" before=0x"+before.ToString("X8")+" current=0x"+GetKeyboardLayout(tid).ToInt64().ToString("X8")+" winSpace="+winSpace+" TIMEOUT";
   }
+  // Message-only variant for the TopBar experiment (CI #1176): post
+  // WM_INPUTLANGCHANGEREQUEST (0x0050, wParam=INPUTLANGCHANGE_SYSCHARSET,
+  // lParam=0x0845 HKL) to the target thread's focused child and return
+  // immediately. No AttachThreadInput/SetFocus/Win+Space confounds;
+  // caller passive-waits for target-thread ActivateEx evidence.
+  public static string PostBanglaInputRequest(IntPtr hwnd) {
+    if(hwnd==IntPtr.Zero) throw new InvalidOperationException("target HWND is zero");
+    uint pid; uint tid=GetWindowThreadProcessId(hwnd,out pid);
+    GUITHREADINFO gti=new GUITHREADINFO(); gti.cbSize=Marshal.SizeOf(gti);
+    bool gtiOk=GetGUIThreadInfo(tid,ref gti);
+    IntPtr focus=gtiOk?gti.hwndFocus:IntPtr.Zero;
+    if(focus==IntPtr.Zero) focus=hwnd;
+    long before=GetKeyboardLayout(tid).ToInt64();
+    bool posted=PostMessage(focus,0x0050,new IntPtr(1),new IntPtr(0x04090845));
+    int error=posted?0:Marshal.GetLastWin32Error();
+    return "pid="+pid+" tid="+tid+" focus=0x"+focus.ToInt64().ToString("X")+
+      " gtiOk="+gtiOk+" posted="+posted+" error="+error+
+      " hkl=0x04090845 before=0x"+before.ToString("X8");
+  }
   [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern uint RegisterWindowMessageW(string name);
   [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SendNotifyMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
   public static void BroadcastSettingsChanged() {
@@ -1933,6 +1952,14 @@ function Test-WordPadTopbarExperiment([string]$wordPadExe) {
       $script:TopbarExperimentWindow = $window
       Write-TopbarProbe "experiment-before-select"
       Select-Layout-FromTopbar $p
+      # One variable vs CI #1176: #1176 handler ran (registry 3/0->1/1,
+      # menu closed 125ms, WordPad foreground) yet 10.6s passive wait
+      # produced no DLL evidence. Hypothesis: foreground at handler time
+      # was the TopBar menu, so RequestForegroundBanglaInput early-returned
+      # on own pid and the WordPad thread never got a language request.
+      # Send that request now, message-only, then passive-wait as before.
+      Write-Host ("[PROBE-TOPBAR] langRequest " + [SubornoPhysicalKeyboard]::PostBanglaInputRequest($window.MainWindowHandle))
+      Write-TopbarProbe "after-lang-request"
       # Discriminating passive wait (CI #1174 vs #1175): in #1174 the
       # DLL activated in WordPad ~2.95s after the menu click while the
       # verifier ran and nobody clicked WordPad; in #1175 the harness
