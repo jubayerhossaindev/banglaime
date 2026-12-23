@@ -403,6 +403,22 @@ public static class SubornoPhysicalKeyboard {
     if(lastChild == IntPtr.Zero || !GetExitCodeProcess(lastChild, out code)) return "unknown";
     return "0x" + code.ToString("X8");
   }
+  [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", SetLastError=true)]
+  static extern bool SystemParametersInfoHkl(uint action, uint param, ref IntPtr hkl, uint flags);
+  // SPI_GETDEFAULTINPUTLANG=0x59, SPI_SETDEFAULTINPUTLANG=0x5A, SPIF_SENDCHANGE=2
+  // (not persisted to the profile).
+  public static string SetSessionDefaultBangla() {
+    IntPtr before=IntPtr.Zero, after=IntPtr.Zero, target=IntPtr.Zero;
+    SystemParametersInfoHkl(0x0059,0,ref before,0);
+    int count=GetKeyboardLayoutList(0,null); IntPtr[] layouts=new IntPtr[Math.Max(count,1)];
+    if(count>0) count=GetKeyboardLayoutList(count,layouts);
+    for(int i=0;i<count;i++) if((layouts[i].ToInt64()&0xFFFF)==0x0845) target=layouts[i];
+    if(target==IntPtr.Zero) return "before=0x"+before.ToInt64().ToString("X8")+" no 0x0845 layout loaded";
+    bool ok=SystemParametersInfoHkl(0x005A,0,ref target,0x0002); int error=Marshal.GetLastWin32Error();
+    SystemParametersInfoHkl(0x0059,0,ref after,0);
+    return "before=0x"+before.ToInt64().ToString("X8")+" target=0x"+target.ToInt64().ToString("X8")+
+      " ok="+ok+" error="+(ok?0:error)+" after=0x"+after.ToInt64().ToString("X8");
+  }
   public static int StartNonElevated(string exe, string arguments, string stdoutPath, string stderrPath) {
     IntPtr token = IntPtr.Zero, restricted = IntPtr.Zero;
     IntPtr adminSid = IntPtr.Zero, mediumSid = IntPtr.Zero;
@@ -1227,6 +1243,7 @@ function Activate-Profile($p) {
       throw "TSF activator did not confirm activation for $($p.Name) within 20 seconds. exited=$($script:ActivationHostProcess.HasExited) exitCode=$childExit stdout='$hostOut' stderr='$hostErr' DefaultTipLastResult=$step"
     }
     Assert-ActivationHostAlive
+    Write-Host "[CI-DIAG] activator output: $(Read-HostLog $script:ActivationHostStdout)"
     Write-Host "[DIAG-EXTERNAL] verifier skipped after activator PASS (own-thread only, delay/focus steal removed)"
   }
   $script:ProfileActivationCount++
@@ -2814,6 +2831,12 @@ function Test-Word([string]$wordExe) {
 try {
   Assert-SingleProfileRegistration
   Set-SubornoDefaultInputOverride
+  # CI only: the language list and override above take effect at next
+  # sign-in; the running session still starts new apps in en-US (#1172,
+  # WordPad HKL 0x0409, DLL never loaded).
+  if($env:GITHUB_ACTIONS -eq 'true') {
+    Write-Host "[CI-DIAG] session default input language: $([SubornoPhysicalKeyboard]::SetSessionDefaultBangla())"
+  }
   if($UseTopbar) {
     # Reproduce the real regression precondition: an English-startup user with
     # the TSF keyboard closed must be able to choose a layout and type Bangla
