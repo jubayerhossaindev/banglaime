@@ -4,14 +4,14 @@
 
 Suborno is registered under **Bangla (Bangladesh)** (`0x0845`); a Bengali Windows language pack is not required. Check the Bangla (Bangladesh) input methods in Windows Language & region settings.
 
-1. Verify `SubornoTSF.dll` is registered for 64-bit COM/TSF in an **Elevated Command Prompt**:
+1. Verify `SubornoIME.dll` is registered for 64-bit COM/TSF in an **Elevated Command Prompt**:
    ```bat
    reg query "HKCR\CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\InProcServer32"
    reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}\LanguageProfile\0x00000409" /s
    ```
 2. If keys are missing, re-register cleanly from the installation folder (Administrator prompt):
    ```bat
-   regsvr32 "C:\Program Files\Suborno\SubornoTSF.dll"
+   regsvr32 "C:\Program Files\Suborno\SubornoIME.dll"
    ```
 3. Restart `ctfmon.exe` or sign out and back in if Windows TSF cache is stale.
 

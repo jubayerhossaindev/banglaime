@@ -27,7 +27,7 @@ if (-not $dumpBinCommand -and -not (Test-Path -LiteralPath $DumpBinPath -PathTyp
 $resolvedBinaryDirectory = (Resolve-Path -LiteralPath $BinaryDirectory).Path
 $shippingBinaries = @(
     'Suborno.exe',
-    'SubornoTSF.dll'
+    'SubornoIME.dll'
 )
 
 # Match release and debug variants, including version-suffixed CRT DLLs.
@@ -92,4 +92,4 @@ foreach ($binaryName in $shippingBinaries) {
     Write-Host "[PASS] $binaryName has no dynamic MSVC/UCRT runtime imports."
 }
 
-Write-Host '[PASS] Suborno.exe and SubornoTSF.dll are free of dynamic MSVC CRT imports.'
+Write-Host '[PASS] Suborno.exe and SubornoIME.dll are free of dynamic MSVC CRT imports.'

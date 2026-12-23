@@ -247,7 +247,11 @@ DWORD FindSubornoTsfDlls(const std::filesystem::path &directory,
 
     if (regularFile) {
       const std::wstring filename = entry.path().filename().wstring();
-      if (filename.size() >= 13 && _wcsnicmp(filename.c_str(), L"SubornoTSF", 10) == 0 &&
+      // Current SubornoIME.dll plus legacy SubornoTSF*.dll from older
+      // installs, so upgrades/uninstall leave no DLL behind.
+      if (filename.size() >= 13 &&
+          (_wcsnicmp(filename.c_str(), L"SubornoIME", 10) == 0 ||
+           _wcsnicmp(filename.c_str(), L"SubornoTSF", 10) == 0) &&
           _wcsicmp(entry.path().extension().c_str(), L".dll") == 0) {
         filePaths.push_back(entry.path().native());
       }
@@ -368,7 +372,8 @@ void SweepRenamedLeftovers(const std::filesystem::path &directory) {
     const std::filesystem::directory_entry &entry = *iterator;
     if (entry.is_regular_file(error) && !error) {
       const std::wstring filename = entry.path().filename().wstring();
-      if (_wcsnicmp(filename.c_str(), L"SubornoTSF", 10) == 0 &&
+      if ((_wcsnicmp(filename.c_str(), L"SubornoIME", 10) == 0 ||
+           _wcsnicmp(filename.c_str(), L"SubornoTSF", 10) == 0) &&
           filename.find(L".dll.delete-") != std::wstring::npos) {
         if (DeleteFileW(entry.path().c_str())) {
           std::wcout << L"Removed renamed TSF DLL leftover: " << entry.path().native() << L"\n";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// CI-only GUI helper that simulates a text application with SubornoTSF.dll loaded.
+// CI-only GUI helper that simulates a text application with SubornoIME.dll loaded.
 // Restart Manager must see a real top-level window so it can request graceful
 // WM_QUERYENDSESSION / WM_ENDSESSION shutdown rather than classify this process
 // as an unknown or console application.

@@ -16,8 +16,8 @@
 #define MyAppVersionFull "1.0.8.0"
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
-#define MyTsfDllSourceName "SubornoTSF.dll"
-#define MyTsfDllName "SubornoTSF.dll"
+#define MyTsfDllSourceName "SubornoIME.dll"
+#define MyTsfDllName "SubornoIME.dll"
 #define MyTsfClsid "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 
 [Setup]
@@ -73,7 +73,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
 Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#MyTsfDllName}"; Flags: ignoreversion 64bit
-Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestName: "SubornoTSFBootstrap.dll"; Flags: dontcopy
+Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestName: "SubornoIMEBootstrap.dll"; Flags: dontcopy
 Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestName: "SubornoTsfCleanupBootstrap.exe"; Flags: dontcopy
 Source: "{#StagingDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
@@ -354,8 +354,8 @@ begin
     { Use the new TSF DLL's unregistration implementation during upgrades.
       Older versions removed only 0x0409 profiles; this current bootstrap
       unregisters only the installed Suborno TSF server profiles. }
-    ExtractTemporaryFile('SubornoTSFBootstrap.dll');
-    DllPath := ExpandConstant('{tmp}\SubornoTSFBootstrap.dll');
+    ExtractTemporaryFile('SubornoIMEBootstrap.dll');
+    DllPath := ExpandConstant('{tmp}\SubornoIMEBootstrap.dll');
     if not FileExists(DllPath) then
     begin
       ErrorMessage := 'The embedded Suborno TSF migration bootstrap could not be extracted.';
@@ -417,7 +417,8 @@ function PrepareExistingSubornoInstallation(var ErrorMessage: String;
 begin
   Result := False;
 
-  { Restart Manager covers Suborno.exe and all SubornoTSF*.dll files. Silent
+  { Restart Manager covers Suborno.exe and all SubornoIME.dll /
+    legacy SubornoTSF*.dll files. Silent
     mode never sends shutdown messages and fails closed if a target is in use. }
   if not CloseSubornoTsfUsers(ErrorMessage, Silent, AllowBootstrap) then
   begin
@@ -903,7 +904,7 @@ begin
   for Attempt := 1 to 20 do
   begin
     Remaining := False;
-    if FindFirst(AddBackslash(Directory) + 'SubornoTSF*.dll.delete-*', FindRec) then
+    if FindFirst(AddBackslash(Directory) + 'Suborno*.dll.delete-*', FindRec) then
     begin
       try
         repeat

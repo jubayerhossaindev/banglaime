@@ -13,7 +13,7 @@ Before preparing a release, verify that these sources agree:
 - installer/windows/suborno_installer.iss application and file version definitions.
 - CHANGELOG.md release notes.
 
-The installed TSF DLL is SubornoTSF.dll (no version in the filename, by owner decision 2026-12-23); upgrades delete any older versioned DLL (e.g. SubornoTSF-1.0.8.dll) via the cleanup helper before re-registering COM. Keep the installer AppId stable across upgrades. Do not change the AppId to resolve an upgrade problem.
+The installed TSF DLL is SubornoIME.dll (no version in the filename, by owner decision 2026-12-23); upgrades delete any older versioned DLL (e.g. SubornoTSF-1.0.8.dll) via the cleanup helper before re-registering COM. Keep the installer AppId stable across upgrades. Do not change the AppId to resolve an upgrade problem.
 
 ## 2. Source, license and packaging review
 
