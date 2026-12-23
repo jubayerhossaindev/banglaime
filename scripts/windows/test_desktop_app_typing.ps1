@@ -715,7 +715,25 @@ function Activate-Profile($p) {
     $script:ActivationHostStdout = Join-Path $env:TEMP "suborno-activator-stdout.txt"
     $script:ActivationHostStderr = Join-Path $env:TEMP "suborno-activator-stderr.txt"
     $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow -RedirectStandardOutput $script:ActivationHostStdout -RedirectStandardError $script:ActivationHostStderr
-    Start-Sleep -Milliseconds 500
+    # Wait for the activator's own PASS line (enable -> default -> session
+    # activation verified in its thread) instead of a blind 500ms sleep:
+    # a failed activator used to exit unnoticed while the verifier then
+    # reported only "US layout active", hiding the HRESULT/step code.
+    $activationDeadline = [DateTime]::UtcNow.AddSeconds(20)
+    $activationPassed = $false
+    while([DateTime]::UtcNow -lt $activationDeadline) {
+      $script:ActivationHostProcess.Refresh()
+      $hostOut = if(Test-Path $script:ActivationHostStdout) { Get-Content -Raw $script:ActivationHostStdout -ErrorAction SilentlyContinue } else { "" }
+      if($hostOut -match "PASS: single Suborno profile") { $activationPassed = $true; break }
+      if($script:ActivationHostProcess.HasExited) { break }
+      Start-Sleep -Milliseconds 250
+    }
+    if(-not $activationPassed) {
+      $hostOut = if(Test-Path $script:ActivationHostStdout) { (Get-Content -Raw $script:ActivationHostStdout -ErrorAction SilentlyContinue).Trim() } else { "" }
+      $hostErr = if(Test-Path $script:ActivationHostStderr) { (Get-Content -Raw $script:ActivationHostStderr -ErrorAction SilentlyContinue).Trim() } else { "" }
+      $step = (Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name DefaultTipLastResult -ErrorAction SilentlyContinue).DefaultTipLastResult
+      throw "TSF activator did not confirm activation for $($p.Name) within 20 seconds. exited=$($script:ActivationHostProcess.HasExited) stdout='$hostOut' stderr='$hostErr' DefaultTipLastResult=$step"
+    }
     Assert-ActivationHostAlive
     Wait-ForActiveProfile -Profile $p -Context "TSF activation for $($p.Name)" -TimeoutSeconds 10
   }

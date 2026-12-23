@@ -38,13 +38,16 @@ constexpr GUID FamilyGuid(unsigned char tag) noexcept {
   return GUID{0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, tag}};
 }
 
-// TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is deliberately NOT in the base
-// flags: Microsoft documents that when the current input language does not
-// match the requested profile's LANGID (Suborno: 0x0845), that flag only
-// marks the profile for deferred activation when the input language later
-// changes -- it does not make the profile active now. It is added only on
-// a LANGID mismatch (logged), and GetActiveProfile verification decides
-// whether activation actually happened.
+// TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is deliberately never used:
+// Microsoft documents that when the current input language does not match
+// the requested profile's LANGID (Suborno: 0x0845), that flag only marks
+// the profile for deferred activation when the input language later
+// changes -- it does not make the profile active now. Adding it on a
+// LANGID mismatch (the old code) therefore guaranteed the explicit
+// activation verified as still-US on an English-current thread (WordPad
+// CI leg, 2026-12-23). Mozc activates with FORPROCESS|FORSESSION only,
+// which switches the session input language to the profile's language;
+// GetActiveProfile verification below decides whether it happened.
 // Mozc sequence flags: ActivateProfile for this process and every thread
 // of the current desktop session.
 constexpr DWORD kActivateFlags = TF_IPPMF_FORPROCESS | TF_IPPMF_FORSESSION;
@@ -826,17 +829,15 @@ HRESULT
 ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
   const LANGID currentLangId =
       static_cast<LANGID>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) & 0xFFFF);
-  DWORD flags = kActivateFlags;
+  const DWORD flags = kActivateFlags;
   if (currentLangId != TEXTSERVICE_LANGID) {
-    // LANGID mismatch: DONTCARE only marks deferred activation (Microsoft);
-    // log both LANGIDs and let GetActiveProfile below decide -- deferred
-    // is reported as failure, never as immediate activation.
-    flags |= TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+    // LANGID mismatch is the normal explicit-activation case (English
+    // current, Bangla profile): log it, but never add DONTCARE, which
+    // would defer activation instead of switching now (see above).
     std::array<wchar_t, 192> message{};
     _snwprintf_s(message.data(), message.size(), _TRUNCATE,
                  L"Suborno diagnostic: current input LANGID 0x%04X != profile LANGID "
-                 L"0x%04X; "
-                 L"TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is deferred activation only.\n",
+                 L"0x%04X; activating with FORPROCESS|FORSESSION only.\n",
                  currentLangId, TEXTSERVICE_LANGID);
     OutputDebugStringW(message.data());
   }
