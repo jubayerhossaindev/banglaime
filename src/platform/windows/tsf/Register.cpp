@@ -279,7 +279,10 @@ HRESULT RegisterProfiles() {
     return hr;
   }
 
-  // Physical keys are translated through the built-in US keyboard table.
+  // Substitute layout handle for RegisterProfile only. This runs in the
+  // registration/installer process, never in a typing thread or key
+  // path (loading a layout there deactivated the Bangla profile;
+  // key translation uses the own UsQwertyKey table instead).
   const HKL usKeyboard = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
   if (usKeyboard == nullptr) {
     const HRESULT result = HRESULT_FROM_WIN32(GetLastError());

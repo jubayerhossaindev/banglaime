@@ -3,6 +3,7 @@
 // Derived from BornoTSF (Copyright (C) 2026 Jayed Ahsan Saad)
 
 #include "SubornoTSF.h"
+#include "../../../core/common/UsQwertyKey.h"
 #include "../../../core/unicode/Unicode.h"
 #include "CandidateWindow.h"
 #include "Define.h"
@@ -956,26 +957,16 @@ bool SubornoTSF::IsKeyboardDisabled(ITfContext *pContext) const {
 }
 
 wchar_t SubornoTSF::TranslateVirtualKey(UINT vk) const {
-  // Match BornoTSF: physical keys are interpreted through the built-in US
-  // keyboard layout even when the active Windows language/profile is Bengali.
-  static const HKL englishUsLayout = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
-  const HKL keyboardLayout = englishUsLayout ? englishUsLayout : GetKeyboardLayout(0);
-  if (!keyboardLayout)
-    return 0;
-
-  const UINT scanCode = MapVirtualKeyW(vk, 0);
-  BYTE keyboardState[256]{};
-  if (!GetKeyboardState(keyboardState))
-    return 0;
+  // Own US QWERTY table only. Never LoadKeyboardLayout/ToUnicodeEx here:
+  // loading the English layout inside OnTestKeyDown deactivated the
+  // Bangla profile on the user PC and ate the first letter (2026-12-23,
+  // see UsQwertyKey.h).
+  const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+  bool capsLock = (GetKeyState(VK_CAPITAL) & 0x0001) != 0;
   if (engine_.GetSettings().ignoreCapsLock) {
-    keyboardState[VK_CAPITAL] = static_cast<BYTE>(keyboardState[VK_CAPITAL] & 0xFEU);
+    capsLock = false;
   }
-
-  wchar_t translatedCharacter = L'\0';
-  if (ToUnicodeEx(vk, scanCode, keyboardState, &translatedCharacter, 1, 0, keyboardLayout) == 1) {
-    return translatedCharacter;
-  }
-  return 0;
+  return static_cast<wchar_t>(suborno::engine::UsQwertyChar(vk, shift, capsLock));
 }
 
 bool SubornoTSF::IsToggleShortcut(WPARAM wParam) const {
