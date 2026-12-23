@@ -364,10 +364,21 @@ function Set-SubornoDefaultInputOverride {
   # InstallLayoutOrTip/SetDefaultLayoutOrTip report Suborno default.
   # Set-WinDefaultInputMethodOverride is the documented override.
   try { Write-Host ("[DIAG] WinUserLanguageList: " + ((Get-WinUserLanguageList | ForEach-Object { $_.LanguageTag + "(" + ($_.InputMethodTips -join ",") + ")" }) -join " ")) } catch { Write-Host "[DIAG] Get-WinUserLanguageList failed: $($_.Exception.Message)" }
-  try { Write-Host "[DIAG] DefaultInputMethodOverride before: $(Get-WinDefaultInputMethodOverride)" } catch { Write-Host "[DIAG] Get-WinDefaultInputMethodOverride failed: $($_.Exception.Message)" }
+  # Get-WinDefaultInputMethodOverride returns a WinKeyboardInfo object;
+  # its TIP string is the InputMethodTip property (Microsoft Learn).
+  # Stringifying the object yields only the type name, so extract it.
+  $readOverrideTip = {
+    $info = Get-WinDefaultInputMethodOverride
+    if($null -eq $info) { return '' }
+    if($info -is [string]) { return $info }
+    if($info.PSObject.Properties['InputMethodTip'] -and $info.InputMethodTip) { return [string]$info.InputMethodTip }
+    if($info.PSObject.Properties['InputMethodTips'] -and $info.InputMethodTips) { return [string](@($info.InputMethodTips)[0]) }
+    return [string]$info
+  }
+  try { Write-Host "[DIAG] DefaultInputMethodOverride before: $(& $readOverrideTip)" } catch { Write-Host "[DIAG] Get-WinDefaultInputMethodOverride failed: $($_.Exception.Message)" }
   $tip = '0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}'
   Set-WinDefaultInputMethodOverride -InputTip $tip
-  $after = Get-WinDefaultInputMethodOverride
+  $after = & $readOverrideTip
   Write-Host "[DIAG] DefaultInputMethodOverride after: $after"
   if($after -cne $tip) { throw "Default input method override readback mismatch: expected $tip got $after" }
   $report.Add("[PASS] Default input method override is Suborno 0x0845 (fresh-thread effective default).")
