@@ -1652,9 +1652,17 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
   # langId stayed 0x0409 (TIP has no HKL); waiting for 0x0845 timed out
   # and focus steal deactivated it 10s later. Exact Bangla readback
   # after typing remains the PASS gate, unchanged.
-  $deadline=[DateTime]::UtcNow.AddSeconds(25)
+  $deadline=[DateTime]::UtcNow.AddSeconds($(if($script:TopbarExperiment){5}else{25}))
   while([DateTime]::UtcNow -lt $deadline){
-    [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
+    # CI #1178: post-launch activator loaded the DLL in WordPad
+    # (ActivateEx + InitKeyEventSink), but its diagnostic lines only
+    # flushed late and the explicit WordPad click after the 10s
+    # passive wait coincided with Deactivate. In the experiment leg
+    # do not click WordPad here; caller foregrounds it once without a
+    # mouse click, then this loop only waits for diag flush/evidence.
+    if(-not $script:TopbarExperiment){
+      [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
+    }
     $fg=[SubornoPhysicalKeyboard]::GetForegroundProcessId()
     $lang=[SubornoPhysicalKeyboard]::CurrentLangId($Window.MainWindowHandle)
     $evidence=$false # missing diag file = DLL not yet active in target; never send keys
@@ -1679,8 +1687,11 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     # host every iteration, stealing foreground and undoing the session
     # activation the target just received. Activation already ran once
     # before Wait-TargetBanglaReady; only the per-thread language
-    # request is retried.
-    [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
+    # request is retried. The TopBar experiment also skips this click:
+    # it is a diag-flush/evidence wait only (CI #1178).
+    if(-not $script:TopbarExperiment){
+      [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
+    }
     Start-Sleep -Milliseconds 500
   }
   Write-FullDiag "$AppName-READY-FAILED" $Window
@@ -1960,16 +1971,17 @@ function Test-WordPadTopbarExperiment([string]$wordPadExe) {
       Write-Host "[PROBE-TOPBAR] post-launch activator start fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) wordpadPid=$($window.Id)"
       Activate-Profile $p
       Write-TopbarProbe "after-post-launch-activator"
-      # Discriminating passive wait (CI #1174 vs #1175): in #1174 the
-      # DLL activated in WordPad ~2.95s after the menu click while the
-      # verifier ran and nobody clicked WordPad; in #1175 the harness
-      # clicked WordPad ~1s after the menu click and every ~1.1s in
-      # the ready loop, and the DLL never loaded. One variable: poll
-      # evidence for 10s WITHOUT clicking WordPad. Evidence appearing
-      # here implicates click/focus interference with async session
-      # delivery; still zero implicates the verifier focus sequence
-      # or a flake. Gates unchanged: ready-check + exact readback.
-      $passiveDeadline = [DateTime]::UtcNow.AddSeconds(10)
+      # CI #1178: the post-launch activator did load the DLL in
+      # WordPad (ActivateEx + InitKeyEventSink at 23:19:35), but the
+      # target diagnostic lines flushed late: through the whole 10s
+      # passive wait targetPidLines stayed 0, and Deactivate arrived
+      # at 23:19:45.990, right at the explicit WordPad click after
+      # that wait. One variable now: shorten the passive wait to 2s,
+      # foreground WordPad WITHOUT a mouse click, then go straight to
+      # the ready-check, which polls up to 5s for diag flush/evidence
+      # without clicking. Gates unchanged: target-thread ActivateEx
+      # evidence + exact ami readback.
+      $passiveDeadline = [DateTime]::UtcNow.AddSeconds(2)
       while([DateTime]::UtcNow -lt $passiveDeadline) {
         if(Test-TargetActivateExEvidence $window){ break }
         Start-Sleep -Milliseconds 500
@@ -1977,8 +1989,12 @@ function Test-WordPadTopbarExperiment([string]$wordPadExe) {
       }
       Write-Host "[PROBE-TOPBAR] passiveWaitEvidence=$(Test-TargetActivateExEvidence $window) elapsedSinceMenuClickMs=$([int]([DateTime]::UtcNow - $script:TopbarMenuClickUtc).TotalMilliseconds)"
       Write-TopbarProbe "passive-wait-done"
-      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      # No WordPad mouse click (CI #1178 Deactivate at that click):
+      # foreground once via SetForegroundWindow, then direct
+      # ready-check with diag-flush wait.
+      [SubornoPhysicalKeyboard]::Foreground($window.MainWindowHandle)
       Start-Sleep -Milliseconds 250
+      Write-TopbarProbe "after-foreground-no-click"
       Write-Host "[CI-DIAG] TopBar experiment after select: wordpadPid=$($window.Id) foregroundPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) langId=0x$([SubornoPhysicalKeyboard]::CurrentLangId($window.MainWindowHandle).ToString('X4'))"
       Write-FullDiag "WordPad-topbar-after-select" $window
       Wait-TargetBanglaReady $window "WordPad" $null
