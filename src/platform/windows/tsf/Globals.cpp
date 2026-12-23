@@ -910,6 +910,62 @@ HRESULT ChangeCurrentLanguageToSubornoImpl() noexcept {
   return hr;
 }
 
+
+// Switch the FOREGROUND thread's input language to Bangla (0x0845),
+// language-bar style. ChangeCurrentLanguage only changes the calling
+// thread, and FORSESSION ActivateProfile cannot switch a per-thread
+// English target (language mismatch fails; DONTCARE only defers) --
+// proven in CI: helper verified Suborno in its own thread while fresh
+// Notepad typed Roman and WordPad never loaded the DLL. Posting
+// WM_INPUTLANGCHANGEREQUEST with an 0x0845 HKL to the foreground window
+// is the documented per-thread language switch (Win+Space equivalent).
+void RequestForegroundBanglaInput() noexcept {
+  HWND foreground = GetForegroundWindow();
+  if (foreground == nullptr) {
+    return;
+  }
+  DWORD foregroundPid = 0;
+  const DWORD foregroundTid = GetWindowThreadProcessId(foreground, &foregroundPid);
+  if (foregroundPid == GetCurrentProcessId()) {
+    return; // Top Bar itself; ChangeCurrentLanguage covers this thread.
+  }
+  std::array<HKL, 32> layouts{};
+  const int count = GetKeyboardLayoutList(static_cast<int>(layouts.size()), layouts.data());
+  HKL bangla = nullptr;
+  for (int i = 0; i < count; ++i) {
+    if ((reinterpret_cast<ULONG_PTR>(layouts[static_cast<size_t>(i)]) & 0xFFFF) ==
+        TEXTSERVICE_LANGID) {
+      bangla = layouts[static_cast<size_t>(i)];
+    }
+  }
+  if (bangla == nullptr) {
+    bangla = LoadKeyboardLayoutW(L"00000845", KLF_NOTELLSHELL);
+  }
+  if (bangla == nullptr) {
+    OutputDebugStringW(L"Suborno P0DIAG foreground language request: no 0x0845 HKL.\n");
+    return;
+  }
+  const BOOL posted = PostMessageW(foreground, WM_INPUTLANGCHANGEREQUEST, 0,
+                                   reinterpret_cast<LPARAM>(bangla));
+  for (int i = 0; i < 40; ++i) {
+    if ((reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(foregroundTid)) & 0xFFFF) ==
+        TEXTSERVICE_LANGID) {
+      break;
+    }
+    Sleep(50);
+  }
+  std::array<wchar_t, 224> message{};
+  _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+               L"Suborno P0DIAG foreground language request posted=%d pid=%lu tid=%lu "
+               L"hkl=0x%08lX current=0x%08lX\n",
+               posted != FALSE ? 1 : 0, static_cast<unsigned long>(foregroundPid),
+               static_cast<unsigned long>(foregroundTid),
+               static_cast<unsigned long>(reinterpret_cast<ULONG_PTR>(bangla)),
+               static_cast<unsigned long>(
+                   reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(foregroundTid))));
+  OutputDebugStringW(message.data());
+}
+
 HRESULT
 ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
   const LANGID currentLangId =
@@ -932,6 +988,7 @@ ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
   // ActivateProfile + GetActiveProfile verification below is the gate,
   // so a language switch that already happened is never failed twice.
   const auto attemptActivation = [manager](int attempt) noexcept {
+    RequestForegroundBanglaInput();
     const HRESULT languageHr = ChangeCurrentLanguageToSubornoImpl();
     if (FAILED(languageHr)) {
       OutputDebugStringW(L"Suborno diagnostic: ChangeCurrentLanguage(0x0845) failed; "

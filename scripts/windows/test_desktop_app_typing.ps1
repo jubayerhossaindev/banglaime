@@ -171,6 +171,33 @@ public static class SubornoPhysicalKeyboard {
     return h;
   }
   public static void Foreground(IntPtr h) { if(h!=IntPtr.Zero){ShowWindow(h,9);SetForegroundWindow(h);} }
+  [DllImport("user32.dll")] static extern int GetKeyboardLayoutList(int count, IntPtr[] layouts);
+  [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint threadId);
+  // Language-bar equivalent for an EXISTING target thread: FORSESSION
+  // ActivateProfile from a helper cannot switch a per-thread English
+  // (0x0409) target to the Bangla (0x0845) profile (Microsoft: language
+  // mismatch fails without DONTCARE, DONTCARE only defers). Posting
+  // WM_INPUTLANGCHANGEREQUEST with the 0x0845 HKL to the target window
+  // switches that thread's input language, exactly like Win+Space.
+  public static string RequestBanglaInput(IntPtr hwnd) {
+    if(hwnd==IntPtr.Zero) throw new InvalidOperationException("target HWND is zero");
+    uint pid; uint tid=GetWindowThreadProcessId(hwnd,out pid);
+    int count=GetKeyboardLayoutList(0,null);
+    IntPtr[] layouts=new IntPtr[Math.Max(count,1)];
+    if(count>0) GetKeyboardLayoutList(count,layouts);
+    IntPtr bangla=IntPtr.Zero; string seen="";
+    for(int i=0;i<count;i++){ long v=layouts[i].ToInt64(); seen+=" 0x"+v.ToString("X8");
+      if((v & 0xFFFF)==0x0845) bangla=layouts[i]; }
+    if(bangla==IntPtr.Zero) bangla=LoadKeyboardLayoutW("00000845",0x80); // KLF_NOTELLSHELL
+    if(bangla==IntPtr.Zero) throw new InvalidOperationException("no 0x0845 HKL available; layouts:"+seen);
+    if(!PostMessage(hwnd,0x0050,IntPtr.Zero,bangla))
+      throw new InvalidOperationException("WM_INPUTLANGCHANGEREQUEST failed: "+Marshal.GetLastWin32Error());
+    for(int i=0;i<40;i++){ Thread.Sleep(100);
+      long cur=GetKeyboardLayout(tid).ToInt64();
+      if((cur & 0xFFFF)==0x0845) return "pid="+pid+" tid="+tid+" hkl=0x"+bangla.ToInt64().ToString("X8")+" layouts:"+seen+" current=0x"+cur.ToString("X8");
+    }
+    return "pid="+pid+" tid="+tid+" hkl=0x"+bangla.ToInt64().ToString("X8")+" layouts:"+seen+" current=0x"+GetKeyboardLayout(tid).ToInt64().ToString("X8")+" TIMEOUT";
+  }
   [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern uint RegisterWindowMessageW(string name);
   [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SendNotifyMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
   public static void BroadcastSettingsChanged() {
@@ -1071,7 +1098,11 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     } while(!$window -and [DateTime]::UtcNow -lt $until)
     if(!$window){throw "Notepad window not found for $leaf."}
     try {
-      if(!$KeepCurrentProfile){Activate-Profile $p}
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      if(!$KeepCurrentProfile){
+        Write-Host ("[DIAG] Notepad language request: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($window.MainWindowHandle))
+        Activate-Profile $p
+      }
       Write-TopbarProgress "Notepad: $($p.Name) layout selected on the single Suborno profile; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 200
@@ -1305,6 +1336,10 @@ function Test-WordPad([string]$wordPadExe) {
     try {
       # Focus WordPad so the real keyboard input is sent to the intended
       # document window.
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      Start-Sleep -Milliseconds 250
+      Write-Host ("[DIAG] WordPad language request: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($window.MainWindowHandle))
+      Activate-Profile $p
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 250
       $diagSettings = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name CurrentLayout,ImeEnabled -ErrorAction SilentlyContinue
