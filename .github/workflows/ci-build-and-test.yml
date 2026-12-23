@@ -228,7 +228,7 @@ jobs:
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Start -EvidenceDirectory $evidenceDir -Label "windows-2022-install-to-wordpad-typing" -FrameRate 5
           if ($LASTEXITCODE -ne 0) { throw "Human evidence recorder failed to start." }
 
-      - name: Install Suborno 1.0.8 and register TSF profiles
+      - name: Install Suborno and register TSF profiles
         shell: pwsh
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
@@ -249,7 +249,7 @@ jobs:
           $wordPad = $wordPadCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
           if (-not $wordPad) { throw "WordPad executable is not present on this Windows Server 2022 runner." }
           Write-Host "WordPad executable: $wordPad"
-          Write-Host "PASS: Suborno 1.0.8 installed and WordPad is available."
+          Write-Host "PASS: Suborno installed and WordPad is available."
 
       - name: Checkpoint human evidence after install (WordPad job)
         shell: pwsh
@@ -319,7 +319,7 @@ jobs:
           if-no-files-found: warn
 
   windows-x64-installer-e2e:
-    name: Windows x64 1.0.8 fresh install, TSF typing, desktop apps & uninstall E2E
+    name: Windows x64 fresh install, TSF typing, desktop apps & uninstall E2E
     needs: windows-x64-full-build-test-and-installer
     runs-on: windows-latest
     timeout-minutes: 40
@@ -333,7 +333,7 @@ jobs:
           name: suborno-x64-binaries
           path: dist/staging-x64
 
-      - name: Download current 1.0.8 installer
+      - name: Download current installer
         uses: actions/download-artifact@v8
         with:
           name: suborno-setup-x64
@@ -372,24 +372,24 @@ jobs:
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Start -EvidenceDirectory $evidenceDir -Label "windows-latest-install-to-typing" -FrameRate 5
           if ($LASTEXITCODE -ne 0) { throw "Human evidence recorder failed to start." }
 
-      - name: Install Suborno 1.0.8 fresh and verify registration
+      - name: Install Suborno fresh and verify registration
         id: fresh_install
         shell: pwsh
         run: |
           $setup = (Resolve-Path "dist\installer\Suborno-Setup-x64.exe").Path
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
-          $installLog = Join-Path $env:RUNNER_TEMP "suborno-install-1.0.8.log"
+          $installLog = Join-Path $env:RUNNER_TEMP "suborno-install.log"
           $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $installLog + '"'
-          Write-Host "E2E: installing only Suborno 1.0.8 into a clean custom path."
+          Write-Host "E2E: installing only Suborno into a clean custom path."
           $install = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
           if (Test-Path $installLog) { Get-Content $installLog -Tail 140 }
           if ($install.ExitCode -ne 0) {
-            throw "Fresh Suborno 1.0.8 installation failed with exit code $($install.ExitCode)"
+            throw "Fresh Suborno installation failed with exit code $($install.ExitCode)"
           }
 
           foreach ($file in @("Suborno.exe", "SubornoIME.dll", "unins000.exe")) {
             $path = Join-Path $installDir $file
-            if (-not (Test-Path $path)) { throw "Fresh 1.0.8 installation is missing $file" }
+            if (-not (Test-Path $path)) { throw "Fresh installation is missing $file" }
           }
           foreach ($file in @("Suborno.exe", "SubornoIME.dll")) {
             $version = (Get-Item (Join-Path $installDir $file)).VersionInfo.FileVersion
@@ -409,7 +409,7 @@ jobs:
           $expectedDll = Join-Path $installDir "SubornoIME.dll"
           if (-not (Test-Path $inprocPath)) { throw "COM InProcServer32 missing after fresh install." }
           if ((Get-Item -Path $inprocPath).GetValue("") -ine $expectedDll) {
-            throw "COM InProcServer32 does not point to the 1.0.8 install path."
+            throw "COM InProcServer32 does not point to the install path."
           }
 
           $profiles = @(
@@ -426,19 +426,19 @@ jobs:
           }
           if ($registeredLanguageIds.Count -ne 1 -or $registeredLanguageIds[0] -ine "0x00000845") {
             $foundLanguageIds = if ($registeredLanguageIds.Count -gt 0) { $registeredLanguageIds -join ", " } else { "<none>" }
-            throw "Suborno TSF profiles must be registered only under English (US) 0x0409; found: $foundLanguageIds"
+            throw "Suborno TSF profiles must be registered only under Bangla (Bangladesh) 0x0845; found: $foundLanguageIds"
           }
-          $englishProfileBase = Join-Path $languageProfileRoot "0x00000845"
-          if (-not (Test-Path (Join-Path $englishProfileBase $profiles[0]))) {
-            throw "Fresh 1.0.8 single profile missing under existing English (US): $($profiles[0])"
+          $banglaProfileBase = Join-Path $languageProfileRoot "0x00000845"
+          if (-not (Test-Path (Join-Path $banglaProfileBase $profiles[0]))) {
+            throw "Fresh single profile missing under Bangla (Bangladesh): $($profiles[0])"
           }
           foreach ($legacyGuid in $profiles[1..4]) {
-            if (Test-Path (Join-Path $englishProfileBase $legacyGuid)) {
-              throw "Legacy 1.0.8 profile must not remain registered: $legacyGuid"
+            if (Test-Path (Join-Path $banglaProfileBase $legacyGuid)) {
+              throw "Legacy profile must not remain registered: $legacyGuid"
             }
           }
 
-          Write-Host "PASS: fresh 1.0.8 installed; EXE/DLL versions, COM registration and single 0x0409 profile verified."
+          Write-Host "PASS: fresh installed; EXE/DLL versions, COM registration and single 0x0845 profile verified."
 
       - name: Checkpoint human evidence after install
         shell: pwsh
@@ -449,7 +449,7 @@ jobs:
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Checkpoint -EvidenceDirectory $evidenceDir -Label "after-install"
           if ($LASTEXITCODE -ne 0) { throw "Human evidence after-install checkpoint failed." }
 
-      - name: Verify all five layouts type under the single English (US) TSF profile
+      - name: Verify all five layouts type under the single Bangla (Bangladesh) TSF profile
         shell: pwsh
         run: |
           $inputTest = (Resolve-Path "build\windows-msvc-release\suborno_tsf_input_smoke.exe").Path
@@ -474,7 +474,7 @@ jobs:
               throw "The single-profile TSF smoke test did not report PASS for $layout."
             }
           }
-          Write-Host "PASS: all five keyboard layouts produced real Bengali text under the single TSF profile attached to the existing English (US) language."
+          Write-Host "PASS: all five keyboard layouts produced real Bengali text under the single TSF profile attached to the Bangla (Bangladesh) language."
 
       - name: Cache Visual Studio Code installation
         uses: actions/cache@v4
@@ -719,7 +719,7 @@ jobs:
           }
           $helper = (Resolve-Path "dist\staging-x64\SubornoTsfCleanup.exe").Path
           $diagnosticLog = Join-Path $env:RUNNER_TEMP "suborno-pre-uninstall-locks.log"
-          Write-Host "Pre-uninstall diagnostic: enumerate every process holding Suborno.exe or SubornoTSF*.dll."
+          Write-Host "Pre-uninstall diagnostic: enumerate every process holding Suborno.exe or SubornoIME.dll."
           $diagnosticOutput = & $helper $installDir --silent 2>&1
           $helperExitCode = $LASTEXITCODE
           $diagnosticText = ($diagnosticOutput | Out-String)
@@ -750,13 +750,13 @@ jobs:
           } elseif ($helperExitCode -ne 0) {
             throw "Suborno pre-uninstall diagnostic failed with exit code $helperExitCode."
           } else {
-            Write-Host "PASS: no process is holding Suborno.exe or SubornoTSF*.dll before uninstall."
+            Write-Host "PASS: no process is holding Suborno.exe or SubornoIME.dll before uninstall."
           }
           # A resource-lock finding is diagnostic, not a reason to skip the
           # actual uninstaller E2E. The uninstaller itself must still fail closed.
           $global:LASTEXITCODE = 0
 
-      - name: Uninstall 1.0.8 and verify cleanup/data preservation
+      - name: Uninstall and verify cleanup/data preservation
         if: ${{ always() && steps.fresh_install.outcome == 'success' }}
         shell: pwsh
         run: |
@@ -765,7 +765,7 @@ jobs:
           $tray = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 2
           $tray.Refresh()
-          if ($tray.HasExited) { throw "Freshly installed Suborno 1.0.8 tray process did not start." }
+          if ($tray.HasExited) { throw "Freshly installed Suborno tray process did not start." }
           $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
           $runCommand = (Get-ItemProperty -Path $runKey -Name "SubornoIME").SubornoIME
           $expectedRunCommand = '"' + $installedExe + '" --tray'
@@ -776,10 +776,10 @@ jobs:
           if ($autoStartConfigured -ne 1) { throw "First-run auto-start preference marker was not persisted." }
           Write-Host "PASS: first launch created the per-user Run entry for Suborno.exe --tray."
           $quit = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
-          if ($quit.ExitCode -ne 0) { throw "Suborno 1.0.8 --quit failed before uninstall." }
+          if ($quit.ExitCode -ne 0) { throw "Suborno --quit failed before uninstall." }
           Start-Sleep -Milliseconds 500
           $tray.Refresh()
-          if (-not $tray.HasExited) { throw "Suborno 1.0.8 tray process remained alive before uninstall." }
+          if (-not $tray.HasExited) { throw "Suborno tray process remained alive before uninstall." }
 
           # Replay the exact --tray command persisted in HKCU Run.
           $restartedTray = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
@@ -820,7 +820,7 @@ jobs:
           $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
           if (Test-Path $uninstallLog) { Get-Content $uninstallLog -Tail 160 }
           if ($uninstall.ExitCode -ne 0) {
-            throw "Silent 1.0.8 uninstaller failed with exit code $($uninstall.ExitCode)"
+            throw "Silent uninstaller failed with exit code $($uninstall.ExitCode)"
           }
 
           $pendingAfter = @()
@@ -886,15 +886,15 @@ jobs:
           if (Test-Path $uninstallRegistryKey) {
             throw "Suborno uninstall registration remains after uninstall."
           }
-          Write-Host "PASS: 1.0.8 uninstall removed COM and all five TSF profile GUIDs, preserved HKCU/AppData sentinels, removed application binaries, and immediately deleted or safely queued the still-mapped TSF DLL for reboot deletion."
+          Write-Host "PASS: uninstall removed COM and all five TSF profile GUIDs, preserved HKCU/AppData sentinels, removed application binaries, and immediately deleted or safely queued the still-mapped TSF DLL for reboot deletion."
 
-      - name: Upload 1.0.8 installation, typing and uninstall diagnostics
+      - name: Upload installation, typing and uninstall diagnostics
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: suborno-e2e-diagnostics
           path: |
-            ${{ runner.temp }}/suborno-install-1.0.8.log
+            ${{ runner.temp }}/suborno-install.log
             ${{ runner.temp }}/suborno-tsf-input.stdout.log
             ${{ runner.temp }}/suborno-tsf-input.stderr.log
             ${{ runner.temp }}/suborno-desktop-app-typing-report.txt
