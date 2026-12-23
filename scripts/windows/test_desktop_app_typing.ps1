@@ -1676,6 +1676,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
   # and focus steal deactivated it 10s later. Exact Bangla readback
   # after typing remains the PASS gate, unchanged.
   $deadline=[DateTime]::UtcNow.AddSeconds($(if($script:TopbarExperiment){5}else{25}))
+  $postLaunchActivated=$false
   while([DateTime]::UtcNow -lt $deadline){
     # CI #1178: post-launch activator loaded the DLL in WordPad
     # (ActivateEx + InitKeyEventSink), but its diagnostic lines only
@@ -1683,7 +1684,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     # passive wait coincided with Deactivate. In the experiment leg
     # do not click WordPad here; caller foregrounds it once without a
     # mouse click, then this loop only waits for diag flush/evidence.
-    if(-not $script:TopbarExperiment){
+    if(-not $script:TopbarExperiment -and -not $postLaunchActivated){
       [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
     }
     $fg=[SubornoPhysicalKeyboard]::GetForegroundProcessId()
@@ -1701,18 +1702,34 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     Write-FullDiag "$AppName-ready-check" $Window
     Write-Host "[DIAG] $AppName ready-check foregroundPid=$fg targetPid=$($Window.Id) langId=0x$($lang.ToString('X4')) activateExEvidence=$evidence"
     if($fg -eq $Window.Id -and $evidence){ return }
-    if($script:TopbarExperiment){
-      Write-Host "[CI-DIAG] $AppName ready-check: Win+Space/language request skipped (Top Bar experiment)"
+    # CI #1181: hidden/no-activate activator in every leg still did
+    # not make a fresh WordPad Avro or fresh Notepad thread inherit
+    # Bangla (noActivate=1, targetPidLines=0). The proven sequence is
+    # target foreground -> hidden post-launch activator -> evidence
+    # -> exact typing (Top Bar experiment, CI #1180/#1181). Apply
+    # that once per non-session leg here, only when the fresh target
+    # is foreground and has no DLL evidence yet. KeepCurrentProfile
+    # session legs pass $null and are deliberately unchanged, so
+    # cross-app inheritance is still tested without re-activation.
+    # After activation: no click and no language request, matching
+    # the experiment; ready evidence + exact readback gates unchanged.
+    if(-not $script:TopbarExperiment -and -not $UseTopbar -and $null -ne $Profile -and -not $postLaunchActivated -and $fg -eq $Window.Id -and -not $evidence){
+      Write-Host "[CI-DIAG] $AppName post-launch activator start fgPid=$fg targetPid=$($Window.Id) profile=$($Profile.Name)"
+      Activate-Profile $Profile
+      $postLaunchActivated=$true
+      Write-Host "[CI-DIAG] $AppName post-launch activator done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$($Window.Id)"
+      continue
+    }
+    if($script:TopbarExperiment -or $postLaunchActivated){
+      Write-Host "[CI-DIAG] $AppName ready-check: Win+Space/language request skipped (post-launch activator sequence)"
     } else {
       Write-Host ("[DIAG] $AppName language request retry: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($Window.MainWindowHandle))
     }
-    # Do NOT Activate-Profile here: it kills and restarts the activator
-    # host every iteration, stealing foreground and undoing the session
-    # activation the target just received. Activation already ran once
-    # before Wait-TargetBanglaReady; only the per-thread language
-    # request is retried. The TopBar experiment also skips this click:
-    # it is a diag-flush/evidence wait only (CI #1178).
-    if(-not $script:TopbarExperiment){
+    # Activate-Profile runs at most once above, never per iteration:
+    # repeated restarts would steal foreground/undo activation. After
+    # post-launch activation this loop is evidence-wait only, with no
+    # click, exactly like the Top Bar experiment (CI #1178-#1181).
+    if(-not $script:TopbarExperiment -and -not $postLaunchActivated){
       [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
     }
     Start-Sleep -Milliseconds 500
