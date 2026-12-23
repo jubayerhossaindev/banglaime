@@ -882,7 +882,7 @@ function Get-TopbarMenuWindow {
 }
 
 function Start-SubornoTopbarHost {
-  if(-not $UseTopbar){return}
+  if(-not $UseTopbar -and -not $script:TopbarExperiment){return}
 
   # This is a clean, freshly installed CI job. The installer is invoked with
   # /VERYSILENT and its postinstall launch is explicitly skipped, so there is
@@ -899,7 +899,8 @@ function Start-SubornoTopbarHost {
   }
 
   Write-TopbarProgress "Launching the freshly installed Suborno.exe directly; no pre-test --quit process is required."
-  $script:SubornoTopbarProcess = Start-Process -FilePath $SubornoExePath -PassThru
+  $exeToStart = if($script:SubornoExePathResolved){$script:SubornoExePathResolved}else{$SubornoExePath}
+  $script:SubornoTopbarProcess = Start-Process -FilePath $exeToStart -PassThru
   $until = [DateTime]::UtcNow.AddSeconds(20)
   $topbar = [IntPtr]::Zero
   do {
@@ -918,7 +919,7 @@ function Start-SubornoTopbarHost {
 }
 
 function Stop-SubornoTopbarHost {
-  if(-not $UseTopbar -or $null -eq $script:SubornoTopbarProcess){return}
+  if((-not $UseTopbar -and -not $script:TopbarExperiment) -or $null -eq $script:SubornoTopbarProcess){return}
   try {
     $script:SubornoTopbarProcess.Refresh()
     if(-not $script:SubornoTopbarProcess.HasExited) {
@@ -955,7 +956,7 @@ function Stop-SubornoTopbarHost {
 }
 
 function Select-Layout-FromTopbar($p) {
-  if(-not $UseTopbar){throw "Select-Layout-FromTopbar called outside -UseTopbar mode."}
+  if(-not $UseTopbar -and -not $script:TopbarExperiment){throw "Select-Layout-FromTopbar called outside -UseTopbar mode."}
   Write-TopbarProgress "Selecting $($p.Name): locating visible Top Bar window."
   $topbar = Get-TopbarWindow
   if($topbar -eq [IntPtr]::Zero){throw "Visible SubornoFloatingTopbar window was not found."}
@@ -1587,7 +1588,11 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     Write-FullDiag "$AppName-ready-check" $Window
     Write-Host "[DIAG] $AppName ready-check foregroundPid=$fg targetPid=$($Window.Id) langId=0x$($lang.ToString('X4')) activateExEvidence=$evidence"
     if($fg -eq $Window.Id -and $evidence){ return }
-    Write-Host ("[DIAG] $AppName language request retry: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($Window.MainWindowHandle))
+    if($script:TopbarExperiment){
+      Write-Host "[CI-DIAG] $AppName ready-check: Win+Space/language request skipped (Top Bar experiment)"
+    } else {
+      Write-Host ("[DIAG] $AppName language request retry: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($Window.MainWindowHandle))
+    }
     # Do NOT Activate-Profile here: it kills and restarts the activator
     # host every iteration, stealing foreground and undoing the session
     # activation the target just received. Activation already ran once
@@ -1810,13 +1815,107 @@ function Read-WordPadDocumentText([string]$path) {
   }
 }
 
+function Test-WordPadTopbarExperiment([string]$wordPadExe) {
+  # One-variable experiment (CI #1173): activator PASS + session default
+  # 0x04090845, yet fresh WordPad opened langId 0x0409, DLL never loaded.
+  # No repeated activator, no Win+Space. Sequence: WordPad launch ->
+  # foreground -> Top Bar Borno select ONCE -> recheck target PID/TID
+  # GetKeyboardLayout + DLL ActivateEx/InitKeyEventSink -> type "ami "
+  # exact readback. Production code unchanged; harness only.
+  $p = $profiles | Where-Object { $_.Name -eq "Borno Phonetic" } | Select-Object -First 1
+  if(!$p){throw "Borno Phonetic profile missing for Top Bar experiment."}
+  if([string]::IsNullOrWhiteSpace($SubornoExePath)){
+    $inproc = "Registry::HKEY_CLASSES_ROOT\CLSID\$script:SubornoClsid\InProcServer32"
+    $dllPath = (Get-Item -LiteralPath $inproc -ErrorAction Stop).GetValue("")
+    $candidate = Join-Path (Split-Path -Parent $dllPath) "Suborno.exe"
+    if(!(Test-Path -LiteralPath $candidate)){throw "Installed Suborno.exe not found next to DLL: $candidate"}
+    $script:SubornoExePathResolved = $candidate
+  } else { $script:SubornoExePathResolved = $SubornoExePath }
+  Write-Host "[CI-DIAG] TopBar experiment: SubornoExe=$script:SubornoExePathResolved profile=$($p.Name) input='$($p.Input)'"
+  $settingsRegistryPath="HKCU:\Software\Suborno"
+  New-Item -Path $settingsRegistryPath -Force|Out-Null
+  New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
+  New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
+  New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 3 -Force|Out-Null
+  Set-Variable -Name profileVerifier -Scope Script -Value $activator
+  $script:TopbarExperiment = $true
+  try {
+    Start-SubornoTopbarHost
+    Get-Process wordpad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
+    $file=Join-Path $env:RUNNER_TEMP "Suborno-WordPad-Borno-Phonetic.rtf"
+    $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Nirmala UI;}{\f1 Calibri;}}\f0\fs22 }"
+    [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
+    $leaf=[IO.Path]::GetFileName($file)
+    $script:TsfDiagnosticsPath = Join-Path $env:RUNNER_TEMP "suborno-tsf-diagnostics.log"
+    Remove-Item -LiteralPath $script:TsfDiagnosticsPath -Force -ErrorAction SilentlyContinue
+    $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
+    [Environment]::SetEnvironmentVariable("SUBORNO_TSF_DIAGNOSTICS",$script:TsfDiagnosticsPath,"Process")
+    [IO.File]::WriteAllText($script:TsfDiagnosticsPath,"")
+    $startedAt=Get-Date
+    $startedProcess=Start-SubornoProcessUserContext -FilePath $wordPadExe -Arguments ([char]34+$file+[char]34)
+    $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+    do {
+      $window=Get-Process wordpad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2)} |
+        Sort-Object StartTime -Descending | Select-Object -First 1
+      if(!$window){Start-Sleep -Milliseconds 250}
+    } while(!$window -and [DateTime]::UtcNow -lt $until)
+    if(!$window){throw "WordPad main window was not found for Top Bar experiment $leaf."}
+    try {
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      Start-Sleep -Milliseconds 250
+      Write-Host "[CI-DIAG] TopBar experiment before select: startedPid=$($startedProcess.Id) wordpadPid=$($window.Id) foregroundPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) langId=0x$([SubornoPhysicalKeyboard]::CurrentLangId($window.MainWindowHandle).ToString('X4'))"
+      Write-FullDiag "WordPad-topbar-before-select" $window
+      Select-Layout-FromTopbar $p
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      Start-Sleep -Milliseconds 250
+      Write-Host "[CI-DIAG] TopBar experiment after select: wordpadPid=$($window.Id) foregroundPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) langId=0x$([SubornoPhysicalKeyboard]::CurrentLangId($window.MainWindowHandle).ToString('X4'))"
+      Write-FullDiag "WordPad-topbar-after-select" $window
+      Wait-TargetBanglaReady $window "WordPad" $null
+      Type-Text $p.Input
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      Start-Sleep -Milliseconds 500
+      $actual = Read-WordPadDocumentText $file
+      $actualText = $actual.TrimEnd([char]13,[char]10,[char]7)
+      $targetDiag = @()
+      if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+        $targetDiag = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue | Where-Object { $_ -like "*pid=$($window.Id) *" })
+        $targetDiag | Select-Object -Last 40 | ForEach-Object { Write-Host "[TSF-DIAG] $_" }
+      }
+      Write-Host ("[DIAG] WordPad TopBar experiment readback codepoints: " + (Get-CodepointList $actualText))
+      $hasActivate = @($targetDiag | Where-Object { $_ -like "*ActivateEx completed*" }).Count -gt 0
+      $hasKeySink = @($targetDiag | Where-Object { $_ -like "*InitKeyEventSink succeeded*" }).Count -gt 0
+      if(-not ($hasActivate -and $hasKeySink)) {
+        throw "WordPad TopBar experiment target-thread evidence UNVERIFIED: pid=$($window.Id) ActivateEx=$hasActivate KeyEventSink=$hasKeySink diagLines=$($targetDiag.Count)."
+      }
+      Assert-ExactTypedText "WordPad $($p.Name)" $p.Expected $actualText
+      $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
+      $report.Add("[PASS] WordPad Top Bar post-launch Borno experiment: exact ami readback + target DLL evidence pid=$($window.Id).")
+      Write-Host "[PASS] WordPad - $($p.Name) (Top Bar post-launch experiment)"
+    } finally {
+      Get-Process wordpad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+  } finally {
+    Stop-SubornoTopbarHost
+    $script:TopbarExperiment = $false
+  }
+}
+
 function Test-WordPad([string]$wordPadExe) {
   if(!$wordPadExe){
     $report.Add("[BLOCKED] WordPad - wordpad.exe is not installed on this Windows runner.")
     Write-Warning "BLOCKED: WordPad is not installed on this Windows runner."
     return "BLOCKED"
   }
-  foreach($p in @($profiles) + @(Get-FullSentenceProfiles $profiles)) {
+  $wordPadProfiles = @($profiles) + @(Get-FullSentenceProfiles $profiles)
+  if($OnlyWordPad -and -not $UseTopbar){
+    Test-WordPadTopbarExperiment $wordPadExe
+    $wordPadProfiles = @($wordPadProfiles | Where-Object { $_.Name -ne "Borno Phonetic" })
+  }
+  foreach($p in $wordPadProfiles) {
     # Fresh-process proof: no pre-existing WordPad may survive into this leg,
     # otherwise its old thread (possibly US keyboard) invalidates the test.
     Get-Process wordpad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
