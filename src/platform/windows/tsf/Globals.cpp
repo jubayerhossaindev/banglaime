@@ -910,7 +910,6 @@ HRESULT ChangeCurrentLanguageToSubornoImpl() noexcept {
   return hr;
 }
 
-
 // Switch the FOREGROUND thread's input language to Bangla (0x0845),
 // language-bar style. ChangeCurrentLanguage only changes the calling
 // thread, and FORSESSION ActivateProfile cannot switch a per-thread
@@ -945,8 +944,8 @@ void RequestForegroundBanglaInput() noexcept {
     OutputDebugStringW(L"Suborno P0DIAG foreground language request: no 0x0845 HKL.\n");
     return;
   }
-  const BOOL posted = PostMessageW(foreground, WM_INPUTLANGCHANGEREQUEST, 0,
-                                   reinterpret_cast<LPARAM>(bangla));
+  const BOOL posted =
+      PostMessageW(foreground, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(bangla));
   for (int i = 0; i < 40; ++i) {
     if ((reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(foregroundTid)) & 0xFFFF) ==
         TEXTSERVICE_LANGID) {
@@ -955,14 +954,14 @@ void RequestForegroundBanglaInput() noexcept {
     Sleep(50);
   }
   std::array<wchar_t, 224> message{};
-  _snwprintf_s(message.data(), message.size(), _TRUNCATE,
-               L"Suborno P0DIAG foreground language request posted=%d pid=%lu tid=%lu "
-               L"hkl=0x%08lX current=0x%08lX\n",
-               posted != FALSE ? 1 : 0, static_cast<unsigned long>(foregroundPid),
-               static_cast<unsigned long>(foregroundTid),
-               static_cast<unsigned long>(reinterpret_cast<ULONG_PTR>(bangla)),
-               static_cast<unsigned long>(
-                   reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(foregroundTid))));
+  _snwprintf_s(
+      message.data(), message.size(), _TRUNCATE,
+      L"Suborno P0DIAG foreground language request posted=%d pid=%lu tid=%lu "
+      L"hkl=0x%08lX current=0x%08lX\n",
+      posted != FALSE ? 1 : 0, static_cast<unsigned long>(foregroundPid),
+      static_cast<unsigned long>(foregroundTid),
+      static_cast<unsigned long>(reinterpret_cast<ULONG_PTR>(bangla)),
+      static_cast<unsigned long>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(foregroundTid))));
   OutputDebugStringW(message.data());
 }
 

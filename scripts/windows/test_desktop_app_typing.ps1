@@ -173,6 +173,9 @@ public static class SubornoPhysicalKeyboard {
   public static void Foreground(IntPtr h) { if(h!=IntPtr.Zero){ShowWindow(h,9);SetForegroundWindow(h);} }
   [DllImport("user32.dll")] static extern int GetKeyboardLayoutList(int count, IntPtr[] layouts);
   [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint threadId);
+  [StructLayout(LayoutKind.Sequential)] private struct GUITHREADINFO { public int cbSize; public int flags; public IntPtr hwndActive; public IntPtr hwndFocus; public IntPtr hwndCapture; public IntPtr hwndMenuOwner; public IntPtr hwndMoveSize; public IntPtr hwndCaret; public RECT rcCaret; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO info);
+  public static int CurrentLangId(IntPtr hwnd){ uint pid; uint tid=GetWindowThreadProcessId(hwnd,out pid); return (int)(GetKeyboardLayout(tid).ToInt64() & 0xFFFF); }
   // Language-bar equivalent for an EXISTING target thread: FORSESSION
   // ActivateProfile from a helper cannot switch a per-thread English
   // (0x0409) target to the Bangla (0x0845) profile (Microsoft: language
@@ -190,6 +193,11 @@ public static class SubornoPhysicalKeyboard {
       if((v & 0xFFFF)==0x0845) bangla=layouts[i]; }
     if(bangla==IntPtr.Zero) bangla=LoadKeyboardLayoutW("00000845",0x80); // KLF_NOTELLSHELL
     if(bangla==IntPtr.Zero) throw new InvalidOperationException("no 0x0845 HKL available; layouts:"+seen);
+    // Post to the focused child as well as the main window: WordPad's
+    // main window ignored the request in CI (current stayed 0x0409,
+    // TIMEOUT) while the document child holds keyboard focus.
+    GUITHREADINFO gti=new GUITHREADINFO(); gti.cbSize=Marshal.SizeOf(gti); IntPtr focus=GetGUIThreadInfo(tid,ref gti)?gti.hwndFocus:IntPtr.Zero;
+    if(focus!=IntPtr.Zero && focus!=hwnd) PostMessage(focus,0x0050,IntPtr.Zero,bangla);
     if(!PostMessage(hwnd,0x0050,IntPtr.Zero,bangla))
       throw new InvalidOperationException("WM_INPUTLANGCHANGEREQUEST failed: "+Marshal.GetLastWin32Error());
     for(int i=0;i<40;i++){ Thread.Sleep(100);
@@ -1097,6 +1105,32 @@ function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
   }
 }
 
+
+function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
+  # Typing must start only after target-thread evidence: foreground is
+  # the target, its thread LANGID is 0x0845, and (when diagnostics are
+  # on) the DLL logged ActivateEx inside the target PID. CI 2026-12-23:
+  # ActivateEx succeeded in WordPad yet readback was 'ami' with no key
+  # sink lines -- keys were sent before activation/focus was stable.
+  $deadline=[DateTime]::UtcNow.AddSeconds(25)
+  while([DateTime]::UtcNow -lt $deadline){
+    [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
+    $fg=[SubornoPhysicalKeyboard]::GetForegroundProcessId()
+    $lang=[SubornoPhysicalKeyboard]::CurrentLangId($Window.MainWindowHandle)
+    $evidence=$true
+    if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)){
+      $lines=@(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue | Where-Object { $_ -like "*pid=$($Window.Id) *" })
+      $evidence=(@($lines | Where-Object { $_ -like "*ActivateEx completed*" }).Count -gt 0)
+    }
+    Write-Host "[DIAG] $AppName ready-check foregroundPid=$fg targetPid=$($Window.Id) langId=0x$($lang.ToString('X4')) activateExEvidence=$evidence"
+    if($fg -eq $Window.Id -and $lang -eq 0x0845 -and $evidence){ Start-Sleep -Milliseconds 300; return }
+    Write-Host ("[DIAG] $AppName language request retry: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($Window.MainWindowHandle))
+    if($Profile){ Activate-Profile $Profile }
+    Start-Sleep -Milliseconds 500
+  }
+  throw "$AppName target not Bangla-ready before typing (foreground/lang/ActivateEx evidence missing); keys not sent."
+}
+
 function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurrentProfile) {
   $exe=Join-Path $env:WINDIR "System32\notepad.exe"
   if(!(Test-Path $exe)){throw "Notepad.exe is unavailable."}
@@ -1121,6 +1155,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
         Activate-Profile $p
       }
       Write-TopbarProgress "Notepad: $($p.Name) layout selected on the single Suborno profile; sending real keys."
+      Wait-TargetBanglaReady $window "Notepad" $(if($KeepCurrentProfile){$null}else{$p})
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 200
       Type-Text $p.Input
@@ -1361,6 +1396,9 @@ function Test-WordPad([string]$wordPadExe) {
       Start-Sleep -Milliseconds 250
       $diagSettings = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name CurrentLayout,ImeEnabled -ErrorAction SilentlyContinue
       Write-Host ("[DIAG] WordPad $($p.Name): startedPid=$($startedProcess.Id) wordpadPid=$($window.Id) foregroundPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) CurrentLayout=$($diagSettings.CurrentLayout) ImeEnabled=$($diagSettings.ImeEnabled) verifierNote=external-verifier-PASS-does-not-prove-this-thread")
+      Wait-TargetBanglaReady $window "WordPad" $p
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      Start-Sleep -Milliseconds 200
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
