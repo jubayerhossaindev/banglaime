@@ -457,7 +457,7 @@ private:
         if (*head == "t") {
           state.onEntry = CompileActionList(item, 1);
         } else {
-          state.rules.push_back(StateRule{*head, CompileActionList(item, 1)});
+          state.rules.push_back(StateRule{.mapName = *head, .body = CompileActionList(item, 1)});
         }
       }
       // A later definition of the same state replaces the earlier one.
@@ -496,7 +496,7 @@ private:
       if (arg == nullptr || value == nullptr) {
         return std::nullopt;
       }
-      return Instruction{AssignVariable{*arg, *value}};
+      return Instruction{AssignVariable{.variable = *arg, .source = *value}};
     }
     if (*head == "insert") {
       if (arg == nullptr) {
@@ -623,7 +623,7 @@ private:
         return nullptr;
       }
       return std::make_shared<const Condition>(
-          Condition{VariableEquals{*variable, IntegerOr(*value, 0)}});
+          Condition{VariableEquals{.variable = *variable, .value = IntegerOr(*value, 0)}});
     }
     if ((*head == "&" || *head == "|") && node.children.size() >= 3) {
       ConditionPtr left = CompileCondition(Child(node, 1));
@@ -632,9 +632,10 @@ private:
         return nullptr;
       }
       if (*head == "&") {
-        return std::make_shared<const Condition>(Condition{BothHold{left, right}});
+        return std::make_shared<const Condition>(Condition{BothHold{.left = left, .right = right}});
       }
-      return std::make_shared<const Condition>(Condition{EitherHolds{left, right}});
+      return std::make_shared<const Condition>(
+          Condition{EitherHolds{.left = left, .right = right}});
     }
     return nullptr;
   }
@@ -650,7 +651,9 @@ private:
           continue;
         }
         for (const Binding &binding : map->second) {
-          state.keys.Add(binding.key, MatchTarget{&binding.body, &rule.body, binding.key.size()});
+          state.keys.Add(binding.key, MatchTarget{.bindingBody = &binding.body,
+                                                  .ruleBody = &rule.body,
+                                                  .keyLength = binding.key.size()});
         }
       }
     }
@@ -843,7 +846,7 @@ std::string KhiproEngine::Convert(std::string_view input) const {
   if (program_ == nullptr || input.empty()) {
     return std::string(input);
   }
-  Session session{*program_, "init", {}, {}, 0};
+  Session session{.program = *program_, .state = "init", .variables = {}, .text = {}, .cursor = 0};
   RunEntryActions(session);
 
   std::size_t pos = 0;

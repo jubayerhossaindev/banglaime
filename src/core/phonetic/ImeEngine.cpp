@@ -22,7 +22,8 @@ std::vector<TransliterationPair> LexiconPairs(const SuggestionEngine &suggestion
   std::vector<TransliterationPair> pairs;
   pairs.reserve(suggestion.LexiconSize());
   for (const LexiconEntry &entry : suggestion.Entries()) {
-    pairs.push_back(TransliterationPair{entry.roman, entry.bangla, entry.frequency});
+    pairs.push_back(TransliterationPair{
+        .roman = entry.roman, .bangla = entry.bangla, .count = entry.frequency});
   }
   return pairs;
 }

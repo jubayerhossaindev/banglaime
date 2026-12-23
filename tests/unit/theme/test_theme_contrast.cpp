@@ -88,7 +88,7 @@ std::vector<std::vector<Rgb>> ParsePalettes(const std::string &text) {
         EXPECT_TRUE(cursor < end && *cursor == (i < 2 ? ',' : ')'));
         ++cursor;
       }
-      colors.push_back({channels[0], channels[1], channels[2]});
+      colors.push_back({.r = channels[0], .g = channels[1], .b = channels[2]});
       rgbPos += 4;
     }
     palettes.push_back(colors);

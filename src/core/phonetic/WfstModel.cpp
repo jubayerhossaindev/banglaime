@@ -126,7 +126,8 @@ std::vector<JointToken> Align(std::string_view roman, const std::vector<std::str
         const double total = cost[i][j] + stepCost;
         if (total < cost[nextI][nextJ] - 1e-9) {
           cost[nextI][nextJ] = total;
-          back[nextI][nextJ] = Step{i, j, romanLength, emits};
+          back[nextI][nextJ] =
+              Step{.fromI = i, .fromJ = j, .romanLength = romanLength, .emits = emits};
         }
       };
       if (j < m) {

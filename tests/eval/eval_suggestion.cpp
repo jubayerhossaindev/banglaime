@@ -54,9 +54,9 @@ std::vector<Pair> ReadPairs(const std::string &tsv) {
       continue;
     }
     const std::size_t second = line.find('\t', first + 1);
-    pairs.push_back(
-        {line.substr(0, first),
-         line.substr(first + 1, second == std::string::npos ? second : second - first - 1)});
+    pairs.push_back({.roman = line.substr(0, first),
+                     .bangla = line.substr(
+                         first + 1, second == std::string::npos ? second : second - first - 1)});
   }
   return pairs;
 }

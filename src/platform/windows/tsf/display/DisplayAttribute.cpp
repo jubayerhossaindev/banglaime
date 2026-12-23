@@ -20,12 +20,19 @@ struct AttributeEntry {
 
 } // namespace
 
-const TF_DISPLAYATTRIBUTE kInputDisplayAttr = {
-    {TF_CT_NONE, {0}}, {TF_CT_NONE, {0}}, TF_LS_DOT, FALSE, {TF_CT_NONE, {0}}, TF_ATTR_INPUT};
+const TF_DISPLAYATTRIBUTE kInputDisplayAttr = {.crText = {.type = TF_CT_NONE, .cr = 0},
+                                               .crBk = {.type = TF_CT_NONE, .cr = 0},
+                                               .lsStyle = TF_LS_DOT,
+                                               .fBoldLine = FALSE,
+                                               .crLine = {.type = TF_CT_NONE, .cr = 0},
+                                               .bAttr = TF_ATTR_INPUT};
 
-const TF_DISPLAYATTRIBUTE kConvertedDisplayAttr = {{TF_CT_NONE, {0}}, {TF_CT_NONE, {0}},
-                                                   TF_LS_SOLID,       FALSE,
-                                                   {TF_CT_NONE, {0}}, TF_ATTR_TARGET_CONVERTED};
+const TF_DISPLAYATTRIBUTE kConvertedDisplayAttr = {.crText = {.type = TF_CT_NONE, .cr = 0},
+                                                   .crBk = {.type = TF_CT_NONE, .cr = 0},
+                                                   .lsStyle = TF_LS_SOLID,
+                                                   .fBoldLine = FALSE,
+                                                   .crLine = {.type = TF_CT_NONE, .cr = 0},
+                                                   .bAttr = TF_ATTR_TARGET_CONVERTED};
 
 DisplayAttributeInfo::DisplayAttributeInfo(REFGUID guid, const wchar_t *desc,
                                            const TF_DISPLAYATTRIBUTE &attr)
@@ -156,9 +163,12 @@ HRESULT STDMETHODCALLTYPE EnumDisplayAttributeInfo::Next(ULONG ulCount,
     return E_INVALIDARG;
   }
 
-  const AttributeEntry entries[kAttributeCount] = {
-      {&GuidDisplayAttributeInput, L"Suborno Composing Input", &kInputDisplayAttr},
-      {&GuidDisplayAttributeConverted, L"Suborno Converted Text", &kConvertedDisplayAttr}};
+  const AttributeEntry entries[kAttributeCount] = {{.guid = &GuidDisplayAttributeInput,
+                                                    .description = L"Suborno Composing Input",
+                                                    .attr = &kInputDisplayAttr},
+                                                   {.guid = &GuidDisplayAttributeConverted,
+                                                    .description = L"Suborno Converted Text",
+                                                    .attr = &kConvertedDisplayAttr}};
 
   ULONG fetched = 0;
   while (fetched < ulCount && position_ < kAttributeCount) {

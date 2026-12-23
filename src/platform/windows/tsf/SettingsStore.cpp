@@ -314,45 +314,45 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
   // captured first and restored on any failure, so a save that fails
   // part-way never leaves a mix of old and new settings behind (BUG-027).
   const std::vector<SettingsEntry> entries = {
-      {L"PhoneticCorrection", state.phoneticAutoCorrect ? 1u : 0u},
-      {L"TypingStyle", static_cast<DWORD>(state.typingStyle)},
-      {L"ImeEnabled", state.imeEnabled ? 1u : 0u},
-      {L"CurrentLayout", static_cast<DWORD>(state.currentLayout)},
-      {L"EnabledLayouts", FormatEnabledLayouts(state.enabledLayouts)},
+      {.name = L"PhoneticCorrection", .value = state.phoneticAutoCorrect ? 1u : 0u},
+      {.name = L"TypingStyle", .value = static_cast<DWORD>(state.typingStyle)},
+      {.name = L"ImeEnabled", .value = state.imeEnabled ? 1u : 0u},
+      {.name = L"CurrentLayout", .value = static_cast<DWORD>(state.currentLayout)},
+      {.name = L"EnabledLayouts", .value = FormatEnabledLayouts(state.enabledLayouts)},
 
       // General tab
-      {L"RememberLastLayout", state.rememberLastLayout ? 1u : 0u},
-      {L"HideLanguageIndicator", state.hideLanguageIndicator ? 1u : 0u},
-      {L"StartAs", static_cast<DWORD>(state.startAs)},
-      {L"SwitchingMode", static_cast<DWORD>(state.switchingMode)},
+      {.name = L"RememberLastLayout", .value = state.rememberLastLayout ? 1u : 0u},
+      {.name = L"HideLanguageIndicator", .value = state.hideLanguageIndicator ? 1u : 0u},
+      {.name = L"StartAs", .value = static_cast<DWORD>(state.startAs)},
+      {.name = L"SwitchingMode", .value = static_cast<DWORD>(state.switchingMode)},
 
       // Interface tab
-      {L"Theme", static_cast<DWORD>(state.theme)},
-      {L"ShowCandidateWindow", state.showCandidateWindow ? 1u : 0u},
-      {L"NextWordPrediction", state.nextWordPrediction ? 1u : 0u},
-      {L"SuggestionCandidates", state.suggestionCandidates ? 1u : 0u},
-      {L"Orientation", static_cast<DWORD>(state.orientation)},
-      {L"FixedHeight", state.fixedHeight ? 1u : 0u},
-      {L"UseOsDefaultBanglaFont", state.useOsDefaultBanglaFont ? 1u : 0u},
-      {L"EnableSlidingEffect", state.enableSlidingEffect ? 1u : 0u},
-      {L"FollowMousePointer", state.followMousePointer ? 1u : 0u},
-      {L"RememberTopbarPosition", state.rememberTopbarPosition ? 1u : 0u},
+      {.name = L"Theme", .value = static_cast<DWORD>(state.theme)},
+      {.name = L"ShowCandidateWindow", .value = state.showCandidateWindow ? 1u : 0u},
+      {.name = L"NextWordPrediction", .value = state.nextWordPrediction ? 1u : 0u},
+      {.name = L"SuggestionCandidates", .value = state.suggestionCandidates ? 1u : 0u},
+      {.name = L"Orientation", .value = static_cast<DWORD>(state.orientation)},
+      {.name = L"FixedHeight", .value = state.fixedHeight ? 1u : 0u},
+      {.name = L"UseOsDefaultBanglaFont", .value = state.useOsDefaultBanglaFont ? 1u : 0u},
+      {.name = L"EnableSlidingEffect", .value = state.enableSlidingEffect ? 1u : 0u},
+      {.name = L"FollowMousePointer", .value = state.followMousePointer ? 1u : 0u},
+      {.name = L"RememberTopbarPosition", .value = state.rememberTopbarPosition ? 1u : 0u},
 
       // Topbar tab
-      {L"TopbarVisible", state.topbarVisible ? 1u : 0u},
-      {L"TopbarX", static_cast<DWORD>(state.topbarX)},
-      {L"TopbarY", static_cast<DWORD>(state.topbarY)},
-      {L"EnableIdleDimming", state.enableIdleDimming ? 1u : 0u},
-      {L"IdleOpacityPercent", static_cast<DWORD>(state.idleOpacityPercent)},
-      {L"IdleTimeSeconds", static_cast<DWORD>(state.idleTimeSeconds)},
+      {.name = L"TopbarVisible", .value = state.topbarVisible ? 1u : 0u},
+      {.name = L"TopbarX", .value = static_cast<DWORD>(state.topbarX)},
+      {.name = L"TopbarY", .value = static_cast<DWORD>(state.topbarY)},
+      {.name = L"EnableIdleDimming", .value = state.enableIdleDimming ? 1u : 0u},
+      {.name = L"IdleOpacityPercent", .value = static_cast<DWORD>(state.idleOpacityPercent)},
+      {.name = L"IdleTimeSeconds", .value = static_cast<DWORD>(state.idleTimeSeconds)},
 
       // Input tab
-      {L"LayoutShortcut", static_cast<DWORD>(state.layoutShortcut)},
-      {L"DisableEncodingShortcut", state.disableEncodingShortcut ? 1u : 0u},
-      {L"MapNumpadToBanglaNumbers", state.mapNumpadToBanglaNumbers ? 1u : 0u},
-      {L"ChangeLocaleToBnBD", state.changeLocaleToBnBD ? 1u : 0u},
-      {L"IgnoreCapsLock", state.ignoreCapsLock ? 1u : 0u},
-      {L"SelectCandidateWithNumbers", state.selectCandidateWithNumbers ? 1u : 0u},
+      {.name = L"LayoutShortcut", .value = static_cast<DWORD>(state.layoutShortcut)},
+      {.name = L"DisableEncodingShortcut", .value = state.disableEncodingShortcut ? 1u : 0u},
+      {.name = L"MapNumpadToBanglaNumbers", .value = state.mapNumpadToBanglaNumbers ? 1u : 0u},
+      {.name = L"ChangeLocaleToBnBD", .value = state.changeLocaleToBnBD ? 1u : 0u},
+      {.name = L"IgnoreCapsLock", .value = state.ignoreCapsLock ? 1u : 0u},
+      {.name = L"SelectCandidateWithNumbers", .value = state.selectCandidateWithNumbers ? 1u : 0u},
   };
 
   if (!ApplySettingsTransaction<SettingsEntry, RegistryValueSnapshot>(

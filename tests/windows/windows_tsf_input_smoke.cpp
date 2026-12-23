@@ -469,11 +469,26 @@ int wmain() {
   }
 
   const std::array<LayoutTestCase, 5> testCases = {{
-      {suborno::engine::LayoutId::BornoPhonetic, "Borno Phonetic", "ami ", L"আমি "},
-      {suborno::engine::LayoutId::AvroPhonetic, "Avro Phonetic", "bangla ", L"বাংলা "},
-      {suborno::engine::LayoutId::Khipro, "Khipro", "baxla ", L"বাংলা "},
-      {suborno::engine::LayoutId::National, "National (Jatiyo)", "hfQVf ", L"বাংলা "},
-      {suborno::engine::LayoutId::Probhat, "Probhat", "baLla ", L"বাংলা "},
+      {.layout = suborno::engine::LayoutId::BornoPhonetic,
+       .name = "Borno Phonetic",
+       .input = "ami ",
+       .expected = L"আমি "},
+      {.layout = suborno::engine::LayoutId::AvroPhonetic,
+       .name = "Avro Phonetic",
+       .input = "bangla ",
+       .expected = L"বাংলা "},
+      {.layout = suborno::engine::LayoutId::Khipro,
+       .name = "Khipro",
+       .input = "baxla ",
+       .expected = L"বাংলা "},
+      {.layout = suborno::engine::LayoutId::National,
+       .name = "National (Jatiyo)",
+       .input = "hfQVf ",
+       .expected = L"বাংলা "},
+      {.layout = suborno::engine::LayoutId::Probhat,
+       .name = "Probhat",
+       .input = "baLla ",
+       .expected = L"বাংলা "},
   }};
 
   bool passed = true;

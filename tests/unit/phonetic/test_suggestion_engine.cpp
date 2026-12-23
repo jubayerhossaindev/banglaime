@@ -169,9 +169,15 @@ SUBORNO_TEST(SuggestionEngine, AddEntryMergesDuplicates) {
 
 SUBORNO_TEST(JointSequenceModel, TrainAndDecodeSeenAndUnseenCombinations) {
   const std::vector<TransliterationPair> pairs = {
-      {"bangla", "বাংলা", 100}, {"bangladesh", "বাংলাদেশ", 80}, {"desh", "দেশ", 60},
-      {"amar", "আমার", 90},     {"tomar", "তোমার", 70},         {"shundor", "সুন্দর", 50},
-      {"shohor", "শহর", 40},    {"kemon", "কেমন", 55},          {"acho", "আছো", 45},
+      {.roman = "bangla", .bangla = "বাংলা", .count = 100},
+      {.roman = "bangladesh", .bangla = "বাংলাদেশ", .count = 80},
+      {.roman = "desh", .bangla = "দেশ", .count = 60},
+      {.roman = "amar", .bangla = "আমার", .count = 90},
+      {.roman = "tomar", .bangla = "তোমার", .count = 70},
+      {.roman = "shundor", .bangla = "সুন্দর", .count = 50},
+      {.roman = "shohor", .bangla = "শহর", .count = 40},
+      {.roman = "kemon", .bangla = "কেমন", .count = 55},
+      {.roman = "acho", .bangla = "আছো", .count = 45},
   };
   JointSequenceModel model;
   EXPECT_FALSE(model.IsTrained());
@@ -198,9 +204,9 @@ SUBORNO_TEST(JointSequenceModel, TrainAndDecodeSeenAndUnseenCombinations) {
 
 SUBORNO_TEST(JointSequenceModel, InvalidTrainingKeepsPreviousModel) {
   JointSequenceModel model;
-  const std::vector<TransliterationPair> good = {{"ami", "আমি", 10}};
+  const std::vector<TransliterationPair> good = {{.roman = "ami", .bangla = "আমি", .count = 10}};
   EXPECT_TRUE(model.Train(good));
-  const std::vector<TransliterationPair> bad = {{"ami1", "আমি", 10}};
+  const std::vector<TransliterationPair> bad = {{.roman = "ami1", .bangla = "আমি", .count = 10}};
   EXPECT_FALSE(model.Train(bad));
   EXPECT_EQ(model.TrainingPairCount(), std::size_t{1});
   const std::vector<Suggestion> decoded = model.Decode("ami", 6);

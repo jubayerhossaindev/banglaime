@@ -646,8 +646,9 @@ void SubornoTSF::StartSettingsWatcher() {
     settingsWatcherWindow_ = nullptr;
     return;
   }
-  auto *context = new (std::nothrow) SettingsWatcherContext{
-      settingsWatcherWindow_, settingsWatcherStopEvent_, settingsChangedMessage_};
+  auto *context = new (std::nothrow) SettingsWatcherContext{.window = settingsWatcherWindow_,
+                                                            .stopEvent = settingsWatcherStopEvent_,
+                                                            .message = settingsChangedMessage_};
   if (context == nullptr) {
     CloseHandle(settingsWatcherStopEvent_);
     settingsWatcherStopEvent_ = nullptr;

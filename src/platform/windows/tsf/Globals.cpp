@@ -35,7 +35,10 @@ namespace {
 // final byte, so they are minted from that byte instead of being spelled
 // out field by field.
 constexpr GUID FamilyGuid(unsigned char tag) noexcept {
-  return GUID{0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, tag}};
+  return GUID{.Data1 = 0x8c1f4a20,
+              .Data2 = 0x6d4e,
+              .Data3 = 0x4b12,
+              .Data4 = {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, tag}};
 }
 
 // TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is deliberately never used:
@@ -771,8 +774,10 @@ std::optional<std::wstring> KnownFolder(int csidl) {
 } // namespace
 
 // {7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}
-const CLSID SubornoTSFCLSID = {
-    0x7e4a2d19, 0x5b3c, 0x489f, {0x9a, 0x14, 0xc2, 0xe8, 0xf1, 0xa0, 0x7b, 0x32}};
+const CLSID SubornoTSFCLSID = {.Data1 = 0x7e4a2d19,
+                               .Data2 = 0x5b3c,
+                               .Data3 = 0x489f,
+                               .Data4 = {0x9a, 0x14, 0xc2, 0xe8, 0xf1, 0xa0, 0x7b, 0x32}};
 
 // {8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501} — the single registered profile.
 const GUID GuidProfileSuborno = FamilyGuid(0x01);

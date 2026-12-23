@@ -81,7 +81,10 @@ bool TopbarWindow::Create() {
   RecalcLayout();
 
   // Position top-center or restore saved position
-  RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  RECT wa{.left = 0,
+          .top = 0,
+          .right = GetSystemMetrics(SM_CXSCREEN),
+          .bottom = GetSystemMetrics(SM_CYSCREEN)};
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
   int x = wa.left + ((wa.right - wa.left - width_) / 2);
   int y = wa.top + draw::DpiScale(6, dpi_);
@@ -89,7 +92,7 @@ bool TopbarWindow::Create() {
     x = settings_.topbarX;
     y = settings_.topbarY;
   }
-  RECT rc{x, y, x + width_, y + height_};
+  RECT rc{.left = x, .top = y, .right = x + width_, .bottom = y + height_};
   draw::ClampRectToMonitorWorkArea(rc);
   SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
   draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(12, dpi_));
@@ -151,10 +154,10 @@ void TopbarWindow::RecalcLayout() {
   width_ = z0W + z1W + z2W + z3W;
   height_ = h;
 
-  zoneRects_[0] = {2, 2, z0W, h - 2};
-  zoneRects_[1] = {z0W, 2, z0W + z1W, h - 2};
-  zoneRects_[2] = {z0W + z1W, 2, z0W + z1W + z2W, h - 2};
-  zoneRects_[3] = {z0W + z1W + z2W, 2, width_ - 2, h - 2};
+  zoneRects_[0] = {.left = 2, .top = 2, .right = z0W, .bottom = h - 2};
+  zoneRects_[1] = {.left = z0W, .top = 2, .right = z0W + z1W, .bottom = h - 2};
+  zoneRects_[2] = {.left = z0W + z1W, .top = 2, .right = z0W + z1W + z2W, .bottom = h - 2};
+  zoneRects_[3] = {.left = z0W + z1W + z2W, .top = 2, .right = width_ - 2, .bottom = h - 2};
   RefreshTooltips();
 }
 
@@ -246,7 +249,7 @@ void TopbarWindow::HandleZoneClick(Zone z) {
 
     RECT r = zoneRects_[1];
     MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT *>(&r), 2);
-    POINT anchor{r.left, r.bottom + draw::DpiScale(4, dpi_)};
+    POINT anchor{.x = r.left, .y = r.bottom + draw::DpiScale(4, dpi_)};
 
     const bool isNat = (settings_.currentLayout == LayoutId::National);
     const bool isProb = (settings_.currentLayout == LayoutId::Probhat);
@@ -320,7 +323,7 @@ void TopbarWindow::HandleZoneClick(Zone z) {
   if (z == Zone::Wrench) {
     RECT r = zoneRects_[2];
     MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT *>(&r), 2);
-    POINT anchor{r.left - draw::DpiScale(4, dpi_), r.bottom + draw::DpiScale(4, dpi_)};
+    POINT anchor{.x = r.left - draw::DpiScale(4, dpi_), .y = r.bottom + draw::DpiScale(4, dpi_)};
 
     std::vector<ThemedMenuItem> themeItems;
     for (int i = 0; i <= static_cast<int>(suborno::engine::ThemeId::Silk); ++i) {
@@ -402,7 +405,7 @@ void TopbarWindow::HandleZoneClick(Zone z) {
   if (z == Zone::Close) {
     RECT r = zoneRects_[0];
     MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT *>(&r), 2);
-    POINT anchor{r.left, r.bottom + draw::DpiScale(4, dpi_)};
+    POINT anchor{.x = r.left, .y = r.bottom + draw::DpiScale(4, dpi_)};
 
     std::vector<ThemedMenuItem> items{
         ThemedMenuItem::Action(CMD_CLOSE_TRAY, L"Switch to Tray"),
@@ -499,7 +502,8 @@ void TopbarWindow::OnPaint(HWND hwnd) {
     if (pressedZone != Zone::None || hoverZone_ != Zone::None) {
       const Zone shown = pressedZone != Zone::None ? pressedZone : hoverZone_;
       const RECT &hr = zoneRects_[static_cast<int>(shown)];
-      RECT inner{hr.left + 2, hr.top + 2, hr.right - 2, hr.bottom - 2};
+      RECT inner{
+          .left = hr.left + 2, .top = hr.top + 2, .right = hr.right - 2, .bottom = hr.bottom - 2};
       const COLORREF bg = pressedZone != Zone::None ? pal.surfaceActive : pal.surfaceHover;
       draw::FillRoundRect(hdc, inner, draw::DpiScale(8, dpi_), bg, bg, 0);
     }
@@ -574,10 +578,22 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
         return {};
       }
       std::vector<AccessibilityElement> elements{
-          {1, L"Toggle Bangla input mode", self->zoneRects_[0], UIA_ButtonControlTypeId},
-          {2, L"Select keyboard layout", self->zoneRects_[1], UIA_ButtonControlTypeId},
-          {3, L"Open tools menu", self->zoneRects_[2], UIA_ButtonControlTypeId},
-          {4, L"Open exit menu", self->zoneRects_[3], UIA_ButtonControlTypeId},
+          {.id = 1,
+           .name = L"Toggle Bangla input mode",
+           .bounds = self->zoneRects_[0],
+           .controlType = UIA_ButtonControlTypeId},
+          {.id = 2,
+           .name = L"Select keyboard layout",
+           .bounds = self->zoneRects_[1],
+           .controlType = UIA_ButtonControlTypeId},
+          {.id = 3,
+           .name = L"Open tools menu",
+           .bounds = self->zoneRects_[2],
+           .controlType = UIA_ButtonControlTypeId},
+          {.id = 4,
+           .name = L"Open exit menu",
+           .bounds = self->zoneRects_[3],
+           .controlType = UIA_ButtonControlTypeId},
       };
       for (auto &element : elements) {
         element.keyboardFocusable = true;
@@ -617,21 +633,25 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
         }
       }
       if (self->movedDuringDrag_) {
-        RECT rc{self->dragStartWin_.x + dx, self->dragStartWin_.y + dy,
-                self->dragStartWin_.x + dx + self->width_,
-                self->dragStartWin_.y + dy + self->height_};
+        RECT rc{.left = self->dragStartWin_.x + dx,
+                .top = self->dragStartWin_.y + dy,
+                .right = self->dragStartWin_.x + dx + self->width_,
+                .bottom = self->dragStartWin_.y + dy + self->height_};
         draw::ClampRectToMonitorWorkArea(rc);
         SetWindowPos(hwnd, HWND_TOPMOST, rc.left, rc.top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
       }
       return 0;
     }
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     const Zone z = self->HitTest(pt);
     if (z != self->hoverZone_) {
       self->hoverZone_ = z;
       InvalidateRect(hwnd, nullptr, FALSE);
     }
-    TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+    TRACKMOUSEEVENT tme{.cbSize = sizeof(TRACKMOUSEEVENT),
+                        .dwFlags = TME_LEAVE,
+                        .hwndTrack = hwnd,
+                        .dwHoverTime = 0};
     TrackMouseEvent(&tme);
     return 0;
   }
@@ -643,7 +663,7 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
     return 0;
   case WM_LBUTTONDOWN: {
     self->ResetIdleTimer();
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     self->downZone_ = self->HitTest(pt);
     InvalidateRect(hwnd, nullptr, FALSE);
     self->dragging_ = true;
@@ -651,7 +671,7 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
     GetCursorPos(&self->dragStartCursor_);
     RECT rc{};
     GetWindowRect(hwnd, &rc);
-    self->dragStartWin_ = {rc.left, rc.top};
+    self->dragStartWin_ = {.x = rc.left, .y = rc.top};
     SetCapture(hwnd);
     return 0;
   }
@@ -674,7 +694,7 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
         return 0;
       }
     }
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     const Zone upZ = self->HitTest(pt);
     if (upZ != Zone::None && upZ == self->downZone_) {
       // Mirror the click in the virtual focus model without taking

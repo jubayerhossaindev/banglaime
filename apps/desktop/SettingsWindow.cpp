@@ -105,7 +105,10 @@ void SettingsWindow::Show(HWND /*parent*/) {
     height_ = draw::DpiScale(510, dpi_);
     RebuildFonts();
 
-    RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    RECT wa{.left = 0,
+            .top = 0,
+            .right = GetSystemMetrics(SM_CXSCREEN),
+            .bottom = GetSystemMetrics(SM_CYSCREEN)};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     const int x = wa.left + ((wa.right - wa.left - width_) / 2);
     const int y = wa.top + ((wa.bottom - wa.top - height_) / 2);
@@ -167,7 +170,9 @@ void SettingsWindow::BuildHitZones() {
   zones_.clear();
   auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
 
-  zones_.push_back({{width_ - s(40), s(4), width_ - s(6), s(38)}, Z_CLOSE});
+  zones_.push_back(
+      {.rc = {.left = width_ - s(40), .top = s(4), .right = width_ - s(6), .bottom = s(38)},
+       .id = Z_CLOSE});
 
   // Left sidebar tabs
   const int sideX = s(18);
@@ -176,7 +181,8 @@ void SettingsWindow::BuildHitZones() {
   const int tabGap = s(8);
   int ty = s(52);
   for (int i = 0; i < 4; ++i) {
-    zones_.push_back({{sideX, ty, sideX + sideW, ty + tabH}, Z_TAB_GENERAL + i});
+    zones_.push_back({.rc = {.left = sideX, .top = ty, .right = sideX + sideW, .bottom = ty + tabH},
+                      .id = Z_TAB_GENERAL + i});
     ty += tabH + tabGap;
   }
 
@@ -184,10 +190,16 @@ void SettingsWindow::BuildHitZones() {
   const int btnW = s(86);
   const int btnH = s(32);
   const int btnY = height_ - s(44);
-  zones_.push_back(
-      {{width_ - s(24) - btnW * 2 - s(10), btnY, width_ - s(24) - btnW - s(10), btnY + btnH},
-       Z_BTN_SAVE});
-  zones_.push_back({{width_ - s(24) - btnW, btnY, width_ - s(24), btnY + btnH}, Z_BTN_CANCEL});
+  zones_.push_back({.rc = {.left = width_ - s(24) - btnW * 2 - s(10),
+                           .top = btnY,
+                           .right = width_ - s(24) - btnW - s(10),
+                           .bottom = btnY + btnH},
+                    .id = Z_BTN_SAVE});
+  zones_.push_back({.rc = {.left = width_ - s(24) - btnW,
+                           .top = btnY,
+                           .right = width_ - s(24),
+                           .bottom = btnY + btnH},
+                    .id = Z_BTN_CANCEL});
 
   // Card content coordinates
   const int col1 = s(166);
@@ -197,31 +209,75 @@ void SettingsWindow::BuildHitZones() {
   const int ddH = s(32);
 
   if (activeTab_ == Tab::General) {
-    zones_.push_back({{col1, s(102), col2 - s(16), s(102) + rowH}, Z_CHK_REMEMBER_LAYOUT});
-    zones_.push_back({{col2, s(102), width_ - s(36), s(102) + rowH}, Z_CHK_START_WITH_WIN});
-    zones_.push_back({{col1, s(174), col1 + ddW, s(174) + ddH}, Z_DD_START_AS});
-    zones_.push_back({{col1, s(308), width_ - s(36), s(308) + rowH}, Z_CHK_HIDE_INDICATOR});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(102), .right = col2 - s(16), .bottom = s(102) + rowH},
+         .id = Z_CHK_REMEMBER_LAYOUT});
+    zones_.push_back(
+        {.rc = {.left = col2, .top = s(102), .right = width_ - s(36), .bottom = s(102) + rowH},
+         .id = Z_CHK_START_WITH_WIN});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(174), .right = col1 + ddW, .bottom = s(174) + ddH},
+         .id = Z_DD_START_AS});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(308), .right = width_ - s(36), .bottom = s(308) + rowH},
+         .id = Z_CHK_HIDE_INDICATOR});
   } else if (activeTab_ == Tab::Interface) {
-    zones_.push_back({{col1, s(96), col1 + ddW, s(96) + ddH}, Z_DD_THEME});
-    zones_.push_back({{col1, s(182), col2 - s(16), s(182) + rowH}, Z_CHK_SHOW_CAND});
-    zones_.push_back({{col2 - s(12), s(182), width_ - s(36), s(182) + rowH}, Z_CHK_NEXT_WORD});
-    zones_.push_back({{col1, s(254), col1 + ddW, s(254) + ddH}, Z_DD_ORIENTATION});
-    zones_.push_back({{col1, s(304), s(295), s(304) + rowH}, Z_CHK_FIXED_HEIGHT});
-    zones_.push_back({{s(302), s(304), width_ - s(36), s(304) + rowH}, Z_CHK_OS_BANGLA_FONT});
-    zones_.push_back({{col1, s(344), s(336), s(344) + rowH}, Z_CHK_SLIDING_EFFECT});
-    zones_.push_back({{s(344), s(344), width_ - s(30), s(344) + rowH}, Z_CHK_FOLLOW_MOUSE});
-    zones_.push_back({{col1, s(384), col2 + s(40), s(384) + rowH}, Z_CHK_REMEMBER_TOPBAR});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(96), .right = col1 + ddW, .bottom = s(96) + ddH},
+         .id = Z_DD_THEME});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(182), .right = col2 - s(16), .bottom = s(182) + rowH},
+         .id = Z_CHK_SHOW_CAND});
+    zones_.push_back({.rc = {.left = col2 - s(12),
+                             .top = s(182),
+                             .right = width_ - s(36),
+                             .bottom = s(182) + rowH},
+                      .id = Z_CHK_NEXT_WORD});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(254), .right = col1 + ddW, .bottom = s(254) + ddH},
+         .id = Z_DD_ORIENTATION});
+    zones_.push_back({.rc = {.left = col1, .top = s(304), .right = s(295), .bottom = s(304) + rowH},
+                      .id = Z_CHK_FIXED_HEIGHT});
+    zones_.push_back(
+        {.rc = {.left = s(302), .top = s(304), .right = width_ - s(36), .bottom = s(304) + rowH},
+         .id = Z_CHK_OS_BANGLA_FONT});
+    zones_.push_back({.rc = {.left = col1, .top = s(344), .right = s(336), .bottom = s(344) + rowH},
+                      .id = Z_CHK_SLIDING_EFFECT});
+    zones_.push_back(
+        {.rc = {.left = s(344), .top = s(344), .right = width_ - s(30), .bottom = s(344) + rowH},
+         .id = Z_CHK_FOLLOW_MOUSE});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(384), .right = col2 + s(40), .bottom = s(384) + rowH},
+         .id = Z_CHK_REMEMBER_TOPBAR});
   } else if (activeTab_ == Tab::Topbar) {
-    zones_.push_back({{col1, s(104), col2 + s(60), s(104) + rowH}, Z_CHK_IDLE_DIM});
-    zones_.push_back({{s(306), s(152), s(418), s(174)}, Z_SLIDER_OPACITY});
-    zones_.push_back({{s(306), s(194), s(418), s(216)}, Z_SLIDER_TIME});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(104), .right = col2 + s(60), .bottom = s(104) + rowH},
+         .id = Z_CHK_IDLE_DIM});
+    zones_.push_back({.rc = {.left = s(306), .top = s(152), .right = s(418), .bottom = s(174)},
+                      .id = Z_SLIDER_OPACITY});
+    zones_.push_back({.rc = {.left = s(306), .top = s(194), .right = s(418), .bottom = s(216)},
+                      .id = Z_SLIDER_TIME});
   } else if (activeTab_ == Tab::Input) {
-    zones_.push_back({{col1, s(96), col1 + ddW, s(96) + ddH}, Z_DD_SHORTCUT});
-    zones_.push_back({{col1, s(148), col2 - s(10), s(148) + rowH}, Z_CHK_DISABLE_ENC_SC});
-    zones_.push_back({{col2 - s(6), s(148), width_ - s(30), s(148) + rowH}, Z_CHK_NUMPAD_BN});
-    zones_.push_back({{col1, s(190), width_ - s(40), s(190) + rowH}, Z_CHK_LOCALE_BNBD});
-    zones_.push_back({{col1, s(232), width_ - s(40), s(232) + rowH}, Z_CHK_IGNORE_CAPS});
-    zones_.push_back({{col1, s(306), width_ - s(40), s(306) + rowH}, Z_CHK_NUM_SELECT});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(96), .right = col1 + ddW, .bottom = s(96) + ddH},
+         .id = Z_DD_SHORTCUT});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(148), .right = col2 - s(10), .bottom = s(148) + rowH},
+         .id = Z_CHK_DISABLE_ENC_SC});
+    zones_.push_back({.rc = {.left = col2 - s(6),
+                             .top = s(148),
+                             .right = width_ - s(30),
+                             .bottom = s(148) + rowH},
+                      .id = Z_CHK_NUMPAD_BN});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(190), .right = width_ - s(40), .bottom = s(190) + rowH},
+         .id = Z_CHK_LOCALE_BNBD});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(232), .right = width_ - s(40), .bottom = s(232) + rowH},
+         .id = Z_CHK_IGNORE_CAPS});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(306), .right = width_ - s(40), .bottom = s(306) + rowH},
+         .id = Z_CHK_NUM_SELECT});
   }
   RefreshTooltips();
 }
@@ -360,7 +416,7 @@ void SettingsWindow::UpdateSliderFromPoint(int zoneId, POINT pt) {
 void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
   RECT screenRc = boxRc;
   MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT *>(&screenRc), 2);
-  POINT anchor{screenRc.left, screenRc.bottom + draw::DpiScale(2, dpi_)};
+  POINT anchor{.x = screenRc.left, .y = screenRc.bottom + draw::DpiScale(2, dpi_)};
   const int boxW = screenRc.right - screenRc.left;
   const auto &pal = suborno::tsf::GetThemePalette(draft_.theme);
 
@@ -429,7 +485,7 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
     GetCursorPos(&dragStartCursor_);
     RECT wr{};
     GetWindowRect(hwnd_, &wr);
-    dragStartWin_ = {wr.left, wr.top};
+    dragStartWin_ = {.x = wr.left, .y = wr.top};
     SetCapture(hwnd_);
     return;
   }
@@ -658,7 +714,10 @@ void SettingsWindow::OnMouseMove(POINT pt) {
     hoverZoneId_ = newHover;
     InvalidateRect(hwnd_, nullptr, FALSE);
   }
-  TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd_, 0};
+  TRACKMOUSEEVENT tme{.cbSize = sizeof(TRACKMOUSEEVENT),
+                      .dwFlags = TME_LEAVE,
+                      .hwndTrack = hwnd_,
+                      .dwHoverTime = 0};
   TrackMouseEvent(&tme);
 }
 
@@ -696,11 +755,11 @@ void SettingsWindow::OnPaint(HWND hwnd) {
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, pal.textPrimary);
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, fontTitle_));
-    RECT titleRc{s(20), s(8), width_ - s(56), s(38)};
+    RECT titleRc{.left = s(20), .top = s(8), .right = width_ - s(56), .bottom = s(38)};
     DrawTextW(hdc, L"Suborno Settings", -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     // Close button (X)
-    RECT closeRc{width_ - s(40), s(4), width_ - s(6), s(38)};
+    RECT closeRc{.left = width_ - s(40), .top = s(4), .right = width_ - s(6), .bottom = s(38)};
     if (pressedZoneId_ == Z_CLOSE || hoverZoneId_ == Z_CLOSE) {
       const COLORREF bg = pressedZoneId_ == Z_CLOSE ? pal.surfaceActive : pal.surfaceHover;
       draw::FillRoundRect(hdc, closeRc, s(6), bg, bg, 0);
@@ -731,12 +790,12 @@ void SettingsWindow::OnPaint(HWND hwnd) {
     }
 
     // Main Card Container
-    RECT cardRc{s(146), s(48), width_ - s(24), height_ - s(58)};
+    RECT cardRc{.left = s(146), .top = s(48), .right = width_ - s(24), .bottom = height_ - s(58)};
     draw::FillRoundRect(hdc, cardRc, s(8), pal.cardBg, pal.subtleBorder, 1);
 
     auto drawLabel = [&](int x, int y, int w, const wchar_t *txt, bool secondary = false,
                          bool disabled = false) {
-      RECT lr{x, y, x + w, y + s(22)};
+      RECT lr{.left = x, .top = y, .right = x + w, .bottom = y + s(22)};
       SetTextColor(hdc, disabled    ? pal.textDisabled
                         : secondary ? pal.textSecondary
                                     : pal.textPrimary);
@@ -751,11 +810,12 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       const RECT &r = it->rc;
       const int boxSz = s(17);
       const int boxTop = (r.top + r.bottom - boxSz) / 2;
-      RECT boxRc{r.left, boxTop, r.left + boxSz, boxTop + boxSz};
+      RECT boxRc{.left = r.left, .top = boxTop, .right = r.left + boxSz, .bottom = boxTop + boxSz};
       draw::DrawCheckBox(hdc, boxRc, checked, hoverZoneId_ == zoneId, pal, pressedZoneId_ == zoneId,
                          IsZoneDisabled(zoneId));
 
-      RECT textRc{r.left + boxSz + s(10), r.top, r.right, r.bottom};
+      RECT textRc{
+          .left = r.left + boxSz + s(10), .top = r.top, .right = r.right, .bottom = r.bottom};
       SetTextColor(hdc, IsZoneDisabled(zoneId) ? pal.textDisabled : pal.textPrimary);
       DrawTextW(hdc, label, -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     };
@@ -769,7 +829,7 @@ void SettingsWindow::OnPaint(HWND hwnd) {
                          fontUi_, dpi_, pal, pressedZoneId_ == zoneId, IsZoneDisabled(zoneId));
     };
     auto drawFixedValue = [&](int x, int y, int width, int height, const wchar_t *label) {
-      RECT valueRc{x, y, x + width, y + height};
+      RECT valueRc{.left = x, .top = y, .right = x + width, .bottom = y + height};
       draw::FillRoundRect(hdc, valueRc, s(6), pal.surfaceBg, pal.border, 1);
       valueRc.left += s(10);
       valueRc.right -= s(10);
@@ -1050,7 +1110,8 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         default:
           break;
         }
-        AccessibilityElement element{zone.id, name, zone.rc, type};
+        AccessibilityElement element{
+            .id = zone.id, .name = name, .bounds = zone.rc, .controlType = type};
         element.enabled = !self->IsZoneDisabled(zone.id);
         element.keyboardFocusable = element.enabled;
         element.hasKeyboardFocus = zone.id == self->focusZoneId_;
@@ -1194,7 +1255,8 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     self->OnDpiChanged(HIWORD(wParam));
     return 0;
   case WM_MOUSEMOVE:
-    self->OnMouseMove({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
+    self->OnMouseMove(
+        {.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))});
     return 0;
   case WM_MOUSELEAVE:
     if (self->hoverZoneId_ != 0 || self->pressedZoneId_ != 0) {
@@ -1204,10 +1266,12 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     }
     return 0;
   case WM_LBUTTONDOWN:
-    self->OnLButtonDown({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
+    self->OnLButtonDown(
+        {.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))});
     return 0;
   case WM_LBUTTONUP:
-    self->OnLButtonUp({static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))});
+    self->OnLButtonUp(
+        {.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))});
     return 0;
   case WM_KEYDOWN:
     if (self->OnKeyDown(wParam)) {

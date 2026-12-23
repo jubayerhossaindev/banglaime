@@ -130,18 +130,23 @@ MenuLevel *CreateMenuLevel(MenuState &st, const std::vector<ThemedMenuItem> &ite
   lvl->itemRects.reserve(items.size());
   for (const auto &it : items) {
     const int h = it.separator ? sepH : rowH;
-    lvl->itemRects.push_back({padX, y, lvl->width - padX, y + h});
+    lvl->itemRects.push_back({.left = padX, .top = y, .right = lvl->width - padX, .bottom = y + h});
     y += h;
   }
 
-  RECT rc{anchor.x, alignBottom ? (anchor.y - lvl->height) : anchor.y, anchor.x + lvl->width,
-          alignBottom ? anchor.y : (anchor.y + lvl->height)};
+  RECT rc{.left = anchor.x,
+          .top = alignBottom ? (anchor.y - lvl->height) : anchor.y,
+          .right = anchor.x + lvl->width,
+          .bottom = alignBottom ? anchor.y : (anchor.y + lvl->height)};
 
   // Clamp or flip submenu relative to monitor work area
   HMONITOR hMon = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
   MONITORINFO mi{};
   mi.cbSize = sizeof(MONITORINFO);
-  RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  RECT wa{.left = 0,
+          .top = 0,
+          .right = GetSystemMetrics(SM_CXSCREEN),
+          .bottom = GetSystemMetrics(SM_CYSCREEN)};
   if (hMon && GetMonitorInfoW(hMon, &mi)) {
     wa = mi.rcWork;
   }
@@ -284,7 +289,7 @@ void OpenSubmenuIfNeeded(MenuLevel *lvl, int idx) {
 
   RECT rowScreen = lvl->itemRects[static_cast<size_t>(idx)];
   MapWindowPoints(lvl->hwnd, nullptr, reinterpret_cast<POINT *>(&rowScreen), 2);
-  POINT childAnchor{rowScreen.right - 2, rowScreen.top - draw::DpiScale(4, st.dpi)};
+  POINT childAnchor{.x = rowScreen.right - 2, .y = rowScreen.top - draw::DpiScale(4, st.dpi)};
   CreateMenuLevel(st, item.children, childAnchor, false, 0, &rowScreen);
 }
 
@@ -324,8 +329,12 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
           // Submenu parents carry command id 0; encode their row index
           // negatively so the UIA SetFocus message can still name them.
           const int elementId = item.id != 0 ? static_cast<int>(item.id) : -static_cast<int>(i) - 1;
-          AccessibilityElement element{
-              elementId, item.text, lvl->itemRects[i], UIA_MenuItemControlTypeId, true, true};
+          AccessibilityElement element{.id = elementId,
+                                       .name = item.text,
+                                       .bounds = lvl->itemRects[i],
+                                       .controlType = UIA_MenuItemControlTypeId,
+                                       .enabled = true,
+                                       .invoke = true};
           // Every row is reachable by keyboard (arrows/Tab) in the
           // deepest open level; that level's hovered row is the
           // keyboard-focused one (BUG-008). Parent levels keep their
@@ -417,7 +426,7 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
   case WM_ERASEBKGND:
     return 1;
   case WM_MOUSEMOVE: {
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     int newHover = -1;
     for (size_t i = 0; i < lvl->itemRects.size(); ++i) {
       if (!(*lvl->items)[i].separator && PtInRect(&lvl->itemRects[i], pt)) {
@@ -433,7 +442,10 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
       st.pendingSubItemIdx = newHover;
       SetTimer(hwnd, kSubmenuHoverTimerId, 90, nullptr);
     }
-    TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+    TRACKMOUSEEVENT tme{.cbSize = sizeof(TRACKMOUSEEVENT),
+                        .dwFlags = TME_LEAVE,
+                        .hwndTrack = hwnd,
+                        .dwHoverTime = 0};
     TrackMouseEvent(&tme);
     return 0;
   }
@@ -460,7 +472,7 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     }
     return 0;
   case WM_LBUTTONUP: {
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     for (size_t i = 0; i < lvl->itemRects.size(); ++i) {
       const auto &item = (*lvl->items)[i];
       if (item.separator || !PtInRect(&lvl->itemRects[i], pt))
@@ -535,9 +547,10 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         }
 
         if (item.checked || item.radio) {
-          RECT gRc{ir.left + draw::DpiScale(2, st.dpi), ir.top + draw::DpiScale(2, st.dpi),
-                   ir.left + gutterW - draw::DpiScale(2, st.dpi),
-                   ir.bottom - draw::DpiScale(2, st.dpi)};
+          RECT gRc{.left = ir.left + draw::DpiScale(2, st.dpi),
+                   .top = ir.top + draw::DpiScale(2, st.dpi),
+                   .right = ir.left + gutterW - draw::DpiScale(2, st.dpi),
+                   .bottom = ir.bottom - draw::DpiScale(2, st.dpi)};
           if (!hovered) {
             draw::FillRoundRect(hdc, gRc, rItem, pal.surfaceBg, pal.surfaceBg, 0);
           }
@@ -558,13 +571,16 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         }
 
         SetTextColor(hdc, pal.textPrimary);
-        RECT textRc{ir.left + gutterW + draw::DpiScale(4, st.dpi), ir.top, ir.right - arrowW,
-                    ir.bottom};
+        RECT textRc{.left = ir.left + gutterW + draw::DpiScale(4, st.dpi),
+                    .top = ir.top,
+                    .right = ir.right - arrowW,
+                    .bottom = ir.bottom};
         DrawTextW(hdc, item.text.c_str(), -1, &textRc,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
         if (!item.children.empty()) {
-          RECT chevRc{ir.right - arrowW, ir.top, ir.right, ir.bottom};
+          RECT chevRc{
+              .left = ir.right - arrowW, .top = ir.top, .right = ir.right, .bottom = ir.bottom};
           draw::DrawChevronRight(hdc, chevRc, pal.textSecondary);
         }
       }

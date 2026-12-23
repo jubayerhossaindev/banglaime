@@ -22,70 +22,350 @@ constexpr wchar_t kOskClassName[] = L"SubornoOnScreenKeyboard";
 std::vector<std::vector<OskWindow::KeyDef>> OskWindow::BuildKeyRows() {
   return {
       {
-          {VK_OEM_3, '`', '~', nullptr, 100, false},
-          {'1', '1', '!', nullptr, 100, false},
-          {'2', '2', '@', nullptr, 100, false},
-          {'3', '3', '#', nullptr, 100, false},
-          {'4', '4', '$', nullptr, 100, false},
-          {'5', '5', '%', nullptr, 100, false},
-          {'6', '6', '^', nullptr, 100, false},
-          {'7', '7', '&', nullptr, 100, false},
-          {'8', '8', '*', nullptr, 100, false},
-          {'9', '9', '(', nullptr, 100, false},
-          {'0', '0', ')', nullptr, 100, false},
-          {VK_OEM_MINUS, '-', '_', nullptr, 100, false},
-          {VK_OEM_PLUS, '=', '+', nullptr, 100, false},
-          {VK_BACK, 0, 0, L"Backspace", 150, true},
+          {.vk = VK_OEM_3,
+           .lowerChar = '`',
+           .upperChar = '~',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = '1',
+           .lowerChar = '1',
+           .upperChar = '!',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = '2',
+           .lowerChar = '2',
+           .upperChar = '@',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = '3',
+           .lowerChar = '3',
+           .upperChar = '#',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = '4',
+           .lowerChar = '4',
+           .upperChar = '$',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = '5',
+           .lowerChar = '5',
+           .upperChar = '%',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = '6',
+           .lowerChar = '6',
+           .upperChar = '^',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = '7',
+           .lowerChar = '7',
+           .upperChar = '&',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = '8',
+           .lowerChar = '8',
+           .upperChar = '*',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = '9',
+           .lowerChar = '9',
+           .upperChar = '(',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = '0',
+           .lowerChar = '0',
+           .upperChar = ')',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = VK_OEM_MINUS,
+           .lowerChar = '-',
+           .upperChar = '_',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = VK_OEM_PLUS,
+           .lowerChar = '=',
+           .upperChar = '+',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = VK_BACK,
+           .lowerChar = 0,
+           .upperChar = 0,
+           .specialLabel = L"Backspace",
+           .widthUnitsTimes100 = 150,
+           .isModifier = true},
       },
       {
-          {VK_TAB, 0, 0, L"Tab", 150, true},
-          {'Q', 'q', 'Q', nullptr, 100, false},
-          {'W', 'w', 'W', nullptr, 100, false},
-          {'E', 'e', 'E', nullptr, 100, false},
-          {'R', 'r', 'R', nullptr, 100, false},
-          {'T', 't', 'T', nullptr, 100, false},
-          {'Y', 'y', 'Y', nullptr, 100, false},
-          {'U', 'u', 'U', nullptr, 100, false},
-          {'I', 'i', 'I', nullptr, 100, false},
-          {'O', 'o', 'O', nullptr, 100, false},
-          {'P', 'p', 'P', nullptr, 100, false},
-          {VK_OEM_4, '[', '{', nullptr, 100, false},
-          {VK_OEM_6, ']', '}', nullptr, 100, false},
-          {VK_OEM_5, '\\', '|', nullptr, 100, false},
+          {.vk = VK_TAB,
+           .lowerChar = 0,
+           .upperChar = 0,
+           .specialLabel = L"Tab",
+           .widthUnitsTimes100 = 150,
+           .isModifier = true},
+          {.vk = 'Q',
+           .lowerChar = 'q',
+           .upperChar = 'Q',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'W',
+           .lowerChar = 'w',
+           .upperChar = 'W',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'E',
+           .lowerChar = 'e',
+           .upperChar = 'E',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'R',
+           .lowerChar = 'r',
+           .upperChar = 'R',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'T',
+           .lowerChar = 't',
+           .upperChar = 'T',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'Y',
+           .lowerChar = 'y',
+           .upperChar = 'Y',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'U',
+           .lowerChar = 'u',
+           .upperChar = 'U',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'I',
+           .lowerChar = 'i',
+           .upperChar = 'I',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'O',
+           .lowerChar = 'o',
+           .upperChar = 'O',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'P',
+           .lowerChar = 'p',
+           .upperChar = 'P',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = VK_OEM_4,
+           .lowerChar = '[',
+           .upperChar = '{',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = VK_OEM_6,
+           .lowerChar = ']',
+           .upperChar = '}',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = VK_OEM_5,
+           .lowerChar = '\\',
+           .upperChar = '|',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
       },
       {
-          {VK_CAPITAL, 0, 0, L"Caps", 175, true},
-          {'A', 'a', 'A', nullptr, 100, false},
-          {'S', 's', 'S', nullptr, 100, false},
-          {'D', 'd', 'D', nullptr, 100, false},
-          {'F', 'f', 'F', nullptr, 100, false},
-          {'G', 'g', 'G', nullptr, 100, false},
-          {'H', 'h', 'H', nullptr, 100, false},
-          {'J', 'j', 'J', nullptr, 100, false},
-          {'K', 'k', 'K', nullptr, 100, false},
-          {'L', 'l', 'L', nullptr, 100, false},
-          {VK_OEM_1, ';', ':', nullptr, 100, false},
-          {VK_OEM_7, '\'', '"', nullptr, 100, false},
-          {VK_RETURN, 0, 0, L"Enter", 175, true},
+          {.vk = VK_CAPITAL,
+           .lowerChar = 0,
+           .upperChar = 0,
+           .specialLabel = L"Caps",
+           .widthUnitsTimes100 = 175,
+           .isModifier = true},
+          {.vk = 'A',
+           .lowerChar = 'a',
+           .upperChar = 'A',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'S',
+           .lowerChar = 's',
+           .upperChar = 'S',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'D',
+           .lowerChar = 'd',
+           .upperChar = 'D',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'F',
+           .lowerChar = 'f',
+           .upperChar = 'F',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'G',
+           .lowerChar = 'g',
+           .upperChar = 'G',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'H',
+           .lowerChar = 'h',
+           .upperChar = 'H',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'J',
+           .lowerChar = 'j',
+           .upperChar = 'J',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'K',
+           .lowerChar = 'k',
+           .upperChar = 'K',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'L',
+           .lowerChar = 'l',
+           .upperChar = 'L',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = VK_OEM_1,
+           .lowerChar = ';',
+           .upperChar = ':',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = VK_OEM_7,
+           .lowerChar = '\'',
+           .upperChar = '"',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = VK_RETURN,
+           .lowerChar = 0,
+           .upperChar = 0,
+           .specialLabel = L"Enter",
+           .widthUnitsTimes100 = 175,
+           .isModifier = true},
       },
       {
-          {VK_LSHIFT, 0, 0, L"Shift", 225, true},
-          {'Z', 'z', 'Z', nullptr, 100, false},
-          {'X', 'x', 'X', nullptr, 100, false},
-          {'C', 'c', 'C', nullptr, 100, false},
-          {'V', 'v', 'V', nullptr, 100, false},
-          {'B', 'b', 'B', nullptr, 100, false},
-          {'N', 'n', 'N', nullptr, 100, false},
-          {'M', 'm', 'M', nullptr, 100, false},
-          {VK_OEM_COMMA, ',', '<', nullptr, 100, false},
-          {VK_OEM_PERIOD, '.', '>', nullptr, 100, false},
-          {VK_OEM_2, '/', '?', nullptr, 100, false},
-          {VK_RSHIFT, 0, 0, L"Shift", 225, true},
+          {.vk = VK_LSHIFT,
+           .lowerChar = 0,
+           .upperChar = 0,
+           .specialLabel = L"Shift",
+           .widthUnitsTimes100 = 225,
+           .isModifier = true},
+          {.vk = 'Z',
+           .lowerChar = 'z',
+           .upperChar = 'Z',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'X',
+           .lowerChar = 'x',
+           .upperChar = 'X',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'C',
+           .lowerChar = 'c',
+           .upperChar = 'C',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'V',
+           .lowerChar = 'v',
+           .upperChar = 'V',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'B',
+           .lowerChar = 'b',
+           .upperChar = 'B',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'N',
+           .lowerChar = 'n',
+           .upperChar = 'N',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = 'M',
+           .lowerChar = 'm',
+           .upperChar = 'M',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = VK_OEM_COMMA,
+           .lowerChar = ',',
+           .upperChar = '<',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = VK_OEM_PERIOD,
+           .lowerChar = '.',
+           .upperChar = '>',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = VK_OEM_2,
+           .lowerChar = '/',
+           .upperChar = '?',
+           .specialLabel = nullptr,
+           .widthUnitsTimes100 = 100,
+           .isModifier = false},
+          {.vk = VK_RSHIFT,
+           .lowerChar = 0,
+           .upperChar = 0,
+           .specialLabel = L"Shift",
+           .widthUnitsTimes100 = 225,
+           .isModifier = true},
       },
       {
-          {VK_LCONTROL, 0, 0, L"Ctrl", 150, true},
-          {VK_SPACE, 0, 0, L"Space", 1150, true},
-          {VK_RCONTROL, 0, 0, L"Ctrl", 150, true},
+          {.vk = VK_LCONTROL,
+           .lowerChar = 0,
+           .upperChar = 0,
+           .specialLabel = L"Ctrl",
+           .widthUnitsTimes100 = 150,
+           .isModifier = true},
+          {.vk = VK_SPACE,
+           .lowerChar = 0,
+           .upperChar = 0,
+           .specialLabel = L"Space",
+           .widthUnitsTimes100 = 1150,
+           .isModifier = true},
+          {.vk = VK_RCONTROL,
+           .lowerChar = 0,
+           .upperChar = 0,
+           .specialLabel = L"Ctrl",
+           .widthUnitsTimes100 = 150,
+           .isModifier = true},
       },
   };
 }
@@ -133,15 +413,24 @@ void OskWindow::RebuildLayout() {
   const int rowsStartY = pillY + pillH + s(8);
   height_ = rowsStartY + 5 * rowH + 4 * rowGap + s(14);
 
-  rcBtnClose_ = {width_ - draw::DpiScale(8, dpi_) - btnSz, draw::DpiScale(4, dpi_),
-                 width_ - draw::DpiScale(8, dpi_), draw::DpiScale(4, dpi_) + btnSz};
-  rcBtnPlus_ = {rcBtnClose_.left - btnSz - 2, rcBtnClose_.top, rcBtnClose_.left - 2,
-                rcBtnClose_.bottom};
-  rcBtnMinus_ = {rcBtnPlus_.left - btnSz - 2, rcBtnClose_.top, rcBtnPlus_.left - 2,
-                 rcBtnClose_.bottom};
+  rcBtnClose_ = {.left = width_ - draw::DpiScale(8, dpi_) - btnSz,
+                 .top = draw::DpiScale(4, dpi_),
+                 .right = width_ - draw::DpiScale(8, dpi_),
+                 .bottom = draw::DpiScale(4, dpi_) + btnSz};
+  rcBtnPlus_ = {.left = rcBtnClose_.left - btnSz - 2,
+                .top = rcBtnClose_.top,
+                .right = rcBtnClose_.left - 2,
+                .bottom = rcBtnClose_.bottom};
+  rcBtnMinus_ = {.left = rcBtnPlus_.left - btnSz - 2,
+                 .top = rcBtnClose_.top,
+                 .right = rcBtnPlus_.left - 2,
+                 .bottom = rcBtnClose_.bottom};
 
-  rcBtnEng_ = {marginX, pillY, marginX + pillW, pillY + pillH};
-  rcBtnBangla_ = {rcBtnEng_.right + s(6), pillY, rcBtnEng_.right + s(6) + pillW, pillY + pillH};
+  rcBtnEng_ = {.left = marginX, .top = pillY, .right = marginX + pillW, .bottom = pillY + pillH};
+  rcBtnBangla_ = {.left = rcBtnEng_.right + s(6),
+                  .top = pillY,
+                  .right = rcBtnEng_.right + s(6) + pillW,
+                  .bottom = pillY + pillH};
 
   keyBoxes_.clear();
   for (int r = 0; r < static_cast<int>(rows_.size()); ++r) {
@@ -154,7 +443,8 @@ void OskWindow::RebuildLayout() {
       const int w = (c + 1 == static_cast<int>(row.size()))
                         ? (marginX + rowsTotalW - x)
                         : MulDiv(availW, row[static_cast<size_t>(c)].widthUnitsTimes100, 1450);
-      keyBoxes_.push_back({{x, y, x + w, y + rowH}, r, c});
+      keyBoxes_.push_back(
+          {.rc = {.left = x, .top = y, .right = x + w, .bottom = y + rowH}, .row = r, .col = c});
       x += w + keyGap;
     }
   }
@@ -194,7 +484,10 @@ void OskWindow::Show() {
     RebuildFonts();
     RebuildLayout();
 
-    RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    RECT wa{.left = 0,
+            .top = 0,
+            .right = GetSystemMetrics(SM_CXSCREEN),
+            .bottom = GetSystemMetrics(SM_CYSCREEN)};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     const int x = wa.left + ((wa.right - wa.left - width_) / 2);
     const int y = wa.bottom - height_ - draw::DpiScale(28, dpi_);
@@ -546,8 +839,10 @@ void OskWindow::OnPaint(HWND hwnd) {
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, pal.textPrimary);
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, fontTitle_));
-    RECT titleRc{draw::DpiScale(14, dpi_), draw::DpiScale(4, dpi_), rcBtnMinus_.left - 8,
-                 draw::DpiScale(36, dpi_)};
+    RECT titleRc{.left = draw::DpiScale(14, dpi_),
+                 .top = draw::DpiScale(4, dpi_),
+                 .right = rcBtnMinus_.left - 8,
+                 .bottom = draw::DpiScale(36, dpi_)};
     DrawTextW(hdc, L"Suborno On-Screen Keyboard", -1, &titleRc,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
@@ -618,7 +913,10 @@ void OskWindow::OnPaint(HWND hwnd) {
       if (settings_.imeEnabled && kd.lowerChar != 0 && !kd.specialLabel) {
         SelectObject(hdc, fontHint_);
         SetTextColor(hdc, pal.textSecondary);
-        RECT hrc{kb.rc.left + 4, kb.rc.top + 2, kb.rc.right - 2, kb.rc.top + 14};
+        RECT hrc{.left = kb.rc.left + 4,
+                 .top = kb.rc.top + 2,
+                 .right = kb.rc.right - 2,
+                 .bottom = kb.rc.top + 14};
         const wchar_t hch = static_cast<wchar_t>(shiftSticky_ ? kd.upperChar : kd.lowerChar);
         DrawTextW(hdc, &hch, 1, &hrc, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
       }
@@ -669,20 +967,34 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
       }
       std::vector<AccessibilityElement> elements;
       elements.reserve(self->keyBoxes_.size() + 5);
-      elements.push_back(
-          {1, L"Decrease keyboard size", self->rcBtnMinus_, UIA_ButtonControlTypeId});
-      elements.push_back({2, L"Increase keyboard size", self->rcBtnPlus_, UIA_ButtonControlTypeId});
-      elements.push_back(
-          {3, L"Close on-screen keyboard", self->rcBtnClose_, UIA_ButtonControlTypeId});
-      elements.push_back({4, L"Switch to English mode", self->rcBtnEng_, UIA_ButtonControlTypeId});
-      elements.push_back(
-          {5, L"Switch to Bangla mode", self->rcBtnBangla_, UIA_ButtonControlTypeId});
+      elements.push_back({.id = 1,
+                          .name = L"Decrease keyboard size",
+                          .bounds = self->rcBtnMinus_,
+                          .controlType = UIA_ButtonControlTypeId});
+      elements.push_back({.id = 2,
+                          .name = L"Increase keyboard size",
+                          .bounds = self->rcBtnPlus_,
+                          .controlType = UIA_ButtonControlTypeId});
+      elements.push_back({.id = 3,
+                          .name = L"Close on-screen keyboard",
+                          .bounds = self->rcBtnClose_,
+                          .controlType = UIA_ButtonControlTypeId});
+      elements.push_back({.id = 4,
+                          .name = L"Switch to English mode",
+                          .bounds = self->rcBtnEng_,
+                          .controlType = UIA_ButtonControlTypeId});
+      elements.push_back({.id = 5,
+                          .name = L"Switch to Bangla mode",
+                          .bounds = self->rcBtnBangla_,
+                          .controlType = UIA_ButtonControlTypeId});
       for (size_t i = 0; i < self->keyBoxes_.size(); ++i) {
         const auto &keyBox = self->keyBoxes_[i];
         const auto &key =
             self->rows_[static_cast<size_t>(keyBox.row)][static_cast<size_t>(keyBox.col)];
-        elements.push_back({static_cast<int>(100 + i), L"Key " + self->ComputeKeyLegend(key),
-                            keyBox.rc, UIA_ButtonControlTypeId});
+        elements.push_back({.id = static_cast<int>(100 + i),
+                            .name = L"Key " + self->ComputeKeyLegend(key),
+                            .bounds = keyBox.rc,
+                            .controlType = UIA_ButtonControlTypeId});
       }
       for (auto &element : elements) {
         element.keyboardFocusable = true;
@@ -714,7 +1026,7 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                    SWP_NOSIZE | SWP_NOACTIVATE);
       return 0;
     }
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     int newHover = 0;
     if (PtInRect(&self->rcBtnMinus_, pt))
       newHover = -1;
@@ -738,7 +1050,10 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
       self->hoverButtonId_ = newHover;
       InvalidateRect(hwnd, nullptr, FALSE);
     }
-    TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+    TRACKMOUSEEVENT tme{.cbSize = sizeof(TRACKMOUSEEVENT),
+                        .dwFlags = TME_LEAVE,
+                        .hwndTrack = hwnd,
+                        .dwHoverTime = 0};
     TrackMouseEvent(&tme);
     return 0;
   }
@@ -751,7 +1066,7 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     }
     return 0;
   case WM_LBUTTONDOWN: {
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     int hitId = 0;
     if (PtInRect(&self->rcBtnMinus_, pt))
       hitId = 1;
@@ -787,7 +1102,7 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
       GetCursorPos(&self->dragStartCursor_);
       RECT wr{};
       GetWindowRect(hwnd, &wr);
-      self->dragStartWin_ = {wr.left, wr.top};
+      self->dragStartWin_ = {.x = wr.left, .y = wr.top};
       SetCapture(hwnd);
     }
     return 0;

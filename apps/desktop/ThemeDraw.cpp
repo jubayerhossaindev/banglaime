@@ -54,7 +54,10 @@ void ClampRectToMonitorWorkArea(RECT &rc) {
   HMONITOR hMon = MonitorFromRect(&rc, MONITOR_DEFAULTTONEAREST);
   MONITORINFO mi{};
   mi.cbSize = sizeof(MONITORINFO);
-  RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  RECT wa{.left = 0,
+          .top = 0,
+          .right = GetSystemMetrics(SM_CXSCREEN),
+          .bottom = GetSystemMetrics(SM_CYSCREEN)};
   if (hMon && GetMonitorInfoW(hMon, &mi)) {
     wa = mi.rcWork;
   }
@@ -110,13 +113,13 @@ void DrawShieldBornoBadge(HDC hdc, const RECT &rc, COLORREF badgeCol, bool activ
 
   // Crisp shield polygon matching Borno/Suborno shield icon
   std::array<POINT, 7> pts{{
-      {cx - halfW + 2, cy - halfH},
-      {cx + halfW - 2, cy - halfH},
-      {cx + halfW, cy - halfH + 3},
-      {cx + halfW, cy + (halfH * 2) / 5},
-      {cx, cy + halfH},
-      {cx - halfW, cy + (halfH * 2) / 5},
-      {cx - halfW, cy - halfH + 3},
+      {.x = cx - halfW + 2, .y = cy - halfH},
+      {.x = cx + halfW - 2, .y = cy - halfH},
+      {.x = cx + halfW, .y = cy - halfH + 3},
+      {.x = cx + halfW, .y = cy + (halfH * 2) / 5},
+      {.x = cx, .y = cy + halfH},
+      {.x = cx - halfW, .y = cy + (halfH * 2) / 5},
+      {.x = cx - halfW, .y = cy - halfH + 3},
   }};
   Polygon(hdc, pts.data(), static_cast<int>(pts.size()));
 
@@ -134,7 +137,8 @@ void DrawShieldBornoBadge(HDC hdc, const RECT &rc, COLORREF badgeCol, bool activ
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, f));
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, RGB(255, 255, 255));
-    RECT textRc{cx - halfW, cy - halfH, cx + halfW, cy + halfH - 1};
+    RECT textRc{
+        .left = cx - halfW, .top = cy - halfH, .right = cx + halfW, .bottom = cy + halfH - 1};
     DrawTextW(hdc, L"\u09AC", 1, &textRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     SelectObject(hdc, oldF);
     DeleteObject(f);
@@ -269,12 +273,18 @@ void DrawDropdown(HDC hdc, const RECT &rc, const wchar_t *text, bool hovered, bo
   SetBkMode(hdc, TRANSPARENT);
   SetTextColor(hdc, disabled ? pal.textDisabled : pal.textPrimary);
   HFONT oldF = static_cast<HFONT>(SelectObject(hdc, font));
-  RECT textRc{rc.left + DpiScale(12, dpi), rc.top, rc.right - DpiScale(28, dpi), rc.bottom};
+  RECT textRc{.left = rc.left + DpiScale(12, dpi),
+              .top = rc.top,
+              .right = rc.right - DpiScale(28, dpi),
+              .bottom = rc.bottom};
   DrawTextW(hdc, text ? text : L"", -1, &textRc,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
   SelectObject(hdc, oldF);
 
-  RECT chevRc{rc.right - DpiScale(24, dpi), rc.top, rc.right - DpiScale(6, dpi), rc.bottom};
+  RECT chevRc{.left = rc.right - DpiScale(24, dpi),
+              .top = rc.top,
+              .right = rc.right - DpiScale(6, dpi),
+              .bottom = rc.bottom};
   DrawChevronDown(hdc, chevRc, disabled ? pal.textDisabled : pal.textPrimary);
 }
 
@@ -282,7 +292,10 @@ void DrawSlider(HDC hdc, const RECT &trackRc, int minVal, int maxVal, int val, b
                 bool dragging, UINT dpi, const suborno::tsf::ThemePalette &pal, bool disabled) {
   const int cy = (trackRc.top + trackRc.bottom) / 2;
   const int trackH = DpiScale(4, dpi);
-  RECT bar{trackRc.left, cy - trackH / 2, trackRc.right, cy + trackH / 2};
+  RECT bar{.left = trackRc.left,
+           .top = cy - trackH / 2,
+           .right = trackRc.right,
+           .bottom = cy + trackH / 2};
   const COLORREF trackCol = disabled ? pal.surfaceDisabled : pal.sliderTrack;
   FillRoundRect(hdc, bar, trackH, trackCol, trackCol, 0);
 

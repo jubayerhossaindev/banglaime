@@ -211,7 +211,7 @@ using RuleTable = std::unordered_map<std::string, std::string>;
 // between two entries, which rules out leading, doubled, and trailing
 // commas without needing a special case for any of them.
 std::optional<RuleTable> ParseRuleObject(std::string_view document) {
-  Cursor cursor{document};
+  Cursor cursor{.text = document};
   cursor.SkipBlanks();
   if (!cursor.Eat('{')) {
     return std::nullopt;

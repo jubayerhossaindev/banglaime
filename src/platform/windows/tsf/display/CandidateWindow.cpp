@@ -75,7 +75,10 @@ private:
 };
 
 RECT WorkAreaForRect(const RECT &anchor) noexcept {
-  RECT work{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  RECT work{.left = 0,
+            .top = 0,
+            .right = GetSystemMetrics(SM_CXSCREEN),
+            .bottom = GetSystemMetrics(SM_CYSCREEN)};
   if (const HMONITOR monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST)) {
     MONITORINFO info{};
     info.cbSize = sizeof(info);
@@ -362,9 +365,9 @@ void CandidateWindow::MoveToComposition(TfEditCookie ec, ITfContext *pContext,
     GUITHREADINFO threadInfo{};
     threadInfo.cbSize = sizeof(threadInfo);
     if (GetGUIThreadInfo(0, &threadInfo) && threadInfo.hwndCaret != nullptr) {
-      POINT caret{threadInfo.rcCaret.left, threadInfo.rcCaret.bottom};
+      POINT caret{.x = threadInfo.rcCaret.left, .y = threadInfo.rcCaret.bottom};
       ClientToScreen(threadInfo.hwndCaret, &caret);
-      anchor = {caret.x, caret.y - 20, caret.x + 2, caret.y};
+      anchor = {.left = caret.x, .top = caret.y - 20, .right = caret.x + 2, .bottom = caret.y};
       anchored = true;
     }
   }
@@ -372,11 +375,17 @@ void CandidateWindow::MoveToComposition(TfEditCookie ec, ITfContext *pContext,
     if (followPointer_) {
       POINT cursor{};
       GetCursorPos(&cursor);
-      anchor = {cursor.x, cursor.y, cursor.x + 2, cursor.y + 20};
+      anchor = {.left = cursor.x, .top = cursor.y, .right = cursor.x + 2, .bottom = cursor.y + 20};
     } else {
-      RECT work{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+      RECT work{.left = 0,
+                .top = 0,
+                .right = GetSystemMetrics(SM_CXSCREEN),
+                .bottom = GetSystemMetrics(SM_CYSCREEN)};
       SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-      anchor = {work.left + 40, work.top + 80, work.left + 42, work.top + 100};
+      anchor = {.left = work.left + 40,
+                .top = work.top + 80,
+                .right = work.left + 42,
+                .bottom = work.top + 100};
     }
   }
 
@@ -426,7 +435,8 @@ void CandidateWindow::LayoutEntries() {
     int x = margin;
     for (size_t i = 0; i < count; ++i) {
       const int itemWidth = labelWidths[i] + textPad * 2;
-      entryRects_[i] = {x, margin, x + itemWidth, margin + rowHeight};
+      entryRects_[i] = {
+          .left = x, .top = margin, .right = x + itemWidth, .bottom = margin + rowHeight};
       x += itemWidth + gap;
     }
     popupWidth_ = std::max(Scale(120, dpi_), x - gap + margin);
@@ -442,7 +452,8 @@ void CandidateWindow::LayoutEntries() {
     popupHeight_ = rows * rowHeight + margin * 2;
     for (size_t i = 0; i < count; ++i) {
       const int top = margin + static_cast<int>(i) * rowHeight;
-      entryRects_[i] = {margin, top, popupWidth_ - margin, top + rowHeight};
+      entryRects_[i] = {
+          .left = margin, .top = top, .right = popupWidth_ - margin, .bottom = top + rowHeight};
     }
   }
 
@@ -469,7 +480,7 @@ void CandidateWindow::LayoutEntries() {
 }
 
 int CandidateWindow::EntryAtPoint(int x, int y) const noexcept {
-  const POINT point{x, y};
+  const POINT point{.x = x, .y = y};
   for (size_t i = 0; i < entryRects_.size(); ++i) {
     if (PtInRect(&entryRects_[i], point)) {
       return static_cast<int>(i);
@@ -531,7 +542,10 @@ void CandidateWindow::Paint(HWND hwnd) {
       }
     }
     SetTextColor(bufferDc.get(), selected ? palette.accentText : palette.textPrimary);
-    RECT textRect{item.left + textPad, item.top, item.right - textPad, item.bottom};
+    RECT textRect{.left = item.left + textPad,
+                  .top = item.top,
+                  .right = item.right - textPad,
+                  .bottom = item.bottom};
     const std::wstring label = LabelFor(i, entries_[i]);
     DrawTextW(bufferDc.get(), label.c_str(), -1, &textRect,
               DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
@@ -560,7 +574,8 @@ LRESULT CandidateWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, L
       hover_ = index;
       Refresh();
     }
-    TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
+    TRACKMOUSEEVENT tracking{
+        .cbSize = sizeof(tracking), .dwFlags = TME_LEAVE, .hwndTrack = hwnd, .dwHoverTime = 0};
     TrackMouseEvent(&tracking);
     return 0;
   }

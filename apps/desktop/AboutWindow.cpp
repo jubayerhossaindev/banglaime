@@ -96,7 +96,10 @@ void AboutWindow::Show(suborno::engine::ThemeId theme, bool openLicenseDirectly)
     height_ = draw::DpiScale(400, dpi_);
     RebuildFonts();
 
-    RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    RECT wa{.left = 0,
+            .top = 0,
+            .right = GetSystemMetrics(SM_CXSCREEN),
+            .bottom = GetSystemMetrics(SM_CYSCREEN)};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     const int x = wa.left + ((wa.right - wa.left - width_) / 2);
     const int y = wa.top + ((wa.bottom - wa.top - height_) / 2);
@@ -105,16 +108,18 @@ void AboutWindow::Show(suborno::engine::ThemeId theme, bool openLicenseDirectly)
   }
 
   auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
-  rcClose_ = {width_ - s(38), s(6), width_ - s(6), s(38)};
-  rcCheckUpdate_ = {width_ - s(172), s(10), width_ - s(48), s(36)};
+  rcClose_ = {.left = width_ - s(38), .top = s(6), .right = width_ - s(6), .bottom = s(38)};
+  rcCheckUpdate_ = {
+      .left = width_ - s(172), .top = s(10), .right = width_ - s(48), .bottom = s(36)};
   const int btnW = s(176);
   const int btnH = s(36);
   const int gap = s(16);
   const int totalBtnW = btnW * 2 + gap;
   const int bx = (width_ - totalBtnW) / 2;
   const int by = height_ - s(56);
-  rcLicenseBtn_ = {bx, by, bx + btnW, by + btnH};
-  rcOssBtn_ = {bx + btnW + gap, by, bx + btnW + gap + btnW, by + btnH};
+  rcLicenseBtn_ = {.left = bx, .top = by, .right = bx + btnW, .bottom = by + btnH};
+  rcOssBtn_ = {
+      .left = bx + btnW + gap, .top = by, .right = bx + btnW + gap + btnW, .bottom = by + btnH};
 
   focusId_ = 2;
   focusRingVisible_ = true;
@@ -295,7 +300,10 @@ void AboutWindow::OpenTextViewer(const wchar_t *title, const std::wstring &body)
 
     const int vw = draw::DpiScale(600, dpi_);
     const int vh = draw::DpiScale(460, dpi_);
-    RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    RECT wa{.left = 0,
+            .top = 0,
+            .right = GetSystemMetrics(SM_CXSCREEN),
+            .bottom = GetSystemMetrics(SM_CYSCREEN)};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     const int x = wa.left + ((wa.right - wa.left - vw) / 2);
     const int y = wa.top + ((wa.bottom - wa.top - vh) / 2);
@@ -351,7 +359,7 @@ void AboutWindow::OnPaint(HWND hwnd) {
     // Header: About Suborno + Check for Updates pill + X
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, fontTitle_));
     SetTextColor(hdc, pal.textPrimary);
-    RECT titleRc{s(20), s(8), s(200), s(38)};
+    RECT titleRc{.left = s(20), .top = s(8), .right = s(200), .bottom = s(38)};
     DrawTextW(hdc, L"About Suborno", -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdc, fontSmall_);
@@ -368,16 +376,16 @@ void AboutWindow::OnPaint(HWND hwnd) {
     draw::DrawCrossIcon(hdc, xr, pal.textSecondary);
 
     // Shield emblem + Title & Version block matching Screenshot 19
-    RECT shieldRc{s(40), s(74), s(100), s(142)};
+    RECT shieldRc{.left = s(40), .top = s(74), .right = s(100), .bottom = s(142)};
     draw::DrawShieldBornoBadge(hdc, shieldRc, pal.accent, true);
 
     SelectObject(hdc, fontBig_);
     SetTextColor(hdc, pal.textPrimary);
-    RECT nameRc{s(124), s(72), width_ - s(24), s(110)};
+    RECT nameRc{.left = s(124), .top = s(72), .right = width_ - s(24), .bottom = s(110)};
     DrawTextW(hdc, L"Suborno", -1, &nameRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdc, fontBody_);
-    RECT infoRc{s(124), s(114), width_ - s(24), s(184)};
+    RECT infoRc{.left = s(124), .top = s(114), .right = width_ - s(24), .bottom = s(184)};
     DrawTextW(hdc, L"A FREE Bangla IME\nVersion " SUBORNO_VERSION_SHORT L"\nFREE (GNU GPL v3.0+)",
               -1, &infoRc, DT_LEFT | DT_NOPREFIX);
 
@@ -395,12 +403,13 @@ void AboutWindow::OnPaint(HWND hwnd) {
 
     SelectObject(hdc, fontBig_);
     SetTextColor(hdc, pal.textSecondary);
-    RECT brandRc{cx + s(22), midY - s(18), width_ - s(40), midY + s(18)};
+    RECT brandRc{
+        .left = cx + s(22), .top = midY - s(18), .right = width_ - s(40), .bottom = midY + s(18)};
     DrawTextW(hdc, L"suborno", -1, &brandRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdc, fontSmall_);
     SetTextColor(hdc, pal.textSecondary);
-    RECT copyRc{s(20), s(262), width_ - s(20), s(310)};
+    RECT copyRc{.left = s(20), .top = s(262), .right = width_ - s(20), .bottom = s(310)};
     if (checkedUpdates_) {
       SetTextColor(hdc, pal.accent);
       DrawTextW(hdc, L"Up to date — Suborno IME v" SUBORNO_VERSION_SHORT L" (Offline local build)",
@@ -466,22 +475,22 @@ LRESULT CALLBACK AboutWindow::ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
         return {};
       }
       std::vector<AccessibilityElement> elements{
-          {6101,
-           L"Document contents",
-           {},
-           UIA_TextControlTypeId,
-           true,
-           false,
-           self->hwndViewerLabel_,
-           0},
-          {6102,
-           L"Document contents",
-           {},
-           UIA_EditControlTypeId,
-           true,
-           false,
-           self->hwndViewerEdit_,
-           6101},
+          {.id = 6101,
+           .name = L"Document contents",
+           .bounds = {},
+           .controlType = UIA_TextControlTypeId,
+           .enabled = true,
+           .invoke = false,
+           .hwnd = self->hwndViewerLabel_,
+           .labeledById = 0},
+          {.id = 6102,
+           .name = L"Document contents",
+           .bounds = {},
+           .controlType = UIA_EditControlTypeId,
+           .enabled = true,
+           .invoke = false,
+           .hwnd = self->hwndViewerEdit_,
+           .labeledById = 6101},
       };
       // The edit is a real native Tab stop (WS_TABSTOP, focused on open);
       // the label is not focusable. HasKeyboardFocus for the edit comes
@@ -572,10 +581,22 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         return {};
       }
       std::vector<AccessibilityElement> elements{
-          {1, L"Close About", self->rcClose_, UIA_ButtonControlTypeId},
-          {2, L"Check for Updates", self->rcCheckUpdate_, UIA_ButtonControlTypeId},
-          {3, L"Open GNU General Public License", self->rcLicenseBtn_, UIA_ButtonControlTypeId},
-          {4, L"Open Open Source Licenses", self->rcOssBtn_, UIA_ButtonControlTypeId},
+          {.id = 1,
+           .name = L"Close About",
+           .bounds = self->rcClose_,
+           .controlType = UIA_ButtonControlTypeId},
+          {.id = 2,
+           .name = L"Check for Updates",
+           .bounds = self->rcCheckUpdate_,
+           .controlType = UIA_ButtonControlTypeId},
+          {.id = 3,
+           .name = L"Open GNU General Public License",
+           .bounds = self->rcLicenseBtn_,
+           .controlType = UIA_ButtonControlTypeId},
+          {.id = 4,
+           .name = L"Open Open Source Licenses",
+           .bounds = self->rcOssBtn_,
+           .controlType = UIA_ButtonControlTypeId},
       };
       // All four buttons are really in the window's Tab order (BUG-008).
       for (auto &element : elements) {
@@ -602,15 +623,20 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
       self->height_ = draw::DpiScale(400, self->dpi_);
       self->RebuildFonts();
       auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
-      self->rcClose_ = {self->width_ - s(38), s(6), self->width_ - s(6), s(38)};
-      self->rcCheckUpdate_ = {self->width_ - s(172), s(10), self->width_ - s(48), s(36)};
+      self->rcClose_ = {
+          .left = self->width_ - s(38), .top = s(6), .right = self->width_ - s(6), .bottom = s(38)};
+      self->rcCheckUpdate_ = {.left = self->width_ - s(172),
+                              .top = s(10),
+                              .right = self->width_ - s(48),
+                              .bottom = s(36)};
       const int btnW = s(176);
       const int btnH = s(36);
       const int gap = s(16);
       const int bx = (self->width_ - (btnW * 2 + gap)) / 2;
       const int by = self->height_ - s(56);
-      self->rcLicenseBtn_ = {bx, by, bx + btnW, by + btnH};
-      self->rcOssBtn_ = {bx + btnW + gap, by, bx + btnW + gap + btnW, by + btnH};
+      self->rcLicenseBtn_ = {.left = bx, .top = by, .right = bx + btnW, .bottom = by + btnH};
+      self->rcOssBtn_ = {
+          .left = bx + btnW + gap, .top = by, .right = bx + btnW + gap + btnW, .bottom = by + btnH};
       const auto *suggested = reinterpret_cast<const RECT *>(lParam);
       if (suggested) {
         SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, self->width_, self->height_,
@@ -633,7 +659,7 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                    SWP_NOSIZE | SWP_NOZORDER);
       return 0;
     }
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     int nh = 0;
     if (PtInRect(&self->rcClose_, pt))
       nh = 1;
@@ -647,7 +673,10 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
       self->hoverId_ = nh;
       InvalidateRect(hwnd, nullptr, FALSE);
     }
-    TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+    TRACKMOUSEEVENT tme{.cbSize = sizeof(TRACKMOUSEEVENT),
+                        .dwFlags = TME_LEAVE,
+                        .hwndTrack = hwnd,
+                        .dwHoverTime = 0};
     TrackMouseEvent(&tme);
     return 0;
   }
@@ -658,7 +687,7 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     }
     return 0;
   case WM_LBUTTONDOWN: {
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     const int hitId = PtInRect(&self->rcClose_, pt)         ? 1
                       : PtInRect(&self->rcCheckUpdate_, pt) ? 2
                       : PtInRect(&self->rcLicenseBtn_, pt)  ? 3
@@ -675,7 +704,7 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
       GetCursorPos(&self->dragStartCursor_);
       RECT wr{};
       GetWindowRect(hwnd, &wr);
-      self->dragStartWin_ = {wr.left, wr.top};
+      self->dragStartWin_ = {.x = wr.left, .y = wr.top};
       SetCapture(hwnd);
     }
     return 0;

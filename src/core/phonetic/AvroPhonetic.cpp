@@ -35,12 +35,20 @@ struct ConsonantRule {
 
 // Consonant tokens and the Bangla letter each one stands for on its own.
 constexpr std::array<ConsonantRule, 42> kConsonants = {
-    {{"k", "ক"},  {"q", "ক"},  {"kh", "খ"}, {"g", "গ"},  {"G", "গ"},  {"gh", "ঘ"}, {"Ng", "ঙ"},
-     {"c", "চ"},  {"ch", "ছ"}, {"j", "জ"},  {"J", "জ"},  {"jh", "ঝ"}, {"NG", "ঞ"}, {"T", "ট"},
-     {"Th", "ঠ"}, {"D", "ড"},  {"Dh", "ঢ"}, {"N", "ণ"},  {"t", "ত"},  {"th", "থ"}, {"d", "দ"},
-     {"dh", "ধ"}, {"n", "ন"},  {"p", "প"},  {"ph", "ফ"}, {"f", "ফ"},  {"b", "ব"},  {"bh", "ভ"},
-     {"v", "ভ"},  {"m", "ম"},  {"z", "য"},  {"r", "র"},  {"l", "ল"},  {"S", "শ"},  {"sh", "শ"},
-     {"Sh", "ষ"}, {"s", "স"},  {"h", "হ"},  {"R", "ড়"},  {"Rh", "ঢ়"}, {"Y", "য়"},  {"Gh", "ঘ"}}};
+    {{.token = "k", .base = "ক"},  {.token = "q", .base = "ক"},  {.token = "kh", .base = "খ"},
+     {.token = "g", .base = "গ"},  {.token = "G", .base = "গ"},  {.token = "gh", .base = "ঘ"},
+     {.token = "Ng", .base = "ঙ"}, {.token = "c", .base = "চ"},  {.token = "ch", .base = "ছ"},
+     {.token = "j", .base = "জ"},  {.token = "J", .base = "জ"},  {.token = "jh", .base = "ঝ"},
+     {.token = "NG", .base = "ঞ"}, {.token = "T", .base = "ট"},  {.token = "Th", .base = "ঠ"},
+     {.token = "D", .base = "ড"},  {.token = "Dh", .base = "ঢ"}, {.token = "N", .base = "ণ"},
+     {.token = "t", .base = "ত"},  {.token = "th", .base = "থ"}, {.token = "d", .base = "দ"},
+     {.token = "dh", .base = "ধ"}, {.token = "n", .base = "ন"},  {.token = "p", .base = "প"},
+     {.token = "ph", .base = "ফ"}, {.token = "f", .base = "ফ"},  {.token = "b", .base = "ব"},
+     {.token = "bh", .base = "ভ"}, {.token = "v", .base = "ভ"},  {.token = "m", .base = "ম"},
+     {.token = "z", .base = "য"},  {.token = "r", .base = "র"},  {.token = "l", .base = "ল"},
+     {.token = "S", .base = "শ"},  {.token = "sh", .base = "শ"}, {.token = "Sh", .base = "ষ"},
+     {.token = "s", .base = "স"},  {.token = "h", .base = "হ"},  {.token = "R", .base = "ড়"},
+     {.token = "Rh", .base = "ঢ়"}, {.token = "Y", .base = "য়"},  {.token = "Gh", .base = "ঘ"}}};
 
 struct VowelRule {
   std::string_view token;
@@ -49,20 +57,20 @@ struct VowelRule {
 };
 
 // Vowel tokens: independent letter and dependent sign (kar) after a consonant.
-constexpr std::array<VowelRule, 14> kVowels = {{{"a", "আ", "া"},
-                                                {"A", "আ", "আ"},
-                                                {"i", "ই", "ি"},
-                                                {"I", "ঈ", "ী"},
-                                                {"u", "উ", "ু"},
-                                                {"U", "ঊ", "ূ"},
-                                                {"e", "এ", "ে"},
-                                                {"o", "অ", ""},
-                                                {"O", "ও", "ো"},
-                                                {"ee", "ঈ", "ী"},
-                                                {"oo", "উ", "ু"},
-                                                {"OI", "ঐ", "ৈ"},
-                                                {"OU", "ঔ", "ৌ"},
-                                                {"rri", "ঋ", "ৃ"}}};
+constexpr std::array<VowelRule, 14> kVowels = {{{.token = "a", .independent = "আ", .kar = "া"},
+                                                {.token = "A", .independent = "আ", .kar = "আ"},
+                                                {.token = "i", .independent = "ই", .kar = "ি"},
+                                                {.token = "I", .independent = "ঈ", .kar = "ী"},
+                                                {.token = "u", .independent = "উ", .kar = "ু"},
+                                                {.token = "U", .independent = "ঊ", .kar = "ূ"},
+                                                {.token = "e", .independent = "এ", .kar = "ে"},
+                                                {.token = "o", .independent = "অ", .kar = ""},
+                                                {.token = "O", .independent = "ও", .kar = "ো"},
+                                                {.token = "ee", .independent = "ঈ", .kar = "ী"},
+                                                {.token = "oo", .independent = "উ", .kar = "ু"},
+                                                {.token = "OI", .independent = "ঐ", .kar = "ৈ"},
+                                                {.token = "OU", .independent = "ঔ", .kar = "ৌ"},
+                                                {.token = "rri", .independent = "ঋ", .kar = "ৃ"}}};
 
 // Two-letter consonant tokens, longest-match candidates during scanning.
 constexpr std::array<std::string_view, 17> kDigraphs = {"kh", "gh", "Gh", "ch", "jh", "Th",

@@ -25,7 +25,7 @@ struct Registrar {
   // is fatal rather than silently dropping a test.
   Registrar(const char* suite, const char* name, std::function<void()> fn) noexcept {
     try {
-      Registry().push_back(TestCase{suite, name, std::move(fn)});
+      Registry().push_back(TestCase{.suite = suite, .name = name, .fn = std::move(fn)});
     } catch (...) {
       std::terminate();
     }

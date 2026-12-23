@@ -488,12 +488,12 @@ void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
     RebuildFonts();
 
     auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
-    rcClose_ = {width_ - s(38), s(6), width_ - s(6), s(38)};
+    rcClose_ = {.left = width_ - s(38), .top = s(6), .right = width_ - s(6), .bottom = s(38)};
     int px = s(22);
     const int pillW = s(96);
     const int pillH = s(30);
     for (int i = 0; i < 5; ++i) {
-      rcLayoutPills_[i] = {px, s(56), px + pillW, s(56) + pillH};
+      rcLayoutPills_[i] = {.left = px, .top = s(56), .right = px + pillW, .bottom = s(56) + pillH};
       px += pillW + s(8);
     }
 
@@ -528,10 +528,16 @@ void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
     SetWindowSubclass(edtRuleKey_, EditSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
     SetWindowSubclass(edtRuleVal_, EditSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
 
-    rcAddRuleBtn_ = {s(438), s(296), width_ - s(24), s(326)};
-    rcUseLayoutBtn_ = {width_ - s(172), height_ - s(48), width_ - s(24), height_ - s(16)};
+    rcAddRuleBtn_ = {.left = s(438), .top = s(296), .right = width_ - s(24), .bottom = s(326)};
+    rcUseLayoutBtn_ = {.left = width_ - s(172),
+                       .top = height_ - s(48),
+                       .right = width_ - s(24),
+                       .bottom = height_ - s(16)};
 
-    RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    RECT wa{.left = 0,
+            .top = 0,
+            .right = GetSystemMetrics(SM_CXSCREEN),
+            .bottom = GetSystemMetrics(SM_CYSCREEN)};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     const int x = wa.left + ((wa.right - wa.left - width_) / 2);
     const int y = wa.top + ((wa.bottom - wa.top - height_) / 2);
@@ -602,7 +608,7 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
     SetTextColor(hdc, pal.textPrimary);
 
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, fontTitle_));
-    RECT titleRc{s(20), s(8), width_ - s(48), s(38)};
+    RECT titleRc{.left = s(20), .top = s(8), .right = width_ - s(48), .bottom = s(38)};
     DrawTextW(hdc, L"Keyboard Layout Editor & Live Tester", -1, &titleRc,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
@@ -631,21 +637,24 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
     }
 
     SetTextColor(hdc, pal.textSecondary);
-    RECT l1{s(24), s(100), s(360), s(120)};
+    RECT l1{.left = s(24), .top = s(100), .right = s(360), .bottom = s(120)};
     DrawTextW(hdc, L"Type ASCII test keys below to verify live output:", -1, &l1,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    RECT outBox{s(24), s(166), width_ - s(24), s(232)};
+    RECT outBox{.left = s(24), .top = s(166), .right = width_ - s(24), .bottom = s(232)};
     draw::FillRoundRect(hdc, outBox, s(8), pal.cardBg, pal.subtleBorder, 1);
     SelectObject(hdc, fontBangla_);
     SetTextColor(hdc, pal.textPrimary);
-    RECT outText{outBox.left + s(12), outBox.top, outBox.right - s(12), outBox.bottom};
+    RECT outText{.left = outBox.left + s(12),
+                 .top = outBox.top,
+                 .right = outBox.right - s(12),
+                 .bottom = outBox.bottom};
     DrawTextW(hdc, livePreview_.c_str(), -1, &outText,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
     SelectObject(hdc, fontUi_);
     SetTextColor(hdc, pal.textSecondary);
-    RECT l2{s(24), s(244), width_ - s(24), s(270)};
+    RECT l2{.left = s(24), .top = s(244), .right = width_ - s(24), .bottom = s(270)};
     DrawTextW(hdc, L"Add Custom Auto-Correct Rule (Roman Trigger -> Bangla Replacement):", -1, &l2,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
@@ -659,7 +668,7 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
 
     if (!statusText_.empty()) {
       SetTextColor(hdc, pal.accent);
-      RECT stRc{s(24), s(344), width_ - s(24), s(376)};
+      RECT stRc{.left = s(24), .top = s(344), .right = width_ - s(24), .bottom = s(376)};
       DrawTextW(hdc, statusText_.c_str(), -1, &stRc,
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
@@ -716,29 +725,68 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
         return {};
       }
       std::vector<AccessibilityElement> elements{
-          {1, L"Close Layout Editor", self->rcClose_, UIA_ButtonControlTypeId},
-          {30, L"Live preview input", {}, UIA_EditControlTypeId, true, false, self->edtInput_, 0},
-          {31, L"Roman key", {}, UIA_TextControlTypeId, true, false, self->lblRuleKey_, 0},
-          {32, L"Roman key", {}, UIA_EditControlTypeId, true, false, self->edtRuleKey_, 31},
-          {33, L"Bangla replacement", {}, UIA_TextControlTypeId, true, false, self->lblRuleVal_, 0},
-          {34,
-           L"Bangla replacement",
-           {},
-           UIA_EditControlTypeId,
-           true,
-           false,
-           self->edtRuleVal_,
-           33},
-          {20, L"Add custom rule", self->rcAddRuleBtn_, UIA_ButtonControlTypeId},
-          {21, L"Set active layout", self->rcUseLayoutBtn_, UIA_ButtonControlTypeId},
+          {.id = 1,
+           .name = L"Close Layout Editor",
+           .bounds = self->rcClose_,
+           .controlType = UIA_ButtonControlTypeId},
+          {.id = 30,
+           .name = L"Live preview input",
+           .bounds = {},
+           .controlType = UIA_EditControlTypeId,
+           .enabled = true,
+           .invoke = false,
+           .hwnd = self->edtInput_,
+           .labeledById = 0},
+          {.id = 31,
+           .name = L"Roman key",
+           .bounds = {},
+           .controlType = UIA_TextControlTypeId,
+           .enabled = true,
+           .invoke = false,
+           .hwnd = self->lblRuleKey_,
+           .labeledById = 0},
+          {.id = 32,
+           .name = L"Roman key",
+           .bounds = {},
+           .controlType = UIA_EditControlTypeId,
+           .enabled = true,
+           .invoke = false,
+           .hwnd = self->edtRuleKey_,
+           .labeledById = 31},
+          {.id = 33,
+           .name = L"Bangla replacement",
+           .bounds = {},
+           .controlType = UIA_TextControlTypeId,
+           .enabled = true,
+           .invoke = false,
+           .hwnd = self->lblRuleVal_,
+           .labeledById = 0},
+          {.id = 34,
+           .name = L"Bangla replacement",
+           .bounds = {},
+           .controlType = UIA_EditControlTypeId,
+           .enabled = true,
+           .invoke = false,
+           .hwnd = self->edtRuleVal_,
+           .labeledById = 33},
+          {.id = 20,
+           .name = L"Add custom rule",
+           .bounds = self->rcAddRuleBtn_,
+           .controlType = UIA_ButtonControlTypeId},
+          {.id = 21,
+           .name = L"Set active layout",
+           .bounds = self->rcUseLayoutBtn_,
+           .controlType = UIA_ButtonControlTypeId},
       };
       // The layout pills are a single-selection radio group, not plain
       // buttons: expose which layout is active through SelectionItem.
       const wchar_t *pillNames[5] = {L"Borno layout", L"Avro layout", L"Khipro layout",
                                      L"National layout", L"Probhat layout"};
       for (int i = 0; i < 5; ++i) {
-        AccessibilityElement pill{10 + i, pillNames[i], self->rcLayoutPills_[i],
-                                  UIA_RadioButtonControlTypeId};
+        AccessibilityElement pill{.id = 10 + i,
+                                  .name = pillNames[i],
+                                  .bounds = self->rcLayoutPills_[i],
+                                  .controlType = UIA_RadioButtonControlTypeId};
         pill.selectable = true;
         pill.isSelected = self->settings_.currentLayout == kLayoutIds[i];
         elements.push_back(std::move(pill));
@@ -769,17 +817,22 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
       self->height_ = draw::DpiScale(450, self->dpi_);
       self->RebuildFonts();
       auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
-      self->rcClose_ = {self->width_ - s(38), s(6), self->width_ - s(6), s(38)};
+      self->rcClose_ = {
+          .left = self->width_ - s(38), .top = s(6), .right = self->width_ - s(6), .bottom = s(38)};
       int px = s(22);
       const int pillW = s(96);
       const int pillH = s(30);
       for (int i = 0; i < 5; ++i) {
-        self->rcLayoutPills_[i] = {px, s(56), px + pillW, s(56) + pillH};
+        self->rcLayoutPills_[i] = {
+            .left = px, .top = s(56), .right = px + pillW, .bottom = s(56) + pillH};
         px += pillW + s(8);
       }
-      self->rcAddRuleBtn_ = {s(438), s(296), self->width_ - s(24), s(326)};
-      self->rcUseLayoutBtn_ = {self->width_ - s(172), self->height_ - s(48), self->width_ - s(24),
-                               self->height_ - s(16)};
+      self->rcAddRuleBtn_ = {
+          .left = s(438), .top = s(296), .right = self->width_ - s(24), .bottom = s(326)};
+      self->rcUseLayoutBtn_ = {.left = self->width_ - s(172),
+                               .top = self->height_ - s(48),
+                               .right = self->width_ - s(24),
+                               .bottom = self->height_ - s(16)};
       const auto place = [](HWND child, int x, int y, int w, int h, HFONT font) {
         if (child) {
           SetWindowPos(child, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -833,7 +886,7 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
                    SWP_NOSIZE | SWP_NOZORDER);
       return 0;
     }
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     int nh = 0;
     if (PtInRect(&self->rcClose_, pt))
       nh = 1;
@@ -853,7 +906,10 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
       self->hoverId_ = nh;
       InvalidateRect(hwnd, nullptr, FALSE);
     }
-    TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+    TRACKMOUSEEVENT tme{.cbSize = sizeof(TRACKMOUSEEVENT),
+                        .dwFlags = TME_LEAVE,
+                        .hwndTrack = hwnd,
+                        .dwHoverTime = 0};
     TrackMouseEvent(&tme);
     return 0;
   }
@@ -865,7 +921,7 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
     }
     return 0;
   case WM_LBUTTONDOWN: {
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     int hitId = 0;
     if (PtInRect(&self->rcClose_, pt)) {
       hitId = 1;
@@ -893,7 +949,7 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
       GetCursorPos(&self->dragStartCursor_);
       RECT wr{};
       GetWindowRect(hwnd, &wr);
-      self->dragStartWin_ = {wr.left, wr.top};
+      self->dragStartWin_ = {.x = wr.left, .y = wr.top};
       SetCapture(hwnd);
     }
     return 0;
