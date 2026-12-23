@@ -381,6 +381,13 @@ public static class SubornoPhysicalKeyboard {
     if(error != 0) // ERROR_NOT_ALL_ASSIGNED = 1300
       throw new InvalidOperationException("AdjustTokenPrivileges("+name+") not assigned: "+error);
   }
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+  static IntPtr lastChild = IntPtr.Zero;
+  public static string LastChildExitCode() {
+    uint code;
+    if(lastChild == IntPtr.Zero || !GetExitCodeProcess(lastChild, out code)) return "unknown";
+    return "0x" + code.ToString("X8");
+  }
   public static int StartNonElevated(string exe, string arguments, string stdoutPath, string stderrPath) {
     IntPtr token = IntPtr.Zero, restricted = IntPtr.Zero;
     IntPtr adminSid = IntPtr.Zero, mediumSid = IntPtr.Zero;
@@ -450,7 +457,8 @@ public static class SubornoPhysicalKeyboard {
         throw new InvalidOperationException("CreateProcessWithTokenW(non-elevated "+exe+") failed: "+Marshal.GetLastWin32Error());
       int pid = process.dwProcessId;
       CloseHandle(process.hThread);
-      CloseHandle(process.hProcess);
+      if(lastChild != IntPtr.Zero) CloseHandle(lastChild);
+      lastChild = process.hProcess;
       return pid;
     } finally {
       if(stdoutHandle != IntPtr.Zero && stdoutHandle != new IntPtr(-1)) CloseHandle(stdoutHandle);
@@ -951,6 +959,11 @@ function Select-Layout-FromTopbar($p) {
   Write-Host "[DIAG-EXTERNAL] TSF read-only query (own thread): $($p.Name)."
 }
 
+function Read-HostLog([string]$Path) {
+  if(-not $Path -or -not (Test-Path -LiteralPath $Path)) { return "<missing>" }
+  return "$(Get-Content -Raw -LiteralPath $Path -ErrorAction SilentlyContinue)".Trim()
+}
+
 function Stop-ActivationHost {
   if($UseTopbar -or $null -eq $script:ActivationHostProcess){return}
   try {
@@ -984,7 +997,7 @@ function Assert-ActivationHostAlive {
   }
   $script:ActivationHostProcess.Refresh()
   if($script:ActivationHostProcess.HasExited) {
-    $hostStderr = if($script:ActivationHostStderr -and (Test-Path $script:ActivationHostStderr)) { ([string](Get-Content -Raw $script:ActivationHostStderr)).Trim() } else { "" }
+    $hostStderr = Read-HostLog $script:ActivationHostStderr
     throw "The STA TSF activation host exited unexpectedly with code $($script:ActivationHostProcess.ExitCode). stderr='$hostStderr'"
   }
 }
@@ -1092,10 +1105,10 @@ function Activate-Profile($p) {
       Start-Sleep -Milliseconds 250
     }
     if(-not $activationPassed) {
-      $hostOut = if(Test-Path $script:ActivationHostStdout) { ([string](Get-Content -Raw $script:ActivationHostStdout -ErrorAction SilentlyContinue)).Trim() } else { "" }
-      $hostErr = if(Test-Path $script:ActivationHostStderr) { ([string](Get-Content -Raw $script:ActivationHostStderr -ErrorAction SilentlyContinue)).Trim() } else { "" }
+      $hostOut = Read-HostLog $script:ActivationHostStdout
+      $hostErr = Read-HostLog $script:ActivationHostStderr
       $step = (Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name DefaultTipLastResult -ErrorAction SilentlyContinue).DefaultTipLastResult
-      throw "TSF activator did not confirm activation for $($p.Name) within 20 seconds. exited=$($script:ActivationHostProcess.HasExited) stdout='$hostOut' stderr='$hostErr' DefaultTipLastResult=$step"
+      throw "TSF activator did not confirm activation for $($p.Name) within 20 seconds. exited=$($script:ActivationHostProcess.HasExited) exitCode=$(if(Test-CurrentProcessElevated){[SubornoPhysicalKeyboard]::LastChildExitCode()}else{$script:ActivationHostProcess.ExitCode}) stdout='$hostOut' stderr='$hostErr' DefaultTipLastResult=$step"
     }
     Assert-ActivationHostAlive
     Write-Host "[DIAG-EXTERNAL] verifier skipped after activator PASS (own-thread only, delay/focus steal removed)"
