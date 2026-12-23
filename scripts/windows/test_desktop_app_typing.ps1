@@ -635,7 +635,7 @@ function Assert-ActivationHostAlive {
   }
   $script:ActivationHostProcess.Refresh()
   if($script:ActivationHostProcess.HasExited) {
-    $hostStderr = if($script:ActivationHostStderr -and (Test-Path $script:ActivationHostStderr)) { (Get-Content -Raw $script:ActivationHostStderr).Trim() } else { "" }
+    $hostStderr = if($script:ActivationHostStderr -and (Test-Path $script:ActivationHostStderr)) { ([string](Get-Content -Raw $script:ActivationHostStderr)).Trim() } else { "" }
     throw "The STA TSF activation host exited unexpectedly with code $($script:ActivationHostProcess.ExitCode). stderr='$hostStderr'"
   }
 }
@@ -729,8 +729,8 @@ function Activate-Profile($p) {
       Start-Sleep -Milliseconds 250
     }
     if(-not $activationPassed) {
-      $hostOut = if(Test-Path $script:ActivationHostStdout) { (Get-Content -Raw $script:ActivationHostStdout -ErrorAction SilentlyContinue).Trim() } else { "" }
-      $hostErr = if(Test-Path $script:ActivationHostStderr) { (Get-Content -Raw $script:ActivationHostStderr -ErrorAction SilentlyContinue).Trim() } else { "" }
+      $hostOut = if(Test-Path $script:ActivationHostStdout) { ([string](Get-Content -Raw $script:ActivationHostStdout -ErrorAction SilentlyContinue)).Trim() } else { "" }
+      $hostErr = if(Test-Path $script:ActivationHostStderr) { ([string](Get-Content -Raw $script:ActivationHostStderr -ErrorAction SilentlyContinue)).Trim() } else { "" }
       $step = (Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name DefaultTipLastResult -ErrorAction SilentlyContinue).DefaultTipLastResult
       throw "TSF activator did not confirm activation for $($p.Name) within 20 seconds. exited=$($script:ActivationHostProcess.HasExited) stdout='$hostOut' stderr='$hostErr' DefaultTipLastResult=$step"
     }
@@ -2408,6 +2408,8 @@ try {
   Stop-SubornoTopbarHost
   $report.Add("[FAIL] $($_.Exception.Message)")
   Write-Host "::error::DESKTOP-TYPING-FAIL: $($_.Exception.Message)"
+  Write-Host "ScriptStackTrace: $($_.ScriptStackTrace)"
+  $report.Add("[FAIL] ScriptStackTrace: $($_.ScriptStackTrace)")
   if($UseTopbar){Write-TopbarProgress "FAIL: $($_.Exception.Message)"}
   $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
   Write-Error $_
