@@ -955,6 +955,55 @@ function Stop-SubornoTopbarHost {
   }
 }
 
+function Write-TopbarProbe([string]$Stage) {
+  # Log-only discriminating probe (CI #1174 vs #1175): #1174 Top Bar
+  # select loaded the DLL in WordPad (ActivateEx 22:51:45.979) while
+  # the external verifier ran and nobody clicked WordPad; #1175 skipped
+  # the verifier, registry still flipped CurrentLayout 3->1 /
+  # ImeEnabled 0->1 (click hit, handler ran, ActivateLayoutProfile
+  # returned S_OK or settings would have been restored), yet
+  # tsfDiagTotalLines stayed 0 through the ready-check clicks.
+  # This probe separates click-miss (registry unchanged), Top Bar
+  # process death, diag-path failure (file missing/never grows) and
+  # focus state at each stage. Never changes the verdict.
+  try {
+    $reg = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -ErrorAction SilentlyContinue
+    $topbarPid = -1; $topbarAlive = $false
+    if($null -ne $script:SubornoTopbarProcess) {
+      $script:SubornoTopbarProcess.Refresh()
+      $topbarPid = $script:SubornoTopbarProcess.Id
+      $topbarAlive = -not $script:SubornoTopbarProcess.HasExited
+    }
+    $diagExists = $false; $diagSize = -1; $diagMtime = ""; $diagLines = -1; $targetLines = -1
+    if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+      $diagExists = $true
+      $item = Get-Item -LiteralPath $script:TsfDiagnosticsPath
+      $diagSize = $item.Length
+      $diagMtime = $item.LastWriteTimeUtc.ToString("o")
+      $all = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue)
+      $diagLines = $all.Count
+      if($null -ne $script:TopbarExperimentWindow) {
+        $targetLines = @($all | Where-Object { $_ -like "*pid=$($script:TopbarExperimentWindow.Id) *" }).Count
+      }
+    }
+    $fgPid = [SubornoPhysicalKeyboard]::GetForegroundProcessId()
+    $targetPid = if($null -ne $script:TopbarExperimentWindow){$script:TopbarExperimentWindow.Id}else{-1}
+    $targetLang = if($null -ne $script:TopbarExperimentWindow){"0x$([SubornoPhysicalKeyboard]::CurrentLangId($script:TopbarExperimentWindow.MainWindowHandle).ToString('X4'))"}else{"n/a"}
+    Write-Host "[PROBE-TOPBAR] stage=$Stage utc=$([DateTime]::UtcNow.ToString('o')) fgPid=$fgPid targetPid=$targetPid targetLangId=$targetLang topbarPid=$topbarPid topbarAlive=$topbarAlive menuCount=$(@(Get-TopbarMenuWindows).Count) registryCurrentLayout=$($reg.CurrentLayout) registryImeEnabled=$($reg.ImeEnabled) defaultTipLastResult=$($reg.DefaultTipLastResult) diagExists=$diagExists diagSize=$diagSize diagMtimeUtc=$diagMtime diagLines=$diagLines targetPidLines=$targetLines diagPath=$script:TsfDiagnosticsPath"
+  } catch { Write-Host "[PROBE-TOPBAR] stage=$Stage probe failed: $($_.Exception.Message)" }
+}
+
+function Test-TargetActivateExEvidence($Window) {
+  if(-not $script:TsfDiagnosticsPath -or -not (Test-Path -LiteralPath $script:TsfDiagnosticsPath)){return $false}
+  $lines = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue | Where-Object { $_ -like "*pid=$($Window.Id) *" })
+  $lastActivate = -1; $lastDeactivate = -1
+  for($i=0;$i -lt $lines.Count;$i++){
+    if($lines[$i] -like "*ActivateEx completed*"){$lastActivate=$i}
+    if($lines[$i] -like "*Deactivate called*"){$lastDeactivate=$i}
+  }
+  return ($lastActivate -ge 0 -and $lastActivate -gt $lastDeactivate)
+}
+
 function Select-Layout-FromTopbar($p) {
   if(-not $UseTopbar -and -not $script:TopbarExperiment){throw "Select-Layout-FromTopbar called outside -UseTopbar mode."}
   Write-TopbarProgress "Selecting $($p.Name): locating visible Top Bar window."
@@ -972,6 +1021,7 @@ function Select-Layout-FromTopbar($p) {
   # 92 DIP wide. Click its center using SendInput mouse-down/mouse-up events.
   $layoutX = $topbarBounds[0] + (& $scale 44) + (& $scale 46)
   $layoutY = $topbarBounds[1] + (& $scale 19)
+  if($script:TopbarExperiment){ Write-Host "[PROBE-TOPBAR] topbarBounds=$($topbarBounds -join ',') layoutClick=($layoutX,$layoutY) dpi=$dpi"; Write-TopbarProbe "before-layout-click" }
   Write-TopbarProgress "Clicking Top Bar layout zone for $($p.Name) at screen ($layoutX,$layoutY), DPI $dpi."
   [SubornoPhysicalKeyboard]::ClickScreen($layoutX,$layoutY)
 
@@ -1007,6 +1057,8 @@ function Select-Layout-FromTopbar($p) {
   $rowOffset = 19 + (30 * $rowIndex)
   $menuX = [int](($menuBounds[0] + $menuBounds[2]) / 2)
   $menuY = $menuBounds[1] + [int][Math]::Floor((($rowOffset * $menuDpi) + 48) / 96)
+  if($script:TopbarExperiment){ Write-Host "[PROBE-TOPBAR] menuBounds=$($menuBounds -join ',') menuRow=$rowIndex menuClick=($menuX,$menuY) menuDpi=$menuDpi"; Write-TopbarProbe "menu-open-before-row-click" }
+  $script:TopbarMenuClickUtc = [DateTime]::UtcNow
   Write-TopbarProgress "Clicking $($p.Name) menu row $rowIndex at screen ($menuX,$menuY), menu DPI $menuDpi."
   [SubornoPhysicalKeyboard]::ClickScreen($menuX,$menuY)
 
@@ -1045,6 +1097,7 @@ function Select-Layout-FromTopbar($p) {
     throw "The Top Bar layout menu remained open after selecting $($p.Name)."
   }
 
+  if($script:TopbarExperiment){ Write-Host "[PROBE-TOPBAR] menuClosedElapsedMs=$([int]([DateTime]::UtcNow - $script:TopbarMenuClickUtc).TotalMilliseconds)"; Write-TopbarProbe "menu-closed" }
   Start-Sleep -Milliseconds 500
   if($script:TopbarExperiment) {
     # CI #1174: ActivateEx+InitKeyEventSink in WordPad pid7056/tid7448
@@ -1877,7 +1930,26 @@ function Test-WordPadTopbarExperiment([string]$wordPadExe) {
       Start-Sleep -Milliseconds 250
       Write-Host "[CI-DIAG] TopBar experiment before select: startedPid=$($startedProcess.Id) wordpadPid=$($window.Id) foregroundPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) langId=0x$([SubornoPhysicalKeyboard]::CurrentLangId($window.MainWindowHandle).ToString('X4'))"
       Write-FullDiag "WordPad-topbar-before-select" $window
+      $script:TopbarExperimentWindow = $window
+      Write-TopbarProbe "experiment-before-select"
       Select-Layout-FromTopbar $p
+      # Discriminating passive wait (CI #1174 vs #1175): in #1174 the
+      # DLL activated in WordPad ~2.95s after the menu click while the
+      # verifier ran and nobody clicked WordPad; in #1175 the harness
+      # clicked WordPad ~1s after the menu click and every ~1.1s in
+      # the ready loop, and the DLL never loaded. One variable: poll
+      # evidence for 10s WITHOUT clicking WordPad. Evidence appearing
+      # here implicates click/focus interference with async session
+      # delivery; still zero implicates the verifier focus sequence
+      # or a flake. Gates unchanged: ready-check + exact readback.
+      $passiveDeadline = [DateTime]::UtcNow.AddSeconds(10)
+      while([DateTime]::UtcNow -lt $passiveDeadline) {
+        if(Test-TargetActivateExEvidence $window){ break }
+        Start-Sleep -Milliseconds 500
+        Write-TopbarProbe "passive-wait"
+      }
+      Write-Host "[PROBE-TOPBAR] passiveWaitEvidence=$(Test-TargetActivateExEvidence $window) elapsedSinceMenuClickMs=$([int]([DateTime]::UtcNow - $script:TopbarMenuClickUtc).TotalMilliseconds)"
+      Write-TopbarProbe "passive-wait-done"
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       Start-Sleep -Milliseconds 250
       Write-Host "[CI-DIAG] TopBar experiment after select: wordpadPid=$($window.Id) foregroundPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) langId=0x$([SubornoPhysicalKeyboard]::CurrentLangId($window.MainWindowHandle).ToString('X4'))"
