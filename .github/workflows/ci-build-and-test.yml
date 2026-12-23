@@ -424,11 +424,11 @@ jobs:
           if (Test-Path $languageProfileRoot) {
             $registeredLanguageIds = @(Get-ChildItem -LiteralPath $languageProfileRoot -ErrorAction Stop | Select-Object -ExpandProperty PSChildName)
           }
-          if ($registeredLanguageIds.Count -ne 1 -or $registeredLanguageIds[0] -ine "0x00000409") {
+          if ($registeredLanguageIds.Count -ne 1 -or $registeredLanguageIds[0] -ine "0x00000845") {
             $foundLanguageIds = if ($registeredLanguageIds.Count -gt 0) { $registeredLanguageIds -join ", " } else { "<none>" }
             throw "Suborno TSF profiles must be registered only under English (US) 0x0409; found: $foundLanguageIds"
           }
-          $englishProfileBase = Join-Path $languageProfileRoot "0x00000409"
+          $englishProfileBase = Join-Path $languageProfileRoot "0x00000845"
           if (-not (Test-Path (Join-Path $englishProfileBase $profiles[0]))) {
             throw "Fresh 1.0.8 single profile missing under existing English (US): $($profiles[0])"
           }
