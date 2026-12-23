@@ -283,7 +283,7 @@ bool RunLayoutTest(HWND hostWindow, HWND editControl, HKL keyboardLayout,
   const HRESULT activationResult = profileManager->ActivateProfile(
       TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, suborno::tsf::SubornoTSFCLSID,
       suborno::tsf::GuidProfileSuborno, nullptr,
-      TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+      TF_IPPMF_FORPROCESS | TF_IPPMF_FORSESSION);
   if (FAILED(activationResult) || activationResult == S_FALSE) {
     std::cerr << "[FAIL] Could not activate the single Suborno TSF profile for " << testCase.name
               << ", HRESULT=0x" << std::hex << static_cast<unsigned long>(activationResult)

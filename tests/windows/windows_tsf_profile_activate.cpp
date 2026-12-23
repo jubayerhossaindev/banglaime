@@ -242,7 +242,7 @@ int wmain(int argc, wchar_t **argv) {
   std::wcout << L"PASS: single Suborno profile enabled and default TIP ensured "
                 L"(existing app threads not switched); LANGID=0x0845; "
                 L"registry LayoutId="
-             << static_cast<unsigned long>(layout) << L"\n";
+             << static_cast<unsigned long>(layout) << std::endl;
   if (holdMilliseconds != 0) {
     PumpStaMessagesFor(holdMilliseconds);
   }
