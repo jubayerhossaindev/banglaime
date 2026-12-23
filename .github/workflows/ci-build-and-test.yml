@@ -78,7 +78,7 @@ jobs:
           }
           Add-Content -Path $env:GITHUB_PATH -Value $innoDir
 
-      - name: Build x64 Release (SubornoTSF.dll, Suborno.exe, suborno_tests.exe) & run CTest
+      - name: Build x64 Release (SubornoIME.dll, Suborno.exe, suborno_tests.exe) & run CTest
         shell: cmd
         run: scripts\build_windows.bat
 
@@ -107,7 +107,7 @@ jobs:
             throw "Global keyboard hooks are forbidden in the native TSF implementation."
           }
 
-      - name: Verify SubornoTSF.dll x64 COM exports
+      - name: Verify SubornoIME.dll x64 COM exports
         shell: pwsh
         run: |
           $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
@@ -120,11 +120,11 @@ jobs:
           if (-not $toolset) { throw "MSVC toolset directory not found: $msvcRoot" }
           $dumpbin = Join-Path $toolset.FullName 'bin\Hostx64\x64\dumpbin.exe'
           if (-not (Test-Path $dumpbin)) { throw "dumpbin.exe not found: $dumpbin" }
-          $exports = & $dumpbin /EXPORTS dist\staging-x64\SubornoTSF.dll | Out-String
+          $exports = & $dumpbin /EXPORTS dist\staging-x64\SubornoIME.dll | Out-String
           Write-Host $exports
           foreach ($sym in @('DllCanUnloadNow', 'DllGetClassObject', 'DllRegisterServer', 'DllUnregisterServer')) {
             if ($exports -notmatch $sym) {
-              throw "Missing required COM export '$sym' in SubornoTSF.dll"
+              throw "Missing required COM export '$sym' in SubornoIME.dll"
             }
           }
 
