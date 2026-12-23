@@ -93,6 +93,14 @@ target_include_directories(suborno_tests PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/support"
   "${CMAKE_SOURCE_DIR}/src/platform/windows"
 )
+# Reference-oracle headers (tests/upstream_reference/) are pinned upstream
+# copies, not Suborno code: expose them as SYSTEM includes so clang-tidy
+# (SystemHeaders off) and compiler warnings skip them, matching the
+# clang-format exclusion in static-analysis.yml. Differential tests include
+# them by bare file name.
+target_include_directories(suborno_tests SYSTEM PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/upstream_reference"
+)
 target_compile_definitions(suborno_tests PRIVATE
   SUBORNO_ASSETS_DIR="${CMAKE_SOURCE_DIR}/resources"
   SUBORNO_SOURCE_DIR="${CMAKE_SOURCE_DIR}"

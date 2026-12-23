@@ -30,7 +30,7 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #endif
-#include "upstream_reference/BornoPhonetic.hpp"
+#include "BornoPhonetic.hpp" // tests/upstream_reference (SYSTEM include)
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #elif defined(_MSC_VER)

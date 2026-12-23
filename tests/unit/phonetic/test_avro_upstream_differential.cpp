@@ -16,7 +16,7 @@
 #pragma GCC diagnostic ignored "-Wparentheses"
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #endif
-#include "upstream_reference/AvroPhonetic.hpp"
+#include "AvroPhonetic.hpp" // tests/upstream_reference (SYSTEM include)
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #elif defined(_MSC_VER)
