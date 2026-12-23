@@ -324,6 +324,131 @@ public static class SubornoPhysicalKeyboard {
       Thread.Sleep(50);
     }
   }
+  // De-elevated launch (CI proof 2026-12-23): the GitHub runner script
+  // runs elevated (runneradmin, elevated=True) while ctfmon/the shell
+  // run in the interactive user context. Registration is elevated, but
+  // InstallLayoutOrTip/SetDefaultLayoutOrTip/ActivateProfile and the
+  // fresh target app must run in the user context (Keyman layout
+  // registration notes; Mozc/VietType two-phase install). A restricted
+  // token (Administrators deny-only, DISABLE_MAX_PRIVILEGE, medium
+  // integrity S-1-16-8192) is the documented SAFER "Basic User" level
+  // runas /trustlevel:0x20000 creates, but keeping the real child PID
+  // and std handles runas would lose. Throws on any failure: silently
+  // falling back to an elevated child would hide the exact gate.
+  [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool ConvertStringSidToSidW(string sid, out IntPtr psid);
+  [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
+  [StructLayout(LayoutKind.Sequential)] private struct SID_AND_ATTRIBUTES { public IntPtr Sid; public uint Attributes; }
+  [DllImport("advapi32.dll", SetLastError=true)] static extern bool CreateRestrictedToken(IntPtr existingToken, uint flags, uint disableSidCount, SID_AND_ATTRIBUTES[] sidsToDisable, uint deletePrivilegeCount, IntPtr privilegesToDelete, uint restrictedSidCount, IntPtr sidsToRestrict, out IntPtr newToken);
+  [StructLayout(LayoutKind.Sequential)] private struct TOKEN_MANDATORY_LABEL { public SID_AND_ATTRIBUTES Label; }
+  [DllImport("advapi32.dll", SetLastError=true)] static extern bool SetTokenInformation(IntPtr token, int tokenInformationClass, ref TOKEN_MANDATORY_LABEL info, uint length);
+  [StructLayout(LayoutKind.Sequential)] private struct LUID { public uint LowPart; public int HighPart; }
+  [StructLayout(LayoutKind.Sequential)] private struct LUID_AND_ATTRIBUTES { public LUID Luid; public uint Attributes; }
+  [StructLayout(LayoutKind.Sequential)] private struct TOKEN_PRIVILEGES { public uint PrivilegeCount; public LUID_AND_ATTRIBUTES Privileges; }
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool LookupPrivilegeValueW(string systemName, string name, out LUID luid);
+  [DllImport("advapi32.dll", SetLastError=true)] static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TOKEN_PRIVILEGES newState, uint bufferLength, IntPtr previousState, IntPtr returnLength);
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] private struct STARTUPINFO {
+    public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
+    public int dwX; public int dwY; public int dwXSize; public int dwYSize;
+    public int dwXCountChars; public int dwYCountChars; public int dwFillAttribute;
+    public int dwFlags; public short wShowWindow; public short cbReserved2;
+    public IntPtr lpReserved2; public IntPtr hStdInput; public IntPtr hStdOutput; public IntPtr hStdError;
+  }
+  [StructLayout(LayoutKind.Sequential)] private struct PROCESS_INFORMATION {
+    public IntPtr hProcess; public IntPtr hThread; public int dwProcessId; public int dwThreadId;
+  }
+  [StructLayout(LayoutKind.Sequential)] private struct SECURITY_ATTRIBUTES {
+    public int nLength; public IntPtr lpSecurityDescriptor; public bool bInheritHandle;
+  }
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CreateFileW(string fileName, uint desiredAccess, uint shareMode, ref SECURITY_ATTRIBUTES securityAttributes, uint creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string applicationName, StringBuilder commandLine, uint creationFlags, IntPtr environment, string currentDirectory, ref STARTUPINFO startupInfo, out PROCESS_INFORMATION processInformation);
+  [DllImport("advapi32.dll")] static extern uint GetLengthSid(IntPtr psid);
+  private static void EnablePrivilege(IntPtr token, string name) {
+    LUID luid;
+    if(!LookupPrivilegeValueW(null, name, out luid))
+      throw new InvalidOperationException("LookupPrivilegeValueW("+name+") failed: "+Marshal.GetLastWin32Error());
+    TOKEN_PRIVILEGES privileges = new TOKEN_PRIVILEGES();
+    privileges.PrivilegeCount = 1;
+    privileges.Privileges.Luid = luid;
+    privileges.Privileges.Attributes = 0x00000002; // SE_PRIVILEGE_ENABLED
+    if(!AdjustTokenPrivileges(token, false, ref privileges, 0, IntPtr.Zero, IntPtr.Zero))
+      throw new InvalidOperationException("AdjustTokenPrivileges("+name+") failed: "+Marshal.GetLastWin32Error());
+    int error = Marshal.GetLastWin32Error();
+    if(error != 0) // ERROR_NOT_ALL_ASSIGNED = 1300
+      throw new InvalidOperationException("AdjustTokenPrivileges("+name+") not assigned: "+error);
+  }
+  public static int StartNonElevated(string exe, string arguments, string stdoutPath, string stderrPath) {
+    IntPtr token = IntPtr.Zero, restricted = IntPtr.Zero;
+    IntPtr adminSid = IntPtr.Zero, mediumSid = IntPtr.Zero;
+    IntPtr stdoutHandle = IntPtr.Zero, stderrHandle = IntPtr.Zero;
+    try {
+      // TOKEN_ASSIGN_PRIMARY|TOKEN_DUPLICATE|TOKEN_QUERY|TOKEN_ADJUST_PRIVILEGES
+      if(!OpenProcessToken(GetCurrentProcess(), 0x0001|0x0002|0x0008|0x0020, out token))
+        throw new InvalidOperationException("OpenProcessToken failed: "+Marshal.GetLastWin32Error());
+      // CreateProcessWithTokenW requires SE_IMPERSONATE_NAME (Microsoft
+      // Learn); an elevated admin token holds it, unlike
+      // SeAssignPrimaryTokenPrivilege which CreateProcessAsUser needs.
+      EnablePrivilege(token, "SeImpersonatePrivilege");
+      if(!ConvertStringSidToSidW("S-1-5-32-544", out adminSid))
+        throw new InvalidOperationException("ConvertStringSidToSidW(Administrators) failed: "+Marshal.GetLastWin32Error());
+      SID_AND_ATTRIBUTES[] deny = new SID_AND_ATTRIBUTES[1];
+      deny[0].Sid = adminSid; deny[0].Attributes = 0;
+      // DISABLE_MAX_PRIVILEGE = 0x1
+      if(!CreateRestrictedToken(token, 0x1, 1, deny, 0, IntPtr.Zero, 0, IntPtr.Zero, out restricted))
+        throw new InvalidOperationException("CreateRestrictedToken failed: "+Marshal.GetLastWin32Error());
+      if(!ConvertStringSidToSidW("S-1-16-8192", out mediumSid))
+        throw new InvalidOperationException("ConvertStringSidToSidW(medium integrity) failed: "+Marshal.GetLastWin32Error());
+      TOKEN_MANDATORY_LABEL label = new TOKEN_MANDATORY_LABEL();
+      label.Label.Sid = mediumSid;
+      label.Label.Attributes = 0x00000020; // SE_GROUP_INTEGRITY
+      uint labelLength = (uint)Marshal.SizeOf(typeof(TOKEN_MANDATORY_LABEL)) + GetLengthSid(mediumSid);
+      // TokenIntegrityLevel = 25
+      if(!SetTokenInformation(restricted, 25, ref label, labelLength))
+        throw new InvalidOperationException("SetTokenInformation(TokenIntegrityLevel=medium) failed: "+Marshal.GetLastWin32Error());
+      STARTUPINFO startup = new STARTUPINFO();
+      startup.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+      if(!string.IsNullOrEmpty(stdoutPath) || !string.IsNullOrEmpty(stderrPath)) {
+        SECURITY_ATTRIBUTES security = new SECURITY_ATTRIBUTES();
+        security.nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES));
+        security.bInheritHandle = true;
+        // GENERIC_WRITE, FILE_SHARE_READ|FILE_SHARE_WRITE, CREATE_ALWAYS
+        if(!string.IsNullOrEmpty(stdoutPath)) {
+          stdoutHandle = CreateFileW(stdoutPath, 0x40000000, 0x1|0x2, ref security, 2, 0x80, IntPtr.Zero);
+          if(stdoutHandle == new IntPtr(-1)) throw new InvalidOperationException("CreateFileW(stdout) failed: "+Marshal.GetLastWin32Error());
+        }
+        if(!string.IsNullOrEmpty(stderrPath)) {
+          stderrHandle = CreateFileW(stderrPath, 0x40000000, 0x1|0x2, ref security, 2, 0x80, IntPtr.Zero);
+          if(stderrHandle == new IntPtr(-1)) throw new InvalidOperationException("CreateFileW(stderr) failed: "+Marshal.GetLastWin32Error());
+        }
+        startup.dwFlags = 0x00000100; // STARTF_USESTDHANDLES
+        startup.hStdInput = IntPtr.Zero;
+        startup.hStdOutput = stdoutHandle;
+        startup.hStdError = stderrHandle;
+      }
+      StringBuilder commandLine = new StringBuilder();
+      commandLine.Append('"').Append(exe).Append('"');
+      if(!string.IsNullOrEmpty(arguments)) commandLine.Append(' ').Append(arguments);
+      PROCESS_INFORMATION process;
+      // Null environment/desktop inherit the caller's (SUBORNO_TSF_DIAGNOSTICS
+      // and the interactive desktop reach the de-elevated child).
+      if(!CreateProcessWithTokenW(restricted, 0, exe, commandLine,
+          0, IntPtr.Zero, null, ref startup, out process))
+        throw new InvalidOperationException("CreateProcessWithTokenW(non-elevated "+exe+") failed: "+Marshal.GetLastWin32Error());
+      int pid = process.dwProcessId;
+      CloseHandle(process.hThread);
+      CloseHandle(process.hProcess);
+      return pid;
+    } finally {
+      if(stdoutHandle != IntPtr.Zero && stdoutHandle != new IntPtr(-1)) CloseHandle(stdoutHandle);
+      if(stderrHandle != IntPtr.Zero && stderrHandle != new IntPtr(-1)) CloseHandle(stderrHandle);
+      if(adminSid != IntPtr.Zero) LocalFree(adminSid);
+      if(mediumSid != IntPtr.Zero) LocalFree(mediumSid);
+      if(restricted != IntPtr.Zero) CloseHandle(restricted);
+      if(token != IntPtr.Zero) CloseHandle(token);
+    }
+  }
 }
 '@
 Write-TopbarProgress "Compiling native input/window interop."
@@ -385,6 +510,41 @@ $script:LastActivatedProfileGuid = $null
 $script:ActivationHostProcess = $null
 $script:SubornoTopbarProcess = $null
 
+
+function Test-CurrentProcessElevated {
+  $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $principal = New-Object Security.Principal.WindowsPrincipal($id)
+  return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Start-SubornoProcessUserContext {
+  # Green-run logic kept (activator holds, fresh app inherits default,
+  # exact readback); only the token changes. When the CI script itself
+  # is elevated, the activator and the fresh target app launch with a
+  # restricted medium-integrity user token, matching ctfmon/the shell.
+  # Not elevated (real PC) = plain Start-Process, exactly as before.
+  param(
+    [Parameter(Mandatory=$true)][string]$FilePath,
+    [string]$Arguments = "",
+    [string]$RedirectStandardOutput = "",
+    [string]$RedirectStandardError = ""
+  )
+  if(-not (Test-CurrentProcessElevated)) {
+    $startParams = @{ FilePath = $FilePath; PassThru = $true }
+    if($Arguments) { $startParams.ArgumentList = $Arguments }
+    if($RedirectStandardOutput) { $startParams.RedirectStandardOutput = $RedirectStandardOutput; $startParams.NoNewWindow = $true }
+    if($RedirectStandardError) { $startParams.RedirectStandardError = $RedirectStandardError; $startParams.NoNewWindow = $true }
+    return Start-Process @startParams
+  }
+  $childPid = [SubornoPhysicalKeyboard]::StartNonElevated($FilePath, $Arguments, $RedirectStandardOutput, $RedirectStandardError)
+  Write-Host "[CI-DIAG] non-elevated launch: $FilePath pid=$childPid (restricted token, medium integrity)"
+  for($attempt=0; $attempt -lt 20; $attempt++) {
+    $child = Get-Process -Id $childPid -ErrorAction SilentlyContinue
+    if($child) { return $child }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Non-elevated child $FilePath pid=$childPid exited before it could be tracked."
+}
 
 function Assert-SingleProfileRegistration {
   # Exactly one registered profile: ...E501 present, legacy ...E502-...E505
@@ -897,7 +1057,7 @@ function Activate-Profile($p) {
     $arguments = '"' + $p.Guid + '" --hold-ms 240000'
     $script:ActivationHostStdout = Join-Path $env:TEMP "suborno-activator-stdout.txt"
     $script:ActivationHostStderr = Join-Path $env:TEMP "suborno-activator-stderr.txt"
-    $script:ActivationHostProcess = Start-Process -FilePath $activator -ArgumentList $arguments -PassThru -NoNewWindow -RedirectStandardOutput $script:ActivationHostStdout -RedirectStandardError $script:ActivationHostStderr
+    $script:ActivationHostProcess = Start-SubornoProcessUserContext -FilePath $activator -Arguments $arguments -RedirectStandardOutput $script:ActivationHostStdout -RedirectStandardError $script:ActivationHostStderr
     # Wait for the activator's own PASS line (enable -> default -> session
     # activation verified in its thread) instead of a blind 500ms sleep:
     # a failed activator used to exit unnoticed while the verifier then
@@ -1518,7 +1678,7 @@ function Test-WordPad([string]$wordPadExe) {
     [Environment]::SetEnvironmentVariable("SUBORNO_TSF_DIAGNOSTICS",$script:TsfDiagnosticsPath,"Process")
     [IO.File]::WriteAllText($script:TsfDiagnosticsPath,"")
     $startedAt=Get-Date
-    $startedProcess=Start-Process -FilePath $wordPadExe -ArgumentList ([char]34+$file+[char]34) -PassThru
+    $startedProcess=Start-SubornoProcessUserContext -FilePath $wordPadExe -Arguments ([char]34+$file+[char]34)
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
     do {
       $window=Get-Process wordpad -ErrorAction SilentlyContinue |
