@@ -384,8 +384,13 @@ public static class SubornoPhysicalKeyboard {
     IntPtr adminSid = IntPtr.Zero, mediumSid = IntPtr.Zero;
     IntPtr stdoutHandle = IntPtr.Zero, stderrHandle = IntPtr.Zero;
     try {
-      // TOKEN_ASSIGN_PRIMARY|TOKEN_DUPLICATE|TOKEN_QUERY|TOKEN_ADJUST_PRIVILEGES
-      if(!OpenProcessToken(GetCurrentProcess(), 0x0001|0x0002|0x0008|0x0020, out token))
+      // TOKEN_ASSIGN_PRIMARY|TOKEN_DUPLICATE|TOKEN_QUERY|
+      // TOKEN_ADJUST_PRIVILEGES|TOKEN_ADJUST_DEFAULT. The last one
+      // (0x0080) is required by SetTokenInformation(TokenIntegrityLevel)
+      // below; without it CI failed with ERROR_ACCESS_DENIED (5) on
+      // 2026-12-23. CreateRestrictedToken's new handle carries the
+      // access granted here, so it must be requested up front.
+      if(!OpenProcessToken(GetCurrentProcess(), 0x0001|0x0002|0x0008|0x0020|0x0080, out token))
         throw new InvalidOperationException("OpenProcessToken failed: "+Marshal.GetLastWin32Error());
       // CreateProcessWithTokenW requires SE_IMPERSONATE_NAME (Microsoft
       // Learn); an elevated admin token holds it, unlike
