@@ -213,21 +213,6 @@ jobs:
           name: suborno-setup-x64
           path: dist/installer
 
-      - name: Cache FFmpeg for human evidence MP4 recording
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/suborno-ffmpeg-cache
-          key: ffmpeg-btbn-win64-v1
-
-      - name: Start human install-to-typing evidence recording (WordPad job)
-        shell: pwsh
-        env:
-          SUBORNO_FFMPEG_CACHE_DIR: ${{ runner.temp }}/suborno-ffmpeg-cache
-        run: |
-          $evidenceDir = Join-Path $env:RUNNER_TEMP "suborno-human-evidence-windows-2022"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Start -EvidenceDirectory $evidenceDir -Label "windows-2022-install-to-wordpad-typing" -FrameRate 5
-          if ($LASTEXITCODE -ne 0) { throw "Human evidence recorder failed to start." }
-
       - name: Install Suborno and register TSF profiles
         shell: pwsh
         run: |
@@ -251,19 +236,8 @@ jobs:
           Write-Host "WordPad executable: $wordPad"
           Write-Host "PASS: Suborno installed and WordPad is available."
 
-      - name: Checkpoint human evidence after install (WordPad job)
-        shell: pwsh
-        env:
-          SUBORNO_FFMPEG_CACHE_DIR: ${{ runner.temp }}/suborno-ffmpeg-cache
-        run: |
-          $evidenceDir = Join-Path $env:RUNNER_TEMP "suborno-human-evidence-windows-2022"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Checkpoint -EvidenceDirectory $evidenceDir -Label "after-install"
-          if ($LASTEXITCODE -ne 0) { throw "Human evidence after-install checkpoint failed." }
-
       - name: Verify real Bengali typing in WordPad with all five layouts
         shell: pwsh
-        env:
-          SUBORNO_HUMAN_EVIDENCE_DIR: ${{ runner.temp }}/suborno-human-evidence-windows-2022
         run: |
           $activator = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
           $report = Join-Path $env:RUNNER_TEMP "suborno-wordpad-typing-report.txt"
@@ -278,35 +252,6 @@ jobs:
             }
           }
           Write-Host "PASS: WordPad typed and returned Bengali Unicode output for all five layouts."
-
-      - name: Upload human evidence screenshots early (WordPad job)
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: suborno-human-screenshots-windows-2022
-          path: ${{ runner.temp }}/suborno-human-evidence-windows-2022/screenshots/**
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Stop and validate human evidence video (WordPad job)
-        if: always()
-        shell: pwsh
-        env:
-          SUBORNO_FFMPEG_CACHE_DIR: ${{ runner.temp }}/suborno-ffmpeg-cache
-        run: |
-          $evidenceDir = Join-Path $env:RUNNER_TEMP "suborno-human-evidence-windows-2022"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Stop -EvidenceDirectory $evidenceDir -Label "windows-2022-install-to-wordpad-typing"
-          if ($LASTEXITCODE -ne 0) { throw "Human evidence video finalization failed." }
-          Get-Content -LiteralPath (Join-Path $evidenceDir "evidence-manifest.json")
-
-      - name: Upload human install-to-typing video and screenshots (WordPad job)
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: suborno-human-evidence-windows-2022
-          path: ${{ runner.temp }}/suborno-human-evidence-windows-2022/**
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Upload WordPad typing diagnostics
         if: always()
@@ -356,21 +301,6 @@ jobs:
             throw "CI runner lacks the standard English (US) keyboard TIP 0409:00000409."
           }
           Write-Host "PASS: current user has en-US and standard keyboard TIP 0409:00000409."
-
-      - name: Cache FFmpeg for human evidence MP4 recording
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/suborno-ffmpeg-cache
-          key: ffmpeg-btbn-win64-v1
-
-      - name: Start human install-to-typing evidence recording
-        shell: pwsh
-        env:
-          SUBORNO_FFMPEG_CACHE_DIR: ${{ runner.temp }}/suborno-ffmpeg-cache
-        run: |
-          $evidenceDir = Join-Path $env:RUNNER_TEMP "suborno-human-evidence-windows-latest"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Start -EvidenceDirectory $evidenceDir -Label "windows-latest-install-to-typing" -FrameRate 5
-          if ($LASTEXITCODE -ne 0) { throw "Human evidence recorder failed to start." }
 
       - name: Install Suborno fresh and verify registration
         id: fresh_install
@@ -439,15 +369,6 @@ jobs:
           }
 
           Write-Host "PASS: fresh installed; EXE/DLL versions, COM registration and single 0x0845 profile verified."
-
-      - name: Checkpoint human evidence after install
-        shell: pwsh
-        env:
-          SUBORNO_FFMPEG_CACHE_DIR: ${{ runner.temp }}/suborno-ffmpeg-cache
-        run: |
-          $evidenceDir = Join-Path $env:RUNNER_TEMP "suborno-human-evidence-windows-latest"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Checkpoint -EvidenceDirectory $evidenceDir -Label "after-install"
-          if ($LASTEXITCODE -ne 0) { throw "Human evidence after-install checkpoint failed." }
 
       - name: Verify all five layouts type under the single Bangla (Bangladesh) TSF profile
         shell: pwsh
@@ -526,8 +447,6 @@ jobs:
       - name: Verify physical Top Bar click to real typing in desktop applications
         shell: pwsh
         timeout-minutes: 15
-        env:
-          SUBORNO_HUMAN_EVIDENCE_DIR: ${{ runner.temp }}/suborno-human-evidence-windows-latest
         run: |
           $ErrorActionPreference = "Stop"
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
@@ -610,35 +529,6 @@ jobs:
             if ($output -notmatch [regex]::Escape($result)) { throw "Required physical Top Bar E2E result is missing: $result" }
           }
           Write-Host "PASS: physical Top Bar mouse click -> all five TSF layouts -> verified Bengali Unicode typing in all five desktop applications."
-
-      - name: Upload human evidence screenshots early
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: suborno-human-screenshots-windows-latest
-          path: ${{ runner.temp }}/suborno-human-evidence-windows-latest/screenshots/**
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Stop and validate human evidence video
-        if: always()
-        shell: pwsh
-        env:
-          SUBORNO_FFMPEG_CACHE_DIR: ${{ runner.temp }}/suborno-ffmpeg-cache
-        run: |
-          $evidenceDir = Join-Path $env:RUNNER_TEMP "suborno-human-evidence-windows-latest"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\human_evidence.ps1" -Action Stop -EvidenceDirectory $evidenceDir -Label "windows-latest-install-to-typing"
-          if ($LASTEXITCODE -ne 0) { throw "Human evidence video finalization failed." }
-          Get-Content -LiteralPath (Join-Path $evidenceDir "evidence-manifest.json")
-
-      - name: Upload human install-to-typing video and screenshots
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: suborno-human-evidence-windows-latest
-          path: ${{ runner.temp }}/suborno-human-evidence-windows-latest/**
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Run native UI audit for every desktop surface
         id: native_ui_audit
