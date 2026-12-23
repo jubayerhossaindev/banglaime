@@ -17,7 +17,7 @@
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
 #define MyTsfDllSourceName "SubornoTSF.dll"
-#define MyTsfDllName "SubornoTSF-1.0.8.dll"
+#define MyTsfDllName "SubornoTSF.dll"
 #define MyTsfClsid "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 
 [Setup]

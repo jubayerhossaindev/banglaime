@@ -14,7 +14,7 @@ $ErrorActionPreference = "Stop"
 $installDir = (Resolve-Path -LiteralPath $InstallDir).Path
 $lockHolder = (Resolve-Path -LiteralPath $LockHolderPath).Path
 $uninstaller = Join-Path $installDir "unins000.exe"
-$dllPath = Join-Path $installDir "SubornoTSF-1.0.8.dll"
+$dllPath = Join-Path $installDir "SubornoTSF.dll"
 $appPath = Join-Path $installDir "Suborno.exe"
 $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 # Single-profile contract: ...E501 is the only registered profile; the
@@ -114,10 +114,10 @@ try {
     throw "The original DLL name is queued in PendingFileRenameOperations; a reinstall before restart would lose its new DLL."
   }
   $queuedRenamed = @($queuedDeleteSources | Where-Object {
-    [IO.Path]::GetFileName($_) -like "SubornoTSF-1.0.8.dll.delete-*"
+    [IO.Path]::GetFileName($_) -like "SubornoTSF.dll.delete-*"
   })
   if ($queuedRenamed.Count -ne 1) {
-    throw "Expected exactly one queued renamed TSF DLL leftover (SubornoTSF-1.0.8.dll.delete-*), found $($queuedRenamed.Count): $($queuedRenamed -join ', ')"
+    throw "Expected exactly one queued renamed TSF DLL leftover (SubornoTSF.dll.delete-*), found $($queuedRenamed.Count): $($queuedRenamed -join ', ')"
   }
   if (-not (Test-Path -LiteralPath $queuedRenamed[0])) {
     throw "The queued renamed TSF DLL leftover does not exist: $($queuedRenamed[0])"

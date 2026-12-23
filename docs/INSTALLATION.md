@@ -13,7 +13,7 @@ Suborno registers exactly one TSF profile, `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E50
 2. Run `Suborno-Setup-x64.exe`. UAC requests administrator privileges so the native 64-bit TSF/COM component can be registered machine-wide.
 3. Accept the **GNU GPL v3.0 or later** license.
 4. Optionally select **Create Desktop shortcut**.
-5. Complete Setup. It installs `Suborno.exe`, the versioned TSF server (currently `SubornoTSF-1.0.8.dll`), the native cleanup helper, required assets, and verifies the single TSF profile under the Bangla (Bangladesh) identity (`0x0845`) and that no legacy per-layout profile GUID remains.
+5. Complete Setup. It installs `Suborno.exe`, the TSF server (`SubornoTSF.dll`), the native cleanup helper, required assets, and verifies the single TSF profile under the Bangla (Bangladesh) identity (`0x0845`) and that no legacy per-layout profile GUID remains.
 
 No files are copied to `System32` or `SysWOW64`. The MSVC runtime is statically linked; a separate Visual C++ Redistributable installer is not required.
 

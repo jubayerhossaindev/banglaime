@@ -123,7 +123,7 @@ scripts\build_windows.bat
 scripts\build_installer.bat
 ```
 
-ফল: `Suborno.exe`, TSF DLL (`SubornoTSF-1.0.8.dll`) ও `dist\installer\Suborno-Setup-x64.exe`। MSVC runtime statically linked — আলাদা runtime install লাগে না।
+ফল: `Suborno.exe`, TSF DLL (`SubornoTSF.dll`) ও `dist\installer\Suborno-Setup-x64.exe`। MSVC runtime statically linked — আলাদা runtime install লাগে না।
 
 ## Documentation
 
