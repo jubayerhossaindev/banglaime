@@ -11,8 +11,6 @@ target_link_libraries(suborno_dictc PRIVATE suborno_engine)
 suborno_configure_cpp_target(suborno_dictc)
 suborno_enable_sanitizers(suborno_dictc)
 
-set(SUBORNO_AUTOCORRECT_SBD "${CMAKE_BINARY_DIR}/generated/autocorrect.sbd"
-    CACHE INTERNAL "Generated auto-correct .sbd image")
 add_custom_command(
   OUTPUT "${SUBORNO_AUTOCORRECT_SBD}"
   COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/generated"
