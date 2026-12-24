@@ -47,9 +47,9 @@ constexpr GUID FamilyGuid(unsigned char tag) noexcept {
 // the requested profile's LANGID (Suborno: 0x0845), that flag only marks
 // the profile for deferred activation when the input language later
 // changes -- and with the flag off, a mismatch fails the call outright.
-// It is therefore never added up front; ActivateSubornoProfileAndVerify
-// uses it only as the fallback after the immediate attempt has failed
-// (CI run 51669814142). Mozc activates with FORPROCESS|FORSESSION only;
+// It is therefore never used (green baseline 23fe74a); a DONTCARE
+// fallback was tried and falsified (CI run 51670264657). Mozc activates
+// with FORPROCESS|FORSESSION only;
 // GetActiveProfile verification below decides whether it happened.
 // Mozc sequence flags: ActivateProfile for this process and every thread
 // of the current desktop session.
@@ -1160,94 +1160,43 @@ HRESULT ChangeCurrentLanguageToSubornoImpl() noexcept {
 // GetActiveProfile verification is controller-thread evidence only --
 // target proof is the target process's ActivateEx + exact readback.
 HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
-  // Attempt 1 is the immediate Mozc-style sequence: switch the calling
-  // thread to 0x0845, then ActivateProfile FORPROCESS|FORSESSION, then
-  // GetActiveProfile verification.
-  //
-  // Attempt 2 exists because attempt 1 is proven insufficient in the
-  // install-provision thread (CI run 51669814142, missing-en-us case):
-  // ChangeCurrentLanguage(0x0845) returned E_FAIL with the current
-  // language still 0x0809, and ActivateProfile without
-  // TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE then also returned E_FAIL --
-  // Microsoft documents that a current-language mismatch fails the
-  // call when the flag is off. The pre-batch build (43caeae), which
-  // added DONTCARE on mismatch, passed this exact installer leg, and
-  // the PC-verified build 63b3372 used it too. So DONTCARE is not
-  // added up front (the cf3c27b experiment leaked a deferral mark
-  // into every path based on the host thread's LANGID alone); it is
-  // the fallback after the immediate attempt has demonstrably failed,
-  // on paths that only run for an explicit Bangla choice (install
-  // provision, explicit Top Bar select, Bangla-mode watcher), never
-  // after a deliberate English choice. GetActiveProfile verification
-  // still decides success either way.
-  const auto attemptActivation = [manager](int attempt, DWORD extraFlags) noexcept {
+  // Green-baseline sequence (23fe74a, CI run 51522497486 4/4): switch
+  // the calling thread to 0x0845, ActivateProfile
+  // FORPROCESS|FORSESSION only, GetActiveProfile verification, one
+  // identical retry. DONTCARE / ENABLEPROFILE / ActivateLanguageProfile
+  // fallbacks and a fresh-process retry were each tried against the
+  // install-provision E_FAIL and falsified (CI runs 51670264657,
+  // 51670707871, 51671120750: every attempt E_FAIL/E_INVALIDARG in the
+  // provision thread, while DefaultTipLastResult=0). The provision
+  // thread simply cannot session-activate; see
+  // ProvisionSubornoForInstall for how install handles that honestly.
+  const auto attemptActivation = [manager](int attempt) noexcept {
     const HRESULT languageHr = ChangeCurrentLanguageToSubornoImpl();
     if (FAILED(languageHr)) {
       OutputDebugStringW(L"Suborno diagnostic: ChangeCurrentLanguage(0x0845) failed; "
                          L"continuing to ActivateProfile, verification decides.\n");
     }
-    const DWORD flags = kActivateFlags | extraFlags;
     const HRESULT hr =
         manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
-                                 GuidProfileSuborno, nullptr, flags);
-    LogActivateProfileCall(flags, hr, attempt);
+                                 GuidProfileSuborno, nullptr, kActivateFlags);
+    LogActivateProfileCall(kActivateFlags, hr, attempt);
     const DWORD activateHr = static_cast<DWORD>(hr);
     RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"ActivateProfileLastHr", REG_DWORD,
                     &activateHr, sizeof(activateHr));
-    std::array<wchar_t, 32> attemptName{};
-    _snwprintf_s(attemptName.data(), attemptName.size(), _TRUNCATE, L"ActivateAttempt%dHr",
-                 attempt);
-    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", attemptName.data(), REG_DWORD,
-                    &activateHr, sizeof(activateHr));
     return hr;
   };
-  HRESULT hr = attemptActivation(1, 0);
-  if (SUCCEEDED(hr) && ActiveProfileIsSuborno(manager)) {
+  HRESULT hr = attemptActivation(1);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  if (ActiveProfileIsSuborno(manager)) {
     return S_OK;
   }
-  hr = attemptActivation(2, TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
-  if (SUCCEEDED(hr) && ActiveProfileIsSuborno(manager)) {
-    return S_OK;
+  hr = attemptActivation(2);
+  if (FAILED(hr)) {
+    return hr;
   }
-  // Attempt 3: TF_IPPMF_ENABLEPROFILE additionally enables the profile
-  // for the user as part of activation (documented flag); attempt 2
-  // proved DONTCARE alone still returns E_FAIL in the provision
-  // thread (CI run 51670264657), and a fresh-process retry also failed
-  // (51670707871), so the per-process language-list cache hypothesis
-  // is falsified too.
-  hr = attemptActivation(3, TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE | TF_IPPMF_ENABLEPROFILE);
-  if (SUCCEEDED(hr) && ActiveProfileIsSuborno(manager)) {
-    return S_OK;
-  }
-  // Attempt 4: the older ITfInputProcessorProfiles entry point, which
-  // switches the calling thread's language profile directly. If it
-  // lands, repeat the session activation so other threads follow.
-  {
-    ITfInputProcessorProfiles *profiles = nullptr;
-    const HRESULT createHr =
-        CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                         IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&profiles));
-    HRESULT languageProfileHr = createHr;
-    if (SUCCEEDED(createHr) && profiles != nullptr) {
-      languageProfileHr = profiles->ActivateLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID,
-                                                            GuidProfileSuborno);
-      profiles->Release();
-    }
-    const DWORD attempt4Hr = static_cast<DWORD>(languageProfileHr);
-    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"ActivateAttempt4Hr", REG_DWORD,
-                    &attempt4Hr, sizeof(attempt4Hr));
-    if (SUCCEEDED(languageProfileHr) && ActiveProfileIsSuborno(manager)) {
-      hr = attemptActivation(5, TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
-      if (SUCCEEDED(hr) && ActiveProfileIsSuborno(manager)) {
-        return S_OK;
-      }
-      return ActiveProfileIsSuborno(manager) ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
-    }
-    if (FAILED(languageProfileHr)) {
-      return languageProfileHr;
-    }
-  }
-  return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+  return ActiveProfileIsSuborno(manager) ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
 }
 
 } // namespace
@@ -1390,6 +1339,44 @@ HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept {
     return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
   }
   return ActivateSubornoProfileAndVerify(manager.get());
+}
+
+HRESULT ProvisionSubornoForInstall() noexcept {
+  // Install provision gate = per-user enablement + verified default
+  // (InstallLayoutOrTip/SetDefaultLayoutOrTip readback + override,
+  // DefaultTipLastResult step 0). Session activation is attempted and
+  // its HRESULT recorded, but it does not gate: in the silent
+  // provision thread ChangeCurrentLanguage/ActivateProfile return
+  // E_FAIL even with the default verified (CI evidence above), and the
+  // green baseline 23fe74a passed 4/4 with this same activation
+  // because the [Run] entry ignored the provision exit code. The
+  // batch installer change to gate Setup success on that exit code
+  // therefore broke install without any typing regression. The
+  // session switch itself is owned by the first user-context host
+  // startup (InstallSessionActivationPending, re-armed by Setup on
+  // every install) and by explicit Top Bar selection, where the same
+  // activation sequence is proven by the typing E2E legs.
+  const ComApartment com;
+  if (!com.usable()) {
+    return com.result();
+  }
+  ProfileMgrPtr manager;
+  const HRESULT hr = CreateProfileMgr(manager);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  if (!EnsureSubornoProfileEnabledForUser() || !EnsureSubornoIsDefaultTip(true, true)) {
+    return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+  }
+  const HRESULT activationHr = ActivateSubornoProfileAndVerify(manager.get());
+  const DWORD recorded = static_cast<DWORD>(activationHr);
+  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"ProvisionActivationHr", REG_DWORD,
+                  &recorded, sizeof(recorded));
+  if (FAILED(activationHr)) {
+    OutputDebugStringW(L"Suborno diagnostic: provision session activation deferred to host "
+                       L"startup; enable+default verified.\n");
+  }
+  return S_OK;
 }
 
 HRESULT ActivateSubornoForForegroundApp(bool banglaModeEnabled) noexcept {

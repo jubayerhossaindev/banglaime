@@ -115,6 +115,12 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
 // install-moment once-per-install activation is the separate function
 // below.
 HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept;
+// Install provision (--provision-input): enable + verified default is
+// the gate; session activation is attempted and recorded
+// (ProvisionActivationHr) but deferred to first host startup when the
+// provision thread cannot activate (green-baseline evidence in
+// Globals.cpp). Failure only when enable/default cannot be verified.
+HRESULT ProvisionSubornoForInstall() noexcept;
 // Foreground-watcher activation for the one-select cross-app contract.
 // Bangla mode on: while the target application is already foreground,
 // ActivateProfile with TF_IPPMF_FORPROCESS|TF_IPPMF_FORSESSION from

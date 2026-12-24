@@ -1598,7 +1598,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     return 1;
   }
 
-  if (cmdLine == L"--provision-input" || cmdLine == L"--provision-input-retry") {
+  if (cmdLine == L"--provision-input") {
     // Installer provisioning, run by Inno Setup with runasoriginaluser
     // even for silent installs (no skipifsilent/postinstall barrier):
     // in the original user's context, enable the profile, always
@@ -1606,7 +1606,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     // language to 0x0845 and ActivateProfile-verify, then exit. This
     // must never run elevated (HKCU/input configuration would land on
     // the admin account) and never starts the Top Bar host.
-    const HRESULT provisionResult = suborno::tsf::ActivateSubornoForWholeDesktopExplicitly();
+    const HRESULT provisionResult = suborno::tsf::ProvisionSubornoForInstall();
     // Persist the exact HRESULT beside DefaultTipLastResult so an
     // installer/CI failure is diagnosable from one registry query
     // instead of a bare exit code 1 (OutputDebugString is invisible
@@ -1640,39 +1640,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
                  static_cast<unsigned long>(GetCurrentProcessId()),
                  static_cast<unsigned long>(GetCurrentThreadId()));
     OutputDebugStringW(message.data());
-    if (SUCCEEDED(provisionResult)) {
-      return 0;
-    }
-    if (cmdLine == L"--provision-input") {
-      // Discriminating retry in a fresh process: InstallLayoutOrTip
-      // added bn-BD to the user language list during THIS process, and
-      // ChangeCurrentLanguage(0x0845) then returned E_FAIL with the
-      // current language unchanged (CI run 51670264657: step=0,
-      // ChangeLanguageLastHr=ActivateProfileLastHr=0x80004005). If the
-      // TSF language list is cached per process, a fresh process that
-      // starts with bn-BD already present can switch and activate.
-      // One retry only; the retry's exit code is the verdict.
-      std::array<wchar_t, MAX_PATH> exePath{};
-      const DWORD exeLength =
-          GetModuleFileNameW(nullptr, exePath.data(), static_cast<DWORD>(exePath.size()));
-      if (exeLength != 0 && exeLength < exePath.size()) {
-        std::wstring commandLine =
-            L"\"" + std::wstring(exePath.data(), exeLength) + L"\" --provision-input-retry";
-        STARTUPINFOW startup{};
-        startup.cb = sizeof(startup);
-        PROCESS_INFORMATION process{};
-        if (CreateProcessW(exePath.data(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                           nullptr, &startup, &process) != FALSE) {
-          WaitForSingleObject(process.hProcess, INFINITE);
-          DWORD retryExit = 1;
-          GetExitCodeProcess(process.hProcess, &retryExit);
-          CloseHandle(process.hThread);
-          CloseHandle(process.hProcess);
-          return retryExit == 0 ? 0 : 1;
-        }
-      }
-    }
-    return 1;
+    return SUCCEEDED(provisionResult) ? 0 : 1;
   }
 
   if (cmdLine == L"--activate-suborno-whole-desktop") {

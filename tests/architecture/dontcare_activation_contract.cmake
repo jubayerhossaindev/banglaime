@@ -66,12 +66,23 @@ function(require_absent text needle label)
   endif()
 endfunction()
 
-# 1: the deferral flag is only the proven-failure fallback (attempt 2),
-# never the up-front cf3c27b experiment.
-require_contains("${globals_text}" "attemptActivation(1, 0)"
-                 "immediate attempt must run without DONTCARE first")
-require_contains("${globals_text}" "attemptActivation(2, TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE)"
-                 "DONTCARE fallback must run only as attempt 2")
+# 1: green-baseline activation only (23fe74a). DONTCARE/ENABLEPROFILE/
+# ActivateLanguageProfile fallbacks were falsified against the
+# provision-thread E_FAIL (CI 51670264657/51670707871/51671120750);
+# the actual break was the installer gating Setup success on the
+# provision exit code, which the green [Run] entry ignored.
+# ProvisionSubornoForInstall gates on enable+verified default and
+# records the deferred session activation instead of hiding it.
+require_contains("${globals_text}" "attemptActivation(1)"
+                 "immediate attempt must run first")
+require_contains("${globals_text}" "attemptActivation(2)"
+                 "identical retry must remain")
+require_contains("${globals_text}" "ProvisionSubornoForInstall"
+                 "install provision must gate on enable+default")
+require_contains("${globals_text}" "ProvisionActivationHr"
+                 "deferred session activation must be recorded")
+require_absent("${globals_text}" "ActivateLanguageProfile(SubornoTSFCLSID"
+               "ActivateLanguageProfile fallback must stay removed (falsified)")
 require_absent("${globals_text}" "FORPROCESS|FORSESSION|DONTCARE (experiment)"
                "the cf3c27b DONTCARE experiment must stay reverted")
 
@@ -79,8 +90,8 @@ require_absent("${globals_text}" "FORPROCESS|FORSESSION|DONTCARE (experiment)"
 require_contains(
   "${globals_text}" "constexpr DWORD kActivateFlags = TF_IPPMF_FORPROCESS | TF_IPPMF_FORSESSION;"
   "activation flags must be FORPROCESS|FORSESSION only")
-require_contains("${globals_text}" "const DWORD flags = kActivateFlags | extraFlags;"
-                 "ActivateSubornoProfileAndVerify must start from the base flags")
+require_contains("${globals_text}" "kActivateFlags);"
+                 "ActivateSubornoProfileAndVerify must use the base flags")
 
 # 3: language switch precedes ActivateProfile inside each attempt, so
 # a mismatch fails visibly instead of being marked for later.
