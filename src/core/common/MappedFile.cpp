@@ -143,7 +143,7 @@ MappedFile MappedFile::Open(const std::string &utf8Path) {
   if (fd < 0) {
     return result;
   }
-  struct stat info{};
+  struct stat info {};
   if (fstat(fd, &info) != 0 || info.st_size <= 0) {
     close(fd);
     return result;

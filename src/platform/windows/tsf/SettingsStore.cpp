@@ -547,16 +547,14 @@ bool SettingsStore::SetImeMode(bool enabled) noexcept {
   }
 
   DWORD currentImeEnabled = 0;
-  const bool hasCurrent =
-      key.QueryDword(L"ImeEnabled", currentImeEnabled) == ERROR_SUCCESS;
+  const bool hasCurrent = key.QueryDword(L"ImeEnabled", currentImeEnabled) == ERROR_SUCCESS;
   const DWORD enabledDword = enabled ? 1u : 0u;
   if (hasCurrent && currentImeEnabled == enabledDword) {
     return true; // already the desired value; nothing to write
   }
 
   DWORD currentRevision = 0;
-  const bool hasRevision =
-      key.QueryDword(L"SettingsRevision", currentRevision) == ERROR_SUCCESS;
+  const bool hasRevision = key.QueryDword(L"SettingsRevision", currentRevision) == ERROR_SUCCESS;
   const DWORD nextRevision =
       hasRevision ? (currentRevision == 0xFFFFFFFFu ? 1u : currentRevision + 1u) : 1u;
 
