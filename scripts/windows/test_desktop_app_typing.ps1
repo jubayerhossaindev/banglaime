@@ -1700,7 +1700,13 @@ function Write-FullDiag([string]$Stage, $Window) {
   } else { Write-Host "[FULL-DIAG] stage=$Stage tsfDiagFile=MISSING" }
 }
 
-function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
+function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile, [switch]$NoClick) {
+  # -NoClick: caller already focused the exact text field (browser DOM
+  # field via WebDriver, VS Code editor). Clicking the window centre
+  # here would blur that field (CI 2026-12-24 Chrome Borno: DOM focus
+  # verified, then centre click on empty page body, keys went nowhere,
+  # readback ''). Pass CI 58c7cf7 had no centre click after browser
+  # field focus. Evidence gate and exact readback are unchanged.
   # Ready = foreground is target AND DLL logged ActivateEx completed
   # (langid 0x0845) inside target PID, not deactivated since.
   # GetKeyboardLayout LANGID is DIAGNOSTIC ONLY: CI 2026-12-23 WordPad
@@ -1717,7 +1723,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     # passive wait coincided with Deactivate. In the experiment leg
     # do not click WordPad here; caller foregrounds it once without a
     # mouse click, then this loop only waits for diag flush/evidence.
-    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $UseTopbar -and -not $postLaunchActivated){
+    if(-not $NoClick -and -not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $UseTopbar -and -not $postLaunchActivated){
       [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
     }
     $fg=[SubornoPhysicalKeyboard]::GetForegroundProcessId()
@@ -1770,7 +1776,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     # repeated restarts would steal foreground/undo activation. After
     # post-launch activation this loop is evidence-wait only, with no
     # click, exactly like the Top Bar experiment (CI #1178-#1181).
-    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $UseTopbar -and -not $postLaunchActivated){
+    if(-not $NoClick -and -not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $UseTopbar -and -not $postLaunchActivated){
       [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
     }
     Start-Sleep -Milliseconds 500
@@ -1983,7 +1989,29 @@ function Test-Browser(
         }
 
         Write-Host "[DIAG-EXTERNAL] verifier skipped before browser typing (own-thread only)"
-        Wait-TargetBanglaReady $window $browser $(if($KeepCurrentProfile){$null}else{$p})
+        Wait-TargetBanglaReady $window $browser $(if($KeepCurrentProfile){$null}else{$p}) -NoClick
+        # Re-verify DOM focus AFTER the evidence wait, immediately
+        # before keys: the pre-wait check cannot see a blur during
+        # the wait. If focus was lost, refocus the field once with
+        # the same WebDriver click the green CI sequence used, then
+        # verify again; never send keys to an unfocused field.
+        $focusState = WD $base "POST" "/session/$session/execute/sync" @{
+          script = "return document.activeElement ? document.activeElement.id : null;"
+          args = @()
+        }
+        $activeElementId = [string]$focusState.value
+        if($activeElementId -cne $expectedElementId) {
+          Write-Host "[DIAG] $browser $($field.Name) DOM focus lost during evidence wait (activeElement='$activeElementId'); refocusing field before keys."
+          $null=WD $base "POST" "/session/$session/element/$element/click" @{}
+          $focusState = WD $base "POST" "/session/$session/execute/sync" @{
+            script = "return document.activeElement ? document.activeElement.id : null;"
+            args = @()
+          }
+          $activeElementId = [string]$focusState.value
+          if($activeElementId -cne $expectedElementId) {
+            throw "$browser $($field.Name) focus verification failed after refocus for $($p.Name): expected activeElement='$expectedElementId', got '$activeElementId'. Physical keys were not sent."
+          }
+        }
         Write-TopbarProgress "$browser $($field.Name): DOM focus='$activeElementId'; foreground PID=$foregroundPid; target ActivateEx evidence verified."
         Type-Text $p.Input
         # Poll the field value like the VS Code file readback: TSF
@@ -2339,7 +2367,7 @@ function Test-VSCode(
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
       if(!$KeepCurrentProfile){Activate-Profile $p}
       Write-TopbarProgress "VS Code: $($p.Name) layout selected on the single Suborno profile; waiting for target ActivateEx evidence."
-      Wait-TargetBanglaReady $window "VS Code" $(if($KeepCurrentProfile){$null}else{$p})
+      Wait-TargetBanglaReady $window "VS Code" $(if($KeepCurrentProfile){$null}else{$p}) -NoClick
       Write-TopbarProgress "VS Code: $($p.Name) target Bangla-ready; sending real keys."
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
