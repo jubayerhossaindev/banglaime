@@ -1600,9 +1600,6 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
       Activate-Profile $phraseProfile
     }
     if ($KeepCurrentProfile) {
-      # Cross-app retention is the product contract: do not invoke the
-      # profile activator or reselect a layout here. Wait for this NEW
-      # Notepad PID's own ActivateEx completion with Bangla mode open.
       Wait-TargetBanglaReady $window "$Label session-retention" $null
     } elseif ($postLaunchTxt) {
       Wait-TargetBanglaReady $window "Notepad" $phraseProfile
@@ -1802,9 +1799,6 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile, [switch]$No
         if($lines[$i] -like "*Deactivate called*"){$lastDeactivate=$i}
       }
       $activateLine = if($lastActivate -ge 0){$lines[$lastActivate]}else{""}
-      # Active profile alone is insufficient: the trace that exposed the
-      # regression had ActivateEx complete while imeEnabled=0. Readiness
-      # requires the target thread's completed activation to be Bangla-on.
       $evidence=($lastActivate -ge 0 -and $lastActivate -gt $lastDeactivate -and
                  $activateLine -match 'ActivateEx completed .*imeEnabled=1(?:\s|$)')
     }
@@ -2658,9 +2652,6 @@ public static class SubornoTerminalUnicodeInput
         if (input == IntPtr.Zero || input == new IntPtr(-1))
             throw new InvalidOperationException("The Windows Terminal standard-input handle is invalid.");
 
-        // Publish readiness only after stdin is validated and immediately
-        // before the blocking ReadConsoleW call. The harness waits for this
-        // handshake instead of guessing with a fixed startup sleep.
         string ready = "ready;pid=" + Process.GetCurrentProcess().Id +
                        ";tid=" + Thread.CurrentThread.ManagedThreadId;
         File.WriteAllText(readyPath, ready, new UTF8Encoding(false));
@@ -2733,18 +2724,17 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine($args[1])
         Activate-Profile $p
         Write-Host "[CI-DIAG] Windows Terminal post-launch activator done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId"
       }
-      Write-TopbarProgress "Windows Terminal: $($p.Name) window focused; waiting for the console ReadConsoleW-ready handshake."
+      Write-TopbarProgress "Windows Terminal: $($p.Name) waiting for child ReadConsoleW readiness."
       $readyDeadline=[DateTime]::UtcNow.AddSeconds(20)
       do {
         if(Test-Path -LiteralPath $readyFile){break}
-        $foregroundPid=[SubornoPhysicalKeyboard]::GetForegroundProcessId()
-        if($foregroundPid -ne $windowProcessId){
+        if([SubornoPhysicalKeyboard]::GetForegroundProcessId() -ne $windowProcessId){
           [SubornoPhysicalKeyboard]::Foreground($windowHandle)
         }
         Start-Sleep -Milliseconds 100
       } while([DateTime]::UtcNow -lt $readyDeadline)
       if(-not (Test-Path -LiteralPath $readyFile)){
-        throw "Windows Terminal $($p.Name): child console did not publish its ReadConsoleW-ready signal within 20 seconds; no keys were sent."
+        throw "Windows Terminal $($p.Name): child ReadConsoleW-ready signal timed out; no keys were sent."
       }
       $readySignal=[IO.File]::ReadAllText($readyFile)
       if($readySignal -notmatch '^ready;pid=\d+;tid=\d+
@@ -3714,23 +3704,17 @@ Stop-SubornoTopbarHost
         $foregroundPid=[SubornoPhysicalKeyboard]::GetForegroundProcessId()
       }
       if($foregroundPid -ne $windowProcessId){
-        throw "Windows Terminal $($p.Name): console became ready but its owning window is not foreground (foreground PID $foregroundPid, expected $windowProcessId); no keys were sent."
+        throw "Windows Terminal $($p.Name): console ready but Terminal window is not foreground; no keys were sent."
       }
       Write-Host "[CI-DIAG] Windows Terminal console ready: $readySignal; foreground PID=$foregroundPid"
       Start-Sleep -Milliseconds 200
       if($script:RealHostSession){
         $wtEvidence = Test-TargetActivateExEvidence ([pscustomobject]@{Id=$windowProcessId})
-        if($wtEvidence){
-          Write-Host "[CI-DIAG] real-host session: Windows Terminal $($p.Name) target-PID ActivateEx completed with Bangla mode enabled."
-        } elseif($script:InitialWindowsTerminalProcessIds -contains $windowProcessId){
-          # wt.exe forwards -w new to its already-running singleton. That
-          # process predates this test's diagnostic environment, so an
-          # empty per-process trace is unavailable evidence, not a PASS.
-          # The child readiness handshake and exact Unicode readback remain
-          # mandatory and decisive for this pre-existing host.
-          Write-Host "[DIAG-UNAVAILABLE] Windows Terminal PID $windowProcessId predates this test's TSF diagnostic environment; exact readback remains mandatory."
-        } else {
-          throw "Windows Terminal $($p.Name): fresh target PID $windowProcessId has no completed Bangla-enabled ActivateEx evidence; no keys were sent."
+        if(-not $wtEvidence -and $script:InitialWindowsTerminalProcessIds -notcontains $windowProcessId){
+          throw "Windows Terminal $($p.Name): fresh target PID has no completed Bangla-enabled ActivateEx evidence; no keys were sent."
+        }
+        if(-not $wtEvidence){
+          Write-Host "[DIAG-UNAVAILABLE] Pre-existing Windows Terminal PID; target TSF diagnostics not inherited. Exact Unicode readback remains mandatory."
         }
       }
       Type-Text $p.Input
