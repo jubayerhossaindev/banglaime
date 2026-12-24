@@ -830,6 +830,7 @@ void PersistProfileChoice(bool banglaMode, const char *caller) noexcept {
 STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClientId,
                                     DWORD dwFlags) {
   TraceTsfActivation("ActivateEx begin");
+  SettingsStore::ClearPendingEnglishChoice();
   if (!pThreadMgr) {
     TraceTsfActivation("ActivateEx null thread manager", E_INVALIDARG);
     return E_INVALIDARG;
@@ -1042,8 +1043,9 @@ STDMETHODIMP SubornoTSF::Deactivate() {
   if (!activeIsSuborno &&
       (IsForegroundThread() || IsWinSpaceHeld() ||
        (winSpaceGestureTick_ != 0 && GetTickCount64() - winSpaceGestureTick_ < 3000))) {
-    TraceTsfActivation("Deactivate in foreground, other profile active: English choice");
-    PersistProfileChoice(false, "Deactivate-foreground-other-active");
+    TraceTsfActivation("Deactivate in foreground, other profile active: pending English");
+    SettingsStore::WritePendingEnglishChoice(GetCurrentProcessId());
+    FlushTsfDiagnostics();
   }
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;

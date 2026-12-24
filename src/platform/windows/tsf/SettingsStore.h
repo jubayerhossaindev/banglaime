@@ -15,6 +15,17 @@ public:
   static bool Save(const suborno::engine::SettingsState &state);
   static void NotifySettingsChanged();
 
+  // Pending deliberate-English choice: foreground Deactivate cannot
+  // distinguish Win+Space-to-English from app close (CI proof: both
+  // show the English layout active). The DLL records pid+tick only;
+  // the host resolves it on the next foreground event -- same pid
+  // foreground again means the user switched input in that app
+  // (persist English), a different pid means the app closed (keep
+  // Bangla). Display/state writes never touch ImeEnabled here.
+  static void WritePendingEnglishChoice(unsigned long processId);
+  static bool ReadPendingEnglishChoice(unsigned long &processId, unsigned long &tickLow);
+  static void ClearPendingEnglishChoice();
+
   // Applies the Windows language-indicator visibility choice. Hiding
   // saves the previous Windows state first (once) so turning the choice
   // off, or uninstalling, can restore exactly what was there before.

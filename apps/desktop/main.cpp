@@ -1000,9 +1000,36 @@ private:
     // Reload persisted state: mode/layout can change through the TSF
     // toggle or another Suborno surface without this host seeing the
     // click. English/mode-off must never activate.
-    const SettingsState persisted = SettingsStore::Load();
+    SettingsState persisted = SettingsStore::Load();
     settings_.imeEnabled = persisted.imeEnabled;
     settings_.currentLayout = persisted.currentLayout;
+    // Resolve a pending deliberate-English choice recorded by the DLL
+    // at foreground Deactivate (Win+Space / Alt+Shift / mouse switch
+    // and app close look identical there). Same pid foreground again:
+    // the user switched input inside that app -- persist English,
+    // Top Bar follows via settings notify, no reactivation. Different
+    // pid: the deactivated app closed -- keep Bangla and activate the
+    // new foreground app below. Stale pending (>10 s) is dropped.
+    {
+      unsigned long pendingPid = 0;
+      unsigned long pendingTick = 0;
+      if (SettingsStore::ReadPendingEnglishChoice(pendingPid, pendingTick)) {
+        const unsigned long ageMs = static_cast<unsigned long>(GetTickCount64()) - pendingTick;
+        SettingsStore::ClearPendingEnglishChoice();
+        if (ageMs < 10000 && pendingPid == processId && persisted.imeEnabled) {
+          settings_ = persisted;
+          settings_.imeEnabled = false;
+          if (SettingsStore::Save(settings_)) {
+            SettingsStore::NotifySettingsChanged();
+          }
+          TraceWatcher(L"pending-english-same-pid", foreground, S_FALSE);
+          lastForeground_ = nullptr;
+          return;
+        }
+        TraceWatcher(ageMs < 10000 ? L"pending-english-other-pid-close" : L"pending-english-stale",
+                     foreground, S_FALSE);
+      }
+    }
     if (!settings_.imeEnabled) {
       // Do not remember the window: enabling Bangla and refocusing it must
       // still trigger activation.

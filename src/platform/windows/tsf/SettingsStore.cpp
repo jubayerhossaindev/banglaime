@@ -310,6 +310,33 @@ SettingsState SettingsStore::Load() {
   return st;
 }
 
+void SettingsStore::WritePendingEnglishChoice(unsigned long processId) {
+  RegKey key;
+  if (key.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_WRITE) != ERROR_SUCCESS) {
+    return;
+  }
+  key.SetDword(L"PendingEnglishPid", static_cast<DWORD>(processId));
+  key.SetDword(L"PendingEnglishTick", static_cast<DWORD>(GetTickCount64()));
+}
+
+bool SettingsStore::ReadPendingEnglishChoice(unsigned long &processId, unsigned long &tickLow) {
+  RegKey key;
+  if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) != ERROR_SUCCESS) {
+    return false;
+  }
+  return key.QueryDword(L"PendingEnglishPid", processId) == ERROR_SUCCESS && processId != 0 &&
+         key.QueryDword(L"PendingEnglishTick", tickLow) == ERROR_SUCCESS;
+}
+
+void SettingsStore::ClearPendingEnglishChoice() {
+  RegKey key;
+  if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_WRITE) != ERROR_SUCCESS) {
+    return;
+  }
+  key.SetDword(L"PendingEnglishPid", 0);
+  key.SetDword(L"PendingEnglishTick", 0);
+}
+
 bool SettingsStore::Save(const SettingsState &stateIn) {
   SettingsState state = stateIn;
   ClampSettings(state);
