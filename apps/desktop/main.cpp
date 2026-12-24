@@ -16,10 +16,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cwchar>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "../../src/core/common/Types.h"
@@ -955,7 +957,8 @@ private:
       return;
     }
     DWORD processId = 0;
-    if (GetWindowThreadProcessId(foreground, &processId) == 0) {
+    const DWORD foregroundThreadId = GetWindowThreadProcessId(foreground, &processId);
+    if (foregroundThreadId == 0) {
       return;
     }
     // Reload persisted state: mode/layout can change through the TSF
@@ -968,6 +971,28 @@ private:
       // Do not remember the window: enabling Bangla and refocusing it must
       // still trigger activation.
       TraceWatcher(L"mode-off", foreground, S_FALSE);
+      lastForeground_ = nullptr;
+      return;
+    }
+    // Deliberate Win+Space/Alt+Shift to English: CI proved no
+    // deactivation/profile-activation sink trace reaches the app thread
+    // (switcher UI owns foreground at commit, Win already released), so
+    // the TSF-side choice learning never fires and this watcher would
+    // reactivate Bangla over the user's English. Discriminator: this
+    // exact window was previously observed with the Bangla HKL and now
+    // foregrounds with a non-Bangla HKL. A fresh app inheriting English
+    // was never observed Bangla, so session activation still applies.
+    const LANGID foregroundLangId =
+        LOWORD(reinterpret_cast<uintptr_t>(GetKeyboardLayout(foregroundThreadId)));
+    if (foregroundLangId == TEXTSERVICE_LANGID) {
+      banglaObservedWindows_[foreground] = true;
+    } else if (banglaObservedWindows_.contains(foreground)) {
+      banglaObservedWindows_.erase(foreground);
+      settings_.imeEnabled = false;
+      if (SettingsStore::Save(settings_)) {
+        SettingsStore::NotifySettingsChanged();
+      }
+      TraceWatcher(L"deliberate-english", foreground, S_FALSE);
       lastForeground_ = nullptr;
       return;
     }
@@ -1148,6 +1173,7 @@ private:
   HWINEVENTHOOK foregroundHook_ = nullptr;
   HWINEVENTHOOK focusHook_ = nullptr;
   HWND lastForeground_ = nullptr;
+  std::unordered_map<HWND, bool> banglaObservedWindows_;
   HWND pendingForeground_ = nullptr;
   HWND retryForeground_ = nullptr;
   std::size_t foregroundRetryIndex_ = 0;
