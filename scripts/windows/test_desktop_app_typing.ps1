@@ -838,8 +838,21 @@ function Set-LayoutRegistry($p) {
   # the single profile is (re)activated.
   $settingsRegistryPath = "HKCU:\Software\Suborno"
   New-Item -Path $settingsRegistryPath -Force | Out-Null
+
+  # Mirror C++ SettingsStore::Save: nextRevision = current == 0xFFFFFFFF ? 1
+  # : current + 1  (DWORD wrap-around; as [int], 0xFFFFFFFF reads back as -1)
+  $currentRevision = 0
+  try {
+    $existing = Get-ItemProperty -LiteralPath $settingsRegistryPath -Name SettingsRevision -ErrorAction Stop
+    if ($null -ne $existing -and $null -ne $existing.SettingsRevision) {
+      $currentRevision = [int]$existing.SettingsRevision
+    }
+  } catch {}
+  $newRevision = if ($currentRevision -eq -1) { 1 } else { $currentRevision + 1 }
+
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value ([int]$p.LayoutId) -Force | Out-Null
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 1 -Force | Out-Null
+  New-ItemProperty -LiteralPath $settingsRegistryPath -Name SettingsRevision -PropertyType DWord -Value $newRevision -Force | Out-Null
   [SubornoPhysicalKeyboard]::BroadcastSettingsChanged()
   Assert-LayoutRegistry $p
 }
