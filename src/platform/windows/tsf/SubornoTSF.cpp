@@ -115,6 +115,15 @@ const std::wstring &DiagnosticPath() {
   }();
   return path;
 }
+
+// Per-TSF-thread snapshot of the layout/mode actually loaded into the
+// emitting instance's engine. SyncGlobalSettings updates this on the owning
+// TSF thread; diagnostic lines must not read the process-wide globals alone,
+// because another TSF instance in the same process can overwrite them while
+// the instance that receives the next keystroke still holds an older layout.
+thread_local bool t_traceStateValid = false;
+thread_local DWORD t_traceLayout = 0;
+thread_local bool t_traceImeEnabled = true;
 void FlushTsfDiagnostics() {
   if (DiagnosticPath().empty())
     return;
@@ -151,7 +160,8 @@ void TraceTsfActivation(const char *phase, HRESULT result = S_OK, WPARAM key = 0
       static_cast<unsigned long long>(GetTickCount64()), phase,
       static_cast<unsigned long>(GetCurrentProcessId()),
       static_cast<unsigned long>(GetCurrentThreadId()),
-      static_cast<unsigned long>(g_currentLayout.load()), g_isImeEnabled.load() ? 1 : 0,
+      static_cast<unsigned long>(t_traceStateValid ? t_traceLayout : g_currentLayout.load()),
+      (t_traceStateValid ? t_traceImeEnabled : g_isImeEnabled.load()) ? 1 : 0,
       static_cast<unsigned long>(result), static_cast<unsigned long long>(key));
   if (lineLength <= 0 || static_cast<size_t>(lineLength) >= sizeof(line))
     return;
@@ -751,6 +761,9 @@ void SubornoTSF::StopSettingsWatcher() {
 
 void SubornoTSF::SyncGlobalSettings() {
   const auto &st = engine_.GetSettings();
+  t_traceLayout = static_cast<DWORD>(st.currentLayout);
+  t_traceImeEnabled = st.imeEnabled;
+  t_traceStateValid = true;
   g_isImeEnabled.store(st.imeEnabled);
   g_phoneticCorrection.store(st.phoneticAutoCorrect);
   g_typingStyle.store(static_cast<DWORD>(st.typingStyle));
