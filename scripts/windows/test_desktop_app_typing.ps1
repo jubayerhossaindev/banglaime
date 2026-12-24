@@ -2525,7 +2525,7 @@ function Test-VSCode(
         if($diagText -match "OnSetFocus.*pid=$($window.Id)"){break}
         Start-Sleep -Milliseconds 100
       }
-      Start-Sleep -Milliseconds 500
+      Start-Sleep -Milliseconds 2500
       Write-Host "[E2E] VS Code first-key evidence layout=$($p.Name) targetPid=$($window.Id) diagLines=$readyDiagLines"
       Write-TopbarProgress "VS Code: $($p.Name) target Bangla-ready; sending real keys."
       Type-Text $p.Input
