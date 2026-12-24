@@ -41,7 +41,7 @@ jobs:
           if ($install.ExitCode -ne 0) {
             throw "Silent installation failed with exit code $($install.ExitCode); see $logPath"
           }
-          foreach ($requiredFile in @('Suborno.exe', 'SubornoIME.dll', 'assets\dictionaries\ac.json', 'assets\layouts\bn-khipro.mim')) {
+          foreach ($requiredFile in @('Suborno.exe', 'SubornoIME.dll', 'assets\dictionaries\autocorrect.sbd', 'assets\layouts\bn-khipro.mim')) {
             if (-not (Test-Path -LiteralPath (Join-Path $installDir $requiredFile))) {
               throw "Installer did not install required file: $requiredFile"
             }
