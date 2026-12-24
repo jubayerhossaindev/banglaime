@@ -2432,6 +2432,10 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
       }
       Write-TopbarProgress "Windows Terminal: $($p.Name) window focused; sending real keys."
       Start-Sleep -Seconds 3
+      if($script:RealHostSession){
+        $wtEvidence = Test-TargetActivateExEvidence ([pscustomobject]@{Id=$windowProcessId})
+        Write-Host "[CI-DIAG] real-host session: Windows Terminal $($p.Name) fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId activateExEvidence=$wtEvidence"
+      }
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Press(0x0D)
       $until=[DateTime]::UtcNow.AddSeconds(15);$actual=$null

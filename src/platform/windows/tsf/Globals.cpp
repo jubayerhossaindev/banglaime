@@ -975,7 +975,8 @@ void RequestForegroundBanglaInput(bool waitForLayout = true) noexcept {
 }
 
 HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager,
-                                        bool waitForForegroundLayout = true) noexcept {
+                                        bool waitForForegroundLayout = true,
+                                        bool postLanguageRequest = true) noexcept {
   const LANGID currentLangId =
       static_cast<LANGID>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) & 0xFFFF);
   const DWORD flags = kActivateFlags;
@@ -995,8 +996,11 @@ HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager,
   // failure is logged (inside the helper) but does not short-circuit:
   // ActivateProfile + GetActiveProfile verification below is the gate,
   // so a language switch that already happened is never failed twice.
-  const auto attemptActivation = [manager, waitForForegroundLayout](int attempt) noexcept {
-    RequestForegroundBanglaInput(waitForForegroundLayout);
+  const auto attemptActivation = [manager, waitForForegroundLayout,
+                                  postLanguageRequest](int attempt) noexcept {
+    if (postLanguageRequest) {
+      RequestForegroundBanglaInput(waitForForegroundLayout);
+    }
     const HRESULT languageHr = ChangeCurrentLanguageToSubornoImpl();
     if (FAILED(languageHr)) {
       OutputDebugStringW(L"Suborno diagnostic: ChangeCurrentLanguage(0x0845) failed; "
@@ -1187,8 +1191,15 @@ HRESULT ActivateSubornoForForegroundApp(bool banglaModeEnabled) noexcept {
   // The target app is already foreground and this host stays hidden /
   // no-activate. Do not wait for its HKL to report 0x0845: a TIP may
   // keep reporting the US HKL even after ActivateEx, and blocking the
-  // host UI thread here would delay the activation itself.
-  return ActivateSubornoProfileAndVerify(manager.get(), false);
+  // host UI thread here would delay the activation itself. Do not post
+  // WM_INPUTLANGCHANGEREQUEST either: it is asynchronous, and when the
+  // target thread processes it after ActivateProfile it switches that
+  // thread to the Bangla keyboard layout and deactivates the TIP
+  // (CI #1187 Deactivate 2 ms after ActivateEx; CI #1188 second
+  // Windows Terminal window typed Roman). Hidden FORSESSION
+  // ActivateProfile while the app is foreground is the proven
+  // mechanism; the language request alone was falsified in CI #1177.
+  return ActivateSubornoProfileAndVerify(manager.get(), false, false);
 }
 
 HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept {
