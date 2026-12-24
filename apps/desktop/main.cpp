@@ -354,7 +354,12 @@ public:
         OutputDebugStringW(L"Suborno: explicit toggle-on session activation failed; see "
                            L"DefaultTipLastResult step code.\n");
       }
-      RememberExplicitlyActivatedForeground();
+      // Host-side S_OK verifies only this host thread (GetActiveProfile),
+      // never the target app's ActivateEx. Do not mark the foreground
+      // window as already activated: clear the watcher debounce so the
+      // queued foreground event for that window still runs the unified
+      // no-language-request activation in the target's foreground moment.
+      lastForeground_ = nullptr;
     }
   }
 
@@ -404,7 +409,12 @@ public:
     // Suborno in the foreground app (proven on the user PC, 2026-12-23).
     const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout, true, true, true);
     if (activationResult == S_OK) {
-      RememberExplicitlyActivatedForeground();
+      // Same rule as toggle-on: host-side S_OK is controller-thread
+      // evidence only, not target ActivateEx proof. Clear the watcher
+      // debounce instead of remembering this window as activated, so
+      // foreground returning from the Top Bar menu re-runs the unified
+      // no-language-request activation while the target is foreground.
+      lastForeground_ = nullptr;
       return;
     }
 
@@ -798,24 +808,6 @@ private:
       return;
     if (s_instance_)
       s_instance_->OnForegroundChanged(hwnd);
-  }
-
-  // Explicit select/toggle-on already session-activated the app that is
-  // foreground now. Remember it so the queued foreground event for that
-  // same window does not immediately re-activate: CI #1187 showed the
-  // second activation's WM_INPUTLANGCHANGEREQUEST landing after
-  // ActivateEx and Deactivate following 2 ms later in Notepad. The
-  // watcher still activates every later newly foreground app.
-  void RememberExplicitlyActivatedForeground() {
-    HWND foreground = GetForegroundWindow();
-    DWORD processId = 0;
-    if (foreground && GetWindowThreadProcessId(foreground, &processId) != 0 &&
-        processId != GetCurrentProcessId()) {
-      lastForeground_ = foreground;
-      lastForegroundActivationTick_ = GetTickCount64();
-    } else {
-      lastForeground_ = nullptr;
-    }
   }
 
   void OnForegroundChanged(HWND foreground) {

@@ -117,9 +117,10 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
 HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept;
 // Foreground-watcher activation for the one-select cross-app contract.
 // Bangla mode on: while the target application is already foreground,
-// post the Bangla language request to it and ActivateProfile with
-// TF_IPPMF_FORPROCESS|TF_IPPMF_FORSESSION from the hidden Suborno host
-// (no foreground steal, no keyboard hook). English/mode-off: S_FALSE and
+// ActivateProfile with TF_IPPMF_FORPROCESS|TF_IPPMF_FORSESSION from
+// the hidden Suborno host, with no WM_INPUTLANGCHANGEREQUEST (the same
+// unified mechanism explicit Top Bar selection uses; no foreground
+// steal, no keyboard hook). English/mode-off: S_FALSE and
 // no activation, so the foreground app keeps its current input method.
 HRESULT ActivateSubornoForForegroundApp(bool banglaModeEnabled) noexcept;
 // Switch the calling thread's current input language to Bangla (0x0845)
