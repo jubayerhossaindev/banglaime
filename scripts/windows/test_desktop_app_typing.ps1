@@ -890,7 +890,7 @@ function Set-LayoutRegistry($p) {
   # reads it, enable Bangla mode, then broadcast the settings change before
   # the single profile is (re)activated.
   $settingsRegistryPath = "HKCU:\Software\Suborno"
-  New-Item -Path $settingsRegistryPath -Force | Out-Null
+  if (-not (Test-Path -LiteralPath $settingsRegistryPath)) { New-Item -Path $settingsRegistryPath | Out-Null }
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value ([int]$p.LayoutId) -Force | Out-Null
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 1 -Force | Out-Null
   [SubornoPhysicalKeyboard]::BroadcastSettingsChanged()
@@ -2680,7 +2680,7 @@ function Test-WordPadTopbarExperiment([string]$wordPadExe) {
   } else { $script:SubornoExePathResolved = $SubornoExePath }
   Write-Host "[CI-DIAG] TopBar experiment: SubornoExe=$script:SubornoExePathResolved profile=$($p.Name) input='$($p.Input)'"
   $settingsRegistryPath="HKCU:\Software\Suborno"
-  New-Item -Path $settingsRegistryPath -Force|Out-Null
+  if (-not (Test-Path -LiteralPath $settingsRegistryPath)) { New-Item -Path $settingsRegistryPath | Out-Null }
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 3 -Force|Out-Null
@@ -3931,7 +3931,7 @@ try {
     # the TSF keyboard closed must be able to choose a layout and type Bangla
     # through the physical Top Bar without toggling IME separately.
     $settingsRegistryPath="HKCU:\Software\Suborno"
-    New-Item -Path $settingsRegistryPath -Force|Out-Null
+    if (-not (Test-Path -LiteralPath $settingsRegistryPath)) { New-Item -Path $settingsRegistryPath | Out-Null }
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
     # Start on Avro (3), then the first physical Top Bar selection is Borno (1).
@@ -4058,7 +4058,7 @@ try {
     # Start English/mode-off on Borno so the single Avro Top Bar select
     # is a real transition and the watcher must not activate before it.
     $settingsRegistryPath="HKCU:\Software\Suborno"
-    New-Item -Path $settingsRegistryPath -Force|Out-Null
+    if (-not (Test-Path -LiteralPath $settingsRegistryPath)) { New-Item -Path $settingsRegistryPath | Out-Null }
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 1 -Force|Out-Null

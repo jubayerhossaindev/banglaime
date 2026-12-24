@@ -299,7 +299,7 @@ if ($Phase -eq "SeedPreInstall") {
   Write-Snapshot "pre-seed original" $original
   Write-LanguageDiag "pre-seed original"
 
-  New-Item -Path $script:LangBarKey -Force | Out-Null
+  if (-not (Test-Path -LiteralPath $script:LangBarKey)) { New-Item -Path $script:LangBarKey | Out-Null }
   New-ItemProperty -LiteralPath $script:LangBarKey -Name "ShowStatus" `
     -PropertyType DWord -Value $script:SeededShowStatus -Force | Out-Null
   [SubornoIndicatorNative]::SetLegacyLanguageBarEnabled($script:SeededLegacyEnabled)
