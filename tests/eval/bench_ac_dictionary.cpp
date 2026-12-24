@@ -3,7 +3,8 @@
 //
 // Auto-correct dictionary format benchmark: ac.json (parse + hash map)
 // vs ac.tsv (parse + hash map) vs SUBAC001 pack (double-array trie +
-// front-coded pool, no parse). Also scales the pack/TSV comparison to
+// front-coded pool) vs sorted .sbd (dictc image, binary search over
+// sorted records, no parse). Also scales the comparison to
 // the full suggestion lexicon so the numbers are not only about 386
 // rules.
 //
@@ -46,13 +47,16 @@ template <typename Fn> double TimeNsPerOp(std::size_t ops, Fn &&fn) {
 }
 
 void Report(const char *name, const std::string &bytes, AutoCorrectDictionary &dictionary,
-            const std::vector<std::string> &keys, bool isPack) {
+            const std::vector<std::string> &keys,
+            int binaryKind) { // 0 text, 1 SUBAC001 pack, 2 sorted .sbd
   constexpr std::size_t kLoadRounds = 200;
   const double loadNs = TimeNsPerOp(kLoadRounds, [&] {
     for (std::size_t i = 0; i < kLoadRounds; ++i) {
       AutoCorrectDictionary fresh;
-      if (isPack) {
+      if (binaryKind == 1) {
         fresh.LoadFromPackBytes(bytes);
+      } else if (binaryKind == 2) {
+        fresh.LoadFromSbdBytes(bytes);
       } else if (bytes.starts_with('{')) {
         fresh.LoadFromJsonString(bytes);
       } else {
@@ -118,9 +122,16 @@ int main(int argc, char *const *argv) {
     (void)value;
     keys.push_back(key);
   }
-  Report("ac_json", json, fromJson, keys, false);
-  Report("ac_tsv", tsv, fromTsv, keys, false);
-  Report("ac_pack", pack, fromPack, keys, true);
+  Report("ac_json", json, fromJson, keys, 0);
+  Report("ac_tsv", tsv, fromTsv, keys, 0);
+  Report("ac_pack", pack, fromPack, keys, 1);
+  const std::string sbd = AutoCorrectDictionary::BuildSbd(fromTsv.SnapshotEntries());
+  AutoCorrectDictionary fromSbd;
+  if (!fromSbd.LoadFromSbdBytes(sbd) || fromSbd.SnapshotEntries() != fromJson.SnapshotEntries()) {
+    std::cerr << "sbd disagrees with ac.json\n";
+    return 1;
+  }
+  Report("ac_sbd", sbd, fromSbd, keys, 2);
 
   // Scale check: the full suggestion lexicon as a rule table
   // (roman -> bangla, last row wins per key).
@@ -156,7 +167,14 @@ int main(int argc, char *const *argv) {
     std::cerr << "lexicon pack disagrees\n";
     return 1;
   }
-  Report("lexicon_tsv", lexiconAsTsv, lexiconFromTsv, lexiconKeys, false);
-  Report("lexicon_pack", lexiconPack, lexiconFromPack, lexiconKeys, true);
+  Report("lexicon_tsv", lexiconAsTsv, lexiconFromTsv, lexiconKeys, 0);
+  Report("lexicon_pack", lexiconPack, lexiconFromPack, lexiconKeys, 1);
+  const std::string lexiconSbd = AutoCorrectDictionary::BuildSbd(lexicon);
+  AutoCorrectDictionary lexiconFromSbd;
+  if (!lexiconFromSbd.LoadFromSbdBytes(lexiconSbd) || lexiconFromSbd.SnapshotEntries() != lexicon) {
+    std::cerr << "lexicon sbd disagrees\n";
+    return 1;
+  }
+  Report("lexicon_sbd", lexiconSbd, lexiconFromSbd, lexiconKeys, 2);
   return 0;
 }

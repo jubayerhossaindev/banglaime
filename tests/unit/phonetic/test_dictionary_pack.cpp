@@ -5,7 +5,11 @@
 #include "test_framework.h"
 
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
+#include <ios>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -92,4 +96,70 @@ SUBORNO_TEST(DictionaryPack, SetEntryAfterPackMaterializes) {
   EXPECT_EQ(value, "aZkaunT");
   EXPECT_TRUE(dictionary.Lookup("notun", value));
   EXPECT_EQ(dictionary.Size(), std::size_t{7});
+}
+
+SUBORNO_TEST(DictionaryPack, SbdRoundTripAnswersLikeJson) {
+  const std::string sbd = AutoCorrectDictionary::BuildSbd(Fixture());
+  EXPECT_EQ(sbd, AutoCorrectDictionary::BuildSbd(Fixture())); // deterministic
+  AutoCorrectDictionary dictionary;
+  EXPECT_TRUE(dictionary.LoadFromSbdBytes(sbd));
+  ExpectFixtureAnswers(dictionary);
+  // Literal rule semantics survive the binary form.
+  std::string output;
+  EXPECT_TRUE(dictionary.ResolveAutoCorrect("xD", output, true));
+  EXPECT_EQ(output, "xD");
+  EXPECT_FALSE(dictionary.ResolveAutoCorrect("wifi", output, true));
+  EXPECT_EQ(output, "waifai");
+}
+
+SUBORNO_TEST(DictionaryPack, SbdMmapFileLoadAndSetEntry) {
+  const std::filesystem::path path =
+      std::filesystem::temp_directory_path() / "suborno_test_autocorrect.sbd";
+  {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    const std::string sbd = AutoCorrectDictionary::BuildSbd(Fixture());
+    out.write(sbd.data(), static_cast<std::streamsize>(sbd.size()));
+  }
+  AutoCorrectDictionary dictionary;
+  EXPECT_TRUE(dictionary.LoadFromFile(path.string()));
+  ExpectFixtureAnswers(dictionary);
+  dictionary.SetEntry("notun", "notun");
+  std::string value;
+  EXPECT_TRUE(dictionary.Lookup("account", value));
+  EXPECT_EQ(value, "aZkaunT");
+  EXPECT_TRUE(dictionary.Lookup("notun", value));
+  EXPECT_EQ(dictionary.Size(), std::size_t{7});
+  std::error_code ignored;
+  std::filesystem::remove(path, ignored);
+}
+
+SUBORNO_TEST(DictionaryPack, MalformedSbdPreservesLastValid) {
+  AutoCorrectDictionary dictionary;
+  EXPECT_TRUE(dictionary.LoadFromSbdBytes(AutoCorrectDictionary::BuildSbd(Fixture())));
+  std::string corrupt = AutoCorrectDictionary::BuildSbd(Fixture());
+  corrupt[corrupt.size() / 2] =
+      static_cast<char>(static_cast<unsigned char>(corrupt[corrupt.size() / 2]) ^ 0x5aU);
+  EXPECT_FALSE(dictionary.LoadFromSbdBytes(corrupt));
+  EXPECT_FALSE(dictionary.LoadFromSbdBytes(""));
+  EXPECT_FALSE(dictionary.LoadFromFile("/nonexistent/autocorrect.sbd"));
+  ExpectFixtureAnswers(dictionary);
+}
+
+SUBORNO_TEST(DictionaryPack, ShippedTsvSbdMatchesShippedJson) {
+  AutoCorrectDictionary fromJson;
+  AutoCorrectDictionary fromTsv;
+  EXPECT_TRUE(fromJson.LoadFromFile(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(fromTsv.LoadFromFile(suborno::test::AssetPath("dictionaries/ac.tsv")));
+  AutoCorrectDictionary fromSbd;
+  EXPECT_TRUE(fromSbd.LoadFromSbdBytes(AutoCorrectDictionary::BuildSbd(fromTsv.SnapshotEntries())));
+  EXPECT_EQ(fromSbd.Size(), fromJson.Size());
+  EXPECT_EQ(fromSbd.SnapshotEntries(), fromJson.SnapshotEntries());
+  // Every shipped key answers through binary search, and a prefix
+  // range agrees with the hash-table form.
+  for (const auto &[key, expected] : fromJson.SnapshotEntries()) {
+    std::string value;
+    EXPECT_TRUE(fromSbd.Lookup(key, value));
+    EXPECT_EQ(value, expected);
+  }
+  EXPECT_EQ(fromSbd.FindKeysWithPrefix("a", 10), fromJson.FindKeysWithPrefix("a", 10));
 }

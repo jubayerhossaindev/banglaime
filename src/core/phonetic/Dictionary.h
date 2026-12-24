@@ -6,7 +6,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <shared_mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -50,6 +52,36 @@ public:
   [[nodiscard]] static std::string
   BuildPack(const std::unordered_map<std::string, std::string> &entries);
 
+  // Runtime binary form (.sbd, the dictc output): records sorted by
+  // key over a raw string pool, FNV-1a checksummed. This is the
+  // benchmark winner over the double-array pack -- load is a memory
+  // mapping with no parse or copy, exact lookup is a binary search
+  // comparing pool bytes directly (no decode, no allocation), and a
+  // prefix is one contiguous range of the sorted records.
+  struct SbdEntry {
+    std::string key;
+    std::string value;
+    // Quantized ranking weight, 0-255 (source weight 0-1000 scaled).
+    std::uint8_t weightQ = 128;
+    // Bit 0: literal rule (key == value, leave the word as typed).
+    std::uint8_t flags = 0;
+  };
+
+  // Builds the .sbd image for a rule table. Deterministic: identical
+  // tables produce byte-identical images. Duplicate keys keep the
+  // last entry, matching the text loaders.
+  [[nodiscard]] static std::string BuildSbd(std::span<const SbdEntry> entries);
+  [[nodiscard]] static std::string
+  BuildSbd(const std::unordered_map<std::string, std::string> &entries);
+
+  // Loads a .sbd image held in memory (copied). A malformed image
+  // changes nothing and reports failure.
+  bool LoadFromSbdBytes(std::string_view sbdBytes);
+
+  // Loads a .sbd image as a zero-copy view; owner keeps the bytes
+  // (normally a MappedFile) alive for as long as lookups use them.
+  bool LoadFromSbd(std::span<const std::byte> sbdBytes, std::shared_ptr<const void> owner);
+
   // Drops all rules and marks the dictionary as not loaded.
   void Clear();
 
@@ -85,6 +117,12 @@ public:
 
 private:
   [[nodiscard]] bool PackLookup(std::string_view key, std::string &output) const;
+  [[nodiscard]] bool SbdLookup(std::string_view key, std::string &output) const;
+  [[nodiscard]] std::vector<std::string> SbdKeysWithPrefix(std::string_view prefix,
+                                                           std::size_t maxResults) const;
+  [[nodiscard]] std::unordered_map<std::string, std::string> SbdSnapshot() const;
+  // Drops the .sbd view. Caller holds gate_.
+  void ClearSbdLocked();
   [[nodiscard]] std::vector<std::string> PackKeysWithPrefix(std::string_view prefix,
                                                             std::size_t maxResults) const;
   [[nodiscard]] std::unordered_map<std::string, std::string> PackSnapshot() const;
@@ -109,6 +147,14 @@ private:
     std::size_t bodySize = 0;
   };
   PackSections packSections_{};
+  // Non-empty only in .sbd mode; table_/keyIndex_/packBytes_ are then
+  // empty and every read is answered from this view. sbdOwner_ keeps
+  // the mapping (or the copied bytes) alive behind the view.
+  std::shared_ptr<const void> sbdOwner_;
+  std::string_view sbdBytes_;
+  std::size_t sbdEntryCount_ = 0;
+  std::size_t sbdRecordsOffset_ = 0;
+  std::size_t sbdPoolOffset_ = 0;
   std::unordered_map<std::string, std::string> table_;
   // Sorted mirror of the table keys for prefix range lookup, kept in
   // step with the table by every mutating operation under gate_.

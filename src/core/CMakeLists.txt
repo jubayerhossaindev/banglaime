@@ -4,6 +4,7 @@ add_library(
   suborno_engine STATIC
   unicode/Unicode.cpp
   unicode/Normalization.cpp
+  common/MappedFile.cpp
   phonetic/Dictionary.cpp
   phonetic/BornoPhonetic.cpp
   phonetic/AvroPhonetic.cpp

@@ -67,48 +67,6 @@ bool IncrementAutoCorrectDictionaryRevision(DWORD &revision) noexcept {
   return writeResult == ERROR_SUCCESS;
 }
 
-std::string EscapeJson(std::string_view value) {
-  constexpr char kHex[] = "0123456789abcdef";
-  std::string out;
-  out.reserve(value.size() + 8);
-  for (const char rawChar : value) {
-    const auto ch = static_cast<unsigned char>(rawChar);
-    switch (ch) {
-    case '"':
-      out += "\\\"";
-      break;
-    case '\\':
-      out += "\\\\";
-      break;
-    case '\b':
-      out += "\\b";
-      break;
-    case '\f':
-      out += "\\f";
-      break;
-    case '\n':
-      out += "\\n";
-      break;
-    case '\r':
-      out += "\\r";
-      break;
-    case '\t':
-      out += "\\t";
-      break;
-    default:
-      if (ch < 0x20) {
-        out += "\\u00";
-        out.push_back(kHex[(ch >> 4) & 0x0F]);
-        out.push_back(kHex[ch & 0x0F]);
-      } else {
-        out.push_back(static_cast<char>(ch));
-      }
-      break;
-    }
-  }
-  return out;
-}
-
 } // namespace
 
 LayoutEditorWindow::LayoutEditorWindow(HINSTANCE hInst, IAppController *controller)
@@ -131,7 +89,10 @@ void LayoutEditorWindow::RebuildFonts() {
 }
 
 void LayoutEditorWindow::LoadEngineAndRules() {
-  const std::wstring acPath = suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\ac.json");
+  std::wstring acPath = suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\autocorrect.sbd");
+  if (acPath.empty()) {
+    acPath = suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\ac.json");
+  }
   if (!acPath.empty()) {
     engine_.LoadAutoCorrectDictionary(draw::WideToUtf8(acPath));
   }
@@ -207,9 +168,11 @@ void LayoutEditorWindow::SaveCustomRule() {
     return;
   }
 
-  std::string baseJson = "{}";
-  const std::wstring existingPath =
-      suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\ac.json");
+  std::wstring existingPath =
+      suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\autocorrect.sbd");
+  if (existingPath.empty()) {
+    existingPath = suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\ac.json");
+  }
   if (!existingPath.empty()) {
     // Bound the read so a corrupt or hostile oversized file cannot exhaust
     // memory. The shipped dictionary is ~43 KB; 16 MiB leaves ample room
@@ -227,21 +190,13 @@ void LayoutEditorWindow::SaveCustomRule() {
            L"safely. No changes were saved.");
       return;
     }
-    std::ifstream in(std::filesystem::path(existingPath), std::ios::binary);
-    if (!in.is_open()) {
-      fail(L"Unable to read the existing auto-correct dictionary. No changes were saved.");
-      return;
-    }
-    baseJson.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    if (in.bad()) {
-      fail(L"Unable to read the complete auto-correct dictionary. No changes were saved.");
-      return;
-    }
+    // The size bound above is the guard; the load below reads the
+    // file (memory-mapped for .sbd) and fails closed on any error.
   }
 
   suborno::engine::AutoCorrectDictionary baseDictionary;
-  if (!baseDictionary.LoadFromJsonString(baseJson)) {
-    fail(L"The existing auto-correct dictionary is invalid JSON. No changes were saved.");
+  if (!existingPath.empty() && !baseDictionary.LoadFromFile(draw::WideToUtf8(existingPath))) {
+    fail(L"The existing auto-correct dictionary is invalid. No changes were saved.");
     return;
   }
 
@@ -252,30 +207,20 @@ void LayoutEditorWindow::SaveCustomRule() {
   // say "update-duplicate-rule", not reject.
   mergedEntries[key] = val;
 
-  std::vector<std::pair<std::string, std::string>> orderedEntries(mergedEntries.begin(),
-                                                                  mergedEntries.end());
-  std::sort(orderedEntries.begin(), orderedEntries.end(),
-            [](const auto &left, const auto &right) { return left.first < right.first; });
-
-  std::string mergedJson = "{\n";
-  for (size_t i = 0; i < orderedEntries.size(); ++i) {
-    if (i > 0) {
-      mergedJson += ",\n";
-    }
-    mergedJson += "  \"" + EscapeJson(orderedEntries[i].first) + "\": \"" +
-                  EscapeJson(orderedEntries[i].second) + "\"";
-  }
-  mergedJson += "\n}\n";
+  // Persist as the sorted .sbd image the TSF runtime memory-maps.
+  // The per-user copy wins over the installed dictionary through
+  // ResolveAssetPath's search order, exactly as ac.json did.
+  const std::string mergedSbd = suborno::engine::AutoCorrectDictionary::BuildSbd(mergedEntries);
 
   suborno::engine::AutoCorrectDictionary verifiedDictionary;
   std::string persistedValue;
-  if (!verifiedDictionary.LoadFromJsonString(mergedJson) ||
+  if (!verifiedDictionary.LoadFromSbdBytes(mergedSbd) ||
       !verifiedDictionary.Lookup(key, persistedValue) || persistedValue != val) {
-    fail(L"The custom rule could not be validated as unique JSON. No changes were saved.");
+    fail(L"The custom rule could not be validated. No changes were saved.");
     return;
   }
 
-  const std::filesystem::path outputPath = dictionaryDir / L"ac.json";
+  const std::filesystem::path outputPath = dictionaryDir / L"autocorrect.sbd";
   std::filesystem::path temporaryPath = outputPath;
   temporaryPath += L".tmp." + std::to_wstring(GetCurrentProcessId());
 
@@ -285,7 +230,7 @@ void LayoutEditorWindow::SaveCustomRule() {
       fail(L"Unable to create a temporary dictionary file. Check folder permissions.");
       return;
     }
-    out.write(mergedJson.data(), static_cast<std::streamsize>(mergedJson.size()));
+    out.write(mergedSbd.data(), static_cast<std::streamsize>(mergedSbd.size()));
     out.flush();
     if (!out.good()) {
       out.close();
@@ -301,6 +246,11 @@ void LayoutEditorWindow::SaveCustomRule() {
     fail(L"Unable to safely replace the custom dictionary. The previous file was preserved.");
     return;
   }
+
+  // The .sbd copy supersedes any legacy per-user ac.json; removing
+  // it keeps one source of truth. Failure is harmless: the runtime
+  // resolves autocorrect.sbd first.
+  DeleteFileW((dictionaryDir / L"ac.json").c_str());
 
   // Publish a monotonic per-user revision after the durable file replacement. The TSF
   // process reads this small registry value before key classification, so a dictionary

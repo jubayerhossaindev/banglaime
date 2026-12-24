@@ -59,35 +59,54 @@ first-party sources only:
 Do not bulk-import any external dictionary or word list without a
 recorded license that permits redistribution under GPL-3.0-or-later.
 
-## TSV source and binary pack (2026-12-24)
+## TSV source, dictc and the sorted .sbd runtime (2026-12-24)
 
-`resources/dictionaries/ac.tsv` (`key<TAB>value`, sorted) is now the
-source-of-truth text form of the same 386 rules; a unit test pins it
-identical to `ac.json`. `AutoCorrectDictionary` loads `.tsv` directly
-and also the runtime binary form `SUBAC001`: a double-array trie over
-rule keys plus a front-coded string pool, FNV-1a checksummed, built by
-`AutoCorrectDictionary::BuildPack`. The suggestion lexicon already
-ships the same design as `SUBDAT1`; this is its auto-correct twin.
+Flow: `resources/dictionaries/ac.tsv` (source of truth, 386 rules,
+`key<TAB>value[<TAB>weight[<TAB>flags]]`) -> `suborno_dictc`
+(build-time compiler, `tools/dictc/`) -> `autocorrect.sbd` (sorted
+16-byte records over a raw string pool, FNV-1a checksummed) ->
+runtime memory-maps the image (`MappedFile`: `MapViewOfFile` on
+Windows, `mmap` on POSIX) and answers exact lookup by binary search
+over the records, comparing pool bytes in place -- no parse, no
+copy, no decode, no per-lookup allocation. A prefix is one
+contiguous range of the sorted records. dictc validates duplicates,
+empty/overlong keys and weight/flags, and round-trips its own
+output through the runtime loader before writing; identical TSV
+produces a byte-identical image. Every build regenerates the image
+(`suborno_autocorrect_sbd` target) and the installer stages it as
+`assets/dictionaries/autocorrect.sbd`.
 
-Benchmark (`suborno_bench_ac_dictionary`, Linux shared VM, noisy —
-treat as orders of magnitude, reproduce before quoting):
+The TSF runtime, OSK preview and Layout Editor resolve
+`dictionaries/autocorrect.sbd` first; a per-user copy written by the
+Layout Editor (merged rules, atomically replaced, legacy per-user
+`ac.json` removed) wins over the installed copy. `ac.json` is read
+only as a fallback on an install without the .sbd, and still ships
+in this batch only because the windows-msvc workflow asserts its
+presence and workflow files cannot be pushed by the GitHub App;
+removing it needs that one workflow line pasted by the user. The
+older `SUBAC001` double-array pack remains built/tested/benchmarked
+for comparison but is not the shipped form: the deep format
+benchmark showed sorted records beat it on load, lookup, prefix and
+size.
+
+Benchmark (`suborno_bench_ac_dictionary`, Linux shared VM, noisy --
+orders of magnitude only, not a Windows/PC claim; .sbd load here is
+the in-memory copy path, the shipped path additionally skips the
+copy by mapping the file):
 
 | Format | Bytes | Load | Lookup | Prefix(3) |
 |---|---:|---:|---:|---:|
-| ac.json (386) | 8,419 | ~0.1–0.9 ms | ~60–470 ns | ~0.2–3.6 µs |
-| ac.tsv (386) | 5,326 | ~0.09–0.5 ms | ~60–410 ns | ~0.2–3.5 µs |
-| ac pack (386) | 27,039 | ~0.06–0.47 ms | ~100–910 ns | ~0.6–20 µs |
-| lexicon TSV (34,284 keys) | 1,065,109 | ~33–101 ms | ~110–690 ns | ~1.3–7.5 µs |
-| lexicon pack (34,284 keys) | 2,271,503 | ~9–23 ms | ~400–1,540 ns | ~5.6–20 µs |
+| ac.json (386) | 8,419 | ~114 µs | ~61 ns | ~239 ns |
+| ac.tsv (386) | 5,326 | ~97 µs | ~60 ns | ~236 ns |
+| ac pack SUBAC001 (386) | 27,039 | ~60 µs | ~152 ns | ~1,104 ns |
+| ac.sbd sorted (386) | 10,802 | ~28 µs | ~98 ns | ~267 ns |
+| lexicon TSV (34,284 keys) | 1,065,109 | ~23.9 ms | ~109 ns | ~1,530 ns |
+| lexicon pack (34,284 keys) | 2,271,503 | ~5.0 ms | ~531 ns | ~13,637 ns |
+| lexicon .sbd (34,284 keys) | 1,545,157 | ~3.9 ms | ~438 ns | ~1,813 ns |
 
-Honest conclusion: the pack wins **load time** at scale (no parse, no
-per-entry allocation) and loses **lookup/prefix** to the in-memory hash
-map + sorted key index, and it is larger on disk. For 386 rules that
-trade is not yet worth switching the shipped runtime path; the pack
-becomes the right default when the rule list grows into the tens of
-thousands, or after the pool decode is made allocation-free. Until
-then `ac.json` stays the shipped file, `ac.tsv` is the editable
-source, and the pack is built/tested/benchmarked but not yet staged
-by the installer. Next steps: build-time pack generation + installer
-staging, Layout Editor writing TSV, user-override migration, then
-delete `ac.json`.
+Honest limits: at 386 rules the hash map still wins exact lookup
+(~60 ns vs ~98 ns); the .sbd wins load and needs no parse or
+per-entry allocation in any host process, which is the property
+that matters inside every app the DLL loads into, and it scales to
+the lexicon size without the pack's decode cost. "Rocket speed" on
+the user's PC is not claimed until measured there.

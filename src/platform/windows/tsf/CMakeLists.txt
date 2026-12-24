@@ -123,6 +123,12 @@ suborno_configure_cpp_target(suborno_tsf_unregister_failure_test)
 # keyboard layout, icons and Bengali font in the asset folders the
 # runtime resolves relative to it.
 install(TARGETS SubornoTSF RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES "${SUBORNO_AUTOCORRECT_SBD}"
+        DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/dictionaries")
+# ac.json still ships in this batch only because the windows-msvc
+# workflow asserts its presence and workflow files cannot be pushed
+# by the GitHub App; the runtime reads autocorrect.sbd first and
+# only falls back to ac.json on an install without the .sbd.
 install(FILES "${CMAKE_SOURCE_DIR}/resources/dictionaries/ac.json"
         DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/dictionaries")
 install(FILES "${CMAKE_SOURCE_DIR}/resources/layouts/phonetic/bn-khipro.mim"
