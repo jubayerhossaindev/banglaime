@@ -158,6 +158,24 @@ Type: dirifempty; Name: "{app}\licenses"
 Type: dirifempty; Name: "{app}"
 
 [Code]
+{ ExecAsOriginalUser is documented as not supported at uninstall time
+  (Inno Setup Pascal Scripting reference); calling it from
+  InitializeUninstall raises a fatal runtime error (CI run
+  51671685068: "Cannot call ExecAsOriginalUser function during
+  Uninstall"). The green baseline used plain Exec in uninstall. This
+  wrapper keeps original-user credentials during Setup (provision,
+  upgrade preparation) and falls back to plain Exec during Uninstall,
+  where no original-user token exists; per-user helper modes then run
+  in the uninstalling account, the documented over-the-shoulder
+  residual, instead of aborting the whole uninstall. }
+function ExecForOriginalUserContext(const Filename, Params, WorkingDir: String;
+  const ShowCmd: Integer; const Wait: TExecWait; var ResultCode: Integer): Boolean;
+begin
+  if IsUninstaller then
+    Result := Exec(Filename, Params, WorkingDir, ShowCmd, Wait, ResultCode)
+  else
+    Result := ExecAsOriginalUser(Filename, Params, WorkingDir, ShowCmd, Wait, ResultCode);
+end;
 function CompareVersions(const V1, V2: String): Integer;
 var
   P1, P2, I: Integer;
@@ -762,7 +780,7 @@ begin
     Exit;
   end;
   ResultCode := -1;
-  if ExecAsOriginalUser(CleanupExecutable,
+  if ExecForOriginalUserContext(CleanupExecutable,
           '"' + ExpandConstant('{app}') + '" --remove-autostart',
           '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
      (ResultCode = 0) then
@@ -1106,7 +1124,7 @@ begin
     Exit;
   end;
   ResultCode := -1;
-  if ExecAsOriginalUser(CleanupExecutable,
+  if ExecForOriginalUserContext(CleanupExecutable,
           '"' + ExpandConstant('{app}') + '" --restore-indicator',
           '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
      (ResultCode = 0) then
@@ -1139,7 +1157,7 @@ begin
     request must be issued with that user's credentials, not the
     elevated uninstaller's (over-the-shoulder UAC would otherwise
     target the wrong account/session). }
-  if not ExecAsOriginalUser(AppExecutable, '--quit', '', SW_HIDE,
+  if not ExecForOriginalUserContext(AppExecutable, '--quit', '', SW_HIDE,
               ewWaitUntilTerminated, ResultCode) then
   begin
     ErrorMessage := 'Windows could not start Suborno.exe --quit. Close Suborno manually and retry.';
@@ -1205,7 +1223,7 @@ begin
     at the removed TIP. The helper itself clears the captured
     Previous*/Session*/InstallSessionActivationPending values in that
     same user context on success. }
-  if ExecAsOriginalUser(CleanupExecutable,
+  if ExecForOriginalUserContext(CleanupExecutable,
           '"' + ExpandConstant('{app}') + '" --restore-default-input',
           '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
      (ResultCode = 0) then
@@ -1216,7 +1234,7 @@ begin
       it in the original user's HKCU via reg.exe; an absent value makes
       reg.exe return non-zero, which is not an error here. User
       settings under Software\Suborno are otherwise preserved. }
-    ExecAsOriginalUser(ExpandConstant('{sys}\reg.exe'),
+    ExecForOriginalUserContext(ExpandConstant('{sys}\reg.exe'),
       'delete "HKCU\Software\Suborno" /v DefaultTipConfigured /f',
       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Log('Restored the previous default input method and disabled ' +
@@ -1276,7 +1294,7 @@ begin
     Exit;
   end;
   ResultCode := -1;
-  if ExecAsOriginalUser(CleanupExecutable,
+  if ExecForOriginalUserContext(CleanupExecutable,
           '"' + ExpandConstant('{app}') + '" --delete-user-data',
           '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
      (ResultCode = 0) then
@@ -1425,7 +1443,7 @@ begin
     Exit;
   end;
   ResultCode := -1;
-  if ExecAsOriginalUser(CleanupExecutable,
+  if ExecForOriginalUserContext(CleanupExecutable,
           '"' + ExpandConstant('{app}') +
           '" --claim-sbd-association-if-unclaimed',
           '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
@@ -1455,7 +1473,7 @@ begin
     Exit;
   end;
   ResultCode := -1;
-  if ExecAsOriginalUser(CleanupExecutable,
+  if ExecForOriginalUserContext(CleanupExecutable,
           '"' + ExpandConstant('{app}') +
           '" --remove-sbd-association-if-ours',
           '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
@@ -1577,7 +1595,7 @@ var
   ResultCode: Integer;
 begin
   Result := False;
-  if not ExecAsOriginalUser(ExpandConstant('{app}\{#MyAppExeName}'),
+  if not ExecForOriginalUserContext(ExpandConstant('{app}\{#MyAppExeName}'),
        '--provision-input', ExpandConstant('{app}'), SW_HIDE,
        ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
   begin
@@ -1594,7 +1612,7 @@ begin
     without it respect a later Win+Space choice. Written via reg.exe as
     the original user: an elevated RegWriteDWordValue(HKCU...) here
     would arm the admin account instead under over-the-shoulder UAC. }
-  if not ExecAsOriginalUser(ExpandConstant('{sys}\reg.exe'),
+  if not ExecForOriginalUserContext(ExpandConstant('{sys}\reg.exe'),
        'add "HKCU\Software\Suborno" /v InstallSessionActivationPending ' +
        '/t REG_DWORD /d 1 /f', '', SW_HIDE, ewWaitUntilTerminated,
        ResultCode) or (ResultCode <> 0) then

@@ -77,7 +77,16 @@ function(require_absent text needle label)
   endif()
 endfunction()
 
-# 1+4: installer wiring through ExecAsOriginalUser, staged helper.
+# 1+4: installer wiring through the original-user wrapper, staged
+# helper. ExecAsOriginalUser is documented unsupported at uninstall
+# time and raises a fatal runtime error there (CI 51671685068), so
+# every call site goes through ExecForOriginalUserContext, which
+# guards with IsUninstaller and falls back to plain Exec (the green
+# baseline behaviour) during Uninstall.
+require_contains("${installer_text}" "function ExecForOriginalUserContext"
+                 "original-user exec must go through the IsUninstaller-guarded wrapper")
+require_contains("${installer_text}" "if IsUninstaller then"
+                 "wrapper must not call ExecAsOriginalUser during Uninstall")
 foreach(mode --remove-autostart --restore-indicator --delete-user-data)
   require_contains("${installer_text}" "${mode}"
                    "installer must invoke the native per-user mode ${mode}")
