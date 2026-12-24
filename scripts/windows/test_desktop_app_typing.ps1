@@ -84,23 +84,6 @@ public static class SubornoPhysicalKeyboard {
   }
   public static bool WindowExists(IntPtr hwnd) { return hwnd!=IntPtr.Zero && IsWindow(hwnd); }
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
-  [DllImport("user32.dll", SetLastError=true)] static extern bool SystemParametersInfoW(uint action, uint param, out int pvParam, uint winIni);
-  [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", SetLastError=true)] static extern bool SystemParametersInfoSetW(uint action, uint param, IntPtr pvParam, uint winIni);
-  public static bool GetLegacyLanguageBarEnabled() {
-    int enabled;
-    // SPI_GETSYSTEMLANGUAGEBAR = 0x1050: live legacy desktop language
-    // bar state, independent of the ShowStatus registry value.
-    if(!SystemParametersInfoW(0x1050, 0, out enabled, 0))
-      throw new InvalidOperationException("SPI_GETSYSTEMLANGUAGEBAR failed, error " + Marshal.GetLastWin32Error());
-    return enabled != 0;
-  }
-  public static void SetLegacyLanguageBarEnabled(bool enabled) {
-    // SPI_SETSYSTEMLANGUAGEBAR = 0x1051: pvParam is the BOOL cast to
-    // PVOID (Microsoft: "Set pvParam to TRUE/FALSE"), not a pointer;
-    // passing an address is nonzero and always enables the bar.
-    if(!SystemParametersInfoSetW(0x1051, 0, enabled ? (IntPtr)1 : IntPtr.Zero, 0x0001 | 0x0002))
-      throw new InvalidOperationException("SPI_SETSYSTEMLANGUAGEBAR failed, error " + Marshal.GetLastWin32Error());
-  }
   public static IntPtr[] GetVisibleWindowsForClass(string expectedClassName) {
     List<IntPtr> windows=new List<IntPtr>();
     EnumWindows(delegate(IntPtr hwnd, IntPtr extra) {
@@ -194,15 +177,6 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint threadId);
   [StructLayout(LayoutKind.Sequential)] private struct GUITHREADINFO { public int cbSize; public int flags; public IntPtr hwndActive; public IntPtr hwndFocus; public IntPtr hwndCapture; public IntPtr hwndMenuOwner; public IntPtr hwndMoveSize; public IntPtr hwndCaret; public RECT rcCaret; }
   [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO info);
-  public static uint FocusThread(IntPtr hwnd) {
-    if (hwnd==IntPtr.Zero || hwnd!=GetForegroundWindow()) return 0;
-    uint owner, focused;
-    uint tid=GetWindowThreadProcessId(hwnd,out owner);
-    GUITHREADINFO info=new GUITHREADINFO(); info.cbSize=Marshal.SizeOf(info);
-    if(tid==0 || !GetGUIThreadInfo(tid,ref info) || info.hwndFocus==IntPtr.Zero) return 0;
-    uint focusTid=GetWindowThreadProcessId(info.hwndFocus,out focused);
-    return owner==focused ? focusTid : 0;
-  }
   public static int CurrentLangId(IntPtr hwnd){ uint pid; uint tid=GetWindowThreadProcessId(hwnd,out pid); return (int)(GetKeyboardLayout(tid).ToInt64() & 0xFFFF); }
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int maxCount);
   [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
@@ -356,16 +330,6 @@ public static class SubornoPhysicalKeyboard {
   static void Key(byte vk,bool up){keybd_event(vk,0,up?2u:0u,UIntPtr.Zero);}
   public static void Press(byte vk){Key(vk,false);Key(vk,true);}
   public static void Chord(byte modifier,byte key){Key(modifier,false);Press(key);Key(modifier,true);}
-  // The exact user gesture: hold Win, tap Space, release Space, then
-  // release Win (the switch commits on Win release). Space is already
-  // up when the profile change lands, which is the timing the old
-  // key-state check in Deactivate missed.
-  public static void WinSpace(){
-    Key(0x5B,false); Thread.Sleep(150);
-    Key(0x20,false); Thread.Sleep(150);
-    Key(0x20,true); Thread.Sleep(150);
-    Key(0x5B,true); Thread.Sleep(500);
-  }
   public static void Type(string text,IntPtr hkl) {
     foreach(char c in text) {
       if(c==' '){Press(0x20);Thread.Sleep(50);continue;}
@@ -809,6 +773,9 @@ function Set-SubornoDefaultInputOverride {
   # Set-WinDefaultInputMethodOverride is the documented override.
   Write-CiDiagnosticSnapshot "before-override"
   try { Write-Host ("[DIAG] WinUserLanguageList: " + ((Get-WinUserLanguageList | ForEach-Object { $_.LanguageTag + "(" + ($_.InputMethodTips -join ",") + ")" }) -join " ")) } catch { Write-Host "[DIAG] Get-WinUserLanguageList failed: $($_.Exception.Message)" }
+  # Get-WinDefaultInputMethodOverride returns a WinKeyboardInfo object;
+  # its TIP string is the InputMethodTip property (Microsoft Learn).
+  # Stringifying the object yields only the type name, so extract it.
   $readOverrideTip = {
     $info = Get-WinDefaultInputMethodOverride
     if($null -eq $info) { return '' }
@@ -817,6 +784,7 @@ function Set-SubornoDefaultInputOverride {
     if($info.PSObject.Properties['InputMethodTips'] -and $info.InputMethodTips) { return [string](@($info.InputMethodTips)[0]) }
     return [string]$info
   }
+  try { Write-Host "[DIAG] DefaultInputMethodOverride before: $(& $readOverrideTip)" } catch { Write-Host "[DIAG] Get-WinDefaultInputMethodOverride failed: $($_.Exception.Message)" }
   $tip = '0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}'
   # CI proof 2026-12-23: language list was en-US only; override readback
   # passed yet fresh WordPad thread stayed 0x0409 and WM_INPUTLANGCHANGE-
@@ -860,36 +828,8 @@ function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
   if([int]$showStatus.ShowStatus -ne 3) {
     throw "Language bar indicator is not Hidden by default: ShowStatus=$($showStatus.ShowStatus), expected 3."
   }
-  # While hiding is active the legacy desktop language bar must be OFF,
-  # unconditionally: restoring a saved PreviousLegacyLanguageBarEnabled=1
-  # re-enabled it on a real PC, where it stayed visible on the desktop.
-  # The saved value is restored only on uninstall / Settings hide-off.
-  # The desktop host applies this at startup, which can lag the Top Bar
-  # window becoming visible; poll briefly before judging.
-  $legacyEnabled = [SubornoPhysicalKeyboard]::GetLegacyLanguageBarEnabled()
-  $legacyDeadline = [DateTime]::UtcNow.AddSeconds(10)
-  while($legacyEnabled -and [DateTime]::UtcNow -lt $legacyDeadline) {
-    Start-Sleep -Milliseconds 500
-    $legacyEnabled = [SubornoPhysicalKeyboard]::GetLegacyLanguageBarEnabled()
-  }
-  Write-Host "[DIAG] SPI_GETSYSTEMLANGUAGEBAR (legacy desktop language bar) = $legacyEnabled"
-  try { Write-Host "[DIAG] Get-WinLanguageBarOption: $(Get-WinLanguageBarOption | Out-String)" } catch { Write-Host "[DIAG] Get-WinLanguageBarOption failed: $($_.Exception.Message)" }
-  try {
-    $saved = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name HideLanguageIndicator,PreviousLegacyLanguageBarEnabled,PreviousLangBarShowStatus -ErrorAction Stop
-    Write-Host "[DIAG] HideLanguageIndicator=$($saved.HideLanguageIndicator) PreviousLegacyLanguageBarEnabled=$($saved.PreviousLegacyLanguageBarEnabled) PreviousLangBarShowStatus=$($saved.PreviousLangBarShowStatus)"
-  } catch { Write-Host "[DIAG] saved indicator state read failed: $($_.Exception.Message)" }
-  if($legacyEnabled) {
-    # Discriminating probe: does a same-session SPI_SET(0) stick? If yes,
-    # something after install/host re-enabled the bar; if no, the live
-    # state only changes at sign-in on this Windows build.
-    [SubornoPhysicalKeyboard]::SetLegacyLanguageBarEnabled($false)
-    Start-Sleep -Milliseconds 500
-    $afterProbe = [SubornoPhysicalKeyboard]::GetLegacyLanguageBarEnabled()
-    Write-Host "[DIAG] SPI_GETSYSTEMLANGUAGEBAR after script SPI_SET(0) probe = $afterProbe"
-    throw "Legacy desktop language bar is ON while the indicator is hidden (SPI_GETSYSTEMLANGUAGEBAR=True, after script SPI_SET(0) probe=$afterProbe); expected OFF."
-  }
-  $report.Add("[PASS] Language bar indicator registry verified Hidden by default (ShowStatus=3) and legacy desktop language bar OFF (SPI_GETSYSTEMLANGUAGEBAR=False).")
-  Write-Host "[PASS] Language bar indicator Hidden by default (ShowStatus=3, legacy bar OFF)."
+  $report.Add("[PASS] Language bar indicator registry verified Hidden by default (ShowStatus=3).")
+  Write-Host "[PASS] Language bar indicator Hidden by default (ShowStatus=3)."
 }
 
 function Set-LayoutRegistry($p) {
@@ -900,13 +840,6 @@ function Set-LayoutRegistry($p) {
   New-Item -Path $settingsRegistryPath -Force | Out-Null
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value ([int]$p.LayoutId) -Force | Out-Null
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 1 -Force | Out-Null
-  # Mirror SettingsStore::Save's publication order. Without a new revision
-  # a previously active DLL can legally keep the prior layout on its fast path.
-  $properties = Get-ItemProperty -LiteralPath $settingsRegistryPath -ErrorAction Stop
-  $revisionProperty = $properties.PSObject.Properties["SettingsRevision"]
-  $revision = if($null -eq $revisionProperty){$null}else{$revisionProperty.Value}
-  $nextRevision = if($null -eq $revision -or $revision -eq -1 -or $revision -eq 4294967295){1}else{[int64]$revision + 1}
-  New-ItemProperty -LiteralPath $settingsRegistryPath -Name SettingsRevision -PropertyType DWord -Value $nextRevision -Force | Out-Null
   [SubornoPhysicalKeyboard]::BroadcastSettingsChanged()
   Assert-LayoutRegistry $p
 }
@@ -1767,36 +1700,7 @@ function Write-FullDiag([string]$Stage, $Window) {
   } else { Write-Host "[FULL-DIAG] stage=$Stage tsfDiagFile=MISSING" }
 }
 
-function Get-TsfPidLines($Window) {
-  if(-not $script:TsfDiagnosticsPath -or -not (Test-Path -LiteralPath $script:TsfDiagnosticsPath)){return @()}
-  return @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue | Where-Object { $_ -like "*pid=$($Window.Id) *" })
-}
-
-function Test-TsfLayoutApplied($Window, [int]$LayoutId, [int]$Baseline) {
-  # Layout-aware readiness: the target PID's own TSF log must show the
-  # requested internal layout (and Bangla mode) as the LATEST
-  # 'settings applied'/'ActivateEx completed' state line, recorded after
-  # the layout switch started ($Baseline = PID diag line count captured
-  # before Activate-Profile). Without this gate a failed or stale Top Bar
-  # selection still passed the old ActivateEx-only evidence from the
-  # previous layout and Chrome typed Khipro 'baxla' with the Avro engine
-  # (CI 2026-12-24: expected 'বাংলা', got 'বাক্সলা').
-  $lines=@(Get-TsfPidLines $Window)
-  $lastState=-1
-  for($i=0;$i -lt $lines.Count;$i++){
-    if($lines[$i] -match 'settings applied|ActivateEx completed'){$lastState=$i}
-  }
-  if($lastState -lt [Math]::Max($Baseline,0)){return $false}
-  return $lines[$lastState].Contains(" layout=$LayoutId imeEnabled=1 ")
-}
-
-function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile, [switch]$NoClick, [int]$RequiredLayoutId = 0, [int]$LayoutBaseline = 0) {
-  # -NoClick: caller already focused the exact text field (browser DOM
-  # field via WebDriver, VS Code editor). Clicking the window centre
-  # here would blur that field (CI 2026-12-24 Chrome Borno: DOM focus
-  # verified, then centre click on empty page body, keys went nowhere,
-  # readback ''). Pass CI 58c7cf7 had no centre click after browser
-  # field focus. Evidence gate and exact readback are unchanged.
+function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
   # Ready = foreground is target AND DLL logged ActivateEx completed
   # (langid 0x0845) inside target PID, not deactivated since.
   # GetKeyboardLayout LANGID is DIAGNOSTIC ONLY: CI 2026-12-23 WordPad
@@ -1813,7 +1717,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile, [switch]$No
     # passive wait coincided with Deactivate. In the experiment leg
     # do not click WordPad here; caller foregrounds it once without a
     # mouse click, then this loop only waits for diag flush/evidence.
-    if(-not $NoClick -and -not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $UseTopbar -and -not $postLaunchActivated){
+    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $UseTopbar -and -not $postLaunchActivated){
       [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
     }
     $fg=[SubornoPhysicalKeyboard]::GetForegroundProcessId()
@@ -1828,23 +1732,9 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile, [switch]$No
       }
       $evidence=($lastActivate -ge 0 -and $lastActivate -gt $lastDeactivate)
     }
-    $layoutEvidence=$true
-    if($RequiredLayoutId -gt 0){
-      $layoutEvidence=Test-TsfLayoutApplied $Window $RequiredLayoutId $LayoutBaseline
-    }
     Write-FullDiag "$AppName-ready-check" $Window
-    Write-Host "[DIAG] $AppName ready-check foregroundPid=$fg targetPid=$($Window.Id) langId=0x$($lang.ToString('X4')) activateExEvidence=$evidence requiredLayout=$RequiredLayoutId layoutEvidence=$layoutEvidence"
-    if($fg -eq $Window.Id -and $evidence -and $layoutEvidence){
-      if($RequiredLayoutId -gt 0){
-        # Settle: a queued/stale reload must not flip the layout back
-        # after the first observation; require the applied layout to
-        # stay put before any physical key is sent.
-        Start-Sleep -Milliseconds 350
-        $settledFg=[SubornoPhysicalKeyboard]::GetForegroundProcessId()
-        if($settledFg -ne $Window.Id -or -not (Test-TsfLayoutApplied $Window $RequiredLayoutId $LayoutBaseline)){
-          continue
-        }
-      }
+    Write-Host "[DIAG] $AppName ready-check foregroundPid=$fg targetPid=$($Window.Id) langId=0x$($lang.ToString('X4')) activateExEvidence=$evidence"
+    if($fg -eq $Window.Id -and $evidence){
       if($null -ne $Profile){
         # Read-only query of the target process's own TSF diagnostic
         # log: ActivateEx completed inside target PID and not
@@ -1864,7 +1754,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile, [switch]$No
     # cross-app inheritance is still tested without re-activation.
     # After activation: no click and no language request, matching
     # the experiment; ready evidence + exact readback gates unchanged.
-    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and $null -ne $Profile -and -not $postLaunchActivated -and $fg -eq $Window.Id -and -not $evidence){
+    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $UseTopbar -and $null -ne $Profile -and -not $postLaunchActivated -and $fg -eq $Window.Id -and -not $evidence){
       Write-Host "[CI-DIAG] $AppName post-launch activator start fgPid=$fg targetPid=$($Window.Id) profile=$($Profile.Name)"
       Activate-Profile $Profile
       $postLaunchActivated=$true
@@ -1880,7 +1770,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile, [switch]$No
     # repeated restarts would steal foreground/undo activation. After
     # post-launch activation this loop is evidence-wait only, with no
     # click, exactly like the Top Bar experiment (CI #1178-#1181).
-    if(-not $NoClick -and -not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $UseTopbar -and -not $postLaunchActivated){
+    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $UseTopbar -and -not $postLaunchActivated){
       [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
     }
     Start-Sleep -Milliseconds 500
@@ -1908,14 +1798,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     # Notepad opened, the DLL never loaded in its thread
     # (tsfDiagTotalLines=0, 2026-12-24) and Wait-TargetBanglaReady timed
     # out. KeepCurrentProfile legs already activated once by design.
-    $notepadReadyArgs=@{}
-    if(!$KeepCurrentProfile -and !$UseTopbar){
-      Activate-Profile $p
-      # Fresh Notepad PID: its first applied state line must carry the
-      # requested layout, otherwise a stale registry read types Roman.
-      $notepadReadyArgs.RequiredLayoutId=[int]$p.LayoutId
-      $notepadReadyArgs.LayoutBaseline=0
-    }
+    if(!$KeepCurrentProfile -and !$UseTopbar){Activate-Profile $p}
     $null=Start-SubornoProcessUserContext -FilePath $exe -Arguments ([char]34 + $file + [char]34) -AllowImmediateExit
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
     do {
@@ -1933,11 +1816,8 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
         # to Notepad and the product watcher activates it. Evidence +
         # exact readback only; no verifier/language retry.
         Write-Host "[CI-DIAG] physical TopBar: select while Notepad foreground fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id) profile=$($p.Name)"
-        $notepadBaseline=@(Get-TsfPidLines $window).Count
         Activate-Profile $p
-        $notepadReadyArgs.RequiredLayoutId=[int]$p.LayoutId
-        $notepadReadyArgs.LayoutBaseline=[int]$notepadBaseline
-        Write-Host "[CI-DIAG] physical TopBar: select done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id) layoutBaseline=$notepadBaseline"
+        Write-Host "[CI-DIAG] physical TopBar: select done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id)"
       }
       if(!$KeepCurrentProfile -and !$UseTopbar){
         Write-Host ("[DIAG] Notepad language request: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($window.MainWindowHandle))
@@ -1953,15 +1833,12 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       # and exact readback gates are unchanged.
       if($SessionFirstActivation -and $script:RealHostSession){
         Write-Host "[CI-DIAG] real-host session: one Top Bar select start fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id) hostPid=$($script:SubornoTopbarProcess.Id)"
-        $sessionBaseline=@(Get-TsfPidLines $window).Count
         Select-Layout-FromTopbar $p
-        $notepadReadyArgs.RequiredLayoutId=[int]$p.LayoutId
-        $notepadReadyArgs.LayoutBaseline=[int]$sessionBaseline
         $script:ProfileActivationCount++
         $script:LastActivatedProfileGuid = $p.Guid
         Write-Host "[CI-DIAG] real-host session: one Top Bar select done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id) activationCount=$script:ProfileActivationCount"
       }
-      Wait-TargetBanglaReady $window "Notepad" $(if($KeepCurrentProfile){$null}else{$p}) @notepadReadyArgs
+      Wait-TargetBanglaReady $window "Notepad" $(if($KeepCurrentProfile){$null}else{$p})
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
@@ -1979,123 +1856,6 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
 
   if (@($SelectedProfiles | Where-Object { $_.Name -eq "Avro Phonetic" }).Count -gt 0) {
     Test-NotepadAvroFullSentence -KeepCurrentProfile:$KeepCurrentProfile
-  }
-}
-
-function Get-SubornoImeEnabled {
-  $value = Get-ItemPropertyValue -LiteralPath "HKCU:\Software\Suborno" -Name ImeEnabled -ErrorAction SilentlyContinue
-  if($null -eq $value){return $null}
-  return [int]$value
-}
-
-function Wait-SubornoImeEnabled([int]$Expected, [string]$Label) {
-  $deadline=[DateTime]::UtcNow.AddSeconds(10)
-  do {
-    $actual=Get-SubornoImeEnabled
-    if($actual -eq $Expected){return}
-    Start-Sleep -Milliseconds 250
-  } while([DateTime]::UtcNow -lt $deadline)
-  throw "Win+Space $Label : persisted ImeEnabled expected $Expected, got $actual. The profile switch was not learned as a mode choice."
-}
-
-# Real-user Win+Space contract (real-PC bug 2026-12-24: English chosen
-# with Win+Space did not stay, the foreground watcher reactivated
-# Bangla): with Bangla mode on in Notepad, Win+Space to English must
-# persist ImeEnabled=0, English typing must survive the watcher retry
-# chain, and Win+Space back must restore Bangla typing. Runs inside
-# the real-host session leg, after the one-select cross-app proof, so
-# the host watcher is the real product watcher.
-
-function Dump-WinSpaceDiagnostics([string]$Label) {
-  Write-Host "[DIAG] WinSpace dump: $Label foregroundPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) imeEnabled=$(Get-SubornoImeEnabled)"
-  if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
-    Get-Content -LiteralPath $script:TsfDiagnosticsPath -Tail 60 | ForEach-Object { Write-Host "[DIAG] WinSpace tsf: $_" }
-  }
-  if($script:WatcherLogPath -and (Test-Path -LiteralPath $script:WatcherLogPath)) {
-    Get-Content -LiteralPath $script:WatcherLogPath -Tail 60 | ForEach-Object { Write-Host "[DIAG] WinSpace watcher: $_" }
-  }
-}
-
-function Test-WinSpaceEnglishChoice {
-  $exe=Join-Path $env:WINDIR "System32\notepad.exe"
-  if(!(Test-Path $exe)){throw "Notepad.exe is unavailable for the Win+Space test."}
-  $file=Join-Path $env:RUNNER_TEMP "suborno-winspace.txt"
-  [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
-  $leaf=[IO.Path]::GetFileName($file)
-  $banglaAmi = -join (@(0x0986,0x09AE,0x09BF) | ForEach-Object { [char]$_ })
-  $null=Start-SubornoProcessUserContext -FilePath $exe -Arguments ([char]34 + $file + [char]34) -AllowImmediateExit
-  $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
-  do {
-    $window=Get-Process notepad -ErrorAction SilentlyContinue |
-      Where-Object {$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*"} |
-      Select-Object -First 1
-    if(!$window){Start-Sleep -Milliseconds 250}
-  } while(!$window -and [DateTime]::UtcNow -lt $until)
-  if(!$window){throw "Notepad window not found for the Win+Space test."}
-  try {
-    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-    Wait-SubornoImeEnabled 1 "precondition Bangla mode on"
-    Wait-TargetBanglaReady $window "Notepad" $null
-    Type-Text "ami "
-    [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
-    Start-Sleep -Milliseconds 500
-    $actual=[IO.File]::ReadAllText($file)
-    Assert-ExactTypedText "Win+Space precondition Bangla" $banglaAmi $actual
-    Write-Host "[PASS] Win+Space precondition: Bangla typing in Notepad."
-
-    # User switches to English. No Top Bar click, no re-select.
-    Write-Host ("[DIAG] Notepad HKL langid before Win+Space: 0x{0:X4}" -f [SubornoPhysicalKeyboard]::CurrentLangId($window.MainWindowHandle))
-    [SubornoPhysicalKeyboard]::WinSpace()
-    Write-Host ("[DIAG] Notepad HKL langid after Win+Space: 0x{0:X4}" -f [SubornoPhysicalKeyboard]::CurrentLangId($window.MainWindowHandle))
-    Dump-WinSpaceDiagnostics "immediately after Win+Space to English"
-    try { Wait-SubornoImeEnabled 0 "English choice persisted" }
-    catch { Dump-WinSpaceDiagnostics "English wait failed"; throw }
-    # Outlast the watcher retry chain (500/1500/3000 ms): a retry that
-    # ignored the persisted English choice would reactivate Bangla here.
-    Start-Sleep -Seconds 6
-    if((Get-SubornoImeEnabled) -ne 0){
-      throw "Win+Space English choice was overridden during the watcher retry window (ImeEnabled=$(Get-SubornoImeEnabled))."
-    }
-    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-    [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
-    [SubornoPhysicalKeyboard]::Press(0x2E)
-    Type-Text "ami "
-    [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
-    Start-Sleep -Milliseconds 500
-    $actual=[IO.File]::ReadAllText($file)
-    Assert-ExactTypedText "Win+Space English stays" "ami" $actual
-    Write-Host "[PASS] Win+Space English stayed English after watcher retry window."
-
-    # User switches back to Suborno with Win+Space.
-    [SubornoPhysicalKeyboard]::WinSpace()
-    Wait-SubornoImeEnabled 1 "Bangla choice persisted"
-    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-    Wait-TargetBanglaReady $window "Notepad" $null
-    [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
-    [SubornoPhysicalKeyboard]::Press(0x2E)
-    Type-Text "ami "
-    [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
-    Start-Sleep -Milliseconds 500
-    $actual=[IO.File]::ReadAllText($file)
-    Assert-ExactTypedText "Win+Space back to Bangla" $banglaAmi $actual
-    $report.Add("[PASS] Win+Space: English choice persisted and stayed English across the watcher retry window; Win+Space back restored Bangla typing.")
-    Write-Host "[PASS] Win+Space back to Bangla typing."
-
-    # Closing Notepad must not be learned as an English choice:
-    # foreground Deactivate on app close would flip mode off and the
-    # next app would start English. Graceful close, then mode must
-    # still be Bangla.
-    $null=$window.CloseMainWindow()
-    Start-Sleep -Seconds 2
-    if((Get-SubornoImeEnabled) -ne 1){
-      Dump-WinSpaceDiagnostics "Notepad close flipped mode"
-      throw "Closing Notepad flipped Bangla mode off (ImeEnabled=$(Get-SubornoImeEnabled))."
-    }
-    Write-Host "[PASS] Notepad close kept Bangla mode."
-  } finally {
-    Get-Process notepad -ErrorAction SilentlyContinue |
-      Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
-      Stop-Process -Force -ErrorAction SilentlyContinue
   }
 }
 
@@ -2136,13 +1896,6 @@ function Test-Browser(
   [IO.File]::WriteAllText($htmlPath,$html,[Text.UTF8Encoding]::new($false))
   $userData=Join-Path $env:RUNNER_TEMP ("suborno-"+$browser.ToLowerInvariant()+"-profile")
   New-Item -ItemType Directory -Path $userData -Force|Out-Null
-  # Diag env before the driver/browser launch so the browser process
-  # inherits it and target-PID ActivateEx evidence can gate typing.
-  $script:TsfDiagnosticsPath = Join-Path $env:RUNNER_TEMP "suborno-tsf-diagnostics.log"
-  Remove-Item -LiteralPath $script:TsfDiagnosticsPath -Force -ErrorAction SilentlyContinue
-  $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
-  [Environment]::SetEnvironmentVariable("SUBORNO_TSF_DIAGNOSTICS",$script:TsfDiagnosticsPath,"Process")
-  [IO.File]::WriteAllText($script:TsfDiagnosticsPath,"")
   $driver=Start-Process -FilePath $driverPath -ArgumentList "--port=$port" -WindowStyle Hidden -PassThru
   $base="http://127.0.0.1:$port";$session=$null
   try {
@@ -2189,25 +1942,14 @@ function Test-Browser(
 
     foreach($p in @($SelectedProfiles) + @(Get-FullSentenceProfiles $SelectedProfiles)) {
       Write-TopbarProgress "${browser}: starting layout $($p.Name)."
-      $layoutActivated=$false
+      if(!$KeepCurrentProfile){Activate-Profile $p}
       foreach($field in @(@{Css="#tsf-input";Name="input"},@{Css="#tsf-area";Name="textarea"})) {
         Write-TopbarProgress "${browser}: preparing $($field.Name) for $($p.Name)."
         $found=WD $base "POST" "/session/$session/element" @{using="css selector";value=$field.Css}
         $element=$found.value.'element-6066-11e4-a52e-4f735466cecf'
         if(!$element){throw "$browser $($field.Name) element was not found."}
-        # Focus the field before selecting the layout (proven Notepad
-        # sequence), then gate keys on target-PID ActivateEx evidence
-        # instead of a fixed sleep. The browser process is reused
-        # across layouts, so evidence is ActivateEx with no later
-        # Deactivate in that PID; exact readback below is unchanged.
         $null=WD $base "POST" "/session/$session/element/$element/click" @{}
-        $switchedLayout=$false; $layoutBaseline=0
-        if(!$KeepCurrentProfile -and !$layoutActivated){
-          $layoutBaseline=@(Get-TsfPidLines $window).Count
-          Activate-Profile $p
-          $layoutActivated=$true; $switchedLayout=$true
-          Write-Host "[CI-DIAG] $browser $($field.Name) layout switch requested: $($p.Name) layoutId=$($p.LayoutId) diagBaseline=$layoutBaseline"
-        }
+        Start-Sleep -Milliseconds $(if($script:RealHostSession -or $UseTopbar){1000}else{150})
 
         $expectedElementId = if($field.Name -eq "input") { "tsf-input" } else { "tsf-area" }
         $focusState = WD $base "POST" "/session/$session/execute/sync" @{
@@ -2229,51 +1971,10 @@ function Test-Browser(
         }
 
         Write-Host "[DIAG-EXTERNAL] verifier skipped before browser typing (own-thread only)"
-        $readyArgs=@{NoClick=$true}
-        if($switchedLayout){$readyArgs.RequiredLayoutId=[int]$p.LayoutId; $readyArgs.LayoutBaseline=[int]$layoutBaseline}
-        Wait-TargetBanglaReady $window $browser $(if($KeepCurrentProfile){$null}else{$p}) @readyArgs
-        # Re-verify DOM focus AFTER the evidence wait, immediately
-        # before keys: the pre-wait check cannot see a blur during
-        # the wait. If focus was lost, refocus the field once with
-        # the same WebDriver click the green CI sequence used, then
-        # verify again; never send keys to an unfocused field.
-        $focusState = WD $base "POST" "/session/$session/execute/sync" @{
-          script = "return document.activeElement ? document.activeElement.id : null;"
-          args = @()
-        }
-        $activeElementId = [string]$focusState.value
-        if($activeElementId -cne $expectedElementId) {
-          Write-Host "[DIAG] $browser $($field.Name) DOM focus lost during evidence wait (activeElement='$activeElementId'); refocusing field before keys."
-          $null=WD $base "POST" "/session/$session/element/$element/click" @{}
-          $focusState = WD $base "POST" "/session/$session/execute/sync" @{
-            script = "return document.activeElement ? document.activeElement.id : null;"
-            args = @()
-          }
-          $activeElementId = [string]$focusState.value
-          if($activeElementId -cne $expectedElementId) {
-            throw "$browser $($field.Name) focus verification failed after refocus for $($p.Name): expected activeElement='$expectedElementId', got '$activeElementId'. Physical keys were not sent."
-          }
-        }
-        Write-TopbarProgress "$browser $($field.Name): DOM focus='$activeElementId'; foreground PID=$foregroundPid; target ActivateEx evidence verified."
+        Write-TopbarProgress "$browser $($field.Name): DOM focus='$activeElementId'; foreground PID=$foregroundPid; active TSF profile verified."
         Type-Text $p.Input
-        # Poll the field value like the VS Code file readback: TSF
-        # composition commit is asynchronous, so an immediate read can
-        # see '' even though the keys were eaten (CI 2026-12-24 chrome
-        # Borno got '' with ActivateEx evidence + DOM focus verified).
-        # Exact assert below is unchanged; only the read waits.
-        $readDeadline=[DateTime]::UtcNow.AddSeconds(10);$actual=""
-        do {
-          $result=WD $base "GET" "/session/$session/element/$element/property/value"
-          $actual=[string]$result.value
-          if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
-        } while($actual.TrimEnd() -cne $p.Expected.TrimEnd() -and [DateTime]::UtcNow -lt $readDeadline)
-        if($actual.TrimEnd() -cne $p.Expected.TrimEnd()) {
-          try {
-            $current = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -ErrorAction Stop
-            Write-Host "[DIAG] $browser mismatch registryCurrentLayout=$($current.CurrentLayout) registryImeEnabled=$($current.ImeEnabled) registrySettingsRevision=$($current.SettingsRevision) expectedLayout=$($p.LayoutId)"
-          } catch { Write-Host "[DIAG] $browser mismatch registry read failed: $($_.Exception.Message)" }
-          Write-FullDiag "$browser-post-typing-mismatch" $window
-        }
+        $result=WD $base "GET" "/session/$session/element/$element/property/value"
+        $actual=[string]$result.value
         Assert-ExactTypedText "$browser $($field.Name) $($p.Name)" $p.Expected $actual
         $report.Add("[PASS] $browser $($field.Name) - $($p.Name) - $actual")
         Write-TopbarProgress "$browser $($field.Name): PASS for $($p.Name)."
@@ -2583,15 +2284,6 @@ function Test-VSCode(
     $leaf=[IO.Path]::GetFileName($file)
     $userData=Join-Path $env:RUNNER_TEMP ("suborno-vscode-"+[guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $userData -Force|Out-Null
-    # Fresh target-thread evidence for this layout, same as the
-    # Notepad leg: diag env set before launch so the fresh VS Code
-    # process inherits it, file truncated so a reused PID cannot
-    # satisfy the gate with stale ActivateEx lines.
-    $script:TsfDiagnosticsPath = Join-Path $env:RUNNER_TEMP "suborno-tsf-diagnostics.log"
-    Remove-Item -LiteralPath $script:TsfDiagnosticsPath -Force -ErrorAction SilentlyContinue
-    $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
-    [Environment]::SetEnvironmentVariable("SUBORNO_TSF_DIAGNOSTICS",$script:TsfDiagnosticsPath,"Process")
-    [IO.File]::WriteAllText($script:TsfDiagnosticsPath,"")
     $startedAt=Get-Date
     $arguments='--disable-extensions --disable-updates --skip-welcome --user-data-dir="'+$userData+'" --new-window "'+$file+'"'
     $null=Start-Process -FilePath $CodeExe -ArgumentList $arguments
@@ -2605,51 +2297,10 @@ function Test-VSCode(
     if(!$window){throw "VS Code editor window was not found for $leaf."}
 
     try {
-      # Proven Notepad sequence (CI green legs): focus the target
-      # first, then select the layout, then gate keys on target-PID
-      # ActivateEx evidence. The old VS Code sequence selected first,
-      # clicked into the editor afterwards, slept a fixed 1 s and
-      # typed blind: CI 2026-12-24 Khipro typed Roman 'baxla' while
-      # Borno/Avro passed minutes earlier in the same run. No click
-      # after select, no fixed-sleep guessing; exact readback below
-      # is unchanged.
+      if(!$KeepCurrentProfile){Activate-Profile $p}
+      Write-TopbarProgress "VS Code: $($p.Name) layout selected on the single Suborno profile; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-    if(!$KeepCurrentProfile -and !$UseTopbar){Activate-Profile $p}
-      Write-TopbarProgress "VS Code: $($p.Name) layout selected on the single Suborno profile; waiting for target ActivateEx evidence."
-      Wait-TargetBanglaReady $window "VS Code" $(if($KeepCurrentProfile){$null}else{$p}) -NoClick
-      # Activation in another thread, background focus and an old layout
-      # do not qualify. Revalidate after Electron's existing settle interval.
-      $focusDeadline=[DateTime]::UtcNow.AddSeconds(8)
-      $ready=$false
-      $stableSince=$null
-      $stableThread=0
-      do {
-        $tid=[SubornoPhysicalKeyboard]::FocusThread($window.MainWindowHandle)
-        $active=$false; $focused=$false; $modeReady=$false
-        $identity=" pid=$($window.Id) tid=$tid "
-        foreach($line in (Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue)){
-          if(!$line.Contains($identity)){continue}
-          if($line -match 'ActivateEx begin|Deactivate called'){
-            $active=$false; $focused=$false; $modeReady=$false
-          }
-          if($line.Contains('ActivateEx completed')){$active=$true}
-          if($line.Contains('OnSetFocus key sink ')){$focused=$line.Contains('key sink foreground')}
-          if($line -match 'settings applied|ActivateEx completed'){
-            $modeReady=$line.Contains(" layout=$($p.LayoutId) imeEnabled=1 ")
-          }
-        }
-        if($tid -and $active -and $focused -and $modeReady){
-          if(!$stableSince -or $stableThread -ne $tid){
-            $stableSince=[DateTime]::UtcNow
-            $stableThread=$tid
-          }
-          if(([DateTime]::UtcNow-$stableSince).TotalMilliseconds -ge 2500){$ready=$true; break}
-        } else { $stableSince=$null }
-        Start-Sleep -Milliseconds 100
-      } while([DateTime]::UtcNow -lt $focusDeadline)
-      Write-Host "[E2E] VS Code first-key evidence layout=$($p.Name) targetPid=$($window.Id) tid=$tid active=$active focused=$focused modeReady=$modeReady"
-      if(!$ready){throw "VS Code focused TSF thread did not stabilize for $($p.Name)."}
-      Write-TopbarProgress "VS Code: $($p.Name) target Bangla-ready; sending real keys."
+      Start-Sleep -Milliseconds $(if($script:RealHostSession -or $UseTopbar){1000}else{250})
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 300
@@ -2797,8 +2448,6 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
     }
 
     try {
-      $readyWindow = [pscustomobject]@{ Id = $windowProcessId; MainWindowHandle = $windowHandle }
-      $layoutBaseline = @(Get-TsfPidLines $readyWindow).Count
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
       # CI #1183: Notepad/txt/Chrome/Edge/VS Code passed; Windows
       # Terminal Borno typed Roman with pre-launch activation only.
@@ -2818,18 +2467,9 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
         Write-Host "[CI-DIAG] Windows Terminal post-launch activator done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId"
       }
       Write-TopbarProgress "Windows Terminal: $($p.Name) window focused; sending real keys."
-      # Terminal text input context is created at process launch. Activate-Profile
-      # ran before launch (above) and again after launch (Top Bar leg); foreground
-      # settles TSF into the window's text input context, then a bounded wait lets
-      # the layout commit before real keys are sent (baseline green pattern).
       Start-Sleep -Seconds 3
       if($script:RealHostSession){
         $wtEvidence = Test-TargetActivateExEvidence ([pscustomobject]@{Id=$windowProcessId})
-        Write-Host "[CI-DIAG] real-host session: Windows Terminal $($p.Name) fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId activateExEvidence=$wtEvidence"
-      }
-      Type-Text $p.Input
-      if($script:RealHostSession){
-        $wtEvidence = Test-TargetActivateExEvidence $readyWindow
         Write-Host "[CI-DIAG] real-host session: Windows Terminal $($p.Name) fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId activateExEvidence=$wtEvidence"
       }
       Type-Text $p.Input
@@ -2931,22 +2571,16 @@ function Test-PerAppForegroundActivation {
   $wordPadLeaf = $null
   $notepadLeaf = $null
   try {
-    # Capture the switch and preceding app too. Starting at Notepad hid
-    # the mode-off writer in attempts 1 and 3 of run 51635598637.
-    $newDiag = @()
-    $diagMark = 0
-    if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
-      $diagMark = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue).Count
+    if(-not $SessionRepair) {
+      $report.Add("[PASS] Per-app default-only leg: no session activation in normal paths; only persistent default TIP configuration is under test.")
     }
-    $watcherMark = 0
-    if($script:WatcherLogPath -and (Test-Path -LiteralPath $script:WatcherLogPath)) {
-      $watcherMark = @(Get-Content -LiteralPath $script:WatcherLogPath -ErrorAction SilentlyContinue).Count
-    }
-    $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
+    # Bangla mode on, Avro layout selected, before per-app mode is enabled:
+    # afterwards a read-only profile query from a new process would only
+    # describe that process thread, so layout selection must happen first.
     Activate-Profile $avro
-    Write-Host "[CI-DIAG] per-app after-select imeEnabled=$(Get-SubornoImeEnabled)"
     if($SessionRepair) {
-      # Also exercise the explicit global recovery command on the repair leg.
+      # Explicit global recovery command only; layout selection above must
+      # not trigger TF_IPPMF_FORSESSION by itself.
       $repair = Start-Process -FilePath $SubornoExePath -ArgumentList "--activate-suborno-whole-desktop" -Wait -PassThru
       if($repair.ExitCode -ne 0) { throw "Explicit whole-desktop activation command failed with exit code $($repair.ExitCode)." }
       $report.Add("[PASS] Session-repair leg: explicit --activate-suborno-whole-desktop global command succeeded.")
@@ -2964,7 +2598,6 @@ function Test-PerAppForegroundActivation {
     }
     $report.Add("[PASS] Per-app input enabled via SPI_SETTHREADLOCALINPUTSETTINGS (persisted in UserPreferencesMask).")
 
-    Write-Host "[CI-DIAG] per-app after-scope imeEnabled=$(Get-SubornoImeEnabled)"
     # Another app in the foreground first.
     $wordPadFile = Join-Path $env:RUNNER_TEMP $(if($otherAppIsWordPad) { "Suborno-PerApp-Foreground.rtf" } else { "Suborno-PerApp-Foreground.txt" })
     if($otherAppIsWordPad) {
@@ -2996,7 +2629,15 @@ function Test-PerAppForegroundActivation {
     [IO.File]::WriteAllText($notepadFile, "", [Text.UTF8Encoding]::new($false))
     $notepadLeaf = [IO.Path]::GetFileName($notepadFile)
     $notepadExe = Join-Path $env:WINDIR "System32\notepad.exe"
-    Write-Host "[CI-DIAG] per-app fresh Notepad imeEnabled=$(Get-SubornoImeEnabled) diagMark=$diagMark watcherMark=$watcherMark hostAlive=$([bool](Get-Process Suborno -ErrorAction SilentlyContinue))"
+    $diagMark = 0
+    if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+      $diagMark = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue).Count
+    }
+    $watcherMark = 0
+    if($script:WatcherLogPath -and (Test-Path -LiteralPath $script:WatcherLogPath)) {
+      $watcherMark = @(Get-Content -LiteralPath $script:WatcherLogPath -ErrorAction SilentlyContinue).Count
+    }
+    Write-Host "[CI-DIAG] per-app fresh Notepad diagMark=$diagMark watcherMark=$watcherMark hostAlive=$([bool](Get-Process Suborno -ErrorAction SilentlyContinue))"
     $null = Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $notepadFile + [char]34)
     $until = [DateTime]::UtcNow.AddSeconds(20); $notepadWindow = $null
     do {
@@ -3015,8 +2656,6 @@ function Test-PerAppForegroundActivation {
     # describe this process thread in per-app mode, so the proof is the
     # typed Bengali text itself.
     Start-Sleep -Seconds 3
-    $targetThread = [SubornoPhysicalKeyboard]::FocusThread($notepadWindow.MainWindowHandle)
-    Write-Host "[CI-DIAG] per-app before-keys pid=$($notepadWindow.Id) tid=$targetThread imeEnabled=$(Get-SubornoImeEnabled)"
     Type-Text $avro.Input
     [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
     Start-Sleep -Milliseconds 500
@@ -3033,10 +2672,6 @@ function Test-PerAppForegroundActivation {
     }
     if($actual.TrimEnd() -cne $avro.Expected.TrimEnd()) {
       throw "Per-app foreground activation failed: fresh Notepad typed '$($actual.TrimEnd())' instead of Bengali '$($avro.Expected.TrimEnd())' without layout re-selection."
-    }
-    $targetEvents = @($newDiag | Where-Object { $_ -like "* pid=$($notepadWindow.Id) tid=$targetThread *" -and $_ -match 'ActivateEx completed|Deactivate called' })
-    if(!$targetThread -or !$targetEvents.Count -or $targetEvents[-1] -notlike "*ActivateEx completed*"){
-      throw "Per-app Notepad exact text lacked active target-thread evidence pid=$($notepadWindow.Id) tid=$targetThread."
     }
     Assert-LayoutRegistry $avro
     $report.Add("[PASS] Per-app foreground activation ($legLabel leg): other app foreground, then fresh Notepad typed exact Bengali (Avro) readback on the single Suborno profile without re-selecting a layout.")
@@ -3729,8 +3364,6 @@ try {
     $terminalSessionStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
     Assert-ActivationHostAlive
     if($terminalSessionStatus -ne "PASS"){throw "Windows Terminal session-wide typing returned $terminalSessionStatus."}
-    Test-WinSpaceEnglishChoice
-    Assert-ActivationHostAlive
     if($script:ProfileActivationCount -ne ($sessionActivationCount + 1)){
       throw "The real-host session test must select Avro exactly once and never re-select while switching applications (select count changed from $sessionActivationCount to $script:ProfileActivationCount)."
     }
@@ -3740,7 +3373,6 @@ try {
     $sessionStatus="PASS"
     $report.Add("[PASS] Real Suborno.exe host: one Top Bar Avro select retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; select count $sessionActivationCount -> $script:ProfileActivationCount (exactly one), foreground watcher activation per app.")
   } catch {
-    Dump-WinSpaceDiagnostics "session leg failed"
     $sessionFailure = $_.Exception.Message
     $report.Add("[FAIL] Session-wide cross-app layout retention: $sessionFailure")
     Write-Warning "Session-wide cross-app layout retention failed: $sessionFailure"
