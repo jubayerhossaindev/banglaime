@@ -1151,6 +1151,23 @@ function Invoke-LayoutEditorAudit($w){
   if([BanglaAuditNative]::GetText($testInputEdit.ToInt64()) -cne ""){throw "Layout Editor live test input was not empty before the custom-rule runtime check."}
   [BanglaAuditNative]::FocusControl($testInputEdit.ToInt64())
   if([BanglaAuditNative]::ForegroundPid() -ne $script:CurrentProcess.Id -or -not [BanglaAuditNative]::HasFocus($testInputEdit.ToInt64())){throw "Layout Editor live test input did not retain keyboard focus before the custom-rule runtime check."}
+  # Session activation is asynchronous: CI #1199 typed before the
+  # editor PID's ActivateEx landed (typed Roman, ActivateEx 20ms
+  # after the readback). Wait for target-PID ActivateEx evidence
+  # not followed by Deactivate, same proof as desktop typing legs.
+  $activationDeadline=[DateTime]::UtcNow.AddSeconds(15)
+  $editorActivated=$false
+  while([DateTime]::UtcNow -lt $activationDeadline){
+   if(Test-Path -LiteralPath $script:TsfDiagnosticLogPath){
+    $trace=[IO.File]::ReadAllText($script:TsfDiagnosticLogPath)
+    $pidPattern="pid=$($script:CurrentProcess.Id) "
+    $lastActivate=$trace.LastIndexOf("ActivateEx completed $pidPattern")
+    $lastDeactivate=$trace.LastIndexOf("Deactivate called $pidPattern")
+    if($lastActivate -ge 0 -and $lastActivate -gt $lastDeactivate){$editorActivated=$true;break}
+   }
+   Start-Sleep -Milliseconds 100
+  }
+  if(-not $editorActivated){throw "Suborno TSF did not activate inside the Layout Editor process before the custom-rule runtime check."}
   foreach($character in $ruleKey.ToCharArray()){
    $virtualKey=[byte][char]([char]::ToUpperInvariant($character))
    [BanglaAuditNative]::PressKey($virtualKey)
