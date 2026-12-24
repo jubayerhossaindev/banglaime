@@ -797,6 +797,24 @@ bool IsForegroundThread() noexcept {
   return threadId != 0 && threadId == GetCurrentThreadId();
 }
 
+// The host process (Suborno.exe, Top Bar) also loads this DLL; its
+// thread deactivates on every focus churn. Writing a pending English
+// choice from the host overwrites the real app's pending choice
+// (CI 51618581255: Win+Space English never learned) and, resolved by
+// the watcher, flipped mode off after the Top Bar click itself
+// (CI 51615962644). Host deactivation is never a user choice.
+bool IsOwnHostProcess() noexcept {
+  std::array<wchar_t, MAX_PATH> image{};
+  const DWORD length = GetModuleFileNameW(nullptr, image.data(), static_cast<DWORD>(image.size()));
+  if (length == 0 || length >= image.size()) {
+    return false;
+  }
+  const std::wstring_view path(image.data(), length);
+  const auto slash = path.find_last_of(L'\\');
+  const std::wstring_view base = slash == std::wstring_view::npos ? path : path.substr(slash + 1);
+  return _wcsicmp(base.data(), L"Suborno.exe") == 0;
+}
+
 // Makes a Windows profile switch (Win+Space / Alt+Shift to English, or
 // back to Suborno) behave like choosing English/Bangla in the Top Bar:
 // the persisted mode follows the user's choice, so the foreground
@@ -1040,7 +1058,7 @@ STDMETHODIMP SubornoTSF::Deactivate() {
       }
     }
   }
-  if (!activeIsSuborno &&
+  if (!activeIsSuborno && !IsOwnHostProcess() &&
       (IsForegroundThread() || IsWinSpaceHeld() ||
        (winSpaceGestureTick_ != 0 && GetTickCount64() - winSpaceGestureTick_ < 3000))) {
     TraceTsfActivation("Deactivate in foreground, other profile active: pending English");
