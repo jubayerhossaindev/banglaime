@@ -1089,7 +1089,8 @@ function Invoke-LayoutEditorAudit($w){
  Invoke-DipClick $w 499 311;$s=Save-WindowShot $w "layout-editor-empty-rule.png";Add-Result "LAYOUT-EDITOR-EMPTY-RULE" "Layout Editor empty rule validation" "PASS" "Add Rule clicked with empty inputs; validation feedback captured." 0 @($s)
  [BanglaAuditNative]::SetText($key.ToInt64(),"audit-only")|Out-Null;Invoke-DipClick $w 499 311;$s=Save-WindowShot $w "layout-editor-partial-rule.png";Add-Result "LAYOUT-EDITOR-PARTIAL-RULE" "Layout Editor partial rule validation" "PASS" "Add Rule clicked with one field missing; validation state captured." 0 @($s)
 
- # Verify a real custom-rule add and update by reading the user's persisted UTF-8 JSON.
+ # Verify a real custom-rule add and update by reading the user's persisted
+ # sorted .sbd dictionary image (dictc format, memory-mapped by the TSF).
  try{
   $runTag=if([string]::IsNullOrWhiteSpace($env:GITHUB_RUN_ID)){"$PID"}else{"$($env:GITHUB_RUN_ID)$($env:GITHUB_RUN_ATTEMPT)"}
   $runTag=[regex]::Replace([string]$runTag,"[^A-Za-z0-9]","")
@@ -1100,7 +1101,7 @@ function Invoke-LayoutEditorAudit($w){
   $runTag=$runTag.Replace("0","a").Replace("1","b").Replace("2","c").Replace("3","d").Replace("4","e").Replace("5","f").Replace("6","g").Replace("7","h").Replace("8","i").Replace("9","j")
   # Isolate this verification from older per-user candidate choices/rules.
   $ruleKey="zqvsubornoaudit$runTag"
-  $customDictionaryPath=Join-Path $env:APPDATA "Suborno\dictionaries\ac.json"
+  $customDictionaryPath=Join-Path $env:APPDATA "Suborno\dictionaries\autocorrect.sbd"
   if(-not [BanglaAuditNative]::SetText($key.ToInt64(),$ruleKey)){throw "Unable to set the custom Roman rule key."}
   if(-not [BanglaAuditNative]::SetText($value.ToInt64(),"পরীক্ষা")){throw "Unable to set the custom Bangla replacement."}
   $actualRuleKey=[BanglaAuditNative]::GetText($key.ToInt64())
@@ -1117,22 +1118,17 @@ function Invoke-LayoutEditorAudit($w){
   if(-not (Test-Path -LiteralPath $customDictionaryPath)){
    throw "Custom dictionary file was not created after Add Rule. Read-back inputs were valid (key='$actualRuleKey'; replacement='$actualRuleValue'). Check the Layout Editor status screenshot and native file-write diagnostics: $customDictionaryPath"
   }
-  $jsonText=[IO.File]::ReadAllText($customDictionaryPath,[Text.Encoding]::UTF8)
-  $document=[System.Text.Json.JsonDocument]::Parse($jsonText)
-  try{
-   if($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object){
-    throw "The saved custom dictionary root is not a JSON object."
-   }
-   $matchingProperties=@($document.RootElement.EnumerateObject()|Where-Object{
-    [string]::Equals($_.Name,$ruleKey,[StringComparison]::Ordinal)
-   })
-   $occurrences=[regex]::Matches($jsonText,'"'+[regex]::Escape($ruleKey)+'"').Count
-   if($matchingProperties.Count -ne 1 -or $matchingProperties[0].Value.ValueKind -ne [System.Text.Json.JsonValueKind]::String -or
-      $matchingProperties[0].Value.GetString() -cne "পরীক্ষা" -or $occurrences -ne 1){
-    throw "New custom rule was not persisted exactly once with the requested Unicode value."
-   }
-  }finally{$document.Dispose()}
-  Add-Result "LAYOUT-EDITOR-RULE-ADD" "Layout Editor persists a valid custom rule" "PASS" "UTF-8 custom rule '$ruleKey' was written once and parsed back from the per-user dictionary."
+  $sbdBytes=[IO.File]::ReadAllBytes($customDictionaryPath)
+  $sbdText=[Text.Encoding]::UTF8.GetString($sbdBytes)
+  if(-not $sbdText.StartsWith("SBDT0001")){
+   throw "The saved custom dictionary is not a sorted .sbd image (bad magic)."
+  }
+  $keyOccurrences=[regex]::Matches($sbdText,[regex]::Escape($ruleKey)).Count
+  $valueOccurrences=[regex]::Matches($sbdText,[regex]::Escape("পরীক্ষা")).Count
+  if($keyOccurrences -ne 1 -or $valueOccurrences -ne 1){
+   throw "New custom rule was not persisted exactly once with the requested Unicode value."
+  }
+  Add-Result "LAYOUT-EDITOR-RULE-ADD" "Layout Editor persists a valid custom rule" "PASS" "UTF-8 custom rule '$ruleKey' was written once into the per-user sorted .sbd dictionary."
   # Selecting the pill changes only the editor's private preview engine.
   # Use the actual "Set Active Layout" action so Windows activates Borno and
   # the active TSF engine consumes the user dictionary.
@@ -1196,22 +1192,17 @@ function Invoke-LayoutEditorAudit($w){
   }
   Invoke-DipClick $w 499 311
   Start-Sleep -Milliseconds 350
-  $jsonText=[IO.File]::ReadAllText($customDictionaryPath,[Text.Encoding]::UTF8)
-  $document=[System.Text.Json.JsonDocument]::Parse($jsonText)
-  try{
-   if($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object){
-    throw "The updated custom dictionary root is not a JSON object."
-   }
-   $matchingProperties=@($document.RootElement.EnumerateObject()|Where-Object{
-    [string]::Equals($_.Name,$ruleKey,[StringComparison]::Ordinal)
-   })
-   $occurrences=[regex]::Matches($jsonText,'"'+[regex]::Escape($ruleKey)+'"').Count
-   if($matchingProperties.Count -ne 1 -or $matchingProperties[0].Value.ValueKind -ne [System.Text.Json.JsonValueKind]::String -or
-      $matchingProperties[0].Value.GetString() -cne "পরীক্ষা-সংশোধিত" -or $occurrences -ne 1){
-    throw "Updating an existing custom rule did not replace its value without duplicate exact JSON keys."
-   }
-  }finally{$document.Dispose()}
-  Add-Result "LAYOUT-EDITOR-RULE-UPDATE" "Layout Editor updates an existing custom rule safely" "PASS" "Existing rule value updated in place with exactly one JSON object key."
+  $sbdBytes=[IO.File]::ReadAllBytes($customDictionaryPath)
+  $sbdText=[Text.Encoding]::UTF8.GetString($sbdBytes)
+  if(-not $sbdText.StartsWith("SBDT0001")){
+   throw "The updated custom dictionary is not a sorted .sbd image (bad magic)."
+  }
+  $keyOccurrences=[regex]::Matches($sbdText,[regex]::Escape($ruleKey)).Count
+  $updatedOccurrences=[regex]::Matches($sbdText,[regex]::Escape("পরীক্ষা-সংশোধিত")).Count
+  if($keyOccurrences -ne 1 -or $updatedOccurrences -ne 1){
+   throw "Updating an existing custom rule did not replace its value without duplicate exact keys."
+  }
+  Add-Result "LAYOUT-EDITOR-RULE-UPDATE" "Layout Editor updates an existing custom rule safely" "PASS" "Existing rule value updated in place with exactly one sorted-record key."
   # Focus churn in the editor can deactivate TSF between the
   # activation wait and the first key (CI #1199-#1205). Retry the
   # physical typing up to 3 times; the exact updated-text and
