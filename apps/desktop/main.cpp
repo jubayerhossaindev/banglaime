@@ -1607,6 +1607,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     // must never run elevated (HKCU/input configuration would land on
     // the admin account) and never starts the Top Bar host.
     const HRESULT provisionResult = suborno::tsf::ActivateSubornoForWholeDesktopExplicitly();
+    // Persist the exact HRESULT beside DefaultTipLastResult so an
+    // installer/CI failure is diagnosable from one registry query
+    // instead of a bare exit code 1 (OutputDebugString is invisible
+    // to the silent installer).
+    const DWORD provisionHr = static_cast<DWORD>(provisionResult);
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"ProvisionInputLastHr", REG_DWORD,
+                    &provisionHr, sizeof(provisionHr));
     // Indicator last, in the original user's context: the elevated
     // installer's ApplyHiddenLanguageIndicator lands on the admin
     // account, and the InstallLayoutOrTip / language change above can

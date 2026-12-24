@@ -69,6 +69,19 @@ function Invoke-InstallWithoutPrerequisiteCase([string]$caseName) {
   $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
   if ($process.ExitCode -ne 0) {
     if (Test-Path -LiteralPath $logPath) { Get-Content -LiteralPath $logPath }
+    # Evidence for the provision failure stage: the product records its
+    # default-TIP step code and the provision HRESULT in HKCU; without
+    # these the installer log only shows exit 1.
+    foreach ($diagName in @("DefaultTipLastResult", "ProvisionInputLastHr",
+                            "DefaultTipConfigured")) {
+      $diag = Get-RegistryValueState "Software\Suborno" $diagName
+      Write-Host "[DIAG] $diagName exists=$($diag.Exists) value=$($diag.Value)"
+    }
+    $override = Get-RegistryValueState $profilePath "InputMethodOverride"
+    Write-Host "[DIAG] InputMethodOverride exists=$($override.Exists) value=$($override.Value)"
+    foreach ($lang in @(Get-WinUserLanguageList)) {
+      Write-Host "[DIAG] language $($lang.LanguageTag) tips=$(@($lang.InputMethodTips) -join ',')"
+    }
     throw "$caseName installer run failed (exit=$($process.ExitCode)); installation must not require en-US or the standard US keyboard."
   }
   $log = Get-Content -LiteralPath $logPath -Raw
