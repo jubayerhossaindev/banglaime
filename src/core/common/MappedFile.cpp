@@ -47,6 +47,11 @@ namespace {
 #ifdef _WIN32
 constexpr unsigned long kGenericRead = 0x80000000UL;
 constexpr unsigned long kFileShareRead = 0x00000001UL;
+// A mapped file without delete sharing cannot be deleted while any
+// host process holds the mapping, which would leave autocorrect.sbd
+// behind at uninstall. Delete sharing lets the directory entry go
+// while existing mappings keep reading until they unmap.
+constexpr unsigned long kFileShareDelete = 0x00000004UL;
 constexpr unsigned long kOpenExisting = 3UL;
 constexpr unsigned long kFileAttributeNormal = 0x00000080UL;
 constexpr unsigned long kPageReadonly = 0x00000002UL;
@@ -111,8 +116,8 @@ MappedFile MappedFile::Open(const std::string &utf8Path) {
     return result;
   }
   auto holder = std::make_shared<WindowsMapping>();
-  holder->file = CreateFileW(widePath.c_str(), kGenericRead, kFileShareRead, nullptr, kOpenExisting,
-                             kFileAttributeNormal, nullptr);
+  holder->file = CreateFileW(widePath.c_str(), kGenericRead, kFileShareRead | kFileShareDelete,
+                             nullptr, kOpenExisting, kFileAttributeNormal, nullptr);
   if (holder->file == nullptr || holder->file == reinterpret_cast<void *>(-1)) {
     holder->file = nullptr;
     return result;
