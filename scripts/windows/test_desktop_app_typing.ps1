@@ -3615,6 +3615,7 @@ try {
     $sessionStatus="PASS"
     $report.Add("[PASS] Real Suborno.exe host: one Top Bar Avro select retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; select count $sessionActivationCount -> $script:ProfileActivationCount (exactly one), foreground watcher activation per app.")
   } catch {
+    Dump-WinSpaceDiagnostics "session leg failed"
     $sessionFailure = $_.Exception.Message
     $report.Add("[FAIL] Session-wide cross-app layout retention: $sessionFailure")
     Write-Warning "Session-wide cross-app layout retention failed: $sessionFailure"

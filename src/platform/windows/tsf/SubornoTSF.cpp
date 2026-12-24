@@ -1032,6 +1032,7 @@ STDMETHODIMP SubornoTSF::Deactivate() {
                     static_cast<unsigned long>(active.clsid.Data1),
                     static_cast<unsigned long>(active.guidProfile.Data1));
       TraceTsfActivation(activePhase, activeResult);
+      FlushTsfDiagnostics();
       if (SUCCEEDED(activeResult)) {
         activeIsSuborno = IsEqualCLSID(active.clsid, SubornoTSFCLSID) &&
                           IsEqualGUID(active.guidProfile, GuidProfileSuborno);
