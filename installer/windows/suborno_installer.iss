@@ -670,14 +670,16 @@ begin
     Log('WARNING: Could not set the Windows language bar to Hidden.')
   else
   begin
-    LegacyEnabled := 1;
+    { Never force the desktop language bar on; give back the saved choice. }
+    if not RegQueryDWordValue(HKCU64, 'Software\Suborno',
+         'PreviousLegacyLanguageBarEnabled', LegacyEnabled) then
+      LegacyEnabled := 0;
     if SystemParametersInfoW(SPI_SETSYSTEMLANGUAGEBAR, 0, LegacyEnabled,
          SPIF_UPDATEINIFILE or SPIF_SENDCHANGE) then
-      Log('Windows language indicator hidden (legacy language bar ' +
-          'enabled, ShowStatus = 3); previous state saved for restore.')
+      Log('Desktop language bar left at the previous user choice; ' +
+          'previous state saved for restore.')
     else
-      Log('WARNING: Could not enable the legacy Windows language bar; ' +
-          'the ENG indicator may remain visible.');
+      Log('WARNING: Could not restore the desktop language bar choice.');
   end;
   RegWriteDWordValue(HKCU64, 'Software\Suborno', 'HideLanguageIndicator', 1);
 end;

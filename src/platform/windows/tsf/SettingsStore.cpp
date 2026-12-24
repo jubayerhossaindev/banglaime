@@ -434,12 +434,16 @@ bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide) {
     // the shell does not always drop the ENG indicator on the first
     // SPIF_SENDCHANGE broadcast, so a later app start must be able to
     // finish the job instead of treating "already hidden" as done.
-    NotifyLangBarVisibility(TF_SFT_HIDDEN);
-    if (!SetLegacyLanguageBarEnabled(true)) {
+    // Never turn the desktop language bar on: on a real PC it stayed
+    // visible as a second indicator. Give back the user's saved choice.
+    DWORD previousLegacy = 0;
+    if (subornoKey.QueryDword(L"PreviousLegacyLanguageBarEnabled", previousLegacy) !=
+        ERROR_SUCCESS) {
+      previousLegacy = 0;
+    }
+    if (!SetLegacyLanguageBarEnabled(previousLegacy != 0)) {
       return false;
     }
-    // Ask again now that the bar exists: hiding only before enabling it
-    // left a visible desktop language bar on a real PC.
     NotifyLangBarVisibility(TF_SFT_HIDDEN);
     return true;
   }
