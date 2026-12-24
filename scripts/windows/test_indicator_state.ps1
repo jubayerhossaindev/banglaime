@@ -165,8 +165,11 @@ function Get-LanguageEntryList {
 
 function Write-RestoreEvidenceDiag {
   param([string]$Label)
+  # StrictMode: direct property access throws when a value is absent,
+  # which is exactly the state this diag exists to report.
   $item = Get-ItemProperty -LiteralPath $script:SubornoKey -ErrorAction SilentlyContinue
-  Write-Host "[DIAG] indicator $Label RestoreDefaultEvidence=$($item.RestoreDefaultEvidence) DefaultTipLastResult=$($item.DefaultTipLastResult) DefaultTipConfigured=$($item.DefaultTipConfigured) PreviousInputConfiguration=$($item.PreviousInputConfiguration -join ';') PreviousDefaultInputMethod=$($item.PreviousDefaultInputMethod)"
+  $get = { param($Name) $prop = $item.PSObject.Properties[$Name]; if ($null -eq $prop) { "<absent>" } else { $prop.Value } }
+  Write-Host "[DIAG] indicator $Label RestoreDefaultEvidence=$(& $get 'RestoreDefaultEvidence') DefaultTipLastResult=$(& $get 'DefaultTipLastResult') DefaultTipConfigured=$(& $get 'DefaultTipConfigured') PreviousInputConfiguration=$((& $get 'PreviousInputConfiguration') -join ';') PreviousDefaultInputMethod=$(& $get 'PreviousDefaultInputMethod') HideLanguageIndicator=$(& $get 'HideLanguageIndicator') PreviousLangBarShowStatusExisted=$(& $get 'PreviousLangBarShowStatusExisted')"
 }
 
 function Write-LanguageDiag {
