@@ -419,7 +419,7 @@ begin
     an attacker-chosen DLL as administrator (and a quote in the value
     could inject extra regsvr32 arguments). The only paths ever passed
     are the bootstrap DLL embedded in this Setup (upgrade) or exactly
-    {app}\{#MyTsfDllName} (uninstall); the registry value is only
+    (app)\(#MyTsfDllName) (uninstall); the registry value is only
     compared against that exact app DLL path, and any mismatch fails
     closed without running it or deleting program files. A Windows
     path cannot contain a double-quote, so the canonical path also
@@ -499,11 +499,11 @@ end;
 
 { Upgrade-only rollback for the PrepareToInstall failure window: if
   unregistration succeeded (or partly succeeded) and a later Prepare
-  step then fails, the previous DLL file is still in {app} but no
+  step then fails, the previous DLL file is still in (app) but no
   longer registered, so Bangla typing would stay dead until Setup is
   re-run. Re-registering that exact previous DLL restores the old
   working state before Setup reports the failure. The path passed to
-  regsvr32 is always the canonical {app}\{#MyTsfDllName}, never a
+  regsvr32 is always the canonical (app)\(#MyTsfDllName), never a
   registry value (same trust boundary as
   UnregisterInstalledTsfServer). Attempted is False on a fresh install
   with no previous DLL, where there is nothing to restore. This is
@@ -796,7 +796,7 @@ end;
 
 { The indicator restore and the delete-all opt-in run at
   usPostUninstall, after Inno has removed the installed helper from
-  {app}. Stage a copy under {commonappdata} (machine-wide, executable
+  (app). Stage a copy under (commonappdata) (machine-wide, executable
   by the original user) during InitializeUninstall, once every
   fail-closed uninstall step has passed, and delete the staged copy
   at the end of usPostUninstall. Without a staged or installed
@@ -804,10 +804,10 @@ end;
   back to elevated HKCU/AppData would touch the admin account under
   over-the-shoulder UAC, which is worse than keeping the state.
 
-  Staging hardening: {commonappdata} lets standard users create
+  Staging hardening: (commonappdata) lets standard users create
   files/folders (default ProgramData ACL grants BUILTIN\Users
   create-files/create-folders on subfolders), so a fixed staging
-  path such as {commonappdata}\Suborno\...-uninstall.exe could be
+  path such as (commonappdata)\Suborno\...-uninstall.exe could be
   pre-created by another user who then owns the directory and could
   replace the staged helper before it runs as the original user.
   Instead each uninstall creates a fresh uniquely named staging
@@ -851,13 +851,13 @@ end;
 
 { Best-effort removal of staged helpers left by a killed uninstaller
   or power loss, including the legacy fixed-name copy under
-  {commonappdata}\Suborno. Only the exact staged-helper file name is
+  (commonappdata)\Suborno. Only the exact staged-helper file name is
   deleted and RemoveDir only succeeds on an empty directory, so
   unrelated content is left untouched. A leftover that cannot be
   deleted stays inert: staging below never reuses an existing
   directory, so it can never be trusted or executed later.
 
-  Junction/reparse guard: {commonappdata} lets standard users create
+  Junction/reparse guard: (commonappdata) lets standard users create
   entries, so a sweep-pattern name (or the legacy Suborno folder) can
   be a junction/symlink planted by another user. Without a check,
   DeleteFile('<pattern>\SubornoTsfCleanup-uninstall.exe') would
@@ -1017,23 +1017,23 @@ begin
       'staged.');
 end;
 
-{ The staged copy is preferred over the {app} copy. It is the only
+{ The staged copy is preferred over the (app) copy. It is the only
   post-uninstall helper with evidence behind it: copied during
-  InitializeUninstall (before Inno removes {app}) into a fresh unique
+  InitializeUninstall (before Inno removes (app)) into a fresh unique
   directory that no other user pre-created, with FileCopy
   FailIfExists and an explicit DACL (Administrators/SYSTEM full,
   Users read+execute) on both directory and file; any staging or ACL
   failure deletes it and leaves StagedCleanupExecutable empty. The
-  staged copy is still a copy of the {app} helper, not a signature
-  check. By usPostUninstall Inno should have removed the {app}
+  staged copy is still a copy of the (app) helper, not a signature
+  check. By usPostUninstall Inno should have removed the (app)
   helper, so one still present there is a locked leftover that
   failed removal, or a file placed after removal; the script has no
   ACL/identity evidence for it. It stays only as a fallback for when
-  staging failed (exact {app} path, never a search): in a normal
-  install {app} is the admin-owned Program Files directory
-  (DefaultDirName={autopf64}, DisableDirPage=yes), with the /DIR=
+  staging failed (exact (app) path, never a search): in a normal
+  install (app) is the admin-owned Program Files directory
+  (DefaultDirName=(autopf64), DisableDirPage=yes), with the /DIR=
   and previous user-writable-directory residuals documented in the
-  Setup section, and that same {app} helper was already trusted elevated
+  Setup section, and that same (app) helper was already trusted elevated
   earlier in this uninstall. With neither copy the callers warn and
   skip the per-user step; there is no elevated wrong-account
   fallback. }
@@ -1066,7 +1066,7 @@ begin
   else
     { Residual: a copy that stays locked past the retry window (or a
       killed uninstaller / power loss) leaves the staged helper in
-      its unique {commonappdata} staging directory. It is never
+      its unique (commonappdata) staging directory. It is never
       trusted by a later uninstall: staging sweeps stale copies and
       CreateDir refuses to reuse any existing directory. }
     Log('WARNING: Could not remove staged native cleanup helper: ' +
@@ -1255,7 +1255,7 @@ begin
 end;
 
 { Delete-all runs in the native helper via ExecAsOriginalUser: the
-  elevated uninstaller's HKCU/{userappdata}/{localappdata} belong to
+  elevated uninstaller's HKCU/(userappdata)/(localappdata) belong to
   the admin account under over-the-shoulder UAC, so deleting here
   would delete that account's Suborno data and keep the original
   user's. The helper resolves the original user's Roaming/Local
@@ -1333,7 +1333,7 @@ begin
   end;
 
   { Every fail-closed step above has passed; stage the helper copy
-    the usPostUninstall per-user steps need after {app} is removed. }
+    the usPostUninstall per-user steps need after (app) is removed. }
   StageCleanupExecutableForPostUninstall();
 
   if not RemoveCurrentUserAutoStartEntry() then
