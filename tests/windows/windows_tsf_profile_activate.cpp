@@ -216,7 +216,10 @@ int wmain(int argc, wchar_t **argv) {
       return 1;
     }
 
-    const StaWindow staWindow;
+    // No-activate: a verifier that takes focus steals foreground from
+    // the target app and its return delivered Deactivate in CI #1174.
+    // The query is read-only and needs no focus.
+    const StaWindow staWindow(true);
     std::wcout << L"[DIAG] verifier window hwnd=0x" << std::hex
                << reinterpret_cast<uintptr_t>(staWindow.hwnd) << std::dec << L" focus=0x"
                << std::hex << reinterpret_cast<uintptr_t>(GetFocus()) << std::dec << L"\n"

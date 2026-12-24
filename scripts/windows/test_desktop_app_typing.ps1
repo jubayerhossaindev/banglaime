@@ -1138,17 +1138,18 @@ function Select-Layout-FromTopbar($p) {
 
   if($script:TopbarExperiment){ Write-Host "[PROBE-TOPBAR] menuClosedElapsedMs=$([int]([DateTime]::UtcNow - $script:TopbarMenuClickUtc).TotalMilliseconds)"; Write-TopbarProbe "menu-closed" }
   Start-Sleep -Milliseconds 500
-  if($script:TopbarExperiment -or $script:RealHostSession -or $UseTopbar) {
-    # CI #1174/#1189/#1190: physical Top Bar leg follows the proven
-    # real-host session sequence: watcher + target ActivateEx evidence
-    # + exact readback only, no own-thread verifier.
-    # CI #1174: ActivateEx+InitKeyEventSink in WordPad pid7056/tid7448
-    # at 22:51:45.979, Deactivate 110ms later while the external
-    # read-only verifier process was running. One variable: experiment
-    # leg skips that own-thread verifier; caller clicks WordPad, runs
-    # target ready-check, types exact text. Target evidence unchanged.
+  if($script:TopbarExperiment -or $script:RealHostSession) {
     Write-Host "[DIAG-EXTERNAL] verifier skipped in TopBar experiment (own-thread only; CI #1174 Deactivate during verifier)"
     $report.Add("[DIAG-EXTERNAL] TSF read-only query skipped in Top Bar experiment (verifier own thread, not target proof): $($p.Name).")
+  } elseif($UseTopbar) {
+    # Verifier window is now WS_EX_NOACTIVATE with no SetFocus, so the
+    # read-only query cannot steal foreground from the target app
+    # (the CI #1174 Deactivate mechanism). It confirms only the
+    # verifier/default profile state; target proof remains the
+    # target-PID ActivateEx evidence + exact readback in each leg.
+    Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
+    $report.Add("[PASS] TSF read-only query confirmed active profile: $($p.Name).")
+    Write-Host "[PASS] TSF read-only query confirmed active profile: $($p.Name)."
   } else {
     Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
     Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
