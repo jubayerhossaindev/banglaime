@@ -146,9 +146,15 @@ void TraceWatcher(const wchar_t *decision, HWND foreground, HRESULT hr) noexcept
   if (file == INVALID_HANDLE_VALUE) {
     return;
   }
-  DWORD bytesWritten = 0;
-  WriteFile(file, line.data(), static_cast<DWORD>(written) * static_cast<DWORD>(sizeof(wchar_t)),
-            &bytesWritten, nullptr);
+  // UTF-8 on disk: UTF-16 without a BOM rendered as NUL-separated
+  // garbage in the CI log dump, hiding every watcher decision.
+  std::array<char, 640> utf8{};
+  const int utf8Length = WideCharToMultiByte(CP_UTF8, 0, line.data(), written, utf8.data(),
+                                             static_cast<int>(utf8.size()), nullptr, nullptr);
+  if (utf8Length > 0) {
+    DWORD bytesWritten = 0;
+    WriteFile(file, utf8.data(), static_cast<DWORD>(utf8Length), &bytesWritten, nullptr);
+  }
   CloseHandle(file);
 }
 
@@ -967,13 +973,34 @@ private:
       return;
     }
     // Pending English choice: foreground is still the deactivated
-    // app itself, so the user switched input inside it.
+    // app itself, so the user switched input inside it. Two guards
+    // keep an app close from resolving as English (session CI: the
+    // killed Notepad was still the dying foreground at the first
+    // timer tick, mode flipped off, next .txt typed Roman):
+    // a dead/invisible foreground window cancels the pending choice
+    // and keeps Bangla, and a pending choice younger than 1500 ms
+    // is held, not resolved -- a closing window leaves the
+    // foreground within that window, a Win+Space switch stays.
     {
       unsigned long pendingPid = 0;
       unsigned long pendingTick = 0;
       if (SettingsStore::ReadPendingEnglishChoice(pendingPid, pendingTick) &&
-          pendingPid == processId &&
-          static_cast<unsigned long>(GetTickCount64()) - pendingTick < 10000) {
+          pendingPid == processId) {
+        const unsigned long ageMs = static_cast<unsigned long>(GetTickCount64()) - pendingTick;
+        if (ageMs >= 10000) {
+          SettingsStore::ClearPendingEnglishChoice();
+          TraceWatcher(L"pending-english-timer-stale", foreground, S_FALSE);
+          return;
+        }
+        if (!IsWindow(foreground) || !IsWindowVisible(foreground)) {
+          SettingsStore::ClearPendingEnglishChoice();
+          TraceWatcher(L"pending-english-dead-cancel", foreground, S_FALSE);
+          return;
+        }
+        if (ageMs < 1500) {
+          TraceWatcher(L"pending-english-timer-hold", foreground, S_FALSE);
+          return;
+        }
         SettingsStore::ClearPendingEnglishChoice();
         settings_ = persisted;
         settings_.imeEnabled = false;
