@@ -284,6 +284,12 @@ bool AutoCorrectDictionary::LoadFromFile(const std::string &path) {
   }
   const std::string document{std::istreambuf_iterator<char>(input),
                              std::istreambuf_iterator<char>()};
+  if (path.ends_with(".tsv")) {
+    return LoadFromTsvString(document);
+  }
+  if (path.ends_with(".pack")) {
+    return LoadFromPackBytes(document);
+  }
   return LoadFromJsonString(document);
 }
 
@@ -296,6 +302,8 @@ bool AutoCorrectDictionary::LoadFromJsonString(std::string_view jsonContent) {
   const std::unique_lock lock(gate_);
   table_ = std::move(*parsed);
   keyIndex_ = std::move(keys);
+  packBytes_.clear();
+  packEntryCount_ = 0;
   ready_ = true;
   return true;
 }
@@ -304,11 +312,16 @@ void AutoCorrectDictionary::Clear() {
   const std::unique_lock lock(gate_);
   table_.clear();
   keyIndex_.clear();
+  packBytes_.clear();
+  packEntryCount_ = 0;
   ready_ = false;
 }
 
 bool AutoCorrectDictionary::Lookup(std::string_view key, std::string &output) const {
   const std::shared_lock lock(gate_);
+  if (!packBytes_.empty()) {
+    return PackLookup(key, output);
+  }
   const auto found = table_.find(std::string(key));
   if (found == table_.end()) {
     return false;
@@ -333,6 +346,12 @@ bool AutoCorrectDictionary::ResolveAutoCorrect(std::string_view input, std::stri
 
 void AutoCorrectDictionary::SetEntry(std::string key, std::string value) {
   const std::unique_lock lock(gate_);
+  if (!packBytes_.empty()) {
+    table_ = PackSnapshot();
+    keyIndex_ = SortedKeysOf(table_);
+    packBytes_.clear();
+    packEntryCount_ = 0;
+  }
   if (!table_.contains(key)) {
     const auto slot = std::ranges::lower_bound(keyIndex_, key);
     keyIndex_.insert(slot, key);
@@ -348,6 +367,9 @@ std::vector<std::string> AutoCorrectDictionary::FindKeysWithPrefix(std::string_v
     return matches;
   }
   const std::shared_lock lock(gate_);
+  if (!packBytes_.empty()) {
+    return PackKeysWithPrefix(prefix, maxResults);
+  }
   // Every key carrying this prefix sits in one unbroken stretch of the
   // sorted index. Rank pointers into that stretch and copy only the
   // winners, so a wide prefix does not allocate a string per match.
@@ -381,17 +403,532 @@ std::vector<std::string> AutoCorrectDictionary::FindKeysWithPrefix(std::string_v
 
 std::unordered_map<std::string, std::string> AutoCorrectDictionary::SnapshotEntries() const {
   const std::shared_lock lock(gate_);
+  if (!packBytes_.empty()) {
+    return PackSnapshot();
+  }
   return table_;
 }
 
 std::size_t AutoCorrectDictionary::Size() const {
   const std::shared_lock lock(gate_);
-  return table_.size();
+  return packBytes_.empty() ? table_.size() : packEntryCount_;
 }
 
 bool AutoCorrectDictionary::IsLoaded() const {
   const std::shared_lock lock(gate_);
   return ready_;
+}
+
+// ---- SUBAC001 binary pack -------------------------------------------------
+// Layout: 64-byte header, double-array nodes (base/check i32 pairs),
+// terminals (node, entry index) sorted by node, entries (key pool index,
+// value pool index) sorted by key, front-coded pool block offsets, the
+// pool bytes, and an 8-byte FNV-1a checksum trailer. All integers are
+// little-endian. The suggestion lexicon pack (SUBDAT1) uses the same
+// double-array + front-coded pool design; this is its auto-correct twin.
+namespace {
+
+constexpr std::string_view kAcPackMagic = "SUBAC001";
+constexpr std::size_t kAcPackHeaderBytes = 64;
+constexpr std::size_t kAcPoolBlockSize = 16;
+
+void AppendU32(std::string &out, std::uint32_t value) {
+  for (unsigned int i = 0; i < 4U; ++i) {
+    out.push_back(static_cast<char>((value >> (8U * i)) & 0xffU));
+  }
+}
+
+void AppendI32(std::string &out, std::int32_t value) {
+  AppendU32(out, static_cast<std::uint32_t>(value));
+}
+
+void AppendVarint(std::string &out, std::size_t value) {
+  while (value >= 0x80U) {
+    out.push_back(static_cast<char>((value & 0x7fU) | 0x80U));
+    value >>= 7U;
+  }
+  out.push_back(static_cast<char>(value));
+}
+
+std::uint32_t ReadU32(std::string_view bytes, std::size_t offset) {
+  std::uint32_t value = 0;
+  for (unsigned int i = 0; i < 4U; ++i) {
+    value |= static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[offset + i])) << (8U * i);
+  }
+  return value;
+}
+
+std::int32_t ReadI32(std::string_view bytes, std::size_t offset) {
+  return static_cast<std::int32_t>(ReadU32(bytes, offset));
+}
+
+bool ReadVarint(std::string_view bytes, std::size_t limit, std::size_t &offset,
+                std::size_t &value) {
+  value = 0;
+  unsigned int shift = 0;
+  while (offset < limit && shift < 63U) {
+    const auto byte = static_cast<unsigned char>(bytes[offset++]);
+    value |= static_cast<std::size_t>(byte & 0x7fU) << shift;
+    if ((byte & 0x80U) == 0) {
+      return true;
+    }
+    shift += 7U;
+  }
+  return false;
+}
+
+std::uint64_t AcPackChecksum(std::string_view bytes) {
+  std::uint64_t hash = 1469598103934665603ULL;
+  for (const char ch : bytes) {
+    hash ^= static_cast<unsigned char>(ch);
+    hash *= 1099511628211ULL;
+  }
+  return hash;
+}
+
+struct AcPackView {
+  std::uint32_t entryCount = 0;
+  std::uint32_t nodeCount = 0;
+  std::uint32_t poolCount = 0;
+  std::uint32_t terminalCount = 0;
+  std::size_t nodesOffset = 0;
+  std::size_t terminalsOffset = 0;
+  std::size_t entriesOffset = 0;
+  std::size_t poolBlocksOffset = 0;
+  std::size_t poolOffset = 0;
+  std::size_t bodySize = 0;
+};
+
+// Validates magic, version, section arithmetic and checksum. Every
+// offset the readers later trust is proven inside the body here.
+std::optional<AcPackView> ParseAcPack(std::string_view pack) {
+  if (pack.size() < kAcPackHeaderBytes + 8 || !pack.starts_with(kAcPackMagic)) {
+    return std::nullopt;
+  }
+  std::uint64_t stored = 0;
+  for (unsigned int i = 0; i < 8U; ++i) {
+    stored |= static_cast<std::uint64_t>(
+                  static_cast<unsigned char>(pack[pack.size() - 8 + static_cast<std::size_t>(i)]))
+              << (8U * i);
+  }
+  if (stored != AcPackChecksum(pack.substr(0, pack.size() - 8))) {
+    return std::nullopt;
+  }
+  AcPackView view;
+  view.bodySize = pack.size() - 8;
+  view.entryCount = ReadU32(pack, 12);
+  view.nodeCount = ReadU32(pack, 16);
+  view.poolCount = ReadU32(pack, 20);
+  view.terminalCount = ReadU32(pack, 24);
+  view.nodesOffset = ReadU32(pack, 28);
+  view.terminalsOffset = ReadU32(pack, 32);
+  view.entriesOffset = ReadU32(pack, 36);
+  view.poolBlocksOffset = ReadU32(pack, 40);
+  view.poolOffset = ReadU32(pack, 44);
+  const std::size_t blockCount = (view.poolCount + kAcPoolBlockSize - 1) / kAcPoolBlockSize;
+  if (ReadU32(pack, 8) != 1 || view.terminalCount != view.entryCount ||
+      view.nodesOffset != kAcPackHeaderBytes ||
+      view.terminalsOffset != view.nodesOffset + (view.nodeCount * 8ULL) ||
+      view.entriesOffset != view.terminalsOffset + (view.terminalCount * 8ULL) ||
+      view.poolBlocksOffset != view.entriesOffset + (view.entryCount * 8ULL) ||
+      view.poolOffset != view.poolBlocksOffset + (blockCount * 4ULL) ||
+      view.poolOffset > view.bodySize) {
+    return std::nullopt;
+  }
+  return view;
+}
+
+std::string AcPoolString(std::string_view pack, const AcPackView &view, std::uint32_t poolIndex) {
+  if (poolIndex >= view.poolCount) {
+    return {};
+  }
+  const std::size_t block = poolIndex / kAcPoolBlockSize;
+  std::size_t offset = view.poolOffset + ReadU32(pack, view.poolBlocksOffset + (block * 4));
+  std::string current;
+  for (std::size_t i = block * kAcPoolBlockSize; i <= poolIndex; ++i) {
+    std::size_t shared = 0;
+    std::size_t suffix = 0;
+    if (!ReadVarint(pack, view.bodySize, offset, shared) ||
+        !ReadVarint(pack, view.bodySize, offset, suffix) || shared > current.size() ||
+        offset + suffix > view.bodySize) {
+      return {};
+    }
+    current.resize(shared);
+    current.append(pack.substr(offset, suffix));
+    offset += suffix;
+  }
+  return current;
+}
+
+// Double-array walk over raw key bytes (code = byte + 1, so every byte
+// value is a legal edge). Returns the node index or -1.
+std::int64_t AcWalk(std::string_view pack, const AcPackView &view, std::string_view key) {
+  std::int64_t node = 0;
+  for (const char ch : key) {
+    const std::int32_t base =
+        ReadI32(pack, view.nodesOffset + (static_cast<std::size_t>(node) * 8));
+    if (base <= 0) {
+      return -1;
+    }
+    const std::int64_t child = static_cast<std::int64_t>(base) + static_cast<unsigned char>(ch) + 1;
+    if (child < 0 || std::cmp_greater_equal(child, view.nodeCount) ||
+        ReadI32(pack, view.nodesOffset + (static_cast<std::size_t>(child) * 8) + 4) != node) {
+      return -1;
+    }
+    node = child;
+  }
+  return node;
+}
+
+// Entry index for a terminal node, or -1. Terminals are sorted by node.
+std::int64_t AcTerminalEntry(std::string_view pack, const AcPackView &view, std::int64_t node) {
+  std::size_t low = 0;
+  std::size_t high = view.terminalCount;
+  while (low < high) {
+    const std::size_t mid = low + ((high - low) / 2);
+    const std::uint32_t at = ReadU32(pack, view.terminalsOffset + (mid * 8));
+    if (std::cmp_less(at, node)) {
+      low = mid + 1;
+    } else if (std::cmp_greater(at, node)) {
+      high = mid;
+    } else {
+      return ReadU32(pack, view.terminalsOffset + (mid * 8) + 4);
+    }
+  }
+  return -1;
+}
+
+std::optional<RuleTable> ParseRuleTsv(std::string_view document) {
+  RuleTable rules;
+  std::size_t at = 0;
+  while (at < document.size()) {
+    const std::size_t newline = document.find('\n', at);
+    std::string_view line = document.substr(
+        at, newline == std::string_view::npos ? std::string_view::npos : newline - at);
+    at = newline == std::string_view::npos ? document.size() : newline + 1;
+    if (!line.empty() && line.back() == '\r') {
+      line.remove_suffix(1);
+    }
+    if (line.empty()) {
+      continue;
+    }
+    const std::size_t tab = line.find('\t');
+    if (tab == std::string_view::npos || tab == 0 ||
+        line.find('\t', tab + 1) != std::string_view::npos) {
+      return std::nullopt;
+    }
+    rules.insert_or_assign(std::string(line.substr(0, tab)), std::string(line.substr(tab + 1)));
+  }
+  return rules;
+}
+
+} // namespace
+
+std::string
+AutoCorrectDictionary::BuildPack(const std::unordered_map<std::string, std::string> &entries) {
+  std::vector<std::pair<std::string, std::string>> sorted(entries.begin(), entries.end());
+  std::ranges::sort(sorted);
+
+  std::vector<std::string> pool;
+  pool.reserve(sorted.size() * 2);
+  for (const auto &[key, value] : sorted) {
+    pool.push_back(key);
+    pool.push_back(value);
+  }
+  std::ranges::sort(pool);
+  pool.erase(std::ranges::unique(pool).begin(), pool.end());
+  std::unordered_map<std::string, std::uint32_t> poolIndex;
+  for (std::size_t i = 0; i < pool.size(); ++i) {
+    poolIndex.emplace(pool[i], static_cast<std::uint32_t>(i));
+  }
+  std::string poolBytes;
+  std::vector<std::uint32_t> poolBlocks;
+  for (std::size_t i = 0; i < pool.size(); ++i) {
+    if (i % kAcPoolBlockSize == 0) {
+      poolBlocks.push_back(static_cast<std::uint32_t>(poolBytes.size()));
+    }
+    std::size_t shared = 0;
+    if (i % kAcPoolBlockSize != 0) {
+      const std::string &previous = pool[i - 1];
+      while (shared < previous.size() && shared < pool[i].size() &&
+             previous[shared] == pool[i][shared]) {
+        ++shared;
+      }
+    }
+    AppendVarint(poolBytes, shared);
+    AppendVarint(poolBytes, pool[i].size() - shared);
+    poolBytes.append(pool[i].substr(shared));
+  }
+
+  struct BuildNode {
+    std::vector<std::pair<int, int>> children; // code, node index
+    std::int64_t entryIndex = -1;
+  };
+  std::vector<BuildNode> trie(1);
+  for (std::size_t i = 0; i < sorted.size(); ++i) {
+    int node = 0;
+    for (const char ch : sorted[i].first) {
+      const int code = static_cast<unsigned char>(ch) + 1;
+      int next = -1;
+      for (const auto &[childCode, childNode] : trie[static_cast<std::size_t>(node)].children) {
+        if (childCode == code) {
+          next = childNode;
+          break;
+        }
+      }
+      if (next < 0) {
+        next = static_cast<int>(trie.size());
+        trie[static_cast<std::size_t>(node)].children.emplace_back(code, next);
+        trie.emplace_back();
+      }
+      node = next;
+    }
+    trie[static_cast<std::size_t>(node)].entryIndex = static_cast<std::int64_t>(i);
+  }
+
+  std::vector<std::int32_t> base(trie.size() + 256, 0);
+  std::vector<std::int32_t> check(trie.size() + 256, -1);
+  std::vector<int> daIndex(trie.size(), -1);
+  daIndex[0] = 0;
+  check[0] = -2;
+  std::vector<int> queue{0};
+  std::size_t hint = 1;
+  for (std::size_t head = 0; head < queue.size(); ++head) {
+    const int node = queue[head];
+    const auto &children = trie[static_cast<std::size_t>(node)].children;
+    if (children.empty()) {
+      continue;
+    }
+    std::size_t candidate = hint;
+    while (true) {
+      bool fits = true;
+      for (const auto &[code, child] : children) {
+        (void)child;
+        const std::size_t slot = candidate + static_cast<std::size_t>(code);
+        if (slot >= check.size()) {
+          base.resize(slot + 256, 0);
+          check.resize(slot + 256, -1);
+        }
+        if (check[slot] != -1) {
+          fits = false;
+          break;
+        }
+      }
+      if (fits) {
+        break;
+      }
+      ++candidate;
+    }
+    hint = candidate;
+    base[static_cast<std::size_t>(daIndex[static_cast<std::size_t>(node)])] =
+        static_cast<std::int32_t>(candidate);
+    for (const auto &[code, child] : children) {
+      const std::size_t slot = candidate + static_cast<std::size_t>(code);
+      check[slot] = daIndex[static_cast<std::size_t>(node)];
+      daIndex[static_cast<std::size_t>(child)] = static_cast<int>(slot);
+      queue.push_back(child);
+    }
+  }
+  std::size_t nodeCount = check.size();
+  while (nodeCount > 0 && check[nodeCount - 1] == -1) {
+    --nodeCount;
+  }
+
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> terminals;
+  for (std::size_t i = 0; i < trie.size(); ++i) {
+    if (trie[i].entryIndex >= 0) {
+      terminals.emplace_back(static_cast<std::uint32_t>(daIndex[i]),
+                             static_cast<std::uint32_t>(trie[i].entryIndex));
+    }
+  }
+  std::ranges::sort(terminals);
+
+  const std::size_t nodesOffset = kAcPackHeaderBytes;
+  const std::size_t terminalsOffset = nodesOffset + (nodeCount * 8);
+  const std::size_t entriesOffset = terminalsOffset + (terminals.size() * 8);
+  const std::size_t poolBlocksOffset = entriesOffset + (sorted.size() * 8);
+  const std::size_t poolOffset = poolBlocksOffset + (poolBlocks.size() * 4);
+
+  std::string out(kAcPackMagic);
+  AppendU32(out, 1); // version
+  AppendU32(out, static_cast<std::uint32_t>(sorted.size()));
+  AppendU32(out, static_cast<std::uint32_t>(nodeCount));
+  AppendU32(out, static_cast<std::uint32_t>(pool.size()));
+  AppendU32(out, static_cast<std::uint32_t>(terminals.size()));
+  AppendU32(out, static_cast<std::uint32_t>(nodesOffset));
+  AppendU32(out, static_cast<std::uint32_t>(terminalsOffset));
+  AppendU32(out, static_cast<std::uint32_t>(entriesOffset));
+  AppendU32(out, static_cast<std::uint32_t>(poolBlocksOffset));
+  AppendU32(out, static_cast<std::uint32_t>(poolOffset));
+  out.resize(kAcPackHeaderBytes, '\0');
+  for (std::size_t i = 0; i < nodeCount; ++i) {
+    AppendI32(out, base[i]);
+    AppendI32(out, check[i]);
+  }
+  for (const auto &[node, entry] : terminals) {
+    AppendU32(out, node);
+    AppendU32(out, entry);
+  }
+  for (const auto &[key, value] : sorted) {
+    AppendU32(out, poolIndex.at(key));
+    AppendU32(out, poolIndex.at(value));
+  }
+  for (const std::uint32_t block : poolBlocks) {
+    AppendU32(out, block);
+  }
+  out.append(poolBytes);
+  const std::uint64_t checksum = AcPackChecksum(out);
+  for (unsigned int i = 0; i < 8U; ++i) {
+    out.push_back(static_cast<char>((checksum >> (8U * i)) & 0xffU));
+  }
+  return out;
+}
+
+bool AutoCorrectDictionary::LoadFromTsvString(std::string_view tsvContent) {
+  std::optional<RuleTable> parsed = ParseRuleTsv(tsvContent);
+  if (!parsed.has_value()) {
+    return false;
+  }
+  std::vector<std::string> keys = SortedKeysOf(*parsed);
+  const std::unique_lock lock(gate_);
+  table_ = std::move(*parsed);
+  keyIndex_ = std::move(keys);
+  packBytes_.clear();
+  packEntryCount_ = 0;
+  ready_ = true;
+  return true;
+}
+
+bool AutoCorrectDictionary::LoadFromPackBytes(std::string_view packBytes) {
+  const std::optional<AcPackView> view = ParseAcPack(packBytes);
+  if (!view.has_value()) {
+    return false;
+  }
+  const std::unique_lock lock(gate_);
+  packBytes_.assign(packBytes);
+  packEntryCount_ = view->entryCount;
+  packSections_ = PackSections{
+      .entryCount = view->entryCount,
+      .nodeCount = view->nodeCount,
+      .poolCount = view->poolCount,
+      .terminalCount = view->terminalCount,
+      .nodesOffset = view->nodesOffset,
+      .terminalsOffset = view->terminalsOffset,
+      .entriesOffset = view->entriesOffset,
+      .poolBlocksOffset = view->poolBlocksOffset,
+      .poolOffset = view->poolOffset,
+      .bodySize = view->bodySize,
+  };
+  table_.clear();
+  keyIndex_.clear();
+  ready_ = true;
+  return true;
+}
+
+bool AutoCorrectDictionary::PackLookup(std::string_view key, std::string &output) const {
+  const AcPackView view{
+      .entryCount = packSections_.entryCount,
+      .nodeCount = packSections_.nodeCount,
+      .poolCount = packSections_.poolCount,
+      .terminalCount = packSections_.terminalCount,
+      .nodesOffset = packSections_.nodesOffset,
+      .terminalsOffset = packSections_.terminalsOffset,
+      .entriesOffset = packSections_.entriesOffset,
+      .poolBlocksOffset = packSections_.poolBlocksOffset,
+      .poolOffset = packSections_.poolOffset,
+      .bodySize = packSections_.bodySize,
+  };
+  const std::int64_t node = AcWalk(packBytes_, view, key);
+  if (node < 0) {
+    return false;
+  }
+  const std::int64_t entry = AcTerminalEntry(packBytes_, view, node);
+  if (entry < 0) {
+    return false;
+  }
+  const std::uint32_t valueIndex =
+      ReadU32(packBytes_, view.entriesOffset + (static_cast<std::size_t>(entry) * 8) + 4);
+  output = AcPoolString(packBytes_, view, valueIndex);
+  return true;
+}
+
+std::vector<std::string> AutoCorrectDictionary::PackKeysWithPrefix(std::string_view prefix,
+                                                                   std::size_t maxResults) const {
+  // Entries are sorted by key, so the prefix range is one binary search
+  // plus a scan of that range only -- no subtree walk over the sparse
+  // byte-alphabet double array.
+  const AcPackView view{
+      .entryCount = packSections_.entryCount,
+      .nodeCount = packSections_.nodeCount,
+      .poolCount = packSections_.poolCount,
+      .terminalCount = packSections_.terminalCount,
+      .nodesOffset = packSections_.nodesOffset,
+      .terminalsOffset = packSections_.terminalsOffset,
+      .entriesOffset = packSections_.entriesOffset,
+      .poolBlocksOffset = packSections_.poolBlocksOffset,
+      .poolOffset = packSections_.poolOffset,
+      .bodySize = packSections_.bodySize,
+  };
+  const auto entryKey = [&](std::uint32_t index) {
+    return AcPoolString(packBytes_, view, ReadU32(packBytes_, view.entriesOffset + (index * 8ULL)));
+  };
+  std::uint32_t low = 0;
+  std::uint32_t high = view.entryCount;
+  while (low < high) {
+    const std::uint32_t mid = low + ((high - low) / 2);
+    if (entryKey(mid) < prefix) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  std::vector<std::string> matches;
+  for (std::uint32_t i = low; i < view.entryCount; ++i) {
+    std::string key = entryKey(i);
+    if (!key.starts_with(prefix)) {
+      break;
+    }
+    if (key.size() > prefix.size()) {
+      matches.push_back(std::move(key));
+    }
+  }
+  const auto closerFirst = [](const std::string &left, const std::string &right) {
+    if (left.size() != right.size()) {
+      return left.size() < right.size();
+    }
+    return left < right;
+  };
+  if (matches.size() > maxResults) {
+    std::partial_sort(matches.begin(), matches.begin() + static_cast<std::ptrdiff_t>(maxResults),
+                      matches.end(), closerFirst);
+    matches.resize(maxResults);
+  } else {
+    std::ranges::sort(matches, closerFirst);
+  }
+  return matches;
+}
+
+std::unordered_map<std::string, std::string> AutoCorrectDictionary::PackSnapshot() const {
+  std::unordered_map<std::string, std::string> entries;
+  const AcPackView view{
+      .entryCount = packSections_.entryCount,
+      .nodeCount = packSections_.nodeCount,
+      .poolCount = packSections_.poolCount,
+      .terminalCount = packSections_.terminalCount,
+      .nodesOffset = packSections_.nodesOffset,
+      .terminalsOffset = packSections_.terminalsOffset,
+      .entriesOffset = packSections_.entriesOffset,
+      .poolBlocksOffset = packSections_.poolBlocksOffset,
+      .poolOffset = packSections_.poolOffset,
+      .bodySize = packSections_.bodySize,
+  };
+  entries.reserve(view.entryCount);
+  for (std::uint32_t i = 0; i < view.entryCount; ++i) {
+    const std::size_t at = view.entriesOffset + (static_cast<std::size_t>(i) * 8);
+    entries.emplace(AcPoolString(packBytes_, view, ReadU32(packBytes_, at)),
+                    AcPoolString(packBytes_, view, ReadU32(packBytes_, at + 4)));
+  }
+  return entries;
 }
 
 } // namespace suborno::engine

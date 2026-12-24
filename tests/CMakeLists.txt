@@ -122,6 +122,7 @@ add_executable(
   unit/phonetic/test_khipro_golden.cpp
   unit/phonetic/test_khipro_golden_keyspace.cpp
   unit/phonetic/test_autocorrect_stub.cpp
+  unit/phonetic/test_dictionary_pack.cpp
   unit/unicode/test_unicode.cpp
   unit/layouts/test_fixed_layouts.cpp
   unit/layouts/test_fixed_layouts_golden.cpp
@@ -170,6 +171,10 @@ add_test(NAME SubornoUnitAndRegression COMMAND suborno_tests)
 # Held-out suggestion evaluation harness (manual; not a CTest gate).
 add_executable(suborno_suggestion_eval eval/eval_suggestion.cpp)
 add_executable(suborno_pack_lexicon eval/pack_lexicon.cpp)
+add_executable(suborno_bench_ac_dictionary eval/bench_ac_dictionary.cpp)
+target_link_libraries(suborno_bench_ac_dictionary PRIVATE suborno_engine)
+suborno_configure_cpp_target(suborno_bench_ac_dictionary)
+suborno_enable_sanitizers(suborno_bench_ac_dictionary)
 target_link_libraries(suborno_pack_lexicon PRIVATE suborno_engine)
 suborno_configure_cpp_target(suborno_pack_lexicon)
 suborno_enable_sanitizers(suborno_pack_lexicon)
