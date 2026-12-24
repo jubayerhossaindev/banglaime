@@ -1749,7 +1749,30 @@ function Write-FullDiag([string]$Stage, $Window) {
   } else { Write-Host "[FULL-DIAG] stage=$Stage tsfDiagFile=MISSING" }
 }
 
-function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile, [switch]$NoClick) {
+function Get-TsfPidLines($Window) {
+  if(-not $script:TsfDiagnosticsPath -or -not (Test-Path -LiteralPath $script:TsfDiagnosticsPath)){return @()}
+  return @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue | Where-Object { $_ -like "*pid=$($Window.Id) *" })
+}
+
+function Test-TsfLayoutApplied($Window, [int]$LayoutId, [int]$Baseline) {
+  # Layout-aware readiness: the target PID's own TSF log must show the
+  # requested internal layout (and Bangla mode) as the LATEST
+  # 'settings applied'/'ActivateEx completed' state line, recorded after
+  # the layout switch started ($Baseline = PID diag line count captured
+  # before Activate-Profile). Without this gate a failed or stale Top Bar
+  # selection still passed the old ActivateEx-only evidence from the
+  # previous layout and Chrome typed Khipro 'baxla' with the Avro engine
+  # (CI 2026-12-24: expected 'বাংলা', got 'বাক্সলা').
+  $lines=@(Get-TsfPidLines $Window)
+  $lastState=-1
+  for($i=0;$i -lt $lines.Count;$i++){
+    if($lines[$i] -match 'settings applied|ActivateEx completed'){$lastState=$i}
+  }
+  if($lastState -lt [Math]::Max($Baseline,0)){return $false}
+  return $lines[$lastState].Contains(" layout=$LayoutId imeEnabled=1 ")
+}
+
+function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile, [switch]$NoClick, [int]$RequiredLayoutId = 0, [int]$LayoutBaseline = 0) {
   # -NoClick: caller already focused the exact text field (browser DOM
   # field via WebDriver, VS Code editor). Clicking the window centre
   # here would blur that field (CI 2026-12-24 Chrome Borno: DOM focus
@@ -1787,9 +1810,23 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile, [switch]$No
       }
       $evidence=($lastActivate -ge 0 -and $lastActivate -gt $lastDeactivate)
     }
+    $layoutEvidence=$true
+    if($RequiredLayoutId -gt 0){
+      $layoutEvidence=Test-TsfLayoutApplied $Window $RequiredLayoutId $LayoutBaseline
+    }
     Write-FullDiag "$AppName-ready-check" $Window
-    Write-Host "[DIAG] $AppName ready-check foregroundPid=$fg targetPid=$($Window.Id) langId=0x$($lang.ToString('X4')) activateExEvidence=$evidence"
-    if($fg -eq $Window.Id -and $evidence){
+    Write-Host "[DIAG] $AppName ready-check foregroundPid=$fg targetPid=$($Window.Id) langId=0x$($lang.ToString('X4')) activateExEvidence=$evidence requiredLayout=$RequiredLayoutId layoutEvidence=$layoutEvidence"
+    if($fg -eq $Window.Id -and $evidence -and $layoutEvidence){
+      if($RequiredLayoutId -gt 0){
+        # Settle: a queued/stale reload must not flip the layout back
+        # after the first observation; require the applied layout to
+        # stay put before any physical key is sent.
+        Start-Sleep -Milliseconds 350
+        $settledFg=[SubornoPhysicalKeyboard]::GetForegroundProcessId()
+        if($settledFg -ne $Window.Id -or -not (Test-TsfLayoutApplied $Window $RequiredLayoutId $LayoutBaseline)){
+          continue
+        }
+      }
       if($null -ne $Profile){
         # Read-only query of the target process's own TSF diagnostic
         # log: ActivateEx completed inside target PID and not
@@ -2133,7 +2170,13 @@ function Test-Browser(
         # across layouts, so evidence is ActivateEx with no later
         # Deactivate in that PID; exact readback below is unchanged.
         $null=WD $base "POST" "/session/$session/element/$element/click" @{}
-        if(!$KeepCurrentProfile -and !$layoutActivated){Activate-Profile $p;$layoutActivated=$true}
+        $switchedLayout=$false; $layoutBaseline=0
+        if(!$KeepCurrentProfile -and !$layoutActivated){
+          $layoutBaseline=@(Get-TsfPidLines $window).Count
+          Activate-Profile $p
+          $layoutActivated=$true; $switchedLayout=$true
+          Write-Host "[CI-DIAG] $browser $($field.Name) layout switch requested: $($p.Name) layoutId=$($p.LayoutId) diagBaseline=$layoutBaseline"
+        }
 
         $expectedElementId = if($field.Name -eq "input") { "tsf-input" } else { "tsf-area" }
         $focusState = WD $base "POST" "/session/$session/execute/sync" @{
@@ -2155,7 +2198,9 @@ function Test-Browser(
         }
 
         Write-Host "[DIAG-EXTERNAL] verifier skipped before browser typing (own-thread only)"
-        Wait-TargetBanglaReady $window $browser $(if($KeepCurrentProfile){$null}else{$p}) -NoClick
+        $readyArgs=@{NoClick=$true}
+        if($switchedLayout){$readyArgs.RequiredLayoutId=[int]$p.LayoutId; $readyArgs.LayoutBaseline=[int]$layoutBaseline}
+        Wait-TargetBanglaReady $window $browser $(if($KeepCurrentProfile){$null}else{$p}) @readyArgs
         # Re-verify DOM focus AFTER the evidence wait, immediately
         # before keys: the pre-wait check cannot see a blur during
         # the wait. If focus was lost, refocus the field once with
