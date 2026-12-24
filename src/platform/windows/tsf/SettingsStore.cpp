@@ -135,22 +135,25 @@ bool RestoreRegistryValue(HKEY key, const SettingsEntry &entry,
 
 // Windows language indicator (the ENG switcher in the taskbar).
 //
-// There is no single "hide the indicator" switch. On Windows 10/11 the
-// taskbar ENG indicator is the modern input switcher; it goes away when
-// the legacy desktop language bar is enabled instead
-// (SPI_SETSYSTEMLANGUAGEBAR, the "Use the desktop language bar when it's
-// available" setting), and the desktop language bar itself is hidden by
+// There is no single "hide the indicator" switch. While hiding is
+// active the legacy desktop language bar is forced OFF
+// (SPI_SETSYSTEMLANGUAGEBAR with FALSE, the "Use the desktop language
+// bar when it's available" setting) and
 // HKCU\Software\Microsoft\CTF\LangBar\ShowStatus = 3 (0 = floating on
-// desktop, 4 = docked in the taskbar, 3 = hidden). ShowStatus = 3 alone
-// does not remove ENG while the modern switcher is active, so both parts
-// are applied together. These are three separate surfaces, however:
+// desktop, 4 = docked in the taskbar, 3 = hidden). The saved previous
+// legacy-bar value is restored only when hiding is turned off in
+// Settings or on uninstall, never while hiding is active: restoring a
+// saved TRUE here re-enabled the desktop bar on a real PC, where it
+// stayed visible on top of the desktop next to the taskbar indicator.
+// Per Microsoft, SPI_SETSYSTEMLANGUAGEBAR has no effect on the modern
+// Input Switcher, so turning the legacy bar on never removed ENG; it
+// only added the second, desktop surface. These are separate surfaces:
 // ShowStatus and ITfLangBarMgr::ShowFloating(TF_SFT_HIDDEN) govern the
-// legacy/floating language bar, SPI_SETSYSTEMLANGUAGEBAR enables that
-// legacy bar, and neither Microsoft API guarantees that the Windows 10/11
-// taskbar Input Indicator (ENG) disappears. Registry/SPI state is therefore
-// not proof by itself; the actual taskbar must be checked in screenshot
-// evidence on real Windows. Both previous values are saved first, under
-// HKCU\Software\Suborno, so the choice can be undone exactly:
+// legacy/floating language bar, and no Microsoft API guarantees that
+// the Windows 10/11 taskbar Input Indicator (ENG) disappears.
+// Registry/SPI state is therefore not proof by itself; the actual
+// taskbar must be checked in screenshot evidence on real Windows. Both previous values are saved
+// first, under HKCU\Software\Suborno, so the choice can be undone exactly:
 //   PreviousLangBarShowStatus          previous ShowStatus value
 //   PreviousLangBarShowStatusExisted   1/0; its presence is the marker
 //                                      that a previous state was saved
@@ -426,34 +429,28 @@ bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide, bool force) {
       }
     }
 
-    // ShowStatus first, then the legacy bar, so the desktop language
-    // bar never flashes visible while ENG is being removed.
+    // ShowStatus first, then the legacy bar off, so the desktop
+    // language bar never flashes visible while it is being removed.
     if (!currentShowStatusExisted || currentShowStatus != kLangBarShowStatusHidden) {
       if (langBarKey.SetDword(L"ShowStatus", kLangBarShowStatusHidden) != ERROR_SUCCESS) {
         return false;
       }
     }
-    // Always re-assert both parts, even when the stored state already
-    // matches: the installer runs elevated (possibly another account) and
-    // the shell does not always drop the ENG indicator on the first
-    // SPIF_SENDCHANGE broadcast, so a later app start must be able to
-    // finish the job instead of treating "already hidden" as done.
-    // Never turn the desktop language bar on: on a real PC it stayed
-    // visible as a second indicator. Give back the user's saved choice.
-    DWORD previousLegacy = 0;
-    if (subornoKey.QueryDword(L"PreviousLegacyLanguageBarEnabled", previousLegacy) !=
-        ERROR_SUCCESS) {
-      previousLegacy = 0;
-    }
-    // Already hidden and the legacy bar already matches: skip the
+    // While hiding is active the legacy bar is unconditionally OFF.
+    // The saved previous value must not be restored here: on a real PC
+    // PreviousLegacyLanguageBarEnabled=1 made every startup/layout
+    // save re-enable the desktop bar, which stayed visible on top of
+    // the desktop. It is restored only by the show path below (Settings
+    // hide-off) and by the uninstaller.
+    // Already hidden and the legacy bar already off: skip the
     // SPIF_SENDCHANGE broadcast + lang-bar notify. Save() runs on every
     // layout switch, and re-asserting unchanged Windows state there was
     // pure latency. Startup passes force=true for the shell-lag case.
     if (!force && currentShowStatusExisted && currentShowStatus == kLangBarShowStatusHidden &&
-        (legacyEnabled != FALSE) == (previousLegacy != 0)) {
+        legacyEnabled == FALSE) {
       return true;
     }
-    if (!SetLegacyLanguageBarEnabled(previousLegacy != 0)) {
+    if (!SetLegacyLanguageBarEnabled(false)) {
       return false;
     }
     NotifyLangBarVisibility(TF_SFT_HIDDEN);

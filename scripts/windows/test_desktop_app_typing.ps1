@@ -84,6 +84,15 @@ public static class SubornoPhysicalKeyboard {
   }
   public static bool WindowExists(IntPtr hwnd) { return hwnd!=IntPtr.Zero && IsWindow(hwnd); }
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll", SetLastError=true)] static extern bool SystemParametersInfoW(uint action, uint param, out int pvParam, uint winIni);
+  public static bool GetLegacyLanguageBarEnabled() {
+    int enabled;
+    // SPI_GETSYSTEMLANGUAGEBAR = 0x1050: live legacy desktop language
+    // bar state, independent of the ShowStatus registry value.
+    if(!SystemParametersInfoW(0x1050, 0, out enabled, 0))
+      throw new InvalidOperationException("SPI_GETSYSTEMLANGUAGEBAR failed, error " + Marshal.GetLastWin32Error());
+    return enabled != 0;
+  }
   public static IntPtr[] GetVisibleWindowsForClass(string expectedClassName) {
     List<IntPtr> windows=new List<IntPtr>();
     EnumWindows(delegate(IntPtr hwnd, IntPtr extra) {
@@ -828,8 +837,17 @@ function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
   if([int]$showStatus.ShowStatus -ne 3) {
     throw "Language bar indicator is not Hidden by default: ShowStatus=$($showStatus.ShowStatus), expected 3."
   }
-  $report.Add("[PASS] Language bar indicator registry verified Hidden by default (ShowStatus=3).")
-  Write-Host "[PASS] Language bar indicator Hidden by default (ShowStatus=3)."
+  # While hiding is active the legacy desktop language bar must be OFF,
+  # unconditionally: restoring a saved PreviousLegacyLanguageBarEnabled=1
+  # re-enabled it on a real PC, where it stayed visible on the desktop.
+  # The saved value is restored only on uninstall / Settings hide-off.
+  $legacyEnabled = [SubornoPhysicalKeyboard]::GetLegacyLanguageBarEnabled()
+  Write-Host "[DIAG] SPI_GETSYSTEMLANGUAGEBAR (legacy desktop language bar) = $legacyEnabled"
+  if($legacyEnabled) {
+    throw "Legacy desktop language bar is ON while the indicator is hidden (SPI_GETSYSTEMLANGUAGEBAR=True); expected OFF."
+  }
+  $report.Add("[PASS] Language bar indicator registry verified Hidden by default (ShowStatus=3) and legacy desktop language bar OFF (SPI_GETSYSTEMLANGUAGEBAR=False).")
+  Write-Host "[PASS] Language bar indicator Hidden by default (ShowStatus=3, legacy bar OFF)."
 }
 
 function Set-LayoutRegistry($p) {
