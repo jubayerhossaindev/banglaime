@@ -1060,6 +1060,16 @@ DWORD RestoreDefaultInputMethod() {
   DWORD result = ERROR_PROC_NOT_FOUND;
   std::vector<std::wstring> captured = CapturedPreviousInputConfiguration();
   const std::wstring previous = CapturedPreviousDefaultInputMethod();
+  // The restore list must never reinstall the product being
+  // uninstalled: a capture taken after Suborno became default (or the
+  // empty-capture enumeration fallback below, which sees the current
+  // configuration including Suborno) would otherwise put the TIP back
+  // and the later ILOT_UNINSTALL then has to remove the item the same
+  // call just installed as part of the complete list.
+  const auto isSubornoItem = [](const std::wstring &item) {
+    return item.find(L"{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}") != std::wstring::npos;
+  };
+  captured.erase(std::remove_if(captured.begin(), captured.end(), isSubornoItem), captured.end());
   bool preserveOk = true;
   if (captured.empty()) {
     // Empty capture: a list built from nothing but the previous/US item
@@ -1079,6 +1089,8 @@ DWORD RestoreDefaultInputMethod() {
                     L"InstallLayoutOrTip was not called and the capture was kept.\n";
     } else {
       captured = current.items;
+      captured.erase(std::remove_if(captured.begin(), captured.end(), isSubornoItem),
+                     captured.end());
       std::wcout << L"Captured input configuration was empty; preserving " << captured.size()
                  << L" currently enumerated item(s) in the restore list.\n";
     }
@@ -1184,6 +1196,17 @@ DWORD RestoreDefaultInputMethod() {
       // and overrideRestored stays false, so the capture survives.
     }
     const BOOL disabled = installLayoutOrTip(kSubornoTip, kIlotUninstall);
+    {
+      const std::wstring evidence = L"disabled=" + std::to_wstring(disabled != FALSE ? 1 : 0) +
+                                    L" restored=" + std::to_wstring(restored != FALSE ? 1 : 0) +
+                                    L" overrideRestored=" +
+                                    std::to_wstring(overrideRestored ? 1 : 0) + L" captured=" +
+                                    std::to_wstring(captured.size()) + L" previous=" +
+                                    (previous.empty() ? std::wstring(L"<none>") : previous);
+      RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"RestoreDefaultEvidence", REG_SZ,
+                      evidence.c_str(),
+                      static_cast<DWORD>((evidence.size() + 1) * sizeof(wchar_t)));
+    }
     std::wcout << L"Restore-default evidence: disabled=" << (disabled != FALSE ? 1 : 0)
                << L" restored=" << (restored != FALSE ? 1 : 0) << L" overrideRestored="
                << (overrideRestored ? 1 : 0) << L" captured=" << captured.size() << L" previous="
@@ -1474,35 +1497,16 @@ DWORD RestoreLanguageIndicator() {
     const RegistryDwordValue after = ReadRegistryDwordValue(kLangBarKey, L"ShowStatus");
     success = success && after.status == RegistryDwordValue::Status::Found &&
               after.value == previousShowStatus.value;
-    if (success) {
-      // Live-refresh the restored surface; registry state alone left
-      // the shell showing the old bar until sign-out. Notify runs
-      // before the SPI restore below because ShowFloating can switch
-      // Windows back to the legacy desktop bar, so the saved legacy
-      // value must be the final word.
-      switch (previousShowStatus.value) {
-      case 0:
-        NotifyLangBarVisibility(TF_SFT_SHOWNORMAL);
-        break;
-      case 3:
-        NotifyLangBarVisibility(TF_SFT_HIDDEN);
-        break;
-      case 4:
-        NotifyLangBarVisibility(TF_SFT_DESKBAND);
-        break;
-      default:
-        break;
-      }
-    }
+    // No ShowFloating notify here: the seeded-state leg proved
+    // registry ShowStatus + SPI alone hold the restored surface,
+    // while the notify path flipped the final state back to
+    // ShowStatus=3/SPI=False after the helper reported success
+    // (CI runs 51672191838/51672827245/51673496725).
   } else {
     const LONG deleteStatus = RegDeleteKeyValueW(HKEY_CURRENT_USER, kLangBarKey, L"ShowStatus");
     const RegistryDwordValue after = ReadRegistryDwordValue(kLangBarKey, L"ShowStatus");
     success = success && (deleteStatus == ERROR_SUCCESS || deleteStatus == ERROR_FILE_NOT_FOUND) &&
               after.status == RegistryDwordValue::Status::Absent;
-    if (success && previousLegacy.status == RegistryDwordValue::Status::Found &&
-        previousLegacy.value != 0) {
-      NotifyLangBarVisibility(TF_SFT_SHOWNORMAL);
-    }
   }
   if (previousLegacy.status == RegistryDwordValue::Status::Found) {
     const BOOL legacyEnabled = previousLegacy.value != 0 ? TRUE : FALSE;

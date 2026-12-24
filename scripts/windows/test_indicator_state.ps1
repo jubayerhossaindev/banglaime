@@ -147,16 +147,17 @@ function Write-Snapshot {
 
 function Get-LanguageEntryList {
   $entries = @()
-  # No @() wrap: Get-WinUserLanguageList returns a collection object;
-  # @(...) wraps it as ONE item and member enumeration then flattens
-  # LanguageTag/InputMethodTips across languages (CI 51672191838:
-  # "en-US bn-BD(0409:...,0845:...)" and bn-BD entries=0).
-  # Pipeline form: foreach over the returned collection object does
-  # not enumerate it in pwsh (member enumeration merges the tags).
-  Get-WinUserLanguageList | ForEach-Object {
+  # Get-WinUserLanguageList returns the WinUserLanguageList collection
+  # as a single object (callers use .Count/.RemoveAt/.Add on it);
+  # foreach and the pipeline both see that one object and member
+  # enumeration merges every LanguageTag/InputMethodTips (CI runs
+  # 51672191838/51672827245/51673496725). Index it explicitly.
+  $list = Get-WinUserLanguageList
+  for ($index = 0; $index -lt $list.Count; $index++) {
+    $language = $list[$index]
     $entries += [pscustomobject]@{
-      LanguageTag     = [string]$_.LanguageTag
-      InputMethodTips = @($_.InputMethodTips | ForEach-Object { [string]$_ })
+      LanguageTag     = [string]$language.LanguageTag
+      InputMethodTips = @($language.InputMethodTips | ForEach-Object { [string]$_ })
     }
   }
   return $entries
@@ -326,6 +327,8 @@ do {
 } while ([DateTime]::UtcNow -lt $deadline)
 
 Write-Snapshot $label $result.Snapshot
+$evidence = Get-ItemProperty -LiteralPath "Registry::HKEY_CURRENT_USER\Software\Suborno" -Name "RestoreDefaultEvidence" -ErrorAction SilentlyContinue
+if ($evidence) { Write-Host "[DIAG] indicator $label RestoreDefaultEvidence=$($evidence.RestoreDefaultEvidence)" }
 Write-LanguageDiag $label
 Write-TaskbarBlockedLine
 
