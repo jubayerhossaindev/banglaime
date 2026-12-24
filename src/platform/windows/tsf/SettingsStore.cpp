@@ -438,6 +438,9 @@ bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide) {
     if (!SetLegacyLanguageBarEnabled(true)) {
       return false;
     }
+    // Ask again now that the bar exists: hiding only before enabling it
+    // left a visible desktop language bar on a real PC.
+    NotifyLangBarVisibility(TF_SFT_HIDDEN);
     return true;
   }
 
