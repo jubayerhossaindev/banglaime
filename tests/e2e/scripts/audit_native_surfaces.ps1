@@ -1216,6 +1216,19 @@ function Invoke-LayoutEditorAudit($w){
   if([BanglaAuditNative]::GetText($testInputEdit.ToInt64()) -cne ""){throw "Layout Editor live test input was not empty before the updated custom-rule runtime check."}
   [BanglaAuditNative]::FocusControl($testInputEdit.ToInt64())
   if([BanglaAuditNative]::ForegroundPid() -ne $script:CurrentProcess.Id -or -not [BanglaAuditNative]::HasFocus($testInputEdit.ToInt64())){throw "Layout Editor live test input did not retain keyboard focus before the updated custom-rule runtime check."}
+  $activationDeadline2=[DateTime]::UtcNow.AddSeconds(15)
+  $editorActivated2=$false
+  while([DateTime]::UtcNow -lt $activationDeadline2){
+   if(Test-Path -LiteralPath $script:TsfDiagnosticLogPath){
+    $trace2=[IO.File]::ReadAllText($script:TsfDiagnosticLogPath)
+    $pidPattern2="pid=$($script:CurrentProcess.Id) "
+    $lastActivate2=$trace2.LastIndexOf("ActivateEx completed $pidPattern2")
+    $lastDeactivate2=$trace2.LastIndexOf("Deactivate called $pidPattern2")
+    if($lastActivate2 -ge 0 -and $lastActivate2 -gt $lastDeactivate2){$editorActivated2=$true;break}
+   }
+   Start-Sleep -Milliseconds 100
+  }
+  if(-not $editorActivated2){throw "Suborno TSF did not activate inside the Layout Editor process before the updated custom-rule runtime check."}
   foreach($character in $ruleKey.ToCharArray()){
    $virtualKey=[byte][char]([char]::ToUpperInvariant($character))
    [BanglaAuditNative]::PressKey($virtualKey)
@@ -1223,7 +1236,7 @@ function Invoke-LayoutEditorAudit($w){
   [BanglaAuditNative]::PressKey(0x20)
   # CI #1201: reload line landed ~130ms after the fixed 350ms read.
   # Poll for the evidence instead of a fixed sleep; same proof.
-  $reloadDeadline=[DateTime]::UtcNow.AddSeconds(10)
+  $reloadDeadline=[DateTime]::UtcNow.AddSeconds(25)
   $reloadCountAfterUpdate=$reloadCountBeforeUpdate
   while([DateTime]::UtcNow -lt $reloadDeadline){
    if(Test-Path -LiteralPath $script:TsfDiagnosticLogPath){
