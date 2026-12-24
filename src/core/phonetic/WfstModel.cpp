@@ -51,7 +51,12 @@ bool StartsWith(std::string_view text, std::string_view prefix) {
 // knowledge of how Bangla is romanised, written for this alignment
 // cost function; it is a heuristic prior, not a copied table.
 const std::map<std::string_view, std::vector<std::string_view>> &ExpectedOnsets() {
-  static const std::map<std::string_view, std::vector<std::string_view>> table = {
+  // Intentionally leaked: WFST training runs on a detached background
+  // thread (ImeEngine::LoadSuggestionPack) that can outlive main(), and
+  // a function-local static table would be destroyed during exit while
+  // that thread still reads it (ASan heap-use-after-free, found by the
+  // sanitizer CI gate). A leaked immutable table is never destroyed.
+  static const auto *table = new std::map<std::string_view, std::vector<std::string_view>>{
       {"chh", {"ছ"}},         {"kh", {"খ"}},
       {"gh", {"ঘ"}},          {"ch", {"চ", "ছ"}},
       {"jh", {"ঝ"}},          {"th", {"থ", "ঠ"}},
@@ -71,7 +76,7 @@ const std::map<std::string_view, std::vector<std::string_view>> &ExpectedOnsets(
       {"e", {"এ", "ে"}},      {"i", {"ই", "ি", "ঈ", "ী"}},
       {"o", {"ও", "ো", "অ"}}, {"u", {"উ", "ু", "ঊ", "ূ"}},
   };
-  return table;
+  return *table;
 }
 
 bool IsVowelChunk(std::string_view chunk) {

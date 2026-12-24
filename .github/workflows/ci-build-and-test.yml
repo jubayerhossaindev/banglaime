@@ -20,12 +20,15 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancel superseded PR runs only; a main push must always finish
+  # so every main commit keeps a complete gate result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux-cpp23-tests:
     name: Linux C++23 Engine & Regression Tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,7 +66,8 @@ jobs:
 
   windows-x64-full-build-test-and-installer:
     name: Windows x64 C++23 Build, COM/TSF, GUI & Installer Tests
-    runs-on: windows-latest
+    runs-on: windows-2025
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -190,18 +194,24 @@ jobs:
         with:
           name: suborno-x64-binaries
           path: dist/staging-x64/
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Upload TSF Rich Edit input smoke test tool
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: suborno-tsf-smoke-tool
           path: build/windows-msvc-release/tests/suborno_tsf_input_smoke.exe
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Upload x64 Windows Installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: suborno-setup-x64
           path: dist/installer/Suborno-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 3
 
   windows-x64-wordpad-typing:
     name: Windows Server 2022 WordPad real-keyboard typing E2E
@@ -275,11 +285,12 @@ jobs:
             ${{ runner.temp }}/suborno-wordpad-install.log
             ${{ runner.temp }}/suborno-wordpad-typing-report.txt
           if-no-files-found: warn
+          retention-days: 14
 
   windows-x64-installer-e2e:
     name: Windows x64 fresh install, TSF typing, desktop apps & uninstall E2E
     needs: windows-x64-full-build-test-and-installer
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 40
     steps:
       - name: Checkout repository for desktop application test scripts
@@ -864,3 +875,4 @@ jobs:
             ${{ runner.temp }}/suborno-pre-uninstall-locks.log
             ${{ runner.temp }}/suborno-native-ui-audit/**
           if-no-files-found: warn
+          retention-days: 14

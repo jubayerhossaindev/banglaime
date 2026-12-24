@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Pipeline and installer changes always need the maintainer's review:
+# a workflow edit can weaken every gate at once.
+.github/workflows/ @jubayerhossaindev
+.github/dependabot.yml @jubayerhossaindev
+installer/ @jubayerhossaindev

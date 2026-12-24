@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# Never cancel a release mid-flight; queue same-ref runs instead so
+# two runs of one tag cannot publish concurrently.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # Required release gate: the full CI workflow runs on this exact
   # commit (tag or dispatch alike). Linux tests, Windows
@@ -33,7 +39,8 @@ jobs:
     # Branch pushes may be observed as no-op workflow checks by external tooling.
     # Never build or publish a release except for a version tag or an explicit dispatch.
     if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: windows-latest
+    runs-on: windows-2025
+    timeout-minutes: 30
     # Build/attest only: no contents:write here. id-token +
     # attestations + artifact-metadata are solely for the free
     # GitHub Artifact Attestation steps below (public repo).
@@ -390,6 +397,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: suborno-release-x64
+          if-no-files-found: error
+          retention-days: 30
           path: |
             dist/installer/Suborno-Setup-x64.exe
             dist/installer/SHA256SUMS.txt
@@ -404,6 +413,7 @@ jobs:
     needs: [release-gates, release-windows-x64]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -425,6 +435,9 @@ jobs:
                       dist/installer/sbom.spdx.json; do
             test -s "$asset" || { echo "Missing release asset: $asset" >&2; exit 1; }
           done
+          # Verify the downloaded installer still matches the attested
+          # checksum before publishing it.
+          (cd dist/installer && sha256sum -c SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" \
             dist/installer/Suborno-Setup-x64.exe \
             dist/installer/SHA256SUMS.txt \

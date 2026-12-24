@@ -44,3 +44,16 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "build(deps)"
+
+  # .pre-commit-config.yaml pins 10 hook repos (clang-format, codespell,
+  # gitleaks, actionlint, ...). Without this ecosystem those pins never
+  # get update PRs and silently go stale.
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci(deps)"
