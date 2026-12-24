@@ -966,6 +966,25 @@ private:
     if (!persisted.imeEnabled) {
       return;
     }
+    // Pending English choice: foreground is still the deactivated
+    // app itself, so the user switched input inside it.
+    {
+      unsigned long pendingPid = 0;
+      unsigned long pendingTick = 0;
+      if (SettingsStore::ReadPendingEnglishChoice(pendingPid, pendingTick) &&
+          pendingPid == processId &&
+          static_cast<unsigned long>(GetTickCount64()) - pendingTick < 10000) {
+        SettingsStore::ClearPendingEnglishChoice();
+        settings_ = persisted;
+        settings_.imeEnabled = false;
+        if (SettingsStore::Save(settings_)) {
+          SettingsStore::NotifySettingsChanged();
+        }
+        TraceWatcher(L"pending-english-timer-same-pid", foreground, S_FALSE);
+        lastForeground_ = nullptr;
+        return;
+      }
+    }
     const LANGID langId = LOWORD(reinterpret_cast<uintptr_t>(GetKeyboardLayout(threadId)));
     if (langId == TEXTSERVICE_LANGID) {
       banglaObservedWindows_[foreground] = true;
@@ -1015,8 +1034,17 @@ private:
       unsigned long pendingTick = 0;
       if (SettingsStore::ReadPendingEnglishChoice(pendingPid, pendingTick)) {
         const unsigned long ageMs = static_cast<unsigned long>(GetTickCount64()) - pendingTick;
+        if (isRetry && ageMs < 10000 && pendingPid == processId) {
+          // Retry chain for the deactivated window: never reactivate
+          // Bangla over a pending choice, and never resolve it from a
+          // retry (a closed window's retry carries the same pid). The
+          // deliberate-English timer resolves same-pid foreground.
+          TraceWatcher(L"pending-english-retry-hold", foreground, S_FALSE);
+          return;
+        }
         SettingsStore::ClearPendingEnglishChoice();
-        if (ageMs < 10000 && pendingPid == processId && persisted.imeEnabled) {
+        if (!isRetry && IsWindow(foreground) && foreground == GetForegroundWindow() &&
+            ageMs < 10000 && pendingPid == processId && persisted.imeEnabled) {
           settings_ = persisted;
           settings_.imeEnabled = false;
           if (SettingsStore::Save(settings_)) {
