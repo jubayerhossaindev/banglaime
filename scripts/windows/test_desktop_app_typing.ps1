@@ -1846,7 +1846,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile, [switch]$No
     # cross-app inheritance is still tested without re-activation.
     # After activation: no click and no language request, matching
     # the experiment; ready evidence + exact readback gates unchanged.
-    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $UseTopbar -and $null -ne $Profile -and -not $postLaunchActivated -and $fg -eq $Window.Id -and -not $evidence){
+    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and $null -ne $Profile -and -not $postLaunchActivated -and $fg -eq $Window.Id -and -not $evidence){
       Write-Host "[CI-DIAG] $AppName post-launch activator start fgPid=$fg targetPid=$($Window.Id) profile=$($Profile.Name)"
       Activate-Profile $Profile
       $postLaunchActivated=$true
