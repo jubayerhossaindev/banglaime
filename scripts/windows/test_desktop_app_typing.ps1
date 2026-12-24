@@ -330,6 +330,16 @@ public static class SubornoPhysicalKeyboard {
   static void Key(byte vk,bool up){keybd_event(vk,0,up?2u:0u,UIntPtr.Zero);}
   public static void Press(byte vk){Key(vk,false);Key(vk,true);}
   public static void Chord(byte modifier,byte key){Key(modifier,false);Press(key);Key(modifier,true);}
+  // The exact user gesture: hold Win, tap Space, release Space, then
+  // release Win (the switch commits on Win release). Space is already
+  // up when the profile change lands, which is the timing the old
+  // key-state check in Deactivate missed.
+  public static void WinSpace(){
+    Key(0x5B,false); Thread.Sleep(150);
+    Key(0x20,false); Thread.Sleep(150);
+    Key(0x20,true); Thread.Sleep(150);
+    Key(0x5B,true); Thread.Sleep(500);
+  }
   public static void Type(string text,IntPtr hkl) {
     foreach(char c in text) {
       if(c==' '){Press(0x20);Thread.Sleep(50);continue;}
@@ -1862,6 +1872,96 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
 
   if (@($SelectedProfiles | Where-Object { $_.Name -eq "Avro Phonetic" }).Count -gt 0) {
     Test-NotepadAvroFullSentence -KeepCurrentProfile:$KeepCurrentProfile
+  }
+}
+
+function Get-SubornoImeEnabled {
+  $value = Get-ItemPropertyValue -LiteralPath "HKCU:\Software\Suborno" -Name ImeEnabled -ErrorAction SilentlyContinue
+  if($null -eq $value){return $null}
+  return [int]$value
+}
+
+function Wait-SubornoImeEnabled([int]$Expected, [string]$Label) {
+  $deadline=[DateTime]::UtcNow.AddSeconds(10)
+  do {
+    $actual=Get-SubornoImeEnabled
+    if($actual -eq $Expected){return}
+    Start-Sleep -Milliseconds 250
+  } while([DateTime]::UtcNow -lt $deadline)
+  throw "Win+Space $Label : persisted ImeEnabled expected $Expected, got $actual. The profile switch was not learned as a mode choice."
+}
+
+# Real-user Win+Space contract (real-PC bug 2026-12-24: English chosen
+# with Win+Space did not stay, the foreground watcher reactivated
+# Bangla): with Bangla mode on in Notepad, Win+Space to English must
+# persist ImeEnabled=0, English typing must survive the watcher retry
+# chain, and Win+Space back must restore Bangla typing. Runs inside
+# the real-host session leg, after the one-select cross-app proof, so
+# the host watcher is the real product watcher.
+function Test-WinSpaceEnglishChoice {
+  $exe=Join-Path $env:WINDIR "System32\notepad.exe"
+  if(!(Test-Path $exe)){throw "Notepad.exe is unavailable for the Win+Space test."}
+  $file=Join-Path $env:RUNNER_TEMP "suborno-winspace.txt"
+  [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
+  $leaf=[IO.Path]::GetFileName($file)
+  $banglaAmi = -join (@(0x0986,0x09AE,0x09BF) | ForEach-Object { [char]$_ })
+  $null=Start-SubornoProcessUserContext -FilePath $exe -Arguments ([char]34 + $file + [char]34) -AllowImmediateExit
+  $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+  do {
+    $window=Get-Process notepad -ErrorAction SilentlyContinue |
+      Where-Object {$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*"} |
+      Select-Object -First 1
+    if(!$window){Start-Sleep -Milliseconds 250}
+  } while(!$window -and [DateTime]::UtcNow -lt $until)
+  if(!$window){throw "Notepad window not found for the Win+Space test."}
+  try {
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Wait-SubornoImeEnabled 1 "precondition Bangla mode on"
+    Wait-TargetBanglaReady $window "Notepad" $null
+    Type-Text "ami "
+    [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+    Start-Sleep -Milliseconds 500
+    $actual=[IO.File]::ReadAllText($file)
+    Assert-ExactTypedText "Win+Space precondition Bangla" $banglaAmi $actual
+    Write-Host "[PASS] Win+Space precondition: Bangla typing in Notepad."
+
+    # User switches to English. No Top Bar click, no re-select.
+    [SubornoPhysicalKeyboard]::WinSpace()
+    Wait-SubornoImeEnabled 0 "English choice persisted"
+    # Outlast the watcher retry chain (500/1500/3000 ms): a retry that
+    # ignored the persisted English choice would reactivate Bangla here.
+    Start-Sleep -Seconds 4
+    if((Get-SubornoImeEnabled) -ne 0){
+      throw "Win+Space English choice was overridden during the watcher retry window (ImeEnabled=$(Get-SubornoImeEnabled))."
+    }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
+    [SubornoPhysicalKeyboard]::Press(0x2E)
+    Type-Text "ami "
+    [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+    Start-Sleep -Milliseconds 500
+    $actual=[IO.File]::ReadAllText($file)
+    Assert-ExactTypedText "Win+Space English stays" "ami" $actual
+    Write-Host "[PASS] Win+Space English stayed English after watcher retry window."
+
+    # User switches back to Suborno with Win+Space.
+    [SubornoPhysicalKeyboard]::WinSpace()
+    Wait-SubornoImeEnabled 1 "Bangla choice persisted"
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Wait-TargetBanglaReady $window "Notepad" $null
+    [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
+    [SubornoPhysicalKeyboard]::Press(0x2E)
+    Type-Text "ami "
+    [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+    Start-Sleep -Milliseconds 500
+    $actual=[IO.File]::ReadAllText($file)
+    Assert-ExactTypedText "Win+Space back to Bangla" $banglaAmi $actual
+    $report.Add("[PASS] Win+Space: English choice persisted and stayed English across the watcher retry window; Win+Space back restored Bangla typing.")
+    Write-Host "[PASS] Win+Space back to Bangla typing."
+  } finally {
+    Get-Process notepad -ErrorAction SilentlyContinue |
+      Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
+      Stop-Process -Force -ErrorAction SilentlyContinue
   }
 }
 
@@ -3432,6 +3532,8 @@ try {
     $terminalSessionStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
     Assert-ActivationHostAlive
     if($terminalSessionStatus -ne "PASS"){throw "Windows Terminal session-wide typing returned $terminalSessionStatus."}
+    Test-WinSpaceEnglishChoice
+    Assert-ActivationHostAlive
     if($script:ProfileActivationCount -ne ($sessionActivationCount + 1)){
       throw "The real-host session test must select Avro exactly once and never re-select while switching applications (select count changed from $sessionActivationCount to $script:ProfileActivationCount)."
     }

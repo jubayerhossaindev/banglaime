@@ -421,6 +421,8 @@ STDMETHODIMP SubornoTSF::QueryInterface(REFIID riid, _Outptr_ void **ppvObj) {
     *ppvObj = static_cast<ITfDisplayAttributeProvider *>(this);
   } else if (IsEqualIID(riid, IID_ITfActiveLanguageProfileNotifySink)) {
     *ppvObj = static_cast<ITfActiveLanguageProfileNotifySink *>(this);
+  } else if (IsEqualIID(riid, IID_ITfInputProcessorProfileActivationSink)) {
+    *ppvObj = static_cast<ITfInputProcessorProfileActivationSink *>(this);
   } else if (IsEqualIID(riid, IID_ITfThreadFocusSink)) {
     *ppvObj = static_cast<ITfThreadFocusSink *>(this);
   } else if (IsEqualIID(riid, IID_ITfFunctionProvider)) {
@@ -749,17 +751,48 @@ HRESULT SubornoTSF::SyncKeyboardOpenCloseCompartment() {
 }
 
 namespace {
-// EXPERIMENT: true only while the user is physically switching input with
+// True only while the user is physically switching input with
 // Win+Space. No hook and no polling: read once inside (de)activation.
 // Space is required so Win+E or Win+D never count as a language choice.
+// This alone was NOT enough (real-PC proof 2026-12-24: Win+Space worked
+// once, then English stopped staying): the normal gesture releases
+// Space before Win, and the profile change commits on Win release, so
+// by Deactivate time Space is already up and this check misses. The
+// profile-activation sink below is the documented signal; this key
+// check remains as a second, independent signal.
 bool IsWinSpaceHeld() noexcept {
   const auto down = [](int key) noexcept { return (GetAsyncKeyState(key) & 0x8000) != 0; };
   return down(VK_SPACE) && (down(VK_LWIN) || down(VK_RWIN));
 }
 
-// Makes Win+Space behave like choosing English/Bangla in the Top Bar, so
-// the foreground watcher respects the user's choice.
-void PersistWinSpaceChoice(bool banglaMode) noexcept {
+bool IsWinHeld() noexcept {
+  const auto down = [](int key) noexcept { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+  return down(VK_LWIN) || down(VK_RWIN);
+}
+
+// True when this TSF thread owns the foreground window. A profile
+// switch away from Suborno in the foreground thread is the user's
+// deliberate English choice (Win+Space commit, Alt+Shift). The same
+// deactivation while another window is foreground is focus churn --
+// e.g. clicking the Top Bar deactivates Suborno in the app behind it
+// (real-PC proof 2026-12-23) -- and must not turn Bangla mode off,
+// because the layout select that follows re-activates it.
+bool IsForegroundThread() noexcept {
+  const HWND foreground = GetForegroundWindow();
+  if (foreground == nullptr) {
+    return false;
+  }
+  DWORD processId = 0;
+  const DWORD threadId = GetWindowThreadProcessId(foreground, &processId);
+  return threadId != 0 && threadId == GetCurrentThreadId();
+}
+
+// Makes a Windows profile switch (Win+Space / Alt+Shift to English, or
+// back to Suborno) behave like choosing English/Bangla in the Top Bar:
+// the persisted mode follows the user's choice, so the foreground
+// watcher -- which re-checks persisted mode on every foreground event
+// and every retry -- respects it instead of reactivating Bangla.
+void PersistProfileChoice(bool banglaMode) noexcept {
   auto settings = SettingsStore::Load();
   if (settings.imeEnabled == banglaMode) {
     return;
@@ -785,11 +818,25 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
   activateFlags_ = dwFlags;
 
   InitEngineResources();
-  const bool chosenByWinSpace = IsWinSpaceHeld();
-  if (chosenByWinSpace) {
-    PersistWinSpaceChoice(true);
+  // Returning to Suborno with Win+Space has the same released-Space
+  // timing as leaving it: Space (and usually Win) is already up when
+  // ActivateEx runs, so a key-state check cannot prove the choice.
+  // Activation in the foreground thread while persisted mode is off is
+  // the user's external selection (Win+Space, mouse switcher, or
+  // Alt+Shift): every internal activation path either persists Bangla
+  // mode first (Top Bar / Ctrl+Alt+B), checks it before activating
+  // (foreground watcher and retry chain), or does not activate at all
+  // when mode is off (startup / install session). The one exception is
+  // an explicit StartAs=English preference, which keeps mode off.
+  const auto persisted = SettingsStore::Load();
+  const bool chosenExternally = !persisted.imeEnabled &&
+                                persisted.startAs != suborno::engine::StartAsMode::English &&
+                                (IsWinSpaceHeld() || IsWinHeld() || IsForegroundThread());
+  if (chosenExternally) {
+    TraceTsfActivation("ActivateEx foreground with mode off: Bangla choice");
+    PersistProfileChoice(true);
   }
-  ReloadSettings(!chosenByWinSpace);
+  ReloadSettings(!chosenExternally);
   StartSettingsWatcher();
   TraceTsfActivation(g_isImeEnabled.load() ? "ActivateEx IME enabled" : "ActivateEx IME disabled");
 
@@ -820,6 +867,15 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
     TraceTsfActivation("InitActiveLanguageProfileNotifySink failed (non-fatal)", E_FAIL);
   } else {
     TraceTsfActivation("InitActiveLanguageProfileNotifySink succeeded");
+  }
+
+  // Auxiliary only: failure must not kill typing (key sink already live).
+  // This sink is how a Win+Space switch to English is learned after
+  // Space is released; without it the watcher overrides the choice.
+  if (!InitProfileActivationSink()) {
+    TraceTsfActivation("InitProfileActivationSink failed (non-fatal)", E_FAIL);
+  } else {
+    TraceTsfActivation("InitProfileActivationSink succeeded");
   }
 
   // Auxiliary only: failure must not kill typing (key sink already live).
@@ -910,7 +966,7 @@ STDMETHODIMP SubornoTSF::Deactivate() {
   StopSettingsWatcher();
   if (IsWinSpaceHeld()) {
     TraceTsfActivation("Deactivate by Win+Space: switching Bangla mode off");
-    PersistWinSpaceChoice(false);
+    PersistProfileChoice(false);
   }
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
@@ -921,6 +977,7 @@ STDMETHODIMP SubornoTSF::Deactivate() {
   UninitFunctionProvider();
   InitTextEditSink(nullptr);
   UninitThreadFocusSink();
+  UninitProfileActivationSink();
   UninitActiveLanguageProfileNotifySink();
   UninitPreservedKeys();
   UninitKeyEventSink();
@@ -1416,6 +1473,19 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     // every other preference) from the per-user registry settings, which
     // the desktop app owns. Do not write settings back here -- the registry
     // is the source of truth and a write could clobber a concurrent change.
+    // Same external-selection rule as ActivateEx, for an existing
+    // instance that receives profile activation without a fresh
+    // ActivateEx: foreground activation with persisted mode off is the
+    // user choosing Suborno again, so Bangla mode follows. Background
+    // activation (session activation reaching other apps) changes
+    // nothing; internal paths persist mode on before activating.
+    if (IsForegroundThread() || IsWinHeld()) {
+      const auto persisted = SettingsStore::Load();
+      if (!persisted.imeEnabled && persisted.startAs != suborno::engine::StartAsMode::English) {
+        TraceTsfActivation("OnActivated foreground with mode off: Bangla choice");
+        PersistProfileChoice(true);
+      }
+    }
     const auto settings = SettingsStore::Load();
     engine_.SetSettings(settings);
     CandidateWindow::GetInstance().ApplySettings(settings);
@@ -1433,8 +1503,75 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
       pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, FALSE);
       pLangBarButton_->UpdateUI();
     }
-  } else if (pLangBarButton_) {
-    pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, TRUE);
+  } else {
+    if (pLangBarButton_) {
+      pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, TRUE);
+    }
+    // The Suborno profile was deactivated in this thread. When this
+    // thread is foreground (or Win is still held mid Win+Space), that
+    // is the user switching to English in the app they are typing in:
+    // persist English so the foreground watcher and its retry chain
+    // stand down instead of reactivating Bangla on focus return.
+    // Deactivation while another window is foreground is focus churn
+    // (Top Bar click, app switch) and changes nothing.
+    if (IsForegroundThread() || IsWinHeld()) {
+      TraceTsfActivation("OnActivated Suborno deactivated in foreground: English choice");
+      PersistProfileChoice(false);
+      FlushTsfDiagnostics();
+    } else {
+      TraceTsfActivation("OnActivated Suborno deactivated in background: mode unchanged");
+    }
+  }
+  return S_OK;
+}
+
+// ITfInputProcessorProfileActivationSink (Microsoft Learn: "called when
+// an input processor profile is activated or deactivated"; dwFlags
+// TF_IPSINK_FLAG_ACTIVE is on when the profile is activated, and a
+// keyboard-layout profile reports TF_PROFILETYPE_KEYBOARDLAYOUT with
+// CLSID_NULL/GUID_NULL). This fires in this thread when a keyboard
+// layout (English) takes over after Win+Space / Alt+Shift, including
+// after Space was already released -- the case the key-state check in
+// Deactivate misses.
+STDMETHODIMP SubornoTSF::OnActivated(_In_ DWORD dwProfileType, _In_ LANGID langid,
+                                     _In_ REFCLSID clsid, _In_ REFGUID /*catid*/,
+                                     _In_ REFGUID guidProfile, _In_ HKL /*hkl*/,
+                                     _In_ DWORD dwFlags) {
+  const bool isActive = (dwFlags & TF_IPSINK_FLAG_ACTIVE) != 0;
+  TraceTsfActivation(isActive ? "ProfileActivationSink active" : "ProfileActivationSink inactive",
+                     S_OK, guidProfile.Data1);
+  if (dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && isActive && langid != TEXTSERVICE_LANGID) {
+    // A non-Bangla keyboard layout (English) became active in this
+    // thread. Same deliberate-choice guard as profile deactivation:
+    // foreground thread or Win still held. A fresh app inheriting
+    // English never reaches here, because this sink is only advised
+    // while Suborno is active in the thread.
+    if (IsForegroundThread() || IsWinHeld()) {
+      TraceTsfActivation("ProfileActivationSink English layout active: English choice");
+      PersistProfileChoice(false);
+      FlushTsfDiagnostics();
+    } else {
+      TraceTsfActivation("ProfileActivationSink English layout in background: mode unchanged");
+    }
+    return S_OK;
+  }
+  if (dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && isActive &&
+      IsEqualCLSID(clsid, SubornoTSFCLSID) && IsEqualGUID(guidProfile, GuidProfileSuborno) &&
+      (IsForegroundThread() || IsWinHeld())) {
+    const auto persisted = SettingsStore::Load();
+    if (!persisted.imeEnabled && persisted.startAs != suborno::engine::StartAsMode::English) {
+      TraceTsfActivation("ProfileActivationSink Suborno active in foreground: Bangla choice");
+      PersistProfileChoice(true);
+      FlushTsfDiagnostics();
+    }
+    return S_OK;
+  }
+  if (dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && !isActive &&
+      IsEqualCLSID(clsid, SubornoTSFCLSID) && IsEqualGUID(guidProfile, GuidProfileSuborno) &&
+      (IsForegroundThread() || IsWinHeld())) {
+    TraceTsfActivation("ProfileActivationSink Suborno inactive in foreground: English choice");
+    PersistProfileChoice(false);
+    FlushTsfDiagnostics();
   }
   return S_OK;
 }
@@ -2085,6 +2222,31 @@ void SubornoTSF::UninitActiveLanguageProfileNotifySink() {
     pSource->Release();
   }
   activeLangProfileSinkCookie_ = TF_INVALID_COOKIE;
+}
+
+bool SubornoTSF::InitProfileActivationSink() {
+  ITfSource *pSource = nullptr;
+  if (FAILED(pThreadMgr_->QueryInterface(IID_ITfSource, reinterpret_cast<void **>(&pSource))) ||
+      !pSource) {
+    return false;
+  }
+  const HRESULT hr = pSource->AdviseSink(
+      IID_ITfInputProcessorProfileActivationSink,
+      static_cast<ITfInputProcessorProfileActivationSink *>(this), &profileActivationSinkCookie_);
+  pSource->Release();
+  return SUCCEEDED(hr);
+}
+
+void SubornoTSF::UninitProfileActivationSink() {
+  if (profileActivationSinkCookie_ == TF_INVALID_COOKIE || !pThreadMgr_)
+    return;
+  ITfSource *pSource = nullptr;
+  if (SUCCEEDED(pThreadMgr_->QueryInterface(IID_ITfSource, reinterpret_cast<void **>(&pSource))) &&
+      pSource) {
+    pSource->UnadviseSink(profileActivationSinkCookie_);
+    pSource->Release();
+  }
+  profileActivationSinkCookie_ = TF_INVALID_COOKIE;
 }
 
 bool SubornoTSF::InitThreadFocusSink() {

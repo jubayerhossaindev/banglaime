@@ -20,6 +20,7 @@ class SubornoTSF final : public ITfTextInputProcessorEx,
                          public ITfCompositionSink,
                          public ITfDisplayAttributeProvider,
                          public ITfActiveLanguageProfileNotifySink,
+                         public ITfInputProcessorProfileActivationSink,
                          public ITfThreadFocusSink,
                          public ITfFunctionProvider,
                          public ITfFnGetPreferredTouchKeyboardLayout {
@@ -78,6 +79,14 @@ public:
   // ITfActiveLanguageProfileNotifySink
   STDMETHODIMP OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfile,
                            _In_ BOOL isActivated) override;
+
+  // ITfInputProcessorProfileActivationSink: profile activated/deactivated
+  // in this thread, including a keyboard-layout (English) profile taking
+  // over after Win+Space / Alt+Shift. This is the documented signal the
+  // Win+Space key-state check could not provide once Space was released.
+  STDMETHODIMP OnActivated(_In_ DWORD dwProfileType, _In_ LANGID langid, _In_ REFCLSID clsid,
+                           _In_ REFGUID catid, _In_ REFGUID guidProfile, _In_ HKL hkl,
+                           _In_ DWORD dwFlags) override;
 
   // ITfThreadFocusSink
   STDMETHODIMP OnSetThreadFocus() override;
@@ -174,6 +183,8 @@ private:
   bool InitTextEditSink(ITfDocumentMgr *pDocMgr);
   bool InitActiveLanguageProfileNotifySink();
   void UninitActiveLanguageProfileNotifySink();
+  bool InitProfileActivationSink();
+  void UninitProfileActivationSink();
   bool InitThreadFocusSink();
   void UninitThreadFocusSink();
   bool InitFunctionProvider();
@@ -194,6 +205,7 @@ private:
   DWORD threadMgrEventSinkCookie_ = TF_INVALID_COOKIE;
   DWORD textEditSinkCookie_ = TF_INVALID_COOKIE;
   DWORD activeLangProfileSinkCookie_ = TF_INVALID_COOKIE;
+  DWORD profileActivationSinkCookie_ = TF_INVALID_COOKIE;
   DWORD threadFocusSinkCookie_ = TF_INVALID_COOKIE;
   TfGuidAtom displayAttrInputAtom_ = TF_INVALID_GUIDATOM;
   bool preservedKeyRegistered_ = false;

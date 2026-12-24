@@ -538,13 +538,13 @@ void TopbarWindow::OnPaint(HWND hwnd) {
     InflateRect(&shieldRc, -draw::DpiScale(8, dpi_), -draw::DpiScale(6, dpi_));
     draw::DrawShieldBornoBadge(hdc, shieldRc, pal.accent, settings_.imeEnabled);
 
-    // Zone 1: Mode or layout name
-    // Bangla mode off must be unmistakable (real-PC proof: the plain
-    // "English" label was missed and typing silently stayed Roman).
+    // Zone 1: Mode or layout name. Mode off shows only "English"
+    // (user decision 2026-12-24: no Bangla-off text in the Top Bar);
+    // the red colour keeps the off state unmistakable.
     const std::wstring label =
         settings_.imeEnabled
             ? draw::Utf8ToWide(suborno::engine::LayoutShortName(settings_.currentLayout))
-            : L"\u09AC\u09BE\u0982\u09B2\u09BE \u09AC\u09A8\u09CD\u09A7!";
+            : L"English";
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, settings_.imeEnabled ? pal.textPrimary : RGB(200, 40, 40));
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, font_));
