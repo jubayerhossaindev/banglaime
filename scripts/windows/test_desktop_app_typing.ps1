@@ -2249,6 +2249,13 @@ function Test-Browser(
           $actual=[string]$result.value
           if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
         } while($actual.TrimEnd() -cne $p.Expected.TrimEnd() -and [DateTime]::UtcNow -lt $readDeadline)
+        if($actual.TrimEnd() -cne $p.Expected.TrimEnd()) {
+          try {
+            $current = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -ErrorAction Stop
+            Write-Host "[DIAG] $browser mismatch registryCurrentLayout=$($current.CurrentLayout) registryImeEnabled=$($current.ImeEnabled) registrySettingsRevision=$($current.SettingsRevision) expectedLayout=$($p.LayoutId)"
+          } catch { Write-Host "[DIAG] $browser mismatch registry read failed: $($_.Exception.Message)" }
+          Write-FullDiag "$browser-post-typing-mismatch" $window
+        }
         Assert-ExactTypedText "$browser $($field.Name) $($p.Name)" $p.Expected $actual
         $report.Add("[PASS] $browser $($field.Name) - $($p.Name) - $actual")
         Write-TopbarProgress "$browser $($field.Name): PASS for $($p.Name)."

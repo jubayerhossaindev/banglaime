@@ -802,6 +802,8 @@ jobs:
             ${{ runner.temp }}/suborno-tsf-input.stdout.log
             ${{ runner.temp }}/suborno-tsf-input.stderr.log
             ${{ runner.temp }}/suborno-desktop-app-typing-report.txt
+            ${{ runner.temp }}/suborno-tsf-diagnostics.log
+            ${{ runner.temp }}/suborno-watcher.log
             ${{ runner.temp }}/suborno-topbar-click-typing-report.txt
             ${{ runner.temp }}/suborno-topbar-click-typing-progress.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stdout.log

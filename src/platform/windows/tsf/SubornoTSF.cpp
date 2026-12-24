@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <new>
@@ -141,7 +142,7 @@ void TraceTsfActivation(const char *phase, HRESULT result = S_OK, WPARAM key = 0
   GetLocalTime(&now);
   static std::atomic<unsigned long long> sequence{0};
   const unsigned long long seq = sequence.fetch_add(1) + 1;
-  char line[640]{};
+  char line[1024]{};
   const int lineLength = std::snprintf(
       line, sizeof(line),
       "%04u-%02u-%02uT%02u:%02u:%02u.%03u seq=%llu tick=%llu %s pid=%lu tid=%lu layout=%lu "
@@ -234,15 +235,40 @@ void SubornoTSF::TraceKeyStage(const char *stage, ITfContext *pContext, WPARAM w
   std::snprintf(phase, sizeof(phase),
                 "%s detail=%s registryImeEnabled=%lu memoryImeEnabled=%d openClose=%ld "
                 "conversion=%ld disabled=%ld emptyContext=%ld composing=%d clientId=%lu "
-                "clsidData1=0x%08lX profileData1=0x%08lX langid=0x%04X",
+                "engineLayout=%lu clsidData1=0x%08lX profileData1=0x%08lX langid=0x%04X",
                 stage, detail, static_cast<unsigned long>(registryImeEnabled),
                 g_isImeEnabled.load() ? 1 : 0, compartments.openClose, compartments.conversion,
                 compartments.disabled, compartments.emptyContext, IsComposing() ? 1 : 0,
                 static_cast<unsigned long>(tfClientId_),
+                static_cast<unsigned long>(engine_.GetSettings().currentLayout),
                 static_cast<unsigned long>(SubornoTSFCLSID.Data1),
                 static_cast<unsigned long>(GuidProfileSuborno.Data1),
                 static_cast<unsigned>(TEXTSERVICE_LANGID));
   TraceTsfActivation(phase, S_OK, wParam);
+  // On a failed exact-text assertion, expose the composition's final
+  // instance state even if the process is terminated during cleanup.
+  if (std::strncmp(stage, "stage8 commit", 13) == 0) {
+    DWORD registryLayout = 0xFFFFFFFF;
+    DWORD layoutBytes = sizeof(registryLayout);
+    const LSTATUS layoutStatus =
+        RegGetValueW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, L"CurrentLayout", RRF_RT_REG_DWORD,
+                     nullptr, &registryLayout, &layoutBytes);
+    DWORD registryRevision = 0xFFFFFFFF;
+    DWORD revisionBytes = sizeof(registryRevision);
+    const LSTATUS revisionStatus =
+        RegGetValueW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, L"SettingsRevision", RRF_RT_REG_DWORD,
+                     nullptr, &registryRevision, &revisionBytes);
+    char layoutPhase[256]{};
+    std::snprintf(layoutPhase, sizeof(layoutPhase),
+                  "commit-layout engine=%lu registry=%lu registryStatus=%ld "
+                  "registryRevision=%lu revisionStatus=%ld cachedRevision=%lu cachedValid=%d",
+                  static_cast<unsigned long>(engine_.GetSettings().currentLayout),
+                  static_cast<unsigned long>(registryLayout), layoutStatus,
+                  static_cast<unsigned long>(registryRevision), revisionStatus,
+                  static_cast<unsigned long>(settingsRevision_), settingsRevisionValid_ ? 1 : 0);
+    TraceTsfActivation(layoutPhase);
+    FlushTsfDiagnostics();
+  }
 }
 
 void SubornoTSF::TraceActiveProfileIdentity(const char *stage) const {
