@@ -395,7 +395,10 @@ public:
 
   void ToggleImeEnabled() override {
     settings_.imeEnabled = !settings_.imeEnabled;
-    PersistAndSync();
+    // Explicit session activation below replaces the self-notify
+    // handler's foreground activation when turning on; turning off
+    // needs no activation. External instances still get the broadcast.
+    PersistAndSync(true);
     if (settings_.imeEnabled) {
       // Turning Bangla mode on (Ctrl+Alt+B hotkey or Top Bar shield) is
       // an explicit user action in whatever app is foreground, including
@@ -437,7 +440,7 @@ public:
       const bool restored = SettingsStore::Save(previousSettings);
       settings_ = restored ? previousSettings : SettingsStore::Load();
       lastPersistedSettings_ = settings_;
-      SettingsStore::NotifySettingsChanged();
+      NotifySettingsChangedFromHost();
       BroadcastRefreshToWindows();
       MessageBoxW(hwndHost_,
                   restored ? L"Suborno could not save the selected layout. "
@@ -454,7 +457,7 @@ public:
 
     settings_ = candidateSettings;
     lastPersistedSettings_ = candidateSettings;
-    SettingsStore::NotifySettingsChanged();
+    NotifySettingsChangedFromHost();
     BroadcastRefreshToWindows();
 
     // Layout switch on the single profile: HKCU + NotifySettingsChanged
@@ -479,7 +482,7 @@ public:
     const bool settingsRestored = SettingsStore::Save(previousSettings);
     settings_ = settingsRestored ? previousSettings : SettingsStore::Load();
     lastPersistedSettings_ = settings_;
-    SettingsStore::NotifySettingsChanged();
+    NotifySettingsChangedFromHost();
     BroadcastRefreshToWindows();
 
     const HRESULT profileRestoreResult =
@@ -636,7 +639,13 @@ private:
     }
   }
 
-  bool PersistAndSync() {
+  void NotifySettingsChangedFromHost() {
+    suppressSelfSettingsNotify_ = true;
+    SettingsStore::NotifySettingsChanged();
+    suppressSelfSettingsNotify_ = false;
+  }
+
+  bool PersistAndSync(bool suppressSelfNotify = false) {
     if (!SettingsStore::Save(settings_)) {
       // Save writes multiple registry values. A failure may leave a partial
       // snapshot, so restore the last known-good values in HKCU as well.
@@ -649,7 +658,11 @@ private:
         settings_ = SettingsStore::Load();
         lastPersistedSettings_ = settings_;
       }
-      SettingsStore::NotifySettingsChanged();
+      if (suppressSelfNotify) {
+        NotifySettingsChangedFromHost();
+      } else {
+        SettingsStore::NotifySettingsChanged();
+      }
       MessageBoxW(hwndHost_,
                   preferencesRestored ? L"Suborno could not save this preference. The previous "
                                         L"saved preferences were "
@@ -664,7 +677,11 @@ private:
     }
 
     lastPersistedSettings_ = settings_;
-    SettingsStore::NotifySettingsChanged();
+    if (suppressSelfNotify) {
+      NotifySettingsChangedFromHost();
+    } else {
+      SettingsStore::NotifySettingsChanged();
+    }
     lastForeground_ = nullptr;
     BroadcastRefreshToWindows();
     return true;
@@ -692,6 +709,10 @@ private:
     const std::wstring tip = std::wstring(L"Suborno IME - ") +
                              (settings_.imeEnabled ? L"Bangla" : L"English") + L" (" + layoutName +
                              L")";
+    if (tip == lastTrayTip_) {
+      return;
+    }
+    lastTrayTip_ = tip;
     wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &nid_);
   }
@@ -965,6 +986,9 @@ private:
       return DefWindowProcW(hwnd, msg, wParam, lParam);
 
     if (self->wmSettingsChanged_ != 0 && msg == self->wmSettingsChanged_) {
+      if (self->suppressSelfSettingsNotify_) {
+        return 0;
+      }
       self->settings_ = SettingsStore::Load();
       // Mode/layout may have changed (e.g. Ctrl+Alt+B in another app): let
       // the next foreground change reactivate even for a known window.
@@ -986,18 +1010,33 @@ private:
         // Focus event: only Explorer/SearchApp edit focus re-activates.
         DWORD pid = 0;
         GetWindowThreadProcessId(target, &pid);
-        HANDLE proc = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
-        std::array<wchar_t, MAX_PATH> image{};
-        DWORD size = static_cast<DWORD>(image.size());
-        const bool ok = proc && QueryFullProcessImageNameW(proc, 0, image.data(), &size);
-        if (proc)
-          CloseHandle(proc);
-        const std::wstring_view name =
-            ok ? std::wstring_view(image.data(), size) : std::wstring_view{};
-        const auto slash = name.find_last_of(L'\\');
-        const std::wstring_view base =
-            slash == std::wstring_view::npos ? name : name.substr(slash + 1);
-        if (base != L"explorer.exe" && base != L"SearchApp.exe")
+        // Focus events fire system-wide for every click; resolving the
+        // process image each time costs OpenProcess + query on the host
+        // UI thread. Cache the last PID's verdict briefly (focus bursts
+        // share a PID; the short TTL bounds PID-reuse staleness).
+        const ULONGLONG focusNow = GetTickCount64();
+        bool isExplorerOrSearch = false;
+        if (pid != 0 && pid == self->focusImageCachePid_ &&
+            focusNow - self->focusImageCacheTick_ < 2000) {
+          isExplorerOrSearch = self->focusImageCacheIsExplorer_;
+        } else {
+          HANDLE proc = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+          std::array<wchar_t, MAX_PATH> image{};
+          DWORD size = static_cast<DWORD>(image.size());
+          const bool ok = proc && QueryFullProcessImageNameW(proc, 0, image.data(), &size);
+          if (proc)
+            CloseHandle(proc);
+          const std::wstring_view name =
+              ok ? std::wstring_view(image.data(), size) : std::wstring_view{};
+          const auto slash = name.find_last_of(L'\\');
+          const std::wstring_view base =
+              slash == std::wstring_view::npos ? name : name.substr(slash + 1);
+          isExplorerOrSearch = base == L"explorer.exe" || base == L"SearchApp.exe";
+          self->focusImageCachePid_ = pid;
+          self->focusImageCacheIsExplorer_ = isExplorerOrSearch;
+          self->focusImageCacheTick_ = focusNow;
+        }
+        if (!isExplorerOrSearch)
           return 0;
         if (HWND root = GetAncestor(target, GA_ROOT))
           target = root;
@@ -1073,6 +1112,20 @@ private:
   std::size_t foregroundRetryIndex_ = 0;
   ULONGLONG lastForegroundActivationTick_ = 0;
   bool reactivatingForeground_ = false;
+  // SendNotifyMessageW(HWND_BROADCAST) also delivers synchronously to
+  // this host window. For host-initiated layout/toggle changes the host
+  // has already updated settings_, repainted its windows and runs the
+  // explicit TSF activation itself, so the self-delivery only repeated
+  // a full settings Load + BroadcastRefresh + foreground activation
+  // (one Top Bar click activated the profile 3-4 times: self-notify,
+  // explicit, watcher, retry). Suppress only that self-delivery;
+  // external notifications (TSF toggle, Layout Editor) still run the
+  // full handler, including its foreground reactivation.
+  bool suppressSelfSettingsNotify_ = false;
+  DWORD focusImageCachePid_ = 0;
+  bool focusImageCacheIsExplorer_ = false;
+  ULONGLONG focusImageCacheTick_ = 0;
+  std::wstring lastTrayTip_;
   NOTIFYICONDATAW nid_{};
   UINT wmSettingsChanged_ = 0;
   SettingsState settings_;
