@@ -809,8 +809,28 @@ bool IsOwnHostProcess() noexcept {
 // A background activation or a callback from the host is never user input.
 void ReportProfileObservation(UINT message) {
   const HWND window = GetForegroundWindow();
-  if (!window || GetWindowThreadProcessId(window, nullptr) != GetCurrentThreadId() ||
-      IsOwnHostProcess())
+  DWORD foregroundPid = 0;
+  const DWORD foregroundThread = window ? GetWindowThreadProcessId(window, &foregroundPid) : 0;
+  const bool ownHost = IsOwnHostProcess();
+  const bool accepted = window && foregroundThread == GetCurrentThreadId() && !ownHost;
+
+  // Opt-in only: these values identify the callback and the active window,
+  // not the typed text. They distinguish a dropped notification from one
+  // that reached the host but was rejected there.
+  if (!DiagnosticPath().empty()) {
+    char phase[256]{};
+    std::snprintf(phase, sizeof(phase),
+                  "profile-observation %s %s foregroundHwnd=%llu foregroundPid=%lu "
+                  "foregroundTid=%lu ownHost=%d",
+                  message == kSubornoEnglishObserved ? "English" : "Suborno",
+                  accepted ? "forward" : "discard",
+                  static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(window)),
+                  static_cast<unsigned long>(foregroundPid),
+                  static_cast<unsigned long>(foregroundThread), ownHost ? 1 : 0);
+    TraceTsfActivation(phase);
+    FlushTsfDiagnostics();
+  }
+  if (!accepted)
     return;
   if (const HWND host = FindWindowW(SUBORNO_HOST_CLASS, nullptr)) {
     const BOOL sent = PostMessageW(host, message, reinterpret_cast<WPARAM>(window),
@@ -818,8 +838,12 @@ void ReportProfileObservation(UINT message) {
     TraceTsfActivation(message == kSubornoEnglishObserved ? "observe English" : "observe Suborno",
                        sent ? S_OK : HRESULT_FROM_WIN32(GetLastError()));
     FlushTsfDiagnostics();
+  } else {
+    TraceTsfActivation("profile-observation host-not-found", HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+    FlushTsfDiagnostics();
   }
 }
+
 } // namespace
 
 STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClientId,
@@ -952,6 +976,8 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
   TraceTsfActivation("ActivateEx completed");
   if (!g_isImeEnabled.load())
     ReportProfileObservation(kSubornoBanglaObserved);
+  else
+    TraceTsfActivation("profile-observation Suborno suppressed: ActivateEx mode-on");
   // Evidence must be observable while this thread stays active and
   // focused: the buffer otherwise flushes only at 8 KiB, on focus loss,
   // or on Deactivate, so a ready-check polling the diagnostic file can
@@ -1551,6 +1577,8 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     ReloadSettings(true);
     if (!g_isImeEnabled.load())
       ReportProfileObservation(kSubornoBanglaObserved);
+    else
+      TraceTsfActivation("profile-observation Suborno suppressed: OnActivated mode-on");
     TraceActiveProfileIdentity("stage1 OnActivated");
     TraceKeyStage("stage1-3 OnActivated suborno-selected", nullptr, guidProfile.Data1,
                   g_isImeEnabled.load() ? "imeEnabled-true" : "imeEnabled-FALSE");

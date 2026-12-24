@@ -1006,12 +1006,17 @@ private:
     if (!source || !thread || GetWindowThreadProcessId(source, &pid) != thread ||
         pid == GetCurrentProcessId() || !IsWindowVisible(source) ||
         !suborno::tsf::IsCurrentObservation(now, posted, explicitChoiceTick_) ||
-        IsTransientShellWindow(source, pid, thread))
+        IsTransientShellWindow(source, pid, thread)) {
+      TraceWatcher(english ? L"english-observation-rejected" : L"suborno-observation-rejected",
+                   source, S_FALSE);
       return;
+    }
 
     if (english) {
-      if (!settings_.imeEnabled || pendingEnglish_ == source)
+      if (!settings_.imeEnabled || pendingEnglish_ == source) {
+        TraceWatcher(L"english-observation-duplicate-or-off", source, S_FALSE);
         return;
+      }
       // No permanent poll. Resolve even if the switcher returns focus
       // without emitting another foreground event.
       if (!SetTimer(hwndHost_, kDeliberateEnglishTimerId, 1500, nullptr)) {
@@ -1029,9 +1034,15 @@ private:
     }
     // A fresh app can inherit the default TIP while the user is in
     // English. Only learn a return after a confirmed external switch.
-    if (pendingEnglish_ || !externalEnglish_ || source != GetForegroundWindow() ||
-        source != englishWindow_ || thread != englishThread_)
+    if (pendingEnglish_) {
+      TraceWatcher(L"suborno-observation-pending-english", source, S_FALSE);
       return;
+    }
+    if (!externalEnglish_ || source != GetForegroundWindow() || source != englishWindow_ ||
+        thread != englishThread_) {
+      TraceWatcher(L"suborno-observation-no-matching-choice", source, S_FALSE);
+      return;
+    }
     settings_ = SettingsStore::Load();
     if (!settings_.imeEnabled) {
       settings_.imeEnabled = true;
