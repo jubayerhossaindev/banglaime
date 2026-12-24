@@ -2756,7 +2756,7 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 
     $arguments='-w new powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "'+$consoleScript+'" "'+$file+'"'
     $windowHandle=[IntPtr]::Zero
-    if(!$KeepCurrentProfile -and !$UseTopbar){Activate-Profile $p}
+    if(!$KeepCurrentProfile){Activate-Profile $p}
     $null=Start-Process -FilePath $TerminalExe -ArgumentList $arguments
     $windowProcessId = 0
     $until=[DateTime]::UtcNow.AddSeconds(30)
