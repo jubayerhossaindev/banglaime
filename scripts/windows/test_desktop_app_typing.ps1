@@ -793,16 +793,10 @@ function Write-CiDiagnosticSnapshot([string]$Stage) {
 }
 
 function Set-SubornoDefaultInputOverride {
-  # LOT_DEFAULT readback is not the effective fresh-thread default:
-  # without an override Windows derives it from the language list
-  # (en-US on CI), so fresh threads start on the US layout even when
-  # InstallLayoutOrTip/SetDefaultLayoutOrTip report Suborno default.
-  # Set-WinDefaultInputMethodOverride is the documented override.
-  Write-CiDiagnosticSnapshot "before-override"
-  try { Write-Host ("[DIAG] WinUserLanguageList: " + ((Get-WinUserLanguageList | ForEach-Object { $_.LanguageTag + "(" + ($_.InputMethodTips -join ",") + ")" }) -join " ")) } catch { Write-Host "[DIAG] Get-WinUserLanguageList failed: $($_.Exception.Message)" }
-  # Get-WinDefaultInputMethodOverride returns a WinKeyboardInfo object;
-  # its TIP string is the InputMethodTip property (Microsoft Learn).
-  # Stringifying the object yields only the type name, so extract it.
+  # Product proof: install provision / explicit Top Bar select must set
+  # the override itself. The test no longer sets it (that masked the
+  # real-PC empty-override bug); it only reads back and asserts.
+  Write-CiDiagnosticSnapshot "product-override-readback"
   $readOverrideTip = {
     $info = Get-WinDefaultInputMethodOverride
     if($null -eq $info) { return '' }
@@ -811,28 +805,12 @@ function Set-SubornoDefaultInputOverride {
     if($info.PSObject.Properties['InputMethodTips'] -and $info.InputMethodTips) { return [string](@($info.InputMethodTips)[0]) }
     return [string]$info
   }
-  try { Write-Host "[DIAG] DefaultInputMethodOverride before: $(& $readOverrideTip)" } catch { Write-Host "[DIAG] Get-WinDefaultInputMethodOverride failed: $($_.Exception.Message)" }
   $tip = '0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}'
-  # CI proof 2026-12-23: language list was en-US only; override readback
-  # passed yet fresh WordPad thread stayed 0x0409 and WM_INPUTLANGCHANGE-
-  # REQUEST timed out. A TIP whose language is absent from the user
-  # language list is not in the Win+Space cycle / fresh-thread default.
-  # Preserve every existing language; add bn-BD carrying only Suborno.
-  $langList = Get-WinUserLanguageList
-  $bn = $langList | Where-Object { $_.LanguageTag -eq 'bn-BD' } | Select-Object -First 1
-  if(-not $bn) { $langList.Add('bn-BD'); $bn = $langList | Where-Object { $_.LanguageTag -eq 'bn-BD' } | Select-Object -First 1 }
-  if($bn) {
-    $bn.InputMethodTips.Clear()
-    $bn.InputMethodTips.Add($tip)
-    Set-WinUserLanguageList $langList -Force
-  }
-  try { Write-Host ("[DIAG] WinUserLanguageList after bn-BD: " + ((Get-WinUserLanguageList | ForEach-Object { $_.LanguageTag + "(" + ($_.InputMethodTips -join ",") + ")" }) -join " ")) } catch { Write-Host "[DIAG] Get-WinUserLanguageList after failed: $($_.Exception.Message)" }
-  Set-WinDefaultInputMethodOverride -InputTip $tip
-  $after = & $readOverrideTip
-  Write-Host "[DIAG] DefaultInputMethodOverride after: $after"
-  Write-CiDiagnosticSnapshot "after-override"
-  if($after -cne $tip) { throw "Default input method override readback mismatch: expected $tip got $after" }
-  $report.Add("[PASS] Default input method override is Suborno 0x0845 (fresh-thread effective default).")
+  $deadline=[DateTime]::UtcNow.AddSeconds(15); $after=''
+  do { $after=& $readOverrideTip; if($after -ceq $tip){break}; Start-Sleep -Milliseconds 500 } while([DateTime]::UtcNow -lt $deadline)
+  Write-Host "[DIAG] DefaultInputMethodOverride product readback: $after"
+  if($after -cne $tip) { throw "Product default input method override readback mismatch: expected $tip got $after" }
+  $report.Add("[PASS] Product set default input method override to Suborno 0x0845 (readback proof).")
 }
 
 function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
@@ -2540,6 +2518,7 @@ function Test-VSCode(
       if(!$KeepCurrentProfile){Activate-Profile $p}
       Write-TopbarProgress "VS Code: $($p.Name) layout selected on the single Suborno profile; waiting for target ActivateEx evidence."
       Wait-TargetBanglaReady $window "VS Code" $(if($KeepCurrentProfile){$null}else{$p}) -NoClick
+      Write-Host "[E2E] VS Code first-key evidence layout=$($p.Name) targetPid=$($window.Id) diagLines=$(@(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue).Count)"
       Write-TopbarProgress "VS Code: $($p.Name) target Bangla-ready; sending real keys."
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)

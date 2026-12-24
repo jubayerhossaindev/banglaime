@@ -954,15 +954,133 @@ bool ReadVarint(const std::byte *data, std::size_t size, std::size_t &offset,
                 std::uint64_t &value) {
   value = 0;
   unsigned int shift = 0;
-  while (offset < size && shift < 64U) {
+  while (offset < size) {
     const auto byte = static_cast<unsigned char>(data[offset++]);
-    value |= static_cast<std::uint64_t>(byte & 0x7fU) << shift;
+    const std::uint64_t bits = byte & 0x7fU;
+    // A crafted varint must not shift past the value width (undefined)
+    // or silently drop high bits into a small, plausible length.
+    if (shift >= 64U || bits > (std::numeric_limits<std::uint64_t>::max() >> shift)) {
+      return false;
+    }
+    value |= bits << shift;
     if ((byte & 0x80U) == 0U) {
       return true;
     }
     shift += 7U;
   }
   return false;
+}
+
+// Proves every structure the mapped readers trust, so a pack with a
+// valid checksum but crafted contents is rejected at load instead of
+// reading out of bounds on the keystroke path: terminal ranges must
+// partition the entries, entry pool indices must exist, the
+// double-array parent links must be consistent, acyclic and no deeper
+// than a Roman key (64), and the front-coded pool must decode exactly
+// to the end of the body with block offsets at the block starts.
+bool ValidLexiconPackBody(const std::byte *data, std::size_t bodySize, std::uint32_t entryCount,
+                          std::uint32_t nodeCount, std::uint32_t poolCount,
+                          std::uint32_t terminalCount, std::size_t nodesOffset,
+                          std::size_t terminalsOffset, std::size_t entriesOffset,
+                          std::size_t poolBlocksOffset, std::size_t poolOffset) {
+  if (nodeCount == 0 || terminalCount > entryCount || (entryCount == 0) != (terminalCount == 0) ||
+      (entryCount == 0) != (poolCount == 0)) {
+    return false;
+  }
+  const auto baseAt = [&](std::uint32_t node) {
+    return ReadI32(data, nodesOffset + (static_cast<std::size_t>(node) * 8));
+  };
+  const auto checkAt = [&](std::uint32_t node) {
+    return ReadI32(data, nodesOffset + (static_cast<std::size_t>(node) * 8) + 4);
+  };
+  if (checkAt(0) != -2 || baseAt(0) < 0) {
+    return false;
+  }
+  std::vector<std::int32_t> depth(nodeCount, -1);
+  depth[0] = 0;
+  for (std::uint32_t node = 1; node < nodeCount; ++node) {
+    const std::int32_t parent = checkAt(node);
+    if (parent == -1) {
+      if (baseAt(node) != 0) {
+        return false; // unoccupied slots carry no transitions
+      }
+      continue;
+    }
+    if (parent < 0 || std::cmp_greater_equal(parent, nodeCount) || baseAt(node) < 0 ||
+        (parent != 0 && checkAt(static_cast<std::uint32_t>(parent)) == -1)) {
+      return false;
+    }
+    const std::int32_t parentBase = baseAt(static_cast<std::uint32_t>(parent));
+    const std::int64_t code = static_cast<std::int64_t>(node) - parentBase;
+    if (parentBase <= 0 || code < 1 || code > 28) {
+      return false; // the parent must actually transition to this node
+    }
+  }
+  for (std::uint32_t node = 1; node < nodeCount; ++node) {
+    if (checkAt(node) == -1 || depth[node] >= 0) {
+      continue;
+    }
+    // Walk to the root (or a node of known depth). A parent cycle or a
+    // chain deeper than any Roman key never arrives within 64 steps.
+    std::vector<std::uint32_t> path;
+    std::uint32_t at = node;
+    while (depth[at] < 0) {
+      path.push_back(at);
+      if (path.size() > 64) {
+        return false;
+      }
+      at = static_cast<std::uint32_t>(checkAt(at));
+    }
+    std::int32_t atDepth = depth[at];
+    for (const std::uint32_t node : std::ranges::reverse_view(path)) {
+      depth[node] = ++atDepth;
+      if (atDepth > 64) {
+        return false;
+      }
+    }
+  }
+  std::uint32_t previousNode = 0;
+  std::uint32_t previousStart = 0;
+  for (std::uint32_t i = 0; i < terminalCount; ++i) {
+    const std::uint32_t node = ReadU32(data, terminalsOffset + (static_cast<std::size_t>(i) * 8));
+    const std::uint32_t start =
+        ReadU32(data, terminalsOffset + (static_cast<std::size_t>(i) * 8) + 4);
+    // Sorted by node, every terminal owns at least one entry, and the
+    // ranges together cover [0, entryCount) exactly.
+    if (node == 0 || node >= nodeCount || checkAt(node) == -1 ||
+        (i > 0 && (node <= previousNode || start <= previousStart)) || (i == 0 && start != 0) ||
+        start >= entryCount) {
+      return false;
+    }
+    previousNode = node;
+    previousStart = start;
+  }
+  for (std::uint32_t i = 0; i < entryCount; ++i) {
+    const std::uint32_t packed = ReadU32(data, entriesOffset + (static_cast<std::size_t>(i) * 4U));
+    if ((packed & 0xffffffU) >= poolCount) {
+      return false;
+    }
+  }
+  std::size_t offset = poolOffset;
+  std::uint64_t previousSize = 0;
+  for (std::uint32_t i = 0; i < poolCount; ++i) {
+    if (i % kPoolBlockSize == 0) {
+      if (ReadU32(data, poolBlocksOffset + ((i / kPoolBlockSize) * 4ULL)) != offset - poolOffset) {
+        return false;
+      }
+      previousSize = 0;
+    }
+    std::uint64_t shared = 0;
+    std::uint64_t suffix = 0;
+    if (!ReadVarint(data, bodySize, offset, shared) ||
+        !ReadVarint(data, bodySize, offset, suffix) || shared > previousSize ||
+        (i % kPoolBlockSize == 0 && shared != 0) || suffix > bodySize - offset) {
+      return false;
+    }
+    offset += static_cast<std::size_t>(suffix);
+    previousSize = shared + suffix;
+  }
+  return offset == bodySize;
 }
 
 // Roman key alphabet codes 1..28 (0 is never a transition).
@@ -1087,10 +1205,15 @@ std::vector<LexiconEntry> SuggestionEngine::Entries() const {
         const std::uint32_t packed =
             ReadU32(mapped->data, mapped->entriesOffset + (static_cast<std::size_t>(i) * 4U));
         const double score = static_cast<double>(packed >> 24U) / 255.0 * mapped->maxScore;
+        // Saturate instead of casting an out-of-range double (undefined
+        // behaviour) if a future pack ever carries a larger maxScore.
+        const double frequency =
+            std::min(std::expm1(score) + 1.0,
+                     static_cast<double>(std::numeric_limits<std::uint32_t>::max()));
         entries.push_back(LexiconEntry{
             .roman = frame.roman,
             .bangla = MappedPoolString(*mapped, packed & 0xffffffU),
-            .frequency = static_cast<std::uint32_t>(std::expm1(score)) + 1,
+            .frequency = static_cast<std::uint32_t>(frequency),
         });
       }
     }
@@ -1361,7 +1484,15 @@ bool SuggestionEngine::LoadLexiconPack(std::span<const std::byte> pack,
       mapped->poolBlocksOffset != mapped->entriesOffset + (mapped->entryCount * 4ULL) ||
       mapped->poolOffset != mapped->poolBlocksOffset + (blockCount * 4ULL) ||
       mapped->poolOffset > bodySize || !std::isfinite(mapped->maxScore) ||
-      mapped->maxScore <= 0.0F) {
+      mapped->maxScore <= 0.0F ||
+      // The builder's maxScore is log1p of a uint32 frequency; anything
+      // larger makes Entries() cast an out-of-range expm1 (undefined).
+      mapped->maxScore >
+          static_cast<float>(FrequencyScore(std::numeric_limits<std::uint32_t>::max())) ||
+      !ValidLexiconPackBody(data, bodySize, mapped->entryCount, mapped->nodeCount,
+                            mapped->poolCount, mapped->terminalCount, mapped->nodesOffset,
+                            mapped->terminalsOffset, mapped->entriesOffset,
+                            mapped->poolBlocksOffset, mapped->poolOffset)) {
     return false;
   }
   const std::unique_lock lock(gate_);
@@ -1391,9 +1522,9 @@ std::string SuggestionEngine::MappedPoolString(const MappedLexicon &mapped,
   for (std::size_t i = block * kPoolBlockSize; i <= poolIndex; ++i) {
     std::uint64_t shared = 0;
     std::uint64_t suffix = 0;
-    if (!ReadVarint(mapped.data, bodySize, offset, shared) ||
+    if (offset > bodySize || !ReadVarint(mapped.data, bodySize, offset, shared) ||
         !ReadVarint(mapped.data, bodySize, offset, suffix) || shared > current.size() ||
-        offset + suffix > bodySize) {
+        suffix > bodySize - offset) {
       return {};
     }
     current.resize(static_cast<std::size_t>(shared));

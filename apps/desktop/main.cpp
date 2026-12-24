@@ -958,6 +958,16 @@ private:
                    isFocus ? 1 : 0);
   }
 
+  static bool ProcessAlive(unsigned long pid) noexcept {
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process)
+      return false;
+    DWORD code = 0;
+    const bool alive = GetExitCodeProcess(process, &code) != FALSE && code == STILL_ACTIVE;
+    CloseHandle(process);
+    return alive;
+  }
+
   void CheckDeliberateEnglishChoice() {
     const HWND foreground = GetForegroundWindow();
     if (!foreground) {
@@ -1018,6 +1028,30 @@ private:
         TraceWatcher(L"pending-english-timer-same-pid", foreground, S_FALSE);
         lastForeground_ = nullptr;
         return;
+      }
+    }
+    {
+      unsigned long pendingPid = 0;
+      unsigned long pendingTick = 0;
+      if (SettingsStore::ReadPendingEnglishChoice(pendingPid, pendingTick) &&
+          pendingPid != GetCurrentProcessId()) {
+        const unsigned long ageMs = static_cast<unsigned long>(GetTickCount64()) - pendingTick;
+        if (!ProcessAlive(pendingPid)) {
+          SettingsStore::ClearPendingEnglishChoice();
+          TraceWatcher(L"pending-english-dead-process-cancel", foreground, S_FALSE);
+        } else if (ageMs >= 1500 && ageMs < 10000) {
+          // Foreground is the switcher/other window but the deactivated
+          // app is alive: user switched input inside it (CI race:
+          // other-pid foreground cleared the pending choice).
+          SettingsStore::ClearPendingEnglishChoice();
+          settings_ = persisted;
+          settings_.imeEnabled = false;
+          if (SettingsStore::Save(settings_))
+            SettingsStore::NotifySettingsChanged();
+          TraceWatcher(L"pending-english-timer-alive-other-fg", foreground, S_FALSE);
+          lastForeground_ = nullptr;
+          return;
+        }
       }
     }
     const LANGID langId = LOWORD(reinterpret_cast<uintptr_t>(GetKeyboardLayout(threadId)));
@@ -1081,6 +1115,10 @@ private:
           // retry (a closed window's retry carries the same pid). The
           // deliberate-English timer resolves same-pid foreground.
           TraceWatcher(L"pending-english-retry-hold", foreground, S_FALSE);
+          return;
+        }
+        if (pendingPid != processId && ageMs < 1500 && ProcessAlive(pendingPid)) {
+          TraceWatcher(L"pending-english-other-fg-hold", foreground, S_FALSE);
           return;
         }
         SettingsStore::ClearPendingEnglishChoice();

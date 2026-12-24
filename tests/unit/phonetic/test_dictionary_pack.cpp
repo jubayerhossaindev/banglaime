@@ -5,6 +5,7 @@
 #include "test_framework.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -44,6 +45,33 @@ void ExpectFixtureAnswers(AutoCorrectDictionary &dictionary) {
   const std::vector<std::string> prefix = dictionary.FindKeysWithPrefix("ama", 10);
   EXPECT_EQ(prefix.size(), std::size_t{1});
   EXPECT_EQ(prefix.front(), "amader");
+}
+
+// Crafted-pack helpers: patch a little-endian u32, then re-seal the
+// FNV-1a trailer so only the structural validation can reject it.
+std::uint32_t PackU32(const std::string &pack, std::size_t offset) {
+  std::uint32_t value = 0;
+  for (unsigned int i = 0; i < 4U; ++i) {
+    value |= static_cast<std::uint32_t>(static_cast<unsigned char>(pack[offset + i])) << (8U * i);
+  }
+  return value;
+}
+
+void PatchPackU32(std::string &pack, std::size_t offset, std::uint32_t value) {
+  for (unsigned int i = 0; i < 4U; ++i) {
+    pack[offset + i] = static_cast<char>((value >> (8U * i)) & 0xffU);
+  }
+}
+
+void ResealPack(std::string &pack) {
+  std::uint64_t hash = 1469598103934665603ULL;
+  for (std::size_t i = 0; i + 8 < pack.size(); ++i) {
+    hash ^= static_cast<unsigned char>(pack[i]);
+    hash *= 1099511628211ULL;
+  }
+  for (unsigned int i = 0; i < 8U; ++i) {
+    pack[pack.size() - 8 + i] = static_cast<char>((hash >> (8U * i)) & 0xffU);
+  }
 }
 
 } // namespace
@@ -300,4 +328,54 @@ SUBORNO_TEST(DictionaryPack, DuplicateAndWeightDifferential) {
   std::string output;
   EXPECT_TRUE(fromSbd.ResolveAutoCorrect("win", output, true)); // literal
   EXPECT_EQ(output, "win");
+}
+
+SUBORNO_TEST(DictionaryPack, CraftedPackTerminalAndEntryRangesRejected) {
+  const std::string pack = AutoCorrectDictionary::BuildPack(Fixture());
+  AutoCorrectDictionary dictionary;
+  EXPECT_TRUE(dictionary.LoadFromPackBytes(pack));
+
+  const std::uint32_t entryCount = PackU32(pack, 12);
+  const std::uint32_t nodeCount = PackU32(pack, 16);
+  const std::uint32_t poolCount = PackU32(pack, 20);
+  const std::size_t terminalsOffset = PackU32(pack, 32);
+  const std::size_t entriesOffset = PackU32(pack, 36);
+
+  // Terminal naming an entry past the entries section was an
+  // out-of-bounds read in PackLookup.
+  std::string crafted = pack;
+  PatchPackU32(crafted, terminalsOffset + 4, entryCount + 1000);
+  ResealPack(crafted);
+  EXPECT_FALSE(dictionary.LoadFromPackBytes(crafted));
+
+  // Terminal naming a node outside the double array, and a duplicate
+  // terminal node breaking the sorted contract of the binary search.
+  crafted = pack;
+  PatchPackU32(crafted, terminalsOffset, nodeCount + 5);
+  ResealPack(crafted);
+  EXPECT_FALSE(dictionary.LoadFromPackBytes(crafted));
+  crafted = pack;
+  PatchPackU32(crafted, terminalsOffset + 8, PackU32(pack, terminalsOffset));
+  ResealPack(crafted);
+  EXPECT_FALSE(dictionary.LoadFromPackBytes(crafted));
+
+  // Entry value naming a pool string that does not exist.
+  crafted = pack;
+  PatchPackU32(crafted, entriesOffset + 4, poolCount);
+  ResealPack(crafted);
+  EXPECT_FALSE(dictionary.LoadFromPackBytes(crafted));
+
+  // A zero-node pack: the walk would read node 0 out of the next
+  // section. Header offsets are kept arithmetically consistent.
+  crafted = AutoCorrectDictionary::BuildPack({});
+  PatchPackU32(crafted, 16, 0);  // nodeCount
+  PatchPackU32(crafted, 32, 64); // terminalsOffset
+  PatchPackU32(crafted, 36, 64); // entriesOffset
+  PatchPackU32(crafted, 40, 64); // poolBlocksOffset
+  PatchPackU32(crafted, 44, 64); // poolOffset
+  ResealPack(crafted);
+  EXPECT_FALSE(dictionary.LoadFromPackBytes(crafted));
+
+  // The last valid dictionary survives every rejected pack.
+  ExpectFixtureAnswers(dictionary);
 }

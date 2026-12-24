@@ -541,6 +541,63 @@ bool CapturePreviousDefaultInputMethod(const std::vector<LayoutOrTipProfile> &pr
 
 } // namespace
 
+constexpr wchar_t kPreviousDefaultOverride[] = L"PreviousDefaultInputMethodOverride";
+constexpr wchar_t kPreviousDefaultOverrideAbsent[] = L"PreviousDefaultInputMethodOverrideAbsent";
+constexpr wchar_t kSubornoOverrideTip[] =
+    L"0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";
+
+std::wstring ReadDefaultInputMethodOverride() noexcept {
+  std::array<wchar_t, 192> value{};
+  DWORD bytes = static_cast<DWORD>(value.size() * sizeof(wchar_t));
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\International\\User Profile",
+                   L"InputMethodOverride", RRF_RT_REG_SZ, nullptr, value.data(),
+                   &bytes) != ERROR_SUCCESS) {
+    return {};
+  }
+  value.back() = L'\0';
+  return value.data();
+}
+
+// Product (install provision + explicit Top Bar select) sets the
+// documented default-input-method override, capturing the previous
+// value once for uninstall restore. Readback is the proof; a registry
+// write success alone is not acceptance.
+bool EnsureDefaultInputMethodOverride() noexcept {
+  const std::wstring current = ReadDefaultInputMethodOverride();
+  if (_wcsicmp(current.c_str(), kSubornoOverrideTip) == 0) {
+    return true;
+  }
+  HKEY key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, nullptr, 0, KEY_READ | KEY_WRITE,
+                      nullptr, &key, nullptr) == ERROR_SUCCESS) {
+    DWORD type = 0;
+    DWORD bytes = 0;
+    const bool captured = RegQueryValueExW(key, kPreviousDefaultOverride, nullptr, &type, nullptr,
+                                           &bytes) == ERROR_SUCCESS ||
+                          RegQueryValueExW(key, kPreviousDefaultOverrideAbsent, nullptr, &type,
+                                           nullptr, &bytes) == ERROR_SUCCESS;
+    if (!captured) {
+      if (current.empty()) {
+        const DWORD absent = 1;
+        RegSetValueExW(key, kPreviousDefaultOverrideAbsent, 0, REG_DWORD,
+                       reinterpret_cast<const BYTE *>(&absent), sizeof(absent));
+      } else {
+        RegSetValueExW(key, kPreviousDefaultOverride, 0, REG_SZ,
+                       reinterpret_cast<const BYTE *>(current.c_str()),
+                       static_cast<DWORD>((current.size() + 1) * sizeof(wchar_t)));
+      }
+    }
+    RegCloseKey(key);
+  }
+  if (RegSetKeyValueW(HKEY_CURRENT_USER, L"Control Panel\\International\\User Profile",
+                      L"InputMethodOverride", REG_SZ, kSubornoOverrideTip,
+                      static_cast<DWORD>((wcslen(kSubornoOverrideTip) + 1) * sizeof(wchar_t))) !=
+      ERROR_SUCCESS) {
+    return false;
+  }
+  return _wcsicmp(ReadDefaultInputMethodOverride().c_str(), kSubornoOverrideTip) == 0;
+}
+
 bool EnsureSubornoIsDefaultTip(bool explicitUserAction, bool forceReinstall) noexcept {
   // Language-switch latency (real-PC report): foreground/layout paths call
   // this on every focus change, and each call loaded input.dll and
@@ -604,7 +661,7 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction, bool forceReinstall) noe
   // single-item install + set-default is idempotent. Automatic paths
   // keep the state-aware no-op above (no rewrite on focus changes, and
   // a deliberate later user default is respected via the marker).
-  if (isDefault && !forceReinstall) {
+  if (isDefault && !explicitUserAction && !forceReinstall) {
     // Fast path (layout switch): enumeration already proves Suborno is
     // the default TIP, so reinstalling it and polling the asynchronous
     // readback only adds latency. Record the verified state exactly as
@@ -612,6 +669,11 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction, bool forceReinstall) noe
     const DWORD configured = kDefaultTipConfiguredGeneration;
     RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured", REG_DWORD,
                     &configured, sizeof(configured));
+    if (!EnsureDefaultInputMethodOverride()) {
+      RecordDefaultTipStep(DefaultTipStep::ReadbackNotDefault);
+      FreeLibrary(inputDll);
+      return false;
+    }
     RecordDefaultTipStep(DefaultTipStep::Ok);
     lastVerifiedDefaultTick.store(GetTickCount64(), std::memory_order_relaxed);
     FreeLibrary(inputDll);
@@ -753,6 +815,10 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction, bool forceReinstall) noe
         }
       }
     }
+  }
+  if (isDefault && !EnsureDefaultInputMethodOverride()) {
+    RecordDefaultTipStep(DefaultTipStep::ReadbackNotDefault);
+    isDefault = false;
   }
   if (isDefault) {
     // Record the current generation even when Suborno was already the

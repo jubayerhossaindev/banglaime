@@ -42,6 +42,13 @@ namespace {
 constexpr std::size_t kMaxSpecBytes = std::size_t{16} * 1024U * 1024U;
 constexpr std::size_t kMaxNodeDepth = 128U;
 constexpr std::size_t kMaxNodeCount = 500000U;
+// Execution bounds for one action run. State entry actions can shift
+// into another state whose entry actions shift back, so without a
+// bound a crafted spec loops forever on a single keystroke, growing
+// the frame stack without limit. Legitimate rules nest a handful of
+// frames (conditional nesting is already capped by kMaxNodeDepth).
+constexpr std::size_t kMaxRunFrames = 1024U;
+constexpr std::size_t kMaxRunInstructions = 1000000U;
 
 // Parses a whole-token decimal integer. Anything else (trailing junk, empty,
 // out of int range) yields the fallback instead of an error, matching the
@@ -867,6 +874,9 @@ struct RunFrame {
 // frame's pointers to its own scratch buffer, stay valid when nested frames
 // are pushed.
 void PushEntryFrame(std::deque<RunFrame> &stack, const Session &session) {
+  if (stack.size() >= kMaxRunFrames) {
+    return; // entry-action shift cycle: the state stands, entry is skipped
+  }
   const auto state = session.program->states.find(session.state);
   if (state == session.program->states.end()) {
     return;
@@ -885,7 +895,12 @@ void PushEntryFrame(std::deque<RunFrame> &stack, const Session &session) {
 }
 
 void RunFrameStack(std::deque<RunFrame> &stack, Session &session) {
+  std::size_t budget = kMaxRunInstructions;
   while (!stack.empty()) {
+    if (budget == 0) {
+      return; // shift cycle or runaway rule: stop, keep text so far
+    }
+    --budget;
     RunFrame &frame = stack.back();
     if (frame.next >= frame.actions->size()) {
       stack.pop_back();
@@ -938,6 +953,9 @@ void RunFrameStack(std::deque<RunFrame> &stack, Session &session) {
     } else if (const auto *conditional = std::get_if<Conditional>(&instruction.kind)) {
       for (const Conditional::Branch &branch : conditional->branches) {
         if (Holds(branch.condition, session)) {
+          if (stack.size() >= kMaxRunFrames) {
+            break;
+          }
           stack.push_back(RunFrame{
               .actions = &branch.body,
               .next = 0,
@@ -971,6 +989,47 @@ void RunActions(const InstructionList &actions, Session &session, std::u32string
       .scratchCursor = 0,
   });
   RunFrameStack(stack, session);
+}
+
+// A program Convert() can actually run: an "init" state exists (the
+// session starts there; without it every input was silently dropped)
+// and every shift names a defined state (shifting into an undefined
+// state dropped the rest of the input). Checked over map bindings,
+// state entry actions and state rules, conditional branches included.
+bool ProgramIsRunnable(const khipro_detail::Program &program) {
+  if (!program.states.contains("init")) {
+    return false;
+  }
+  std::vector<const InstructionList *> pending;
+  for (const auto &[name, bindings] : program.maps) {
+    (void)name;
+    for (const Binding &binding : bindings) {
+      pending.push_back(&binding.body);
+    }
+  }
+  for (const auto &[name, state] : program.states) {
+    (void)name;
+    pending.push_back(&state.onEntry);
+    for (const StateRule &rule : state.rules) {
+      pending.push_back(&rule.body);
+    }
+  }
+  while (!pending.empty()) {
+    const InstructionList *actions = pending.back();
+    pending.pop_back();
+    for (const Instruction &instruction : *actions) {
+      if (const auto *enter = std::get_if<EnterState>(&instruction.kind)) {
+        if (!program.states.contains(enter->state)) {
+          return false;
+        }
+      } else if (const auto *conditional = std::get_if<Conditional>(&instruction.kind)) {
+        for (const Conditional::Branch &branch : conditional->branches) {
+          pending.push_back(&branch.body);
+        }
+      }
+    }
+  }
+  return true;
 }
 
 // Length of the UTF-8 unit starting at `from`, judged by its lead byte and
@@ -1035,8 +1094,8 @@ bool KhiproEngine::LoadFromSpec(std::string_view specText) {
     auto candidate = std::make_shared<khipro_detail::Program>();
     Compiler compiler(scanner.Nodes(), *candidate);
     compiler.Compile(roots);
-    if (candidate->states.empty()) {
-      return false; // a program with no states converts nothing
+    if (!ProgramIsRunnable(*candidate)) {
+      return false; // no init state, or a shift into an undefined state
     }
     program_ = std::move(candidate);
     return true;

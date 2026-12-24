@@ -779,6 +779,8 @@ void ClearCapturedPreviousDefaultInputMethod() {
   HKEY key = nullptr;
   if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, KEY_WRITE, &key) == ERROR_SUCCESS) {
     RegDeleteValueW(key, L"PreviousDefaultInputMethod");
+    RegDeleteValueW(key, L"PreviousDefaultInputMethodOverride");
+    RegDeleteValueW(key, L"PreviousDefaultInputMethodOverrideAbsent");
     RegDeleteValueW(key, L"PreviousInputConfiguration");
     // Reinstall of the same version must run its one install-moment
     // session activation again.
@@ -856,6 +858,38 @@ DWORD RestoreDefaultInputMethod() {
                          setDefaultLayoutOrTip(kUsLayout, 0) != FALSE
                      ? TRUE
                      : FALSE;
+    }
+    {
+      // Restore captured default-input-method override only if it still
+      // points at Suborno (a later deliberate user choice is preserved).
+      std::array<wchar_t, 192> current{};
+      DWORD bytes = static_cast<DWORD>(current.size() * sizeof(wchar_t));
+      const bool isSubornoOverride =
+          RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\International\\User Profile",
+                       L"InputMethodOverride", RRF_RT_REG_SZ, nullptr, current.data(),
+                       &bytes) == ERROR_SUCCESS &&
+          _wcsicmp(current.data(), L"0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+                                   L"{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}") == 0;
+      if (isSubornoOverride) {
+        std::array<wchar_t, 192> previousOverride{};
+        DWORD prevBytes = static_cast<DWORD>(previousOverride.size() * sizeof(wchar_t));
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno",
+                         L"PreviousDefaultInputMethodOverride", RRF_RT_REG_SZ, nullptr,
+                         previousOverride.data(), &prevBytes) == ERROR_SUCCESS &&
+            previousOverride[0] != L'\0') {
+          RegSetKeyValueW(
+              HKEY_CURRENT_USER, L"Control Panel\\International\\User Profile",
+              L"InputMethodOverride", REG_SZ, previousOverride.data(),
+              static_cast<DWORD>((wcslen(previousOverride.data()) + 1) * sizeof(wchar_t)));
+        } else {
+          HKEY profileKey = nullptr;
+          if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\International\\User Profile", 0,
+                            KEY_WRITE, &profileKey) == ERROR_SUCCESS) {
+            RegDeleteValueW(profileKey, L"InputMethodOverride");
+            RegCloseKey(profileKey);
+          }
+        }
+      }
     }
     const BOOL disabled = installLayoutOrTip(kSubornoTip, kIlotUninstall);
     // Also disable any stale 0x0409 item from older builds.

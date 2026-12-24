@@ -1572,6 +1572,32 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
                     : -1LL);
   TraceTsfActivation(langPhase, S_OK, guidProfile.Data1);
   FlushTsfDiagnostics();
+  const GUID nullGuid{};
+  if (IsEqualCLSID(clsid, nullGuid) && IsEqualGUID(guidProfile, nullGuid)) {
+    // Documented language-change notification: identity is NULL, so
+    // re-query this thread's active profile instead of ignoring it.
+    ITfInputProcessorProfileMgr *manager = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_ITfInputProcessorProfileMgr,
+                                   reinterpret_cast<void **>(&manager))) &&
+        manager) {
+      TF_INPUTPROCESSORPROFILE active{};
+      const HRESULT hr = manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
+      manager->Release();
+      if (SUCCEEDED(hr)) {
+        const bool subornoActive = IsEqualCLSID(active.clsid, SubornoTSFCLSID) &&
+                                   IsEqualGUID(active.guidProfile, GuidProfileSuborno);
+        TraceTsfActivation(subornoActive ? "OnActivated NULL identity: Suborno active"
+                                         : "OnActivated NULL identity: other profile active",
+                           hr);
+        if (!subornoActive && !IsOwnHostProcess() && IsForegroundThread()) {
+          SettingsStore::WritePendingEnglishChoice(GetCurrentProcessId());
+        }
+      }
+    }
+    FlushTsfDiagnostics();
+    return S_OK;
+  }
   if (!IsEqualCLSID(clsid, SubornoTSFCLSID))
     return S_OK;
 

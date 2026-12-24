@@ -13,6 +13,7 @@
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -522,9 +523,16 @@ bool ReadVarint(std::string_view bytes, std::size_t limit, std::size_t &offset,
                 std::size_t &value) {
   value = 0;
   unsigned int shift = 0;
-  while (offset < limit && shift < 63U) {
+  while (offset < limit) {
     const auto byte = static_cast<unsigned char>(bytes[offset++]);
-    value |= static_cast<std::size_t>(byte & 0x7fU) << shift;
+    const std::size_t bits = byte & 0x7fU;
+    // A crafted varint must not shift past the value width (undefined
+    // on 32-bit size_t) or drop high bits into a plausible length.
+    if (shift >= sizeof(std::size_t) * 8U ||
+        bits > (std::numeric_limits<std::size_t>::max() >> shift)) {
+      return false;
+    }
+    value |= bits << shift;
     if ((byte & 0x80U) == 0) {
       return true;
     }
@@ -554,6 +562,87 @@ struct AcPackView {
   std::size_t poolOffset = 0;
   std::size_t bodySize = 0;
 };
+
+// Proves every structure the pack readers trust, so a pack with a
+// valid checksum but crafted contents is rejected at load instead of
+// reading out of bounds at lookup: terminal nodes are sorted, inside
+// the double array and name each entry exactly once, entry pool
+// indices exist, parent links match the transitions that reach them,
+// and the front-coded pool decodes exactly to the end of the body
+// with block offsets at the block starts.
+bool ValidAcPackBody(std::string_view pack, const AcPackView &view) {
+  if (view.nodeCount == 0 || (view.entryCount == 0) != (view.poolCount == 0)) {
+    return false;
+  }
+  const auto baseAt = [&](std::uint32_t node) {
+    return ReadI32(pack, view.nodesOffset + (static_cast<std::size_t>(node) * 8));
+  };
+  const auto checkAt = [&](std::uint32_t node) {
+    return ReadI32(pack, view.nodesOffset + (static_cast<std::size_t>(node) * 8) + 4);
+  };
+  if (checkAt(0) != -2 || baseAt(0) < 0) {
+    return false;
+  }
+  for (std::uint32_t node = 1; node < view.nodeCount; ++node) {
+    const std::int32_t parent = checkAt(node);
+    if (parent == -1) {
+      if (baseAt(node) != 0) {
+        return false; // unoccupied slots carry no transitions
+      }
+      continue;
+    }
+    if (parent < 0 || std::cmp_greater_equal(parent, view.nodeCount) || baseAt(node) < 0 ||
+        (parent != 0 && checkAt(static_cast<std::uint32_t>(parent)) == -1)) {
+      return false;
+    }
+    const std::int32_t parentBase = baseAt(static_cast<std::uint32_t>(parent));
+    const std::int64_t code = static_cast<std::int64_t>(node) - parentBase;
+    if (parentBase <= 0 || code < 1 || code > 256) {
+      return false; // the parent must actually transition to this node
+    }
+  }
+  std::vector<bool> entrySeen(view.entryCount, false);
+  std::uint32_t previousNode = 0;
+  for (std::uint32_t i = 0; i < view.terminalCount; ++i) {
+    const std::uint32_t node =
+        ReadU32(pack, view.terminalsOffset + (static_cast<std::size_t>(i) * 8));
+    const std::uint32_t entry =
+        ReadU32(pack, view.terminalsOffset + (static_cast<std::size_t>(i) * 8) + 4);
+    if (node >= view.nodeCount || (node != 0 && checkAt(node) == -1) ||
+        (i > 0 && node <= previousNode) || entry >= view.entryCount || entrySeen[entry]) {
+      return false;
+    }
+    entrySeen[entry] = true;
+    previousNode = node;
+  }
+  for (std::uint32_t i = 0; i < view.entryCount; ++i) {
+    const std::size_t at = view.entriesOffset + (static_cast<std::size_t>(i) * 8);
+    if (ReadU32(pack, at) >= view.poolCount || ReadU32(pack, at + 4) >= view.poolCount) {
+      return false;
+    }
+  }
+  std::size_t offset = view.poolOffset;
+  std::size_t previousSize = 0;
+  for (std::uint32_t i = 0; i < view.poolCount; ++i) {
+    if (i % kAcPoolBlockSize == 0) {
+      if (ReadU32(pack, view.poolBlocksOffset + ((i / kAcPoolBlockSize) * 4ULL)) !=
+          offset - view.poolOffset) {
+        return false;
+      }
+      previousSize = 0;
+    }
+    std::size_t shared = 0;
+    std::size_t suffix = 0;
+    if (!ReadVarint(pack, view.bodySize, offset, shared) ||
+        !ReadVarint(pack, view.bodySize, offset, suffix) || shared > previousSize ||
+        (i % kAcPoolBlockSize == 0 && shared != 0) || suffix > view.bodySize - offset) {
+      return false;
+    }
+    offset += suffix;
+    previousSize = shared + suffix;
+  }
+  return offset == view.bodySize;
+}
 
 // Validates magic, version, section arithmetic and checksum. Every
 // offset the readers later trust is proven inside the body here.
@@ -588,7 +677,7 @@ std::optional<AcPackView> ParseAcPack(std::string_view pack) {
       view.entriesOffset != view.terminalsOffset + (view.terminalCount * 8ULL) ||
       view.poolBlocksOffset != view.entriesOffset + (view.entryCount * 8ULL) ||
       view.poolOffset != view.poolBlocksOffset + (blockCount * 4ULL) ||
-      view.poolOffset > view.bodySize) {
+      view.poolOffset > view.bodySize || !ValidAcPackBody(pack, view)) {
     return std::nullopt;
   }
   return view;
@@ -604,9 +693,9 @@ std::string AcPoolString(std::string_view pack, const AcPackView &view, std::uin
   for (std::size_t i = block * kAcPoolBlockSize; i <= poolIndex; ++i) {
     std::size_t shared = 0;
     std::size_t suffix = 0;
-    if (!ReadVarint(pack, view.bodySize, offset, shared) ||
+    if (offset > view.bodySize || !ReadVarint(pack, view.bodySize, offset, shared) ||
         !ReadVarint(pack, view.bodySize, offset, suffix) || shared > current.size() ||
-        offset + suffix > view.bodySize) {
+        suffix > view.bodySize - offset) {
       return {};
     }
     current.resize(shared);

@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -35,6 +37,33 @@ void MakeEngine(SuggestionEngine &engine) {
 bool Contains(const std::vector<Suggestion> &suggestions, const std::string &text) {
   return std::ranges::any_of(suggestions,
                              [&text](const Suggestion &item) { return item.text == text; });
+}
+
+// Crafted-pack helpers: patch a little-endian u32, then re-seal the
+// FNV-1a trailer so only the structural validation can reject it.
+std::uint32_t PackU32(const std::string &pack, std::size_t offset) {
+  std::uint32_t value = 0;
+  for (unsigned int i = 0; i < 4U; ++i) {
+    value |= static_cast<std::uint32_t>(static_cast<unsigned char>(pack[offset + i])) << (8U * i);
+  }
+  return value;
+}
+
+void PatchPackU32(std::string &pack, std::size_t offset, std::uint32_t value) {
+  for (unsigned int i = 0; i < 4U; ++i) {
+    pack[offset + i] = static_cast<char>((value >> (8U * i)) & 0xffU);
+  }
+}
+
+void ResealPack(std::string &pack) {
+  std::uint64_t hash = 1469598103934665603ULL;
+  for (std::size_t i = 0; i + 8 < pack.size(); ++i) {
+    hash ^= static_cast<unsigned char>(pack[i]);
+    hash *= 1099511628211ULL;
+  }
+  for (unsigned int i = 0; i < 8U; ++i) {
+    pack[pack.size() - 8 + i] = static_cast<char>((hash >> (8U * i)) & 0xffU);
+  }
 }
 
 } // namespace
@@ -281,4 +310,84 @@ SUBORNO_TEST(SuggestionEngine, MappedPackQueriesMatchInMemory) {
   EXPECT_EQ(mapped.Entries().size(), engine.LexiconSize());
   // Serialising a mapped lexicon returns the pack unchanged.
   EXPECT_EQ(mapped.SerializeLexiconPack(), pack);
+}
+
+SUBORNO_TEST(SuggestionEngine, CraftedPackTerminalAndEntryRangesRejected) {
+  SuggestionEngine engine;
+  MakeEngine(engine);
+  const std::string pack = engine.SerializeLexiconPack();
+  SuggestionEngine restored;
+  EXPECT_TRUE(restored.LoadLexiconPack(pack));
+
+  const std::uint32_t entryCount = PackU32(pack, 12);
+  const std::uint32_t nodeCount = PackU32(pack, 16);
+  const std::uint32_t poolCount = PackU32(pack, 20);
+  const std::uint32_t terminalCount = PackU32(pack, 24);
+  const std::size_t terminalsOffset = PackU32(pack, 32);
+  const std::size_t entriesOffset = PackU32(pack, 36);
+  EXPECT_TRUE(terminalCount > 1);
+
+  // Last terminal's entry range running past the entries section was
+  // an out-of-bounds read in MappedTerminalSuggestions/Entries.
+  std::string crafted = pack;
+  PatchPackU32(crafted, terminalsOffset + ((terminalCount - 1) * 8ULL) + 4, entryCount + 1000);
+  ResealPack(crafted);
+  EXPECT_FALSE(restored.LoadLexiconPack(crafted));
+
+  // Terminal naming a node outside the double array.
+  crafted = pack;
+  PatchPackU32(crafted, terminalsOffset + ((terminalCount - 1) * 8ULL), nodeCount + 5);
+  ResealPack(crafted);
+  EXPECT_FALSE(restored.LoadLexiconPack(crafted));
+
+  // Duplicate terminal node breaks the sorted-by-node contract the
+  // binary search relies on.
+  crafted = pack;
+  PatchPackU32(crafted, terminalsOffset + 8, PackU32(pack, terminalsOffset));
+  ResealPack(crafted);
+  EXPECT_FALSE(restored.LoadLexiconPack(crafted));
+
+  // Entry naming a pool string that does not exist.
+  crafted = pack;
+  const std::uint32_t packed = PackU32(pack, entriesOffset);
+  PatchPackU32(crafted, entriesOffset, (packed & 0xff000000U) | poolCount);
+  ResealPack(crafted);
+  EXPECT_FALSE(restored.LoadLexiconPack(crafted));
+
+  // The last valid lexicon survives every rejected pack.
+  EXPECT_EQ(restored.LexiconSize(), engine.LexiconSize());
+  EXPECT_EQ(restored.Correct("ami", 6).front().text, "আমি");
+  EXPECT_EQ(restored.Entries().size(), engine.LexiconSize());
+}
+
+SUBORNO_TEST(SuggestionEngine, CraftedPackCycleAndHugeMaxScoreRejected) {
+  SuggestionEngine engine;
+  MakeEngine(engine);
+  const std::string pack = engine.SerializeLexiconPack();
+  SuggestionEngine restored;
+  EXPECT_TRUE(restored.LoadLexiconPack(pack));
+
+  const std::size_t nodesOffset = PackU32(pack, 28);
+  const std::size_t terminalsOffset = PackU32(pack, 32);
+  const std::uint32_t terminalNode = PackU32(pack, terminalsOffset);
+
+  // Self-parented terminal node: base makes code 1 land on itself and
+  // check names itself, a parent cycle Entries() must never walk.
+  std::string crafted = pack;
+  PatchPackU32(crafted, nodesOffset + (terminalNode * 8ULL), terminalNode - 1);
+  PatchPackU32(crafted, nodesOffset + (terminalNode * 8ULL) + 4, terminalNode);
+  ResealPack(crafted);
+  EXPECT_FALSE(restored.LoadLexiconPack(crafted));
+
+  // maxScore far beyond log1p(uint32 max) made Entries() cast an
+  // out-of-range expm1 to uint32 (undefined behaviour).
+  crafted = pack;
+  const float huge = 1.0e30F;
+  std::uint32_t hugeBits = 0;
+  std::memcpy(&hugeBits, &huge, 4);
+  PatchPackU32(crafted, 48, hugeBits);
+  ResealPack(crafted);
+  EXPECT_FALSE(restored.LoadLexiconPack(crafted));
+
+  EXPECT_EQ(restored.Entries().size(), engine.LexiconSize());
 }
