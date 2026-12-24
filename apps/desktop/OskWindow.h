@@ -50,7 +50,11 @@ private:
 
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
   void OnPaint(HWND hwnd);
-  void OnDpiChanged(UINT newDpi);
+  void OnDpiChanged(UINT newDpi, const RECT *suggested);
+  // Rect at (x, y) fitted into workArea, first reducing the effective
+  // scalePercent_ (never desiredScalePercent_) until the whole
+  // keyboard fits, so no key column is clipped off-screen.
+  RECT FittedRect(const RECT &workArea, int x, int y);
   static std::vector<std::vector<KeyDef>> BuildKeyRows();
   void RebuildLayout();
   void RebuildFonts();
@@ -78,7 +82,8 @@ private:
   IAppController *controller_ = nullptr;
   HWND hwnd_ = nullptr;
   UINT dpi_ = 96;
-  int scalePercent_ = 100;
+  int scalePercent_ = 100;        // effective, work-area-capped
+  int desiredScalePercent_ = 100; // user-chosen via +/- buttons
   int width_ = 740;
   int height_ = 300;
 

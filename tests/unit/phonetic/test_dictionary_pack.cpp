@@ -9,11 +9,17 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <limits>
 #include <span>
 #include <string>
 #include <system_error>
 #include <unordered_map>
+#include <utility>
 #include <vector>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 // autocorrect.tsv is the source of truth, dictc compiles it to the sorted
 // .sbd runtime form, and the SUBAC001 double-array pack remains a
@@ -378,4 +384,74 @@ SUBORNO_TEST(DictionaryPack, CraftedPackTerminalAndEntryRangesRejected) {
 
   // The last valid dictionary survives every rejected pack.
   ExpectFixtureAnswers(dictionary);
+}
+
+SUBORNO_TEST(DictionaryPack, LoaderByteRegularCapsAndTopKClamped) {
+  AutoCorrectDictionary dictionary;
+  EXPECT_TRUE(dictionary.LoadFromTsvString("wifi\twaifai\nwindow\tuindo\n"));
+
+  // A directory is not a regular file: fail closed, keep the rules.
+  EXPECT_FALSE(dictionary.LoadFromFile(std::filesystem::temp_directory_path().string()));
+  std::string value;
+  EXPECT_TRUE(dictionary.Lookup("wifi", value));
+  EXPECT_EQ(value, "waifai");
+
+#ifndef _WIN32
+  // A FIFO must fail closed instead of blocking the loader on open.
+  const std::filesystem::path fifo =
+      std::filesystem::temp_directory_path() / "suborno_test_dictionary_fifo";
+  std::error_code ignored;
+  std::filesystem::remove(fifo, ignored);
+  if (::mkfifo(fifo.c_str(), 0600) == 0) {
+    EXPECT_FALSE(dictionary.LoadFromFile(fifo.string()));
+    std::filesystem::remove(fifo, ignored);
+  }
+#endif
+
+  // Sparse oversized files exercise the byte caps without writing
+  // the bytes: over the 128 MiB binary cap, and a .tsv over the
+  // 64 MiB text cap but under the binary cap.
+  const std::filesystem::path oversized =
+      std::filesystem::temp_directory_path() / "suborno_test_oversized.sbd";
+  const std::filesystem::path oversizedTsv =
+      std::filesystem::temp_directory_path() / "suborno_test_oversized.tsv";
+  for (const auto &[path, size] : {
+           std::pair{oversized, (std::uintmax_t{128} * 1024 * 1024) + 1},
+           std::pair{oversizedTsv, (std::uintmax_t{64} * 1024 * 1024) + 1},
+       }) {
+    {
+      std::ofstream out(path, std::ios::binary | std::ios::trunc);
+      out << "x";
+    }
+    std::error_code resizeError;
+    std::filesystem::resize_file(path, size, resizeError);
+    EXPECT_FALSE(resizeError);
+    EXPECT_FALSE(dictionary.LoadFromFile(path.string()));
+    std::error_code removeError;
+    std::filesystem::remove(path, removeError);
+  }
+  EXPECT_TRUE(dictionary.Lookup("wifi", value));
+  EXPECT_EQ(value, "waifai");
+
+  // Unbounded prefix limits clamp to the top-K bound in every
+  // storage mode, with identical winners.
+  std::string tsv;
+  std::unordered_map<std::string, std::string> table;
+  for (int i = 0; i < 1100; ++i) {
+    const std::string key = "a" + std::to_string(i);
+    tsv += key + "\tv" + std::to_string(i) + "\n";
+    table.emplace(key, "v" + std::to_string(i));
+  }
+  constexpr std::size_t kUnbounded = std::numeric_limits<std::size_t>::max();
+  AutoCorrectDictionary fromTsv;
+  EXPECT_TRUE(fromTsv.LoadFromTsvString(tsv));
+  const std::vector<std::string> winners = fromTsv.FindKeysWithPrefix("a", kUnbounded);
+  EXPECT_EQ(winners.size(), std::size_t{1024});
+  EXPECT_EQ(winners.front(), "a0"); // shortest first, then lexicographic
+  AutoCorrectDictionary fromSbd;
+  EXPECT_TRUE(fromSbd.LoadFromSbdBytes(AutoCorrectDictionary::BuildSbd(table)));
+  EXPECT_EQ(fromSbd.FindKeysWithPrefix("a", kUnbounded), winners);
+  AutoCorrectDictionary fromPack;
+  EXPECT_TRUE(fromPack.LoadFromPackBytes(AutoCorrectDictionary::BuildPack(table)));
+  EXPECT_EQ(fromPack.FindKeysWithPrefix("a", kUnbounded), winners);
 }

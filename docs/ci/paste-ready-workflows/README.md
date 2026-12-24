@@ -1,3 +1,17 @@
+> **হালনাগাদ (slice K):** `formatting.yml` ও `security.yml` এখন সরাসরি
+> `.github/workflows/`-এ বসানো হয়েছে (আসল gate: clang-format 23.1.8,
+> actionlint 1.7.12, gitleaks 8.30.1, flawfinder 2.0.20 — সব pin করা),
+> তাই এই ফোল্ডারের ওই দুটি paste-ready কপি মুছে ফেলা হয়েছে।
+> নিচের ওই দুটি workflow নিয়ে পুরোনো বর্ণনা (clang-format 20.1.8,
+> gitleaks-action) এখন ঐতিহাসিক।
+>
+> **হালনাগাদ (slice AZ, 2026-12-24):** `static-analysis.yml`-ও এখন
+> `.github/workflows/static-analysis.yml`-এ বসানো হয়েছে (pinned
+> clang-tidy 20.1.8, KyleMayes/install-llvm-action SHA-pin) এবং এই
+> ফোল্ডারের শেষ paste-ready কপিটা মুছে ফেলা হয়েছে। এই ফোল্ডারে আর
+> কোনো workflow কপি নেই; নিচের সব বর্ণনা ঐতিহাসিক, canonical উৎস
+> শুধু `.github/workflows/`।
+
 # CI gate workflow — paste-ready কপি
 
 এই ফোল্ডারে তিনটি GitHub Actions workflow-এর তৈরি কপি আছে:

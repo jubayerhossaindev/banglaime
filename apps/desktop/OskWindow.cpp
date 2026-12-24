@@ -450,6 +450,38 @@ void OskWindow::RebuildLayout() {
   }
 }
 
+RECT OskWindow::FittedRect(const RECT &workArea, int x, int y) {
+  const int waW = workArea.right - workArea.left;
+  const int waH = workArea.bottom - workArea.top;
+  // Start from the user-chosen scale every time so moving back to a
+  // larger monitor restores it; only the effective scale is capped.
+  if (scalePercent_ != desiredScalePercent_) {
+    scalePercent_ = desiredScalePercent_;
+    RebuildFonts();
+    RebuildLayout();
+  }
+  // Title/buttons scale with DPI only, keys with DPI x scale, so the
+  // size is not exactly proportional to scalePercent_; iterate (each
+  // step strictly lowers the scale, floored at 40%) until it fits.
+  while (waW > 0 && waH > 0 && (width_ > waW || height_ > waH) && scalePercent_ > 40) {
+    int next = scalePercent_ - 1;
+    if (width_ > waW) {
+      next = std::min(next, MulDiv(scalePercent_, waW, width_));
+    }
+    if (height_ > waH) {
+      next = std::min(next, MulDiv(scalePercent_, waH, height_));
+    }
+    scalePercent_ = std::max(40, next);
+    RebuildFonts();
+    RebuildLayout();
+  }
+  RECT rc{.left = x, .top = y, .right = x + width_, .bottom = y + height_};
+  draw::FitRectToWorkArea(rc, workArea);
+  width_ = rc.right - rc.left;
+  height_ = rc.bottom - rc.top;
+  return rc;
+}
+
 void OskWindow::Show() {
   settings_ = suborno::tsf::SettingsStore::Load();
   const std::wstring dictPath =
@@ -492,20 +524,51 @@ void OskWindow::Show() {
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     const int x = wa.left + ((wa.right - wa.left - width_) / 2);
     const int y = wa.bottom - height_ - draw::DpiScale(28, dpi_);
-    SetWindowPos(hwnd_, HWND_TOPMOST, x, y, width_, height_, SWP_NOACTIVATE);
+    RECT rc = FittedRect(wa, x, y);
+    // FittedRect may have capped the scale (smaller width_/height_);
+    // recenter/bottom-anchor with the final size, then fit again.
+    rc.left = wa.left + ((wa.right - wa.left - width_) / 2);
+    rc.top = wa.bottom - height_ - draw::DpiScale(28, dpi_);
+    rc.right = rc.left + width_;
+    rc.bottom = rc.top + height_;
+    draw::FitRectToWorkArea(rc, wa);
+    width_ = rc.right - rc.left;
+    height_ = rc.bottom - rc.top;
+    SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
     draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(8, dpi_));
   } else {
-    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    // Re-fit on every show: the monitor/resolution may have changed
+    // while hidden, leaving the keyboard partly off-screen.
+    RECT current{};
+    GetWindowRect(hwnd_, &current);
+    const RECT rc = FittedRect(draw::MonitorWorkAreaForRect(current), current.left, current.top);
+    SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
+    draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(8, dpi_));
   }
 
+  // Never reopen with a stale pressed/hover look from a press whose
+  // button-up went elsewhere (e.g. Hide() while the mouse was down).
+  pressedKeyBox_ = -1;
+  pressedButtonId_ = 0;
+  hoverButtonId_ = 0;
   ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void OskWindow::Hide() {
-  if (hwnd_)
+  if (hwnd_) {
+    // Release any press capture and clear pressed/hover before the
+    // hide: a hidden window cannot rely on receiving the button-up.
+    // This keeps the WS_EX_NOACTIVATE semantics untouched; capture
+    // never moved keyboard focus in the first place.
+    pressedKeyBox_ = -1;
+    pressedButtonId_ = 0;
+    hoverButtonId_ = 0;
+    if (GetCapture() == hwnd_) {
+      ReleaseCapture();
+    }
     ShowWindow(hwnd_, SW_HIDE);
+  }
 }
 
 void OskWindow::Destroy() {
@@ -539,13 +602,20 @@ void OskWindow::UpdateFromSettings(const suborno::engine::SettingsState &st) {
   }
 }
 
-void OskWindow::OnDpiChanged(UINT newDpi) {
-  if (newDpi == 0 || newDpi == dpi_)
-    return;
-  dpi_ = newDpi;
+void OskWindow::OnDpiChanged(UINT newDpi, const RECT *suggested) {
+  // Apply the suggested rect even when the DPI value is unchanged;
+  // resizing in place left the keyboard outside the new monitor's
+  // work area. FittedRect caps the effective scale to that area.
+  if (newDpi != 0)
+    dpi_ = newDpi;
+  scalePercent_ = desiredScalePercent_;
   RebuildFonts();
   RebuildLayout();
-  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
+  RECT current{};
+  GetWindowRect(hwnd_, &current);
+  const RECT anchor = (suggested != nullptr) ? *suggested : current;
+  const RECT rc = FittedRect(draw::MonitorWorkAreaForRect(anchor), anchor.left, anchor.top);
+  SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
   draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(8, dpi_));
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -717,10 +787,10 @@ void OskWindow::RestorePreviousFocus() {
 bool OskWindow::ActivateId(int id, bool fromKeyboard) {
   switch (id) {
   case 1:
-    scalePercent_ = std::max(85, scalePercent_ - 15);
+    desiredScalePercent_ = std::max(85, desiredScalePercent_ - 15);
     break;
   case 2:
-    scalePercent_ = std::min(130, scalePercent_ + 15);
+    desiredScalePercent_ = std::min(130, desiredScalePercent_ + 15);
     break;
   case 3:
     if (fromKeyboard && GetFocus() == hwnd_) {
@@ -742,9 +812,14 @@ bool OskWindow::ActivateId(int id, bool fromKeyboard) {
     break;
   }
   if (id == 1 || id == 2) {
+    scalePercent_ = desiredScalePercent_;
     RebuildFonts();
     RebuildLayout();
-    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
+    // Growing must not push keys past the work-area edge.
+    RECT current{};
+    GetWindowRect(hwnd_, &current);
+    const RECT rc = FittedRect(draw::MonitorWorkAreaForRect(current), current.left, current.top);
+    SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
     draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(8, dpi_));
     InvalidateRect(hwnd_, nullptr, FALSE);
     return true;
@@ -1016,7 +1091,53 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
   case WM_ERASEBKGND:
     return 1;
   case WM_DPICHANGED:
-    self->OnDpiChanged(HIWORD(wParam));
+    self->OnDpiChanged(HIWORD(wParam), reinterpret_cast<const RECT *>(lParam));
+    return 0;
+  case WM_DISPLAYCHANGE: {
+    // Monitor unplugged/resolution changed: a keyboard left lost or
+    // clipped outside every work area is refit through the DPI path
+    // (scale re-capped to the nearest work area, SWP_NOACTIVATE so
+    // typing focus stays in the host application); a still-visible
+    // position, including a multi-monitor straddle, is left exactly
+    // as placed.
+    RECT current{};
+    if (GetWindowRect(hwnd, &current) && !draw::RectMostlyVisibleOnWorkAreas(current)) {
+      self->OnDpiChanged(GetDpiForWindow(hwnd), nullptr);
+    }
+    return 0;
+  }
+  case WM_CAPTURECHANGED:
+    // Capture was taken away (Alt+Tab, another window, system dialog):
+    // the matching WM_LBUTTONUP will never arrive here, so end any
+    // drag/pressed state now instead of sticking to the mouse. Hover
+    // clears too when another window took capture; our own
+    // ReleaseCapture in WM_LBUTTONUP reports no new capture window
+    // (lParam null) and the mouse is still over the key/button, so
+    // hover must survive that re-entry. No ReleaseCapture here:
+    // capture is already gone.
+    if (reinterpret_cast<HWND>(lParam) != hwnd) {
+      const bool hoverStale = lParam != 0 && self->hoverButtonId_ != 0;
+      if (self->dragging_ || self->pressedKeyBox_ != -1 || self->pressedButtonId_ != 0 ||
+          hoverStale) {
+        self->dragging_ = false;
+        self->pressedKeyBox_ = -1;
+        self->pressedButtonId_ = 0;
+        if (hoverStale) {
+          self->hoverButtonId_ = 0;
+        }
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
+    }
+    return 0;
+  case WM_CANCELMODE:
+    if (self->dragging_ || self->pressedKeyBox_ != -1 || self->pressedButtonId_ != 0 ||
+        self->hoverButtonId_ != 0) {
+      self->dragging_ = false;
+      self->pressedKeyBox_ = -1;
+      self->pressedButtonId_ = 0;
+      self->hoverButtonId_ = 0;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
     return 0;
   case WM_MOUSEMOVE: {
     if (self->dragging_) {
@@ -1059,7 +1180,7 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     return 0;
   }
   case WM_MOUSELEAVE:
-    if (self->hoverButtonId_ != 0 || self->pressedButtonId_ != 0) {
+    if (self->hoverButtonId_ != 0 || self->pressedButtonId_ != 0 || self->pressedKeyBox_ != -1) {
       self->hoverButtonId_ = 0;
       self->pressedKeyBox_ = -1;
       self->pressedButtonId_ = 0;
@@ -1095,6 +1216,14 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
       // Mirror the click in the virtual focus model without taking
       // real keyboard focus away from the typing application.
       self->SetFocusId(hitId, false);
+      // Capture before activating (still on button-down, timing
+      // unchanged) so the button-up ends the pressed look even when
+      // released outside this NOACTIVATE window. SetCapture neither
+      // activates the window nor moves keyboard focus, and the
+      // synthesized keystroke in ActivateId is keyboard input, which
+      // mouse capture does not redirect. Close releases capture
+      // again inside Hide(), before the window hides.
+      SetCapture(hwnd);
       self->ActivateId(hitId, false);
       return 0;
     }
@@ -1108,17 +1237,22 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     }
     return 0;
   }
-  case WM_LBUTTONUP:
-    if (self->dragging_) {
+  case WM_LBUTTONUP: {
+    // Snapshot and clear before ReleaseCapture: it synchronously
+    // sends WM_CAPTURECHANGED, whose reset must not eat this state.
+    const bool wasDragging = self->dragging_;
+    const bool wasPressed = self->pressedKeyBox_ != -1 || self->pressedButtonId_ != 0;
+    self->dragging_ = false;
+    self->pressedKeyBox_ = -1;
+    self->pressedButtonId_ = 0;
+    if (GetCapture() == hwnd) {
       ReleaseCapture();
-      self->dragging_ = false;
     }
-    if (self->pressedKeyBox_ != -1 || self->pressedButtonId_ != 0) {
-      self->pressedKeyBox_ = -1;
-      self->pressedButtonId_ = 0;
+    if (wasDragging || wasPressed) {
       InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;
+  }
   case WM_KEYDOWN:
     if (self->OnKeyDown(wParam)) {
       return 0;

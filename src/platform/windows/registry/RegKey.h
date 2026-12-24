@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <string>
+#include <vector>
 
 namespace suborno::tsf {
 
@@ -30,6 +31,11 @@ public:
   LONG SetString(const wchar_t *valueName, const std::wstring &value, DWORD type = REG_SZ) const;
   LONG QueryDword(const wchar_t *valueName, DWORD &outValue) const;
   LONG SetDword(const wchar_t *valueName, DWORD value) const;
+  // REG_BINARY as one value: a packed multi-field record (pending
+  // English choice) is written and read as a single registry value, so
+  // no reader can observe half of one record and half of the next.
+  LONG QueryBinary(const wchar_t *valueName, std::vector<unsigned char> &outValue) const;
+  LONG SetBinary(const wchar_t *valueName, const std::vector<unsigned char> &value) const;
 
   static LONG RecurseDeleteKey(HKEY parent, const wchar_t *subKey);
 

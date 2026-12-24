@@ -21,7 +21,6 @@
 #include <memory>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 #include "../../src/core/common/Types.h"
@@ -56,6 +55,7 @@ constexpr UINT WM_TRAY_ICON = WM_APP + 101;
 constexpr UINT WM_FOREGROUND_CHANGED = WM_APP + 102;
 constexpr UINT_PTR kForegroundRetryTimerId = 0x5B01;
 constexpr UINT_PTR kDeliberateEnglishTimerId = 0x5B02;
+constexpr UINT_PTR kFocusDebounceTimerId = 0x5B03;
 // Bounded retry chain after a foreground change: a fresh app's TSF
 // thread can take longer than one 500 ms retry to exist (CI flake:
 // VS Code Khipro typed Roman after Top Bar select while the same
@@ -76,6 +76,27 @@ constexpr DWORD kApplicationShutdownTimeoutMs = 5000;
 // Foreground events can arrive in bursts for one focus change; ignore a
 // repeat for the same window inside this window instead of reactivating.
 constexpr ULONGLONG kForegroundReactivationDebounceMs = 750;
+// Explorer/Search focus events fire for every internal focus change
+// (rename edit, search box, address bar, file list) and each one used
+// to run a full hidden FORSESSION activation. Focus activation is
+// leading-edge first -- the rename edit's first focus activates
+// immediately so the first keystroke is not delayed -- and a burst
+// inside this window coalesces into one trailing-edge activation for
+// the latest target, so the last focus is never dropped either. Only
+// the Focus reason is debounced: explicit Top Bar select/toggle never
+// enters this path, and foreground/retry reactivation is unaffected.
+constexpr ULONGLONG kFocusReactivationDebounceMs = 400;
+
+// Why OnForegroundChanged is running. The old bool conflated the
+// bounded retry chain, settings-notify reactivation and Explorer
+// focus, and the retry flag bypassed every debounce, so each focus
+// change paid a full session activation.
+enum class ActivationReason {
+  Foreground,    // EVENT_SYSTEM_FOREGROUND: same-window debounce + retry chain.
+  Focus,         // EVENT_OBJECT_FOCUS in Explorer/SearchApp: focus debounce.
+  FocusTrailing, // Debounced focus burst maturing: activate the latest target.
+  Retry,         // Retry chain / settings notify / pending-choice reactivation.
+};
 
 int RequestApplicationShutdown() {
   HWND existingWindow = FindWindowW(kTrayClassName, nullptr);
@@ -124,6 +145,8 @@ void TraceWatcher(const wchar_t *decision, HWND foreground, HRESULT hr) noexcept
   }
   DWORD processId = 0;
   const DWORD threadId = foreground ? GetWindowThreadProcessId(foreground, &processId) : 0;
+  // HKL/langid is a log field only, never a decision input: it reports
+  // 0x0409 even while Bangla typing works (falsified discriminator).
   const LANGID targetLangId =
       threadId
           ? static_cast<LANGID>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(threadId)) & 0xFFFF)
@@ -171,21 +194,27 @@ public:
     // installer applies it too, but elevated, so this original-user
     // apply is the one that must land before anything shows.
     SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator, true);
-    // Install/restart contract: Bangla mode starts ON by itself, the user
-    // does nothing. StartAs=LastState (0, the saved default) used to
-    // preserve a mode-off state across restart, and with mode off every
-    // automatic path stood down (startup activation, install session
-    // activation, foreground watcher), so typing stayed Roman until the
-    // user found a toggle that itself only worked where Suborno was
-    // already active. Only an explicit StartAs=English choice in
-    // Settings keeps the mode off at session start.
-    if (settings_.startAs != suborno::engine::StartAsMode::English && !settings_.imeEnabled) {
-      settings_.imeEnabled = true;
-      if (!SettingsStore::Save(settings_)) {
-        OutputDebugStringW(L"Suborno: could not persist Bangla mode on at startup.\n");
-      } else {
-        SettingsStore::NotifySettingsChanged();
-      }
+    // StartAs is resolved exactly here, once per host/session start,
+    // and nowhere else: LastState means the last persisted mode in both
+    // directions (it used to force Bangla on, reviving Bangla after a
+    // deliberate English choice and after restart), English/Bangla force
+    // that mode at startup only. After startup an explicit user choice
+    // (Top Bar, Ctrl+Alt+B, Win+Space back to Suborno) wins; no TSF
+    // activation path re-applies StartAs per app.
+    const bool startBangla =
+        suborno::engine::ResolveStartAsImeEnabled(settings_.startAs, settings_.imeEnabled);
+    const bool startModeChanged = settings_.imeEnabled != startBangla;
+    settings_.imeEnabled = startBangla;
+    // Seed/repair SettingsRevision on every normal startup, not only on
+    // the installer's --provision-input path or when the mode changed:
+    // a missing revision (fresh/legacy) or an odd one (crashed writer)
+    // is published stable here; a stable matching revision skips the
+    // write, so this cannot churn. Without it every TSF thread paid a
+    // full settings Load per keystroke until some unrelated Save.
+    if (!SettingsStore::EnsureSettingsRevisionSeeded(settings_)) {
+      OutputDebugStringW(L"Suborno: could not persist StartAs mode / seed revision at startup.\n");
+    } else if (startModeChanged) {
+      SettingsStore::NotifySettingsChanged();
     }
     lastPersistedSettings_ = settings_;
 
@@ -209,8 +238,9 @@ public:
 
     wmSettingsChanged_ = RegisterWindowMessageW(SUBORNO_SYNC_MSG_NAME);
     // Win+Space commit may produce no foreground event for the app the
-    // user returns to (switcher UI is transient), so poll the foreground
-    // HKL transition once a second; cheap and no keyboard hook.
+    // user returns to (switcher UI is transient), so poll the pending
+    // deliberate-English choice once a second; cheap and no keyboard
+    // hook. (HKL is never polled for a decision: log field only.)
     SetTimer(hwndHost_, kDeliberateEnglishTimerId, 1000, nullptr);
 
     nid_.cbSize = sizeof(NOTIFYICONDATAW);
@@ -233,37 +263,62 @@ public:
     topbar_->Create();
     EnsureAutoStartConfigured();
     InstallForegroundHook();
-    // Restore the session profile at startup, but only pull the foreground
-    // app onto Suborno when Bangla mode is on.
-    const HRESULT activationResult =
-        suborno::tsf::ActivateLayoutProfile(settings_.currentLayout, settings_.imeEnabled);
-    if (activationResult != S_OK) {
-      OutputDebugStringW(L"Suborno: failed to restore the selected TSF profile at startup.\n");
-    }
-    // Install moment, silently: the installer re-arms a pending
-    // session-activation request on every install and launches this
-    // first user-context Suborno.exe; with Bangla mode on and the
-    // default verified, activate Suborno for the whole session (Mozc
-    // sequence) so already-open apps type Bangla too. The user only
-    // changes layout and types; later Win+Space choices are respected
-    // and ordinary startups never repeat this.
-    const HRESULT sessionResult =
-        suborno::tsf::ActivateSubornoSessionOnceAtInstall(settings_.imeEnabled);
-    if (FAILED(sessionResult)) {
-      OutputDebugStringW(L"Suborno: install session activation failed; see "
+    // First-run self-provision for this account: Setup started already
+    // elevated ("Run as administrator") provisions the admin account,
+    // not the user who actually signs in. Evidence-gated (generation
+    // marker + profile enablement) and attempt-capped in Globals;
+    // deliberate English is respected (enable-only, no default/activate).
+    const HRESULT selfProvisionResult =
+        suborno::tsf::SelfProvisionInputForCurrentUserIfNeeded(settings_.imeEnabled);
+    if (FAILED(selfProvisionResult)) {
+      // Bounded attempt failed or cap exhausted: do not immediately
+      // retry the same heavy enable/default repair through the startup
+      // activation paths below this session. The Top Bar stays usable
+      // and an explicit layout/mode selection remains the repair.
+      OutputDebugStringW(L"Suborno: first-run self-provision did not complete; see "
                          L"DefaultTipLastResult step code.\n");
-    }
-    if (settings_.imeEnabled && sessionResult != S_OK) {
-      // No foreground event fires for the app that was already
-      // foreground when the host started. Treat it as the first
-      // foreground app; English/mode-off returns without activation.
-      OnForegroundChanged(GetForegroundWindow());
+    } else if (selfProvisionResult == S_OK) {
+      // Provisioned now, including the session activation: repeating
+      // ActivateLayoutProfile / install-session activation here would
+      // duplicate the whole-desktop activation in the same startup.
+      OutputDebugStringW(L"Suborno: first-run self-provision completed for this user.\n");
+    } else {
+      // Restore the session profile at startup, but only pull the foreground
+      // app onto Suborno when Bangla mode is on.
+      const HRESULT activationResult =
+          suborno::tsf::ActivateLayoutProfile(settings_.currentLayout, settings_.imeEnabled);
+      if (activationResult != S_OK) {
+        OutputDebugStringW(L"Suborno: failed to restore the selected TSF profile at startup.\n");
+      }
+      // Install moment, silently: the installer re-arms a pending
+      // session-activation request on every install and launches this
+      // first user-context Suborno.exe; with Bangla mode on and the
+      // default verified, activate Suborno for the whole session (Mozc
+      // sequence) so already-open apps type Bangla too. The user only
+      // changes layout and types; later Win+Space choices are respected
+      // and ordinary startups never repeat this.
+      const HRESULT sessionResult =
+          suborno::tsf::ActivateSubornoSessionOnceAtInstall(settings_.imeEnabled);
+      if (FAILED(sessionResult)) {
+        OutputDebugStringW(L"Suborno: install session activation failed; see "
+                           L"DefaultTipLastResult step code.\n");
+      }
+      if (settings_.imeEnabled && sessionResult != S_OK) {
+        // No foreground event fires for the app that was already
+        // foreground when the host started. Treat it as the first
+        // foreground app; English/mode-off returns without activation.
+        OnForegroundChanged(GetForegroundWindow());
+      }
     }
     // Profile/language activation above can switch Windows back to the
     // legacy desktop bar (CI: SPI_GETSYSTEMLANGUAGEBAR=True after
-    // install + host startup). Non-force re-check: no-op broadcast-free
-    // when already hidden/off, forces OFF again if activation undid it.
-    SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator);
+    // install + host startup), and the shell can hold a stale visible
+    // bar even when ShowStatus/SPI state already reads hidden/off
+    // (real PC: bar stayed until sign-out). Force the live refresh
+    // once per host startup: NotifyLangBarVisibility + SPI broadcast
+    // re-assert the hidden state in the live shell instead of the
+    // non-force early return that trusted registry state alone.
+    SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator, true);
     return true;
   }
 
@@ -982,94 +1037,126 @@ private:
     if (!persisted.imeEnabled) {
       return;
     }
-    // Pending English choice: foreground is still the deactivated
+    // Pending English choice, one packed token snapshot per timer
+    // decision (pid+tick+generation in one registry value; the old
+    // two-DWORD pair could tear, and its unconditional clear could
+    // erase a newer choice). Same-pid foreground is the deactivated
     // app itself, so the user switched input inside it. Two guards
     // keep an app close from resolving as English (session CI: the
-    // killed Notepad was still the dying foreground at the first
-    // timer tick, mode flipped off, next .txt typed Roman):
-    // a dead/invisible foreground window cancels the pending choice
-    // and keeps Bangla, and a pending choice younger than 1500 ms
-    // is held, not resolved -- a closing window leaves the
-    // foreground within that window, a Win+Space switch stays.
-    {
-      unsigned long pendingPid = 0;
-      unsigned long pendingTick = 0;
-      if (SettingsStore::ReadPendingEnglishChoice(pendingPid, pendingTick) &&
-          pendingPid == processId) {
-        if (pendingPid == GetCurrentProcessId()) {
-          // Own host thread deactivated (Top Bar focus churn): never a
-          // user English choice. CI watcher log proved this flipped
-          // mode off after the Top Bar Avro click itself.
-          SettingsStore::ClearPendingEnglishChoice();
-          TraceWatcher(L"pending-english-own-host-cancel", foreground, S_FALSE);
-          return;
-        }
-        const unsigned long ageMs = static_cast<unsigned long>(GetTickCount64()) - pendingTick;
-        if (ageMs >= 10000) {
-          SettingsStore::ClearPendingEnglishChoice();
-          TraceWatcher(L"pending-english-timer-stale", foreground, S_FALSE);
-          return;
-        }
-        if (!IsWindow(foreground) || !IsWindowVisible(foreground)) {
-          SettingsStore::ClearPendingEnglishChoice();
-          TraceWatcher(L"pending-english-dead-cancel", foreground, S_FALSE);
-          return;
-        }
-        if (ageMs < 1500) {
-          TraceWatcher(L"pending-english-timer-hold", foreground, S_FALSE);
-          return;
-        }
-        SettingsStore::ClearPendingEnglishChoice();
-        settings_ = persisted;
-        settings_.imeEnabled = false;
-        if (SettingsStore::Save(settings_)) {
-          SettingsStore::NotifySettingsChanged();
-        }
-        TraceWatcher(L"pending-english-timer-same-pid", foreground, S_FALSE);
-        lastForeground_ = nullptr;
+    // killed Notepad was still the dying foreground at the first timer
+    // tick, mode flipped off, next .txt typed Roman): a
+    // dead/invisible foreground window cancels the pending choice and
+    // keeps Bangla, and a pending choice younger than 1500 ms is held,
+    // not resolved -- a closing window leaves the foreground within
+    // that window, a Win+Space switch stays. Every branch returns;
+    // there is no HKL discriminator below any more (falsified: HKL
+    // reports 0x0409 while Bangla typing works), so a young, stale or
+    // just-cancelled choice can never flip English off a layout read,
+    // and a dead-process cancel reactivates where the user landed.
+    SettingsStore::PendingEnglishChoice pending;
+    if (!SettingsStore::ReadPendingEnglishChoice(pending)) {
+      return;
+    }
+    const std::uint32_t ageMs = suborno::tsf::settings_detail::PendingEnglishAgeMs(
+        pending, static_cast<std::uint32_t>(GetTickCount64()));
+    const auto reactivateForeground = [this, foreground, processId]() {
+      if (processId != GetCurrentProcessId() && IsWindowVisible(foreground) &&
+          foreground == GetForegroundWindow()) {
+        OnForegroundChanged(foreground, ActivationReason::Retry);
+      }
+    };
+    // Compare-and-swap clear of exactly this snapshot. False means a
+    // newer choice superseded it (or the lock timed out): resolving the
+    // stale snapshot anyway would flip or reactivate over that newer
+    // choice, so the caller abandons this decision and the next timer
+    // tick re-reads the live token.
+    const auto clearPending = [foreground, &pending]() {
+      if (SettingsStore::ClearPendingEnglishChoice(pending)) {
+        return true;
+      }
+      TraceWatcher(L"pending-english-superseded", foreground, S_FALSE);
+      return false;
+    };
+    if (pending.processId == GetCurrentProcessId()) {
+      // Own host thread deactivated (Top Bar focus churn): never a user
+      // English choice. CI watcher log proved this flipped mode off
+      // after the Top Bar Avro click itself.
+      if (!clearPending()) {
         return;
       }
+      TraceWatcher(L"pending-english-own-host-cancel", foreground, S_FALSE);
+      reactivateForeground();
+      return;
     }
-    {
-      unsigned long pendingPid = 0;
-      unsigned long pendingTick = 0;
-      if (SettingsStore::ReadPendingEnglishChoice(pendingPid, pendingTick) &&
-          pendingPid != GetCurrentProcessId()) {
-        const unsigned long ageMs = static_cast<unsigned long>(GetTickCount64()) - pendingTick;
-        if (!ProcessAlive(pendingPid)) {
-          SettingsStore::ClearPendingEnglishChoice();
-          TraceWatcher(L"pending-english-dead-process-cancel", foreground, S_FALSE);
-        } else if (ageMs >= 1500 && ageMs < 10000) {
-          // Foreground is the switcher/other window but the deactivated
-          // app is alive: user switched input inside it (CI race:
-          // other-pid foreground cleared the pending choice).
-          SettingsStore::ClearPendingEnglishChoice();
-          settings_ = persisted;
-          settings_.imeEnabled = false;
-          if (SettingsStore::Save(settings_))
-            SettingsStore::NotifySettingsChanged();
-          TraceWatcher(L"pending-english-timer-alive-other-fg", foreground, S_FALSE);
-          lastForeground_ = nullptr;
-          return;
+    if (pending.processId == processId) {
+      if (ageMs >= 10000) {
+        if (clearPending()) {
+          TraceWatcher(L"pending-english-timer-stale", foreground, S_FALSE);
         }
+        return;
       }
-    }
-    const LANGID langId = LOWORD(reinterpret_cast<uintptr_t>(GetKeyboardLayout(threadId)));
-    if (langId == TEXTSERVICE_LANGID) {
-      banglaObservedWindows_[foreground] = true;
-    } else if (banglaObservedWindows_.contains(foreground)) {
-      banglaObservedWindows_.erase(foreground);
+      if (!IsWindow(foreground) || !IsWindowVisible(foreground)) {
+        if (clearPending()) {
+          TraceWatcher(L"pending-english-dead-cancel", foreground, S_FALSE);
+        }
+        return;
+      }
+      if (ageMs < 1500) {
+        TraceWatcher(L"pending-english-timer-hold", foreground, S_FALSE);
+        return;
+      }
+      if (!clearPending()) {
+        return;
+      }
       settings_ = persisted;
       settings_.imeEnabled = false;
       if (SettingsStore::Save(settings_)) {
         SettingsStore::NotifySettingsChanged();
       }
-      TraceWatcher(L"deliberate-english-timer", foreground, S_FALSE);
+      TraceWatcher(L"pending-english-timer-same-pid", foreground, S_FALSE);
       lastForeground_ = nullptr;
+      return;
     }
+    // Other-pid foreground: the switcher, the Top Bar, or the app the
+    // user landed on after closing/switching away from the deactivated
+    // app. Dead pending process = app close (keep Bangla, activate
+    // where the user landed); alive and matured = deliberate English
+    // inside the still-open app; alive and young = hold until the
+    // choice matures.
+    if (!ProcessAlive(pending.processId)) {
+      if (!clearPending()) {
+        return;
+      }
+      TraceWatcher(L"pending-english-dead-process-cancel", foreground, S_FALSE);
+      reactivateForeground();
+      return;
+    }
+    if (ageMs >= 10000) {
+      if (clearPending()) {
+        TraceWatcher(L"pending-english-timer-stale", foreground, S_FALSE);
+      }
+      return;
+    }
+    if (ageMs < 1500) {
+      TraceWatcher(L"pending-english-timer-other-fg-hold", foreground, S_FALSE);
+      return;
+    }
+    if (!clearPending()) {
+      return;
+    }
+    settings_ = persisted;
+    settings_.imeEnabled = false;
+    if (SettingsStore::Save(settings_)) {
+      SettingsStore::NotifySettingsChanged();
+    }
+    TraceWatcher(L"pending-english-timer-alive-other-fg", foreground, S_FALSE);
+    lastForeground_ = nullptr;
   }
 
-  void OnForegroundChanged(HWND foreground, bool isRetry = false) {
+  void OnForegroundChanged(HWND foreground,
+                           ActivationReason reason = ActivationReason::Foreground) {
+    const bool isRetry = reason == ActivationReason::Retry;
+    const bool isForeground = reason == ActivationReason::Foreground;
     if (!foreground) {
       return;
     }
@@ -1093,48 +1180,96 @@ private:
     settings_.currentLayout = persisted.currentLayout;
     // Resolve a pending deliberate-English choice recorded by the DLL
     // at foreground Deactivate (Win+Space / Alt+Shift / mouse switch
-    // and app close look identical there). Same pid foreground again:
-    // the user switched input inside that app -- persist English,
-    // Top Bar follows via settings notify, no reactivation. Different
-    // pid: the deactivated app closed -- keep Bangla and activate the
-    // new foreground app below. Stale pending (>10 s) is dropped.
+    // and app close look identical there), from one packed token
+    // snapshot (pid+tick+generation, one registry value). Same pid
+    // foreground again: the user switched input inside that app --
+    // persist English, Top Bar follows via settings notify, no
+    // reactivation. Different pid with the deactivated app dead: it
+    // closed -- keep Bangla and activate the new foreground app below.
+    // Different pid with the deactivated app alive and the choice
+    // matured (>=1500 ms): deliberate English inside the still-open
+    // app, exactly as the timer resolves it. Young other-pid choices
+    // hold with a bounded retry for this window, so a later cancel
+    // still activates where the user landed. Stale pending (>10 s) is
+    // dropped. Every clear is a compare-and-swap on this snapshot: a
+    // newer choice that superseded it is never erased, and this stale
+    // decision is abandoned (the timer re-reads the live token)
+    // instead of flipping or reactivating over the newer choice.
     {
-      unsigned long pendingPid = 0;
-      unsigned long pendingTick = 0;
-      if (SettingsStore::ReadPendingEnglishChoice(pendingPid, pendingTick) &&
-          pendingPid == GetCurrentProcessId()) {
-        // Own host deactivation is focus churn, not an English choice:
-        // cancel and fall through so Bangla activation still runs.
-        SettingsStore::ClearPendingEnglishChoice();
-        TraceWatcher(L"pending-english-own-host-cancel", foreground, S_FALSE);
-      } else if (SettingsStore::ReadPendingEnglishChoice(pendingPid, pendingTick)) {
-        const unsigned long ageMs = static_cast<unsigned long>(GetTickCount64()) - pendingTick;
-        if (isRetry && ageMs < 10000 && pendingPid == processId) {
+      SettingsStore::PendingEnglishChoice pending;
+      if (SettingsStore::ReadPendingEnglishChoice(pending)) {
+        const std::uint32_t ageMs = suborno::tsf::settings_detail::PendingEnglishAgeMs(
+            pending, static_cast<std::uint32_t>(GetTickCount64()));
+        const auto clearPending = [foreground, &pending]() {
+          if (SettingsStore::ClearPendingEnglishChoice(pending)) {
+            return true;
+          }
+          TraceWatcher(L"pending-english-superseded", foreground, S_FALSE);
+          return false;
+        };
+        if (pending.processId == GetCurrentProcessId()) {
+          // Own host deactivation is focus churn, not an English
+          // choice: cancel and fall through so Bangla activation still
+          // runs -- unless a newer choice superseded this snapshot.
+          if (!clearPending()) {
+            return;
+          }
+          TraceWatcher(L"pending-english-own-host-cancel", foreground, S_FALSE);
+        } else if (!isForeground && ageMs < 10000 && pending.processId == processId) {
           // Retry chain for the deactivated window: never reactivate
           // Bangla over a pending choice, and never resolve it from a
           // retry (a closed window's retry carries the same pid). The
           // deliberate-English timer resolves same-pid foreground.
           TraceWatcher(L"pending-english-retry-hold", foreground, S_FALSE);
           return;
-        }
-        if (pendingPid != processId && ageMs < 1500 && ProcessAlive(pendingPid)) {
-          TraceWatcher(L"pending-english-other-fg-hold", foreground, S_FALSE);
-          return;
-        }
-        SettingsStore::ClearPendingEnglishChoice();
-        if (!isRetry && IsWindow(foreground) && foreground == GetForegroundWindow() &&
-            ageMs < 10000 && pendingPid == processId && persisted.imeEnabled) {
+        } else if (pending.processId != processId && ageMs < 10000 &&
+                   ProcessAlive(pending.processId)) {
+          if (ageMs < 1500) {
+            TraceWatcher(L"pending-english-other-fg-hold", foreground, S_FALSE);
+            if (isForeground && hwndHost_) {
+              // No second foreground event follows for this window;
+              // revisit it through the bounded retry chain once the
+              // pending choice resolves or cancels.
+              retryForeground_ = foreground;
+              foregroundRetryIndex_ = 0;
+              SetTimer(hwndHost_, kForegroundRetryTimerId, kForegroundRetryDelaysMs[0], nullptr);
+            }
+            return;
+          }
+          if (!clearPending()) {
+            return;
+          }
           settings_ = persisted;
           settings_.imeEnabled = false;
-          if (SettingsStore::Save(settings_)) {
+          if (persisted.imeEnabled && SettingsStore::Save(settings_)) {
             SettingsStore::NotifySettingsChanged();
           }
-          TraceWatcher(L"pending-english-same-pid", foreground, S_FALSE);
+          TraceWatcher(L"pending-english-other-pid-alive", foreground, S_FALSE);
           lastForeground_ = nullptr;
           return;
+        } else {
+          if (!clearPending()) {
+            return;
+          }
+          if (isForeground && IsWindow(foreground) && foreground == GetForegroundWindow() &&
+              ageMs < 10000 && pending.processId == processId && persisted.imeEnabled) {
+            settings_ = persisted;
+            settings_.imeEnabled = false;
+            if (SettingsStore::Save(settings_)) {
+              SettingsStore::NotifySettingsChanged();
+            }
+            TraceWatcher(L"pending-english-same-pid", foreground, S_FALSE);
+            lastForeground_ = nullptr;
+            return;
+          }
+          const wchar_t *decision = L"pending-english-same-pid-inactive";
+          if (ageMs >= 10000) {
+            decision = L"pending-english-stale";
+          } else if (pending.processId != processId) {
+            decision = L"pending-english-other-pid-close";
+          }
+          TraceWatcher(decision, foreground, S_FALSE);
         }
-        TraceWatcher(ageMs < 10000 ? L"pending-english-other-pid-close" : L"pending-english-stale",
-                     foreground, S_FALSE);
       }
     }
     if (!settings_.imeEnabled) {
@@ -1144,44 +1279,66 @@ private:
       lastForeground_ = nullptr;
       return;
     }
-    // Deliberate Win+Space/Alt+Shift to English: CI proved no
-    // deactivation/profile-activation sink trace reaches the app thread
-    // (switcher UI owns foreground at commit, Win already released), so
-    // the TSF-side choice learning never fires and this watcher would
-    // reactivate Bangla over the user's English. Discriminator: this
-    // exact window was previously observed with the Bangla HKL and now
-    // foregrounds with a non-Bangla HKL. A fresh app inheriting English
-    // was never observed Bangla, so session activation still applies.
-    const LANGID foregroundLangId =
-        LOWORD(reinterpret_cast<uintptr_t>(GetKeyboardLayout(foregroundThreadId)));
-    if (foregroundLangId == TEXTSERVICE_LANGID) {
-      banglaObservedWindows_[foreground] = true;
-    } else if (banglaObservedWindows_.contains(foreground)) {
-      banglaObservedWindows_.erase(foreground);
-      settings_.imeEnabled = false;
-      if (SettingsStore::Save(settings_)) {
-        SettingsStore::NotifySettingsChanged();
+    // No HKL discriminator here any more. It flipped English when a
+    // previously Bangla-observed window foregrounded with a non-Bangla
+    // HKL, but HKL is falsified as a decision signal: it reports
+    // 0x0409 even while Bangla typing works, and a recycled HWND could
+    // inherit a stale "was Bangla" verdict and flip a fresh app. The
+    // deliberate-English signals are the profile-activation sink, the
+    // langprofile deactivation and the pending choice resolved above;
+    // the foreground langid survives only as the targetLangId field in
+    // the watcher log. Residual: a mouse-switcher English choice whose
+    // sinks were all guard-rejected (shell foreground, no gesture) is
+    // no longer learned here either -- the SwitchContextProbe evidence
+    // decides any future guard widening, not an HKL guess.
+    const ULONGLONG now = GetTickCount64();
+    if (reason == ActivationReason::Focus &&
+        now - lastFocusActivationTick_ < kFocusReactivationDebounceMs) {
+      // Burst coalescing: remember the latest target and arm one
+      // trailing-edge timer for the end of the debounce window. The
+      // deadline is fixed by the last activation, not extended by
+      // each event, so continuous focus churn cannot starve the
+      // trailing activation. Mode-off and pending-choice resolution
+      // above already ran for this event, and the trailing call
+      // re-checks both, so deferring only the COM activation loses
+      // no decision.
+      pendingFocusForeground_ = foreground;
+      if (!focusDebounceTimerArmed_ && hwndHost_) {
+        const ULONGLONG remainingMs =
+            kFocusReactivationDebounceMs - (now - lastFocusActivationTick_);
+        focusDebounceTimerArmed_ = SetTimer(hwndHost_, kFocusDebounceTimerId,
+                                            static_cast<UINT>(remainingMs), nullptr) != 0;
       }
-      TraceWatcher(L"deliberate-english", foreground, S_FALSE);
-      lastForeground_ = nullptr;
+      TraceWatcher(L"focus-debounced", foreground, S_FALSE);
       return;
     }
-    const ULONGLONG now = GetTickCount64();
-    if (!isRetry && foreground == lastForeground_ &&
+    if (reason == ActivationReason::Foreground && foreground == lastForeground_ &&
         now - lastForegroundActivationTick_ < kForegroundReactivationDebounceMs) {
       TraceWatcher(L"debounced", foreground, S_FALSE);
       return;
     }
     lastForeground_ = foreground;
     lastForegroundActivationTick_ = now;
+    if (reason == ActivationReason::Focus || reason == ActivationReason::FocusTrailing) {
+      lastFocusActivationTick_ = now;
+    } else if (pendingFocusForeground_ == foreground && hwndHost_) {
+      // A foreground/retry activation for the same window supersedes
+      // the pending trailing focus activation.
+      pendingFocusForeground_ = nullptr;
+      if (focusDebounceTimerArmed_) {
+        KillTimer(hwndHost_, kFocusDebounceTimerId);
+        focusDebounceTimerArmed_ = false;
+      }
+    }
     // Guard against re-entry if the COM activation pumps messages and a
     // queued foreground event is delivered inside the call.
     reactivatingForeground_ = true;
     const HRESULT activationResult =
         suborno::tsf::ActivateSubornoForForegroundApp(settings_.imeEnabled);
     reactivatingForeground_ = false;
-    TraceWatcher(isRetry ? L"retry-result" : L"result", foreground, activationResult);
-    if (!isRetry && hwndHost_) {
+    TraceWatcher(isRetry ? L"retry-result" : (isForeground ? L"result" : L"focus-result"),
+                 foreground, activationResult);
+    if (isForeground && hwndHost_) {
       // A fresh app's foreground event can fire before its TSF thread
       // manager/input context exists, so the first activation may not
       // reach it and no second foreground event follows (clicking the
@@ -1233,7 +1390,7 @@ private:
       // rule update, watcher never re-ran). Reactivate the current
       // foreground window; mode-off is checked inside.
       if (HWND foreground = GetForegroundWindow()) {
-        self->OnForegroundChanged(foreground, true);
+        self->OnForegroundChanged(foreground, ActivationReason::Retry);
       }
       return 0;
     }
@@ -1274,7 +1431,7 @@ private:
           return 0;
         if (HWND root = GetAncestor(target, GA_ROOT))
           target = root;
-        self->OnForegroundChanged(target, true);
+        self->OnForegroundChanged(target, ActivationReason::Focus);
         return 0;
       }
       self->OnForegroundChanged(target);
@@ -1284,11 +1441,28 @@ private:
       self->CheckDeliberateEnglishChoice();
       return 0;
     }
+    if (msg == WM_TIMER && wParam == kFocusDebounceTimerId) {
+      KillTimer(hwnd, kFocusDebounceTimerId);
+      self->focusDebounceTimerArmed_ = false;
+      const HWND focusTarget = self->pendingFocusForeground_;
+      self->pendingFocusForeground_ = nullptr;
+      // Trailing edge of a focus burst: activate only if the user is
+      // still in that window; if they already moved on, the new
+      // foreground app's own event owns activation and a stale
+      // session activation must not fire behind it. Mode-off/English
+      // is re-checked inside OnForegroundChanged.
+      if (focusTarget && IsWindow(focusTarget) && focusTarget == GetForegroundWindow()) {
+        self->OnForegroundChanged(focusTarget, ActivationReason::FocusTrailing);
+      } else if (focusTarget) {
+        TraceWatcher(L"focus-trailing-dropped", focusTarget, S_FALSE);
+      }
+      return 0;
+    }
     if (msg == WM_TIMER && wParam == kForegroundRetryTimerId) {
       KillTimer(hwnd, kForegroundRetryTimerId);
       const HWND retry = self->retryForeground_;
       if (retry && retry == GetForegroundWindow()) {
-        self->OnForegroundChanged(retry, true);
+        self->OnForegroundChanged(retry, ActivationReason::Retry);
         // Continue the bounded chain only while Bangla mode is still
         // on (OnForegroundChanged reloads persisted mode) and the
         // same window is still foreground.
@@ -1347,7 +1521,9 @@ private:
   HWINEVENTHOOK foregroundHook_ = nullptr;
   HWINEVENTHOOK focusHook_ = nullptr;
   HWND lastForeground_ = nullptr;
-  std::unordered_map<HWND, bool> banglaObservedWindows_;
+  HWND pendingFocusForeground_ = nullptr;
+  bool focusDebounceTimerArmed_ = false;
+  ULONGLONG lastFocusActivationTick_ = 0;
   HWND pendingForeground_ = nullptr;
   HWND retryForeground_ = nullptr;
   std::size_t foregroundRetryIndex_ = 0;
@@ -1437,7 +1613,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     // switch this user's session back to the legacy desktop bar
     // (CI run 51570116421: SPI_GETSYSTEMLANGUAGEBAR=True after
     // install). Re-assert the hidden state after provisioning.
-    SettingsStore::ApplyLanguageIndicatorSetting(SettingsStore::Load().hideLanguageIndicator, true);
+    // Persist the loaded settings first: on a fresh install no
+    // SettingsRevision exists yet, so Save writes every field,
+    // including HideLanguageIndicator=1 (the hidden-by-default
+    // choice). Apply alone left that value absent from the registry,
+    // so the installed state could not be read back or distinguished
+    // from "never configured". Save(Load()) is a write-skip when a
+    // stable revision already matches (upgrade with a saved choice),
+    // and the force apply below still re-asserts the live state.
+    const SettingsState provisionSettings = SettingsStore::Load();
+    if (!SettingsStore::Save(provisionSettings)) {
+      OutputDebugStringW(L"Suborno: could not persist settings at --provision-input.\n");
+    }
+    SettingsStore::ApplyLanguageIndicatorSetting(provisionSettings.hideLanguageIndicator, true);
     std::array<wchar_t, 192> message{};
     _snwprintf_s(message.data(), message.size(), _TRUNCATE,
                  L"Suborno P0DIAG --provision-input hr=0x%08lX pid=%lu tid=%lu\n",

@@ -24,9 +24,21 @@ class MappedFile {
 public:
   MappedFile() = default;
 
-  // Maps the file at a UTF-8 path. An unreadable or empty file
-  // yields an empty mapping; callers treat that as load failure.
-  [[nodiscard]] static MappedFile Open(const std::string &utf8Path);
+  // Default byte cap: the binary-dictionary loader cap. A mapping
+  // larger than this is never a legitimate dictionary image.
+  static constexpr std::size_t kDefaultMaxBytes = 128ULL * 1024ULL * 1024ULL;
+
+  // Maps the regular file at a UTF-8 path, at most maxBytes of it.
+  // The type and size are checked on the opened handle itself, not
+  // on the path beforehand, so swapping the path for a FIFO, device
+  // or oversized file between a caller's stat and this open cannot
+  // block the caller or map unbounded bytes: anything that is not a
+  // non-empty regular file within the cap yields an empty mapping,
+  // which callers treat as load failure. (A file truncated in place
+  // after mapping can still fault on access; that is inherent to
+  // mmap and no path-based check can close it.)
+  [[nodiscard]] static MappedFile Open(const std::string &utf8Path,
+                                       std::size_t maxBytes = kDefaultMaxBytes);
 
   [[nodiscard]] bool IsOpen() const {
     return !bytes_.empty();

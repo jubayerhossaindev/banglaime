@@ -150,11 +150,6 @@ void WelcomeWindow::Show(suborno::engine::ThemeId theme, suborno::engine::Layout
       Finish();
       return;
     }
-    dpi_ = GetDpiForWindow(hwnd_);
-    if (dpi_ == 0)
-      dpi_ = 96;
-    RebuildFonts();
-
     hwndEdit_ =
         CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, 0, 0,
                         10, 10, hwnd_, nullptr, hInst_, nullptr);
@@ -165,15 +160,28 @@ void WelcomeWindow::Show(suborno::engine::ThemeId theme, suborno::engine::Layout
     }
   }
 
-  LayoutControls();
   RECT wa{.left = 0,
           .top = 0,
           .right = GetSystemMetrics(SM_CXSCREEN),
           .bottom = GetSystemMetrics(SM_CYSCREEN)};
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-  const int x = wa.left + ((wa.right - wa.left - width_) / 2);
-  const int y = wa.top + ((wa.bottom - wa.top - height_) / 2);
-  SetWindowPos(hwnd_, nullptr, x, y, width_, height_, SWP_NOZORDER);
+  // Refresh on every Show (this window re-centers every Show): cap the
+  // effective DPI so the fixed 660x560 layout fits the work area whole
+  // (e.g. 200% on a 1366x768 laptop) instead of centering off-screen,
+  // and pick up a DPI change that happened while hidden.
+  dpi_ = draw::FitDpiForLogicalSize(GetDpiForWindow(hwnd_), kBaseWidth, kBaseHeight, wa);
+  RebuildFonts();
+  LayoutControls();
+  RECT rc{.left = wa.left + ((wa.right - wa.left - width_) / 2),
+          .top = wa.top + ((wa.bottom - wa.top - height_) / 2),
+          .right = 0,
+          .bottom = 0};
+  rc.right = rc.left + width_;
+  rc.bottom = rc.top + height_;
+  draw::FitRectToWorkArea(rc, wa);
+  width_ = rc.right - rc.left;
+  height_ = rc.bottom - rc.top;
+  SetWindowPos(hwnd_, nullptr, rc.left, rc.top, width_, height_, SWP_NOZORDER);
   draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(14, dpi_));
 
   focusId_ = kIdStart;
@@ -189,6 +197,12 @@ void WelcomeWindow::Show(suborno::engine::ThemeId theme, suborno::engine::Layout
 void WelcomeWindow::Finish() {
   if (hwnd_) {
     KillTimer(hwnd_, kAnimTimerId);
+    // Release any press capture and clear hover before the hide: a
+    // hidden window cannot rely on receiving the button-up.
+    hoverId_ = 0;
+    if (GetCapture() == hwnd_) {
+      ReleaseCapture();
+    }
     ShowWindow(hwnd_, SW_HIDE);
   }
   if (!finished_) {
@@ -613,26 +627,76 @@ LRESULT CALLBACK WelcomeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
       self->hoverId_ = hover;
       InvalidateRect(hwnd, nullptr, FALSE);
     }
+    // Arm leave tracking like every other virtual-button window:
+    // without it hover stayed painted after the mouse left.
+    TRACKMOUSEEVENT tme{.cbSize = sizeof(TRACKMOUSEEVENT),
+                        .dwFlags = TME_LEAVE,
+                        .hwndTrack = hwnd,
+                        .dwHoverTime = 0};
+    TrackMouseEvent(&tme);
     return 0;
   }
+  case WM_MOUSELEAVE:
+    if (self->hoverId_ != 0) {
+      self->hoverId_ = 0;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  case WM_CAPTURECHANGED:
+    // Capture taken by another window: the button-up will never
+    // arrive here, so hover must not stick. Our own ReleaseCapture
+    // in WM_LBUTTONUP reports no new capture window (lParam null)
+    // and the mouse is still over the button, so hover survives it.
+    if (lParam != 0 && reinterpret_cast<HWND>(lParam) != hwnd && self->hoverId_ != 0) {
+      self->hoverId_ = 0;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  case WM_CANCELMODE:
+    if (self->hoverId_ != 0) {
+      self->hoverId_ = 0;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
   case WM_LBUTTONDOWN: {
     POINT pt{.x = GET_X_LPARAM(lParam), .y = GET_Y_LPARAM(lParam)};
+    int hitId = 0;
     if (PtInRect(&self->rcClose_, pt)) {
-      self->Activate(kIdClose);
+      hitId = kIdClose;
     } else if (PtInRect(&self->rcStart_, pt)) {
-      self->Activate(kIdStart);
+      hitId = kIdStart;
     } else if (PtInRect(&self->rcLater_, pt)) {
-      self->Activate(kIdLater);
+      hitId = kIdLater;
     } else {
       for (int i = 0; i < 5; ++i) {
         if (PtInRect(&self->rcPills_[i], pt)) {
-          self->SetFocusId(kIdPillFirst + i, false);
-          self->Activate(kIdPillFirst + i);
+          hitId = kIdPillFirst + i;
+          break;
         }
       }
     }
+    if (hitId != 0) {
+      if (hitId >= kIdPillFirst && hitId < kIdPillFirst + 5) {
+        self->SetFocusId(hitId, false);
+      }
+      // Capture before activating (still on button-down, timing
+      // unchanged) so the button-up reaches this window even when
+      // released outside it. Close/Start/Later release capture
+      // again inside Finish(), before the window hides.
+      // SetCapture does not move keyboard focus.
+      SetCapture(hwnd);
+      self->Activate(hitId);
+    }
     return 0;
   }
+  case WM_LBUTTONUP:
+    // No pressed state to snapshot; just end the press capture.
+    // ReleaseCapture re-enters WM_CAPTURECHANGED with lParam null,
+    // which deliberately keeps hover (mouse still over the button).
+    if (GetCapture() == hwnd) {
+      ReleaseCapture();
+    }
+    return 0;
   case WM_CTLCOLOREDIT: {
     const auto &pal = suborno::tsf::GetThemePalette(self->theme_);
     HDC hdc = reinterpret_cast<HDC>(wParam);
@@ -645,19 +709,41 @@ LRESULT CALLBACK WelcomeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     return reinterpret_cast<LRESULT>(brush);
   }
   case WM_DPICHANGED: {
+    // No early return on unchanged DPI: the suggested rect still has
+    // to be applied (fitted into the new monitor's work area, not raw
+    // suggested position + own size), and dpi_ may hold a capped value
+    // a larger monitor now allows in full.
     const UINT newDpi = HIWORD(wParam);
-    if (newDpi != 0 && newDpi != self->dpi_) {
-      self->dpi_ = newDpi;
-      self->RebuildFonts();
-      self->LayoutControls();
-      draw::ApplyRoundedWindowRegion(hwnd, draw::DpiScale(14, self->dpi_));
-    }
     const auto *suggested = reinterpret_cast<const RECT *>(lParam);
-    if (suggested) {
-      SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, self->width_, self->height_,
-                   SWP_NOZORDER | SWP_NOACTIVATE);
-    }
+    RECT current{};
+    GetWindowRect(hwnd, &current);
+    const RECT wa = draw::MonitorWorkAreaForRect((suggested != nullptr) ? *suggested : current);
+    self->dpi_ = draw::FitDpiForLogicalSize((newDpi != 0) ? newDpi : self->dpi_, kBaseWidth,
+                                            kBaseHeight, wa);
+    self->RebuildFonts();
+    self->LayoutControls();
+    const RECT rc = draw::DpiChangedWindowRect(hwnd, suggested, self->width_, self->height_);
+    self->width_ = rc.right - rc.left;
+    self->height_ = rc.bottom - rc.top;
+    SetWindowPos(hwnd, nullptr, rc.left, rc.top, self->width_, self->height_,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    draw::ApplyRoundedWindowRegion(hwnd, draw::DpiScale(14, self->dpi_));
     InvalidateRect(hwnd, nullptr, TRUE);
+    return 0;
+  }
+  case WM_DISPLAYCHANGE: {
+    // Monitor unplugged/resolution changed while visible: a window
+    // left lost or clipped outside every work area is refit through
+    // the same path as a DPI change (effective DPI re-capped, layout
+    // rescaled, rect fitted into the nearest work area); a
+    // still-visible position, including a multi-monitor straddle, is
+    // left exactly as placed. Press capture/hover state is reset by
+    // WM_CAPTURECHANGED/WM_CANCELMODE/WM_MOUSELEAVE, not here.
+    RECT current{};
+    if (GetWindowRect(hwnd, &current) && !draw::RectMostlyVisibleOnWorkAreas(current)) {
+      return WndProc(hwnd, WM_DPICHANGED, MAKELPARAM(0, GetDpiForWindow(hwnd)),
+                     reinterpret_cast<LPARAM>(&current));
+    }
     return 0;
   }
   case WM_CLOSE:

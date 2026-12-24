@@ -16,6 +16,10 @@
 // clang-format off
 #include <windows.h>
 #include <restartmanager.h>
+#include <initguid.h>
+#include <msctf.h>
+#include <knownfolders.h>
+#include <shlobj.h>
 // clang-format on
 
 #include <algorithm>
@@ -32,6 +36,8 @@
 #include <vector>
 
 #pragma comment(lib, "Rstrtmgr.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "shell32.lib")
 
 namespace {
 
@@ -702,23 +708,80 @@ int CloseTsfDllUsers(const std::filesystem::path &directory, bool silent, bool g
 // format "0x<LangID>:{CLSID}{ProfileGUID}" or "0x<LangID>:0x<KLID>"; the
 // flags are not in a public header, so they are defined here. input.dll is
 // loaded by full System32 path (DLL search-order safety).
-std::wstring CapturedPreviousDefaultInputMethod() {
+// Dynamic REG_SZ read: a fixed 192-wchar buffer silently failed
+// (ERROR_MORE_DATA) on a longer stored value, which the override
+// restore below then misread as "nothing captured" and deleted the
+// user's InputMethodOverride instead of restoring it. It also left
+// _wcsicmp/wcslen scanning a buffer with no guaranteed NUL inside the
+// returned byte count. This helper sizes from the registry, caps at
+// 64 KiB like the captured-configuration reader, parses strictly
+// inside the bytes actually returned, and distinguishes absent from
+// unreadable so callers never delete on a read failure.
+struct RegistryStringValue {
+  enum class Status { Found, Absent, Error };
+  Status status = Status::Error;
+  std::wstring value;
+};
+
+RegistryStringValue ReadRegistryStringValue(const wchar_t *subKey, const wchar_t *valueName) {
+  RegistryStringValue result;
   HKEY key = nullptr;
-  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, KEY_READ | KEY_WRITE, &key) !=
-      ERROR_SUCCESS) {
-    return {};
+  const LONG openStatus = RegOpenKeyExW(HKEY_CURRENT_USER, subKey, 0, KEY_READ, &key);
+  if (openStatus == ERROR_FILE_NOT_FOUND) {
+    result.status = RegistryStringValue::Status::Absent;
+    return result;
   }
-  std::array<wchar_t, 192> item{};
-  DWORD type = 0;
-  DWORD bytes = static_cast<DWORD>(item.size() * sizeof(wchar_t));
-  const LONG status = RegQueryValueExW(key, L"PreviousDefaultInputMethod", nullptr, &type,
-                                       reinterpret_cast<BYTE *>(item.data()), &bytes);
+  if (openStatus != ERROR_SUCCESS) {
+    return result;
+  }
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    DWORD type = 0;
+    DWORD bytes = 0;
+    const LONG sizeStatus = RegQueryValueExW(key, valueName, nullptr, &type, nullptr, &bytes);
+    if (sizeStatus == ERROR_FILE_NOT_FOUND) {
+      result.status = RegistryStringValue::Status::Absent;
+      break;
+    }
+    if (sizeStatus != ERROR_SUCCESS || type != REG_SZ || bytes > 64 * 1024) {
+      break;
+    }
+    std::vector<wchar_t> buffer(bytes / sizeof(wchar_t) + 1, L'\0');
+    DWORD returnedBytes = bytes;
+    const LONG readStatus = RegQueryValueExW(
+        key, valueName, nullptr, &type, reinterpret_cast<BYTE *>(buffer.data()), &returnedBytes);
+    if (readStatus == ERROR_MORE_DATA) {
+      continue; // Value grew between the two queries; re-size and retry.
+    }
+    if (readStatus == ERROR_FILE_NOT_FOUND) {
+      result.status = RegistryStringValue::Status::Absent;
+      break;
+    }
+    if (readStatus != ERROR_SUCCESS || type != REG_SZ || returnedBytes > bytes) {
+      break;
+    }
+    const wchar_t *const begin = buffer.data();
+    const wchar_t *const end = begin + returnedBytes / sizeof(wchar_t);
+    const wchar_t *const terminator = std::find(begin, end, L'\0');
+    // Non-NUL data after the first terminator is a malformed REG_SZ;
+    // refuse it instead of guessing which part the user meant.
+    if (std::any_of(terminator, end, [](wchar_t ch) { return ch != L'\0'; })) {
+      break;
+    }
+    result.value.assign(begin, terminator);
+    result.status = RegistryStringValue::Status::Found;
+    break;
+  }
   RegCloseKey(key);
-  if (status != ERROR_SUCCESS || type != REG_SZ || bytes <= sizeof(wchar_t)) {
+  return result;
+}
+
+std::wstring CapturedPreviousDefaultInputMethod() {
+  const RegistryStringValue captured =
+      ReadRegistryStringValue(L"Software\\Suborno", L"PreviousDefaultInputMethod");
+  if (captured.status != RegistryStringValue::Status::Found) {
     return {};
   }
-  item.back() = L'\0';
-  std::wstring value(item.data());
+  const std::wstring &value = captured.value;
   // A captured value names one item; reject a list or whitespace rather
   // than letting a tampered registry value enable extra input methods.
   if (value.size() < 8 || value.find_first_of(L"; \t\r\n") != std::wstring::npos ||
@@ -790,6 +853,186 @@ void ClearCapturedPreviousDefaultInputMethod() {
   }
 }
 
+// Current enumerated configuration, used only when the captured
+// configuration is empty. InstallLayoutOrTip with a list replaces the
+// user's whole input configuration, so a US-only (or previous-only)
+// list built from an empty capture would silently delete every other
+// layout/IME the user has. Preserving the currently enumerated,
+// verified-enabled items (minus Suborno itself) keeps the replacement
+// list complete; when enumeration cannot be trusted the caller must
+// not call InstallLayoutOrTip at all and must keep the capture.
+struct LayoutOrTipProfile {
+  DWORD dwProfileType = 0;
+  LANGID langid = 0;
+  CLSID clsid{};
+  GUID guidProfile{};
+  GUID catid{};
+  DWORD dwSubstituteLayout = 0;
+  DWORD dwFlags = 0;
+  WCHAR szId[MAX_PATH] = {};
+};
+
+constexpr DWORD kLotDisabled = 0x0002;
+constexpr GUID kSubornoClsid = {
+    0x7e4a2d19, 0x5b3c, 0x489f, {0x9a, 0x14, 0xc2, 0xe8, 0xf1, 0xa0, 0x7b, 0x32}};
+constexpr GUID kSubornoProfileGuid = {
+    0x8c1f4a20, 0x6d4e, 0x4b12, {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0x01}};
+
+// Documented InstallLayoutOrTip item string for one enumerated profile:
+// "0x<LangID>:{CLSID}{ProfileGUID}" for a TIP, "0x<LangID>:0x<KLID>" for
+// a keyboard layout (KLID parsed from szId, which appears as a bare
+// KLID, a 0x-prefixed KLID, or a full item string). Empty when the
+// profile cannot be named safely; the caller then fails closed instead
+// of rewriting the configuration without that item.
+std::wstring FormatEnumeratedItem(const LayoutOrTipProfile &profile) {
+  const GUID nullGuid{};
+  std::array<wchar_t, 192> item{};
+  int written = 0;
+  if (!IsEqualGUID(profile.clsid, nullGuid) && !IsEqualGUID(profile.guidProfile, nullGuid)) {
+    std::array<wchar_t, 64> clsidText{};
+    std::array<wchar_t, 64> profileText{};
+    if (StringFromGUID2(profile.clsid, clsidText.data(), static_cast<int>(clsidText.size())) <= 0 ||
+        StringFromGUID2(profile.guidProfile, profileText.data(),
+                        static_cast<int>(profileText.size())) <= 0) {
+      return {};
+    }
+    written = _snwprintf_s(item.data(), item.size(), _TRUNCATE, L"0x%04X:%s%s", profile.langid,
+                           clsidText.data(), profileText.data());
+  } else {
+    const wchar_t *id = profile.szId;
+    if (id[0] == L'0' && (id[1] == L'x' || id[1] == L'X')) {
+      const wchar_t *colon = wcschr(id, L':');
+      if (colon != nullptr) {
+        id = colon + 1;
+        if (id[0] == L'0' && (id[1] == L'x' || id[1] == L'X')) {
+          id += 2;
+        }
+      } else {
+        id += 2;
+      }
+    }
+    DWORD layoutId = 0;
+    size_t digits = 0;
+    for (const wchar_t *p = id; *p != L'\0' && digits < 8; ++p) {
+      DWORD digit = 0;
+      if (*p >= L'0' && *p <= L'9') {
+        digit = static_cast<DWORD>(*p - L'0');
+      } else if (*p >= L'a' && *p <= L'f') {
+        digit = static_cast<DWORD>(*p - L'a') + 10;
+      } else if (*p >= L'A' && *p <= L'F') {
+        digit = static_cast<DWORD>(*p - L'A') + 10;
+      } else {
+        return {};
+      }
+      layoutId = (layoutId << 4) | digit;
+      ++digits;
+    }
+    if (digits == 0 || layoutId == 0 || id[digits] != L'\0') {
+      return {};
+    }
+    written = _snwprintf_s(item.data(), item.size(), _TRUNCATE, L"0x%04X:0x%08X",
+                           static_cast<unsigned int>(profile.langid),
+                           static_cast<unsigned int>(layoutId));
+  }
+  return written > 0 ? std::wstring(item.data(), static_cast<size_t>(written)) : std::wstring{};
+}
+
+struct EnumeratedConfiguration {
+  bool enumerated = false;
+  bool subornoEnumerated = false;
+  std::vector<std::wstring> items;
+};
+
+// EnumEnabledLayoutOrTip may return every IME of a language even when
+// only one is enabled (Microsoft caveat), so each keyboard TIP is
+// verified with IsEnabledLanguageProfile before it may enter the
+// preserved list; a failed query fails the whole enumeration rather
+// than risk dropping (or newly enabling) an item. Non-keyboard TIPs
+// (handwriting, speech) are not input methods and are excluded.
+EnumeratedConfiguration EnumerateCurrentInputConfiguration(HMODULE inputDll) {
+  EnumeratedConfiguration result;
+  using EnumEnabledFn = UINT(WINAPI *)(LPCWSTR, LPCWSTR, LPCWSTR, LayoutOrTipProfile *, UINT);
+  const auto enumEnabled =
+      reinterpret_cast<EnumEnabledFn>(GetProcAddress(inputDll, "EnumEnabledLayoutOrTip"));
+  if (enumEnabled == nullptr) {
+    return result;
+  }
+  const UINT count = enumEnabled(nullptr, nullptr, nullptr, nullptr, 0);
+  if (count == 0 || count > 256) {
+    return result;
+  }
+  std::vector<LayoutOrTipProfile> profiles(count);
+  const UINT copied = enumEnabled(nullptr, nullptr, nullptr, profiles.data(), count);
+  if (copied == 0 || copied > count) {
+    return result;
+  }
+  profiles.resize(copied);
+
+  const HRESULT initHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  const bool mustUninitialize = SUCCEEDED(initHr);
+  if (FAILED(initHr) && initHr != RPC_E_CHANGED_MODE) {
+    return result;
+  }
+  ITfInputProcessorProfiles *tsfProfiles = nullptr;
+  const HRESULT createHr =
+      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                       IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&tsfProfiles));
+  if (FAILED(createHr) || tsfProfiles == nullptr) {
+    if (mustUninitialize) {
+      CoUninitialize();
+    }
+    return result;
+  }
+
+  const GUID nullGuid{};
+  bool trustworthy = true;
+  for (const LayoutOrTipProfile &profile : profiles) {
+    if ((profile.dwFlags & kLotDisabled) != 0) {
+      continue;
+    }
+    if (IsEqualCLSID(profile.clsid, kSubornoClsid) &&
+        IsEqualGUID(profile.guidProfile, kSubornoProfileGuid)) {
+      result.subornoEnumerated = true;
+      continue;
+    }
+    if (!IsEqualGUID(profile.clsid, nullGuid) && !IsEqualGUID(profile.guidProfile, nullGuid)) {
+      if (!IsEqualGUID(profile.catid, GUID_TFCAT_TIP_KEYBOARD)) {
+        continue;
+      }
+      BOOL enabled = FALSE;
+      if (FAILED(tsfProfiles->IsEnabledLanguageProfile(profile.clsid, profile.langid,
+                                                       profile.guidProfile, &enabled))) {
+        trustworthy = false;
+        break;
+      }
+      if (enabled == FALSE) {
+        continue;
+      }
+    }
+    const std::wstring item = FormatEnumeratedItem(profile);
+    if (item.empty()) {
+      trustworthy = false;
+      break;
+    }
+    const bool duplicate = std::any_of(result.items.begin(), result.items.end(),
+                                       [&item](const std::wstring &existing) {
+                                         return _wcsicmp(existing.c_str(), item.c_str()) == 0;
+                                       });
+    if (!duplicate) {
+      result.items.push_back(item);
+    }
+  }
+  tsfProfiles->Release();
+  if (mustUninitialize) {
+    CoUninitialize();
+  }
+  result.enumerated = trustworthy;
+  if (!trustworthy) {
+    result.items.clear();
+  }
+  return result;
+}
+
 DWORD RestoreDefaultInputMethod() {
   constexpr DWORD kIlotUninstall = 0x00000001;
   constexpr wchar_t kSubornoTip[] = L"0x0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
@@ -815,9 +1058,32 @@ DWORD RestoreDefaultInputMethod() {
   const auto setDefaultLayoutOrTip =
       reinterpret_cast<InstallLayoutOrTipFn>(GetProcAddress(inputDll, "SetDefaultLayoutOrTip"));
   DWORD result = ERROR_PROC_NOT_FOUND;
-  if (installLayoutOrTip != nullptr && setDefaultLayoutOrTip != nullptr) {
-    const std::vector<std::wstring> captured = CapturedPreviousInputConfiguration();
-    const std::wstring previous = CapturedPreviousDefaultInputMethod();
+  std::vector<std::wstring> captured = CapturedPreviousInputConfiguration();
+  const std::wstring previous = CapturedPreviousDefaultInputMethod();
+  bool preserveOk = true;
+  if (captured.empty()) {
+    // Empty capture: a list built from nothing but the previous/US item
+    // would replace the user's whole input configuration. Preserve the
+    // currently enumerated configuration instead; if enumeration cannot
+    // be trusted (or shows neither Suborno nor any other item, which
+    // cannot be the real configuration), fail without calling
+    // InstallLayoutOrTip and keep the capture for a retry. The one
+    // safe empty case is a configuration containing only Suborno:
+    // nothing else exists to lose.
+    const EnumeratedConfiguration current = EnumerateCurrentInputConfiguration(inputDll);
+    if (!current.enumerated || (current.items.empty() && !current.subornoEnumerated)) {
+      preserveOk = false;
+      result = ERROR_FUNCTION_FAILED;
+      std::wcerr << L"Error: captured input configuration is empty and the current "
+                    L"configuration could not be enumerated for preservation; "
+                    L"InstallLayoutOrTip was not called and the capture was kept.\n";
+    } else {
+      captured = current.items;
+      std::wcout << L"Captured input configuration was empty; preserving " << captured.size()
+                 << L" currently enumerated item(s) in the restore list.\n";
+    }
+  }
+  if (installLayoutOrTip != nullptr && setDefaultLayoutOrTip != nullptr && preserveOk) {
     const auto joinItems = [](const std::vector<std::wstring> &items, const std::wstring &extra) {
       std::wstring list;
       for (const std::wstring &item : items) {
@@ -859,42 +1125,69 @@ DWORD RestoreDefaultInputMethod() {
                      ? TRUE
                      : FALSE;
     }
+    // Restore the captured default-input-method override only if it
+    // still points at Suborno (a later deliberate user choice is never
+    // touched). Every write/delete is verified by readback: an API
+    // success alone is not acceptance, and a failed restore must keep
+    // the capture for a retry instead of reporting success and then
+    // clearing the only copy of the user's previous value.
+    bool overrideRestored = false;
     {
-      // Restore captured default-input-method override only if it still
-      // points at Suborno (a later deliberate user choice is preserved).
-      std::array<wchar_t, 192> current{};
-      DWORD bytes = static_cast<DWORD>(current.size() * sizeof(wchar_t));
-      const bool isSubornoOverride =
-          RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\International\\User Profile",
-                       L"InputMethodOverride", RRF_RT_REG_SZ, nullptr, current.data(),
-                       &bytes) == ERROR_SUCCESS &&
-          _wcsicmp(current.data(), L"0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
-                                   L"{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}") == 0;
-      if (isSubornoOverride) {
-        std::array<wchar_t, 192> previousOverride{};
-        DWORD prevBytes = static_cast<DWORD>(previousOverride.size() * sizeof(wchar_t));
-        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno",
-                         L"PreviousDefaultInputMethodOverride", RRF_RT_REG_SZ, nullptr,
-                         previousOverride.data(), &prevBytes) == ERROR_SUCCESS &&
-            previousOverride[0] != L'\0') {
-          RegSetKeyValueW(
-              HKEY_CURRENT_USER, L"Control Panel\\International\\User Profile",
-              L"InputMethodOverride", REG_SZ, previousOverride.data(),
-              static_cast<DWORD>((wcslen(previousOverride.data()) + 1) * sizeof(wchar_t)));
+      constexpr wchar_t kProfileKey[] = L"Control Panel\\International\\User Profile";
+      constexpr wchar_t kSubornoOverride[] = L"0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
+                                             L"{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";
+      const RegistryStringValue current =
+          ReadRegistryStringValue(kProfileKey, L"InputMethodOverride");
+      if (current.status == RegistryStringValue::Status::Absent ||
+          (current.status == RegistryStringValue::Status::Found &&
+           _wcsicmp(current.value.c_str(), kSubornoOverride) != 0)) {
+        overrideRestored = true; // Absent, or the user's own later choice.
+      } else if (current.status == RegistryStringValue::Status::Found) {
+        const RegistryStringValue previousOverride =
+            ReadRegistryStringValue(L"Software\\Suborno", L"PreviousDefaultInputMethodOverride");
+        const bool previousUsable =
+            previousOverride.status == RegistryStringValue::Status::Found &&
+            previousOverride.value.size() >= 8 &&
+            previousOverride.value.find_first_of(L"; \t\r\n") == std::wstring::npos &&
+            previousOverride.value.find(L':') != std::wstring::npos &&
+            _wcsicmp(previousOverride.value.c_str(), kSubornoOverride) != 0;
+        if (previousOverride.status == RegistryStringValue::Status::Error) {
+          // Capture exists but is unreadable: deleting the override
+          // would destroy the restore path. Fail, keep the capture.
+          std::wcerr << L"Warning: captured previous default-input-method override is "
+                        L"unreadable; leaving InputMethodOverride untouched for retry.\n";
+        } else if (previousUsable) {
+          overrideRestored =
+              RegSetKeyValueW(HKEY_CURRENT_USER, kProfileKey, L"InputMethodOverride", REG_SZ,
+                              previousOverride.value.c_str(),
+                              static_cast<DWORD>((previousOverride.value.size() + 1) *
+                                                 sizeof(wchar_t))) == ERROR_SUCCESS &&
+              ReadRegistryStringValue(kProfileKey, L"InputMethodOverride").value ==
+                  previousOverride.value;
         } else {
-          HKEY profileKey = nullptr;
-          if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\International\\User Profile", 0,
-                            KEY_WRITE, &profileKey) == ERROR_SUCCESS) {
-            RegDeleteValueW(profileKey, L"InputMethodOverride");
-            RegCloseKey(profileKey);
-          }
+          // Nothing restorable was captured (the Absent marker, an
+          // empty/invalid capture, or no capture at all): remove the
+          // override so it cannot keep pointing at the uninstalled
+          // Suborno TIP; Windows then falls back to the restored
+          // default item above (captured previous, else US layout).
+          const LONG deleteStatus =
+              RegDeleteKeyValueW(HKEY_CURRENT_USER, kProfileKey, L"InputMethodOverride");
+          const RegistryStringValue after =
+              ReadRegistryStringValue(kProfileKey, L"InputMethodOverride");
+          overrideRestored =
+              (deleteStatus == ERROR_SUCCESS || deleteStatus == ERROR_FILE_NOT_FOUND) &&
+              (after.status == RegistryStringValue::Status::Absent ||
+               (after.status == RegistryStringValue::Status::Found && after.value.empty()));
         }
       }
+      // current.status == Error: unreadable override is left untouched
+      // and overrideRestored stays false, so the capture survives.
     }
     const BOOL disabled = installLayoutOrTip(kSubornoTip, kIlotUninstall);
     // Also disable any stale 0x0409 item from older builds.
     installLayoutOrTip(kStaleSubornoTip, kIlotUninstall);
-    result = (disabled != FALSE && restored != FALSE) ? ERROR_SUCCESS : ERROR_FUNCTION_FAILED;
+    result = (disabled != FALSE && restored != FALSE && overrideRestored) ? ERROR_SUCCESS
+                                                                          : ERROR_FUNCTION_FAILED;
     if (result == ERROR_SUCCESS) {
       ClearCapturedPreviousDefaultInputMethod();
     }
@@ -903,13 +1196,467 @@ DWORD RestoreDefaultInputMethod() {
   return result;
 }
 
+// ---------------------------------------------------------------------
+// Per-user uninstall modes. The uninstaller is elevated; under
+// over-the-shoulder UAC its HKCU/AppData belong to the admin account
+// that approved the prompt, not to the user who owns the Suborno
+// settings. The installer therefore runs these modes through
+// ExecAsOriginalUser so HKCU and the known folders resolve in the
+// original user's context, exactly like --restore-default-input.
+// Every mode verifies its result by readback and returns non-zero on
+// any unproven step; an API success alone is not acceptance.
+// ---------------------------------------------------------------------
+
+struct RegistryDwordValue {
+  enum class Status { Found, Absent, Error };
+  Status status = Status::Error;
+  DWORD value = 0;
+};
+
+RegistryDwordValue ReadRegistryDwordValue(const wchar_t *subKey, const wchar_t *valueName) {
+  RegistryDwordValue result;
+  HKEY key = nullptr;
+  const LONG openStatus = RegOpenKeyExW(HKEY_CURRENT_USER, subKey, 0, KEY_READ, &key);
+  if (openStatus == ERROR_FILE_NOT_FOUND) {
+    result.status = RegistryDwordValue::Status::Absent;
+    return result;
+  }
+  if (openStatus != ERROR_SUCCESS) {
+    return result;
+  }
+  DWORD type = 0;
+  DWORD value = 0;
+  DWORD bytes = sizeof(value);
+  const LONG readStatus =
+      RegQueryValueExW(key, valueName, nullptr, &type, reinterpret_cast<BYTE *>(&value), &bytes);
+  RegCloseKey(key);
+  if (readStatus == ERROR_FILE_NOT_FOUND) {
+    result.status = RegistryDwordValue::Status::Absent;
+  } else if (readStatus == ERROR_SUCCESS && type == REG_DWORD && bytes == sizeof(value)) {
+    result.status = RegistryDwordValue::Status::Found;
+    result.value = value;
+  }
+  return result;
+}
+
+// --remove-autostart: delete the HKCU Run entry only while it still
+// points at this installation's host ("<app>\Suborno.exe" --tray, the
+// exact command the host writes). A value pointing elsewhere is the
+// user's or another installation's and is preserved.
+DWORD RemoveAutoStartEntry(const std::filesystem::path &installDirectory) {
+  constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+  const RegistryStringValue existing = ReadRegistryStringValue(kRunKey, L"SubornoIME");
+  if (existing.status == RegistryStringValue::Status::Absent) {
+    std::wcout << L"No per-user Suborno auto-start Run entry exists.\n";
+    return ERROR_SUCCESS;
+  }
+  if (existing.status != RegistryStringValue::Status::Found) {
+    std::wcerr << L"Could not read the per-user Suborno auto-start Run entry.\n";
+    return ERROR_FUNCTION_FAILED;
+  }
+  const std::wstring expected = L"\"" + (installDirectory / L"Suborno.exe").native() + L"\" --tray";
+  if (_wcsicmp(existing.value.c_str(), expected.c_str()) != 0) {
+    std::wcout << L"Preserving SubornoIME Run value because it does not match the "
+                  L"uninstall path: "
+               << existing.value << L"\n";
+    return ERROR_SUCCESS;
+  }
+  const LONG deleteStatus = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, L"SubornoIME");
+  const RegistryStringValue after = ReadRegistryStringValue(kRunKey, L"SubornoIME");
+  if ((deleteStatus != ERROR_SUCCESS && deleteStatus != ERROR_FILE_NOT_FOUND) ||
+      after.status != RegistryStringValue::Status::Absent) {
+    std::wcerr << L"Could not remove the per-user Suborno auto-start Run entry.\n";
+    return ERROR_FUNCTION_FAILED;
+  }
+  std::wcout << L"Removed per-user Suborno auto-start Run entry (readback verified).\n";
+  return ERROR_SUCCESS;
+}
+
+// .sbd file association, decided only in the original user's context.
+// The elevated installer must never read the per-user UserChoice from
+// its own HKCU: under over-the-shoulder UAC that is the admin
+// account's choice, so claiming (or preserving) based on it could
+// override the real user's foreign association. These modes run via
+// ExecAsOriginalUser; the installer only registers the ProgId and the
+// Open-with choice machine-wide and never claims the .sbd default.
+constexpr wchar_t kSbdProgId[] = L"Suborno.BinaryDictionary";
+constexpr wchar_t kSbdUserChoiceKey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.sbd\\UserChoice";
+constexpr wchar_t kSbdPerUserClassesKey[] = L"Software\\Classes\\.sbd";
+constexpr wchar_t kSbdMachineClassesKey[] = L"Software\\Classes\\.sbd";
+
+struct SbdProgIdValue {
+  enum class Status { Found, Absent, Error };
+  Status status = Status::Error;
+  std::wstring value;
+};
+
+SbdProgIdValue ReadSbdProgId(HKEY root, const wchar_t *subKey, const wchar_t *valueName) {
+  SbdProgIdValue result;
+  std::array<wchar_t, 512> buffer{};
+  DWORD bytes = static_cast<DWORD>(buffer.size() * sizeof(wchar_t));
+  DWORD flags = RRF_RT_REG_SZ;
+  if (root == HKEY_LOCAL_MACHINE) {
+    flags |= RRF_SUBKEY_WOW6464KEY;
+  }
+  const LONG status = RegGetValueW(root, subKey, valueName, flags, nullptr, buffer.data(), &bytes);
+  if (status == ERROR_FILE_NOT_FOUND) {
+    result.status = SbdProgIdValue::Status::Absent;
+    return result;
+  }
+  if (status != ERROR_SUCCESS) {
+    return result; // Unreadable or non-string: fail closed, touch nothing.
+  }
+  const size_t chars = bytes / sizeof(wchar_t);
+  const wchar_t *const begin = buffer.data();
+  const wchar_t *const end = begin + (chars < buffer.size() ? chars : buffer.size());
+  const wchar_t *const terminator = std::find(begin, end, L'\0');
+  result.value.assign(begin, terminator);
+  result.status = SbdProgIdValue::Status::Found;
+  return result;
+}
+
+bool IsForeignSbdProgId(const SbdProgIdValue &progId) {
+  return progId.status == SbdProgIdValue::Status::Found && !progId.value.empty() &&
+         _wcsicmp(progId.value.c_str(), kSbdProgId) != 0;
+}
+
+void NotifySbdAssociationChanged() {
+  SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+}
+
+// --claim-sbd-association-if-unclaimed: claim the per-user .sbd
+// default (HKCU\Software\Classes\.sbd) only when nothing else owns
+// it for this user: a foreign UserChoice, a foreign per-user Classes
+// default, or a foreign machine Classes default all preserve the
+// existing association and Suborno stays an Open-with choice. An
+// unreadable value fails closed with no write.
+DWORD ClaimSbdAssociationIfUnclaimed() {
+  const SbdProgIdValue userChoice = ReadSbdProgId(HKEY_CURRENT_USER, kSbdUserChoiceKey, L"ProgId");
+  const SbdProgIdValue perUser = ReadSbdProgId(HKEY_CURRENT_USER, kSbdPerUserClassesKey, L"");
+  const SbdProgIdValue machine = ReadSbdProgId(HKEY_LOCAL_MACHINE, kSbdMachineClassesKey, L"");
+  if (userChoice.status == SbdProgIdValue::Status::Error ||
+      perUser.status == SbdProgIdValue::Status::Error ||
+      machine.status == SbdProgIdValue::Status::Error) {
+    std::wcerr << L"Could not read the current .sbd association; leaving it untouched.\n";
+    return ERROR_FUNCTION_FAILED;
+  }
+  if (IsForeignSbdProgId(userChoice) || IsForeignSbdProgId(perUser) ||
+      IsForeignSbdProgId(machine)) {
+    std::wcout << L".sbd already belongs to another program for this user; "
+                  L"keeping it, Suborno is only an Open-with choice.\n";
+    return ERROR_SUCCESS;
+  }
+  if (RegSetKeyValueW(HKEY_CURRENT_USER, kSbdPerUserClassesKey, L"", REG_SZ, kSbdProgId,
+                      static_cast<DWORD>((wcslen(kSbdProgId) + 1) * sizeof(wchar_t))) !=
+      ERROR_SUCCESS) {
+    std::wcerr << L"Could not claim the per-user .sbd association.\n";
+    return ERROR_FUNCTION_FAILED;
+  }
+  const SbdProgIdValue after = ReadSbdProgId(HKEY_CURRENT_USER, kSbdPerUserClassesKey, L"");
+  if (after.status != SbdProgIdValue::Status::Found ||
+      _wcsicmp(after.value.c_str(), kSbdProgId) != 0) {
+    std::wcerr << L"Per-user .sbd association claim could not be verified by readback.\n";
+    return ERROR_FUNCTION_FAILED;
+  }
+  NotifySbdAssociationChanged();
+  std::wcout << L"Claimed the per-user .sbd association (readback verified).\n";
+  return ERROR_SUCCESS;
+}
+
+// --remove-sbd-association-if-ours: remove the per-user .sbd default
+// only while it still points at our ProgId. A foreign per-user
+// default survives uninstall untouched, and the UserChoice key is
+// never touched (Windows owns its hash; deleting it is not a
+// supported association change).
+DWORD RemoveSbdAssociationIfOurs() {
+  const SbdProgIdValue perUser = ReadSbdProgId(HKEY_CURRENT_USER, kSbdPerUserClassesKey, L"");
+  if (perUser.status == SbdProgIdValue::Status::Error) {
+    std::wcerr << L"Could not read the per-user .sbd association; leaving it untouched.\n";
+    return ERROR_FUNCTION_FAILED;
+  }
+  if (perUser.status == SbdProgIdValue::Status::Absent || perUser.value.empty() ||
+      IsForeignSbdProgId(perUser)) {
+    std::wcout << L"Per-user .sbd default is not Suborno's; leaving it untouched.\n";
+    return ERROR_SUCCESS;
+  }
+  const LONG deleteStatus = RegDeleteKeyValueW(HKEY_CURRENT_USER, kSbdPerUserClassesKey, L"");
+  const SbdProgIdValue after = ReadSbdProgId(HKEY_CURRENT_USER, kSbdPerUserClassesKey, L"");
+  if ((deleteStatus != ERROR_SUCCESS && deleteStatus != ERROR_FILE_NOT_FOUND) ||
+      after.status == SbdProgIdValue::Status::Error ||
+      (after.status == SbdProgIdValue::Status::Found && !after.value.empty())) {
+    std::wcerr << L"Could not remove the per-user .sbd association.\n";
+    return ERROR_FUNCTION_FAILED;
+  }
+  NotifySbdAssociationChanged();
+  std::wcout << L"Removed the per-user .sbd association (it was Suborno's).\n";
+  return ERROR_SUCCESS;
+}
+
+// Best-effort live refresh of the desktop language bar, mirroring
+// SettingsStore::NotifyLangBarVisibility: registry/SPI state alone
+// left the shell showing the old surface until sign-out on a real PC.
+// TF_CreateLangBarMgr is resolved from the System32 msctf.dll by full
+// path; failure never fails the restore itself.
+void NotifyLangBarVisibility(DWORD showFloatingFlags) {
+  std::array<wchar_t, MAX_PATH> systemDirectory{};
+  const UINT length =
+      GetSystemDirectoryW(systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
+  if (length == 0 || length >= systemDirectory.size()) {
+    return;
+  }
+  const std::wstring msctfPath = std::wstring(systemDirectory.data(), length) + L"\\msctf.dll";
+  HMODULE msctf = LoadLibraryExW(msctfPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (msctf == nullptr) {
+    return;
+  }
+  using CreateLangBarMgrFn = HRESULT(WINAPI *)(ITfLangBarMgr **);
+  const auto createLangBarMgr =
+      reinterpret_cast<CreateLangBarMgrFn>(GetProcAddress(msctf, "TF_CreateLangBarMgr"));
+  if (createLangBarMgr != nullptr) {
+    ITfLangBarMgr *langBarMgr = nullptr;
+    if (SUCCEEDED(createLangBarMgr(&langBarMgr)) && langBarMgr != nullptr) {
+      langBarMgr->ShowFloating(showFloatingFlags);
+      langBarMgr->Release();
+    }
+  }
+  FreeLibrary(msctf);
+}
+
+// --restore-indicator: undo the hidden language indicator using the
+// state SettingsStore saved under HKCU\Software\Suborno before hiding
+// (PreviousLangBarShowStatus / PreviousLangBarShowStatusExisted /
+// PreviousLegacyLanguageBarEnabled). Mirrors the Settings show path:
+// legacy desktop bar via SPI_SETSYSTEMLANGUAGEBAR (pvParam is the BOOL
+// by value, not a pointer), ShowStatus written back or deleted when it
+// did not exist before, readback-verified, and the saved values are
+// dropped only after a proven restore so a retry (or a reinstall)
+// never overwrites the original pre-Suborno state with the hidden one.
+DWORD RestoreLanguageIndicator() {
+  constexpr DWORD kSpiSetSystemLanguageBar = 0x1051;
+  constexpr wchar_t kSubornoKey[] = L"Software\\Suborno";
+  constexpr wchar_t kLangBarKey[] = L"Software\\Microsoft\\CTF\\LangBar";
+
+  const RegistryDwordValue existed =
+      ReadRegistryDwordValue(kSubornoKey, L"PreviousLangBarShowStatusExisted");
+  if (existed.status == RegistryDwordValue::Status::Absent) {
+    std::wcout << L"No saved Windows language bar state; nothing to restore.\n";
+    return ERROR_SUCCESS;
+  }
+  if (existed.status != RegistryDwordValue::Status::Found) {
+    std::wcerr << L"Saved Windows language bar state is unreadable; keeping it for retry.\n";
+    return ERROR_FUNCTION_FAILED;
+  }
+  const RegistryDwordValue previousLegacy =
+      ReadRegistryDwordValue(kSubornoKey, L"PreviousLegacyLanguageBarEnabled");
+  if (previousLegacy.status == RegistryDwordValue::Status::Error) {
+    std::wcerr << L"Saved legacy language bar state is unreadable; keeping it for retry.\n";
+    return ERROR_FUNCTION_FAILED;
+  }
+  RegistryDwordValue previousShowStatus;
+  if (existed.value != 0) {
+    previousShowStatus = ReadRegistryDwordValue(kSubornoKey, L"PreviousLangBarShowStatus");
+    if (previousShowStatus.status != RegistryDwordValue::Status::Found) {
+      std::wcerr << L"Saved language bar ShowStatus is unreadable; keeping it for retry.\n";
+      return ERROR_FUNCTION_FAILED;
+    }
+  }
+
+  bool success = true;
+  if (existed.value != 0) {
+    success = success && RegSetKeyValueW(HKEY_CURRENT_USER, kLangBarKey, L"ShowStatus", REG_DWORD,
+                                         &previousShowStatus.value,
+                                         sizeof(previousShowStatus.value)) == ERROR_SUCCESS;
+    const RegistryDwordValue after = ReadRegistryDwordValue(kLangBarKey, L"ShowStatus");
+    success = success && after.status == RegistryDwordValue::Status::Found &&
+              after.value == previousShowStatus.value;
+    if (success) {
+      // Live-refresh the restored surface; registry state alone left
+      // the shell showing the old bar until sign-out. Notify runs
+      // before the SPI restore below because ShowFloating can switch
+      // Windows back to the legacy desktop bar, so the saved legacy
+      // value must be the final word.
+      switch (previousShowStatus.value) {
+      case 0:
+        NotifyLangBarVisibility(TF_SFT_SHOWNORMAL);
+        break;
+      case 3:
+        NotifyLangBarVisibility(TF_SFT_HIDDEN);
+        break;
+      case 4:
+        NotifyLangBarVisibility(TF_SFT_DESKBAND);
+        break;
+      default:
+        break;
+      }
+    }
+  } else {
+    const LONG deleteStatus = RegDeleteKeyValueW(HKEY_CURRENT_USER, kLangBarKey, L"ShowStatus");
+    const RegistryDwordValue after = ReadRegistryDwordValue(kLangBarKey, L"ShowStatus");
+    success = success && (deleteStatus == ERROR_SUCCESS || deleteStatus == ERROR_FILE_NOT_FOUND) &&
+              after.status == RegistryDwordValue::Status::Absent;
+    if (success && previousLegacy.status == RegistryDwordValue::Status::Found &&
+        previousLegacy.value != 0) {
+      NotifyLangBarVisibility(TF_SFT_SHOWNORMAL);
+    }
+  }
+  if (previousLegacy.status == RegistryDwordValue::Status::Found) {
+    const BOOL legacyEnabled = previousLegacy.value != 0 ? TRUE : FALSE;
+    if (SystemParametersInfoW(kSpiSetSystemLanguageBar, 0,
+                              reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(legacyEnabled)),
+                              SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) == FALSE) {
+      success = false;
+    } else {
+      BOOL legacyAfter = FALSE;
+      if (SystemParametersInfoW(SPI_GETSYSTEMLANGUAGEBAR, 0, &legacyAfter, 0) == FALSE ||
+          (legacyAfter != FALSE) != (legacyEnabled != FALSE)) {
+        success = false;
+      }
+    }
+  }
+  if (!success) {
+    std::wcerr << L"Could not fully restore the Windows language indicator state; "
+                  L"the saved previous values were kept.\n";
+    return ERROR_FUNCTION_FAILED;
+  }
+
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, kSubornoKey, 0, KEY_WRITE, &key) == ERROR_SUCCESS) {
+    RegDeleteValueW(key, L"PreviousLangBarShowStatus");
+    RegDeleteValueW(key, L"PreviousLegacyLanguageBarEnabled");
+    RegDeleteValueW(key, L"PreviousLangBarShowStatusExisted");
+    RegDeleteValueW(key, L"HideLanguageIndicator");
+    RegCloseKey(key);
+  }
+  const RegistryDwordValue marker =
+      ReadRegistryDwordValue(kSubornoKey, L"PreviousLangBarShowStatusExisted");
+  if (marker.status != RegistryDwordValue::Status::Absent) {
+    std::wcerr << L"Language indicator restored but the saved-state marker remains.\n";
+    return ERROR_FUNCTION_FAILED;
+  }
+  std::wcout << L"Restored the Windows language indicator state saved before Suborno hid it "
+                L"(readback verified).\n";
+  return ERROR_SUCCESS;
+}
+
+// Recursive delete that never follows a reparse point: a junction or
+// symlink inside (or as) the Suborno data folder is removed as a link
+// only, so delete-all can never escape into a target outside the
+// user's Suborno folder. Read-only files are made writable first.
+// Returns true only when the path is verified gone afterwards.
+bool DeleteTreeNoFollow(const std::filesystem::path &path) {
+  const DWORD attributes = GetFileAttributesW(path.c_str());
+  if (attributes == INVALID_FILE_ATTRIBUTES) {
+    return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
+  }
+  if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+      (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+    if ((attributes & FILE_ATTRIBUTE_READONLY) != 0) {
+      SetFileAttributesW(path.c_str(), attributes & ~FILE_ATTRIBUTE_READONLY);
+    }
+    const bool removed = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0
+                             ? RemoveDirectoryW(path.c_str()) != FALSE
+                             : DeleteFileW(path.c_str()) != FALSE;
+    return removed && GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES;
+  }
+  bool success = true;
+  std::error_code error;
+  std::filesystem::directory_iterator iterator(path, error);
+  if (error) {
+    return false;
+  }
+  const std::filesystem::directory_iterator end;
+  while (iterator != end) {
+    const std::filesystem::path child = iterator->path();
+    iterator.increment(error);
+    if (error) {
+      return false;
+    }
+    if (!DeleteTreeNoFollow(child)) {
+      success = false;
+    }
+  }
+  if ((attributes & FILE_ATTRIBUTE_READONLY) != 0) {
+    SetFileAttributesW(path.c_str(), attributes & ~FILE_ATTRIBUTE_READONLY);
+  }
+  success = RemoveDirectoryW(path.c_str()) != FALSE && success;
+  return success && GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES;
+}
+
+// One AppData\Suborno folder, resolved from the original user's own
+// known folder (this mode runs via ExecAsOriginalUser). The target is
+// accepted only when the canonical base is a real directory, the
+// target is exactly <base>\Suborno, and neither path is a root; a
+// redirected or tampered known folder can therefore not turn
+// delete-all into a recursive delete of some other tree.
+bool DeleteSubornoDataFolder(REFKNOWNFOLDERID folderId, const wchar_t *label) {
+  PWSTR rawPath = nullptr;
+  const HRESULT hr = SHGetKnownFolderPath(folderId, KF_FLAG_DEFAULT, nullptr, &rawPath);
+  if (FAILED(hr) || rawPath == nullptr) {
+    std::wcerr << L"Could not resolve the per-user " << label << L" folder.\n";
+    return false;
+  }
+  const std::filesystem::path base(rawPath);
+  CoTaskMemFree(rawPath);
+  std::error_code error;
+  const std::filesystem::path canonicalBase = std::filesystem::canonical(base, error);
+  if (error || !canonicalBase.is_absolute() || canonicalBase == canonicalBase.root_path() ||
+      canonicalBase.filename().empty()) {
+    std::wcerr << L"Refusing delete-all for an unsafe " << label << L" path: " << base.native()
+               << L"\n";
+    return false;
+  }
+  const std::filesystem::path target = canonicalBase / L"Suborno";
+  if (target.parent_path() != canonicalBase || target.filename() != L"Suborno") {
+    std::wcerr << L"Refusing delete-all for an unexpected target path: " << target.native()
+               << L"\n";
+    return false;
+  }
+  if (!DeleteTreeNoFollow(target)) {
+    std::wcerr << L"Could not delete the per-user Suborno data folder: " << target.native()
+               << L"\n";
+    return false;
+  }
+  std::wcout << L"Deleted per-user Suborno data folder (verified absent): " << target.native()
+             << L"\n";
+  return true;
+}
+
+// --delete-user-data: the explicit delete-all opt-in only. Default
+// uninstall never calls this mode, so settings and learned words stay
+// for reinstall. Removes HKCU\Software\Suborno and the Roaming/Local
+// AppData Suborno folders of the original user, each verified absent.
+DWORD DeleteUserData() {
+  bool success = DeleteSubornoDataFolder(FOLDERID_RoamingAppData, L"Roaming AppData");
+  success = DeleteSubornoDataFolder(FOLDERID_LocalAppData, L"Local AppData") && success;
+  const LONG deleteStatus = RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Suborno");
+  HKEY key = nullptr;
+  const LONG openStatus = RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, KEY_READ, &key);
+  if (openStatus == ERROR_SUCCESS) {
+    RegCloseKey(key);
+  }
+  const bool registryGone =
+      (deleteStatus == ERROR_SUCCESS || deleteStatus == ERROR_FILE_NOT_FOUND) &&
+      openStatus == ERROR_FILE_NOT_FOUND;
+  if (!registryGone) {
+    std::wcerr << L"Could not delete HKCU\\Software\\Suborno (delete-all-data opt-in).\n";
+    success = false;
+  } else {
+    std::wcout << L"Deleted HKCU\\Software\\Suborno (delete-all-data opt-in, verified absent).\n";
+  }
+  return success ? ERROR_SUCCESS : ERROR_FUNCTION_FAILED;
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t *argv[]) {
   if (argc < 2 || argv[1] == nullptr || argv[1][0] == L'\0') {
     std::wcerr << L"Usage: SubornoTsfCleanup.exe <install-directory> "
                   L"[--silent|--graceful-only|--delete-dlls|"
-                  L"--rename-dlls-for-uninstall|--restore-default-input]\n";
+                  L"--rename-dlls-for-uninstall|--restore-default-input|"
+                  L"--remove-autostart|--restore-indicator|--delete-user-data|"
+                  L"--claim-sbd-association-if-unclaimed|"
+                  L"--remove-sbd-association-if-ours]\n";
     return ERROR_INVALID_PARAMETER;
   }
 
@@ -920,9 +1667,17 @@ int wmain(int argc, wchar_t *argv[]) {
   const bool silent = argc >= 3 && _wcsicmp(argv[2], L"--silent") == 0;
   const bool gracefulOnly = argc >= 3 && _wcsicmp(argv[2], L"--graceful-only") == 0;
   const bool restoreDefaultInput = argc >= 3 && _wcsicmp(argv[2], L"--restore-default-input") == 0;
+  const bool removeAutoStart = argc >= 3 && _wcsicmp(argv[2], L"--remove-autostart") == 0;
+  const bool restoreIndicator = argc >= 3 && _wcsicmp(argv[2], L"--restore-indicator") == 0;
+  const bool deleteUserData = argc >= 3 && _wcsicmp(argv[2], L"--delete-user-data") == 0;
+  const bool claimSbdAssociation =
+      argc >= 3 && _wcsicmp(argv[2], L"--claim-sbd-association-if-unclaimed") == 0;
+  const bool removeSbdAssociation =
+      argc >= 3 && _wcsicmp(argv[2], L"--remove-sbd-association-if-ours") == 0;
   if (argc > 3 ||
       (argc >= 3 && !deleteDlls && !renameDllsForUninstall && !silent && !gracefulOnly &&
-       !restoreDefaultInput) ||
+       !restoreDefaultInput && !removeAutoStart && !restoreIndicator && !deleteUserData &&
+       !claimSbdAssociation && !removeSbdAssociation) ||
       (silent && gracefulOnly)) {
     return ERROR_INVALID_PARAMETER;
   }
@@ -935,6 +1690,21 @@ int wmain(int argc, wchar_t *argv[]) {
     }
     if (renameDllsForUninstall) {
       return static_cast<int>(RenameDllsForUninstall(installDirectory));
+    }
+    if (removeAutoStart) {
+      return static_cast<int>(RemoveAutoStartEntry(installDirectory));
+    }
+    if (restoreIndicator) {
+      return static_cast<int>(RestoreLanguageIndicator());
+    }
+    if (deleteUserData) {
+      return static_cast<int>(DeleteUserData());
+    }
+    if (claimSbdAssociation) {
+      return static_cast<int>(ClaimSbdAssociationIfUnclaimed());
+    }
+    if (removeSbdAssociation) {
+      return static_cast<int>(RemoveSbdAssociationIfOurs());
     }
     return CloseTsfDllUsers(installDirectory, silent, gracefulOnly);
   } catch (const std::filesystem::filesystem_error &exception) {

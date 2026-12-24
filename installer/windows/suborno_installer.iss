@@ -34,6 +34,14 @@ VersionInfoDescription=Suborno IME Native Bangla Input Setup (x64)
 VersionInfoCopyright=Copyright (C) Jubayer Hossain; GPL-3.0-or-later; includes BornoTSF-derived components
 DefaultDirName={autopf64}\{#MyAppName}
 DefaultGroupName={#MyAppName}
+; No destination-folder page: a user-writable install directory would let a
+; non-admin replace the TSF DLL/host exe that elevated Setup registers and
+; later unregisters. Fresh installs use the Program Files default above and
+; upgrades reuse the recorded previous app directory. Residual risk: an
+; administrator/deployment can still override with /DIR= (CI uses it for its
+; temp install dir), and a previous install already in a user-writable
+; directory is reused as-is; code below always derives paths from {app}.
+DisableDirPage=yes
 DisableProgramGroupPage=yes
 LicenseFile=..\..\LICENSE
 OutputDir={#OutputDir}
@@ -99,18 +107,19 @@ Name: "{autodesktop}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; Tasks: des
 
 
 [Run]
-; Input provisioning runs on EVERY install, including /VERYSILENT: no
-; postinstall checkbox and no skipifsilent barrier, and
-; runasoriginaluser so enable/default/language state lands in the
-; original user's HKCU/input configuration, never the elevated admin
-; account. It waits for --provision-input to finish (enable + always
-; InstallLayoutOrTip/SetDefaultLayoutOrTip + ChangeCurrentLanguage
-; 0x0845 + ActivateProfile verify, then exit; no Top Bar host). This
-; entry runs after ssPostInstall TSF registration. The interactive
-; launch below keeps its postinstall/skipifsilent behaviour.
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--provision-input"; StatusMsg: "Provisioning Bangla input..."; Flags: waituntilterminated runasoriginaluser
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent runasoriginaluser
-Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
+; Input provisioning is NOT a [Run] entry: Inno Setup ignores [Run] exit
+; codes, so a failed --provision-input used to end in a "successful"
+; install with no Bangla input. Provisioning runs from [Code] in
+; CurStepChanged(ssPostInstall) via ExecAsOriginalUser on EVERY install,
+; including /VERYSILENT, and its exit code gates the success claim (see
+; ProvisionInputForOriginalUser / GetCustomSetupExitCode below). The
+; postinstall entries below only appear when provisioning succeeded.
+; runasoriginaluser on both: the tray host and the documentation must
+; start with the normally non-elevated credentials of the user who
+; launched Setup, never the elevated admin account (a shellexec document
+; open would otherwise run the handler elevated).
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: ProvisioningSucceeded
+Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked runasoriginaluser; Check: ProvisioningSucceeded
 
 [Registry]
 ; .sbd file association: Explorer shows "Suborno Binary Dictionary"
@@ -118,17 +127,25 @@ Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; 
 ; extension is shared with unrelated software (Thunderbird mail
 ; folders, DNASTAR SeqBuilder, Superbase, discontinued Microsoft
 ; Office Accounting), so the ProgId is always registered (it only
-; adds an "Open with" choice) but the .sbd default is claimed ONLY
-; when nothing else owns it -- see ShouldClaimSbdExtension below.
-; Double-click verifies/describes the file; it never executes or
-; edits the dictionary. Uninstall removes the ProgId, and removes
-; the .sbd default only while it still points at our ProgId
-; (RemoveSbdAssociationIfOurs), preserving any later user choice.
+; adds an "Open with" choice) but this elevated script NEVER claims
+; the .sbd default and never reads the per-user UserChoice from its
+; own HKCU: under over-the-shoulder UAC that HKCU is the admin
+; account, so an elevated claim decision could override the real
+; user's foreign association. The claim decision runs in the native
+; helper as the original user (ClaimSbdAssociationForOriginalUser
+; below, --claim-sbd-association-if-unclaimed): foreign UserChoice,
+; foreign per-user Classes default, or foreign machine Classes
+; default all preserve the existing association. Double-click
+; verifies/describes the file; it never executes or edits the
+; dictionary. Uninstall removes the ProgId, removes the per-user
+; .sbd default only while it still points at our ProgId (native
+; helper as the original user), and removes a legacy machine-wide
+; claim from older installers only while it still points at our
+; ProgId (RemoveSbdAssociationIfOurs), preserving any later choice.
 Root: HKCR; Subkey: "Suborno.BinaryDictionary"; ValueType: string; ValueName: ""; ValueData: "Suborno Binary Dictionary"; Flags: uninsdeletekey
 Root: HKCR; Subkey: "Suborno.BinaryDictionary\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"
 Root: HKCR; Subkey: "Suborno.BinaryDictionary\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" --verify-dictionary ""%1"""
 Root: HKCR; Subkey: ".sbd\OpenWithProgids"; ValueType: string; ValueName: "Suborno.BinaryDictionary"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCR; Subkey: ".sbd"; ValueType: string; ValueName: ""; ValueData: "Suborno.BinaryDictionary"; Check: ShouldClaimSbdExtension
 
 [UninstallDelete]
 Type: dirifempty; Name: "{app}\assets\icons"
@@ -290,6 +307,28 @@ function ResolveCleanupExecutable(AllowBootstrap: Boolean;
   var CleanupExecutable: String): Boolean;
 begin
   Result := False;
+
+  if AllowBootstrap then
+  begin
+    { Install/upgrade preflight always uses the helper embedded in THIS
+      Setup, never the previously installed copy: an older installed
+      helper may not understand current flags (e.g. --graceful-only) and
+      must not be the binary elevated Setup trusts to close applications
+      or delete DLLs during an upgrade. The current helper is copied
+      into the application folder before setup completes; the uninstaller
+      (AllowBootstrap=False) always runs that installed copy and never
+      extracts a temp file. }
+    ExtractTemporaryFile('SubornoTsfCleanupBootstrap.exe');
+    CleanupExecutable := ExpandConstant('{tmp}\SubornoTsfCleanupBootstrap.exe');
+    if not FileExists(CleanupExecutable) then
+    begin
+      Log('ERROR: Embedded native TSF cleanup bootstrap could not be extracted.');
+      Exit;
+    end;
+    Result := True;
+    Exit;
+  end;
+
   CleanupExecutable := ExpandConstant('{app}\SubornoTsfCleanup.exe');
   if FileExists(CleanupExecutable) then
   begin
@@ -297,24 +336,7 @@ begin
     Exit;
   end;
 
-  if not AllowBootstrap then
-  begin
-    Log('ERROR: Installed native TSF cleanup helper is missing during uninstall: ' + CleanupExecutable);
-    Exit;
-  end;
-
-  { Old installations do not contain the newly installed helper yet. Setup
-    uses this embedded bootstrap only for the upgrade/fresh-install preflight.
-    The current helper is copied into the application folder before setup completes; the
-    uninstaller always runs that installed copy and never extracts a temp file. }
-  ExtractTemporaryFile('SubornoTsfCleanupBootstrap.exe');
-  CleanupExecutable := ExpandConstant('{tmp}\SubornoTsfCleanupBootstrap.exe');
-  if not FileExists(CleanupExecutable) then
-  begin
-    Log('ERROR: Embedded native TSF cleanup bootstrap could not be extracted.');
-    Exit;
-  end;
-  Result := True;
+  Log('ERROR: Installed native TSF cleanup helper is missing during uninstall: ' + CleanupExecutable);
 end;
 
 function DeleteInstalledTsfDlls(AllowBootstrap: Boolean): Boolean;
@@ -354,7 +376,17 @@ begin
   end;
   CleanupArguments := '"' + ExpandConstant('{app}') + '"';
   if Silent then
-    CleanupArguments := CleanupArguments + ' --silent';
+    CleanupArguments := CleanupArguments + ' --silent'
+  else
+    { Interactive upgrade: graceful close only. Without this flag the
+      helper, after a graceful RmShutdown timeout, prompts to FORCE-close
+      every remaining application that has the TSF DLL mapped, which can
+      discard unsaved work in unrelated text applications. With
+      --graceful-only it fails closed instead; nothing has been
+      unregistered or deleted yet at this point, so the user can save,
+      close those applications manually and retry with the old install
+      intact. }
+    CleanupArguments := CleanupArguments + ' --graceful-only';
 
   if not Exec(CleanupExecutable, CleanupArguments, '', SW_HIDE,
               ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
@@ -374,10 +406,24 @@ function UnregisterInstalledTsfServer(var ErrorMessage: String;
 var
   ResultCode: Integer;
   DllPath: String;
+  ExpectedDllPath: String;
   PreviousDllPath: String;
 begin
   Result := False;
 
+  { Trust boundary for every regsvr32 call below: the DLL argument is
+    NEVER taken from the registry. HKCR is a merged view, so a
+    medium-integrity process can shadow
+    HKCU\Software\Classes\CLSID\...\InProcServer32 for the same account;
+    passing that string to elevated regsvr32 /u would load and execute
+    an attacker-chosen DLL as administrator (and a quote in the value
+    could inject extra regsvr32 arguments). The only paths ever passed
+    are the bootstrap DLL embedded in this Setup (upgrade) or exactly
+    {app}\{#MyTsfDllName} (uninstall); the registry value is only
+    compared against that exact app DLL path, and any mismatch fails
+    closed without running it or deleting program files. A Windows
+    path cannot contain a double-quote, so the canonical path also
+    cannot break out of the quoted regsvr32 argument. }
   if AllowBootstrap then
   begin
     { Use the new TSF DLL's unregistration implementation during upgrades.
@@ -393,11 +439,21 @@ begin
   end
   else
   begin
+    ExpectedDllPath := ExpandConstant('{app}\{#MyTsfDllName}');
     PreviousDllPath := '';
     if RegQueryStringValue(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32',
                            '', PreviousDllPath) then
     begin
-      DllPath := PreviousDllPath;
+      if CompareText(PreviousDllPath, ExpectedDllPath) <> 0 then
+      begin
+        ErrorMessage := 'The Suborno TSF registration points to an unexpected DLL: ' +
+          PreviousDllPath + '. Uninstall has stopped without running it or deleting program files.';
+        Log('ERROR: HKCR InProcServer32 does not exactly match the installed app DLL ' +
+          ExpectedDllPath + '; refusing to pass the registry path to regsvr32.');
+        Exit;
+      end;
+      { Use the canonical exact app path, not the registry string. }
+      DllPath := ExpectedDllPath;
       if not FileExists(DllPath) then
       begin
         ErrorMessage := 'The Suborno TSF registration points to a missing DLL: ' + DllPath;
@@ -405,7 +461,7 @@ begin
       end;
     end
     else
-      DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
+      DllPath := ExpectedDllPath;
   end;
 
   if FileExists(DllPath) then
@@ -441,10 +497,98 @@ begin
   Result := True;
 end;
 
-function PrepareExistingSubornoInstallation(var ErrorMessage: String;
-  Silent: Boolean; AllowBootstrap: Boolean): Boolean;
+{ Upgrade-only rollback for the PrepareToInstall failure window: if
+  unregistration succeeded (or partly succeeded) and a later Prepare
+  step then fails, the previous DLL file is still in {app} but no
+  longer registered, so Bangla typing would stay dead until Setup is
+  re-run. Re-registering that exact previous DLL restores the old
+  working state before Setup reports the failure. The path passed to
+  regsvr32 is always the canonical {app}\{#MyTsfDllName}, never a
+  registry value (same trust boundary as
+  UnregisterInstalledTsfServer). Attempted is False on a fresh install
+  with no previous DLL, where there is nothing to restore. This is
+  deliberately NOT called from the uninstall path: uninstall must
+  never re-register what it just removed. It also does not make the
+  upgrade transactional once DLL deletion below has succeeded; see
+  docs/TRANSACTIONAL_UPGRADE_DESIGN.md for the remaining window and
+  the full backup/journal design. }
+function RestorePreviousTsfRegistration(var Attempted: Boolean): Boolean;
+var
+  ResultCode: Integer;
+  DllPath: String;
+  InprocVal: String;
 begin
   Result := False;
+  Attempted := False;
+  DllPath := ExpandConstant('{app}\{#MyTsfDllName}');
+  if not FileExists(DllPath) then
+    Exit;
+  Attempted := True;
+  Log('Restoring previous Suborno TSF registration after upgrade ' +
+      'preparation failed: ' + DllPath);
+  if not Exec(ExpandConstant('{sys}\regsvr32.exe'),
+              '/s "' + DllPath + '"', '', SW_HIDE,
+              ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+  begin
+    Log('ERROR: Previous TSF registration could not be restored. ' +
+        'Exit code: ' + IntToStr(ResultCode));
+    Exit;
+  end;
+  { The previous version may have registered the single profile under
+    0x0845 or, for very old builds, the stale 0x0409 identity; either
+    one is the restored old state. Verify by readback that the CLSID
+    points at the canonical DLL and a known profile exists. }
+  if not RegQueryStringValue(HKCR64, 'CLSID\{#MyTsfClsid}\InProcServer32',
+                             '', InprocVal) or
+     (CompareText(InprocVal, DllPath) <> 0) or
+     (not IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') and
+      not IsStaleTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}')) then
+  begin
+    Log('ERROR: Previous TSF registration restore could not be ' +
+        'verified by registry readback.');
+    Exit;
+  end;
+  Log('Previous Suborno TSF registration restored and verified.');
+  Result := True;
+end;
+
+function PrepareExistingSubornoInstallation(var ErrorMessage: String;
+  Silent: Boolean; AllowBootstrap: Boolean): Boolean;
+var
+  CleanupExecutable: String;
+  RestoreAttempted: Boolean;
+begin
+  Result := False;
+
+  if AllowBootstrap then
+  begin
+    { Preflight BEFORE anything destructive: prove both embedded
+      bootstraps can be extracted while the old installation is still
+      fully intact. Previously applications were closed first and the
+      bootstrap DLL was only extracted afterwards, so an extraction
+      failure left the user with closed applications for nothing. This
+      does not make the upgrade transactional: once unregistration and
+      DLL deletion below succeed, a later failure/cancel has no rollback
+      to the old version (recovery is re-running this Setup, which
+      reinstalls over the partial state). The narrower window where
+      unregistration succeeded but a Prepare step then fails IS rolled
+      back by RestorePreviousTsfRegistration below; the full
+      backup/journal design for the remaining window is in
+      docs/TRANSACTIONAL_UPGRADE_DESIGN.md. }
+    if not ResolveCleanupExecutable(True, CleanupExecutable) then
+    begin
+      ErrorMessage := 'The embedded Suborno cleanup bootstrap could not be extracted. No files or registrations have been changed.';
+      Log(ErrorMessage);
+      Exit;
+    end;
+    ExtractTemporaryFile('SubornoIMEBootstrap.dll');
+    if not FileExists(ExpandConstant('{tmp}\SubornoIMEBootstrap.dll')) then
+    begin
+      ErrorMessage := 'The embedded Suborno TSF migration bootstrap could not be extracted. No files or registrations have been changed.';
+      Log(ErrorMessage);
+      Exit;
+    end;
+  end;
 
   { Restart Manager covers Suborno.exe and all SubornoIME.dll /
     legacy SubornoTSF*.dll files. Silent
@@ -458,6 +602,20 @@ begin
   if not UnregisterInstalledTsfServer(ErrorMessage, AllowBootstrap) then
   begin
     Log(ErrorMessage);
+    { Unregistration may have partly succeeded before failing; on the
+      upgrade path restore the previous registration so the old
+      version keeps typing. Uninstall never restores. }
+    if AllowBootstrap then
+    begin
+      if RestorePreviousTsfRegistration(RestoreAttempted) then
+        ErrorMessage := ErrorMessage +
+          ' The previous Suborno registration was restored, so the ' +
+          'installed version keeps working.'
+      else if RestoreAttempted then
+        ErrorMessage := ErrorMessage +
+          ' The previous registration could not be restored; run ' +
+          'this Setup again to repair the installation.';
+    end;
     Exit;
   end;
 
@@ -468,6 +626,20 @@ begin
   begin
     ErrorMessage := 'Windows could not immediately delete every Suborno TSF DLL. Close text applications and retry.';
     Log(ErrorMessage);
+    { The previous DLL is unregistered at this point; without this
+      restore a failed delete would leave the old version installed
+      but unable to type until Setup is re-run. }
+    if AllowBootstrap then
+    begin
+      if RestorePreviousTsfRegistration(RestoreAttempted) then
+        ErrorMessage := ErrorMessage +
+          ' The previous Suborno registration was restored, so the ' +
+          'installed version keeps working.'
+      else if RestoreAttempted then
+        ErrorMessage := ErrorMessage +
+          ' The previous registration could not be restored; run ' +
+          'this Setup again to repair the installation.';
+    end;
     Exit;
   end;
 
@@ -570,42 +742,37 @@ begin
   end;
 end;
 
+{ Per-user auto-start removal runs in the native helper via
+  ExecAsOriginalUser: the elevated uninstaller's HKCU is the admin
+  account's hive under over-the-shoulder UAC, so removing the Run
+  entry here would leave the original user's entry behind (and could
+  remove a matching admin-account entry instead). The helper deletes
+  the value only while it still points at this installation's host
+  and verifies the deletion by readback; its exit code is checked. }
 function RemoveCurrentUserAutoStartEntry(): Boolean;
 var
-  ExistingCommand: String;
-  ExpectedCommand: String;
+  ResultCode: Integer;
+  CleanupExecutable: String;
 begin
-  Result := True;
-  if not RegQueryStringValue(
-    HKCU64,
-    'Software\Microsoft\Windows\CurrentVersion\Run',
-    'SubornoIME',
-    ExistingCommand) then
+  Result := False;
+  if not ResolveCleanupExecutable(False, CleanupExecutable) then
   begin
-    Log('No current-user Suborno auto-start Run entry exists.');
+    Log('WARNING: Native cleanup helper is missing; the per-user ' +
+        'auto-start Run entry was not removed.');
     Exit;
   end;
-
-  ExpectedCommand := '"' + ExpandConstant('{app}\{#MyAppExeName}') + '" --tray';
-  if CompareText(ExistingCommand, ExpectedCommand) <> 0 then
+  ResultCode := -1;
+  if ExecAsOriginalUser(CleanupExecutable,
+          '"' + ExpandConstant('{app}') + '" --remove-autostart',
+          '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
+     (ResultCode = 0) then
   begin
-    { Never delete a value that points to a different installation or command. }
-    Log('Preserving SubornoIME Run value because it does not match the uninstall path: ' + ExistingCommand);
-    Exit;
-  end;
-
-  if RegDeleteValue(
-    HKCU64,
-    'Software\Microsoft\Windows\CurrentVersion\Run',
-    'SubornoIME') then
-  begin
-    Log('Removed current-user Suborno auto-start Run entry.');
+    Log('Per-user auto-start Run entry handled by the native helper.');
+    Result := True;
   end
   else
-  begin
-    Log('WARNING: Could not remove current-user Suborno auto-start Run entry.');
-    Result := False;
-  end;
+    Log('WARNING: Native helper could not remove the per-user ' +
+        'auto-start Run entry. Exit code: ' + IntToStr(ResultCode));
 end;
 
 { Windows language indicator (ENG): hidden by default from install.
@@ -620,154 +787,335 @@ end;
   PreviousLegacyLanguageBarEnabled) so uninstall, or turning the Settings
   checkbox off, restores exactly what was there before. SettingsStore
   reads and writes the same values. }
-const
-  SPI_GETSYSTEMLANGUAGEBAR = $1050;
-  SPI_SETSYSTEMLANGUAGEBAR = $1051;
-  SPIF_UPDATEINIFILE = $0001;
-  SPIF_SENDCHANGE = $0002;
-  LANGBAR_SHOWSTATUS_HIDDEN = 3;
+{ Hiding the indicator at install time is deliberately NOT done here:
+  this script runs elevated, so its HKCU writes would land on the admin
+  account under over-the-shoulder UAC. --provision-input (run as the
+  original user from CurStepChanged) applies the hidden state in the
+  correct user context via SettingsStore, which saves the previous
+  values under HKCU\Software\Suborno for the restore below. }
 
-function SystemParametersInfoW(uiAction: Cardinal; uiParam: Cardinal;
-  var pvParam: Cardinal; fWinIni: Cardinal): Boolean;
-  external 'SystemParametersInfoW@user32.dll stdcall';
-{ SPI_SETSYSTEMLANGUAGEBAR takes the BOOL cast to PVOID by value
-  (Microsoft: "Set pvParam to TRUE/FALSE"), not a pointer: passing the
-  variable address is nonzero and always enables the legacy bar. }
-function SystemParametersInfoSetW(uiAction: Cardinal; uiParam: Cardinal;
-  pvParam: Cardinal; fWinIni: Cardinal): Boolean;
-  external 'SystemParametersInfoW@user32.dll stdcall';
+{ The indicator restore and the delete-all opt-in run at
+  usPostUninstall, after Inno has removed the installed helper from
+  {app}. Stage a copy under {commonappdata} (machine-wide, executable
+  by the original user) during InitializeUninstall, once every
+  fail-closed uninstall step has passed, and delete the staged copy
+  at the end of usPostUninstall. Without a staged or installed
+  helper those per-user steps are skipped with a warning: falling
+  back to elevated HKCU/AppData would touch the admin account under
+  over-the-shoulder UAC, which is worse than keeping the state.
 
-procedure ApplyHiddenLanguageIndicator();
+  Staging hardening: {commonappdata} lets standard users create
+  files/folders (default ProgramData ACL grants BUILTIN\Users
+  create-files/create-folders on subfolders), so a fixed staging
+  path such as {commonappdata}\Suborno\...-uninstall.exe could be
+  pre-created by another user who then owns the directory and could
+  replace the staged helper before it runs as the original user.
+  Instead each uninstall creates a fresh uniquely named staging
+  directory with CreateDir, which fails when the name already
+  exists: a pre-created or leftover directory is never trusted,
+  reused, or overwritten, the next candidate name is tried. The
+  new directory and the copied helper then get an explicit DACL
+  via icacls (inheritance removed; Administrators/SYSTEM full,
+  BUILTIN\Users read+execute only), so the original user can run
+  the helper but no standard user can modify, delete, or replace
+  it. Any staging or ACL failure deletes the partial copy and
+  skips the per-user steps with a warning (fail-closed, never an
+  elevated wrong-account fallback). }
 var
-  HideSetting: Cardinal;
-  PreviousShowStatus: Cardinal;
-  PreviousShowStatusExisted: Cardinal;
-  LegacyEnabled: Cardinal;
+  StagedCleanupExecutable: String;
+
+{ Bounded delete with retry: a just-exited helper, antivirus scan, or
+  shell thumbnail/indexer handle can hold the staged copy briefly.
+  True only when the file is verified absent afterwards. }
+function DeleteFileWithRetry(const Path: String): Boolean;
+var
+  Attempt: Integer;
 begin
-  { An explicit Settings opt-out survives upgrades; a fresh install has
-    no value yet and gets the hidden default. }
-  if RegQueryDWordValue(HKCU64, 'Software\Suborno', 'HideLanguageIndicator',
-       HideSetting) and (HideSetting = 0) then
+  Result := False;
+  for Attempt := 1 to 20 do
   begin
-    Log('Keeping the Windows language indicator visible: the user turned ' +
-        'HideLanguageIndicator off in Settings.');
-    Exit;
-  end;
-
-  if not RegValueExists(HKCU64, 'Software\Suborno',
-       'PreviousLangBarShowStatusExisted') then
-  begin
-    if RegQueryDWordValue(HKCU64, 'Software\Microsoft\CTF\LangBar',
-         'ShowStatus', PreviousShowStatus) then
-      PreviousShowStatusExisted := 1
-    else
+    if not FileExists(Path) then
     begin
-      PreviousShowStatus := 0;
-      PreviousShowStatusExisted := 0;
-    end;
-    LegacyEnabled := 0;
-    if not SystemParametersInfoW(SPI_GETSYSTEMLANGUAGEBAR, 0, LegacyEnabled, 0) then
-    begin
-      Log('WARNING: Could not read the Windows language bar state; the ' +
-          'language indicator was left unchanged.');
+      Result := True;
       Exit;
     end;
-    { The Existed flag goes last: its presence marks a complete saved
-      state and is never overwritten, so upgrades keep the original
-      pre-Suborno values. }
-    if not RegWriteDWordValue(HKCU64, 'Software\Suborno',
-         'PreviousLangBarShowStatus', PreviousShowStatus) or
-       not RegWriteDWordValue(HKCU64, 'Software\Suborno',
-         'PreviousLegacyLanguageBarEnabled', LegacyEnabled) or
-       not RegWriteDWordValue(HKCU64, 'Software\Suborno',
-         'PreviousLangBarShowStatusExisted', PreviousShowStatusExisted) then
+    if DeleteFile(Path) and not FileExists(Path) then
     begin
-      Log('WARNING: Could not save the previous Windows language bar ' +
-          'state; the language indicator was left unchanged.');
+      Result := True;
       Exit;
     end;
+    Sleep(100);
   end;
-
-  { ShowStatus first, then the legacy bar off, so the desktop language
-    bar never flashes visible while it is being removed. Failures are
-    logged, not fatal: the application re-applies the same state on its
-    first settings save. }
-  if not RegWriteDWordValue(HKCU64, 'Software\Microsoft\CTF\LangBar',
-       'ShowStatus', LANGBAR_SHOWSTATUS_HIDDEN) then
-    Log('WARNING: Could not set the Windows language bar to Hidden.')
-  else
-  begin
-    { While hiding is active the legacy bar is unconditionally OFF.
-      Restoring the saved previous value here re-enabled the desktop
-      bar on a real PC (PreviousLegacyLanguageBarEnabled=1); it is
-      restored only on uninstall or Settings hide-off. }
-    LegacyEnabled := 0;
-    if SystemParametersInfoSetW(SPI_SETSYSTEMLANGUAGEBAR, 0, LegacyEnabled,
-         SPIF_UPDATEINIFILE or SPIF_SENDCHANGE) then
-      Log('Desktop language bar forced off while the indicator is ' +
-          'hidden; previous state saved for restore.')
-    else
-      Log('WARNING: Could not turn the desktop language bar off.');
-  end;
-  RegWriteDWordValue(HKCU64, 'Software\Suborno', 'HideLanguageIndicator', 1);
+  Result := not FileExists(Path);
 end;
 
-procedure RestoreLanguageIndicator();
+{ Best-effort removal of staged helpers left by a killed uninstaller
+  or power loss, including the legacy fixed-name copy under
+  {commonappdata}\Suborno. Only the exact staged-helper file name is
+  deleted and RemoveDir only succeeds on an empty directory, so
+  unrelated content is left untouched. A leftover that cannot be
+  deleted stays inert: staging below never reuses an existing
+  directory, so it can never be trusted or executed later.
+
+  Junction/reparse guard: {commonappdata} lets standard users create
+  entries, so a sweep-pattern name (or the legacy Suborno folder) can
+  be a junction/symlink planted by another user. Without a check,
+  DeleteFile('<pattern>\SubornoTsfCleanup-uninstall.exe') would
+  follow it and delete that exact file name inside the junction
+  target, elevated. TFindRec.Attributes carries the Win32
+  dwFileAttributes of the entry itself, so only a real directory
+  (FILE_ATTRIBUTE_DIRECTORY, $10) without FILE_ATTRIBUTE_REPARSE_POINT
+  ($400) is entered; anything else is left untouched and logged.
+  Residual: this is a check-then-delete, so swapping a checked
+  directory for a junction in between (TOCTOU) is not excluded by
+  the script API alone; the stale directories staging creates are
+  ACL-hardened (Users read+execute), which limits who can swap one,
+  and a handle-based no-follow delete would need the native helper. }
+procedure SweepStaleStagedCleanupHelpers();
 var
-  PreviousShowStatus: Cardinal;
-  PreviousShowStatusExisted: Cardinal;
-  PreviousLegacyEnabled: Cardinal;
-  Success: Boolean;
+  FindRec: TFindRec;
+  StaleDirectory: String;
 begin
-  if not RegQueryDWordValue(HKCU64, 'Software\Suborno',
-       'PreviousLangBarShowStatusExisted', PreviousShowStatusExisted) then
+  if FindFirst(ExpandConstant('{commonappdata}\Suborno'), FindRec) then
   begin
-    Log('No saved Windows language bar state; nothing to restore.');
+    try
+      if ((FindRec.Attributes and $10) <> 0) and
+         ((FindRec.Attributes and $400) = 0) then
+      begin
+        if DeleteFile(ExpandConstant(
+             '{commonappdata}\Suborno\SubornoTsfCleanup-uninstall.exe')) then
+          Log('Removed legacy staged native cleanup helper leftover.');
+        RemoveDir(ExpandConstant('{commonappdata}\Suborno'));
+      end
+      else
+        Log('WARNING: Legacy staged-helper folder is a reparse ' +
+            'point or not a directory; leaving it untouched: ' +
+            ExpandConstant('{commonappdata}\Suborno'));
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+  if FindFirst(ExpandConstant(
+       '{commonappdata}\SubornoTsfCleanup-uninstall-*'), FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+        begin
+          StaleDirectory :=
+            ExpandConstant('{commonappdata}') + '\' + FindRec.Name;
+          if ((FindRec.Attributes and $10) <> 0) and
+             ((FindRec.Attributes and $400) = 0) then
+          begin
+            if DeleteFile(StaleDirectory +
+                 '\SubornoTsfCleanup-uninstall.exe') then
+              Log('Removed stale staged native cleanup helper: ' +
+                  StaleDirectory);
+            RemoveDir(StaleDirectory);
+          end
+          else
+            Log('WARNING: Stale staged-helper entry is a reparse ' +
+                'point or not a directory; leaving it untouched: ' +
+                StaleDirectory);
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+{ Explicit DACL for the staging directory/helper via the documented
+  icacls tool (numeric SIDs, so no localized account names):
+  inheritance removed, Administrators (S-1-5-32-544) and SYSTEM
+  (S-1-5-18) full, BUILTIN\Users (S-1-5-32-545) read+execute only.
+  The original user can execute the helper; no standard user can
+  modify, delete, or replace it. Failure fails staging closed. }
+function HardenStagedCleanupAcl(const Path: String;
+  const IsDirectory: Boolean): Boolean;
+var
+  ResultCode: Integer;
+  Arguments: String;
+begin
+  if IsDirectory then
+    Arguments := '"' + Path + '" /inheritance:r' +
+      ' /grant:r *S-1-5-32-544:(OI)(CI)F' +
+      ' *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /Q'
+  else
+    Arguments := '"' + Path + '" /inheritance:r' +
+      ' /grant:r *S-1-5-32-544:F *S-1-5-18:F' +
+      ' *S-1-5-32-545:RX /Q';
+  ResultCode := -1;
+  Result := Exec(ExpandConstant('{sys}\icacls.exe'), Arguments, '',
+              SW_HIDE, ewWaitUntilTerminated, ResultCode) and
+            (ResultCode = 0);
+  if not Result then
+    Log('WARNING: Could not harden staged helper ACL for ' + Path +
+        '. Exit code: ' + IntToStr(ResultCode));
+end;
+
+procedure StageCleanupExecutableForPostUninstall();
+var
+  SourceExecutable: String;
+  StagingDirectory: String;
+  StagedCandidate: String;
+  Attempt: Integer;
+begin
+  if StagedCleanupExecutable <> '' then
+    Exit;
+  SourceExecutable := ExpandConstant('{app}\SubornoTsfCleanup.exe');
+  if not FileExists(SourceExecutable) then
+  begin
+    Log('WARNING: Native cleanup helper is missing; post-uninstall ' +
+        'per-user cleanup cannot be staged.');
     Exit;
   end;
-
-  Success := True;
-  if RegQueryDWordValue(HKCU64, 'Software\Suborno',
-       'PreviousLegacyLanguageBarEnabled', PreviousLegacyEnabled) then
+  SweepStaleStagedCleanupHelpers();
+  { Fresh unique staging directory per uninstall. CreateDir fails
+    when the candidate already exists, so a directory pre-created
+    by another user (who would own it and could replace the helper)
+    or left by a killed uninstaller is never trusted or reused;
+    the next candidate is tried instead. The timestamp+counter name
+    only needs collision-freedom, which CreateDir and FileCopy
+    FailIfExists enforce: guessing names can at most make staging
+    fail closed (per-user steps skipped with a warning), never make
+    an attacker copy run as the original user. }
+  for Attempt := 1 to 100 do
   begin
-    if not SystemParametersInfoSetW(SPI_SETSYSTEMLANGUAGEBAR, 0,
-         PreviousLegacyEnabled, SPIF_UPDATEINIFILE or SPIF_SENDCHANGE) then
-      Success := False;
-  end;
-  if PreviousShowStatusExisted <> 0 then
-  begin
-    if RegQueryDWordValue(HKCU64, 'Software\Suborno',
-         'PreviousLangBarShowStatus', PreviousShowStatus) then
+    StagingDirectory := ExpandConstant('{commonappdata}') +
+      '\SubornoTsfCleanup-uninstall-' +
+      GetDateTimeString('yyyymmddhhnnss', '-', '-') + '-' +
+      IntToStr(Attempt);
+    if CreateDir(StagingDirectory) then
     begin
-      if not RegWriteDWordValue(HKCU64, 'Software\Microsoft\CTF\LangBar',
-           'ShowStatus', PreviousShowStatus) then
-        Success := False;
-    end
-    else
-      Success := False;
-  end
-  else if RegValueExists(HKCU64, 'Software\Microsoft\CTF\LangBar',
-            'ShowStatus') and
-          not RegDeleteValue(HKCU64, 'Software\Microsoft\CTF\LangBar',
-                'ShowStatus') then
-    Success := False;
+      StagedCandidate :=
+        StagingDirectory + '\SubornoTsfCleanup-uninstall.exe';
+      if HardenStagedCleanupAcl(StagingDirectory, True) and
+         FileCopy(SourceExecutable, StagedCandidate, True) and
+         HardenStagedCleanupAcl(StagedCandidate, False) then
+      begin
+        StagedCleanupExecutable := StagedCandidate;
+        Log('Staged native cleanup helper for post-uninstall ' +
+            'per-user cleanup: ' + StagedCleanupExecutable);
+      end
+      else
+      begin
+        { Partial copy or unhardened ACL: remove it and fail closed.
+          The post-uninstall steps then warn and keep per-user state
+          instead of running an untrusted copy or falling back to
+          the elevated (possibly admin) account. }
+        Log('WARNING: Could not stage the native cleanup helper ' +
+            'for post-uninstall per-user cleanup.');
+        DeleteFileWithRetry(StagedCandidate);
+        RemoveDir(StagingDirectory);
+      end;
+      Exit;
+    end;
+  end;
+  Log('WARNING: No free staging directory name for the native ' +
+      'cleanup helper; post-uninstall per-user cleanup cannot be ' +
+      'staged.');
+end;
 
-  if Success then
+{ The staged copy is preferred over the {app} copy. It is the only
+  post-uninstall helper with evidence behind it: copied during
+  InitializeUninstall (before Inno removes {app}) into a fresh unique
+  directory that no other user pre-created, with FileCopy
+  FailIfExists and an explicit DACL (Administrators/SYSTEM full,
+  Users read+execute) on both directory and file; any staging or ACL
+  failure deletes it and leaves StagedCleanupExecutable empty. The
+  staged copy is still a copy of the {app} helper, not a signature
+  check. By usPostUninstall Inno should have removed the {app}
+  helper, so one still present there is a locked leftover that
+  failed removal, or a file placed after removal; the script has no
+  ACL/identity evidence for it. It stays only as a fallback for when
+  staging failed (exact {app} path, never a search): in a normal
+  install {app} is the admin-owned Program Files directory
+  (DefaultDirName={autopf64}, DisableDirPage=yes), with the /DIR=
+  and previous user-writable-directory residuals documented at
+  [Setup], and that same {app} helper was already trusted elevated
+  earlier in this uninstall. With neither copy the callers warn and
+  skip the per-user step; there is no elevated wrong-account
+  fallback. }
+function ResolvePostUninstallCleanupExecutable(
+  var CleanupExecutable: String): Boolean;
+begin
+  Result := False;
+  if (StagedCleanupExecutable <> '') and
+     FileExists(StagedCleanupExecutable) then
   begin
-    RegDeleteValue(HKCU64, 'Software\Suborno', 'PreviousLangBarShowStatus');
-    RegDeleteValue(HKCU64, 'Software\Suborno',
-      'PreviousLegacyLanguageBarEnabled');
-    RegDeleteValue(HKCU64, 'Software\Suborno',
-      'PreviousLangBarShowStatusExisted');
-    RegDeleteValue(HKCU64, 'Software\Suborno', 'HideLanguageIndicator');
-    Log('Restored the Windows language indicator state saved before ' +
-        'Suborno hid it.');
-  end
+    CleanupExecutable := StagedCleanupExecutable;
+    Result := True;
+    Exit;
+  end;
+  CleanupExecutable := ExpandConstant('{app}\SubornoTsfCleanup.exe');
+  if FileExists(CleanupExecutable) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  CleanupExecutable := '';
+end;
+
+procedure RemoveStagedCleanupExecutable();
+begin
+  if StagedCleanupExecutable = '' then
+    Exit;
+  if DeleteFileWithRetry(StagedCleanupExecutable) then
+    Log('Removed staged native cleanup helper.')
   else
-    { Keep the saved values: a reinstall must not overwrite the original
-      pre-Suborno state with the hidden one. }
-    Log('WARNING: Could not fully restore the Windows language ' +
-        'indicator state; the saved previous values were kept.');
+    { Residual: a copy that stays locked past the retry window (or a
+      killed uninstaller / power loss) leaves the staged helper in
+      its unique {commonappdata} staging directory. It is never
+      trusted by a later uninstall: staging sweeps stale copies and
+      CreateDir refuses to reuse any existing directory. }
+    Log('WARNING: Could not remove staged native cleanup helper: ' +
+        StagedCleanupExecutable);
+  { RemoveDir only succeeds on an empty directory; the unique
+    staging directory holds only the staged helper. }
+  RemoveDir(ExtractFileDir(StagedCleanupExecutable));
+  StagedCleanupExecutable := '';
+end;
+
+{ Runs on every uninstaller exit path, including an abort after
+  staging but before usPostUninstall: the staged copy must not be
+  left behind just because the uninstall did not complete. After a
+  completed uninstall usPostUninstall already removed it and cleared
+  the variable, so this is a no-op then. }
+procedure DeinitializeUninstall();
+begin
+  RemoveStagedCleanupExecutable();
+end;
+
+{ Indicator restore runs in the native helper via ExecAsOriginalUser
+  for the same over-the-shoulder UAC reason as the Run entry above:
+  the saved PreviousLangBar* values and the LangBar ShowStatus value
+  live in the original user's HKCU. The helper restores the legacy
+  desktop bar and ShowStatus, verifies by readback, and drops the
+  saved values only after a proven restore. }
+procedure RestoreLanguageIndicator();
+var
+  ResultCode: Integer;
+  CleanupExecutable: String;
+begin
+  if not ResolvePostUninstallCleanupExecutable(CleanupExecutable) then
+  begin
+    Log('WARNING: Native cleanup helper is unavailable; the Windows ' +
+        'language indicator state was not restored and the saved ' +
+        'previous values were kept.');
+    Exit;
+  end;
+  ResultCode := -1;
+  if ExecAsOriginalUser(CleanupExecutable,
+          '"' + ExpandConstant('{app}') + '" --restore-indicator',
+          '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
+     (ResultCode = 0) then
+    Log('Restored the Windows language indicator state saved before ' +
+        'Suborno hid it (native helper, original user).')
+  else
+    Log('WARNING: Could not restore the Windows language indicator ' +
+        'state; exit code ' + IntToStr(ResultCode) +
+        '. The saved previous values were kept.');
 end;
 
 function StopInstalledSubornoApplication(var ErrorMessage: String): Boolean;
@@ -786,8 +1134,12 @@ begin
 
   { --quit asks only Suborno's own tray host to close and waits up to the
     application's bounded shutdown timeout. It never shuts down Explorer,
-    Terminal, or another TSF client. }
-  if not Exec(AppExecutable, '--quit', '', SW_HIDE,
+    Terminal, or another TSF client. ExecAsOriginalUser: the tray host
+    runs in the original (non-elevated) user's session, so the quit
+    request must be issued with that user's credentials, not the
+    elevated uninstaller's (over-the-shoulder UAC would otherwise
+    target the wrong account/session). }
+  if not ExecAsOriginalUser(AppExecutable, '--quit', '', SW_HIDE,
               ewWaitUntilTerminated, ResultCode) then
   begin
     ErrorMessage := 'Windows could not start Suborno.exe --quit. Close Suborno manually and retry.';
@@ -846,26 +1198,28 @@ begin
         'method was not restored before uninstall.');
     Exit;
   end;
-  if Exec(CleanupExecutable,
+  { ExecAsOriginalUser: restoring the default input method is per-user
+    state (HKCU captured configuration + the user's input list). Running
+    the helper elevated would read/write the admin account's HKCU under
+    over-the-shoulder UAC and leave the actual user's default pointing
+    at the removed TIP. The helper itself clears the captured
+    Previous*/Session*/InstallSessionActivationPending values in that
+    same user context on success. }
+  if ExecAsOriginalUser(CleanupExecutable,
           '"' + ExpandConstant('{app}') + '" --restore-default-input',
           '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
      (ResultCode = 0) then
   begin
-    { The default was restored, so the captured pre-Suborno state and the
-      configured marker must not survive: a stale DefaultTipConfigured
-      made every later reinstall respect the restored US default forever
-      (fresh Notepad typed Roman). User settings under Software\Suborno
-      are otherwise preserved. }
-    RegDeleteValue(HKCU64, 'Software\Suborno', 'DefaultTipConfigured');
-    RegDeleteValue(HKCU64, 'Software\Suborno',
-      'SessionActivatedGeneration');
-    RegDeleteValue(HKCU64, 'Software\Suborno',
-      'InstallSessionActivationPending');
-    RegDeleteValue(HKCU64, 'Software\Suborno',
-      'PreviousDefaultInputMethod');
-    RegDeleteValue(HKCU64, 'Software\Suborno',
-      'PreviousInputConfiguration');
-    Log('Restored the US layout as the default input method and disabled ' +
+    { The configured marker must not survive either: a stale
+      DefaultTipConfigured made every later reinstall respect the
+      restored US default forever (fresh Notepad typed Roman). Delete
+      it in the original user's HKCU via reg.exe; an absent value makes
+      reg.exe return non-zero, which is not an error here. User
+      settings under Software\Suborno are otherwise preserved. }
+    ExecAsOriginalUser(ExpandConstant('{sys}\reg.exe'),
+      'delete "HKCU\Software\Suborno" /v DefaultTipConfigured /f',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Log('Restored the previous default input method and disabled ' +
         'the Suborno TIP for uninstall.');
   end
   else
@@ -900,15 +1254,38 @@ begin
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
 end;
 
+{ Delete-all runs in the native helper via ExecAsOriginalUser: the
+  elevated uninstaller's HKCU/{userappdata}/{localappdata} belong to
+  the admin account under over-the-shoulder UAC, so deleting here
+  would delete that account's Suborno data and keep the original
+  user's. The helper resolves the original user's Roaming/Local
+  AppData itself, deletes only the Suborno folders (never following
+  a junction/symlink out of them) and HKCU\Software\Suborno, and
+  verifies each removal; its exit code is checked. There is no
+  elevated fallback: if the helper is unavailable the data is kept
+  and the warning says so. Default uninstall never calls this. }
 procedure DeleteAllUserDataNow();
+var
+  ResultCode: Integer;
+  CleanupExecutable: String;
 begin
-  if RegDeleteKeyIncludingSubkeys(HKCU64, 'Software\Suborno') then
-    Log('Deleted HKCU\Software\Suborno (delete-all-data opt-in).')
+  if not ResolvePostUninstallCleanupExecutable(CleanupExecutable) then
+  begin
+    Log('WARNING: Native cleanup helper is unavailable; per-user ' +
+        'Suborno data was NOT deleted (delete-all-data opt-in).');
+    Exit;
+  end;
+  ResultCode := -1;
+  if ExecAsOriginalUser(CleanupExecutable,
+          '"' + ExpandConstant('{app}') + '" --delete-user-data',
+          '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
+     (ResultCode = 0) then
+    Log('Deleted per-user Suborno data (delete-all-data opt-in, ' +
+        'native helper, original user).')
   else
-    Log('WARNING: Could not delete HKCU\Software\Suborno.');
-  DelTree(ExpandConstant('{userappdata}\Suborno'), True, True, True);
-  DelTree(ExpandConstant('{localappdata}\Suborno'), True, True, True);
-  Log('Deleted per-user Suborno data folders (delete-all-data opt-in).');
+    Log('WARNING: Native helper could not fully delete per-user ' +
+        'Suborno data (delete-all-data opt-in). Exit code: ' +
+        IntToStr(ResultCode));
 end;
 
 function InitializeUninstall(): Boolean;
@@ -954,6 +1331,10 @@ begin
       MsgBox(ErrorMessage, mbError, MB_OK);
     Exit;
   end;
+
+  { Every fail-closed step above has passed; stage the helper copy
+    the usPostUninstall per-user steps need after {app} is removed. }
+  StageCleanupExecutableForPostUninstall();
 
   if not RemoveCurrentUserAutoStartEntry() then
   begin
@@ -1022,51 +1403,91 @@ begin
   end;
 end;
 
-function ShouldClaimSbdExtension: Boolean;
+{ The .sbd claim decision runs in the native helper as the original
+  user: this elevated script's HKCU is the admin account under
+  over-the-shoulder UAC, so reading UserChoice here would decide from
+  the wrong user's choice and could override the real user's foreign
+  association. The helper claims the per-user default only when no
+  foreign UserChoice / per-user Classes / machine Classes association
+  exists, and fails closed on an unreadable value. A claim failure is
+  a warning, not an install failure: the ProgId/Open-with choice is
+  registered either way and Bangla typing does not depend on it. }
+procedure ClaimSbdAssociationForOriginalUser();
 var
-  ExistingProgId, UserChoiceProgId: String;
+  ResultCode: Integer;
+  CleanupExecutable: String;
 begin
-  { Claim the .sbd default only when it is unclaimed or already
-    ours. A per-user UserChoice (Windows 8+ default-app choice)
-    owned by another program also blocks claiming: the user chose
-    that program deliberately. }
-  Result := False;
-  if RegQueryStringValue(HKCU64,
-       'Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.sbd\UserChoice',
-       'ProgId', UserChoiceProgId) and (UserChoiceProgId <> '') and
-     (UserChoiceProgId <> 'Suborno.BinaryDictionary') then
+  CleanupExecutable := ExpandConstant('{app}\SubornoTsfCleanup.exe');
+  if not FileExists(CleanupExecutable) then
   begin
-    Log('.sbd UserChoice belongs to ' + UserChoiceProgId +
-        '; keeping it, Suborno is only an Open-with choice.');
+    Log('WARNING: Native cleanup helper is missing; the .sbd ' +
+        'association was not claimed for the original user.');
     Exit;
   end;
-  if RegQueryStringValue(HKCR64, '.sbd', '', ExistingProgId) and
-     (ExistingProgId <> '') and
-     (ExistingProgId <> 'Suborno.BinaryDictionary') then
+  ResultCode := -1;
+  if ExecAsOriginalUser(CleanupExecutable,
+          '"' + ExpandConstant('{app}') +
+          '" --claim-sbd-association-if-unclaimed',
+          '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
+     (ResultCode = 0) then
+    Log('.sbd association decided in the original user context ' +
+        '(native helper).')
+  else
+    Log('WARNING: Could not decide the .sbd association in the ' +
+        'original user context; exit code ' + IntToStr(ResultCode) +
+        '. The existing association was left untouched.');
+end;
+
+{ Per-user .sbd default removal also runs in the native helper as the
+  original user (staged copy at usPostUninstall): it removes
+  HKCU\Software\Classes\.sbd only while it still points at our
+  ProgId, preserves a foreign per-user default, and never touches
+  UserChoice. No elevated fallback. }
+procedure RemoveSbdAssociationForOriginalUser();
+var
+  ResultCode: Integer;
+  CleanupExecutable: String;
+begin
+  if not ResolvePostUninstallCleanupExecutable(CleanupExecutable) then
   begin
-    Log('.sbd already belongs to ' + ExistingProgId +
-        '; keeping it, Suborno is only an Open-with choice.');
+    Log('WARNING: Native cleanup helper is unavailable; the per-user ' +
+        '.sbd association was not removed.');
     Exit;
   end;
-  Result := True;
+  ResultCode := -1;
+  if ExecAsOriginalUser(CleanupExecutable,
+          '"' + ExpandConstant('{app}') +
+          '" --remove-sbd-association-if-ours',
+          '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
+     (ResultCode = 0) then
+    Log('Per-user .sbd association handled by the native helper.')
+  else
+    Log('WARNING: Could not remove the per-user .sbd association; ' +
+        'exit code ' + IntToStr(ResultCode) + '.');
 end;
 
 procedure RemoveSbdAssociationIfOurs;
 var
   ExistingProgId: String;
 begin
-  { Remove the .sbd default only while it still points at our
-    ProgId. If the user or another program claimed .sbd after
-    install, their association survives uninstall untouched. The ProgId key and OpenWithProgids value are removed by the
-    Registry section uninsdelete flags. }
-  if RegQueryStringValue(HKCR64, '.sbd', '', ExistingProgId) and
+  { Legacy machine-wide claim from older installers only: read and
+    delete HKLM\Software\Classes\.sbd directly, never the merged
+    HKCR view (whose HKCU half is the admin account under
+    over-the-shoulder UAC). Remove only while it still points at our
+    ProgId; a foreign machine association survives uninstall
+    untouched. The ProgId key and OpenWithProgids value are removed
+    by the Registry section uninsdelete flags, and the per-user
+    default is removed separately as the original user above. }
+  if RegQueryStringValue(HKLM64, 'Software\Classes\.sbd', '',
+       ExistingProgId) and
      (ExistingProgId = 'Suborno.BinaryDictionary') then
   begin
-    RegDeleteValue(HKCR64, '.sbd', '');
-    Log('Removed .sbd default association (it was Suborno''s).');
+    RegDeleteValue(HKLM64, 'Software\Classes\.sbd', '');
+    Log('Removed legacy machine .sbd default association ' +
+        '(it was Suborno''s).');
   end
   else
-    Log('.sbd default is not Suborno''s; leaving association untouched.');
+    Log('Machine .sbd default is not Suborno''s; leaving it untouched.');
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -1081,10 +1502,12 @@ begin
   { Only after a completed uninstall: an aborted uninstall leaves
     Suborno installed with the indicator still hidden. }
   RestoreLanguageIndicator();
+  RemoveSbdAssociationForOriginalUser();
   if DeleteAllUserData then
     DeleteAllUserDataNow()
   else
     Log('Keeping Suborno settings and learned words for reinstall.');
+  RemoveStagedCleanupExecutable();
 
   SweepRenamedTsfDllLeftoversIn(ExpandConstant('{app}'));
   SweepRenamedTsfDllLeftoversIn(ExpandConstant('{%TEMP}'));
@@ -1106,6 +1529,86 @@ begin
     Log('A renamed Suborno TSF DLL leftover is queued for deletion at the next Windows restart. Reinstalling before that restart is safe.');
 end;
 
+var
+  { Set when TSF registration or per-user input provisioning failed after
+    files were copied. Gates the postinstall [Run] entries (Check:
+    ProvisioningSucceeded) and the Setup exit code
+    (GetCustomSetupExitCode), so a broken install is never reported as
+    success to the user, CI, or a deployment script. }
+  InstallProvisioningFailed: Boolean;
+
+function ProvisioningSucceeded(): Boolean;
+begin
+  Result := not InstallProvisioningFailed;
+end;
+
+function GetCustomSetupExitCode(): Integer;
+begin
+  if InstallProvisioningFailed then
+    Result := 10
+  else
+    Result := 0;
+end;
+
+{ Per-user input provisioning on EVERY install, including /VERYSILENT:
+  no postinstall checkbox and no skipifsilent barrier. Runs as the
+  original user (ExecAsOriginalUser) so enable/default/language state
+  lands in that user's HKCU/input configuration, never the elevated
+  admin account under over-the-shoulder UAC. --provision-input enables
+  the profile, InstallLayoutOrTip/SetDefaultLayoutOrTip, switches the
+  current language to 0x0845, ActivateProfile-verifies, re-applies the
+  hidden language indicator in the user context, then exits non-zero
+  on any failure; that exit code is checked here because [Run] entries
+  ignore exit codes. If Setup itself was started already elevated
+  ("Run as administrator") there is no original user to return to and
+  this provisioning lands on that admin account; the first-run
+  self-provision in the host closes that case: on user-context host
+  startup, missing per-user evidence (DefaultTipConfigured generation
+  marker absent/stale, or the profile not enabled for this user)
+  runs the same provision path in-process, attempt-capped per
+  generation, with deliberate English respected (enable-only). The
+  .sbd claim below has the same Run-as-administrator residual: it
+  then decides for the admin account, and the real user keeps the
+  ProgId/Open-with choice until a later original-user install claims
+  it. Both cases still need CI/PC proof with Setup launched already
+  elevated; source wiring alone is not that proof. }
+function ProvisionInputForOriginalUser(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := False;
+  if not ExecAsOriginalUser(ExpandConstant('{app}\{#MyAppExeName}'),
+       '--provision-input', ExpandConstant('{app}'), SW_HIDE,
+       ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+  begin
+    Log('ERROR: --provision-input failed. Exit code: ' + IntToStr(ResultCode));
+    Exit;
+  end;
+
+  { Re-arm the one install-moment session activation on EVERY install,
+    including a same-version reinstall. The version-generation marker
+    alone proved nothing about other app threads (real PC: marker
+    consumed, default verified, mode on, yet Explorer rename typed
+    Roman and no later setup retried). The first user-context
+    Suborno.exe startup consumes this request once; ordinary startups
+    without it respect a later Win+Space choice. Written via reg.exe as
+    the original user: an elevated RegWriteDWordValue(HKCU...) here
+    would arm the admin account instead under over-the-shoulder UAC. }
+  if not ExecAsOriginalUser(ExpandConstant('{sys}\reg.exe'),
+       'add "HKCU\Software\Suborno" /v InstallSessionActivationPending ' +
+       '/t REG_DWORD /d 1 /f', '', SW_HIDE, ewWaitUntilTerminated,
+       ResultCode) or (ResultCode <> 0) then
+  begin
+    Log('ERROR: Could not arm install-moment session activation. ' +
+        'Exit code: ' + IntToStr(ResultCode));
+    Exit;
+  end;
+
+  Log('Provisioned Bangla input for the original user and armed ' +
+      'install-moment session activation.');
+  Result := True;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
@@ -1123,25 +1626,41 @@ begin
          (ResultCode <> 0) or (not VerifyTsfRegistration(True)) then
       begin
         RollbackRegistration();
+        { Abort() here does not reliably exit Setup from
+          CurStepChanged(ssPostInstall) in GUI mode, so record the
+          failure instead: no postinstall launch, a clear error, and a
+          non-zero Setup exit code. Files remain installed so re-running
+          Setup (repair/reinstall) is the retry path. }
+        InstallProvisioningFailed := True;
+        Log('ERROR: TSF registration could not be verified; partial ' +
+            'registration rolled back. Setup will report failure.');
         if not WizardSilent() then
-          MsgBox('Suborno IME failed to verify Windows TSF registration. Partial registration has been rolled back.', mbError, MB_OK);
-        Abort();
+          MsgBox('Suborno IME could not register its Bangla keyboard ' +
+                 'service with Windows, so installation has NOT ' +
+                 'succeeded. Please run this Setup again to retry; ' +
+                 'if it keeps failing, uninstall Suborno and then ' +
+                 'install it again.', mbError, MB_OK);
+        Exit;
       end;
     end;
     Log('Verified COM CLSID and TSF LanguageProfile registration for {#MyTsfDllName}.');
-    { Re-arm the one install-moment session activation on EVERY install,
-      including a same-version reinstall. The version-generation marker
-      alone proved nothing about other app threads (real PC: marker
-      consumed, default verified, mode on, yet Explorer rename typed
-      Roman and no later setup retried). The first user-context
-      Suborno.exe startup consumes this request once; ordinary startups
-      without it respect a later Win+Space choice. }
-    if RegWriteDWordValue(HKCU64, 'Software\Suborno',
-        'InstallSessionActivationPending', 1) then
-      Log('Armed one install-moment session activation for first startup.')
-    else
-      Log('WARNING: Could not arm install-moment session activation.');
-    ApplyHiddenLanguageIndicator();
+
+    if not ProvisionInputForOriginalUser() then
+    begin
+      InstallProvisioningFailed := True;
+      Log('ERROR: Bangla input provisioning failed; Setup will report ' +
+          'failure instead of success.');
+      if not WizardSilent() then
+        MsgBox('Suborno files were installed, but Bangla typing could ' +
+               'not be turned on for your account, so installation has ' +
+               'NOT succeeded. Please run this Setup again to retry; ' +
+               'if it keeps failing, uninstall Suborno and then ' +
+               'install it again.', mbError, MB_OK);
+      Exit;
+    end;
+    { .sbd default claim, decided as the original user (never from
+      this elevated script's HKCU/UserChoice). Warning-only inside. }
+    ClaimSbdAssociationForOriginalUser();
   end;
 end;
 

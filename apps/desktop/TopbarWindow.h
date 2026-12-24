@@ -38,7 +38,7 @@ private:
   void OnPaint(HWND hwnd);
   void PaintNow();
   void OnTimer(UINT_PTR id);
-  void OnDpiChanged(UINT newDpi);
+  void OnDpiChanged(UINT newDpi, const RECT *suggested);
   void RecalcLayout();
   void RefreshTooltips();
   Zone HitTest(POINT pt) const noexcept;
@@ -55,6 +55,15 @@ private:
   void RestorePreviousFocus();
   void SetOpacityPercent(int pct);
   void ResetIdleTimer();
+  // Persist the current position when the user asked to remember it.
+  // Shared by drag-end and drag-cancel: a cancel (capture stolen,
+  // WM_CANCELMODE) leaves the bar at its already-applied,
+  // work-area-clamped position, so persistence must match the visible
+  // position instead of snapping back to the pre-drag spot on restart.
+  void SaveDraggedPosition();
+  // End a drag/pressed state whose button-up will never arrive,
+  // saving the moved position first (see SaveDraggedPosition).
+  void CancelDrag();
 
   HINSTANCE hInst_ = nullptr;
   IAppController *controller_ = nullptr;

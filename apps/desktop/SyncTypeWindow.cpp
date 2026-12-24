@@ -20,6 +20,7 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <vector>
 
 namespace suborno::app {
@@ -27,6 +28,8 @@ namespace suborno::app {
 namespace {
 
 constexpr wchar_t kSyncTypeClassName[] = L"SubornoSyncTypeWindow";
+constexpr int kSyncLogicalWidth = 360;
+constexpr int kSyncLogicalHeight = 410;
 
 // Compact ISO/IEC 18004 QR Code Version 2-L (25x25) encoder with GF(256) Reed-Solomon ECC
 class QrVersion2Encoder {
@@ -258,31 +261,37 @@ void SyncTypeWindow::CopyIpToClipboard() {
   }
 
   bool transferredOwnership = false;
-  HGLOBAL clipboardMemory = nullptr;
   // The guard keeps (size + 1) * sizeof(wchar_t) from wrapping size_t, so
   // the allocation below is exactly large enough for the string plus its
   // terminating null, which c_str() guarantees is present.
   if (EmptyClipboard() && localIp_.size() < std::numeric_limits<size_t>::max() / sizeof(wchar_t)) {
     const size_t bytes = (localIp_.size() + 1U) * sizeof(wchar_t);
-    clipboardMemory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    // RAII ownership: the guard frees the allocation on every failure
+    // path; only a successful SetClipboardData transfers ownership to
+    // the system, and release() then disarms the guard. Every path
+    // therefore frees exactly once or not at all.
+    struct GlobalMemoryDeleter {
+      void operator()(void *memory) const noexcept {
+        GlobalFree(memory);
+      }
+    };
+    std::unique_ptr<void, GlobalMemoryDeleter> clipboardMemory(GlobalAlloc(GMEM_MOVEABLE, bytes));
     if (clipboardMemory) {
-      void *destination = GlobalLock(clipboardMemory);
-      if (destination) {
+      void *destination = GlobalLock(clipboardMemory.get());
+      if (destination != nullptr) {
         std::copy_n(localIp_.c_str(), localIp_.size() + 1U, static_cast<wchar_t *>(destination));
-        // A zero return is the normal fully-unlocked state. The allocation
-        // remains ours until SetClipboardData successfully transfers ownership.
-        GlobalUnlock(clipboardMemory);
-        if (SetClipboardData(CF_UNICODETEXT, clipboardMemory)) {
+        // A zero return is the normal fully-unlocked state. The
+        // allocation remains ours until SetClipboardData succeeds.
+        GlobalUnlock(clipboardMemory.get());
+        if (SetClipboardData(CF_UNICODETEXT, clipboardMemory.get()) != nullptr) {
+          // Ownership moved to the system; the guard must not free it.
+          static_cast<void>(clipboardMemory.release());
           transferredOwnership = true;
-          clipboardMemory = nullptr;
         }
       }
     }
   }
 
-  if (clipboardMemory) {
-    GlobalFree(clipboardMemory);
-  }
   CloseClipboard();
 
   copiedFeedback_ = transferredOwnership;
@@ -310,22 +319,44 @@ void SyncTypeWindow::Show(suborno::engine::ThemeId theme) {
     if (!hwnd_)
       return;
 
-    dpi_ = GetDpiForWindow(hwnd_);
-    if (dpi_ == 0)
-      dpi_ = 96;
-    width_ = draw::DpiScale(360, dpi_);
-    height_ = draw::DpiScale(410, dpi_);
-    RebuildFonts();
-
     RECT wa{.left = 0,
             .top = 0,
             .right = GetSystemMetrics(SM_CXSCREEN),
             .bottom = GetSystemMetrics(SM_CYSCREEN)};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    const int x = wa.left + ((wa.right - wa.left - width_) / 2);
-    const int y = wa.top + ((wa.bottom - wa.top - height_) / 2);
-    SetWindowPos(hwnd_, nullptr, x, y, width_, height_, SWP_NOZORDER);
+    // Cap the effective DPI so the fixed layout fits the work area
+    // whole instead of centering an oversized window off-screen.
+    dpi_ = draw::FitDpiForLogicalSize(GetDpiForWindow(hwnd_), kSyncLogicalWidth, kSyncLogicalHeight,
+                                      wa);
+    width_ = draw::DpiScale(kSyncLogicalWidth, dpi_);
+    height_ = draw::DpiScale(kSyncLogicalHeight, dpi_);
+    RebuildFonts();
+
+    RECT rc{.left = wa.left + ((wa.right - wa.left - width_) / 2),
+            .top = wa.top + ((wa.bottom - wa.top - height_) / 2),
+            .right = 0,
+            .bottom = 0};
+    rc.right = rc.left + width_;
+    rc.bottom = rc.top + height_;
+    draw::FitRectToWorkArea(rc, wa);
+    width_ = rc.right - rc.left;
+    height_ = rc.bottom - rc.top;
+    SetWindowPos(hwnd_, nullptr, rc.left, rc.top, width_, height_, SWP_NOZORDER);
     draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(10, dpi_));
+  } else {
+    // Existing window: a display change while hidden may have left it
+    // lost or clipped, and WM_DISPLAYCHANGE delivery to a hidden
+    // window is not something to rely on, so Show() is the recovery
+    // point. Refit through the DPI path only when under 99% of the
+    // rect lies inside the work areas; a still-visible position,
+    // including a multi-monitor straddle, is left exactly where the
+    // user put it. The DPI path moves with SWP_NOACTIVATE, so this
+    // adds no focus change beyond Show()'s own foreground/focus.
+    RECT current{};
+    if (GetWindowRect(hwnd_, &current) && !draw::RectMostlyVisibleOnWorkAreas(current)) {
+      WndProc(hwnd_, WM_DPICHANGED, MAKELPARAM(0, GetDpiForWindow(hwnd_)),
+              reinterpret_cast<LPARAM>(&current));
+    }
   }
 
   auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
@@ -335,7 +366,11 @@ void SyncTypeWindow::Show(suborno::engine::ThemeId theme) {
                 .right = width_ / 2 + s(56),
                 .bottom = height_ - s(16)};
 
+  // Reset pressed and hover alike (Layout/Settings/Welcome do the
+  // same): a press that hid the window may never have delivered its
+  // button-up or mouse-leave here.
   pressedId_ = 0;
+  hoverId_ = 0;
   focusId_ = localIp_.empty() ? 1 : 2;
   focusRingVisible_ = true;
   ShowWindow(hwnd_, SW_SHOWNORMAL);
@@ -346,6 +381,13 @@ void SyncTypeWindow::Show(suborno::engine::ThemeId theme) {
 
 void SyncTypeWindow::Activate(int id) {
   if (id == 1) {
+    // Release any press capture and clear pressed/hover before the
+    // hide: a hidden window cannot rely on receiving the button-up.
+    pressedId_ = 0;
+    hoverId_ = 0;
+    if (GetCapture() == hwnd_) {
+      ReleaseCapture();
+    }
     ShowWindow(hwnd_, SW_HIDE);
   } else if (id == 2 && !localIp_.empty()) {
     // Offline the Copy button is disabled (painted with the disabled
@@ -608,32 +650,77 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
   case WM_ERASEBKGND:
     return 1;
   case WM_DPICHANGED: {
+    // No early return on unchanged DPI: the suggested rect still has
+    // to be applied, and dpi_ may hold a work-area-capped value below
+    // the system DPI that a larger monitor now allows in full.
     const UINT newDpi = HIWORD(wParam);
-    if (newDpi != 0 && newDpi != self->dpi_) {
-      self->dpi_ = newDpi;
-      self->width_ = draw::DpiScale(360, self->dpi_);
-      self->height_ = draw::DpiScale(410, self->dpi_);
-      self->RebuildFonts();
-      auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
-      self->rcClose_ = {
-          .left = self->width_ - s(38), .top = s(4), .right = self->width_ - s(6), .bottom = s(36)};
-      self->rcCopyBtn_ = {.left = self->width_ / 2 - s(56),
-                          .top = self->height_ - s(46),
-                          .right = self->width_ / 2 + s(56),
-                          .bottom = self->height_ - s(16)};
-      const auto *suggested = reinterpret_cast<const RECT *>(lParam);
-      if (suggested) {
-        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, self->width_, self->height_,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
-      } else {
-        SetWindowPos(hwnd, nullptr, 0, 0, self->width_, self->height_,
-                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-      }
-      draw::ApplyRoundedWindowRegion(hwnd, s(10));
-      InvalidateRect(hwnd, nullptr, FALSE);
+    const auto *suggested = reinterpret_cast<const RECT *>(lParam);
+    RECT current{};
+    GetWindowRect(hwnd, &current);
+    const RECT wa = draw::MonitorWorkAreaForRect((suggested != nullptr) ? *suggested : current);
+    self->dpi_ = draw::FitDpiForLogicalSize((newDpi != 0) ? newDpi : self->dpi_, kSyncLogicalWidth,
+                                            kSyncLogicalHeight, wa);
+    self->width_ = draw::DpiScale(kSyncLogicalWidth, self->dpi_);
+    self->height_ = draw::DpiScale(kSyncLogicalHeight, self->dpi_);
+    self->RebuildFonts();
+    const RECT rc = draw::DpiChangedWindowRect(hwnd, suggested, self->width_, self->height_);
+    self->width_ = rc.right - rc.left;
+    self->height_ = rc.bottom - rc.top;
+    auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
+    self->rcClose_ = {
+        .left = self->width_ - s(38), .top = s(4), .right = self->width_ - s(6), .bottom = s(36)};
+    self->rcCopyBtn_ = {.left = self->width_ / 2 - s(56),
+                        .top = self->height_ - s(46),
+                        .right = self->width_ / 2 + s(56),
+                        .bottom = self->height_ - s(16)};
+    SetWindowPos(hwnd, nullptr, rc.left, rc.top, self->width_, self->height_,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    draw::ApplyRoundedWindowRegion(hwnd, s(10));
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  }
+  case WM_DISPLAYCHANGE: {
+    // Monitor unplugged/resolution changed: a window left lost or
+    // clipped outside every work area is refit through the same path
+    // as a DPI change (effective DPI re-capped, layout rescaled, rect
+    // fitted into the nearest work area); a still-visible position,
+    // including a multi-monitor straddle, is left exactly as placed.
+    RECT current{};
+    if (GetWindowRect(hwnd, &current) && !draw::RectMostlyVisibleOnWorkAreas(current)) {
+      return WndProc(hwnd, WM_DPICHANGED, MAKELPARAM(0, GetDpiForWindow(hwnd)),
+                     reinterpret_cast<LPARAM>(&current));
     }
     return 0;
   }
+  case WM_CAPTURECHANGED:
+    // Capture was taken away (Alt+Tab, another window, system dialog):
+    // the matching WM_LBUTTONUP will never arrive here, so end any
+    // drag/pressed state now instead of sticking to the mouse. Hover
+    // clears too when another window took capture; our own
+    // ReleaseCapture in WM_LBUTTONUP reports no new capture window
+    // (lParam null) and the mouse is still over the button, so hover
+    // must survive that re-entry. No ReleaseCapture here: capture is
+    // already gone.
+    if (reinterpret_cast<HWND>(lParam) != hwnd) {
+      const bool hoverStale = lParam != 0 && self->hoverId_ != 0;
+      if (self->dragging_ || self->pressedId_ != 0 || hoverStale) {
+        self->dragging_ = false;
+        self->pressedId_ = 0;
+        if (hoverStale) {
+          self->hoverId_ = 0;
+        }
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
+    }
+    return 0;
+  case WM_CANCELMODE:
+    if (self->dragging_ || self->pressedId_ != 0 || self->hoverId_ != 0) {
+      self->dragging_ = false;
+      self->pressedId_ = 0;
+      self->hoverId_ = 0;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
   case WM_MOUSEMOVE: {
     if (self->dragging_) {
       POINT cur{};
@@ -674,6 +761,10 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
       SetFocus(hwnd);
       self->SetFocusId(1, false);
       InvalidateRect(hwnd, nullptr, FALSE);
+      // Capture before activating (still on button-down, timing
+      // unchanged); Activate(1) releases it again before hiding.
+      // SetCapture does not move keyboard focus.
+      SetCapture(hwnd);
       self->Activate(1);
       return 0;
     }
@@ -682,6 +773,9 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
       SetFocus(hwnd);
       self->SetFocusId(2, false);
       InvalidateRect(hwnd, nullptr, FALSE);
+      // Capture so the button-up ends the pressed look even when the
+      // mouse is released outside the window.
+      SetCapture(hwnd);
       self->Activate(2);
       return 0;
     }
@@ -695,16 +789,21 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     }
     return 0;
   }
-  case WM_LBUTTONUP:
-    if (self->dragging_) {
+  case WM_LBUTTONUP: {
+    // Snapshot and clear before ReleaseCapture: it synchronously
+    // sends WM_CAPTURECHANGED, whose reset must not eat this state.
+    const bool wasDragging = self->dragging_;
+    const bool wasPressed = self->pressedId_ != 0;
+    self->dragging_ = false;
+    self->pressedId_ = 0;
+    if (GetCapture() == hwnd) {
       ReleaseCapture();
-      self->dragging_ = false;
     }
-    if (self->pressedId_ != 0) {
-      self->pressedId_ = 0;
+    if (wasDragging || wasPressed) {
       InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;
+  }
   case WM_KEYDOWN:
     if (self->OnKeyDown(wParam)) {
       return 0;

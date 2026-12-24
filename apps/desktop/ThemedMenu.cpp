@@ -22,13 +22,53 @@ struct MenuState;
 struct MenuLevel {
   HWND hwnd = nullptr;
   const std::vector<ThemedMenuItem> *items = nullptr;
+  // Row rects in content coordinates; the visible rect of a row is
+  // itemRects[i] shifted up by scrollOffset. When the menu is taller
+  // than the work area, height is capped and the overflow scrolls
+  // (wheel, arrows, PageUp/PageDown, Home/End) instead of the lower
+  // rows being unreachable off-screen.
   std::vector<RECT> itemRects;
   int hoveredIdx = -1;
   int width = 180;
   int height = 60;
+  int contentHeight = 60;
+  int scrollOffset = 0;
   MenuState *state = nullptr;
   int depth = 0;
 };
+
+int MaxScrollOffset(const MenuLevel &lvl) {
+  return std::max(0, lvl.contentHeight - lvl.height);
+}
+
+RECT VisibleRowRect(const MenuLevel &lvl, size_t idx) {
+  RECT rc = lvl.itemRects[idx];
+  rc.top -= lvl.scrollOffset;
+  rc.bottom -= lvl.scrollOffset;
+  return rc;
+}
+
+void ScrollLevelTo(MenuLevel &lvl, int offset) {
+  const int clamped = std::clamp(offset, 0, MaxScrollOffset(lvl));
+  if (clamped != lvl.scrollOffset) {
+    lvl.scrollOffset = clamped;
+    if (lvl.hwnd) {
+      InvalidateRect(lvl.hwnd, nullptr, FALSE);
+    }
+  }
+}
+
+void EnsureRowVisible(MenuLevel &lvl, int idx) {
+  if (idx < 0 || idx >= static_cast<int>(lvl.itemRects.size())) {
+    return;
+  }
+  const RECT &row = lvl.itemRects[static_cast<size_t>(idx)];
+  if (row.top - lvl.scrollOffset < 0) {
+    ScrollLevelTo(lvl, row.top);
+  } else if (row.bottom - lvl.scrollOffset > lvl.height) {
+    ScrollLevelTo(lvl, row.bottom - lvl.height);
+  }
+}
 
 struct MenuState {
   HINSTANCE hInst = nullptr;
@@ -122,9 +162,25 @@ MenuLevel *CreateMenuLevel(MenuState &st, const std::vector<ThemedMenuItem> &ite
   SelectObject(hdc, oldF);
   ReleaseDC(nullptr, hdc);
 
-  lvl->width =
-      std::max(minWidthPx, maxTextW + gutterW + arrowW + padX * 2 + draw::DpiScale(12, dpi));
-  lvl->height = std::max(draw::DpiScale(28, dpi), totalH);
+  // Work area of the monitor the menu actually opens on; the level is
+  // capped to it (overflow scrolls) instead of extending off-screen.
+  HMONITOR hMon = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(MONITORINFO);
+  RECT wa{.left = 0,
+          .top = 0,
+          .right = GetSystemMetrics(SM_CXSCREEN),
+          .bottom = GetSystemMetrics(SM_CYSCREEN)};
+  if (hMon && GetMonitorInfoW(hMon, &mi)) {
+    wa = mi.rcWork;
+  }
+  const int waW = std::max(1L, wa.right - wa.left);
+  const int waH = std::max(1L, wa.bottom - wa.top);
+
+  lvl->width = std::min(
+      waW, std::max(minWidthPx, maxTextW + gutterW + arrowW + padX * 2 + draw::DpiScale(12, dpi)));
+  lvl->contentHeight = std::max(draw::DpiScale(28, dpi), totalH);
+  lvl->height = std::min(waH, lvl->contentHeight);
 
   int y = padY;
   lvl->itemRects.reserve(items.size());
@@ -140,16 +196,6 @@ MenuLevel *CreateMenuLevel(MenuState &st, const std::vector<ThemedMenuItem> &ite
           .bottom = alignBottom ? anchor.y : (anchor.y + lvl->height)};
 
   // Clamp or flip submenu relative to monitor work area
-  HMONITOR hMon = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
-  MONITORINFO mi{};
-  mi.cbSize = sizeof(MONITORINFO);
-  RECT wa{.left = 0,
-          .top = 0,
-          .right = GetSystemMetrics(SM_CXSCREEN),
-          .bottom = GetSystemMetrics(SM_CYSCREEN)};
-  if (hMon && GetMonitorInfoW(hMon, &mi)) {
-    wa = mi.rcWork;
-  }
   if (parentRowScreen != nullptr && rc.right > wa.right) {
     rc.left = parentRowScreen->left - lvl->width + 2;
     rc.right = rc.left + lvl->width;
@@ -220,9 +266,46 @@ bool HandleMenuKey(MenuState &st, UINT key) {
       next = (next + step + count) % count;
       if (!(*active->items)[static_cast<size_t>(next)].separator) {
         active->hoveredIdx = next;
+        EnsureRowVisible(*active, next);
         InvalidateRect(active->hwnd, nullptr, FALSE);
         break;
       }
+    }
+    return true;
+  }
+
+  // Paging for menus taller than the work area: move the highlight by
+  // roughly one visible page (or to the ends), scrolling to follow.
+  if ((key == VK_NEXT || key == VK_PRIOR || key == VK_HOME || key == VK_END) && count > 0) {
+    const int rowH = std::max(1, draw::DpiScale(30, st.dpi));
+    const int pageRows = std::max(1, active->height / rowH - 1);
+    int target = active->hoveredIdx;
+    if (key == VK_HOME) {
+      target = 0;
+    } else if (key == VK_END) {
+      target = count - 1;
+    } else if (key == VK_NEXT) {
+      target = std::min(count - 1, std::max(0, target) + pageRows);
+    } else {
+      target = std::max(0, (target < 0 ? count - 1 : target) - pageRows);
+    }
+    // Land on a selectable row, searching outward from the target.
+    for (int k = 0; k < count; ++k) {
+      const int down = target + k;
+      const int up = target - k;
+      if (down < count && !(*active->items)[static_cast<size_t>(down)].separator) {
+        target = down;
+        break;
+      }
+      if (up >= 0 && !(*active->items)[static_cast<size_t>(up)].separator) {
+        target = up;
+        break;
+      }
+    }
+    if (target >= 0 && target < count && !(*active->items)[static_cast<size_t>(target)].separator) {
+      active->hoveredIdx = target;
+      EnsureRowVisible(*active, target);
+      InvalidateRect(active->hwnd, nullptr, FALSE);
     }
     return true;
   }
@@ -287,7 +370,7 @@ void OpenSubmenuIfNeeded(MenuLevel *lvl, int idx) {
   }
   CloseLevelsFrom(st, nextDepth);
 
-  RECT rowScreen = lvl->itemRects[static_cast<size_t>(idx)];
+  RECT rowScreen = VisibleRowRect(*lvl, static_cast<size_t>(idx));
   MapWindowPoints(lvl->hwnd, nullptr, reinterpret_cast<POINT *>(&rowScreen), 2);
   POINT childAnchor{.x = rowScreen.right - 2, .y = rowScreen.top - draw::DpiScale(4, st.dpi)};
   CreateMenuLevel(st, item.children, childAnchor, false, 0, &rowScreen);
@@ -331,7 +414,7 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
           const int elementId = item.id != 0 ? static_cast<int>(item.id) : -static_cast<int>(i) - 1;
           AccessibilityElement element{.id = elementId,
                                        .name = item.text,
-                                       .bounds = lvl->itemRects[i],
+                                       .bounds = VisibleRowRect(*lvl, i),
                                        .controlType = UIA_MenuItemControlTypeId,
                                        .enabled = true,
                                        .invoke = true};
@@ -415,6 +498,7 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
       if (!item.separator && elementId == wantedId) {
         CloseLevelsFrom(st, static_cast<size_t>(lvl->depth + 1));
         lvl->hoveredIdx = static_cast<int>(i);
+        EnsureRowVisible(*lvl, static_cast<int>(i));
         st.keyboardNav = true;
         SetFocus(hwnd);
         InvalidateRect(hwnd, nullptr, FALSE);
@@ -425,8 +509,74 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
   }
   case WM_ERASEBKGND:
     return 1;
+  case WM_MOUSEWHEEL: {
+    // Wheel messages go to the focused level, which may not be the one
+    // under the cursor (submenus are NOACTIVATE); scroll the level the
+    // cursor is actually over.
+    POINT pt{};
+    GetCursorPos(&pt);
+    MenuLevel *target = lvl;
+    for (const auto &level : st.levels) {
+      if (!level || !level->hwnd) {
+        continue;
+      }
+      RECT rc{};
+      GetWindowRect(level->hwnd, &rc);
+      if (PtInRect(&rc, pt)) {
+        target = level.get();
+      }
+    }
+    if (MaxScrollOffset(*target) > 0) {
+      const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+      const int rows = std::max(1, std::abs(delta) / WHEEL_DELTA) * 3;
+      const int rowH = draw::DpiScale(30, st.dpi);
+      ScrollLevelTo(*target, target->scrollOffset + (delta > 0 ? -rows * rowH : rows * rowH));
+      // Hover must follow the rows now under the cursor.
+      RECT rc{};
+      GetWindowRect(target->hwnd, &rc);
+      POINT clientPt{.x = pt.x - rc.left, .y = pt.y - rc.top + target->scrollOffset};
+      int newHover = -1;
+      for (size_t i = 0; i < target->itemRects.size(); ++i) {
+        if (!(*target->items)[i].separator && PtInRect(&target->itemRects[i], clientPt)) {
+          newHover = static_cast<int>(i);
+          break;
+        }
+      }
+      if (newHover != target->hoveredIdx) {
+        target->hoveredIdx = newHover;
+        st.keyboardNav = false;
+        st.pendingSubParentDepth = target->depth;
+        st.pendingSubItemIdx = newHover;
+        SetTimer(target->hwnd, kSubmenuHoverTimerId, 90, nullptr);
+        InvalidateRect(target->hwnd, nullptr, FALSE);
+      }
+    }
+    return 0;
+  }
   case WM_MOUSEMOVE: {
     POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
+    if (GetCapture() == hwnd) {
+      // Press-drag across levels: capture keeps delivering moves to
+      // the level where the press started, even over a submenu.
+      // Recomputing this level's hover from those coordinates would
+      // clear it and arm the submenu timer with -1, closing the
+      // submenu mid-drag. Leave hover/pending state untouched while
+      // the cursor is over a different level; WM_LBUTTONUP resolves
+      // the level actually under the cursor.
+      POINT ptScreen = pt;
+      MapWindowPoints(hwnd, nullptr, &ptScreen, 1);
+      for (const auto &level : st.levels) {
+        if (!level || !level->hwnd || level->hwnd == hwnd) {
+          continue;
+        }
+        RECT rc{};
+        GetWindowRect(level->hwnd, &rc);
+        if (PtInRect(&rc, ptScreen)) {
+          return 0;
+        }
+      }
+    }
+    pt.y += lvl->scrollOffset;
     int newHover = -1;
     for (size_t i = 0; i < lvl->itemRects.size(); ++i) {
       if (!(*lvl->items)[i].separator && PtInRect(&lvl->itemRects[i], pt)) {
@@ -471,20 +621,89 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
       }
     }
     return 0;
+  case WM_CAPTURECHANGED:
+    // Capture taken by another window: the button-up will never
+    // arrive here, so hover must not stick. Our own ReleaseCapture
+    // in WM_LBUTTONUP reports no new capture window (lParam null);
+    // hover then still names the row under the mouse (e.g. the
+    // submenu parent just opened), so it must survive that re-entry.
+    if (lParam != 0 && reinterpret_cast<HWND>(lParam) != hwnd && lvl->hoveredIdx != -1) {
+      lvl->hoveredIdx = -1;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  case WM_CANCELMODE:
+    if (lvl->hoveredIdx != -1) {
+      lvl->hoveredIdx = -1;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  case WM_LBUTTONDOWN:
+    // Capture on press (selection timing unchanged: still on
+    // button-up) so the up reaches the menu even when released
+    // outside it or over a different level, instead of leaking to
+    // the window underneath and leaving hover stuck. SetCapture
+    // neither activates this level nor moves keyboard focus, so the
+    // root/submenu NOACTIVATE semantics are untouched.
+    SetCapture(hwnd);
+    return 0;
   case WM_LBUTTONUP: {
     POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
-    for (size_t i = 0; i < lvl->itemRects.size(); ++i) {
-      const auto &item = (*lvl->items)[i];
-      if (item.separator || !PtInRect(&lvl->itemRects[i], pt))
+    // With press capture this up can arrive at the level where the
+    // press started while the cursor sits over another level (or
+    // outside every level). Resolve the deepest level actually
+    // under the cursor in screen coordinates first.
+    POINT ptScreen = pt;
+    MapWindowPoints(hwnd, nullptr, &ptScreen, 1);
+    MenuLevel *target = nullptr;
+    for (const auto &level : st.levels) {
+      if (!level || !level->hwnd) {
         continue;
-      if (!item.children.empty()) {
-        OpenSubmenuIfNeeded(lvl, static_cast<int>(i));
+      }
+      RECT rc{};
+      GetWindowRect(level->hwnd, &rc);
+      if (PtInRect(&rc, ptScreen)) {
+        target = level.get();
+      }
+    }
+    // Snapshot the outcome, then release capture before acting on
+    // it: opening a submenu can destroy deeper levels (possibly the
+    // captured one), and selecting dismisses the whole menu, so
+    // capture must already be gone by then. ReleaseCapture
+    // synchronously sends WM_CAPTURECHANGED, which must not eat the
+    // snapshot.
+    int hitIdx = -1;
+    UINT hitId = 0;
+    bool hitHasChildren = false;
+    if (target != nullptr) {
+      POINT targetPt = ptScreen;
+      MapWindowPoints(nullptr, target->hwnd, &targetPt, 1);
+      targetPt.y += target->scrollOffset;
+      for (size_t i = 0; i < target->itemRects.size(); ++i) {
+        const auto &item = (*target->items)[i];
+        if (item.separator || !PtInRect(&target->itemRects[i], targetPt)) {
+          continue;
+        }
+        hitIdx = static_cast<int>(i);
+        hitId = item.id;
+        hitHasChildren = !item.children.empty();
+        break;
+      }
+    }
+    if (GetCapture() == hwnd) {
+      ReleaseCapture();
+    }
+    if (target != nullptr && hitIdx >= 0) {
+      if (hitHasChildren) {
+        OpenSubmenuIfNeeded(target, hitIdx);
       } else {
-        st.selectedId = item.id;
+        st.selectedId = hitId;
         st.running = false;
       }
-      return 0;
     }
+    // Release outside every level (or on a separator/padding) keeps
+    // the menu open, as before capture was taken; hover was already
+    // recomputed by the captured WM_MOUSEMOVE stream.
     return 0;
   }
   case WM_PAINT: {
@@ -518,7 +737,10 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 
       for (size_t i = 0; i < lvl->items->size(); ++i) {
         const auto &item = (*lvl->items)[i];
-        const RECT &ir = lvl->itemRects[i];
+        const RECT ir = VisibleRowRect(*lvl, i);
+        if (ir.bottom <= 0 || ir.top >= lvl->height) {
+          continue;
+        }
         if (item.separator) {
           const int midY = (ir.top + ir.bottom) / 2;
           HPEN sp = CreatePen(PS_SOLID, 1, pal.subtleBorder);
@@ -576,13 +798,37 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     .right = ir.right - arrowW,
                     .bottom = ir.bottom};
         DrawTextW(hdc, item.text.c_str(), -1, &textRc,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 
         if (!item.children.empty()) {
           RECT chevRc{
               .left = ir.right - arrowW, .top = ir.top, .right = ir.right, .bottom = ir.bottom};
           draw::DrawChevronRight(hdc, chevRc, pal.textSecondary);
         }
+      }
+
+      // Scroll affordance: small triangles at the edge that still has
+      // hidden rows, like native menus.
+      if (MaxScrollOffset(*lvl) > 0) {
+        const int cx = lvl->width / 2;
+        const int triW = draw::DpiScale(5, st.dpi);
+        const int triH = draw::DpiScale(4, st.dpi);
+        const int inset = draw::DpiScale(3, st.dpi);
+        HBRUSH triBr = CreateSolidBrush(pal.textSecondary);
+        HPEN oldTriPen = static_cast<HPEN>(SelectObject(hdc, GetStockObject(NULL_PEN)));
+        HBRUSH oldTriBr = static_cast<HBRUSH>(SelectObject(hdc, triBr));
+        if (lvl->scrollOffset > 0) {
+          const POINT pts[3] = {{cx - triW, inset + triH}, {cx + triW, inset + triH}, {cx, inset}};
+          Polygon(hdc, pts, 3);
+        }
+        if (lvl->scrollOffset < MaxScrollOffset(*lvl)) {
+          const int base = lvl->height - inset;
+          const POINT pts[3] = {{cx - triW, base - triH}, {cx + triW, base - triH}, {cx, base}};
+          Polygon(hdc, pts, 3);
+        }
+        SelectObject(hdc, oldTriBr);
+        SelectObject(hdc, oldTriPen);
+        DeleteObject(triBr);
       }
       SelectObject(hdc, oldF);
     }
@@ -592,6 +838,32 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
   default:
     return DefWindowProcW(hwnd, msg, wParam, lParam);
   }
+}
+
+// DPI of the monitor the menu opens on, which is not always the
+// owner's monitor (tray on a secondary display, Topbar dragged across).
+// GetDpiForMonitor lives in shcore.dll, which this target does not
+// link; resolve it dynamically and fall back to the owner DPI.
+UINT AnchorMonitorDpi(POINT anchor, UINT fallback) {
+  using GetDpiForMonitorFn = HRESULT(WINAPI *)(HMONITOR, int, UINT *, UINT *);
+  static const GetDpiForMonitorFn getDpiForMonitor = []() -> GetDpiForMonitorFn {
+    HMODULE shcore = LoadLibraryW(L"shcore.dll");
+    if (!shcore) {
+      return nullptr;
+    }
+    return reinterpret_cast<GetDpiForMonitorFn>(
+        reinterpret_cast<void *>(GetProcAddress(shcore, "GetDpiForMonitor")));
+  }();
+  if (getDpiForMonitor) {
+    HMONITOR hMon = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
+    UINT dpiX = 0;
+    UINT dpiY = 0;
+    // MDT_EFFECTIVE_DPI = 0.
+    if (hMon && SUCCEEDED(getDpiForMonitor(hMon, 0, &dpiX, &dpiY)) && dpiX != 0) {
+      return dpiX;
+    }
+  }
+  return fallback;
 }
 
 } // namespace
@@ -605,7 +877,7 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
   MenuState st;
   st.hInst = hInst;
   st.pal = pal;
-  st.dpi = owner ? GetDpiForWindow(owner) : 96;
+  st.dpi = AnchorMonitorDpi(anchor, owner ? GetDpiForWindow(owner) : 96);
   if (st.dpi == 0)
     st.dpi = 96;
   st.font = draw::CreateUiFont(st.dpi, 10, FW_NORMAL, L"Segoe UI");
@@ -619,14 +891,18 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
     return 0;
   }
 
-  if (!SetForegroundWindow(root->hwnd) || GetForegroundWindow() != root->hwnd) {
-    CloseLevelsFrom(st, 0);
-    if (st.font) {
-      DeleteObject(st.font);
-    }
-    return 0;
+  const bool foregroundOk =
+      SetForegroundWindow(root->hwnd) != FALSE && GetForegroundWindow() == root->hwnd;
+  if (!foregroundOk) {
+    // Foreground lock refused (no fresh input event for this process).
+    // Do not silently swallow the menu: it is topmost and mouse-usable,
+    // and the outside-click poll below still dismisses it. Keyboard
+    // navigation is unavailable until the user clicks the menu (which
+    // activates it), and there is no foreground to hand back.
+    st.restoreForegroundOnDismiss = false;
+  } else {
+    SetFocus(root->hwnd);
   }
-  SetFocus(root->hwnd);
   SetTimer(root->hwnd, kOutsideClickTimerId, 20, nullptr);
 
   MSG msg{};
@@ -672,7 +948,10 @@ UINT ThemedMenu::Track(HINSTANCE hInst, HWND owner, POINT anchor,
   const HWND previousForeground = st.previousForeground;
   CloseLevelsFrom(st, 0);
   if (menuHadForeground && st.restoreForegroundOnDismiss && previousForeground &&
-      IsWindow(previousForeground)) {
+      IsWindow(previousForeground) && IsWindowVisible(previousForeground)) {
+    // Hand foreground back to whoever had it before the menu (the
+    // user's app, or Settings for a dropdown). Failure is harmless:
+    // Windows then picks the next window itself.
     SetForegroundWindow(previousForeground);
   }
   if (st.font) {

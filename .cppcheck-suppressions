@@ -40,30 +40,22 @@
 #   found and macros they define (e.g. SUBORNO_VERSION_SHORT) are
 #   misreported as unknownMacro.
 #
-# Every suppression below is scoped to one finding id, one file and one
-# line, and carries the reason it is a proven false positive. If a line
-# moves, update the line number; do not widen an entry to a whole file or
-# drop the line. Run with --enable=information occasionally so that
-# unmatchedSuppression reports entries that no longer match anything and
-# can be deleted.
+# There are currently NO active suppressions. The three historical
+# entries were removed by restructuring the code so Cppcheck can model
+# it directly, instead of chasing line numbers as the files moved:
 #
-# 1. legacyUninitvar, Server.cpp: "steps" is a const array of function
-#    pointers with a brace initializer
-#    (UnregisterProfiles, UnregisterCategories, UnregisterServer) and is
-#    only read by the range-for below it. Reproduced with Cppcheck 2.22.0
-#    on a minimal example (const array of function pointers + range-for),
-#    so this is a Cppcheck false positive, not an uninitialized read.
-#    Remove this entry when Cppcheck no longer reports it.
-legacyUninitvar:src/platform/windows/tsf/Server.cpp:182
+#   * legacyUninitvar (Server.cpp): the const function-pointer array +
+#     range-for in DllUnregisterServerImpl is now an explicit
+#     SUCCEEDED-chained sequence of the three unregister calls.
+#   * deallocuse + doubleFree (SyncTypeWindow.cpp): the clipboard
+#     HGLOBAL is now owned by a unique_ptr guard that frees it on
+#     every failure path; a successful SetClipboardData transfers
+#     ownership to the system and release() disarms the guard, so
+#     every path frees exactly once or not at all.
 #
-# 2. deallocuse + doubleFree, SyncTypeWindow.cpp: clipboardMemory is
-#    freed exactly once on every path. When SetClipboardData succeeds,
-#    ownership of the HGLOBAL transfers to the system and the code sets
-#    clipboardMemory = nullptr immediately, so the GlobalFree below is
-#    skipped; when allocation, locking or SetClipboardData fails, the
-#    memory is still owned here and GlobalFree runs once. Cppcheck does
-#    not model the conditional ownership transfer plus nullptr guard, so
-#    both findings are false positives. Remove these entries when
-#    Cppcheck models SetClipboardData ownership correctly.
-deallocuse:apps/desktop/SyncTypeWindow.cpp:283
-doubleFree:apps/desktop/SyncTypeWindow.cpp:284
+# If a future finding is a proven false positive that cannot be
+# restructured away, scope its entry to one finding id, one file and
+# one line, with the reason recorded here. Do not widen an entry to a
+# whole file or drop the line. Run with --enable=information
+# occasionally so that unmatchedSuppression reports entries that no
+# longer match anything and can be deleted.

@@ -20,6 +20,10 @@ namespace suborno::app {
 namespace {
 constexpr wchar_t kAboutClassName[] = L"SubornoModernAboutWindow";
 constexpr wchar_t kViewerClassName[] = L"SubornoLicenseViewerWindow";
+constexpr int kAboutLogicalWidth = 480;
+constexpr int kAboutLogicalHeight = 400;
+constexpr int kViewerLogicalWidth = 600;
+constexpr int kViewerLogicalHeight = 460;
 
 // The viewer is not a dialog, so no dialog manager routes Tab or Escape
 // for its read-only edit (BUG-008). The edit is the only Tab stop: Tab
@@ -89,22 +93,44 @@ void AboutWindow::Show(suborno::engine::ThemeId theme, bool openLicenseDirectly)
     if (!hwnd_)
       return;
 
-    dpi_ = GetDpiForWindow(hwnd_);
-    if (dpi_ == 0)
-      dpi_ = 96;
-    width_ = draw::DpiScale(480, dpi_);
-    height_ = draw::DpiScale(400, dpi_);
-    RebuildFonts();
-
     RECT wa{.left = 0,
             .top = 0,
             .right = GetSystemMetrics(SM_CXSCREEN),
             .bottom = GetSystemMetrics(SM_CYSCREEN)};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    const int x = wa.left + ((wa.right - wa.left - width_) / 2);
-    const int y = wa.top + ((wa.bottom - wa.top - height_) / 2);
-    SetWindowPos(hwnd_, nullptr, x, y, width_, height_, SWP_NOZORDER);
+    // Cap the effective DPI so the fixed layout fits the work area
+    // whole instead of centering an oversized window off-screen.
+    dpi_ = draw::FitDpiForLogicalSize(GetDpiForWindow(hwnd_), kAboutLogicalWidth,
+                                      kAboutLogicalHeight, wa);
+    width_ = draw::DpiScale(kAboutLogicalWidth, dpi_);
+    height_ = draw::DpiScale(kAboutLogicalHeight, dpi_);
+    RebuildFonts();
+
+    RECT rc{.left = wa.left + ((wa.right - wa.left - width_) / 2),
+            .top = wa.top + ((wa.bottom - wa.top - height_) / 2),
+            .right = 0,
+            .bottom = 0};
+    rc.right = rc.left + width_;
+    rc.bottom = rc.top + height_;
+    draw::FitRectToWorkArea(rc, wa);
+    width_ = rc.right - rc.left;
+    height_ = rc.bottom - rc.top;
+    SetWindowPos(hwnd_, nullptr, rc.left, rc.top, width_, height_, SWP_NOZORDER);
     draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(10, dpi_));
+  } else {
+    // Existing window: a display change while hidden may have left it
+    // lost or clipped, and WM_DISPLAYCHANGE delivery to a hidden
+    // window is not something to rely on, so Show() is the recovery
+    // point. Refit through the DPI path only when under 99% of the
+    // rect lies inside the work areas; a still-visible position,
+    // including a multi-monitor straddle, is left exactly where the
+    // user put it. The DPI path moves with SWP_NOACTIVATE, so this
+    // adds no focus change beyond Show()'s own foreground/focus.
+    RECT current{};
+    if (GetWindowRect(hwnd_, &current) && !draw::RectMostlyVisibleOnWorkAreas(current)) {
+      WndProc(hwnd_, WM_DPICHANGED, MAKELPARAM(0, GetDpiForWindow(hwnd_)),
+              reinterpret_cast<LPARAM>(&current));
+    }
   }
 
   auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
@@ -123,6 +149,9 @@ void AboutWindow::Show(suborno::engine::ThemeId theme, bool openLicenseDirectly)
 
   focusId_ = 2;
   focusRingVisible_ = true;
+  // A press on Close hides on button-down, so its mouse-leave may
+  // never arrive; never reopen with that hover still painted.
+  hoverId_ = 0;
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   SetForegroundWindow(hwnd_);
   SetFocus(hwnd_);
@@ -132,6 +161,12 @@ void AboutWindow::Show(suborno::engine::ThemeId theme, bool openLicenseDirectly)
 void AboutWindow::Activate(int id) {
   switch (id) {
   case 1:
+    // Release any press capture and clear hover before the hide: a
+    // hidden window cannot rely on receiving the button-up.
+    hoverId_ = 0;
+    if (GetCapture() == hwnd_) {
+      ReleaseCapture();
+    }
     ShowWindow(hwnd_, SW_HIDE);
     break;
   case 2:
@@ -189,7 +224,12 @@ void AboutWindow::Destroy() {
   if (hwndViewer_) {
     DestroyWindow(hwndViewer_);
     hwndViewer_ = nullptr;
+    hwndViewerLabel_ = nullptr;
     hwndViewerEdit_ = nullptr;
+  }
+  if (viewerFont_) {
+    DeleteObject(viewerFont_);
+    viewerFont_ = nullptr;
   }
   if (viewerBgBrush_) {
     DeleteObject(viewerBgBrush_);
@@ -298,38 +338,91 @@ void AboutWindow::OpenTextViewer(const wchar_t *title, const std::wstring &body)
     wc.lpszClassName = kViewerClassName;
     RegisterClassExW(&wc);
 
-    const int vw = draw::DpiScale(600, dpi_);
-    const int vh = draw::DpiScale(460, dpi_);
     RECT wa{.left = 0,
             .top = 0,
             .right = GetSystemMetrics(SM_CXSCREEN),
             .bottom = GetSystemMetrics(SM_CYSCREEN)};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    const int x = wa.left + ((wa.right - wa.left - vw) / 2);
-    const int y = wa.top + ((wa.bottom - wa.top - vh) / 2);
+    // dpi_ belongs to the About window (and is still the 96 default on
+    // the direct-license path); seed from it only as a guess, then
+    // adopt the viewer window's own DPI once it exists.
+    viewerDpi_ = draw::FitDpiForLogicalSize(hwnd_ ? GetDpiForWindow(hwnd_) : dpi_,
+                                            kViewerLogicalWidth, kViewerLogicalHeight, wa);
+    const int vw = draw::DpiScale(kViewerLogicalWidth, viewerDpi_);
+    const int vh = draw::DpiScale(kViewerLogicalHeight, viewerDpi_);
+    RECT rc{.left = wa.left + ((wa.right - wa.left - vw) / 2),
+            .top = wa.top + ((wa.bottom - wa.top - vh) / 2),
+            .right = 0,
+            .bottom = 0};
+    rc.right = rc.left + vw;
+    rc.bottom = rc.top + vh;
+    draw::FitRectToWorkArea(rc, wa);
 
-    hwndViewer_ = CreateWindowExW(WS_EX_APPWINDOW, kViewerClassName, title,
-                                  WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_SIZEBOX, x, y, vw,
-                                  vh, hwnd_, nullptr, hInst_, this);
+    hwndViewer_ =
+        CreateWindowExW(WS_EX_APPWINDOW, kViewerClassName, title,
+                        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_SIZEBOX, rc.left, rc.top,
+                        rc.right - rc.left, rc.bottom - rc.top, hwnd_, nullptr, hInst_, this);
     if (!hwndViewer_)
       return;
+
+    const RECT viewerWa = draw::MonitorWorkAreaForRect(rc);
+    viewerDpi_ = draw::FitDpiForLogicalSize(GetDpiForWindow(hwndViewer_), kViewerLogicalWidth,
+                                            kViewerLogicalHeight, viewerWa);
+    if (viewerFont_)
+      DeleteObject(viewerFont_);
+    viewerFont_ = draw::CreateUiFont(viewerDpi_, 9, FW_NORMAL, L"Segoe UI");
+    rc = {.left = viewerWa.left + ((viewerWa.right - viewerWa.left -
+                                    draw::DpiScale(kViewerLogicalWidth, viewerDpi_)) /
+                                   2),
+          .top = viewerWa.top + ((viewerWa.bottom - viewerWa.top -
+                                  draw::DpiScale(kViewerLogicalHeight, viewerDpi_)) /
+                                 2),
+          .right = 0,
+          .bottom = 0};
+    rc.right = rc.left + draw::DpiScale(kViewerLogicalWidth, viewerDpi_);
+    rc.bottom = rc.top + draw::DpiScale(kViewerLogicalHeight, viewerDpi_);
+    draw::FitRectToWorkArea(rc, viewerWa);
+    SetWindowPos(hwndViewer_, nullptr, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+                 SWP_NOZORDER);
 
     RECT crc{};
     GetClientRect(hwndViewer_, &crc);
     hwndViewerLabel_ = CreateWindowExW(
         0, L"STATIC", L"Document contents", WS_CHILD | WS_VISIBLE | SS_LEFT, 8, 8, crc.right - 16,
         18, hwndViewer_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(6101)), hInst_, nullptr);
-    SendMessageW(hwndViewerLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(fontSmall_), TRUE);
+    SendMessageW(hwndViewerLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(viewerFont_), TRUE);
 
     hwndViewerEdit_ = CreateWindowExW(0, L"EDIT", L"",
                                       WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
                                           ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
                                       8, 30, crc.right - 16, crc.bottom - 38, hwndViewer_, nullptr,
                                       hInst_, nullptr);
-    SendMessageW(hwndViewerEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(fontSmall_), TRUE);
+    SendMessageW(hwndViewerEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(viewerFont_), TRUE);
     SetWindowSubclass(hwndViewerEdit_, ViewerEditSubclassProc, 1, 0);
   } else {
     SetWindowTextW(hwndViewer_, title);
+    // Reopening after a monitor/DPI move while hidden: refresh the
+    // viewer's own DPI/font and fit its (possibly user-resized) rect
+    // into the work area it now sits on.
+    const UINT currentDpi = GetDpiForWindow(hwndViewer_);
+    if (currentDpi != 0 && currentDpi != viewerDpi_) {
+      viewerDpi_ = currentDpi;
+      if (viewerFont_)
+        DeleteObject(viewerFont_);
+      viewerFont_ = draw::CreateUiFont(viewerDpi_, 9, FW_NORMAL, L"Segoe UI");
+      if (hwndViewerLabel_) {
+        SendMessageW(hwndViewerLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(viewerFont_), TRUE);
+      }
+      if (hwndViewerEdit_) {
+        SendMessageW(hwndViewerEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(viewerFont_), TRUE);
+      }
+    }
+    RECT rc{};
+    if (GetWindowRect(hwndViewer_, &rc)) {
+      draw::FitRectToMonitorWorkArea(rc);
+      SetWindowPos(hwndViewer_, nullptr, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+                   SWP_NOZORDER);
+    }
   }
 
   SetWindowTextW(hwndViewerEdit_, body.c_str());
@@ -507,28 +600,53 @@ LRESULT CALLBACK AboutWindow::ViewerWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
 
   switch (msg) {
   case WM_DPICHANGED: {
+    // Resizable viewer: the suggested rect (which rescales the user's
+    // chosen size) is the right size basis, fitted into the new
+    // monitor's work area. Apply it even when the DPI value is
+    // unchanged, and never touch the About window's dpi_/width_/
+    // height_/fonts -- this window may be on another monitor.
     const UINT newDpi = HIWORD(wParam);
-    if (newDpi != 0 && newDpi != self->dpi_) {
-      self->dpi_ = newDpi;
-      self->width_ = draw::DpiScale(480, self->dpi_);
-      self->height_ = draw::DpiScale(400, self->dpi_);
-      self->RebuildFonts();
+    if (newDpi != 0 && newDpi != self->viewerDpi_) {
+      self->viewerDpi_ = newDpi;
+      if (self->viewerFont_)
+        DeleteObject(self->viewerFont_);
+      self->viewerFont_ = draw::CreateUiFont(self->viewerDpi_, 9, FW_NORMAL, L"Segoe UI");
       if (self->hwndViewerLabel_) {
-        SendMessageW(self->hwndViewerLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(self->fontSmall_),
-                     TRUE);
+        SendMessageW(self->hwndViewerLabel_, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(self->viewerFont_), TRUE);
       }
       if (self->hwndViewerEdit_) {
-        SendMessageW(self->hwndViewerEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(self->fontSmall_),
+        SendMessageW(self->hwndViewerEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(self->viewerFont_),
                      TRUE);
       }
     }
     const auto *suggested = reinterpret_cast<const RECT *>(lParam);
-    if (suggested) {
-      SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
-                   suggested->right - suggested->left, suggested->bottom - suggested->top,
-                   SWP_NOZORDER | SWP_NOACTIVATE);
+    RECT rc{};
+    if (suggested != nullptr && suggested->right > suggested->left &&
+        suggested->bottom > suggested->top) {
+      rc = *suggested;
+    } else if (!GetWindowRect(hwnd, &rc)) {
+      rc = RECT{.left = 0, .top = 0, .right = kViewerLogicalWidth, .bottom = kViewerLogicalHeight};
     }
+    draw::FitRectToWorkArea(rc, draw::MonitorWorkAreaForRect(rc));
+    SetWindowPos(hwnd, nullptr, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
     InvalidateRect(hwnd, nullptr, TRUE);
+    return 0;
+  }
+  case WM_DISPLAYCHANGE: {
+    // Monitor unplugged/resolution changed while the viewer is open:
+    // pull a lost/clipped viewer back into a work area, but leave a
+    // still-visible position (including a multi-monitor straddle)
+    // exactly where the user put it. The viewer has no capture state
+    // of its own -- caption drag/resize is DefWindowProc's -- so only
+    // the position needs recovery here.
+    RECT current{};
+    if (GetWindowRect(hwnd, &current) && !draw::RectMostlyVisibleOnWorkAreas(current)) {
+      draw::FitRectToMonitorWorkArea(current);
+      SetWindowPos(hwnd, nullptr, current.left, current.top, current.right - current.left,
+                   current.bottom - current.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
     return 0;
   }
   case WM_SIZE: {
@@ -616,40 +734,80 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
   case WM_ERASEBKGND:
     return 1;
   case WM_DPICHANGED: {
+    // No early return on unchanged DPI: the suggested rect still has
+    // to be applied, and dpi_ may hold a work-area-capped value below
+    // the system DPI that a larger monitor now allows in full.
     const UINT newDpi = HIWORD(wParam);
-    if (newDpi != 0 && newDpi != self->dpi_) {
-      self->dpi_ = newDpi;
-      self->width_ = draw::DpiScale(480, self->dpi_);
-      self->height_ = draw::DpiScale(400, self->dpi_);
-      self->RebuildFonts();
-      auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
-      self->rcClose_ = {
-          .left = self->width_ - s(38), .top = s(6), .right = self->width_ - s(6), .bottom = s(38)};
-      self->rcCheckUpdate_ = {.left = self->width_ - s(172),
-                              .top = s(10),
-                              .right = self->width_ - s(48),
-                              .bottom = s(36)};
-      const int btnW = s(176);
-      const int btnH = s(36);
-      const int gap = s(16);
-      const int bx = (self->width_ - (btnW * 2 + gap)) / 2;
-      const int by = self->height_ - s(56);
-      self->rcLicenseBtn_ = {.left = bx, .top = by, .right = bx + btnW, .bottom = by + btnH};
-      self->rcOssBtn_ = {
-          .left = bx + btnW + gap, .top = by, .right = bx + btnW + gap + btnW, .bottom = by + btnH};
-      const auto *suggested = reinterpret_cast<const RECT *>(lParam);
-      if (suggested) {
-        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, self->width_, self->height_,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
-      } else {
-        SetWindowPos(hwnd, nullptr, 0, 0, self->width_, self->height_,
-                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-      }
-      draw::ApplyRoundedWindowRegion(hwnd, s(10));
-      InvalidateRect(hwnd, nullptr, FALSE);
+    const auto *suggested = reinterpret_cast<const RECT *>(lParam);
+    RECT current{};
+    GetWindowRect(hwnd, &current);
+    const RECT wa = draw::MonitorWorkAreaForRect((suggested != nullptr) ? *suggested : current);
+    self->dpi_ = draw::FitDpiForLogicalSize((newDpi != 0) ? newDpi : self->dpi_, kAboutLogicalWidth,
+                                            kAboutLogicalHeight, wa);
+    self->width_ = draw::DpiScale(kAboutLogicalWidth, self->dpi_);
+    self->height_ = draw::DpiScale(kAboutLogicalHeight, self->dpi_);
+    self->RebuildFonts();
+    const RECT rc = draw::DpiChangedWindowRect(hwnd, suggested, self->width_, self->height_);
+    self->width_ = rc.right - rc.left;
+    self->height_ = rc.bottom - rc.top;
+    auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
+    self->rcClose_ = {
+        .left = self->width_ - s(38), .top = s(6), .right = self->width_ - s(6), .bottom = s(38)};
+    self->rcCheckUpdate_ = {.left = self->width_ - s(172),
+                            .top = s(10),
+                            .right = self->width_ - s(48),
+                            .bottom = s(36)};
+    const int btnW = s(176);
+    const int btnH = s(36);
+    const int gap = s(16);
+    const int bx = (self->width_ - (btnW * 2 + gap)) / 2;
+    const int by = self->height_ - s(56);
+    self->rcLicenseBtn_ = {.left = bx, .top = by, .right = bx + btnW, .bottom = by + btnH};
+    self->rcOssBtn_ = {
+        .left = bx + btnW + gap, .top = by, .right = bx + btnW + gap + btnW, .bottom = by + btnH};
+    SetWindowPos(hwnd, nullptr, rc.left, rc.top, self->width_, self->height_,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    draw::ApplyRoundedWindowRegion(hwnd, s(10));
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  }
+  case WM_DISPLAYCHANGE: {
+    // Monitor unplugged/resolution changed: a window left lost or
+    // clipped outside every work area is refit through the same path
+    // as a DPI change (effective DPI re-capped, layout rescaled, rect
+    // fitted into the nearest work area); a still-visible position,
+    // including a multi-monitor straddle, is left exactly as placed.
+    RECT current{};
+    if (GetWindowRect(hwnd, &current) && !draw::RectMostlyVisibleOnWorkAreas(current)) {
+      return WndProc(hwnd, WM_DPICHANGED, MAKELPARAM(0, GetDpiForWindow(hwnd)),
+                     reinterpret_cast<LPARAM>(&current));
     }
     return 0;
   }
+  case WM_CAPTURECHANGED:
+    // Capture was taken away (Alt+Tab, another window, system dialog):
+    // the matching WM_LBUTTONUP will never arrive here, so end the
+    // title-bar drag now instead of sticking to the mouse. Hover
+    // clears too when another window took capture; our own
+    // ReleaseCapture in WM_LBUTTONUP reports no new capture window
+    // (lParam null) and the mouse is still over the button, so hover
+    // must survive that re-entry. No ReleaseCapture here: capture is
+    // already gone.
+    if (reinterpret_cast<HWND>(lParam) != hwnd) {
+      self->dragging_ = false;
+      if (lParam != 0 && self->hoverId_ != 0) {
+        self->hoverId_ = 0;
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
+    }
+    return 0;
+  case WM_CANCELMODE:
+    self->dragging_ = false;
+    if (self->hoverId_ != 0) {
+      self->hoverId_ = 0;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
   case WM_MOUSEMOVE: {
     if (self->dragging_) {
       POINT cur{};
@@ -696,6 +854,12 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     if (hitId != 0) {
       SetFocus(hwnd);
       self->SetFocusId(hitId, false);
+      // Capture before activating (still on button-down, timing
+      // unchanged) so the button-up reaches this window even when
+      // released outside it or over the license viewer Activate may
+      // open. Close releases capture again before hiding.
+      // SetCapture does not move keyboard focus.
+      SetCapture(hwnd);
       self->Activate(hitId);
       return 0;
     }
@@ -709,12 +873,19 @@ LRESULT CALLBACK AboutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     }
     return 0;
   }
-  case WM_LBUTTONUP:
-    if (self->dragging_) {
+  case WM_LBUTTONUP: {
+    // Snapshot and clear before ReleaseCapture: it synchronously
+    // sends WM_CAPTURECHANGED, whose reset must not eat this state.
+    const bool wasDragging = self->dragging_;
+    self->dragging_ = false;
+    if (GetCapture() == hwnd) {
       ReleaseCapture();
-      self->dragging_ = false;
+    }
+    if (wasDragging) {
+      InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;
+  }
   case WM_KEYDOWN:
     if (self->OnKeyDown(wParam)) {
       return 0;

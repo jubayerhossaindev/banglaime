@@ -7,11 +7,13 @@
 #include "Globals.h"
 #include "SettingsStore.h"
 #include "SubornoTSF.h"
+#include "com/ComBoundary.h"
 
 #include <array>
 #include <memory>
 #include <shellapi.h>
 #include <string>
+#include <strsafe.h>
 
 namespace suborno::tsf {
 namespace {
@@ -23,10 +25,10 @@ using suborno::engine::TypingStyle;
 // per-layout tray icon all come from this table so the popup menu, the TSF
 // menu and the icon can never drift apart.
 struct LayoutEntry {
-  UINT menuId;
-  LayoutId layout;
-  const wchar_t *label;
-  UINT iconResource;
+  UINT menuId = 0;
+  LayoutId layout = LayoutId::BornoPhonetic;
+  const wchar_t *label = nullptr;
+  UINT iconResource = 0;
 };
 
 constexpr std::array<LayoutEntry, 5> kLayouts{{
@@ -108,8 +110,15 @@ LangBarItemButton::LangBarItemButton(SubornoTSF *owner, REFGUID guidLangBar,
   // text-button style: the language indicator stays the shell's own.
   info_.dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY;
   info_.ulSort = 0;
-  StringCchCopyW(info_.szDescription, ARRAYSIZE(info_.szDescription),
-                 (description != nullptr) ? description : L"Suborno IME");
+  const HRESULT copyResult =
+      StringCchCopyW(info_.szDescription, ARRAYSIZE(info_.szDescription),
+                     (description != nullptr) ? description : L"Suborno IME");
+  if (FAILED(copyResult) && copyResult != STRSAFE_E_INSUFFICIENT_BUFFER) {
+    // Truncation still leaves a usable null-terminated description;
+    // any other failure may not, so fall back to an empty one rather
+    // than handing the shell an unterminated buffer.
+    info_.szDescription[0] = L'\0';
+  }
 }
 
 STDMETHODIMP LangBarItemButton::QueryInterface(REFIID riid, _Outptr_ void **ppvObj) {
@@ -171,10 +180,15 @@ STDMETHODIMP LangBarItemButton::GetTooltipString(_Out_ BSTR *pbstrToolTip) {
   return AllocBstr(tip, pbstrToolTip);
 }
 
-STDMETHODIMP LangBarItemButton::OnClick(TfLBIClick click, POINT pt, _In_ const RECT * /*prcArea*/) {
+STDMETHODIMP LangBarItemButton::OnClick(TfLBIClick click, POINT pt, _In_ const RECT *prcArea) {
+  return com::InvokeComBoundary(
+      [this, click, pt, prcArea] { return OnClickImpl(click, pt, prcArea); });
+}
+
+HRESULT LangBarItemButton::OnClickImpl(TfLBIClick click, POINT pt, const RECT * /*prcArea*/) {
   if (click == TF_LBI_CLK_LEFT) {
-    if (owner_ != nullptr) {
-      owner_->ToggleImeFromUi();
+    if (SubornoTSF *owner = owner_.load(std::memory_order_acquire)) {
+      owner->ToggleImeFromUi();
       UpdateUI();
     }
     return S_OK;
@@ -225,6 +239,10 @@ STDMETHODIMP LangBarItemButton::InitMenu(_In_ ITfMenu *pMenu) {
 }
 
 STDMETHODIMP LangBarItemButton::OnMenuSelect(UINT wID) {
+  return com::InvokeComBoundary([this, wID] { return OnMenuSelectImpl(wID); });
+}
+
+HRESULT LangBarItemButton::OnMenuSelectImpl(UINT wID) {
   // Settings are loaded up front for every command, including layout and
   // toggle commands that do not write them back.
   auto settings = SettingsStore::Load();
@@ -237,13 +255,14 @@ STDMETHODIMP LangBarItemButton::OnMenuSelect(UINT wID) {
     }
   }
 
+  SubornoTSF *owner = owner_.load(std::memory_order_acquire);
   if (chosen != nullptr) {
-    if (owner_ != nullptr) {
-      owner_->SwitchLayoutFromUi(chosen->layout);
+    if (owner != nullptr) {
+      owner->SwitchLayoutFromUi(chosen->layout);
     }
   } else if (wID == MENU_ITEM_TOGGLE_IME) {
-    if (owner_ != nullptr) {
-      owner_->ToggleImeFromUi();
+    if (owner != nullptr) {
+      owner->ToggleImeFromUi();
     }
   } else if (wID == MENU_ITEM_AUTOCORRECT) {
     settings.phoneticAutoCorrect = !settings.phoneticAutoCorrect;

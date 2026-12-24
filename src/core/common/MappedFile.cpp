@@ -11,9 +11,10 @@
 
 #ifdef _WIN32
 #include <cstdint>
+#include <limits>
 
 // Minimal Win32 declarations: the portable core cannot include
-// Windows.h, and these six entry points are all a read-only file
+// Windows.h, and these entry points are all a read-only file
 // mapping needs. Signatures match the SDK exactly (HANDLE is void*,
 // DWORD is unsigned long, BOOL is int).
 extern "C" {
@@ -22,6 +23,7 @@ __declspec(dllimport) void *CreateFileW(const wchar_t *fileName, unsigned long d
                                         unsigned long creationDisposition,
                                         unsigned long flagsAndAttributes, void *templateFile);
 __declspec(dllimport) int GetFileSizeEx(void *file, std::int64_t *fileSize);
+__declspec(dllimport) unsigned long GetFileType(void *file);
 __declspec(dllimport) void *CreateFileMappingW(void *file, void *securityAttributes,
                                                unsigned long protect, unsigned long maximumSizeHigh,
                                                unsigned long maximumSizeLow, const wchar_t *name);
@@ -57,9 +59,12 @@ constexpr unsigned long kFileAttributeNormal = 0x00000080UL;
 constexpr unsigned long kPageReadonly = 0x00000002UL;
 constexpr unsigned long kFileMapRead = 0x00000004UL;
 constexpr unsigned int kCodePageUtf8 = 65001U;
+// GetFileType result for a disk file; pipes, character devices and
+// unknown handles report other values and must never be mapped.
+constexpr unsigned long kFileTypeDisk = 0x0001UL;
 
 std::wstring Utf8ToWide(const std::string &utf8) {
-  if (utf8.empty()) {
+  if (utf8.empty() || utf8.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
     return {};
   }
   const int length =
@@ -108,8 +113,11 @@ struct PosixMapping {
 
 } // namespace
 
-MappedFile MappedFile::Open(const std::string &utf8Path) {
+MappedFile MappedFile::Open(const std::string &utf8Path, std::size_t maxBytes) {
   MappedFile result;
+  if (maxBytes == 0) {
+    return result;
+  }
 #ifdef _WIN32
   const std::wstring widePath = Utf8ToWide(utf8Path);
   if (widePath.empty()) {
@@ -122,8 +130,12 @@ MappedFile MappedFile::Open(const std::string &utf8Path) {
     holder->file = nullptr;
     return result;
   }
+  // Type and size from the opened handle: a path swapped for a
+  // pipe/device/oversized file after any caller-side stat fails
+  // closed here instead of being mapped.
   std::int64_t fileSize = 0;
-  if (GetFileSizeEx(holder->file, &fileSize) == 0 || fileSize <= 0) {
+  if (GetFileType(holder->file) != kFileTypeDisk || GetFileSizeEx(holder->file, &fileSize) == 0 ||
+      fileSize <= 0 || std::cmp_greater(fileSize, maxBytes)) {
     return result;
   }
   holder->size = static_cast<std::size_t>(fileSize);
@@ -139,12 +151,17 @@ MappedFile MappedFile::Open(const std::string &utf8Path) {
       std::span<const std::byte>(static_cast<const std::byte *>(holder->view), holder->size);
   result.owner_ = std::move(holder);
 #else
-  const int fd = open(utf8Path.c_str(), O_RDONLY | O_CLOEXEC);
+  // O_NONBLOCK so opening a FIFO (swapped in after a caller's stat,
+  // or named directly) returns immediately instead of blocking until
+  // a writer appears; the fstat regular-file check then refuses it.
+  // For a regular file the flag has no effect on reads or mmap.
+  const int fd = open(utf8Path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   if (fd < 0) {
     return result;
   }
   struct stat info{};
-  if (fstat(fd, &info) != 0 || info.st_size <= 0) {
+  if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0 ||
+      std::cmp_greater(info.st_size, maxBytes)) {
     close(fd);
     return result;
   }

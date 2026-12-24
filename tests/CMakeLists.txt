@@ -130,10 +130,12 @@ add_executable(
   unit/composition/test_composition.cpp
   unit/settings/test_settings_transaction.cpp
   unit/settings/test_settings_persistence.cpp
+  unit/settings/test_settings_store.cpp
   unit/layouts/test_layout_editor_rules.cpp
   unit/layouts/test_us_qwerty_key.cpp
   unit/theme/test_theme_contrast.cpp
   unit/com/test_com_ptr.cpp
+  unit/com/test_com_boundary.cpp
   unit/phonetic/test_suggestion_engine.cpp
   integration/test_ime_engine.cpp
   integration/test_golden_corpus.cpp)
@@ -191,6 +193,58 @@ add_test(NAME engine_platform_independence
 add_test(NAME topbar_paint_contract
          COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/architecture/topbar_paint_contract.cmake")
+
+add_test(NAME pending_english_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/pending_english_contract.cmake")
+
+add_test(NAME startas_sink_guard_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/startas_sink_guard_contract.cmake")
+
+add_test(NAME mouse_switcher_english_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/mouse_switcher_english_contract.cmake")
+
+add_test(NAME composition_context_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/composition_context_contract.cmake")
+
+add_test(NAME default_override_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/default_override_contract.cmake")
+
+add_test(NAME dontcare_activation_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/dontcare_activation_contract.cmake")
+
+add_test(NAME focus_activation_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/focus_activation_contract.cmake")
+
+add_test(NAME uninstall_per_user_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/uninstall_per_user_contract.cmake")
+
+add_test(NAME sbd_provision_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/sbd_provision_contract.cmake")
+
+add_test(NAME press_capture_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/press_capture_contract.cmake")
+
+add_test(NAME learnt_choices_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/learnt_choices_contract.cmake")
+
+add_test(NAME indicator_ci_proof_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/indicator_ci_proof_contract.cmake")
+
+add_test(NAME upgrade_rollback_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/upgrade_rollback_contract.cmake")
 
 if(SUBORNO_BUILD_FUZZERS)
   file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/fuzz_corpus/"

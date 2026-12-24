@@ -38,8 +38,20 @@ public:
   }
 
   void ApplySettings(const suborno::engine::SettingsState &settings);
-  void SetOnSelect(SelectCallback callback) {
+  // The handler typically captures its owning text-service instance.
+  // This window is a process-wide singleton that outlives any one
+  // instance, so the owner token lets that instance clear exactly its
+  // own handler on Deactivate/destruction (ClearOnSelect) without
+  // clobbering a handler another instance installed meanwhile.
+  void SetOnSelect(SelectCallback callback, const void *owner = nullptr) {
     pickHandler_ = std::move(callback);
+    pickOwner_ = owner;
+  }
+  void ClearOnSelect(const void *owner) {
+    if (pickOwner_ == owner) {
+      pickHandler_ = nullptr;
+      pickOwner_ = nullptr;
+    }
   }
   void SetCandidates(const std::vector<std::wstring> &candidates);
   void ClearCandidates();
@@ -71,14 +83,18 @@ private:
   LRESULT HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
 
   void Paint(HWND hwnd);
-  void AdoptDpi(UINT dpi);
+  // suggested is the WM_DPICHANGED lParam rect (nullptr from Show):
+  // it anchors the popup on the new monitor even when the DPI value
+  // itself is unchanged.
+  void AdoptDpi(UINT dpi, const RECT *suggested = nullptr);
   void RebuildFont();
-  void LayoutEntries();
+  void LayoutEntries(const RECT *anchor = nullptr);
   int EntryAtPoint(int x, int y) const noexcept;
   void AnnounceSelection() const;
   void Refresh() const;
 
   HWND window_ = nullptr;
+  bool classAcquired_ = false;
   HFONT font_ = nullptr;
   UINT dpi_ = 96;
   bool shown_ = false;
@@ -98,6 +114,7 @@ private:
   bool followPointer_ = true;
   bool enabled_ = true;
   SelectCallback pickHandler_;
+  const void *pickOwner_ = nullptr;
 };
 
 } // namespace suborno::tsf

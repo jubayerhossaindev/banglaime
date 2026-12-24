@@ -17,7 +17,6 @@
 
 #include "ImeEngine.h"
 #include "SuggestionEngine.h"
-#include "WfstModel.h"
 
 #include <algorithm>
 #include <chrono>
@@ -139,8 +138,9 @@ int main(int argc, char *const *argv) {
   std::cout << "lexicon_entries=" << suggestion.LexiconSize()
             << " bigram_contexts=" << suggestion.BigramContextCount()
             << " trigram_contexts=" << suggestion.TrigramContextCount()
-            << " wfst_joint_tokens=" << ime.Wfst().JointTokenCount()
-            << " wfst_arcs=" << ime.Wfst().Transducer().ArcCount() << " load_ms=" << loadMs << "\n";
+            << " wfst_joint_tokens=" << ime.Wfst()->JointTokenCount()
+            << " wfst_arcs=" << ime.Wfst()->Transducer().ArcCount() << " load_ms=" << loadMs
+            << "\n";
   const std::string pack = suggestion.SerializeLexiconPack();
   std::cout << "model_size lexicon_tsv_bytes=" << lexiconTsv.size()
             << " lexicon_pack_bytes=" << pack.size() << " nextword_tsv_bytes=" << nextWordTsv.size()
@@ -166,7 +166,7 @@ int main(int argc, char *const *argv) {
     const auto start = std::chrono::steady_clock::now();
     lexiconRanking.Add(Texts(suggestion.Correct(pair.roman, 6)), pair.bangla);
     const auto mid = std::chrono::steady_clock::now();
-    wfstRanking.Add(Texts(ime.Wfst().Decode(pair.roman, 6)), pair.bangla);
+    wfstRanking.Add(Texts(ime.Wfst()->Decode(pair.roman, 6)), pair.bangla);
     const auto end = std::chrono::steady_clock::now();
     correctMicros.push_back(std::chrono::duration<double, std::micro>(mid - start).count());
     wfstMicros.push_back(std::chrono::duration<double, std::micro>(end - mid).count());

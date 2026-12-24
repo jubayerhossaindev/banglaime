@@ -8,6 +8,7 @@
 #include <objbase.h>
 #include <shlobj.h>
 
+#include <algorithm>
 #include <array>
 #include <cwchar>
 #include <memory>
@@ -41,8 +42,7 @@ constexpr GUID FamilyGuid(unsigned char tag) noexcept {
               .Data4 = {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, tag}};
 }
 
-// TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is not in the base flags (see the
-// mismatch experiment in ActivateSubornoProfileAndVerify):
+// TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is deliberately never used:
 // Microsoft documents that when the current input language does not match
 // the requested profile's LANGID (Suborno: 0x0845), that flag only marks
 // the profile for deferred activation when the input language later
@@ -187,14 +187,14 @@ HMODULE LoadSystem32Library(const wchar_t *fileName) noexcept {
 }
 
 struct LayoutOrTipProfile {
-  DWORD dwProfileType;
-  LANGID langid;
-  CLSID clsid;
-  GUID guidProfile;
-  GUID catid;
-  DWORD dwSubstituteLayout;
-  DWORD dwFlags;
-  WCHAR szId[MAX_PATH];
+  DWORD dwProfileType = 0;
+  LANGID langid = 0;
+  CLSID clsid{};
+  GUID guidProfile{};
+  GUID catid{};
+  DWORD dwSubstituteLayout = 0;
+  DWORD dwFlags = 0;
+  WCHAR szId[MAX_PATH] = {};
 };
 
 constexpr DWORD kLotDefault = 0x0001;
@@ -331,8 +331,9 @@ std::wstring FormatLayoutOrTipItem(const LayoutOrTipProfile &profile) noexcept {
     if (digits == 0 || layoutId == 0 || id[digits] != L'\0') {
       return {};
     }
-    written = _snwprintf_s(item.data(), item.size(), _TRUNCATE, L"0x%04X:0x%08X", profile.langid,
-                           layoutId);
+    written = _snwprintf_s(item.data(), item.size(), _TRUNCATE, L"0x%04X:0x%08X",
+                           static_cast<unsigned int>(profile.langid),
+                           static_cast<unsigned int>(layoutId));
   }
   return written > 0 ? std::wstring(item.data(), static_cast<size_t>(written)) : std::wstring{};
 }
@@ -546,48 +547,157 @@ constexpr wchar_t kPreviousDefaultOverrideAbsent[] = L"PreviousDefaultInputMetho
 constexpr wchar_t kSubornoOverrideTip[] =
     L"0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}";
 
-std::wstring ReadDefaultInputMethodOverride() noexcept {
-  std::array<wchar_t, 192> value{};
-  DWORD bytes = static_cast<DWORD>(value.size() * sizeof(wchar_t));
-  if (RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\International\\User Profile",
-                   L"InputMethodOverride", RRF_RT_REG_SZ, nullptr, value.data(),
-                   &bytes) != ERROR_SUCCESS) {
-    return {};
+namespace {
+
+// Dynamic REG_SZ read, mirroring the uninstall reader in
+// SubornoTsfCleanup.cpp: a fixed 192-wchar buffer silently failed
+// (ERROR_MORE_DATA) on a longer stored override, which the old code
+// then misread as "absent" and overwrote without capturing the user's
+// value. This reader sizes from the registry, caps at 64 KiB, parses
+// strictly inside the bytes actually returned (no wcslen/_wcsicmp scan
+// of an unterminated buffer), and distinguishes Absent from Error so
+// callers never overwrite on a read failure.
+struct RegistryStringValue {
+  enum class Status { Found, Absent, Error };
+  Status status = Status::Error;
+  std::wstring value;
+};
+
+RegistryStringValue ReadRegistryStringValue(const wchar_t *subKey,
+                                            const wchar_t *valueName) noexcept {
+  RegistryStringValue result;
+  HKEY key = nullptr;
+  const LONG openStatus = RegOpenKeyExW(HKEY_CURRENT_USER, subKey, 0, KEY_READ, &key);
+  if (openStatus == ERROR_FILE_NOT_FOUND) {
+    result.status = RegistryStringValue::Status::Absent;
+    return result;
   }
-  value.back() = L'\0';
-  return value.data();
+  if (openStatus != ERROR_SUCCESS) {
+    return result;
+  }
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    DWORD type = 0;
+    DWORD bytes = 0;
+    const LONG sizeStatus = RegQueryValueExW(key, valueName, nullptr, &type, nullptr, &bytes);
+    if (sizeStatus == ERROR_FILE_NOT_FOUND) {
+      result.status = RegistryStringValue::Status::Absent;
+      break;
+    }
+    if (sizeStatus != ERROR_SUCCESS || type != REG_SZ || bytes > 64 * 1024) {
+      break;
+    }
+    std::vector<wchar_t> buffer(bytes / sizeof(wchar_t) + 1, L'\0');
+    DWORD returnedBytes = bytes;
+    const LONG readStatus = RegQueryValueExW(
+        key, valueName, nullptr, &type, reinterpret_cast<BYTE *>(buffer.data()), &returnedBytes);
+    if (readStatus == ERROR_MORE_DATA) {
+      continue; // Value grew between the two queries; re-size and retry.
+    }
+    if (readStatus == ERROR_FILE_NOT_FOUND) {
+      result.status = RegistryStringValue::Status::Absent;
+      break;
+    }
+    if (readStatus != ERROR_SUCCESS || type != REG_SZ || returnedBytes > bytes) {
+      break;
+    }
+    const wchar_t *const begin = buffer.data();
+    const wchar_t *const end = begin + returnedBytes / sizeof(wchar_t);
+    const wchar_t *const terminator = std::find(begin, end, L'\0');
+    // Non-NUL data after the first terminator is a malformed REG_SZ;
+    // refuse it instead of guessing which part the user meant.
+    if (std::any_of(terminator, end, [](wchar_t ch) { return ch != L'\0'; })) {
+      break;
+    }
+    result.value.assign(begin, terminator);
+    result.status = RegistryStringValue::Status::Found;
+    break;
+  }
+  RegCloseKey(key);
+  return result;
 }
+
+RegistryStringValue ReadDefaultInputMethodOverride() noexcept {
+  return ReadRegistryStringValue(L"Control Panel\\International\\User Profile",
+                                 L"InputMethodOverride");
+}
+
+// Capture the previous override once for uninstall restore. Checked
+// end to end: an existing capture (value or Absent marker) is kept, a
+// capture that cannot be read or written-and-read-back returns false,
+// and the caller then refuses to overwrite the user's override at
+// all. The old code ignored every RegSetValueExW result and overwrote
+// anyway, destroying the only copy of the previous value.
+bool CapturePreviousOverride(const RegistryStringValue &current) noexcept {
+  const RegistryStringValue captured =
+      ReadRegistryStringValue(L"Software\\Suborno", kPreviousDefaultOverride);
+  if (captured.status == RegistryStringValue::Status::Found) {
+    return true; // Capture-once: the first previous value wins.
+  }
+  if (captured.status == RegistryStringValue::Status::Error) {
+    return false;
+  }
+  HKEY key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, nullptr, 0, KEY_READ | KEY_WRITE,
+                      nullptr, &key, nullptr) != ERROR_SUCCESS) {
+    return false;
+  }
+  bool ok = false;
+  DWORD absentType = 0;
+  DWORD absentValue = 0;
+  DWORD absentBytes = sizeof(absentValue);
+  const LONG absentStatus =
+      RegQueryValueExW(key, kPreviousDefaultOverrideAbsent, nullptr, &absentType,
+                       reinterpret_cast<BYTE *>(&absentValue), &absentBytes);
+  if (absentStatus == ERROR_SUCCESS) {
+    ok = absentType == REG_DWORD && absentBytes == sizeof(absentValue) && absentValue != 0;
+  } else if (absentStatus == ERROR_FILE_NOT_FOUND) {
+    if (current.status == RegistryStringValue::Status::Absent || current.value.empty()) {
+      const DWORD absent = 1;
+      ok = RegSetValueExW(key, kPreviousDefaultOverrideAbsent, 0, REG_DWORD,
+                          reinterpret_cast<const BYTE *>(&absent), sizeof(absent)) == ERROR_SUCCESS;
+      if (ok) {
+        DWORD readbackType = 0;
+        DWORD readbackValue = 0;
+        DWORD readbackBytes = sizeof(readbackValue);
+        ok = RegQueryValueExW(key, kPreviousDefaultOverrideAbsent, nullptr, &readbackType,
+                              reinterpret_cast<BYTE *>(&readbackValue),
+                              &readbackBytes) == ERROR_SUCCESS &&
+             readbackType == REG_DWORD && readbackBytes == sizeof(readbackValue) &&
+             readbackValue == absent;
+      }
+    } else {
+      ok = RegSetValueExW(key, kPreviousDefaultOverride, 0, REG_SZ,
+                          reinterpret_cast<const BYTE *>(current.value.c_str()),
+                          static_cast<DWORD>((current.value.size() + 1) * sizeof(wchar_t))) ==
+           ERROR_SUCCESS;
+      if (ok) {
+        const RegistryStringValue readback =
+            ReadRegistryStringValue(L"Software\\Suborno", kPreviousDefaultOverride);
+        ok = readback.status == RegistryStringValue::Status::Found &&
+             readback.value == current.value;
+      }
+    }
+  }
+  RegCloseKey(key);
+  return ok;
+}
+
+} // namespace
 
 // Product (install provision + explicit Top Bar select) sets the
 // documented default-input-method override, capturing the previous
 // value once for uninstall restore. Readback is the proof; a registry
-// write success alone is not acceptance.
+// write success alone is not acceptance. An override that cannot be
+// read, or whose previous value cannot be captured and read back, is
+// never overwritten.
 bool EnsureDefaultInputMethodOverride() noexcept {
-  const std::wstring current = ReadDefaultInputMethodOverride();
-  if (_wcsicmp(current.c_str(), kSubornoOverrideTip) == 0) {
+  const RegistryStringValue current = ReadDefaultInputMethodOverride();
+  if (current.status == RegistryStringValue::Status::Found &&
+      _wcsicmp(current.value.c_str(), kSubornoOverrideTip) == 0) {
     return true;
   }
-  HKEY key = nullptr;
-  if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, nullptr, 0, KEY_READ | KEY_WRITE,
-                      nullptr, &key, nullptr) == ERROR_SUCCESS) {
-    DWORD type = 0;
-    DWORD bytes = 0;
-    const bool captured = RegQueryValueExW(key, kPreviousDefaultOverride, nullptr, &type, nullptr,
-                                           &bytes) == ERROR_SUCCESS ||
-                          RegQueryValueExW(key, kPreviousDefaultOverrideAbsent, nullptr, &type,
-                                           nullptr, &bytes) == ERROR_SUCCESS;
-    if (!captured) {
-      if (current.empty()) {
-        const DWORD absent = 1;
-        RegSetValueExW(key, kPreviousDefaultOverrideAbsent, 0, REG_DWORD,
-                       reinterpret_cast<const BYTE *>(&absent), sizeof(absent));
-      } else {
-        RegSetValueExW(key, kPreviousDefaultOverride, 0, REG_SZ,
-                       reinterpret_cast<const BYTE *>(current.c_str()),
-                       static_cast<DWORD>((current.size() + 1) * sizeof(wchar_t)));
-      }
-    }
-    RegCloseKey(key);
+  if (current.status == RegistryStringValue::Status::Error || !CapturePreviousOverride(current)) {
+    return false;
   }
   if (RegSetKeyValueW(HKEY_CURRENT_USER, L"Control Panel\\International\\User Profile",
                       L"InputMethodOverride", REG_SZ, kSubornoOverrideTip,
@@ -595,7 +705,9 @@ bool EnsureDefaultInputMethodOverride() noexcept {
       ERROR_SUCCESS) {
     return false;
   }
-  return _wcsicmp(ReadDefaultInputMethodOverride().c_str(), kSubornoOverrideTip) == 0;
+  const RegistryStringValue readback = ReadDefaultInputMethodOverride();
+  return readback.status == RegistryStringValue::Status::Found &&
+         _wcsicmp(readback.value.c_str(), kSubornoOverrideTip) == 0;
 }
 
 bool EnsureSubornoIsDefaultTip(bool explicitUserAction, bool forceReinstall) noexcept {
@@ -669,11 +781,11 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction, bool forceReinstall) noe
     const DWORD configured = kDefaultTipConfiguredGeneration;
     RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured", REG_DWORD,
                     &configured, sizeof(configured));
-    if (!EnsureDefaultInputMethodOverride()) {
-      RecordDefaultTipStep(DefaultTipStep::ReadbackNotDefault);
-      FreeLibrary(inputDll);
-      return false;
-    }
+    // Deliberately no override rewrite here: this is
+    // the automatic watcher/startup path, and rewriting the override
+    // on every foreground change would silently undo a deliberate
+    // later English/other InputMethodOverride choice. Only install
+    // provision and explicit Top Bar select set the override.
     RecordDefaultTipStep(DefaultTipStep::Ok);
     lastVerifiedDefaultTick.store(GetTickCount64(), std::memory_order_relaxed);
     FreeLibrary(inputDll);
@@ -818,9 +930,9 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction, bool forceReinstall) noe
   }
   // SetDefaultLayoutOrTip can fail on a fresh runner while the profile
   // is enabled; the documented override is the product default proof,
-  // so explicit/install paths still set+readback it.
-  if ((isDefault || explicitUserAction || forceReinstall) &&
-      !EnsureDefaultInputMethodOverride()) {
+  // so explicit/install paths still set+readback it even when the
+  // enumeration readback has not caught up (isDefault false).
+  if ((isDefault || explicitUserAction || forceReinstall) && !EnsureDefaultInputMethodOverride()) {
     RecordDefaultTipStep(DefaultTipStep::ReadbackNotDefault);
     isDefault = false;
   }
@@ -908,6 +1020,34 @@ bool ActiveProfileIsSuborno(ITfInputProcessorProfileMgr *manager) noexcept {
 // logged-in user can never become that user's default or active TIP.
 // IsEnabledLanguageProfile/EnableLanguageProfile are the documented
 // ITfInputProcessorProfiles entry points for this state.
+enum class ProfileEnabledEvidence {
+  Enabled,
+  Disabled,
+  QueryFailed,
+};
+
+// Read-only enablement evidence for this user. QueryFailed is kept
+// distinct from Disabled: self-provision must not treat a COM/TSF
+// query failure as proof the profile is disabled, and must not treat
+// either as proof it was provisioned.
+ProfileEnabledEvidence QuerySubornoProfileEnabledForUser() noexcept {
+  ITfInputProcessorProfiles *profiles = nullptr;
+  const HRESULT hr =
+      CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                       IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&profiles));
+  if (FAILED(hr) || profiles == nullptr) {
+    return ProfileEnabledEvidence::QueryFailed;
+  }
+  BOOL enabled = FALSE;
+  const HRESULT result = profiles->IsEnabledLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID,
+                                                            GuidProfileSuborno, &enabled);
+  profiles->Release();
+  if (FAILED(result)) {
+    return ProfileEnabledEvidence::QueryFailed;
+  }
+  return enabled != FALSE ? ProfileEnabledEvidence::Enabled : ProfileEnabledEvidence::Disabled;
+}
+
 bool EnsureSubornoProfileEnabledForUser() noexcept {
   ITfInputProcessorProfiles *profiles = nullptr;
   const HRESULT hr =
@@ -1017,18 +1157,27 @@ HRESULT ChangeCurrentLanguageToSubornoImpl() noexcept {
 HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
   const LANGID currentLangId =
       static_cast<LANGID>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) & 0xFFFF);
-  DWORD flags = kActivateFlags;
+  const DWORD flags = kActivateFlags;
   if (currentLangId != TEXTSERVICE_LANGID) {
-    // EXPERIMENT (Explorer rename/search stays English until Win+Space):
-    // the PC-verified build 63b3372 added this flag on mismatch. It only
-    // defers activation for a mismatched language; GetActiveProfile
-    // below still decides success. Revert if the PC test does not improve.
-    flags |= TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
-    // Log both LANGIDs for the PC test.
+    // LANGID mismatch is the normal explicit-activation case (English
+    // current, Bangla profile): log it, but never add
+    // TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE, which would only mark the
+    // profile for deferred activation on a later language switch
+    // instead of switching now (see the kActivateFlags comment). The
+    // cf3c27b experiment decided that flag from this host thread's
+    // LANGID before ChangeCurrentLanguage ran and without reading the
+    // target thread, so it leaked a deferral mark into every path --
+    // explicit select, foreground watcher, Explorer/Search focus
+    // reactivation -- while buying no success: GetActiveProfile
+    // verification below already reported a deferred attempt as
+    // failure, and the leftover mark could reactivate Suborno after a
+    // deliberate English choice. Explorer rename/search keeps its
+    // focus reactivation in the host; this function stays the one
+    // immediate FORPROCESS|FORSESSION activation for all paths.
     std::array<wchar_t, 192> message{};
     _snwprintf_s(message.data(), message.size(), _TRUNCATE,
                  L"Suborno diagnostic: current input LANGID 0x%04X != profile LANGID "
-                 L"0x%04X; activating with FORPROCESS|FORSESSION|DONTCARE (experiment).\n",
+                 L"0x%04X; activating with FORPROCESS|FORSESSION only.\n",
                  currentLangId, TEXTSERVICE_LANGID);
     OutputDebugStringW(message.data());
   }
@@ -1037,7 +1186,7 @@ HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) no
   // failure is logged (inside the helper) but does not short-circuit:
   // ActivateProfile + GetActiveProfile verification below is the gate,
   // so a language switch that already happened is never failed twice.
-  const auto attemptActivation = [manager, flags](int attempt) noexcept {
+  const auto attemptActivation = [manager](int attempt) noexcept {
     const HRESULT languageHr = ChangeCurrentLanguageToSubornoImpl();
     if (FAILED(languageHr)) {
       OutputDebugStringW(L"Suborno diagnostic: ChangeCurrentLanguage(0x0845) failed; "
@@ -1320,6 +1469,130 @@ HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept {
   RecordDefaultTipStep(DefaultTipStep::Ok);
   OutputDebugStringW(L"Suborno diagnostic: install session activation completed for "
                      L"this install; pending request consumed.\n");
+  return S_OK;
+}
+
+HRESULT SelfProvisionInputForCurrentUserIfNeeded(bool banglaModeEnabled) noexcept {
+  // Evidence first, in this user's own HKCU/TSF state (see Globals.h):
+  // the generation marker alone proved nothing on the real PC (marker
+  // consumed, Explorer still Roman), and profile enablement alone does
+  // not prove the default was ever provisioned for this account. Both
+  // must hold before startup stands down.
+  DWORD configured = 0;
+  DWORD configuredBytes = sizeof(configured);
+  const bool markerCurrent =
+      RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured",
+                   RRF_RT_REG_DWORD, nullptr, &configured, &configuredBytes) == ERROR_SUCCESS &&
+      configured == kDefaultTipConfiguredGeneration;
+  const ComApartment com;
+  if (!com.usable()) {
+    return com.result();
+  }
+  const ProfileEnabledEvidence evidence = QuerySubornoProfileEnabledForUser();
+  if (markerCurrent && evidence == ProfileEnabledEvidence::Enabled) {
+    return S_FALSE; // Already provisioned; deliberate choices stand.
+  }
+  if (!banglaModeEnabled && evidence == ProfileEnabledEvidence::Enabled) {
+    // English mode with the profile already available: nothing to do,
+    // and no attempt-cap budget spent, so English-mode startups can
+    // never exhaust the cap before Bangla is chosen.
+    return S_FALSE;
+  }
+
+  // Bounded attempts per generation, persisted before the attempt so a
+  // crash/hang inside provisioning still counts. The cap stops a
+  // permanently failing first-run provision from repeating the heavy
+  // InstallLayoutOrTip + readback poll on every sign-in; explicit Top
+  // Bar layout/mode selection is the uncapped user-driven repair, and
+  // a newer generation resets the counter.
+  constexpr DWORD kMaxSelfProvisionAttempts = 3;
+  DWORD attemptGeneration = 0;
+  DWORD attemptGenerationBytes = sizeof(attemptGeneration);
+  const bool attemptGenerationCurrent =
+      RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"SelfProvisionGeneration",
+                   RRF_RT_REG_DWORD, nullptr, &attemptGeneration,
+                   &attemptGenerationBytes) == ERROR_SUCCESS &&
+      attemptGeneration == kDefaultTipConfiguredGeneration;
+  DWORD attempts = 0;
+  if (attemptGenerationCurrent) {
+    DWORD attemptsBytes = sizeof(attempts);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"SelfProvisionAttempts",
+                     RRF_RT_REG_DWORD, nullptr, &attempts, &attemptsBytes) != ERROR_SUCCESS) {
+      attempts = 0;
+    }
+  }
+  if (attempts >= kMaxSelfProvisionAttempts) {
+    OutputDebugStringW(L"Suborno diagnostic: first-run self-provision attempt cap "
+                       L"reached for this generation; explicit layout/mode selection "
+                       L"remains the repair path.\n");
+    return HRESULT_FROM_WIN32(ERROR_RETRY);
+  }
+  const DWORD generation = kDefaultTipConfiguredGeneration;
+  const DWORD nextAttempts = attempts + 1;
+  if (RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"SelfProvisionGeneration",
+                      REG_DWORD, &generation, sizeof(generation)) != ERROR_SUCCESS ||
+      RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"SelfProvisionAttempts", REG_DWORD,
+                      &nextAttempts, sizeof(nextAttempts)) != ERROR_SUCCESS) {
+    // Without a persisted counter the loop bound cannot be honoured;
+    // fail this startup attempt instead of provisioning unbounded.
+    OutputDebugStringW(L"Suborno diagnostic: first-run self-provision attempt "
+                       L"counter could not be persisted; not attempting.\n");
+    return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+  }
+
+  if (!banglaModeEnabled) {
+    // Deliberate English / StartAs=English: make the profile available
+    // for Win+Space, but never set the default, never activate, and
+    // never write DefaultTipConfigured -- that marker would make a
+    // later Bangla start respect the English default as if this user
+    // had already been provisioned.
+    if (!EnsureSubornoProfileEnabledForUser()) {
+      OutputDebugStringW(L"Suborno diagnostic: first-run self-provision could not "
+                         L"enable the profile for this user (English mode kept).\n");
+      return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+    }
+    OutputDebugStringW(L"Suborno diagnostic: first-run self-provision enabled the "
+                       L"profile for this user; English default/mode respected.\n");
+    return S_FALSE;
+  }
+
+  // Bangla mode on and this user lacks provision evidence: run the
+  // exact --provision-input path in-process (enable -> force
+  // InstallLayoutOrTip/SetDefaultLayoutOrTip + override -> session
+  // ActivateProfile verify). This is the Run-as-administrator install
+  // case: the account that actually signs in gets Bangla input without
+  // re-running Setup.
+  const HRESULT provision = ActivateSubornoForWholeDesktopExplicitly();
+  if (FAILED(provision)) {
+    OutputDebugStringW(L"Suborno diagnostic: first-run self-provision failed; see "
+                       L"DefaultTipLastResult step code.\n");
+    return provision;
+  }
+  // The provision path records the generation marker with an unchecked
+  // registry write; verify it landed. Without the marker the next
+  // startup would provision again, and resetting the attempt counter
+  // below would make that loop unbounded.
+  DWORD configuredAfter = 0;
+  DWORD configuredAfterBytes = sizeof(configuredAfter);
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured",
+                   RRF_RT_REG_DWORD, nullptr, &configuredAfter,
+                   &configuredAfterBytes) != ERROR_SUCCESS ||
+      configuredAfter != kDefaultTipConfiguredGeneration) {
+    OutputDebugStringW(L"Suborno diagnostic: first-run self-provision marker "
+                       L"readback failed; attempt stays counted.\n");
+    return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+  }
+  // Provisioned now: record the session generation and consume any
+  // install-pending request so host startup does not repeat the same
+  // session activation, and clear the attempt counter.
+  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"SessionActivatedGeneration", REG_DWORD,
+                  &generation, sizeof(generation));
+  RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"InstallSessionActivationPending");
+  const DWORD zeroAttempts = 0;
+  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"SelfProvisionAttempts", REG_DWORD,
+                  &zeroAttempts, sizeof(zeroAttempts));
+  OutputDebugStringW(L"Suborno diagnostic: first-run self-provision completed for "
+                     L"this user.\n");
   return S_OK;
 }
 

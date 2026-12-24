@@ -1,37 +1,93 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Canonical static-analysis gate (installed from the former
+# docs/ci/paste-ready-workflows/ copy, slice AZ 2026-12-24;
+# KyleMayes/install-llvm-action pinned by SHA exactly as in
+# windows-clang.yml, checkout persist-credentials: false kept
+# from the previous running workflow).
+#
+# Changes vs the old workflow:
+#  - clang-tidy is pinned to exactly 20.1.8 (same LLVM version as
+#    windows-clang.yml) instead of whatever unpinned `clang-tools`
+#    apt package ubuntu-latest happened to ship that week.
+#  - The stale paths src/application and src/infrastructure are
+#    gone: those directories do not exist in this tree, so `find`
+#    errored on them and the old file list was silently wrong.
+#    The file list now comes from compile_commands.json, so it can
+#    only ever name translation units that really build on Linux.
+#  - The duplicate clang-format step is removed; formatting.yml
+#    owns formatting.
+#  - --warnings-as-errors='*' makes any tidy finding fail the job
+#    directly (the .clang-tidy file sets WarningsAsErrors: '').
+#
+# Coverage note: Linux compile_commands.json covers src/core,
+# apps/diagnostics and tests. Windows-only code (src/platform/windows,
+# apps/desktop) is not tidied here; it is built by windows-msvc.yml
+# and windows-clang.yml. Tidying it needs a Windows compile database.
 name: Static Analysis
 
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: static-analysis-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  analyze:
-    runs-on: ubuntu-latest
+  clang-tidy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Install toolchain
+      - name: Install pinned LLVM 20.1.8 (clang-tidy)
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
+        with:
+          version: "20.1.8"
+
+      - name: Assert clang-tidy version is exactly 20.1.8
+        run: |
+          clang-tidy --version
+          clang-tidy --version | grep -F "20.1.8"
+
+      - name: Install CMake and Ninja
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-tools cmake ninja-build
+          sudo apt-get install -y cmake ninja-build
 
-      - name: Configure CMake (portable build for compile commands)
+      - name: Configure (portable build, compile commands)
+        run: >
+          cmake --preset linux-tests-release
+          -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+      - name: Build (generates headers tidy needs)
+        run: cmake --build --preset linux-tests-release -j2
+
+      - name: clang-tidy on every Linux translation unit
         run: |
-          cmake -S . -B build/tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-
-      - name: Build
-        run: cmake --build build/tests -j2
-
-      - name: Clang format check
-        run: |
-          find src tests apps benchmarks -type f \( -name '*.cpp' -o -name '*.h' \) ! -path 'tests/upstream_reference/*' -print0 | xargs -0 -r clang-format --dry-run --Werror
-
-      - name: Clang tidy (portable code)
-        run: |
-          clang-tidy -p build/tests \
-            $(find src/core src/application src/infrastructure apps/diagnostics tests -name '*.cpp' ! -path '*windows*') \
-            --header-filter='(^|/)(src|apps|tests)/' 2>&1 | tee /tmp/tidy-output.txt
-          if grep -qE 'error:|warning:' /tmp/tidy-output.txt; then
-            echo '::error::Clang-tidy findings detected'
-            exit 1
-          fi
+          python3 - <<'PY' > /tmp/tidy-files.txt
+          import json, os
+          entries = json.load(open("build/tests/compile_commands.json"))
+          root = os.getcwd()
+          files = sorted({
+              os.path.relpath(e["file"], root)
+              for e in entries
+              if not os.path.relpath(e["file"], root).startswith("build/")
+              and "tests/upstream_reference/" not in e["file"]
+          })
+          assert files, "no translation units in compile_commands.json"
+          for f in files:
+              assert os.path.isfile(f), f"missing file from compile db: {f}"
+              print(f)
+          PY
+          echo "Tidying $(wc -l < /tmp/tidy-files.txt) files:"
+          cat /tmp/tidy-files.txt
+          xargs -a /tmp/tidy-files.txt -P "$(nproc)" -n 1 \
+            clang-tidy -p build/tests --warnings-as-errors='*'

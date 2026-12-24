@@ -15,8 +15,7 @@ add_custom_command(
   OUTPUT "${SUBORNO_AUTOCORRECT_SBD}"
   COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/generated"
   COMMAND "$<TARGET_FILE:suborno_dictc>"
-          "${CMAKE_SOURCE_DIR}/resources/dictionaries/autocorrect.tsv"
-          "${SUBORNO_AUTOCORRECT_SBD}"
+          "${CMAKE_SOURCE_DIR}/resources/dictionaries/autocorrect.tsv" "${SUBORNO_AUTOCORRECT_SBD}"
   DEPENDS suborno_dictc "${CMAKE_SOURCE_DIR}/resources/dictionaries/autocorrect.tsv"
   COMMENT "dictc: autocorrect.tsv -> autocorrect.sbd"
   VERBATIM)

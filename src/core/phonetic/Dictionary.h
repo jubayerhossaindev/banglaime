@@ -24,12 +24,15 @@ class AutoCorrectDictionary {
 public:
   AutoCorrectDictionary() = default;
 
-  // Reads the file at a UTF-8 path and loads it as JSON. A file that cannot
-  // be opened, or whose contents are not a valid rule object, changes
-  // nothing and reports failure.
+  // Reads the file at a UTF-8 path (binary by magic header, else
+  // .tsv as TSV and anything else as JSON). Only regular files up
+  // to 128 MiB are considered (text forms up to 64 MiB); a
+  // directory, device, FIFO, oversized file, or invalid contents
+  // change nothing and report failure.
   bool LoadFromFile(const std::string &path);
 
-  // Replaces every rule with the parsed object on success. On failure the
+  // Replaces every rule with the parsed object on success (at most
+  // 64 MiB and 4M pairs). On failure the
   // previous rules and the loaded flag survive exactly as they were. When a
   // key repeats inside the object, the last occurrence wins, matching how
   // older releases appended overrides to a user's file.
@@ -41,13 +44,14 @@ public:
   // comment lines, then one `key<TAB>value[<TAB>weight[<TAB>flags]]`
   // rule per line -- the same grammar dictc compiles, so a document
   // one side accepts is never refused by the other. Same
-  // all-or-nothing contract and last-duplicate-wins rule as the
-  // JSON loader.
+  // all-or-nothing contract, 64 MiB / 4M-row caps, and
+  // last-duplicate-wins rule as the JSON loader.
   bool LoadFromTsvString(std::string_view tsvContent);
 
   // Runtime binary form (SUBAC001): a double-array trie over rule keys
   // plus a front-coded string pool for keys and values, FNV-1a
-  // checksummed. Loading validates the header and checksum and keeps
+  // checksummed. Loading refuses packs over 128 MiB or 4M entries,
+  // validates the header and checksum, and keeps
   // the bytes; lookups walk the trie directly with no parse step and
   // no per-entry allocation. A malformed pack changes nothing.
   bool LoadFromPackBytes(std::string_view packBytes);
@@ -79,7 +83,8 @@ public:
   [[nodiscard]] static std::string
   BuildSbd(const std::unordered_map<std::string, std::string> &entries);
 
-  // Loads a .sbd image held in memory (copied). A malformed image
+  // Loads a .sbd image held in memory (copied). Images over
+  // 128 MiB are refused before the copy; a malformed image
   // changes nothing and reports failure.
   bool LoadFromSbdBytes(std::string_view sbdBytes);
 
@@ -113,7 +118,9 @@ public:
 
   // Keys strictly longer than the prefix that begin with it, closest
   // completions first: shorter keys before longer ones, lexicographic
-  // order breaking ties, at most maxResults of them. The exact key is
+  // order breaking ties, at most maxResults of them (clamped to
+  // 1024; selection storage is bounded by the clamp however wide
+  // the prefix range is). The exact key is
   // left out because it is already the primary candidate, and an empty
   // prefix (or a zero limit) yields nothing. A sorted key index keeps
   // this a range lookup instead of a full scan on every keystroke.

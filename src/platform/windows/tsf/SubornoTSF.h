@@ -106,7 +106,7 @@ public:
   // UI & EditSession callbacks
   void ToggleImeFromUi();
   void SwitchLayoutFromUi(suborno::engine::LayoutId layout);
-  void ReloadSettings(bool isInitialActivation = false);
+  void ReloadSettings();
 
   HRESULT DoEditSessionChar(TfEditCookie ec, ITfContext *pContext, char ch);
   HRESULT DoEditSessionDirectUtf8(TfEditCookie ec, ITfContext *pContext, const std::string &utf8);
@@ -118,6 +118,27 @@ public:
                                        bool showNextWordPredictions, bool appendSpace = false);
 
 private:
+  // Bodies of the COM entry points that can reach throwing code (engine,
+  // settings store, string conversion). The public COM methods are thin
+  // wrappers that run these behind com::InvokeComBoundary, so a C++
+  // exception can never escape into the host application. Entry points
+  // that cannot throw (QueryInterface, AddRef/Release, trivial getters
+  // and sinks) have no Impl twin.
+  static HRESULT CreateInstanceImpl(IUnknown *pUnkOuter, REFIID riid, void **ppvObj);
+  HRESULT ActivateExImpl(ITfThreadMgr *pThreadMgr, TfClientId tfClientId, DWORD dwFlags);
+  HRESULT DeactivateImpl();
+  HRESULT OnSetFocusImpl(ITfDocumentMgr *pDocMgrFocus, ITfDocumentMgr *pDocMgrPrevFocus);
+  HRESULT OnSetFocusImpl(BOOL fForeground);
+  HRESULT OnTestKeyDownImpl(ITfContext *pContext, WPARAM wParam, LPARAM lParam, BOOL *pIsEaten);
+  HRESULT OnKeyDownImpl(ITfContext *pContext, WPARAM wParam, LPARAM lParam, BOOL *pIsEaten);
+  HRESULT OnPreservedKeyImpl(ITfContext *pContext, REFGUID rguid, BOOL *pIsEaten);
+  HRESULT OnCompositionTerminatedImpl(TfEditCookie ecWrite, ITfComposition *pComposition);
+  HRESULT OnActivatedImpl(REFCLSID clsid, REFGUID guidProfile, BOOL isActivated);
+  HRESULT OnActivatedImpl(DWORD dwProfileType, LANGID langid, REFCLSID clsid, REFGUID catid,
+                          REFGUID guidProfile, HKL hkl, DWORD dwFlags);
+  HRESULT OnSetThreadFocusImpl();
+  HRESULT OnKillThreadFocusImpl();
+
   enum class KeyAction {
     None,
     InputChar,
@@ -173,6 +194,15 @@ private:
   HRESULT SetCompositionText(TfEditCookie ec, ITfContext *pContext, const std::wstring &text);
   void EndComposition(TfEditCookie ec, ITfContext *pContext);
   void RequestSimpleCommit();
+  // A composition belongs to the ITfContext that started it; its range
+  // must never be written with another context's edit cookie. When a
+  // key arrives in a different context (focus moved or the focus-loss
+  // commit was refused), the stale composition/engine state is dropped
+  // first. Likewise a failed commit write clears the engine instead
+  // of leaving raw keys that every later key retries or merges into.
+  bool DropCompositionIfContextMismatch(ITfContext *pContext);
+  void DropStaleCompositionState(const char *reason);
+  void ClearStateAfterFailedCommit(TfEditCookie ec, ITfContext *pContext);
 
   bool InitThreadMgrEventSink();
   void UninitThreadMgrEventSink();
@@ -207,12 +237,19 @@ private:
   DWORD activeLangProfileSinkCookie_ = TF_INVALID_COOKIE;
   DWORD profileActivationSinkCookie_ = TF_INVALID_COOKIE;
   ULONGLONG winSpaceGestureTick_ = 0;
+  // Mouse-switcher probe only (slice AI): when this thread last gained
+  // / lost TSF thread focus, so a switch decision can be correlated
+  // with "the user was just typing here" versus background fan-out.
+  // No behaviour reads these yet; see TraceSwitchContextIdentity.
+  ULONGLONG lastThreadFocusTick_ = 0;
+  ULONGLONG lastThreadKillFocusTick_ = 0;
   DWORD threadFocusSinkCookie_ = TF_INVALID_COOKIE;
   TfGuidAtom displayAttrInputAtom_ = TF_INVALID_GUIDATOM;
   bool preservedKeyRegistered_ = false;
   bool showingNextWordPredictions_ = false;
 
   HWND settingsWatcherWindow_ = nullptr;
+  bool settingsWatcherClassAcquired_ = false;
   HANDLE settingsWatcherThread_ = nullptr;
   HANDLE settingsWatcherStopEvent_ = nullptr;
   UINT settingsChangedMessage_ = 0;

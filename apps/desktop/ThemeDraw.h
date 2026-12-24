@@ -32,7 +32,9 @@ inline const wchar_t *BanglaUiFace() {
   static const wchar_t *face = []() -> const wchar_t * {
     LOGFONTW lf{};
     lf.lfCharSet = DEFAULT_CHARSET;
-    StringCchCopyW(lf.lfFaceName, ARRAYSIZE(lf.lfFaceName), L"Noto Sans Bengali");
+    if (FAILED(StringCchCopyW(lf.lfFaceName, ARRAYSIZE(lf.lfFaceName), L"Noto Sans Bengali"))) {
+      return L"Nirmala UI";
+    }
     bool found = false;
     HDC dc = GetDC(nullptr);
     if (dc != nullptr) {
@@ -82,7 +84,49 @@ private:
 };
 
 void ApplyRoundedWindowRegion(HWND hwnd, int radiusPx);
+
+// Work area (monitor minus taskbar/appbars) of the monitor nearest to
+// rc. Falls back to the primary work area, then the primary screen, so
+// the result is never empty on a live desktop. Unlike
+// SPI_GETWORKAREA this follows rc onto secondary monitors, including
+// monitors at negative coordinates.
+RECT MonitorWorkAreaForRect(const RECT &rc);
+
+// Shrink rc to at most the work-area size, then move it fully inside
+// the work area. Size is preserved whenever it already fits.
+void FitRectToWorkArea(RECT &rc, const RECT &workArea);
+void FitRectToMonitorWorkArea(RECT &rc);
+
+// Position-only variant: size is preserved even when larger than the
+// work area (anchored to its top-left then). For drag/menu placement
+// where shrinking would clip content the caller sized deliberately.
 void ClampRectToMonitorWorkArea(RECT &rc);
+
+// True when at least 99% of rc lies inside the monitor work areas
+// (union across monitors, so a valid multi-monitor straddle counts
+// as visible but mirrored/overlapping work areas never double-count
+// the same pixels). Display-change recovery uses this to tell a window
+// the user deliberately placed across monitors -- leave it exactly
+// there -- from one a monitor unplug/resolution shrink left lost or
+// clipped, which must be pulled back into a work area. An empty or
+// degenerate rect is not visible.
+bool RectMostlyVisibleOnWorkAreas(const RECT &rc);
+
+// Largest DPI, not exceeding dpi, at which a logicalW x logicalH
+// window (96-DPI units) fits the work area. Fixed-layout windows use
+// this so the whole layout scales down instead of the window being
+// clipped by the screen edge on small/high-DPI displays. Floored at
+// 48 so degenerate work areas still yield a usable layout; the rect
+// fit above is the final guard there.
+UINT FitDpiForLogicalSize(UINT dpi, int logicalW, int logicalH, const RECT &workArea);
+
+// Window rect for WM_DPICHANGED: the system-supplied suggested rect
+// (lParam) gives the position on the new monitor, width/height give
+// our own size recomputed at the new DPI (the suggested size merely
+// rescales the old rect, which is wrong after a work-area cap), and
+// the result is fitted into that monitor's work area. A null/invalid
+// suggested rect falls back to the window's current position.
+RECT DpiChangedWindowRect(HWND hwnd, const RECT *suggested, int width, int height);
 
 void FillRoundRect(HDC hdc, const RECT &rc, int radiusPx, COLORREF fillCol, COLORREF borderCol,
                    int borderWidth = 1);

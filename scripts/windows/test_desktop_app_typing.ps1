@@ -847,10 +847,30 @@ function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
   }
   Write-Host "[DIAG] SPI_GETSYSTEMLANGUAGEBAR (legacy desktop language bar) = $legacyEnabled"
   try { Write-Host "[DIAG] Get-WinLanguageBarOption: $(Get-WinLanguageBarOption | Out-String)" } catch { Write-Host "[DIAG] Get-WinLanguageBarOption failed: $($_.Exception.Message)" }
-  try {
-    $saved = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name HideLanguageIndicator,PreviousLegacyLanguageBarEnabled,PreviousLangBarShowStatus -ErrorAction Stop
-    Write-Host "[DIAG] HideLanguageIndicator=$($saved.HideLanguageIndicator) PreviousLegacyLanguageBarEnabled=$($saved.PreviousLegacyLanguageBarEnabled) PreviousLangBarShowStatus=$($saved.PreviousLangBarShowStatus)"
-  } catch { Write-Host "[DIAG] saved indicator state read failed: $($_.Exception.Message)" }
+  # HideLanguageIndicator must be persisted as 1, not merely defaulted
+  # in memory: --provision-input saves the loaded settings on fresh
+  # install, so an absent/0 value here means the hidden-by-default
+  # choice was never written and cannot be read back. The saved
+  # Previous* state must exist too, or uninstall cannot restore the
+  # pre-Suborno indicator exactly.
+  # Read the whole key: Get-ItemProperty -Name with several names
+  # returns nothing when any one value is absent, which would hide
+  # which value is actually missing.
+  $saved = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -ErrorAction SilentlyContinue
+  if($null -eq $saved -or [int]$saved.HideLanguageIndicator -ne 1) {
+    $hideValue = if($null -eq $saved) { "<absent>" } else { [string]$saved.HideLanguageIndicator }
+    throw "HideLanguageIndicator is not persisted as 1 (found $hideValue) while ShowStatus=3; the hidden-by-default choice was not written at provision/startup."
+  }
+  if($null -eq $saved.PreviousLangBarShowStatusExisted) {
+    throw "PreviousLangBarShowStatusExisted marker is absent while the indicator is hidden; uninstall cannot restore the pre-Suborno indicator state exactly."
+  }
+  Write-Host "[DIAG] HideLanguageIndicator=$($saved.HideLanguageIndicator) PreviousLegacyLanguageBarEnabled=$($saved.PreviousLegacyLanguageBarEnabled) PreviousLangBarShowStatus=$($saved.PreviousLangBarShowStatus) PreviousLangBarShowStatusExisted=$($saved.PreviousLangBarShowStatusExisted)"
+  # Honest surface split: ShowStatus + SPI prove only the legacy
+  # desktop language bar. No documented API reports whether the
+  # taskbar Input Indicator (ENG/Bangla) is rendered, so this PASS
+  # must never be cited as taskbar-indicator-hidden proof.
+  $report.Add("[BLOCKED] Taskbar Input Indicator (ENG/Bangla): no documented API proves it is hidden; ShowStatus/SPI readback covers only the legacy desktop language bar. Visual proof on a real PC still required.")
+  Write-Host "[BLOCKED] Taskbar Input Indicator absence is not proven by ShowStatus/SPI readback; visual PC proof still required."
   if($legacyEnabled) {
     # Discriminating probe: does a same-session SPI_SET(0) stick? If yes,
     # something after install/host re-enabled the bar; if no, the live
@@ -1911,7 +1931,7 @@ function Wait-SubornoImeEnabled([int]$Expected, [string]$Label) {
     if($actual -eq $Expected){return}
     Start-Sleep -Milliseconds 250
   } while([DateTime]::UtcNow -lt $deadline)
-  throw "Win+Space $Label : persisted ImeEnabled expected $Expected, got $actual. The profile switch was not learned as a mode choice."
+  throw "$Label : persisted ImeEnabled expected $Expected, got $actual. The profile switch was not learned as a mode choice."
 }
 
 # Real-user Win+Space contract (real-PC bug 2026-12-24: English chosen
@@ -1950,7 +1970,7 @@ function Test-WinSpaceEnglishChoice {
   if(!$window){throw "Notepad window not found for the Win+Space test."}
   try {
     [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-    Wait-SubornoImeEnabled 1 "precondition Bangla mode on"
+    Wait-SubornoImeEnabled 1 "Win+Space precondition Bangla mode on"
     Wait-TargetBanglaReady $window "Notepad" $null
     Type-Text "ami "
     [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
@@ -1964,7 +1984,7 @@ function Test-WinSpaceEnglishChoice {
     [SubornoPhysicalKeyboard]::WinSpace()
     Write-Host ("[DIAG] Notepad HKL langid after Win+Space: 0x{0:X4}" -f [SubornoPhysicalKeyboard]::CurrentLangId($window.MainWindowHandle))
     Dump-WinSpaceDiagnostics "immediately after Win+Space to English"
-    try { Wait-SubornoImeEnabled 0 "English choice persisted" }
+    try { Wait-SubornoImeEnabled 0 "Win+Space English choice persisted" }
     catch { Dump-WinSpaceDiagnostics "English wait failed"; throw }
     # Outlast the watcher retry chain (500/1500/3000 ms): a retry that
     # ignored the persisted English choice would reactivate Bangla here.
@@ -1984,7 +2004,7 @@ function Test-WinSpaceEnglishChoice {
 
     # User switches back to Suborno with Win+Space.
     [SubornoPhysicalKeyboard]::WinSpace()
-    Wait-SubornoImeEnabled 1 "Bangla choice persisted"
+    Wait-SubornoImeEnabled 1 "Win+Space Bangla choice persisted"
     [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
     Wait-TargetBanglaReady $window "Notepad" $null
     [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
@@ -2009,6 +2029,436 @@ function Test-WinSpaceEnglishChoice {
     }
     Write-Host "[PASS] Notepad close kept Bangla mode."
   } finally {
+    Get-Process notepad -ErrorAction SilentlyContinue |
+      Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# Mouse language-switcher + Alt+Shift English-choice probe legs
+# (slice AM, following slice AI's SwitchContextProbe). The Win+Space
+# leg above cannot prove the mouse residual: a taskbar-switcher choice
+# has no Win key and no gesture tick, and the shell switcher may own
+# foreground at the DLL decision points. These legs therefore drive
+# the real surfaces and capture the probe evidence that decides
+# whether the deliberate-switch guard may widen:
+#   * diagnostics env (SUBORNO_TSF_DIAGNOSTICS inherited by the fresh
+#     Notepad, SUBORNO_WATCHER_LOG set before host start on CI) with
+#     line marks, so only this leg's SwitchContextProbe/watcher lines
+#     are dumped and counted;
+#   * exact Roman/Bangla readback in the same Notepad AND in a fresh
+#     app (the fresh-app-after-English hole: the watcher must not
+#     reactivate Bangla over an unlearned English choice);
+#   * persisted ImeEnabled asserted across the watcher retry window;
+#   * negative controls first: own-host (Top Bar) foreground and a
+#     fresh-app open/close must not be learned as English.
+# The product hides the language indicator (ShowStatus=3 asserted
+# earlier), so the tray mouse surface may legitimately be absent.
+# Absent surface or unidentifiable flyout item = explicit BLOCKED in
+# the report, never PASS, and the indicator is never unhidden and no
+# registry/activator shortcut fakes the choice. Log-only evidence;
+# no screenshot/video.
+
+function Initialize-SwitchProbeDiagnostic {
+  $tempRoot = if($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
+  if(-not $script:TsfDiagnosticsPath) {
+    $script:TsfDiagnosticsPath = Join-Path $tempRoot "suborno-tsf-diagnostics.log"
+  }
+  if(-not (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+    [IO.File]::WriteAllText($script:TsfDiagnosticsPath,"")
+  }
+  $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
+  [Environment]::SetEnvironmentVariable("SUBORNO_TSF_DIAGNOSTICS",$script:TsfDiagnosticsPath,"Process")
+  if(-not $script:WatcherLogPath) {
+    $script:WatcherLogPath = Join-Path $tempRoot "suborno-watcher.log"
+    $env:SUBORNO_WATCHER_LOG = $script:WatcherLogPath
+    [Environment]::SetEnvironmentVariable("SUBORNO_WATCHER_LOG",$script:WatcherLogPath,"Process")
+    Write-Host "[DIAG] SwitchProbe: watcher log env set now ($script:WatcherLogPath); a host started before this will not log, which is reported BLOCKED, not PASS."
+  }
+  $diagMark = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue).Count
+  $watcherMark = 0
+  if(Test-Path -LiteralPath $script:WatcherLogPath) {
+    $watcherMark = @(Get-Content -LiteralPath $script:WatcherLogPath -ErrorAction SilentlyContinue).Count
+  }
+  Write-Host "[DIAG] SwitchProbe marks diag=$diagMark watcher=$watcherMark diagPath=$script:TsfDiagnosticsPath watcherPath=$script:WatcherLogPath"
+  return @{ DiagMark=$diagMark; WatcherMark=$watcherMark }
+}
+
+function Write-SwitchProbeEvidence([string]$Label, $Marks) {
+  $probeCount = 0
+  if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+    $newDiag = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue | Select-Object -Skip $Marks.DiagMark)
+    foreach($line in $newDiag) {
+      if($line -like "*SwitchContextProbe*") { $probeCount++; Write-Host "[DIAG] SwitchProbe $Label tsf: $line" }
+    }
+    Write-Host "[DIAG] SwitchProbe $Label newDiagLines=$($newDiag.Count) switchContextProbeLines=$probeCount"
+  } else {
+    Write-Host "[DIAG] SwitchProbe $Label TSF diagnostics file absent: $script:TsfDiagnosticsPath"
+  }
+  $watcherCount = 0
+  if($script:WatcherLogPath -and (Test-Path -LiteralPath $script:WatcherLogPath)) {
+    $newWatcher = @(Get-Content -LiteralPath $script:WatcherLogPath -ErrorAction SilentlyContinue | Select-Object -Skip $Marks.WatcherMark)
+    $watcherCount = $newWatcher.Count
+    foreach($line in $newWatcher) { Write-Host "[DIAG] SwitchProbe $Label watcher: $line" }
+  }
+  Write-Host "[DIAG] SwitchProbe $Label newWatcherLines=$watcherCount imeEnabled=$(Get-SubornoImeEnabled) foregroundPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId())"
+  return @{ ProbeCount=$probeCount; WatcherCount=$watcherCount }
+}
+
+function Wait-NotepadWindowByLeaf([string]$Leaf, [string]$Label) {
+  $until=[DateTime]::UtcNow.AddSeconds(20); $window=$null
+  do {
+    $window=Get-Process notepad -ErrorAction SilentlyContinue |
+      Where-Object {$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$Leaf*"} |
+      Select-Object -First 1
+    if(!$window){Start-Sleep -Milliseconds 250}
+  } while(!$window -and [DateTime]::UtcNow -lt $until)
+  if(!$window){throw "$Label Notepad window not found for $Leaf."}
+  return $window
+}
+
+function Test-FreshNotepadExact([string]$FileName, [string]$Expected, [string]$Label) {
+  $exe=Join-Path $env:WINDIR "System32\notepad.exe"
+  $file=Join-Path $env:RUNNER_TEMP $FileName
+  [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
+  $leaf=[IO.Path]::GetFileName($file)
+  $null=Start-SubornoProcessUserContext -FilePath $exe -Arguments ([char]34 + $file + [char]34) -AllowImmediateExit
+  $window=Wait-NotepadWindowByLeaf $leaf $Label
+  try {
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Start-Sleep -Milliseconds 500
+    Type-Text "ami "
+    [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+    Start-Sleep -Milliseconds 500
+    $actual=[IO.File]::ReadAllText($file)
+    Assert-ExactTypedText $Label $Expected $actual
+    Write-Host "[PASS] $Label exact readback in fresh Notepad."
+  } finally {
+    $null=$window.CloseMainWindow()
+    Start-Sleep -Seconds 1
+    Get-Process notepad -ErrorAction SilentlyContinue |
+      Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Find-TrayInputIndicator {
+  # Returns @{Name;X;Y} for the taskbar input indicator button, or
+  # $null when the surface is absent (expected while the product
+  # hides the indicator). Every tray button name is logged so a
+  # BLOCKED result still discriminates hidden vs renamed surface.
+  try {
+    Add-Type -AssemblyName UIAutomationClient -ErrorAction Stop
+    Add-Type -AssemblyName UIAutomationTypes -ErrorAction Stop
+  } catch {
+    Write-Host "[DIAG] SwitchProbe UIA assemblies unavailable: $($_.Exception.Message)"
+    return $null
+  }
+  $banglaIndicator = -join (@(0x09AC,0x09BE,0x0982) | ForEach-Object { [char]$_ })
+  $root=[System.Windows.Automation.AutomationElement]::RootElement
+  $trayCondition=New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ClassNameProperty,"Shell_TrayWnd")
+  $tray=$root.FindFirst([System.Windows.Automation.TreeScope]::Children,$trayCondition)
+  if($null -eq $tray) { $tray=$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$trayCondition) }
+  if($null -eq $tray) {
+    Write-Host "[DIAG] SwitchProbe Shell_TrayWnd not found via UIA."
+    return $null
+  }
+  $buttonCondition=New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Button)
+  $buttons=$tray.FindAll([System.Windows.Automation.TreeScope]::Descendants,$buttonCondition)
+  $names=@()
+  foreach($button in $buttons) {
+    $name=[string]$button.Current.Name
+    $rect=$button.Current.BoundingRectangle
+    if($name -and $rect.Width -gt 0 -and $rect.Height -gt 0) { $names += $name }
+    if($rect.Width -le 0 -or $rect.Height -le 0) { continue }
+    if($name -match '^(ENG|BAN|BN)$' -or $name -eq $banglaIndicator -or
+       $name -match '(?i)input indicator|input method|language indicator') {
+      Write-Host "[DIAG] SwitchProbe tray input indicator found name='$name' rect=$($rect.X),$($rect.Y),$($rect.Width),$($rect.Height)"
+      return @{ Name=$name; X=[int]($rect.X + $rect.Width/2); Y=[int]($rect.Y + $rect.Height/2) }
+    }
+  }
+  $showStatus=(Get-ItemProperty -LiteralPath "HKCU:\Software\Microsoft\CTF\LangBar" -Name ShowStatus -ErrorAction SilentlyContinue).ShowStatus
+  Write-Host "[DIAG] SwitchProbe no tray input indicator; LangBar ShowStatus=$showStatus trayButtons=$($names -join ' | ')"
+  return $null
+}
+
+function Find-SwitcherFlyoutItem([string]$Pattern, [string]$Label) {
+  # Polls the desktop UIA tree for a switcher flyout ListItem/MenuItem
+  # whose name matches. Candidate names are logged once so a BLOCKED
+  # result shows exactly what the shell exposed.
+  $banglaWord = -join (@(0x09AC,0x09BE,0x0982,0x09B2,0x09BE) | ForEach-Object { [char]$_ })
+  $root=[System.Windows.Automation.AutomationElement]::RootElement
+  $deadline=[DateTime]::UtcNow.AddSeconds(5); $logged=$false
+  do {
+    foreach($controlType in @([System.Windows.Automation.ControlType]::ListItem,
+                              [System.Windows.Automation.ControlType]::MenuItem)) {
+      $condition=New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,$controlType)
+      $items=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)
+      foreach($item in $items) {
+        $name=[string]$item.Current.Name
+        $rect=$item.Current.BoundingRectangle
+        if(-not $logged -and $name -and
+           ($name -match '(?i)english|suborno|bangla|bengali' -or $name.Contains($banglaWord))) {
+          Write-Host "[DIAG] SwitchProbe flyout candidate ($Label): '$name' rect=$($rect.X),$($rect.Y),$($rect.Width),$($rect.Height)"
+        }
+        if($rect.Width -gt 0 -and $rect.Height -gt 0 -and
+           ($name -match $Pattern -or ($Pattern -eq "BANGLA-ITEM" -and
+            ($name -match '(?i)suborno|bangla|bengali' -or $name.Contains($banglaWord))))) {
+          Write-Host "[DIAG] SwitchProbe flyout item ($Label) matched name='$name'"
+          return @{ Name=$name; X=[int]($rect.X + $rect.Width/2); Y=[int]($rect.Y + $rect.Height/2) }
+        }
+      }
+    }
+    $logged=$true
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $deadline)
+  Write-Host "[DIAG] SwitchProbe flyout item ($Label) not found within 5s."
+  return $null
+}
+
+function Test-MouseSwitcherEnglishChoice {
+  $exe=Join-Path $env:WINDIR "System32\notepad.exe"
+  if(!(Test-Path $exe)){throw "Notepad.exe is unavailable for the mouse switcher test."}
+  $marks=Initialize-SwitchProbeDiagnostic
+  $file=Join-Path $env:RUNNER_TEMP "suborno-mouse-switcher.txt"
+  [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
+  $leaf=[IO.Path]::GetFileName($file)
+  $banglaAmi = -join (@(0x0986,0x09AE,0x09BF) | ForEach-Object { [char]$_ })
+  $englishPersisted=$false
+  $null=Start-SubornoProcessUserContext -FilePath $exe -Arguments ([char]34 + $file + [char]34) -AllowImmediateExit
+  $window=Wait-NotepadWindowByLeaf $leaf "Mouse switcher"
+  try {
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Wait-SubornoImeEnabled 1 "Mouse switcher precondition Bangla mode on"
+    Wait-TargetBanglaReady $window "Notepad" $null
+    Type-Text "ami "
+    [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+    Start-Sleep -Milliseconds 500
+    Assert-ExactTypedText "Mouse switcher precondition Bangla" $banglaAmi ([IO.File]::ReadAllText($file))
+    Write-Host "[PASS] Mouse switcher precondition: Bangla typing in Notepad."
+
+    # Negative control 1: own-host foreground (Top Bar) must not be
+    # learned as an English choice.
+    $topbar=Get-TopbarWindow
+    if($topbar -eq [IntPtr]::Zero){throw "Mouse switcher negative control: Top Bar window not found in real-host session."}
+    [SubornoPhysicalKeyboard]::Foreground($topbar)
+    Start-Sleep -Seconds 1
+    if((Get-SubornoImeEnabled) -ne 1){
+      $null=Write-SwitchProbeEvidence "own-host-negative-failed" $marks
+      throw "Own-host Top Bar foreground was learned as English (ImeEnabled=$(Get-SubornoImeEnabled))."
+    }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Write-Host "[PASS] Mouse switcher negative control: own-host foreground kept Bangla mode."
+
+    # Negative control 2: fresh app open (exact Bangla) and close
+    # must not flip the mode.
+    Test-FreshNotepadExact "suborno-mouse-negative-fresh.txt" $banglaAmi "Mouse switcher negative fresh app Bangla"
+    Start-Sleep -Seconds 2
+    if((Get-SubornoImeEnabled) -ne 1){
+      $null=Write-SwitchProbeEvidence "fresh-close-negative-failed" $marks
+      throw "Fresh Notepad open/close flipped Bangla mode off (ImeEnabled=$(Get-SubornoImeEnabled))."
+    }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Write-Host "[PASS] Mouse switcher negative control: fresh app open/close kept Bangla mode."
+
+    $indicator=Find-TrayInputIndicator
+    if($null -eq $indicator){
+      $null=Write-SwitchProbeEvidence "indicator-absent" $marks
+      $report.Add("[BLOCKED] Mouse switcher English choice: no taskbar input indicator surface found via UIA (indicator hidden by product contract or renamed); choice not faked, acceptance still BLOCKED pending CI/PC surface evidence.")
+      Write-Warning "BLOCKED: mouse switcher leg has no tray input indicator surface; see [DIAG] SwitchProbe trayButtons log."
+      return "BLOCKED"
+    }
+    [SubornoPhysicalKeyboard]::ClickScreen($indicator.X,$indicator.Y)
+    Start-Sleep -Milliseconds 800
+    $englishItem=Find-SwitcherFlyoutItem '(?i)english' "English"
+    if($null -eq $englishItem){
+      [SubornoPhysicalKeyboard]::Press(0x1B)
+      Start-Sleep -Milliseconds 500
+      if((Get-SubornoImeEnabled) -ne 1){
+        $null=Write-SwitchProbeEvidence "flyout-blocked-mode-flipped" $marks
+        throw "Opening the switcher flyout flipped Bangla mode off without a choice (ImeEnabled=$(Get-SubornoImeEnabled))."
+      }
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      $null=Write-SwitchProbeEvidence "flyout-item-absent" $marks
+      $report.Add("[BLOCKED] Mouse switcher English choice: tray indicator '$($indicator.Name)' clicked but no English flyout item was identifiable via UIA; fragile shell UI, acceptance still BLOCKED.")
+      Write-Warning "BLOCKED: mouse switcher flyout English item not identifiable via UIA."
+      return "BLOCKED"
+    }
+    [SubornoPhysicalKeyboard]::ClickScreen($englishItem.X,$englishItem.Y)
+    Start-Sleep -Milliseconds 500
+    try { Wait-SubornoImeEnabled 0 "Mouse switcher English choice persisted" }
+    catch { $null=Write-SwitchProbeEvidence "english-not-persisted" $marks; throw }
+    $englishPersisted=$true
+    Start-Sleep -Seconds 4
+    if((Get-SubornoImeEnabled) -ne 0){
+      $null=Write-SwitchProbeEvidence "english-overridden" $marks
+      throw "Mouse switcher English choice was overridden during the watcher retry window (ImeEnabled=$(Get-SubornoImeEnabled))."
+    }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Type-Text "ami "
+    [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+    Start-Sleep -Milliseconds 500
+    Assert-ExactTypedText "Mouse switcher English stays" "ami" ([IO.File]::ReadAllText($file))
+    Write-Host "[PASS] Mouse switcher English stayed English in same Notepad after watcher retry window."
+    Test-FreshNotepadExact "suborno-mouse-fresh-english.txt" "ami" "Mouse switcher fresh app English"
+    if((Get-SubornoImeEnabled) -ne 0){
+      $null=Write-SwitchProbeEvidence "fresh-app-english-flipped" $marks
+      throw "Fresh app after mouse English choice flipped mode (ImeEnabled=$(Get-SubornoImeEnabled))."
+    }
+    Write-Host "[PASS] Mouse switcher English survived fresh app (watcher did not reactivate Bangla)."
+
+    $indicatorBack=Find-TrayInputIndicator
+    if($null -eq $indicatorBack){
+      $null=Write-SwitchProbeEvidence "indicator-back-absent" $marks
+      throw "Mouse switcher back-switch: tray indicator disappeared after English choice; restoring via Win+Space in cleanup."
+    }
+    [SubornoPhysicalKeyboard]::ClickScreen($indicatorBack.X,$indicatorBack.Y)
+    Start-Sleep -Milliseconds 800
+    $banglaItem=Find-SwitcherFlyoutItem "BANGLA-ITEM" "Suborno/Bangla"
+    if($null -eq $banglaItem){
+      [SubornoPhysicalKeyboard]::Press(0x1B)
+      $null=Write-SwitchProbeEvidence "bangla-item-absent" $marks
+      throw "Mouse switcher back-switch: no Suborno/Bangla flyout item identifiable via UIA; restoring via Win+Space in cleanup."
+    }
+    [SubornoPhysicalKeyboard]::ClickScreen($banglaItem.X,$banglaItem.Y)
+    Start-Sleep -Milliseconds 500
+    try { Wait-SubornoImeEnabled 1 "Mouse switcher Bangla choice persisted" }
+    catch { $null=Write-SwitchProbeEvidence "bangla-not-persisted" $marks; throw }
+    $englishPersisted=$false
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Wait-TargetBanglaReady $window "Notepad" $null
+    Type-Text "ami "
+    [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+    Start-Sleep -Milliseconds 500
+    Assert-ExactTypedText "Mouse switcher back to Bangla" $banglaAmi ([IO.File]::ReadAllText($file))
+    Test-FreshNotepadExact "suborno-mouse-fresh-bangla.txt" $banglaAmi "Mouse switcher fresh app Bangla after back-switch"
+    $evidence=Write-SwitchProbeEvidence "mouse-complete" $marks
+    if($evidence.ProbeCount -lt 1){
+      throw "Mouse switcher behaviour passed but no SwitchContextProbe lines were captured; probe evidence is required to decide the guard discriminator."
+    }
+    if($evidence.WatcherCount -lt 1){
+      $report.Add("[BLOCKED] Mouse switcher behaviour passed with exact readbacks and SwitchContextProbe lines, but no watcher log lines were captured (host started without SUBORNO_WATCHER_LOG); acceptance BLOCKED on evidence, not PASS.")
+      Write-Warning "BLOCKED: mouse switcher watcher log evidence missing."
+      return "BLOCKED"
+    }
+    $report.Add("[PASS] Mouse switcher: English choice persisted across watcher retry window, exact Roman in same and fresh Notepad, switcher back restored exact Bangla in same and fresh Notepad, SwitchContextProbe and watcher evidence captured.")
+    Write-Host "[PASS] Mouse switcher English/Bangla choices with probe evidence."
+    return "PASS"
+  } finally {
+    if($englishPersisted -and (Get-SubornoImeEnabled) -eq 0){
+      Write-Host "[DIAG] SwitchProbe cleanup: restoring Bangla via Win+Space after mouse leg failure."
+      try {
+        [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+        [SubornoPhysicalKeyboard]::WinSpace()
+        Wait-SubornoImeEnabled 1 "Mouse switcher cleanup Bangla restore"
+      } catch { Write-Host "[DIAG] SwitchProbe cleanup restore failed: $($_.Exception.Message)" }
+    }
+    Get-Process notepad -ErrorAction SilentlyContinue |
+      Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Test-AltShiftEnglishChoice {
+  # Keyboard control leg: Alt+Shift keeps the app thread foreground,
+  # so its SwitchContextProbe lines are the control group against the
+  # mouse leg's shell-foreground lines. If the hotkey is disabled on
+  # this machine the typing probe still shows Bangla and the leg is
+  # BLOCKED; Roman typing with ImeEnabled=1 is a real FAIL.
+  $exe=Join-Path $env:WINDIR "System32\notepad.exe"
+  if(!(Test-Path $exe)){throw "Notepad.exe is unavailable for the Alt+Shift test."}
+  $marks=Initialize-SwitchProbeDiagnostic
+  try {
+    $toggle=Get-ItemProperty -LiteralPath "HKCU:\Keyboard Layout\Toggle" -ErrorAction Stop
+    Write-Host "[DIAG] SwitchProbe Alt+Shift Toggle registry Hotkey=$($toggle.Hotkey) LanguageHotkey=$($toggle.'Language Hotkey') LayoutHotkey=$($toggle.'Layout Hotkey')"
+  } catch { Write-Host "[DIAG] SwitchProbe Alt+Shift Toggle registry read failed: $($_.Exception.Message)" }
+  $file=Join-Path $env:RUNNER_TEMP "suborno-altshift.txt"
+  [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
+  $leaf=[IO.Path]::GetFileName($file)
+  $banglaAmi = -join (@(0x0986,0x09AE,0x09BF) | ForEach-Object { [char]$_ })
+  $null=Start-SubornoProcessUserContext -FilePath $exe -Arguments ([char]34 + $file + [char]34) -AllowImmediateExit
+  $window=Wait-NotepadWindowByLeaf $leaf "Alt+Shift"
+  try {
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Wait-SubornoImeEnabled 1 "Alt+Shift precondition Bangla mode on"
+    Wait-TargetBanglaReady $window "Notepad" $null
+    Type-Text "ami "
+    [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+    Start-Sleep -Milliseconds 500
+    Assert-ExactTypedText "Alt+Shift precondition Bangla" $banglaAmi ([IO.File]::ReadAllText($file))
+    Write-Host "[PASS] Alt+Shift precondition: Bangla typing in Notepad."
+    [SubornoPhysicalKeyboard]::Chord(0x12,0x10)
+    Start-Sleep -Milliseconds 500
+    $deadline=[DateTime]::UtcNow.AddSeconds(10); $persisted=$false
+    do {
+      if((Get-SubornoImeEnabled) -eq 0){$persisted=$true;break}
+      Start-Sleep -Milliseconds 250
+    } while([DateTime]::UtcNow -lt $deadline)
+    if(-not $persisted){
+      [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      Type-Text "ami "
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      Start-Sleep -Milliseconds 500
+      $probeActual=([IO.File]::ReadAllText($file)).TrimEnd()
+      $null=Write-SwitchProbeEvidence "altshift-not-persisted" $marks
+      if($probeActual -ceq "ami"){
+        throw "Alt+Shift switched typing to English but the choice was not persisted (ImeEnabled=$(Get-SubornoImeEnabled))."
+      }
+      if($probeActual -ceq $banglaAmi){
+        $report.Add("[BLOCKED] Alt+Shift English choice: hotkey did not switch input on this machine (exact Bangla typing probe, ImeEnabled still 1); see Toggle registry log. Control evidence BLOCKED, not PASS.")
+        Write-Warning "BLOCKED: Alt+Shift hotkey did not switch input on this machine."
+        return "BLOCKED"
+      }
+      throw "Alt+Shift probe typing was neither exact Bangla nor exact Roman: '$probeActual'."
+    }
+    Start-Sleep -Seconds 4
+    if((Get-SubornoImeEnabled) -ne 0){
+      $null=Write-SwitchProbeEvidence "altshift-overridden" $marks
+      throw "Alt+Shift English choice was overridden during the watcher retry window (ImeEnabled=$(Get-SubornoImeEnabled))."
+    }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Type-Text "ami "
+    [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+    Start-Sleep -Milliseconds 500
+    Assert-ExactTypedText "Alt+Shift English stays" "ami" ([IO.File]::ReadAllText($file))
+    Test-FreshNotepadExact "suborno-altshift-fresh-english.txt" "ami" "Alt+Shift fresh app English"
+    Write-Host "[PASS] Alt+Shift English stayed English in same and fresh Notepad."
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    [SubornoPhysicalKeyboard]::Chord(0x12,0x10)
+    Start-Sleep -Milliseconds 500
+    try { Wait-SubornoImeEnabled 1 "Alt+Shift Bangla choice persisted" }
+    catch { $null=Write-SwitchProbeEvidence "altshift-back-failed" $marks; throw }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    Wait-TargetBanglaReady $window "Notepad" $null
+    Type-Text "ami "
+    [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+    Start-Sleep -Milliseconds 500
+    Assert-ExactTypedText "Alt+Shift back to Bangla" $banglaAmi ([IO.File]::ReadAllText($file))
+    $evidence=Write-SwitchProbeEvidence "altshift-complete" $marks
+    if($evidence.ProbeCount -lt 1){
+      throw "Alt+Shift behaviour passed but no SwitchContextProbe lines were captured; control probe evidence is required."
+    }
+    if($evidence.WatcherCount -lt 1){
+      $report.Add("[BLOCKED] Alt+Shift behaviour passed with exact readbacks and SwitchContextProbe lines, but no watcher log lines were captured; acceptance BLOCKED on evidence, not PASS.")
+      Write-Warning "BLOCKED: Alt+Shift watcher log evidence missing."
+      return "BLOCKED"
+    }
+    $report.Add("[PASS] Alt+Shift: English choice persisted across watcher retry window, exact Roman in same and fresh Notepad, Alt+Shift back restored exact Bangla, SwitchContextProbe and watcher evidence captured.")
+    Write-Host "[PASS] Alt+Shift English/Bangla choices with probe evidence."
+    return "PASS"
+  } finally {
+    if((Get-SubornoImeEnabled) -eq 0){
+      Write-Host "[DIAG] SwitchProbe cleanup: restoring Bangla via Win+Space after Alt+Shift leg."
+      try {
+        [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+        [SubornoPhysicalKeyboard]::WinSpace()
+        Wait-SubornoImeEnabled 1 "Alt+Shift cleanup Bangla restore"
+      } catch { Write-Host "[DIAG] SwitchProbe Alt+Shift cleanup restore failed: $($_.Exception.Message)" }
+    }
     Get-Process notepad -ErrorAction SilentlyContinue |
       Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
       Stop-Process -Force -ErrorAction SilentlyContinue
@@ -2518,15 +2968,7 @@ function Test-VSCode(
       if(!$KeepCurrentProfile){Activate-Profile $p}
       Write-TopbarProgress "VS Code: $($p.Name) layout selected on the single Suborno profile; waiting for target ActivateEx evidence."
       Wait-TargetBanglaReady $window "VS Code" $(if($KeepCurrentProfile){$null}else{$p}) -NoClick
-      $readyDiagLines=@(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue).Count
-      $focusDeadline=(Get-Date).AddSeconds(3)
-      while((Get-Date) -lt $focusDeadline){
-        $diagText=Get-Content -LiteralPath $script:TsfDiagnosticsPath -Raw -ErrorAction SilentlyContinue
-        if($diagText -match "OnSetFocus.*pid=$($window.Id)"){break}
-        Start-Sleep -Milliseconds 100
-      }
-      Start-Sleep -Milliseconds 2500
-      Write-Host "[E2E] VS Code first-key evidence layout=$($p.Name) targetPid=$($window.Id) diagLines=$readyDiagLines"
+      Write-Host "[E2E] VS Code first-key evidence layout=$($p.Name) targetPid=$($window.Id) diagLines=$(@(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue).Count)"
       Write-TopbarProgress "VS Code: $($p.Name) target Bangla-ready; sending real keys."
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
@@ -3285,38 +3727,66 @@ public static class SubornoDefaultTipProbe {
   if($restoredLeg6 -cne $subornoItem) {
     throw "Session activation leg 6 cleanup: explicit layout selection did not restore exact Suborno default; default is '$restoredLeg6'."
   }
-  # Leg 7: real-PC mode trap. After restart the PC had StartAs=0
-  # (LastState), ImeEnabled=0, Top Bar Avro, Notepad Roman, and
-  # Ctrl+Alt+B did nothing because the TSF toggle only reaches threads
-  # where Suborno is already active. Host startup (install launch and
-  # autostart alike) must turn Bangla mode back ON by itself and
-  # persist ImeEnabled=1; the user does nothing.
+  # Leg 7: StartAs=0 is LastState and means the last persisted mode.
+  # It must NOT force Bangla on after a deliberate English choice
+  # (the old host startup repaired ImeEnabled=0 to 1, reviving Bangla
+  # after restart). Normal startup must also seed a missing
+  # SettingsRevision (previously only --provision-input did), so every
+  # TSF thread can use the revision fast path.
   Stop-SubornoTopbarHost
   Set-ItemProperty -LiteralPath $key -Name "StartAs" -Value 0 -Type DWord
   Set-ItemProperty -LiteralPath $key -Name "ImeEnabled" -Value 0 -Type DWord
+  Remove-ItemProperty -LiteralPath $key -Name "SettingsRevision" -ErrorAction SilentlyContinue
   Start-SubornoTopbarHost
-  $leg7Until = [DateTime]::UtcNow.AddSeconds(20); $imeLeg7 = 0
-  do {
-    $imeLeg7 = (Get-ItemProperty -LiteralPath $key -Name "ImeEnabled" -ErrorAction SilentlyContinue).ImeEnabled
-    if($imeLeg7 -eq 1){break}
-    Start-Sleep -Milliseconds 500
-  } while([DateTime]::UtcNow -lt $leg7Until)
-  if($imeLeg7 -ne 1) {
-    throw "Mode startup leg 7: ImeEnabled=$imeLeg7 after host startup with StartAs=0 and mode off, expected 1 (Bangla mode turns itself on at install/restart)."
+  Start-Sleep -Seconds 3
+  $imeLeg7 = (Get-ItemProperty -LiteralPath $key -Name "ImeEnabled" -ErrorAction SilentlyContinue).ImeEnabled
+  if($imeLeg7 -ne 0) {
+    throw "Mode startup leg 7: ImeEnabled=$imeLeg7 after host startup with StartAs=0 (LastState) and mode off, expected 0 (LastState preserves the last mode)."
   }
-  $report.Add("[PASS] Mode startup: StartAs=0 + ImeEnabled=0 repaired to ImeEnabled=1 on host startup, no user action.")
+  $revisionLeg7 = (Get-ItemProperty -LiteralPath $key -Name "SettingsRevision" -ErrorAction SilentlyContinue).SettingsRevision
+  if($null -eq $revisionLeg7 -or ([int]$revisionLeg7 % 2) -ne 0) {
+    throw "Mode startup leg 7: SettingsRevision=$revisionLeg7 after normal host startup, expected a seeded stable (even) revision."
+  }
+  $report.Add("[PASS] Mode startup: StartAs=0 (LastState) + ImeEnabled=0 stays 0 on host startup, and SettingsRevision is seeded stable (even).")
+  # Leg 7b: LastState with Bangla last also stays Bangla.
+  Stop-SubornoTopbarHost
+  Set-ItemProperty -LiteralPath $key -Name "StartAs" -Value 0 -Type DWord
+  Set-ItemProperty -LiteralPath $key -Name "ImeEnabled" -Value 1 -Type DWord
+  Start-SubornoTopbarHost
+  Start-Sleep -Seconds 3
+  $imeLeg7b = (Get-ItemProperty -LiteralPath $key -Name "ImeEnabled" -ErrorAction SilentlyContinue).ImeEnabled
+  if($imeLeg7b -ne 1) {
+    throw "Mode startup leg 7b: ImeEnabled=$imeLeg7b after host startup with StartAs=0 (LastState) and mode on, expected 1."
+  }
+  $report.Add("[PASS] Mode startup: StartAs=0 (LastState) + ImeEnabled=1 stays 1 on host startup.")
   # Leg 8: an explicit StartAs=English choice in Settings is respected;
   # startup must not force Bangla mode on against it.
   Stop-SubornoTopbarHost
   Set-ItemProperty -LiteralPath $key -Name "StartAs" -Value 1 -Type DWord
-  Set-ItemProperty -LiteralPath $key -Name "ImeEnabled" -Value 0 -Type DWord
+  Set-ItemProperty -LiteralPath $key -Name "ImeEnabled" -Value 1 -Type DWord
   Start-SubornoTopbarHost
   Start-Sleep -Seconds 3
   $imeLeg8 = (Get-ItemProperty -LiteralPath $key -Name "ImeEnabled" -ErrorAction SilentlyContinue).ImeEnabled
   if($imeLeg8 -ne 0) {
     throw "Mode startup leg 8: ImeEnabled=$imeLeg8 with explicit StartAs=English, expected 0 (explicit English start respected)."
   }
-  $report.Add("[PASS] Mode startup: explicit StartAs=English respected, ImeEnabled stays 0 on host startup.")
+  $report.Add("[PASS] Mode startup: explicit StartAs=English respected, ImeEnabled forced to 0 on host startup.")
+  # Leg 8b: an explicit StartAs=Bangla choice forces Bangla at startup
+  # even when the last session ended in English.
+  Stop-SubornoTopbarHost
+  Set-ItemProperty -LiteralPath $key -Name "StartAs" -Value 2 -Type DWord
+  Set-ItemProperty -LiteralPath $key -Name "ImeEnabled" -Value 0 -Type DWord
+  Start-SubornoTopbarHost
+  $leg8bUntil = [DateTime]::UtcNow.AddSeconds(20); $imeLeg8b = 0
+  do {
+    $imeLeg8b = (Get-ItemProperty -LiteralPath $key -Name "ImeEnabled" -ErrorAction SilentlyContinue).ImeEnabled
+    if($imeLeg8b -eq 1){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg8bUntil)
+  if($imeLeg8b -ne 1) {
+    throw "Mode startup leg 8b: ImeEnabled=$imeLeg8b with explicit StartAs=Bangla, expected 1 (explicit Bangla start respected)."
+  }
+  $report.Add("[PASS] Mode startup: explicit StartAs=Bangla respected, ImeEnabled forced to 1 on host startup.")
   # Restore the normal Bangla-on state for later steps.
   Stop-SubornoTopbarHost
   Set-ItemProperty -LiteralPath $key -Name "StartAs" -Value 0 -Type DWord
@@ -3593,6 +4063,19 @@ try {
     if($terminalSessionStatus -ne "PASS"){throw "Windows Terminal session-wide typing returned $terminalSessionStatus."}
     Test-WinSpaceEnglishChoice
     Assert-ActivationHostAlive
+    # Switch-context probe legs (slice AM): Alt+Shift control, then
+    # the mouse taskbar-switcher leg. BLOCKED (absent tray surface,
+    # disabled hotkey, or missing log evidence) is reported as
+    # BLOCKED and never counted as PASS; a real behaviour failure
+    # throws and fails the session leg.
+    $altShiftStatus = Test-AltShiftEnglishChoice
+    Assert-ActivationHostAlive
+    $mouseSwitcherStatus = Test-MouseSwitcherEnglishChoice
+    Assert-ActivationHostAlive
+    $report.Add("Alt+Shift English choice: $altShiftStatus")
+    $report.Add("Mouse switcher English choice: $mouseSwitcherStatus")
+    if($altShiftStatus -ne "PASS") { Write-Warning "Alt+Shift English choice leg: $altShiftStatus (not PASS; see report)." }
+    if($mouseSwitcherStatus -ne "PASS") { Write-Warning "Mouse switcher English choice leg: $mouseSwitcherStatus (not PASS; see report)." }
     if($script:ProfileActivationCount -ne ($sessionActivationCount + 1)){
       throw "The real-host session test must select Avro exactly once and never re-select while switching applications (select count changed from $sessionActivationCount to $script:ProfileActivationCount)."
     }

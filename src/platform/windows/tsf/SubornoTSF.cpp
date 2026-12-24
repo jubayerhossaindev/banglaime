@@ -8,14 +8,17 @@
 #include "CandidateWindow.h"
 #include "Define.h"
 #include "DisplayAttribute.h"
+#include "DllWindowClass.h"
 #include "Globals.h"
 #include "LanguageBar.h"
 #include "SettingsStore.h"
+#include "com/ComBoundary.h"
 
 #include <atomic>
 #include <cstdio>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <new>
 
 namespace suborno::tsf {
@@ -293,12 +296,22 @@ class EditSession final : public ITfEditSession {
 public:
   using Callback = std::function<HRESULT(TfEditCookie)>;
 
-  explicit EditSession(ITfContext *context, Callback cb) : pContext_(context), cb_(std::move(cb)) {
+  // The callback captures the owning SubornoTSF as a raw `this`. An
+  // asynchronous session (TF_ES_ASYNCDONTCARE, including the sync-refused
+  // fallback below) can run after Deactivate and after TSF drops its last
+  // reference to the text service, so the session itself must keep both
+  // the owner and the context alive until DoEditSession has run.
+  EditSession(ITfContext *context, SubornoTSF *owner, Callback cb)
+      : pContext_(context), pOwner_(owner), cb_(std::move(cb)) {
     if (pContext_)
       pContext_->AddRef();
+    if (pOwner_)
+      pOwner_->AddRef();
     DllAddRef();
   }
   ~EditSession() {
+    if (pOwner_)
+      pOwner_->Release();
     if (pContext_)
       pContext_->Release();
     DllRelease();
@@ -325,20 +338,21 @@ public:
     return static_cast<ULONG>(cr);
   }
   STDMETHODIMP DoEditSession(TfEditCookie ec) override {
-    return cb_ ? cb_(ec) : E_FAIL;
+    return com::InvokeComBoundary([this, ec] { return cb_ ? cb_(ec) : E_FAIL; });
   }
 
 private:
   ITfContext *pContext_ = nullptr;
+  SubornoTSF *pOwner_ = nullptr;
   Callback cb_;
   LONG refCount_ = 1;
 };
 
-HRESULT RunEditSession(ITfContext *pContext, TfClientId clientId, DWORD flags,
+HRESULT RunEditSession(ITfContext *pContext, TfClientId clientId, DWORD flags, SubornoTSF *owner,
                        EditSession::Callback cb) {
   if (!pContext)
     return E_INVALIDARG;
-  auto *session = new (std::nothrow) EditSession(pContext, std::move(cb));
+  auto *session = new (std::nothrow) EditSession(pContext, owner, std::move(cb));
   if (!session)
     return E_OUTOFMEMORY;
   HRESULT hrSession = S_OK;
@@ -358,14 +372,17 @@ HRESULT RunEditSession(ITfContext *pContext, TfClientId clientId, DWORD flags,
 // behaviour instead of dropping the key. Retry only when the callback
 // never ran, so a session that executed and failed is never duplicated.
 HRESULT RunEditSessionSyncWithAsyncFallback(ITfContext *pContext, TfClientId clientId,
-                                            EditSession::Callback cb) {
-  bool executed = false;
-  EditSession::Callback tracked = [&executed, cb](TfEditCookie ec) {
-    executed = true;
+                                            SubornoTSF *owner, EditSession::Callback cb) {
+  // Shared, not a stack reference: the tracked callback must never dangle
+  // if a host defers even a nominally synchronous session.
+  auto executed = std::make_shared<bool>(false);
+  EditSession::Callback tracked = [executed, cb](TfEditCookie ec) {
+    *executed = true;
     return cb(ec);
   };
-  const HRESULT hr = RunEditSession(pContext, clientId, TF_ES_SYNC | TF_ES_READWRITE, tracked);
-  if (SUCCEEDED(hr) || executed)
+  const HRESULT hr =
+      RunEditSession(pContext, clientId, TF_ES_SYNC | TF_ES_READWRITE, owner, tracked);
+  if (SUCCEEDED(hr) || *executed)
     return hr;
   wchar_t message[160]{};
   _snwprintf_s(message, ARRAYSIZE(message), _TRUNCATE,
@@ -375,12 +392,41 @@ HRESULT RunEditSessionSyncWithAsyncFallback(ITfContext *pContext, TfClientId cli
                static_cast<unsigned long>(GetCurrentThreadId()));
   OutputDebugStringW(message);
   TraceTsfActivation("sync edit session refused; async fallback", hr);
-  return RunEditSession(pContext, clientId, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, std::move(cb));
+  return RunEditSession(pContext, clientId, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, owner,
+                        std::move(cb));
+}
+
+// COM identity is the IUnknown pointer: the same context/composition
+// object may hand out different interface pointers, so a plain pointer
+// comparison can report a mismatch for the very same object.
+bool SameComObject(IUnknown *lhs, IUnknown *rhs) {
+  if (!lhs || !rhs)
+    return false;
+  if (lhs == rhs)
+    return true;
+  IUnknown *lhsIdentity = nullptr;
+  IUnknown *rhsIdentity = nullptr;
+  const HRESULT lhsResult =
+      lhs->QueryInterface(IID_IUnknown, reinterpret_cast<void **>(&lhsIdentity));
+  const HRESULT rhsResult =
+      rhs->QueryInterface(IID_IUnknown, reinterpret_cast<void **>(&rhsIdentity));
+  const bool same = SUCCEEDED(lhsResult) && SUCCEEDED(rhsResult) && lhsIdentity != nullptr &&
+                    lhsIdentity == rhsIdentity;
+  if (lhsIdentity)
+    lhsIdentity->Release();
+  if (rhsIdentity)
+    rhsIdentity->Release();
+  return same;
 }
 
 } // namespace
 
 HRESULT SubornoTSF::CreateInstance(_In_ IUnknown *pUnkOuter, REFIID riid, _Outptr_ void **ppvObj) {
+  return com::InvokeComBoundary(
+      [pUnkOuter, riid, ppvObj] { return CreateInstanceImpl(pUnkOuter, riid, ppvObj); });
+}
+
+HRESULT SubornoTSF::CreateInstanceImpl(IUnknown *pUnkOuter, REFIID riid, void **ppvObj) {
   if (!ppvObj)
     return E_INVALIDARG;
   *ppvObj = nullptr;
@@ -401,6 +447,17 @@ SubornoTSF::SubornoTSF() {
 }
 
 SubornoTSF::~SubornoTSF() {
+  // Backstop for a missed Deactivate: never leave the singleton
+  // candidate window holding a handler that captures this instance.
+  CandidateWindow::GetInstance().ClearOnSelect(this);
+  if (pLangBarButton_ != nullptr) {
+    // The shell may outlive this instance holding the button; sever the
+    // owner pointer before releasing our reference so a late click can
+    // never dereference the destroyed text service.
+    pLangBarButton_->DetachOwner();
+    pLangBarButton_->Release();
+    pLangBarButton_ = nullptr;
+  }
   DllRelease();
 }
 
@@ -465,7 +522,24 @@ void SubornoTSF::InitEngineResources() {
                              khiproPath.size());
     engine_.LoadKhiproSpec(suborno::engine::unicode::Utf16ToUtf8(u16));
   }
-  engine_.SetLearntChoices(SettingsStore::LoadLearntChoices());
+  // Learnt choices are layout-scoped. This runs before ReloadSettings,
+  // so the engine's own current layout is still the default (or a stale
+  // layout from a previous activation in this process): bind any legacy
+  // unscoped rows explicitly to the layout this activation will start
+  // in, mirroring ReloadSettings' initial-activation rule. If loading
+  // changed the rows (legacy binding, canonicalised scoped keys, nukta
+  // normalisation, dropped corrupt rows), rewrite the store once so the
+  // binding is persisted and cannot rebind to a different layout on a
+  // later activation.
+  const auto persistedSettings = SettingsStore::Load();
+  const suborno::engine::LayoutId loadLayout = persistedSettings.rememberLastLayout
+                                                   ? persistedSettings.currentLayout
+                                                   : suborno::engine::LayoutId::BornoPhonetic;
+  const auto storedChoices = SettingsStore::LoadLearntChoices();
+  engine_.SetLearntChoices(storedChoices, loadLayout);
+  if (engine_.LearntChoices() != storedChoices) {
+    SettingsStore::SaveLearntChoices(engine_.LearntChoices());
+  }
 }
 
 void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
@@ -535,7 +609,9 @@ void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
 
   if (dictionaryWasLoaded) {
     // Explicit dictionary edit: a learnt choice for an edited key would
-    // otherwise shadow the updated rule indefinitely.
+    // otherwise shadow the updated rule indefinitely. Prune returns
+    // layout-scoped storage keys, so removal deletes exactly the pruned
+    // layouts' rows (plus any legacy unscoped row for the same keys).
     for (const std::string &key : engine_.PruneLearntChoicesConflictingWithDictionary()) {
       SettingsStore::RemoveLearntChoice(key);
     }
@@ -552,36 +628,51 @@ void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
                      hasRevision ? dictionaryRevision : 0);
 }
 
-void SubornoTSF::ReloadSettings(bool isInitialActivation) {
+void SubornoTSF::ReloadSettings() {
   ReloadAutoCorrectDictionaryIfChanged();
   // Per-keystroke fast path: OnTestKeyDown + OnKeyDown both reload, and
   // a full Load() is ~35 registry reads. SettingsStore::Save bumps
   // SettingsRevision on every write, so one DWORD read proves nothing
-  // changed. Initial activation always loads in full.
-  DWORD revision = 0;
-  DWORD revisionBytes = sizeof(revision);
-  const bool hasRevision =
-      RegGetValueW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, L"SettingsRevision", RRF_RT_REG_DWORD,
-                   nullptr, &revision, &revisionBytes) == ERROR_SUCCESS;
-  if (!isInitialActivation && hasRevision && settingsRevisionValid_ &&
-      revision == settingsRevision_) {
+  // changed. The first load in an instance always loads in full
+  // (settingsRevisionValid_ starts false).
+  const auto readRevision = [](DWORD &revision) {
+    DWORD revisionBytes = sizeof(revision);
+    return RegGetValueW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, L"SettingsRevision", RRF_RT_REG_DWORD,
+                        nullptr, &revision, &revisionBytes) == ERROR_SUCCESS;
+  };
+  DWORD revisionBefore = 0;
+  const bool hasRevisionBefore = readRevision(revisionBefore);
+  // Fast path only on a stable (even) revision: an odd revision means a
+  // writer is mid-Save (or crashed there), so it proves nothing about
+  // the fields this instance holds.
+  if (hasRevisionBefore && settings_detail::IsStableSettingsRevision(revisionBefore) &&
+      settingsRevisionValid_ && revisionBefore == settingsRevision_) {
     return;
   }
-  if (hasRevision) {
-    settingsRevision_ = revision;
-    settingsRevisionValid_ = true;
-  }
   const bool previousImeEnabled = engine_.GetSettings().imeEnabled;
-  auto st = SettingsStore::Load();
-  if (isInitialActivation) {
-    if (st.startAs == suborno::engine::StartAsMode::English) {
-      st.imeEnabled = false;
-    } else if (st.startAs == suborno::engine::StartAsMode::Bangla) {
-      st.imeEnabled = true;
-    }
-    if (!st.rememberLastLayout) {
-      st.currentLayout = suborno::engine::LayoutId::BornoPhonetic;
-    }
+  // Persisted settings are the mode/layout truth in every thread.
+  // StartAs is a session-start preference, applied once and persisted
+  // by the host at startup (apps/desktop/main.cpp); it must never be
+  // re-applied per ActivateEx here. The old initial-activation
+  // override forced imeEnabled in memory only (StartAs=English:
+  // registry on / memory off, so the watcher and Top Bar disagreed
+  // with typing; StartAs=Bangla: memory on after a deliberate English
+  // choice) and reset the layout on every activation when
+  // rememberLastLayout was off, again diverging from the registry.
+  const auto st = SettingsStore::Load();
+  // Cache only after Load, and only a revision that was present, stable
+  // and unchanged across it. The old code cached whatever it read first
+  // -- including an odd mid-Save revision -- before loading, so a writer
+  // that crashed leaving that odd revision froze this instance on a
+  // possibly torn snapshot forever (every later check matched the cache).
+  DWORD revisionAfter = 0;
+  const bool hasRevisionAfter = readRevision(revisionAfter);
+  if (settings_detail::SettingsRevisionCacheIsSound(hasRevisionBefore, revisionBefore,
+                                                    hasRevisionAfter, revisionAfter)) {
+    settingsRevision_ = revisionAfter;
+    settingsRevisionValid_ = true;
+  } else {
+    settingsRevisionValid_ = false;
   }
   engine_.SetSettings(st);
   CandidateWindow::GetInstance().ApplySettings(st);
@@ -604,6 +695,14 @@ struct SettingsWatcherContext {
   HANDLE stopEvent;
   UINT message;
 };
+
+// Versioned, refcounted registration shared by every watcher instance:
+// a fixed name would survive a DLL unload/reload in the host process
+// with a stale window procedure (see DllWindowClass.h).
+DllWindowClass &SettingsWatcherClass() {
+  static DllWindowClass windowClass;
+  return windowClass;
+}
 
 } // namespace
 
@@ -650,7 +749,7 @@ LRESULT CALLBACK SubornoTSF::SettingsWatcherWndProc(HWND hwnd, UINT msg, WPARAM 
     // reloading engine configuration here is thread-affine safe. An active
     // composition is left untouched; the new layout applies to the next
     // composition, and focus/keystroke reloads cover the rest.
-    self->ReloadSettings(false);
+    self->ReloadSettings();
     return 0;
   }
   return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -664,17 +763,18 @@ void SubornoTSF::StartSettingsWatcher() {
   if (settingsChangedMessage_ == 0) {
     return;
   }
-  static const wchar_t kWatcherClassName[] = L"SubornoSettingsWatcherWindow";
-  WNDCLASSEXW windowClass{};
-  windowClass.cbSize = sizeof(windowClass);
-  windowClass.lpfnWndProc = &SubornoTSF::SettingsWatcherWndProc;
-  windowClass.hInstance = g_dllInstance;
-  windowClass.lpszClassName = kWatcherClassName;
-  RegisterClassExW(&windowClass); // ERROR_CLASS_ALREADY_EXISTS is fine.
+  const wchar_t *className = SettingsWatcherClass().Acquire(
+      L"SubornoSettingsWatcherWindow", &SubornoTSF::SettingsWatcherWndProc, 0, nullptr);
+  if (className == nullptr) {
+    return;
+  }
+  settingsWatcherClassAcquired_ = true;
 
-  settingsWatcherWindow_ = CreateWindowExW(0, kWatcherClassName, nullptr, 0, 0, 0, 0, 0,
-                                           HWND_MESSAGE, nullptr, g_dllInstance, nullptr);
+  settingsWatcherWindow_ = CreateWindowExW(0, className, nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE,
+                                           nullptr, g_dllInstance, nullptr);
   if (settingsWatcherWindow_ == nullptr) {
+    SettingsWatcherClass().Release();
+    settingsWatcherClassAcquired_ = false;
     return;
   }
   SetWindowLongPtrW(settingsWatcherWindow_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
@@ -682,6 +782,8 @@ void SubornoTSF::StartSettingsWatcher() {
   if (settingsWatcherStopEvent_ == nullptr) {
     DestroyWindow(settingsWatcherWindow_);
     settingsWatcherWindow_ = nullptr;
+    SettingsWatcherClass().Release();
+    settingsWatcherClassAcquired_ = false;
     return;
   }
   auto *context = new (std::nothrow) SettingsWatcherContext{.window = settingsWatcherWindow_,
@@ -692,6 +794,8 @@ void SubornoTSF::StartSettingsWatcher() {
     settingsWatcherStopEvent_ = nullptr;
     DestroyWindow(settingsWatcherWindow_);
     settingsWatcherWindow_ = nullptr;
+    SettingsWatcherClass().Release();
+    settingsWatcherClassAcquired_ = false;
     return;
   }
   settingsWatcherThread_ =
@@ -702,6 +806,8 @@ void SubornoTSF::StartSettingsWatcher() {
     settingsWatcherStopEvent_ = nullptr;
     DestroyWindow(settingsWatcherWindow_);
     settingsWatcherWindow_ = nullptr;
+    SettingsWatcherClass().Release();
+    settingsWatcherClassAcquired_ = false;
   }
 }
 
@@ -724,6 +830,12 @@ void SubornoTSF::StopSettingsWatcher() {
     SetWindowLongPtrW(settingsWatcherWindow_, GWLP_USERDATA, 0);
     DestroyWindow(settingsWatcherWindow_);
     settingsWatcherWindow_ = nullptr;
+  }
+  if (settingsWatcherClassAcquired_) {
+    // Unregisters the class once the last watcher window is gone, so
+    // nothing stale is left registered if the DLL unloads after this.
+    SettingsWatcherClass().Release();
+    settingsWatcherClassAcquired_ = false;
   }
 }
 
@@ -815,12 +927,151 @@ bool IsOwnHostProcess() noexcept {
   return _wcsicmp(base.data(), L"Suborno.exe") == 0;
 }
 
+// Explicit clear of a pending English choice, own process only:
+// returning to Suborno in the process that recorded the choice
+// cancels it, but a session activation reaching any other process
+// (or the host) must never erase that app's unresolved choice
+// before the host watcher resolves it. The unconditional clear in
+// ActivateEx did exactly that, so a Win+Space English choice could
+// vanish when activation fanned out to a background app first.
+void ClearPendingEnglishChoiceIfOwnProcess() noexcept {
+  SettingsStore::PendingEnglishChoice pending;
+  if (SettingsStore::ReadPendingEnglishChoice(pending) &&
+      pending.processId == GetCurrentProcessId()) {
+    // Compare-and-swap on the token just read: a newer choice from
+    // another process that landed in between is never erased here.
+    SettingsStore::ClearPendingEnglishChoice(pending);
+  }
+}
+
+// True only when a profile/layout change in this thread can be the
+// user's deliberate switch: never in the own host process (Top Bar
+// focus churn loads this DLL too), and only while this thread is
+// foreground, Win is still held mid-gesture, or the Win+Space gesture
+// was recorded in this thread moments ago (the switch commits on Win
+// release, when the switcher UI owns foreground and Space is up).
+// Background session-activation fan-out satisfies none of these and
+// must never persist a global mode choice.
+// Known residual (slice AI): a mouse language-switcher choice has no
+// Win key and no Win+Space gesture tick, and the shell switcher UI --
+// not the app thread -- may own foreground when the English-layout
+// sink / Deactivate runs, so this guard can reject a deliberate mouse
+// English choice. The old host HKL discriminator no longer covers that
+// case: HKL was falsified as a decision signal (it reports 0x0409 even
+// while Bangla typing works, and a recycled HWND could inherit a stale
+// "was Bangla" verdict), so it survives only as a watcher-log field.
+// Widening this guard to "shell
+// foreground" is NOT proven safe: explorer foreground also means a
+// desktop/taskbar/Start click, and no log yet records which process,
+// window class, thread-focus age or last-input age a real mouse
+// switch presents here versus background fan-out. The probe trace
+// below records exactly that identity (diagnostics opt-in only) so
+// the discriminator can be chosen from CI/PC evidence, not guessed;
+// until then the guard stays as is and guardless persist stays out.
+bool IsDeliberateSwitchContext(ULONGLONG winSpaceGestureTick) noexcept {
+  if (IsOwnHostProcess()) {
+    return false;
+  }
+  return IsForegroundThread() || IsWinHeld() || IsWinSpaceHeld() ||
+         (winSpaceGestureTick != 0 && GetTickCount64() - winSpaceGestureTick < 3000);
+}
+
+// Mouse-switcher probe (slice AI): one diagnostic line at every
+// English-choice decision point naming the foreground window's
+// process/thread/class/image, this thread's focus/kill-focus and
+// gesture ages, the last-input age and any pending English choice.
+// That is the discriminating evidence a shell-foreground or
+// recent-thread-focus guard would need; without it such a guard is
+// indistinguishable from the guardless persist slice P removed.
+// Diagnostics opt-in only: with SUBORNO_TSF_DIAGNOSTICS unset this
+// returns before any window/process query, so production cost is
+// one cached empty-string check. Behaviour is unchanged.
+void TraceSwitchContextIdentity(const char *context, ULONGLONG threadFocusTick,
+                                ULONGLONG threadKillFocusTick,
+                                ULONGLONG winSpaceGestureTick) noexcept {
+  if (DiagnosticPath().empty()) {
+    return;
+  }
+  const HWND foreground = GetForegroundWindow();
+  DWORD foregroundPid = 0;
+  const DWORD foregroundTid = foreground ? GetWindowThreadProcessId(foreground, &foregroundPid) : 0;
+  std::array<wchar_t, 64> windowClass{};
+  if (foreground) {
+    GetClassNameW(foreground, windowClass.data(), static_cast<int>(windowClass.size()));
+  }
+  std::array<wchar_t, MAX_PATH> image{};
+  if (foregroundPid != 0) {
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, foregroundPid);
+    if (process) {
+      DWORD size = static_cast<DWORD>(image.size());
+      QueryFullProcessImageNameW(process, 0, image.data(), &size);
+      CloseHandle(process);
+    }
+  }
+  const std::wstring_view imagePath(image.data());
+  const auto slash = imagePath.find_last_of(L'\\');
+  const std::wstring_view imageBase =
+      slash == std::wstring_view::npos ? imagePath : imagePath.substr(slash + 1);
+  std::array<char, 128> classUtf8{};
+  WideCharToMultiByte(CP_UTF8, 0, windowClass.data(), -1, classUtf8.data(),
+                      static_cast<int>(classUtf8.size()), nullptr, nullptr);
+  std::array<char, 128> imageUtf8{};
+  WideCharToMultiByte(CP_UTF8, 0, imageBase.data(), static_cast<int>(imageBase.size()),
+                      imageUtf8.data(), static_cast<int>(imageUtf8.size()) - 1, nullptr, nullptr);
+  LASTINPUTINFO lastInput{sizeof(LASTINPUTINFO), 0};
+  const long long lastInputAgeMs =
+      GetLastInputInfo(&lastInput)
+          ? static_cast<long long>(static_cast<DWORD>(GetTickCount64()) - lastInput.dwTime)
+          : -1LL;
+  SettingsStore::PendingEnglishChoice pending;
+  const bool hasPending = SettingsStore::ReadPendingEnglishChoice(pending);
+  const ULONGLONG now = GetTickCount64();
+  const auto ageMs = [now](ULONGLONG tick) noexcept {
+    return tick != 0 ? static_cast<long long>(now - tick) : -1LL;
+  };
+  char phase[512]{};
+  std::snprintf(phase, sizeof(phase),
+                "SwitchContextProbe context=%s foregroundPid=%lu foregroundTid=%lu "
+                "foregroundClass=%s foregroundImage=%s foregroundThread=%d ownHost=%d "
+                "threadFocusAgeMs=%lld threadKillFocusAgeMs=%lld gestureAgeMs=%lld "
+                "lastInputAgeMs=%lld pendingPid=%lu pendingAgeMs=%lld",
+                context, static_cast<unsigned long>(foregroundPid),
+                static_cast<unsigned long>(foregroundTid), classUtf8.data(), imageUtf8.data(),
+                IsForegroundThread() ? 1 : 0, IsOwnHostProcess() ? 1 : 0, ageMs(threadFocusTick),
+                ageMs(threadKillFocusTick), ageMs(winSpaceGestureTick), lastInputAgeMs,
+                hasPending ? static_cast<unsigned long>(pending.processId) : 0UL,
+                hasPending ? static_cast<long long>(settings_detail::PendingEnglishAgeMs(
+                                 pending, static_cast<std::uint32_t>(now)))
+                           : -1LL);
+  TraceTsfActivation(phase);
+  FlushTsfDiagnostics();
+}
+
 // Makes a Windows profile switch (Win+Space / Alt+Shift to English, or
 // back to Suborno) behave like choosing English/Bangla in the Top Bar:
 // the persisted mode follows the user's choice, so the foreground
 // watcher -- which re-checks persisted mode on every foreground event
 // and every retry -- respects it instead of reactivating Bangla.
-void PersistProfileChoice(bool banglaMode, const char *caller) noexcept {
+// Returns true when the persisted mode now equals the choice (saved, or
+// already there); false when the guard rejected the context or the save
+// failed, so callers do not clear a pending choice over a mode that was
+// never persisted. The deliberate-switch guard lives HERE, identical on
+// every path: call sites supply identity/policy proof (which profile,
+// which direction) and the gesture tick, never their own divergent
+// own-host/foreground/Win pre-guards -- those had drifted apart (the
+// Bangla paths rejected the recent-gesture context the English paths
+// accepted, and one English path required foreground alone).
+bool PersistProfileChoice(bool banglaMode, const char *caller,
+                          ULONGLONG winSpaceGestureTick) noexcept {
+  if (!IsDeliberateSwitchContext(winSpaceGestureTick)) {
+    char guardPhase[192]{};
+    std::snprintf(guardPhase, sizeof(guardPhase),
+                  "PersistProfileChoice caller=%s want=%d ignored (own-host/background)", caller,
+                  banglaMode ? 1 : 0);
+    TraceTsfActivation(guardPhase);
+    FlushTsfDiagnostics();
+    return false;
+  }
   auto settings = SettingsStore::Load();
   char phase[256]{};
   std::snprintf(phase, sizeof(phase),
@@ -832,7 +1083,7 @@ void PersistProfileChoice(bool banglaMode, const char *caller) noexcept {
   if (settings.imeEnabled == banglaMode) {
     TraceTsfActivation("PersistProfileChoice noop already-desired");
     FlushTsfDiagnostics();
-    return;
+    return true;
   }
   settings.imeEnabled = banglaMode;
   const bool saved = SettingsStore::Save(settings);
@@ -842,22 +1093,27 @@ void PersistProfileChoice(bool banglaMode, const char *caller) noexcept {
   if (saved) {
     SettingsStore::NotifySettingsChanged();
   }
+  return saved;
 }
 } // namespace
 
 STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClientId,
                                     DWORD dwFlags) {
+  return com::InvokeComBoundary([this, pThreadMgr, tfClientId, dwFlags] {
+    return ActivateExImpl(pThreadMgr, tfClientId, dwFlags);
+  });
+}
+
+HRESULT SubornoTSF::ActivateExImpl(ITfThreadMgr *pThreadMgr, TfClientId tfClientId, DWORD dwFlags) {
   TraceTsfActivation("ActivateEx begin");
-  SettingsStore::ClearPendingEnglishChoice();
-  if (IsForegroundThread()) {
-    // Win+Space back to Suborno is a deliberate Bangla choice; persist
-    // it so a late pending-English resolution cannot leave mode off.
-    PersistProfileChoice(true, "ActivateEx-foreground");
-  }
   if (!pThreadMgr) {
     TraceTsfActivation("ActivateEx null thread manager", E_INVALIDARG);
     return E_INVALIDARG;
   }
+  // Suborno is (re)activating here: cancel this process's own pending
+  // English choice, never another app's (see helper above). A failed
+  // activation above must not clear anything either.
+  ClearPendingEnglishChoiceIfOwnProcess();
 
   pThreadMgr_ = pThreadMgr;
   pThreadMgr_->AddRef();
@@ -873,17 +1129,20 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
   // Alt+Shift): every internal activation path either persists Bangla
   // mode first (Top Bar / Ctrl+Alt+B), checks it before activating
   // (foreground watcher and retry chain), or does not activate at all
-  // when mode is off (startup / install session). The one exception is
-  // an explicit StartAs=English preference, which keeps mode off.
+  // when mode is off (startup / install session). The startup mode
+  // preference is applied once by the host at session start and is
+  // never consulted here: consulting it per activation made LastState
+  // force Bangla in every new app after a deliberate English choice.
+  // An explicit switch back to Suborno wins; the deliberate-switch
+  // guard inside PersistProfileChoice is the proof (foreground thread,
+  // Win held, or recent Win+Space gesture -- never own-host, never
+  // background session-activation fan-out).
   const auto persisted = SettingsStore::Load();
-  const bool chosenExternally = !persisted.imeEnabled &&
-                                persisted.startAs != suborno::engine::StartAsMode::English &&
-                                (IsWinSpaceHeld() || IsWinHeld() || IsForegroundThread());
-  if (chosenExternally) {
-    TraceTsfActivation("ActivateEx foreground with mode off: Bangla choice");
-    PersistProfileChoice(true, "ActivateEx-external");
+  if (!persisted.imeEnabled) {
+    TraceTsfActivation("ActivateEx with mode off: Bangla choice if deliberate");
+    PersistProfileChoice(true, "ActivateEx-external", winSpaceGestureTick_);
   }
-  ReloadSettings(!chosenExternally);
+  ReloadSettings();
   StartSettingsWatcher();
   TraceTsfActivation(g_isImeEnabled.load() ? "ActivateEx IME enabled" : "ActivateEx IME disabled");
 
@@ -958,39 +1217,51 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
     pDocMgrFocus->Release();
   }
 
-  CandidateWindow::GetInstance().SetOnSelect([this](size_t idx) {
-    if (pContext_) {
-      RunEditSession(pContext_, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
-                     [this, idx](TfEditCookie ec) {
-                       return DoEditSessionCandidateSelect(ec, pContext_, idx, false);
-                     });
-    } else if (showingNextWordPredictions_ && pThreadMgr_) {
-      ITfDocumentMgr *pDoc = nullptr;
-      ITfContext *pTopCtx = nullptr;
-      if (SUCCEEDED(pThreadMgr_->GetFocus(&pDoc)) && pDoc) {
-        if (SUCCEEDED(pDoc->GetTop(&pTopCtx)) && pTopCtx) {
-          const std::wstring wCand = CandidateWindow::GetInstance().GetCandidate(idx);
-          const std::string utf8 = WideToUtf8(wCand);
-          showingNextWordPredictions_ = false;
-          CandidateWindow::GetInstance().ClearCandidates();
-          if (!utf8.empty()) {
-            RunEditSession(pTopCtx, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
-                           [this, pTopCtx, utf8](TfEditCookie ec) {
-                             const HRESULT hr = DoEditSessionDirectUtf8(ec, pTopCtx, utf8 + " ");
-                             if (SUCCEEDED(hr)) {
-                               TraceKeyStage("stage8 commit", pTopCtx, 0,
-                                             "next-word-prediction-inserted");
-                               FlushTsfDiagnostics();
-                             }
-                             return hr;
-                           });
+  CandidateWindow::GetInstance().SetOnSelect(
+      [this](size_t idx) {
+        if (pContext_) {
+          // Capture the context by value: the queued async session keeps
+          // it (and this instance) alive, while the pContext_ member is
+          // released and nulled by EndComposition/Deactivate and must not
+          // be re-read when the session eventually runs.
+          ITfContext *ctx = pContext_;
+          RunEditSession(ctx, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, this,
+                         [this, ctx, idx](TfEditCookie ec) {
+                           if (pContext_ != ctx) {
+                             // Composition already committed/cancelled or
+                             // the instance deactivated while queued.
+                             return S_OK;
+                           }
+                           return DoEditSessionCandidateSelect(ec, ctx, idx, false);
+                         });
+        } else if (showingNextWordPredictions_ && pThreadMgr_) {
+          ITfDocumentMgr *pDoc = nullptr;
+          ITfContext *pTopCtx = nullptr;
+          if (SUCCEEDED(pThreadMgr_->GetFocus(&pDoc)) && pDoc) {
+            if (SUCCEEDED(pDoc->GetTop(&pTopCtx)) && pTopCtx) {
+              const std::wstring wCand = CandidateWindow::GetInstance().GetCandidate(idx);
+              const std::string utf8 = WideToUtf8(wCand);
+              showingNextWordPredictions_ = false;
+              CandidateWindow::GetInstance().ClearCandidates();
+              if (!utf8.empty()) {
+                RunEditSession(
+                    pTopCtx, tfClientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, this,
+                    [this, pTopCtx, utf8](TfEditCookie ec) {
+                      const HRESULT hr = DoEditSessionDirectUtf8(ec, pTopCtx, utf8 + " ");
+                      if (SUCCEEDED(hr)) {
+                        TraceKeyStage("stage8 commit", pTopCtx, 0, "next-word-prediction-inserted");
+                        FlushTsfDiagnostics();
+                      }
+                      return hr;
+                    });
+              }
+              pTopCtx->Release();
+            }
+            pDoc->Release();
           }
-          pTopCtx->Release();
         }
-        pDoc->Release();
-      }
-    }
-  });
+      },
+      this);
 
   TraceActiveProfileIdentity("stage1 ActivateEx");
   TraceKeyStage("stage1-3 ActivateEx active-profile", nullptr, 0,
@@ -1008,6 +1279,10 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
 }
 
 STDMETHODIMP SubornoTSF::Deactivate() {
+  return com::InvokeComBoundary([this] { return DeactivateImpl(); });
+}
+
+HRESULT SubornoTSF::DeactivateImpl() {
   char deactivatePhase[256]{};
   std::snprintf(deactivatePhase, sizeof(deactivatePhase),
                 "Deactivate called foregroundThread=%d winHeld=%d winSpaceHeld=%d "
@@ -1057,21 +1332,33 @@ STDMETHODIMP SubornoTSF::Deactivate() {
                     static_cast<unsigned long>(active.guidProfile.Data1));
       TraceTsfActivation(activePhase, activeResult);
       FlushTsfDiagnostics();
-      if (SUCCEEDED(activeResult)) {
+      // S_FALSE discriminator: GetActiveProfile returns S_FALSE
+      // when NO profile is active (thread teardown/app close) and
+      // S_FALSE passes SUCCEEDED(), so the zeroed profile read as
+      // "other profile active" and recorded a pending English
+      // choice for a plain close. Only S_OK proves an incoming
+      // profile exists; S_FALSE/FAILED keep activeIsSuborno and
+      // write nothing (same rule as DiagnoseActiveKeyboardProfile).
+      if (activeResult == S_OK) {
         activeIsSuborno = IsEqualCLSID(active.clsid, SubornoTSFCLSID) &&
                           IsEqualGUID(active.guidProfile, GuidProfileSuborno);
       }
     }
   }
-  if (!activeIsSuborno && !IsOwnHostProcess() &&
-      (IsForegroundThread() || IsWinSpaceHeld() ||
-       (winSpaceGestureTick_ != 0 && GetTickCount64() - winSpaceGestureTick_ < 3000))) {
+  TraceSwitchContextIdentity("Deactivate", lastThreadFocusTick_, lastThreadKillFocusTick_,
+                             winSpaceGestureTick_);
+  if (!activeIsSuborno && IsDeliberateSwitchContext(winSpaceGestureTick_)) {
     TraceTsfActivation("Deactivate in foreground, other profile active: pending English");
     SettingsStore::WritePendingEnglishChoice(GetCurrentProcessId());
     FlushTsfDiagnostics();
   }
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
+  // The candidate window is a process-wide singleton that outlives this
+  // instance; its select handler captures `this`, so it must be cleared
+  // here or a later click would call into a deactivated/freed instance.
+  // Owner-checked: another instance's handler is left untouched.
+  CandidateWindow::GetInstance().ClearOnSelect(this);
   CandidateWindow::GetInstance().ClearCandidates();
   CandidateWindow::GetInstance().Destroy();
 
@@ -1085,11 +1372,12 @@ STDMETHODIMP SubornoTSF::Deactivate() {
   UninitKeyEventSink();
   UninitThreadMgrEventSink();
 
-  if (pComposition_) {
-    pComposition_->Release();
-    pComposition_ = nullptr;
-  }
-  if (pContext_) {
+  if (pComposition_ || !engine_.RawKeys().empty()) {
+    // RequestSimpleCommit above did not run or its write failed:
+    // releasing the composition alone would leave the engine holding
+    // raw keys for the next activation of this instance.
+    DropStaleCompositionState("deactivate-commit-failed");
+  } else if (pContext_) {
     pContext_->Release();
     pContext_ = nullptr;
   }
@@ -1109,7 +1397,14 @@ STDMETHODIMP SubornoTSF::OnUninitDocumentMgr(_In_ ITfDocumentMgr * /*pDocMgr*/) 
 }
 
 STDMETHODIMP SubornoTSF::OnSetFocus(_In_ ITfDocumentMgr *pDocMgrFocus,
-                                    _In_ ITfDocumentMgr * /*pDocMgrPrevFocus*/) {
+                                    _In_ ITfDocumentMgr *pDocMgrPrevFocus) {
+  return com::InvokeComBoundary([this, pDocMgrFocus, pDocMgrPrevFocus] {
+    return OnSetFocusImpl(pDocMgrFocus, pDocMgrPrevFocus);
+  });
+}
+
+HRESULT SubornoTSF::OnSetFocusImpl(ITfDocumentMgr *pDocMgrFocus,
+                                   ITfDocumentMgr * /*pDocMgrPrevFocus*/) {
   TraceTsfActivation(pDocMgrFocus ? "OnSetFocus document manager"
                                   : "OnSetFocus null document manager");
   if (pDocMgrFocus != nullptr) {
@@ -1117,7 +1412,7 @@ STDMETHODIMP SubornoTSF::OnSetFocus(_In_ ITfDocumentMgr *pDocMgrFocus,
     // document, so reload the latest internal layout/mode from HKCU.
     // This never activates the TIP in another app; Windows default-TIP
     // selection decides which profile a thread starts with.
-    ReloadSettings(false);
+    ReloadSettings();
     // Mode state sync: the keyboard open/close compartment must mirror
     // the fresh registry mode on every focus gain, even when the
     // in-memory value did not change (an external compartment change
@@ -1143,6 +1438,10 @@ STDMETHODIMP SubornoTSF::OnEndEdit(_In_ ITfContext * /*pContext*/, TfEditCookie 
 }
 
 STDMETHODIMP SubornoTSF::OnSetFocus(BOOL fForeground) {
+  return com::InvokeComBoundary([this, fForeground] { return OnSetFocusImpl(fForeground); });
+}
+
+HRESULT SubornoTSF::OnSetFocusImpl(BOOL fForeground) {
   TraceTsfActivation(fForeground ? "OnSetFocus key sink foreground"
                                  : "OnSetFocus key sink background");
   if (!fForeground) {
@@ -1153,7 +1452,7 @@ STDMETHODIMP SubornoTSF::OnSetFocus(BOOL fForeground) {
   } else {
     // Keyboard focus gained: synchronize the internal layout with the
     // latest Top Bar selection before the next keystroke.
-    ReloadSettings(false);
+    ReloadSettings();
     if (pThreadMgr_) {
       SyncKeyboardOpenCloseCompartment();
     }
@@ -1324,8 +1623,18 @@ SubornoTSF::KeyAction SubornoTSF::ClassifyKeyDown(ITfContext *pContext, WPARAM w
   return KeyAction::None;
 }
 
-STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /*lParam*/,
+STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM lParam,
                                        BOOL *pIsEaten) {
+  if (pIsEaten != nullptr) {
+    *pIsEaten = FALSE;
+  }
+  return com::InvokeComBoundary([this, pContext, wParam, lParam, pIsEaten] {
+    return OnTestKeyDownImpl(pContext, wParam, lParam, pIsEaten);
+  });
+}
+
+HRESULT SubornoTSF::OnTestKeyDownImpl(ITfContext *pContext, WPARAM wParam, LPARAM /*lParam*/,
+                                      BOOL *pIsEaten) {
   if (!pIsEaten)
     return E_INVALIDARG;
 
@@ -1333,7 +1642,7 @@ STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext *pContext, WPARAM wParam, LPAR
   // here as well as persisted mode: the active TSF instance can live in another client
   // process and does not receive the Layout Editor's profile-refresh notification.
   ReloadAutoCorrectDictionaryIfChanged();
-  ReloadSettings(false);
+  ReloadSettings();
   if (wParam == VK_SPACE && IsWinHeld()) {
     // Win+Space gesture seen in the target thread: the switch commits
     // on Win release, when Space is already up and the switcher UI owns
@@ -1353,8 +1662,18 @@ STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext *pContext, WPARAM wParam, LPAR
   return S_OK;
 }
 
-STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /*lParam*/,
+STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM lParam,
                                    BOOL *pIsEaten) {
+  if (pIsEaten != nullptr) {
+    *pIsEaten = FALSE;
+  }
+  return com::InvokeComBoundary([this, pContext, wParam, lParam, pIsEaten] {
+    return OnKeyDownImpl(pContext, wParam, lParam, pIsEaten);
+  });
+}
+
+HRESULT SubornoTSF::OnKeyDownImpl(ITfContext *pContext, WPARAM wParam, LPARAM /*lParam*/,
+                                  BOOL *pIsEaten) {
   if (!pIsEaten)
     return E_INVALIDARG;
 
@@ -1363,7 +1682,7 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
   // the test-key phase before delivering the key. The registry settings are
   // the source of truth for the internal layout.
   ReloadAutoCorrectDictionaryIfChanged();
-  ReloadSettings(false);
+  ReloadSettings();
   if (wParam == VK_SPACE && IsWinHeld()) {
     // Win+Space gesture seen in the target thread: the switch commits
     // on Win release, when Space is already up and the switcher UI owns
@@ -1391,7 +1710,7 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
     // document stays empty (CI Notepad Borno: expected text, got '').
     showingNextWordPredictions_ = false;
     RunEditSessionSyncWithAsyncFallback(
-        pContext, tfClientId_,
+        pContext, tfClientId_, this,
         [this, pContext, ch](TfEditCookie ec) { return DoEditSessionChar(ec, pContext, ch); });
     break;
   case KeyAction::NumpadDigit: {
@@ -1400,7 +1719,7 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
       showingNextWordPredictions_ = false;
       const std::string utf8(bn);
       RunEditSessionSyncWithAsyncFallback(
-          pContext, tfClientId_, [this, pContext, utf8](TfEditCookie ec) {
+          pContext, tfClientId_, this, [this, pContext, utf8](TfEditCookie ec) {
             if (IsComposing()) {
               DoEditSessionCommit(ec, pContext, false);
             }
@@ -1415,20 +1734,20 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
     break;
   }
   case KeyAction::Backspace:
-    RunEditSessionSyncWithAsyncFallback(pContext, tfClientId_, [this, pContext](TfEditCookie ec) {
-      return DoEditSessionBackspace(ec, pContext);
-    });
+    RunEditSessionSyncWithAsyncFallback(
+        pContext, tfClientId_, this,
+        [this, pContext](TfEditCookie ec) { return DoEditSessionBackspace(ec, pContext); });
     break;
   case KeyAction::Cancel:
     showingNextWordPredictions_ = false;
-    RunEditSessionSyncWithAsyncFallback(pContext, tfClientId_, [this, pContext](TfEditCookie ec) {
-      return DoEditSessionCancel(ec, pContext);
-    });
+    RunEditSessionSyncWithAsyncFallback(
+        pContext, tfClientId_, this,
+        [this, pContext](TfEditCookie ec) { return DoEditSessionCancel(ec, pContext); });
     break;
   case KeyAction::Commit:
-    RunEditSessionSyncWithAsyncFallback(pContext, tfClientId_, [this, pContext](TfEditCookie ec) {
-      return DoEditSessionCommit(ec, pContext, false);
-    });
+    RunEditSessionSyncWithAsyncFallback(
+        pContext, tfClientId_, this,
+        [this, pContext](TfEditCookie ec) { return DoEditSessionCommit(ec, pContext, false); });
     break;
   case KeyAction::CommitAndForward: {
     const bool showNextWordPredictions = (wParam == VK_SPACE);
@@ -1446,7 +1765,7 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
     // newline/caret movement.
     const bool appendSpace = (wParam == VK_SPACE);
     const HRESULT commitResult = RunEditSession(
-        pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
+        pContext, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE, this,
         [this, pContext, selIdx, showNextWordPredictions, appendSpace](TfEditCookie ec) {
           if (CandidateWindow::GetInstance().IsVisible() && !showingNextWordPredictions_) {
             return DoEditSessionCandidateSelect(ec, pContext, static_cast<size_t>(selIdx),
@@ -1464,7 +1783,7 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
   }
   case KeyAction::CandidateSelect:
     RunEditSessionSyncWithAsyncFallback(
-        pContext, tfClientId_, [this, pContext, candIdx](TfEditCookie ec) {
+        pContext, tfClientId_, this, [this, pContext, candIdx](TfEditCookie ec) {
           if (showingNextWordPredictions_) {
             const std::wstring wCand = CandidateWindow::GetInstance().GetCandidate(candIdx);
             const std::string utf8 = WideToUtf8(wCand);
@@ -1511,7 +1830,15 @@ STDMETHODIMP SubornoTSF::OnKeyUp(ITfContext * /*pContext*/, WPARAM /*wParam*/, L
   return S_OK;
 }
 
-STDMETHODIMP SubornoTSF::OnPreservedKey(ITfContext * /*pContext*/, REFGUID rguid, BOOL *pIsEaten) {
+STDMETHODIMP SubornoTSF::OnPreservedKey(ITfContext *pContext, REFGUID rguid, BOOL *pIsEaten) {
+  if (pIsEaten != nullptr) {
+    *pIsEaten = FALSE;
+  }
+  return com::InvokeComBoundary(
+      [this, pContext, rguid, pIsEaten] { return OnPreservedKeyImpl(pContext, rguid, pIsEaten); });
+}
+
+HRESULT SubornoTSF::OnPreservedKeyImpl(ITfContext * /*pContext*/, REFGUID rguid, BOOL *pIsEaten) {
   if (!pIsEaten)
     return E_INVALIDARG;
   if (IsEqualGUID(rguid, GuidToggleImePreserveKey)) {
@@ -1523,8 +1850,22 @@ STDMETHODIMP SubornoTSF::OnPreservedKey(ITfContext * /*pContext*/, REFGUID rguid
   return S_OK;
 }
 
-STDMETHODIMP SubornoTSF::OnCompositionTerminated(TfEditCookie /*ecWrite*/,
-                                                 _In_ ITfComposition * /*pComposition*/) {
+STDMETHODIMP SubornoTSF::OnCompositionTerminated(TfEditCookie ecWrite,
+                                                 _In_ ITfComposition *pComposition) {
+  return com::InvokeComBoundary(
+      [this, ecWrite, pComposition] { return OnCompositionTerminatedImpl(ecWrite, pComposition); });
+}
+
+HRESULT SubornoTSF::OnCompositionTerminatedImpl(TfEditCookie /*ecWrite*/,
+                                                ITfComposition *pComposition) {
+  if (!SameComObject(pComposition_, pComposition)) {
+    // Termination of a composition that is no longer current (one
+    // abandoned after a context mismatch, or our own EndComposition
+    // echoing back): it must not cancel the engine or clear a
+    // newer composition started in another context.
+    TraceKeyStage("composition-terminated-non-current-ignored", pContext_, 0, "stale-composition");
+    return S_OK;
+  }
   engine_.ProcessCancel();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
@@ -1565,6 +1906,12 @@ STDMETHODIMP SubornoTSF::GetDisplayAttributeInfo(_In_ REFGUID guidInfo,
 
 STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfile,
                                      _In_ BOOL isActivated) {
+  return com::InvokeComBoundary([this, clsid, guidProfile, isActivated] {
+    return OnActivatedImpl(clsid, guidProfile, isActivated);
+  });
+}
+
+HRESULT SubornoTSF::OnActivatedImpl(REFCLSID clsid, REFGUID guidProfile, BOOL isActivated) {
   char langPhase[320]{};
   std::snprintf(langPhase, sizeof(langPhase),
                 "OnActivated-langprofile %s clsidData1=0x%08lX profileData1=0x%08lX "
@@ -1589,13 +1936,20 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
       TF_INPUTPROCESSORPROFILE active{};
       const HRESULT hr = manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
       manager->Release();
-      if (SUCCEEDED(hr)) {
+      // S_FALSE = no active profile (teardown), not "other profile
+      // active": it passes SUCCEEDED() with a zeroed profile, so
+      // only S_OK may record a pending English choice here.
+      if (hr == S_OK) {
         const bool subornoActive = IsEqualCLSID(active.clsid, SubornoTSFCLSID) &&
                                    IsEqualGUID(active.guidProfile, GuidProfileSuborno);
         TraceTsfActivation(subornoActive ? "OnActivated NULL identity: Suborno active"
                                          : "OnActivated NULL identity: other profile active",
                            hr);
-        if (!subornoActive && !IsOwnHostProcess() && IsForegroundThread()) {
+        TraceSwitchContextIdentity("OnActivated-null-identity", lastThreadFocusTick_,
+                                   lastThreadKillFocusTick_, winSpaceGestureTick_);
+        if (subornoActive) {
+          ClearPendingEnglishChoiceIfOwnProcess();
+        } else if (IsDeliberateSwitchContext(winSpaceGestureTick_)) {
           SettingsStore::WritePendingEnglishChoice(GetCurrentProcessId());
         }
       }
@@ -1613,6 +1967,11 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     return S_OK;
 
   if (isActivated) {
+    // Existing instance re-selected without a fresh ActivateEx:
+    // cancel this process's own pending English choice, or the
+    // watcher timer would flip English after the user already
+    // returned to Bangla. Other processes' choices stay untouched.
+    ClearPendingEnglishChoiceIfOwnProcess();
     // Finish the outgoing profile's composition before changing the active layout.
     RequestSimpleCommit();
     showingNextWordPredictions_ = false;
@@ -1629,15 +1988,17 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     // is the source of truth and a write could clobber a concurrent change.
     // Same external-selection rule as ActivateEx, for an existing
     // instance that receives profile activation without a fresh
-    // ActivateEx: foreground activation with persisted mode off is the
-    // user choosing Suborno again, so Bangla mode follows. Background
-    // activation (session activation reaching other apps) changes
-    // nothing; internal paths persist mode on before activating.
-    if (IsForegroundThread() || IsWinHeld()) {
+    // ActivateEx: activation with persisted mode off is the user
+    // choosing Suborno again, so Bangla mode follows -- proven by the
+    // one deliberate-switch guard inside PersistProfileChoice, with no
+    // per-activation startup-preference check. Background activation
+    // (session activation reaching other apps) is rejected by that
+    // guard; internal paths persist mode on before activating.
+    {
       const auto persisted = SettingsStore::Load();
-      if (!persisted.imeEnabled && persisted.startAs != suborno::engine::StartAsMode::English) {
-        TraceTsfActivation("OnActivated foreground with mode off: Bangla choice");
-        PersistProfileChoice(true, "OnActivated-langprofile");
+      if (!persisted.imeEnabled) {
+        TraceTsfActivation("OnActivated with mode off: Bangla choice if deliberate");
+        PersistProfileChoice(true, "OnActivated-langprofile", winSpaceGestureTick_);
       }
     }
     const auto settings = SettingsStore::Load();
@@ -1668,14 +2029,18 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     // stand down instead of reactivating Bangla on focus return.
     // Deactivation while another window is foreground is focus churn
     // (Top Bar click, app switch) and changes nothing.
-    if (IsForegroundThread() || IsWinHeld() ||
-        (winSpaceGestureTick_ != 0 && GetTickCount64() - winSpaceGestureTick_ < 3000)) {
-      TraceTsfActivation("OnActivated Suborno deactivated in foreground: English choice");
-      PersistProfileChoice(false, "OnActivated-langprofile-deactivated");
-      FlushTsfDiagnostics();
-    } else {
-      TraceTsfActivation("OnActivated Suborno deactivated in background: mode unchanged");
+    TraceSwitchContextIdentity("OnActivated-langprofile-deactivated", lastThreadFocusTick_,
+                               lastThreadKillFocusTick_, winSpaceGestureTick_);
+    TraceTsfActivation("OnActivated Suborno deactivated: English choice if deliberate");
+    if (PersistProfileChoice(false, "OnActivated-langprofile-deactivated", winSpaceGestureTick_)) {
+      // English is already persisted explicitly; a pending choice
+      // recorded for this same switch must not linger and re-flip
+      // the mode after the user re-enables Bangla. Only on success: a
+      // guard-rejected or failed persist leaves the pending choice for
+      // the host to resolve.
+      ClearPendingEnglishChoiceIfOwnProcess();
     }
+    FlushTsfDiagnostics();
   }
   return S_OK;
 }
@@ -1689,69 +2054,117 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
 // after Space was already released -- the case the key-state check in
 // Deactivate misses.
 STDMETHODIMP SubornoTSF::OnActivated(_In_ DWORD dwProfileType, _In_ LANGID langid,
-                                     _In_ REFCLSID clsid, _In_ REFGUID /*catid*/,
+                                     _In_ REFCLSID clsid, _In_ REFGUID catid,
                                      _In_ REFGUID guidProfile, _In_ HKL hkl, _In_ DWORD dwFlags) {
+  return com::InvokeComBoundary(
+      [this, dwProfileType, langid, clsid, catid, guidProfile, hkl, dwFlags] {
+        return OnActivatedImpl(dwProfileType, langid, clsid, catid, guidProfile, hkl, dwFlags);
+      });
+}
+
+HRESULT SubornoTSF::OnActivatedImpl(DWORD dwProfileType, LANGID langid, REFCLSID clsid,
+                                    REFGUID catid, REFGUID guidProfile, HKL hkl, DWORD dwFlags) {
   const bool isActive = (dwFlags & TF_IPSINK_FLAG_ACTIVE) != 0;
   char sinkPhase[384]{};
-  std::snprintf(sinkPhase, sizeof(sinkPhase),
-                "ProfileActivationSink %s type=%lu langid=0x%04X clsidData1=0x%08lX "
-                "profileData1=0x%08lX hkl=0x%08llX flags=0x%08lX foregroundThread=%d winHeld=%d "
-                "winSpaceHeld=%d gestureAgeMs=%lld",
-                isActive ? "active" : "inactive", static_cast<unsigned long>(dwProfileType),
-                static_cast<unsigned>(langid), static_cast<unsigned long>(clsid.Data1),
-                static_cast<unsigned long>(guidProfile.Data1),
-                static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(hkl)),
-                static_cast<unsigned long>(dwFlags), IsForegroundThread() ? 1 : 0,
-                IsWinHeld() ? 1 : 0, IsWinSpaceHeld() ? 1 : 0,
-                winSpaceGestureTick_ != 0
-                    ? static_cast<long long>(GetTickCount64() - winSpaceGestureTick_)
-                    : -1LL);
+  std::snprintf(
+      sinkPhase, sizeof(sinkPhase),
+      "ProfileActivationSink %s type=%lu langid=0x%04X clsidData1=0x%08lX "
+      "catidData1=0x%08lX profileData1=0x%08lX hkl=0x%08llX flags=0x%08lX "
+      "foregroundThread=%d winHeld=%d winSpaceHeld=%d gestureAgeMs=%lld",
+      isActive ? "active" : "inactive", static_cast<unsigned long>(dwProfileType),
+      static_cast<unsigned>(langid), static_cast<unsigned long>(clsid.Data1),
+      static_cast<unsigned long>(catid.Data1), static_cast<unsigned long>(guidProfile.Data1),
+      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(hkl)),
+      static_cast<unsigned long>(dwFlags), IsForegroundThread() ? 1 : 0, IsWinHeld() ? 1 : 0,
+      IsWinSpaceHeld() ? 1 : 0,
+      winSpaceGestureTick_ != 0 ? static_cast<long long>(GetTickCount64() - winSpaceGestureTick_)
+                                : -1LL);
   TraceTsfActivation(sinkPhase, S_OK, guidProfile.Data1);
   FlushTsfDiagnostics();
-  if (dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && isActive && langid != TEXTSERVICE_LANGID) {
+  // Positive identity proof before any mode decision. Microsoft Learn
+  // (TF_INPUTPROCESSORPROFILE): a keyboard-layout profile reports
+  // clsid == CLSID_NULL and guidProfile == GUID_NULL; a text service
+  // reports its own CLSID/profile GUID. The old English branch checked
+  // only type+active+langid, so a speech/handwriting-category callback
+  // or a TIP with a non-Bangla langid could persist English. Category:
+  // Suborno is registered under GUID_TFCAT_TIP_KEYBOARD and only that
+  // category may move the mode. For a plain keyboard layout the catid
+  // Windows reports is not documented, so keyboard-or-null is accepted
+  // there (speech/handwriting categories are still excluded) and
+  // catidData1 is logged above so CI/PC evidence can tighten this.
+  const bool keyboardCategory = IsEqualGUID(catid, GUID_TFCAT_TIP_KEYBOARD);
+  const bool englishLayoutProven =
+      dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && isActive &&
+      IsEqualCLSID(clsid, CLSID_NULL) && IsEqualGUID(guidProfile, GUID_NULL) &&
+      (keyboardCategory || IsEqualGUID(catid, GUID_NULL)) && langid != TEXTSERVICE_LANGID;
+  if (englishLayoutProven) {
     // A non-Bangla keyboard layout (English) became active in this
-    // thread. Same deliberate-choice guard as profile deactivation:
-    // foreground thread or Win still held. A fresh app inheriting
+    // thread. This used to persist English guardlessly, on the theory
+    // that the sink is only advised while Suborno is active here --
+    // but the own host thread and background threads under
+    // session-activation fan-out satisfy that too, so Top Bar / focus
+    // churn flipped the global mode off. The one deliberate-switch
+    // guard inside PersistProfileChoice decides: own host never
+    // counts, and the switch must be foreground, Win-held, or follow
+    // the Win+Space gesture recorded in this thread (switcher UI
+    // foreground, Win already released). A fresh app inheriting
     // English never reaches here, because this sink is only advised
     // while Suborno is active in the thread.
-    // Guardless: this sink is only advised while Suborno is active in
-    // this thread, so a non-Bangla layout activating here is a switch
-    // away in this thread. Foreground/Win timing guards missed the
-    // real gesture (switcher UI foreground, Win already released).
-    TraceTsfActivation("ProfileActivationSink English layout active: English choice");
-    PersistProfileChoice(false, "ProfileActivationSink-english-layout");
+    TraceSwitchContextIdentity("ProfileActivationSink-english-layout", lastThreadFocusTick_,
+                               lastThreadKillFocusTick_, winSpaceGestureTick_);
+    TraceTsfActivation("ProfileActivationSink English layout active: English choice if deliberate");
+    PersistProfileChoice(false, "ProfileActivationSink-english-layout", winSpaceGestureTick_);
     FlushTsfDiagnostics();
     return S_OK;
   }
-  if (dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && isActive &&
-      IsEqualCLSID(clsid, SubornoTSFCLSID) && IsEqualGUID(guidProfile, GuidProfileSuborno) &&
-      (IsForegroundThread() || IsWinHeld())) {
+  if (dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && isActive) {
+    // Keyboard-layout callback without the full positive proof above
+    // (or the Bangla langid): never a mode decision, but traced so a
+    // real switch that fails the proof is visible in CI/PC logs instead
+    // of silently unlearned.
+    TraceTsfActivation("ProfileActivationSink keyboard layout: identity proof incomplete, ignored");
+    FlushTsfDiagnostics();
+    return S_OK;
+  }
+  const bool subornoProven = dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+                             IsEqualCLSID(clsid, SubornoTSFCLSID) &&
+                             IsEqualGUID(guidProfile, GuidProfileSuborno) && keyboardCategory &&
+                             langid == TEXTSERVICE_LANGID;
+  if (subornoProven && isActive) {
     const auto persisted = SettingsStore::Load();
-    if (!persisted.imeEnabled && persisted.startAs != suborno::engine::StartAsMode::English) {
-      TraceTsfActivation("ProfileActivationSink Suborno active in foreground: Bangla choice");
-      PersistProfileChoice(true, "ProfileActivationSink-suborno-active");
+    if (!persisted.imeEnabled) {
+      TraceTsfActivation("ProfileActivationSink Suborno active: Bangla choice if deliberate");
+      PersistProfileChoice(true, "ProfileActivationSink-suborno-active", winSpaceGestureTick_);
       FlushTsfDiagnostics();
     }
     return S_OK;
   }
-  if (dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && !isActive &&
-      IsEqualCLSID(clsid, SubornoTSFCLSID) && IsEqualGUID(guidProfile, GuidProfileSuborno) &&
-      (IsForegroundThread() || IsWinHeld())) {
-    TraceTsfActivation("ProfileActivationSink Suborno inactive in foreground: English choice");
-    PersistProfileChoice(false, "ProfileActivationSink-suborno-inactive");
+  if (subornoProven && !isActive) {
+    TraceTsfActivation("ProfileActivationSink Suborno inactive: English choice if deliberate");
+    PersistProfileChoice(false, "ProfileActivationSink-suborno-inactive", winSpaceGestureTick_);
     FlushTsfDiagnostics();
   }
   return S_OK;
 }
 
 STDMETHODIMP SubornoTSF::OnSetThreadFocus() {
+  return com::InvokeComBoundary([this] { return OnSetThreadFocusImpl(); });
+}
+
+HRESULT SubornoTSF::OnSetThreadFocusImpl() {
+  lastThreadFocusTick_ = GetTickCount64();
   TraceTsfActivation("OnSetThreadFocus");
-  ReloadSettings(false);
+  ReloadSettings();
   SyncKeyboardOpenCloseCompartment();
   return S_OK;
 }
 
 STDMETHODIMP SubornoTSF::OnKillThreadFocus() {
+  return com::InvokeComBoundary([this] { return OnKillThreadFocusImpl(); });
+}
+
+HRESULT SubornoTSF::OnKillThreadFocusImpl() {
+  lastThreadKillFocusTick_ = GetTickCount64();
   TraceTsfActivation("OnKillThreadFocus");
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
@@ -1866,11 +2279,70 @@ void SubornoTSF::SwitchLayoutFromUi(suborno::engine::LayoutId layout) {
   }
 }
 
+void SubornoTSF::DropStaleCompositionState(const char *reason) {
+  // Deliberately no EndComposition: only an edit cookie issued for the
+  // owning context may end its composition, and the caller either has
+  // a different context's cookie or none at all. Releasing our
+  // references leaves the already-typed text in the old document for
+  // the host to terminate (OnCompositionTerminated ignores a
+  // composition that is no longer current). What must not survive is
+  // the engine state: stale raw keys would merge into the next word
+  // typed in the new context.
+  TraceKeyStage("composition-state-dropped", pContext_, 0, reason);
+  // Null the members before releasing: a synchronous termination
+  // callback during Release must see this composition as already
+  // non-current, not release it a second time.
+  ITfComposition *composition = pComposition_;
+  ITfContext *context = pContext_;
+  pComposition_ = nullptr;
+  pContext_ = nullptr;
+  if (composition)
+    composition->Release();
+  if (context)
+    context->Release();
+  engine_.ProcessCancel();
+  showingNextWordPredictions_ = false;
+  CandidateWindow::GetInstance().ClearCandidates();
+}
+
+bool SubornoTSF::DropCompositionIfContextMismatch(ITfContext *pContext) {
+  if (!pComposition_ || SameComObject(pContext_, pContext))
+    return false;
+  DropStaleCompositionState("composition-context-mismatch");
+  return true;
+}
+
+void SubornoTSF::ClearStateAfterFailedCommit(TfEditCookie ec, ITfContext *pContext) {
+  // The commit write failed, so the final text never landed. End the
+  // composition as-is (the visible composing text stays in the
+  // document) and clear the engine before reporting the failure:
+  // keeping the raw keys would make every later space retry the same
+  // failing write and merge the next word into the stale composition.
+  if (pComposition_ && !SameComObject(pContext_, pContext)) {
+    DropStaleCompositionState("commit-context-mismatch");
+    return;
+  }
+  EndComposition(ec, pContext);
+  engine_.ProcessCancel();
+  showingNextWordPredictions_ = false;
+  CandidateWindow::GetInstance().ClearCandidates();
+}
+
 HRESULT SubornoTSF::EnsureComposition(TfEditCookie ec, ITfContext *pContext) {
   if (!pContext)
     return E_INVALIDARG;
+  // An existing composition is only reusable in its own context;
+  // in any other context it is stale state to drop, not a
+  // composition to keep writing into with the wrong edit cookie.
+  DropCompositionIfContextMismatch(pContext);
   if (pComposition_)
     return S_OK;
+  if (!engine_.RawKeys().empty()) {
+    // Raw keys without a composition can only be leftovers of a
+    // failed or externally terminated composition; a fresh
+    // composition must not merge them into the next word.
+    DropStaleCompositionState("engine-without-composition-dropped");
+  }
 
   ITfInsertAtSelection *pInsert = nullptr;
   ITfRange *pRangeInsert = nullptr;
@@ -1926,6 +2398,13 @@ HRESULT SubornoTSF::SetCompositionText(TfEditCookie ec, ITfContext *pContext,
     return E_INVALIDARG;
   if (!pComposition_)
     return E_FAIL;
+  if (!SameComObject(pContext_, pContext)) {
+    // Defense in depth: callers drop a mismatched composition
+    // first, but the old context's range must never be written
+    // with this context's edit cookie even if one forgets.
+    TraceKeyStage("composition-context-mismatch", pContext, 0, "set-text-refused");
+    return E_FAIL;
+  }
   if (text.size() > static_cast<size_t>(std::numeric_limits<LONG>::max())) {
     return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
   }
@@ -1976,6 +2455,11 @@ HRESULT SubornoTSF::SetCompositionText(TfEditCookie ec, ITfContext *pContext,
 void SubornoTSF::EndComposition(TfEditCookie ec, ITfContext *pContext) {
   if (!pComposition_)
     return;
+  if (pContext && !SameComObject(pContext_, pContext)) {
+    // This edit cookie cannot end another context's composition.
+    DropStaleCompositionState("end-composition-context-mismatch");
+    return;
+  }
   ITfRange *pRange = nullptr;
   if (pContext && SUCCEEDED(pComposition_->GetRange(&pRange)) && pRange) {
     ITfProperty *pProp = nullptr;
@@ -1997,8 +2481,9 @@ void SubornoTSF::EndComposition(TfEditCookie ec, ITfContext *pContext) {
 void SubornoTSF::RequestSimpleCommit() {
   if (!IsComposing() || !pContext_)
     return;
-  RunEditSession(pContext_, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE,
-                 [this](TfEditCookie ec) { return DoEditSessionCommit(ec, pContext_, false); });
+  ITfContext *ctx = pContext_;
+  RunEditSession(ctx, tfClientId_, TF_ES_SYNC | TF_ES_READWRITE, this,
+                 [this, ctx](TfEditCookie ec) { return DoEditSessionCommit(ec, ctx, false); });
 }
 
 void SubornoTSF::ShowNextWordPredictions(TfEditCookie ec, ITfContext *pContext,
@@ -2112,6 +2597,11 @@ HRESULT SubornoTSF::DoEditSessionDirectUtf8(TfEditCookie ec, ITfContext *pContex
 }
 
 HRESULT SubornoTSF::DoEditSessionBackspace(TfEditCookie ec, ITfContext *pContext) {
+  if (DropCompositionIfContextMismatch(pContext)) {
+    // The composition lived in another context; there is nothing
+    // to backspace in this one and the stale engine state is gone.
+    return S_OK;
+  }
   if (!IsComposing())
     return S_OK;
   const std::string previousRawKeys = engine_.RawKeys();
@@ -2141,18 +2631,26 @@ HRESULT SubornoTSF::DoEditSessionBackspace(TfEditCookie ec, ITfContext *pContext
 }
 
 HRESULT SubornoTSF::DoEditSessionCancel(TfEditCookie ec, ITfContext *pContext) {
+  if (DropCompositionIfContextMismatch(pContext))
+    return S_OK;
   if (pComposition_) {
     ITfRange *pRange = nullptr;
     HRESULT hr = pComposition_->GetRange(&pRange);
     if (FAILED(hr) || !pRange) {
       if (pRange)
         pRange->Release();
-      return FAILED(hr) ? hr : E_UNEXPECTED;
+      const HRESULT failure = FAILED(hr) ? hr : E_UNEXPECTED;
+      ClearStateAfterFailedCommit(ec, pContext);
+      return failure;
     }
     hr = pRange->SetText(ec, 0, L"", 0);
     pRange->Release();
-    if (FAILED(hr))
+    if (FAILED(hr)) {
+      // The composing text could not be erased; end it as-is and
+      // clear the engine rather than leaving both stale.
+      ClearStateAfterFailedCommit(ec, pContext);
       return hr;
+    }
     EndComposition(ec, pContext);
   }
 
@@ -2164,17 +2662,21 @@ HRESULT SubornoTSF::DoEditSessionCancel(TfEditCookie ec, ITfContext *pContext) {
 
 HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext *pContext,
                                         bool showNextWordPredictions, bool appendSpace) {
+  // A composition from another context is dropped, not committed
+  // into this one; the append-space below still lands here.
+  DropCompositionIfContextMismatch(pContext);
   const std::string pendingRawKeys = engine_.RawKeys();
   std::string committedUtf8;
   if (!pendingRawKeys.empty()) {
     const auto candidates = engine_.BuildCandidates();
-    committedUtf8 =
-        candidates.empty() ? engine_.ConvertString(pendingRawKeys, true) : candidates.front();
+    committedUtf8 = candidates.empty() ? engine_.ConvertActiveComposition() : candidates.front();
 
     const HRESULT hr = pComposition_ ? SetCompositionText(ec, pContext, Utf8ToWide(committedUtf8))
                                      : DoEditSessionDirectUtf8(ec, pContext, committedUtf8);
-    if (FAILED(hr))
+    if (FAILED(hr)) {
+      ClearStateAfterFailedCommit(ec, pContext);
       return hr;
+    }
   }
 
   const auto upd = engine_.ProcessCommit();
@@ -2199,15 +2701,27 @@ HRESULT SubornoTSF::DoEditSessionCommit(TfEditCookie ec, ITfContext *pContext,
 
 HRESULT SubornoTSF::DoEditSessionCandidateSelect(TfEditCookie ec, ITfContext *pContext, size_t idx,
                                                  bool showNextWordPredictions, bool appendSpace) {
+  DropCompositionIfContextMismatch(pContext);
   const std::string rawKeys = engine_.RawKeys();
+  // Layout the keys were typed in; a settings reload mid-composition
+  // may already have moved GetSettings() to another layout.
+  const auto compositionLayout = engine_.CompositionLayout();
   std::string chosenUtf8;
   if (!rawKeys.empty()) {
     const auto candidates = engine_.BuildCandidates();
-    chosenUtf8 = idx < candidates.size() ? candidates[idx] : engine_.ConvertString(rawKeys, true);
+    if (idx >= candidates.size()) {
+      // Stale/raced index: no such candidate was displayed. Insert
+      // nothing, learn nothing, leave the composition untouched --
+      // never silently commit the primary conversion instead.
+      return S_OK;
+    }
+    chosenUtf8 = candidates[idx];
     const HRESULT hr = pComposition_ ? SetCompositionText(ec, pContext, Utf8ToWide(chosenUtf8))
                                      : DoEditSessionDirectUtf8(ec, pContext, chosenUtf8);
-    if (FAILED(hr))
+    if (FAILED(hr)) {
+      ClearStateAfterFailedCommit(ec, pContext);
       return hr;
+    }
   }
 
   const auto upd = engine_.SelectCandidate(idx);
@@ -2219,7 +2733,11 @@ HRESULT SubornoTSF::DoEditSessionCandidateSelect(TfEditCookie ec, ITfContext *pC
                                    : "candidate-select-bengali-unicode-inserted");
   FlushTsfDiagnostics();
   if (!rawKeys.empty() && !upd.committedUtf8.empty() && idx > 0) {
-    SettingsStore::SaveLearntChoice(rawKeys, upd.committedUtf8);
+    // Persist under the layout the choice was made in, scoped exactly
+    // as the engine recorded it in SelectCandidate: raw keys alone
+    // would promote this choice in every layout after a restart.
+    SettingsStore::SaveLearntChoice(
+        suborno::engine::LearntChoiceStorageKey(compositionLayout, rawKeys), upd.committedUtf8);
   }
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
@@ -2467,6 +2985,12 @@ void SubornoTSF::UninitFunctionProvider() {
 }
 
 bool SubornoTSF::InitLanguageBar() {
+  if (pLangBarButton_ != nullptr) {
+    // Re-activation without an intervening Deactivate: the existing
+    // button is already registered; overwriting the pointer would leak
+    // our reference and strand the old button with this owner.
+    return true;
+  }
   ITfLangBarItemMgr *pMgr = nullptr;
   if (FAILED(
           pThreadMgr_->QueryInterface(IID_ITfLangBarItemMgr, reinterpret_cast<void **>(&pMgr))) ||
@@ -2489,15 +3013,24 @@ bool SubornoTSF::InitLanguageBar() {
 }
 
 void SubornoTSF::UninitLanguageBar() {
-  if (!pLangBarButton_ || !pThreadMgr_)
+  if (!pLangBarButton_)
     return;
-  ITfLangBarItemMgr *pMgr = nullptr;
-  if (SUCCEEDED(
-          pThreadMgr_->QueryInterface(IID_ITfLangBarItemMgr, reinterpret_cast<void **>(&pMgr))) &&
-      pMgr) {
-    pMgr->RemoveItem(static_cast<ITfLangBarItem *>(pLangBarButton_));
-    pMgr->Release();
+  // Detach first: RemoveItem (and any click the shell delivers to a
+  // button it still holds afterwards) must never reach this owner once
+  // teardown has begun.
+  pLangBarButton_->DetachOwner();
+  if (pThreadMgr_) {
+    ITfLangBarItemMgr *pMgr = nullptr;
+    if (SUCCEEDED(
+            pThreadMgr_->QueryInterface(IID_ITfLangBarItemMgr, reinterpret_cast<void **>(&pMgr))) &&
+        pMgr) {
+      pMgr->RemoveItem(static_cast<ITfLangBarItem *>(pLangBarButton_));
+      pMgr->Release();
+    }
   }
+  // Released even when there is no thread manager to unregister from:
+  // the old early return leaked the button and left its owner pointer
+  // dangling at this (possibly soon destroyed) instance.
   pLangBarButton_->Release();
   pLangBarButton_ = nullptr;
 }

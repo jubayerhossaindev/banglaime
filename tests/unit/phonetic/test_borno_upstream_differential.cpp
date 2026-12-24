@@ -40,7 +40,7 @@
 // inline one under MSVC (LNK2005), even though ELF linkers accept the
 // strong+weak pair. The stub is included after the reference header so
 // the oracle's declaration comes first and this definition satisfies it,
-// instead of the oracle re-declaring an already-defined function
+// instead of the oracle redeclaring an already-defined function
 // (readability-redundant-declaration in the pinned oracle header, which
 // must not be edited).
 #include "AutoCorrectMap.hpp"

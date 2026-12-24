@@ -24,6 +24,8 @@ namespace suborno::app {
 namespace {
 
 constexpr wchar_t kLayoutEditorClassName[] = L"SubornoLayoutEditorWindow";
+constexpr int kLayoutLogicalWidth = 560;
+constexpr int kLayoutLogicalHeight = 450;
 constexpr int IDC_LE_TEST_INPUT = 6001;
 constexpr int IDC_LE_RULE_KEY = 6002;
 constexpr int IDC_LE_RULE_VAL = 6003;
@@ -338,6 +340,13 @@ RECT LayoutEditorWindow::FocusRect(int id) const {
 
 void LayoutEditorWindow::ActivateId(int id) {
   if (id == 1) {
+    // Release any press capture and clear pressed/hover before the
+    // hide: a hidden window cannot rely on receiving the button-up.
+    pressedId_ = 0;
+    hoverId_ = 0;
+    if (GetCapture() == hwnd_) {
+      ReleaseCapture();
+    }
     ShowWindow(hwnd_, SW_HIDE);
     return;
   }
@@ -353,6 +362,11 @@ void LayoutEditorWindow::ActivateId(int id) {
     return;
   }
   if (id == 21) {
+    pressedId_ = 0;
+    hoverId_ = 0;
+    if (GetCapture() == hwnd_) {
+      ReleaseCapture();
+    }
     if (controller_) {
       controller_->SetLayoutAndStyle(settings_.currentLayout, settings_.typingStyle);
     }
@@ -435,12 +449,29 @@ void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
     if (!hwnd_)
       return;
 
-    dpi_ = GetDpiForWindow(hwnd_);
-    if (dpi_ == 0)
-      dpi_ = 96;
-    width_ = draw::DpiScale(560, dpi_);
-    height_ = draw::DpiScale(450, dpi_);
+    RECT wa{.left = 0,
+            .top = 0,
+            .right = GetSystemMetrics(SM_CXSCREEN),
+            .bottom = GetSystemMetrics(SM_CYSCREEN)};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    // Cap the effective DPI so the fixed layout fits the work area
+    // whole instead of centering an oversized window off-screen.
+    dpi_ = draw::FitDpiForLogicalSize(GetDpiForWindow(hwnd_), kLayoutLogicalWidth,
+                                      kLayoutLogicalHeight, wa);
+    width_ = draw::DpiScale(kLayoutLogicalWidth, dpi_);
+    height_ = draw::DpiScale(kLayoutLogicalHeight, dpi_);
     RebuildFonts();
+    // Final fitted rect before child controls are placed from
+    // width_/height_, so they never layout against a pre-fit size.
+    RECT windowRect{.left = wa.left + ((wa.right - wa.left - width_) / 2),
+                    .top = wa.top + ((wa.bottom - wa.top - height_) / 2),
+                    .right = 0,
+                    .bottom = 0};
+    windowRect.right = windowRect.left + width_;
+    windowRect.bottom = windowRect.top + height_;
+    draw::FitRectToWorkArea(windowRect, wa);
+    width_ = windowRect.right - windowRect.left;
+    height_ = windowRect.bottom - windowRect.top;
 
     auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
     rcClose_ = {.left = width_ - s(38), .top = s(6), .right = width_ - s(6), .bottom = s(38)};
@@ -489,17 +520,31 @@ void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
                        .right = width_ - s(24),
                        .bottom = height_ - s(16)};
 
-    RECT wa{.left = 0,
-            .top = 0,
-            .right = GetSystemMetrics(SM_CXSCREEN),
-            .bottom = GetSystemMetrics(SM_CYSCREEN)};
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    const int x = wa.left + ((wa.right - wa.left - width_) / 2);
-    const int y = wa.top + ((wa.bottom - wa.top - height_) / 2);
-    SetWindowPos(hwnd_, nullptr, x, y, width_, height_, SWP_NOZORDER);
+    SetWindowPos(hwnd_, nullptr, windowRect.left, windowRect.top, width_, height_, SWP_NOZORDER);
     draw::ApplyRoundedWindowRegion(hwnd_, s(10));
+  } else {
+    // Existing window: a display change while hidden may have left it
+    // lost or clipped, and WM_DISPLAYCHANGE delivery to a hidden
+    // window is not something to rely on, so Show() is the recovery
+    // point. Refit through the DPI path only when under 99% of the
+    // rect lies inside the work areas; a still-visible position,
+    // including a multi-monitor straddle, is left exactly where the
+    // user put it. The DPI path moves with SWP_NOACTIVATE, so this
+    // adds no focus change beyond Show()'s own foreground/focus.
+    RECT current{};
+    if (GetWindowRect(hwnd_, &current) && !draw::RectMostlyVisibleOnWorkAreas(current)) {
+      WndProc(hwnd_, WM_DPICHANGED, MAKELPARAM(0, GetDpiForWindow(hwnd_)),
+              reinterpret_cast<LPARAM>(&current));
+    }
   }
 
+  // A press on Close/Use Layout activates (and hides) on button-down,
+  // so the matching button-up may never reach this window. The press
+  // path now captures the mouse and clears pressed/hover before the
+  // hide, but Show() stays the recovery point if a hide ever bypasses
+  // it, so pressed/hover is never painted stale on reopen.
+  pressedId_ = 0;
+  hoverId_ = 0;
   LoadEngineAndRules();
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   SetForegroundWindow(hwnd_);
@@ -765,53 +810,99 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
   case WM_ERASEBKGND:
     return 1;
   case WM_DPICHANGED: {
+    // No early return on unchanged DPI: the suggested rect still has
+    // to be applied, and dpi_ may hold a work-area-capped value below
+    // the system DPI that a larger monitor now allows in full.
     const UINT newDpi = HIWORD(wParam);
-    if (newDpi != 0 && newDpi != self->dpi_) {
-      self->dpi_ = newDpi;
-      self->width_ = draw::DpiScale(560, self->dpi_);
-      self->height_ = draw::DpiScale(450, self->dpi_);
-      self->RebuildFonts();
-      auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
-      self->rcClose_ = {
-          .left = self->width_ - s(38), .top = s(6), .right = self->width_ - s(6), .bottom = s(38)};
-      int px = s(22);
-      const int pillW = s(96);
-      const int pillH = s(30);
-      for (int i = 0; i < 5; ++i) {
-        self->rcLayoutPills_[i] = {
-            .left = px, .top = s(56), .right = px + pillW, .bottom = s(56) + pillH};
-        px += pillW + s(8);
+    const auto *suggested = reinterpret_cast<const RECT *>(lParam);
+    RECT current{};
+    GetWindowRect(hwnd, &current);
+    const RECT wa = draw::MonitorWorkAreaForRect((suggested != nullptr) ? *suggested : current);
+    self->dpi_ = draw::FitDpiForLogicalSize((newDpi != 0) ? newDpi : self->dpi_,
+                                            kLayoutLogicalWidth, kLayoutLogicalHeight, wa);
+    self->width_ = draw::DpiScale(kLayoutLogicalWidth, self->dpi_);
+    self->height_ = draw::DpiScale(kLayoutLogicalHeight, self->dpi_);
+    self->RebuildFonts();
+    const RECT rc = draw::DpiChangedWindowRect(hwnd, suggested, self->width_, self->height_);
+    self->width_ = rc.right - rc.left;
+    self->height_ = rc.bottom - rc.top;
+    auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
+    self->rcClose_ = {
+        .left = self->width_ - s(38), .top = s(6), .right = self->width_ - s(6), .bottom = s(38)};
+    int px = s(22);
+    const int pillW = s(96);
+    const int pillH = s(30);
+    for (int i = 0; i < 5; ++i) {
+      self->rcLayoutPills_[i] = {
+          .left = px, .top = s(56), .right = px + pillW, .bottom = s(56) + pillH};
+      px += pillW + s(8);
+    }
+    self->rcAddRuleBtn_ = {
+        .left = s(438), .top = s(296), .right = self->width_ - s(24), .bottom = s(326)};
+    self->rcUseLayoutBtn_ = {.left = self->width_ - s(172),
+                             .top = self->height_ - s(48),
+                             .right = self->width_ - s(24),
+                             .bottom = self->height_ - s(16)};
+    const auto place = [](HWND child, int x, int y, int w, int h, HFONT font) {
+      if (child) {
+        SetWindowPos(child, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
       }
-      self->rcAddRuleBtn_ = {
-          .left = s(438), .top = s(296), .right = self->width_ - s(24), .bottom = s(326)};
-      self->rcUseLayoutBtn_ = {.left = self->width_ - s(172),
-                               .top = self->height_ - s(48),
-                               .right = self->width_ - s(24),
-                               .bottom = self->height_ - s(16)};
-      const auto place = [](HWND child, int x, int y, int w, int h, HFONT font) {
-        if (child) {
-          SetWindowPos(child, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
-          SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
-        }
-      };
-      place(self->edtInput_, s(24), s(124), self->width_ - s(48), s(30), self->fontUi_);
-      place(self->lblRuleKey_, s(24), s(274), s(190), s(18), self->fontUi_);
-      place(self->edtRuleKey_, s(24), s(296), s(190), s(30), self->fontUi_);
-      place(self->lblRuleVal_, s(226), s(274), s(200), s(18), self->fontUi_);
-      place(self->edtRuleVal_, s(226), s(296), s(200), s(30), self->fontBangla_);
-      const auto *suggested = reinterpret_cast<const RECT *>(lParam);
-      if (suggested) {
-        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, self->width_, self->height_,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
-      } else {
-        SetWindowPos(hwnd, nullptr, 0, 0, self->width_, self->height_,
-                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-      }
-      draw::ApplyRoundedWindowRegion(hwnd, s(10));
-      InvalidateRect(hwnd, nullptr, TRUE);
+    };
+    place(self->edtInput_, s(24), s(124), self->width_ - s(48), s(30), self->fontUi_);
+    place(self->lblRuleKey_, s(24), s(274), s(190), s(18), self->fontUi_);
+    place(self->edtRuleKey_, s(24), s(296), s(190), s(30), self->fontUi_);
+    place(self->lblRuleVal_, s(226), s(274), s(200), s(18), self->fontUi_);
+    place(self->edtRuleVal_, s(226), s(296), s(200), s(30), self->fontBangla_);
+    SetWindowPos(hwnd, nullptr, rc.left, rc.top, self->width_, self->height_,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    draw::ApplyRoundedWindowRegion(hwnd, draw::DpiScale(10, self->dpi_));
+    InvalidateRect(hwnd, nullptr, TRUE);
+    return 0;
+  }
+  case WM_DISPLAYCHANGE: {
+    // Monitor unplugged/resolution changed: a window left lost or
+    // clipped outside every work area is refit through the same path
+    // as a DPI change (effective DPI re-capped, child controls
+    // re-placed, rect fitted into the nearest work area); a
+    // still-visible position, including a multi-monitor straddle, is
+    // left exactly as placed.
+    RECT current{};
+    if (GetWindowRect(hwnd, &current) && !draw::RectMostlyVisibleOnWorkAreas(current)) {
+      return WndProc(hwnd, WM_DPICHANGED, MAKELPARAM(0, GetDpiForWindow(hwnd)),
+                     reinterpret_cast<LPARAM>(&current));
     }
     return 0;
   }
+  case WM_CAPTURECHANGED:
+    // Capture was taken away (Alt+Tab, another window, system dialog):
+    // the matching WM_LBUTTONUP will never arrive here, so end any
+    // drag/pressed state now instead of sticking to the mouse. Hover
+    // clears too when another window took capture; our own
+    // ReleaseCapture in WM_LBUTTONUP reports no new capture window
+    // (lParam null) and the mouse is still over the button, so hover
+    // must survive that re-entry. No ReleaseCapture here: capture is
+    // already gone.
+    if (reinterpret_cast<HWND>(lParam) != hwnd) {
+      const bool hoverStale = lParam != 0 && self->hoverId_ != 0;
+      if (self->dragging_ || self->pressedId_ != 0 || hoverStale) {
+        self->dragging_ = false;
+        self->pressedId_ = 0;
+        if (hoverStale) {
+          self->hoverId_ = 0;
+        }
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
+    }
+    return 0;
+  case WM_CANCELMODE:
+    if (self->dragging_ || self->pressedId_ != 0 || self->hoverId_ != 0) {
+      self->dragging_ = false;
+      self->pressedId_ = 0;
+      self->hoverId_ = 0;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
   case WM_CTLCOLOREDIT: {
     HDC hdc = reinterpret_cast<HDC>(wParam);
     const auto &pal = suborno::tsf::GetThemePalette(self->settings_.theme);
@@ -896,6 +987,12 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
       self->pressedId_ = hitId;
       self->SetFocusId(hitId, false);
       InvalidateRect(hwnd, nullptr, FALSE);
+      // Capture before activating (activation timing is unchanged:
+      // still on button-down) so the matching button-up reaches this
+      // window even if released outside it, ending the pressed look.
+      // Close/Use Layout release capture again before hiding inside
+      // ActivateId. SetCapture does not move keyboard focus.
+      SetCapture(hwnd);
       self->ActivateId(hitId);
       return 0;
     }
@@ -909,16 +1006,21 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
     }
     return 0;
   }
-  case WM_LBUTTONUP:
-    if (self->dragging_) {
+  case WM_LBUTTONUP: {
+    // Snapshot and clear before ReleaseCapture: it synchronously
+    // sends WM_CAPTURECHANGED, whose reset must not eat this state.
+    const bool wasDragging = self->dragging_;
+    const bool wasPressed = self->pressedId_ != 0;
+    self->dragging_ = false;
+    self->pressedId_ = 0;
+    if (GetCapture() == hwnd) {
       ReleaseCapture();
-      self->dragging_ = false;
     }
-    if (self->pressedId_ != 0) {
-      self->pressedId_ = 0;
+    if (wasDragging || wasPressed) {
       InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;
+  }
   case WM_KEYDOWN:
     if (self->OnKeyDown(wParam)) {
       return 0;

@@ -7,9 +7,12 @@
 #include "RegKey.h"
 #include "SettingsTransaction.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <optional>
 #include <shlobj.h>
 #include <sstream>
@@ -207,14 +210,153 @@ bool SetLegacyLanguageBarEnabled(bool enabled) {
              SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
 }
 
-} // namespace
+constexpr wchar_t kRevisionValueName[] = L"SettingsRevision";
+constexpr wchar_t kPendingChoiceValueName[] = L"PendingEnglishChoice";
+constexpr wchar_t kPendingChoiceMutexName[] = L"Local\\SubornoIME_PendingEnglishChoice";
+// Pre-upgrade two-DWORD pending pair. Never honoured on read (it could
+// be torn, and by upgrade time any live choice is long stale); write and
+// clear delete it so it cannot linger as a second source of truth.
+constexpr wchar_t kLegacyPendingPidValueName[] = L"PendingEnglishPid";
+constexpr wchar_t kLegacyPendingTickValueName[] = L"PendingEnglishTick";
+constexpr wchar_t kWriterMutexName[] = L"Local\\SubornoIME_SettingsStoreWriter";
+constexpr wchar_t kLearntChoicesMutexName[] = L"Local\\SubornoIME_LearntChoicesWriter";
+// Far longer than a Save holds the mutex; only a stuck writer hits this.
+constexpr DWORD kWriterWaitMs = 5000;
+// Recent consistent Load/Save snapshots kept per process as merge baselines.
+constexpr std::size_t kMaxRememberedSnapshots = 8;
 
-SettingsState SettingsStore::Load() {
-  SettingsState st;
-  RegKey key;
-  if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) != ERROR_SUCCESS) {
-    return st;
+struct SnapshotCache {
+  std::mutex mutex;
+  std::vector<settings_detail::SettingsSnapshot> snapshots;
+};
+
+SnapshotCache &GetSnapshotCache() {
+  // Function-local static: initialized on first use, outside DllMain.
+  static SnapshotCache cache;
+  return cache;
+}
+
+void RememberSnapshot(const SettingsState &state, settings_detail::SettingsRevision revision,
+                      bool savedByThisProcess = false) {
+  SnapshotCache &cache = GetSnapshotCache();
+  const std::lock_guard<std::mutex> lock(cache.mutex);
+  for (auto it = cache.snapshots.begin(); it != cache.snapshots.end(); ++it) {
+    if (settings_detail::SettingsStatesEqual(it->state, state)) {
+      // A later Load of the same state must not erase the proof that
+      // this process saved it (rollback recognition), and a later Save
+      // of a previously loaded state must gain that proof.
+      savedByThisProcess = savedByThisProcess || it->savedByThisProcess;
+      cache.snapshots.erase(it);
+      break;
+    }
   }
+  cache.snapshots.push_back({state, revision, savedByThisProcess});
+  if (cache.snapshots.size() > kMaxRememberedSnapshots) {
+    cache.snapshots.erase(cache.snapshots.begin());
+  }
+}
+
+std::vector<settings_detail::SettingsSnapshot> SnapshotCacheCopy() {
+  SnapshotCache &cache = GetSnapshotCache();
+  const std::lock_guard<std::mutex> lock(cache.mutex);
+  return cache.snapshots;
+}
+
+// Missing value = settings written before the revision protocol existed (or
+// a fresh install); read as stable revision 0, with `exists` distinguishing
+// it from a published 0 so Save knows it still has to publish a revision.
+settings_detail::SettingsRevision ReadRevision(const RegKey &key, bool &exists) {
+  DWORD revision = 0;
+  exists = key.QueryDword(kRevisionValueName, revision) == ERROR_SUCCESS;
+  return exists ? revision : 0;
+}
+
+// Serializes Save (and the indicator apply) across threads and processes so
+// field writes and revision parity cannot interleave. The named mutex is
+// per logon session (Local\), matching the per-user registry key. If the
+// named mutex cannot be created at all (e.g. a sandboxed host process),
+// Save proceeds with only the in-process lock plus the revision protocol
+// rather than failing outright.
+class WriterLock {
+public:
+  // Defaults to the settings-registry writer; the learnt-choices store
+  // passes its own name + process mutex so the two never block (or
+  // deadlock against) each other.
+  explicit WriterLock(const wchar_t *mutexName = kWriterMutexName,
+                      std::mutex &processMutex = ProcessMutex())
+      : processLock_(processMutex) {
+    namedMutex_ = CreateMutexW(nullptr, FALSE, mutexName);
+    if (namedMutex_ == nullptr) {
+      return;
+    }
+    const DWORD wait = WaitForSingleObject(namedMutex_, kWriterWaitMs);
+    // WAIT_ABANDONED means the previous writer died holding the mutex; we
+    // own it now and Save's odd-revision handling repairs its partial state.
+    namedAcquired_ = (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED);
+    timedOut_ = (wait == WAIT_TIMEOUT);
+  }
+
+  ~WriterLock() {
+    if (namedMutex_ != nullptr) {
+      if (namedAcquired_) {
+        ReleaseMutex(namedMutex_);
+      }
+      CloseHandle(namedMutex_);
+    }
+  }
+
+  WriterLock(const WriterLock &) = delete;
+  WriterLock &operator=(const WriterLock &) = delete;
+
+  bool TimedOut() const {
+    return timedOut_;
+  }
+
+private:
+  static std::mutex &ProcessMutex() {
+    static std::mutex mutex;
+    return mutex;
+  }
+
+  std::unique_lock<std::mutex> processLock_;
+  HANDLE namedMutex_ = nullptr;
+  bool namedAcquired_ = false;
+  bool timedOut_ = false;
+};
+
+// Process-local half of the pending-choice lock, separate from the
+// settings writer mutex so a pending write/clear never queues behind a
+// full Save (and vice versa); the named mutex is the cross-process half.
+std::mutex &PendingChoiceProcessMutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
+// One packed pending token from the single REG_BINARY value, or nullopt
+// when absent/corrupt/foreign. Caller holds the pending lock for
+// write/clear; a plain read needs no lock because the record is one
+// registry value, never a pair that can tear.
+std::optional<settings_detail::PendingEnglishChoice> ReadPendingChoiceRaw(const RegKey &key) {
+  std::vector<unsigned char> bytes;
+  if (key.QueryBinary(kPendingChoiceValueName, bytes) != ERROR_SUCCESS ||
+      bytes.size() != sizeof(settings_detail::PendingEnglishChoiceWords)) {
+    return std::nullopt;
+  }
+  settings_detail::PendingEnglishChoiceWords words{};
+  std::memcpy(words.data(), bytes.data(), bytes.size());
+  return settings_detail::UnpackPendingEnglishChoice(words);
+}
+
+void DeleteLegacyPendingChoiceValues(const RegKey &key) {
+  RegDeleteValueW(key.Get(), kLegacyPendingPidValueName);
+  RegDeleteValueW(key.Get(), kLegacyPendingTickValueName);
+}
+
+// Reads every persisted SettingsState field once. Callers that need a
+// consistent snapshot wrap this in the revision protocol (Load); Save
+// calls it under the writer lock, where no other writer can interleave.
+SettingsState ReadSettingsState(const RegKey &key) {
+  SettingsState st;
 
   auto readBool = [&](const wchar_t *name, bool &target) {
     DWORD dw = 0;
@@ -310,50 +452,168 @@ SettingsState SettingsStore::Load() {
   return st;
 }
 
-void SettingsStore::WritePendingEnglishChoice(unsigned long processId) {
-  RegKey key;
-  if (key.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_WRITE) != ERROR_SUCCESS) {
-    return;
+// Defined below, after Save; the caller must already hold the writer lock.
+bool ApplyLanguageIndicatorSettingLocked(bool hide, bool force);
+
+} // namespace
+
+SettingsState SettingsStore::Load() {
+  const settings_detail::SettingsLoadResult result = settings_detail::LoadSettingsWithBoundedRetry(
+      []() -> std::optional<settings_detail::SettingsReadAttempt> {
+        RegKey key;
+        if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) != ERROR_SUCCESS) {
+          // No settings persisted yet: defaults, nothing to retry.
+          return std::nullopt;
+        }
+        settings_detail::SettingsReadAttempt attempt;
+        bool revisionExists = false;
+        attempt.revisionBefore = ReadRevision(key, revisionExists);
+        attempt.state = ReadSettingsState(key);
+        attempt.revisionAfter = ReadRevision(key, revisionExists);
+        return attempt;
+      },
+      []() { Sleep(1); });
+  if (result.consistentRevision.has_value()) {
+    // Only a proven-consistent snapshot may become a merge baseline; a
+    // bounded-fallback snapshot may be torn and must not poison merges.
+    RememberSnapshot(result.state, *result.consistentRevision);
   }
-  key.SetDword(L"PendingEnglishPid", static_cast<DWORD>(processId));
-  key.SetDword(L"PendingEnglishTick", static_cast<DWORD>(GetTickCount64()));
+  return result.state;
 }
 
-bool SettingsStore::ReadPendingEnglishChoice(unsigned long &processId, unsigned long &tickLow) {
+bool SettingsStore::WritePendingEnglishChoice(unsigned long processId) {
+  if (processId == 0) {
+    return false;
+  }
+  // Generation increment is a read-modify-write: serialize it across
+  // processes, and fail rather than write unlocked on lock timeout (an
+  // unlocked write could reuse a generation and make a later
+  // compare-and-swap clear remove the wrong choice).
+  WriterLock pendingLock(kPendingChoiceMutexName, PendingChoiceProcessMutex());
+  if (pendingLock.TimedOut()) {
+    return false;
+  }
+  RegKey key;
+  if (key.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
+    return false;
+  }
+  const auto current = ReadPendingChoiceRaw(key);
+  const PendingEnglishChoice choice{.processId = static_cast<std::uint32_t>(processId),
+                                    .tickLow = static_cast<std::uint32_t>(GetTickCount64()),
+                                    .generation = settings_detail::NextPendingEnglishGeneration(
+                                        current.has_value() ? current->generation : 0)};
+  const auto words = settings_detail::PackPendingEnglishChoice(choice);
+  std::vector<unsigned char> bytes(sizeof(words));
+  std::memcpy(bytes.data(), words.data(), bytes.size());
+  if (key.SetBinary(kPendingChoiceValueName, bytes) != ERROR_SUCCESS) {
+    return false;
+  }
+  DeleteLegacyPendingChoiceValues(key);
+  return true;
+}
+
+bool SettingsStore::ReadPendingEnglishChoice(PendingEnglishChoice &choice) {
   RegKey key;
   if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) != ERROR_SUCCESS) {
     return false;
   }
-  return key.QueryDword(L"PendingEnglishPid", processId) == ERROR_SUCCESS && processId != 0 &&
-         key.QueryDword(L"PendingEnglishTick", tickLow) == ERROR_SUCCESS;
+  const auto current = ReadPendingChoiceRaw(key);
+  if (!current.has_value()) {
+    return false;
+  }
+  choice = *current;
+  return true;
 }
 
-void SettingsStore::ClearPendingEnglishChoice() {
-  RegKey key;
-  if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_WRITE) != ERROR_SUCCESS) {
-    return;
+bool SettingsStore::ClearPendingEnglishChoice(const PendingEnglishChoice &expected) {
+  if (!settings_detail::IsValidPendingEnglishChoice(expected)) {
+    return false;
   }
-  key.SetDword(L"PendingEnglishPid", 0);
-  key.SetDword(L"PendingEnglishTick", 0);
+  // Compare-and-swap under the pending lock: remove the value only if it
+  // is still the exact token the caller resolved. A newer choice that
+  // landed after the caller's snapshot survives, and the caller sees
+  // false instead of silently erasing it (lost update).
+  WriterLock pendingLock(kPendingChoiceMutexName, PendingChoiceProcessMutex());
+  if (pendingLock.TimedOut()) {
+    return false;
+  }
+  RegKey key;
+  if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
+    return false;
+  }
+  const auto current = ReadPendingChoiceRaw(key);
+  if (!current.has_value() || !(*current == expected)) {
+    return false;
+  }
+  const LONG result = RegDeleteValueW(key.Get(), kPendingChoiceValueName);
+  if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND) {
+    return false;
+  }
+  DeleteLegacyPendingChoiceValues(key);
+  return true;
+}
+
+bool SettingsStore::EnsureSettingsRevisionSeeded(const SettingsState &state) {
+  // Save's skip rule is the seed rule (see SettingsStore.h): missing or
+  // odd revision always writes, stable-and-equal always skips.
+  return Save(state);
 }
 
 bool SettingsStore::Save(const SettingsState &stateIn) {
-  SettingsState state = stateIn;
-  ClampSettings(state);
+  SettingsState incoming = stateIn;
+  ClampSettings(incoming);
+
+  WriterLock writerLock;
+  if (writerLock.TimedOut()) {
+    // Another process has held the writer mutex far longer than a Save
+    // takes. Writing unlocked could interleave field writes and collide on
+    // revision parity, so fail this Save instead of corrupting the state.
+    return false;
+  }
 
   RegKey key;
   if (key.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
     return false;
   }
 
-  // Every value is written as one transaction: the previous values are
-  // captured first and restored on any failure, so a save that fails
-  // part-way never leaves a mix of old and new settings behind (BUG-027).
-  DWORD currentRevision = 0;
-  key.QueryDword(L"SettingsRevision", currentRevision);
-  const DWORD nextRevision = currentRevision == 0xFFFFFFFFu ? 1u : currentRevision + 1u;
+  // Re-read the persisted state under the writer lock: it may be newer than
+  // the snapshot the caller derived `incoming` from.
+  bool revisionExists = false;
+  const settings_detail::SettingsRevision revision = ReadRevision(key, revisionExists);
+  const SettingsState current = ReadSettingsState(key);
+
+  SettingsState merged =
+      settings_detail::ResolveSettingsMerge(SnapshotCacheCopy(), incoming, current, revision);
+  ClampSettings(merged);
+
+  if (settings_detail::ShouldSkipSettingsWrite(revisionExists, revision, merged, current)) {
+    // Nothing to persist (e.g. Save(Load()), or only fields another process
+    // already updated). Skip the field writes so the revision does not
+    // churn, but still apply the indicator choice: the persisted choice is
+    // `merged`, and Windows state may have drifted since it was saved.
+    RememberSnapshot(merged, revision, true);
+    return ApplyLanguageIndicatorSettingLocked(merged.hideLanguageIndicator, false);
+  }
+
+  // Save order is the torn-read contract: the odd begin revision is the
+  // first entry written, then every field, and the even end revision is
+  // published last, after the transaction below. Every value is written as
+  // one transaction: the previous values are captured first and restored
+  // on any failure, so a save that fails part-way never leaves a mix of
+  // old and new settings behind (BUG-027). The revision entry itself is
+  // never rolled back: restoring the pre-Save even revision would let a
+  // reader that started before this Save mistake its torn field reads for
+  // a consistent snapshot (same revision before and after). Instead the
+  // even end revision is always published once the odd begin is out, even
+  // after a field failure and rollback, so the revision only moves
+  // forward and no reader is left burning retries on an odd revision.
+  const settings_detail::SettingsRevision writeBegin =
+      settings_detail::SettingsRevisionWriteBegin(revision);
+  const settings_detail::SettingsRevision writeEnd =
+      settings_detail::SettingsRevisionWriteEnd(writeBegin);
+  const SettingsState &state = merged;
   const std::vector<SettingsEntry> entries = {
-      {.name = L"SettingsRevision", .value = nextRevision},
+      {.name = kRevisionValueName, .value = writeBegin},
       {.name = L"PhoneticCorrection", .value = state.phoneticAutoCorrect ? 1u : 0u},
       {.name = L"TypingStyle", .value = static_cast<DWORD>(state.typingStyle)},
       {.name = L"ImeEnabled", .value = state.imeEnabled ? 1u : 0u},
@@ -395,20 +655,66 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
       {.name = L"SelectCandidateWithNumbers", .value = state.selectCandidateWithNumbers ? 1u : 0u},
   };
 
-  if (!ApplySettingsTransaction<SettingsEntry, RegistryValueSnapshot>(
-          entries,
-          [&key](const SettingsEntry &entry, std::optional<RegistryValueSnapshot> &out) {
-            return SnapshotRegistryValue(key.Get(), entry, out);
-          },
-          [&key](const SettingsEntry &entry) {
-            if (const auto *dword = std::get_if<DWORD>(&entry.value)) {
-              return key.SetDword(entry.name, *dword) == ERROR_SUCCESS;
-            }
-            return key.SetString(entry.name, std::get<std::wstring>(entry.value)) == ERROR_SUCCESS;
-          },
-          [&key](const SettingsEntry &entry, const std::optional<RegistryValueSnapshot> &snapshot) {
-            return RestoreRegistryValue(key.Get(), entry, snapshot);
-          })) {
+  bool oddRevisionPublished = false;
+  bool rollbackOk = true;
+  const bool fieldsOk = ApplySettingsTransaction<SettingsEntry, RegistryValueSnapshot>(
+      entries,
+      [&key](const SettingsEntry &entry, std::optional<RegistryValueSnapshot> &out) {
+        return SnapshotRegistryValue(key.Get(), entry, out);
+      },
+      [&key, &oddRevisionPublished](const SettingsEntry &entry) {
+        bool ok = false;
+        if (const auto *dword = std::get_if<DWORD>(&entry.value)) {
+          ok = key.SetDword(entry.name, *dword) == ERROR_SUCCESS;
+        } else {
+          ok = key.SetString(entry.name, std::get<std::wstring>(entry.value)) == ERROR_SUCCESS;
+        }
+        if (ok && entry.name == kRevisionValueName) {
+          oddRevisionPublished = true;
+        }
+        return ok;
+      },
+      [&key, &rollbackOk](const SettingsEntry &entry,
+                          const std::optional<RegistryValueSnapshot> &snapshot) {
+        if (entry.name == kRevisionValueName) {
+          // Never restore the old revision (see above); the even end
+          // revision published below supersedes the odd begin.
+          return true;
+        }
+        const bool ok = RestoreRegistryValue(key.Get(), entry, snapshot);
+        rollbackOk = rollbackOk && ok;
+        return ok;
+      });
+
+  if (!oddRevisionPublished) {
+    // Snapshot capture failed before anything was written, or the odd
+    // begin revision itself could not be published and the transaction
+    // rolled back before touching any field. Nothing changed; do not
+    // publish an end revision for a write phase that never started.
+    return false;
+  }
+
+  // Always publish the even end revision once the odd begin is out, even
+  // after a field failure: leaving the revision odd would make every later
+  // Load burn its retries. On field failure the fields were rolled back to
+  // `current`, so the state under the new even revision is the old state;
+  // if the rollback itself partially failed the state is stable-but-mixed,
+  // `fieldsOk` reports the failure, and the next successful Save rewrites
+  // every field.
+  const bool endPublished = key.SetDword(kRevisionValueName, writeEnd) == ERROR_SUCCESS;
+  if (!fieldsOk) {
+    if (endPublished && rollbackOk) {
+      RememberSnapshot(current, writeEnd, true);
+    }
+    return false;
+  }
+  // Remember before the indicator apply: if the apply fails, the caller
+  // rolls back with Save(previousSettings), and ResolveSettingsMerge needs
+  // this exact-current snapshot to recognise that as a deliberate revert.
+  // If the end revision could not be published the persisted revision is
+  // the odd begin, so remember that instead.
+  RememberSnapshot(merged, endPublished ? writeEnd : writeBegin, true);
+  if (!endPublished) {
     return false;
   }
 
@@ -417,11 +723,25 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
   // persisted choice without extra wiring. The apply is a no-op when
   // Windows already matches, so frequent saves stay cheap. Reporting
   // failure lets callers roll back to the previous settings, which
-  // re-applies the previous indicator state.
-  return ApplyLanguageIndicatorSetting(state.hideLanguageIndicator);
+  // re-applies the previous indicator state. Still under the writer lock
+  // so concurrent Saves cannot apply indicator choices out of order.
+  return ApplyLanguageIndicatorSettingLocked(merged.hideLanguageIndicator, false);
 }
 
 bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide, bool force) {
+  // Serialized with Save so a startup force-apply cannot interleave with a
+  // concurrent Save's indicator apply and leave Windows matching the older
+  // persisted choice.
+  WriterLock writerLock;
+  if (writerLock.TimedOut()) {
+    return false;
+  }
+  return ApplyLanguageIndicatorSettingLocked(hide, force);
+}
+
+namespace {
+
+bool ApplyLanguageIndicatorSettingLocked(bool hide, bool force) {
   RegKey subornoKey;
   if (subornoKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) !=
       ERROR_SUCCESS) {
@@ -522,35 +842,42 @@ bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide, bool force) {
   if (langBarKey.Create(HKEY_CURRENT_USER, kLangBarRegKey, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
     return false;
   }
-  if (hasPreviousLegacy && !SetLegacyLanguageBarEnabled(previousLegacyEnabled != 0)) {
-    return false;
-  }
   if (previousShowStatusExisted != 0) {
     if (langBarKey.SetDword(L"ShowStatus", previousShowStatus) != ERROR_SUCCESS) {
       return false;
     }
-    if (hasPreviousLegacy && previousLegacyEnabled != 0) {
-      // The desktop bar is the visible surface again; refresh it live
-      // for the known ShowStatus values.
-      switch (previousShowStatus) {
-      case 0:
-        NotifyLangBarVisibility(TF_SFT_SHOWNORMAL);
-        break;
-      case kLangBarShowStatusHidden:
-        NotifyLangBarVisibility(TF_SFT_HIDDEN);
-        break;
-      case 4:
-        NotifyLangBarVisibility(TF_SFT_DESKBAND);
-        break;
-      default:
-        break;
-      }
+    // Live-refresh the restored surface for the known ShowStatus
+    // values, whatever the saved legacy-bar state was: registry state
+    // alone left the shell showing the old surface until sign-out.
+    // Notify runs before the SPI restore below, because
+    // ShowFloating can switch Windows back to the legacy desktop bar;
+    // the saved legacy value must be the final word.
+    switch (previousShowStatus) {
+    case 0:
+      NotifyLangBarVisibility(TF_SFT_SHOWNORMAL);
+      break;
+    case kLangBarShowStatusHidden:
+      NotifyLangBarVisibility(TF_SFT_HIDDEN);
+      break;
+    case 4:
+      NotifyLangBarVisibility(TF_SFT_DESKBAND);
+      break;
+    default:
+      break;
     }
   } else {
     const LONG deleted = RegDeleteValueW(langBarKey.Get(), L"ShowStatus");
     if (deleted != ERROR_SUCCESS && deleted != ERROR_FILE_NOT_FOUND) {
       return false;
     }
+    if (hasPreviousLegacy && previousLegacyEnabled != 0) {
+      // No saved ShowStatus and the legacy bar was on: refresh the
+      // floating surface live so it reappears without a sign-out.
+      NotifyLangBarVisibility(TF_SFT_SHOWNORMAL);
+    }
+  }
+  if (hasPreviousLegacy && !SetLegacyLanguageBarEnabled(previousLegacyEnabled != 0)) {
+    return false;
   }
 
   // Restored: drop the saved state so a later hide captures the
@@ -561,6 +888,8 @@ bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide, bool force) {
   return true;
 }
 
+} // namespace
+
 void SettingsStore::NotifySettingsChanged() {
   // RegisterWindowMessageW is intentionally called outside DllMain/loader lock.
   // Function-local static initialization is thread-safe under C++11 and later.
@@ -570,73 +899,240 @@ void SettingsStore::NotifySettingsChanged() {
   }
 }
 
-std::unordered_map<std::string, std::string> SettingsStore::LoadLearntChoices() {
-  std::unordered_map<std::string, std::string> out;
-  const std::wstring dir = GetUserSubornoDir();
-  if (dir.empty())
-    return out;
-  const std::filesystem::path path = std::filesystem::path(dir) / L"learnt_choices.tsv";
-  std::ifstream in(path, std::ios::binary);
-  if (!in.is_open())
-    return out;
-  std::string line;
-  while (std::getline(in, line)) {
-    const size_t tab = line.find('\t');
-    if (tab != std::string::npos && tab > 0 && tab + 1 < line.size()) {
-      out[line.substr(0, tab)] = line.substr(tab + 1);
+namespace {
+
+// Serializes learnt-choices read-modify-write across threads and
+// processes (every app hosting the TSF DLL can record a choice). A
+// separate mutex from the settings writer: the two stores are
+// independent and must not block each other. TimedOut() callers skip
+// their write instead of writing unlocked and lost-updating a peer.
+class LearntChoicesLock {
+public:
+  LearntChoicesLock() : lock_(kLearntChoicesMutexName, ProcessMutex()) {}
+  bool TimedOut() const {
+    return lock_.TimedOut();
+  }
+
+private:
+  static std::mutex &ProcessMutex() {
+    static std::mutex mutex;
+    return mutex;
+  }
+  WriterLock lock_;
+};
+
+std::filesystem::path LearntChoicesPath(const std::wstring &dir) {
+  return std::filesystem::path(dir) / L"learnt_choices.tsv";
+}
+
+// Caller must hold LearntChoicesLock. Bounded read: at most
+// kMaxLearntChoicesFileBytes are read, so a corrupt/huge file cannot
+// make activation allocate without limit; a truncated tail line is
+// dropped rather than parsed as a row.
+settings_detail::LearntChoicesMap LoadLearntChoicesLocked(const std::wstring &dir) {
+  std::ifstream in(LearntChoicesPath(dir), std::ios::binary);
+  if (!in.is_open()) {
+    return {};
+  }
+  std::string content(settings_detail::kMaxLearntChoicesFileBytes + 1, '\0');
+  in.read(content.data(), static_cast<std::streamsize>(content.size()));
+  content.resize(static_cast<std::size_t>(in.gcount()));
+  if (content.size() > settings_detail::kMaxLearntChoicesFileBytes) {
+    content.resize(settings_detail::kMaxLearntChoicesFileBytes);
+    const std::size_t lastNewline = content.rfind('\n');
+    content.resize(lastNewline == std::string::npos ? 0 : lastNewline + 1);
+  }
+  return settings_detail::ParseLearntChoicesTsv(content);
+}
+
+// Caller must hold LearntChoicesLock. Atomic replace: write a
+// per-process/thread temp file in the same directory, flush+close,
+// then MoveFileExW(REPLACE_EXISTING) over the store. A crash or a
+// concurrent reader therefore sees the old complete file or the new
+// complete file, never a truncated one. Replace can fail with a
+// sharing violation while another process has the store open for
+// reading (no FILE_SHARE_DELETE), so retry briefly; on final failure
+// the temp file is removed and the old store is left intact.
+bool WriteLearntChoicesLocked(const std::wstring &dir, const settings_detail::LearntChoicesMap &map,
+                              std::string_view priorityKey = {}) {
+  const std::string content = settings_detail::SerializeLearntChoicesTsv(map, priorityKey);
+  const std::filesystem::path path = LearntChoicesPath(dir);
+  std::filesystem::path tempPath = path;
+  tempPath += L".tmp." + std::to_wstring(GetCurrentProcessId()) + L"." +
+              std::to_wstring(GetCurrentThreadId());
+  {
+    std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+      return false;
+    }
+    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    out.flush();
+    if (!out.good()) {
+      out.close();
+      DeleteFileW(tempPath.c_str());
+      return false;
     }
   }
-  return out;
-}
-
-void SettingsStore::SaveLearntChoice(const std::string &rawKeysUtf8,
-                                     const std::string &chosenUtf8) {
-  if (rawKeysUtf8.empty() || chosenUtf8.empty())
-    return;
-  auto map = LoadLearntChoices();
-  map[rawKeysUtf8] = chosenUtf8;
-  const std::wstring dir = GetUserSubornoDir();
-  if (dir.empty())
-    return;
-  const std::filesystem::path path = std::filesystem::path(dir) / L"learnt_choices.tsv";
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  if (!out.is_open())
-    return;
-  for (const auto &[k, v] : map) {
-    out << k << '\t' << v << '\n';
+  for (int attempt = 0; attempt < 50; ++attempt) {
+    if (MoveFileExW(tempPath.c_str(), path.c_str(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE) {
+      return true;
+    }
+    const DWORD error = GetLastError();
+    if (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED) {
+      break;
+    }
+    Sleep(10);
   }
+  DeleteFileW(tempPath.c_str());
+  return false;
 }
 
-void SettingsStore::RemoveLearntChoice(const std::string &rawKeysUtf8) {
-  auto map = LoadLearntChoices();
-  if (map.erase(rawKeysUtf8) == 0) {
+} // namespace
+
+std::unordered_map<std::string, std::string> SettingsStore::LoadLearntChoices() {
+  const std::wstring dir = GetUserSubornoDir();
+  if (dir.empty()) {
+    return {};
+  }
+  // Under the writer lock so the read cannot race a replace on a
+  // filesystem/handle combination that would fail or tear; loads run
+  // at activation, not per keystroke. On timeout return empty rather
+  // than an unlocked possibly-torn snapshot: the next activation
+  // retries, and no choice is promoted from a corrupt read.
+  const LearntChoicesLock lock;
+  if (lock.TimedOut()) {
+    return {};
+  }
+  return LoadLearntChoicesLocked(dir);
+}
+
+void SettingsStore::SaveLearntChoice(const std::string &storageKeyUtf8,
+                                     const std::string &chosenUtf8) {
+  const auto parts = ParseLearntChoiceStorageKey(storageKeyUtf8);
+  if (!parts.has_value() || !settings_detail::IsPersistableLearntChoiceField(chosenUtf8)) {
+    // Refuse to write an unscoped row: keyed by raw keys alone it would
+    // be promoted in every layout after a restart. Callers build the
+    // key with LearntChoiceStorageKey(layout, rawKeys).
     return;
   }
   const std::wstring dir = GetUserSubornoDir();
   if (dir.empty()) {
     return;
   }
-  const std::filesystem::path path = std::filesystem::path(dir) / L"learnt_choices.tsv";
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  if (!out.is_open()) {
+  // Read-modify-write entirely under the lock: re-reading inside it is
+  // what prevents two processes recording different choices from
+  // lost-updating each other.
+  const LearntChoicesLock lock;
+  if (lock.TimedOut()) {
     return;
   }
-  for (const auto &[k, v] : map) {
-    out << k << '\t' << v << '\n';
+  auto map = LoadLearntChoicesLocked(dir);
+  // The scoped row supersedes any legacy unscoped row for the same raw
+  // keys, which would otherwise bind to whatever layout is active at
+  // the next load and could shadow or leak this choice.
+  map.erase(std::string(parts->rawKeys));
+  const std::string canonicalKey = LearntChoiceStorageKey(parts->layout, parts->rawKeys);
+  map[canonicalKey] = chosenUtf8;
+  WriteLearntChoicesLocked(dir, map, canonicalKey);
+}
+
+void SettingsStore::SaveLearntChoices(
+    const std::unordered_map<std::string, std::string> &choicesByStorageKey) {
+  settings_detail::LearntChoicesMap incoming;
+  for (const auto &[key, chosenUtf8] : choicesByStorageKey) {
+    const auto parts = ParseLearntChoiceStorageKey(key);
+    if (parts.has_value() && settings_detail::IsPersistableLearntChoiceField(chosenUtf8)) {
+      incoming[LearntChoiceStorageKey(parts->layout, parts->rawKeys)] = chosenUtf8;
+    }
   }
+  const std::wstring dir = GetUserSubornoDir();
+  if (dir.empty()) {
+    return;
+  }
+  const LearntChoicesLock lock;
+  if (lock.TimedOut()) {
+    return;
+  }
+  // Migration rewrite, but not a blind replace: the caller's snapshot
+  // may predate a choice another process just saved. Merge back any
+  // current row the rewrite does not supersede -- scoped rows absent
+  // from `incoming`, and legacy rows whose raw keys have no scoped row
+  // in `incoming` (not yet bound; dropping them would lose the
+  // choice). A legacy row superseded by an incoming scoped row is
+  // dropped, exactly as the migration intends.
+  auto merged = incoming;
+  for (const auto &[key, chosenUtf8] : LoadLearntChoicesLocked(dir)) {
+    if (merged.contains(key)) {
+      continue;
+    }
+    if (const auto parts = ParseLearntChoiceStorageKey(key); !parts.has_value()) {
+      bool superseded = false;
+      for (const auto &[incomingKey, incomingChosen] : incoming) {
+        const auto incomingParts = ParseLearntChoiceStorageKey(incomingKey);
+        if (incomingParts.has_value() && incomingParts->rawKeys == key) {
+          superseded = true;
+          break;
+        }
+      }
+      if (superseded) {
+        continue;
+      }
+    }
+    merged[key] = chosenUtf8;
+  }
+  WriteLearntChoicesLocked(dir, merged);
+}
+
+void SettingsStore::RemoveLearntChoice(const std::string &storageKeyUtf8) {
+  const std::wstring dir = GetUserSubornoDir();
+  if (dir.empty()) {
+    return;
+  }
+  // Prune is also read-modify-write under the same lock, so it cannot
+  // resurrect a row a peer just removed or drop a row a peer just saved.
+  const LearntChoicesLock lock;
+  if (lock.TimedOut()) {
+    return;
+  }
+  auto map = LoadLearntChoicesLocked(dir);
+  std::size_t erased = map.erase(storageKeyUtf8);
+  if (const auto parts = ParseLearntChoiceStorageKey(storageKeyUtf8); parts.has_value()) {
+    // Also drop the canonical spelling and any legacy unscoped row for
+    // the same raw keys, so a pruned choice cannot be resurrected from
+    // either on the next load.
+    erased += map.erase(LearntChoiceStorageKey(parts->layout, parts->rawKeys));
+    erased += map.erase(std::string(parts->rawKeys));
+  }
+  if (erased == 0) {
+    return;
+  }
+  WriteLearntChoicesLocked(dir, map);
 }
 
 void SettingsStore::ClearLearntWords() {
   const std::wstring dir = GetUserSubornoDir();
-  if (!dir.empty()) {
+  if (dir.empty()) {
+    return;
+  }
+  const LearntChoicesLock lock;
+  if (!lock.TimedOut()) {
     DeleteFileW((dir + L"\\learnt_words.tsv").c_str());
   }
 }
 
 void SettingsStore::ClearCandidateChoices() {
   const std::wstring dir = GetUserSubornoDir();
-  if (!dir.empty()) {
-    DeleteFileW((dir + L"\\learnt_choices.tsv").c_str());
+  if (dir.empty()) {
+    return;
+  }
+  // Delete-all under the same lock as Save/Remove, so a clear cannot
+  // interleave with a peer's read-modify-write and resurrect cleared
+  // rows (or be undone by one). Default-keep on uninstall is the
+  // installer's policy and is untouched here.
+  const LearntChoicesLock lock;
+  if (!lock.TimedOut()) {
+    DeleteFileW(LearntChoicesPath(dir).c_str());
   }
 }
 

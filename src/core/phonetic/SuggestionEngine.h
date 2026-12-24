@@ -65,13 +65,15 @@ public:
   void Finalize();
 
   // Best distinct outputs for the whole input, best first. At most
-  // maxResults are returned; the search expands at most maxExpansions
-  // paths so a pathological model cannot stall a keystroke.
+  // maxResults are returned (clamped to 1024); the search expands at
+  // most maxExpansions paths (clamped to 200000) so a pathological
+  // model or limit cannot stall a keystroke.
   std::vector<Suggestion> Decode(std::string_view input, std::size_t maxResults,
                                  std::size_t maxExpansions = 20000) const;
 
-  // Position-wise beam decode: at most beamWidth hypotheses survive at
-  // each input position (epsilon arcs are closed within a position).
+  // Position-wise beam decode: at most beamWidth hypotheses (clamped
+  // to 4096, results clamped to 1024) survive at each input position
+  // (epsilon arcs are closed within a position).
   // This is the keystroke path for large models, where exact Dijkstra
   // n-best is too slow; Decode remains the exact reference.
   std::vector<Suggestion> DecodeBeam(std::string_view input, std::size_t maxResults,
@@ -105,14 +107,16 @@ class SuggestionEngine {
 public:
   SuggestionEngine() = default;
 
-  // Lexicon TSV, one entry per line: roman<TAB>bangla[<TAB>frequency].
+  // Lexicon TSV (at most 64 MiB, at most 2M rows, at most 3 fields
+  // per line), one entry per line: roman<TAB>bangla[<TAB>frequency].
   // Blank lines and lines starting with '#' are ignored. Roman keys are
   // lower-cased and must be [a-z'-]{1,64}; Bangla text must be valid
   // UTF-8 without control characters. Returns false and keeps the
   // previous lexicon on any malformed line.
   bool LoadLexiconTsv(std::string_view tsv);
 
-  // Next-word TSV: previous<TAB>next<TAB>count for a bigram, or
+  // Next-word TSV (at most 64 MiB, at most 4M rows, at most 4 fields
+  // per line): previous<TAB>next<TAB>count for a bigram, or
   // previous2<TAB>previous<TAB>next<TAB>count for a trigram. Same
   // atomic-load and validation rules as the lexicon (words are Bangla
   // UTF-8). Loading replaces both bigram and trigram tables.
@@ -122,8 +126,10 @@ public:
   // frequencies, saturating). Returns false for an invalid entry.
   bool AddLexiconEntry(LexiconEntry entry);
 
-  // Words whose Roman key starts with the prefix, best first. An exact
-  // key match always ranks before longer completions of the same word.
+  // Words whose Roman key starts with the prefix, best first, at most
+  // maxResults of them (clamped to 1024; the same clamp applies to
+  // Correct and PredictNext). An exact key match always ranks before
+  // longer completions of the same word.
   std::vector<Suggestion> Complete(std::string_view romanPrefix, std::size_t maxResults) const;
 
   // Smart correction: exact matches first, then one-edit neighbours and
@@ -151,7 +157,8 @@ public:
   // LoadLexiconPack over a span keeps the caller's bytes alive (owner)
   // and answers Complete / Correct directly from them with no parse
   // step and no per-entry allocation. The string_view overload copies the bytes
-  // into owned storage first. Loads are atomic: a corrupt or
+  // into owned storage first. Packs over 128 MiB are refused before
+  // any copy or checksum scan. Loads are atomic: a corrupt or
   // truncated pack changes nothing.
   std::string SerializeLexiconPack() const;
   bool LoadLexiconPack(std::string_view pack);
@@ -199,7 +206,8 @@ private:
   static std::string MappedPoolString(const MappedLexicon &mapped, std::uint32_t poolIndex);
   static std::int64_t MappedWalk(const MappedLexicon &mapped, std::string_view roman);
   static void MappedTerminalSuggestions(const MappedLexicon &mapped, std::uint32_t node,
-                                        double bonus, std::vector<Suggestion> &results);
+                                        double bonus, std::vector<Suggestion> &results,
+                                        std::size_t maxResults);
   static std::vector<Suggestion> MappedComplete(const MappedLexicon &mapped,
                                                 const std::string &prefix, std::size_t maxResults);
   static std::vector<Suggestion> MappedCorrect(const MappedLexicon &mapped,

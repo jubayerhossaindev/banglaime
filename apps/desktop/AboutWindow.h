@@ -52,6 +52,12 @@ private:
   UINT dpi_ = 96;
   int width_ = 480;
   int height_ = 400;
+  // The license viewer is a separate resizable window that can sit on a
+  // different monitor than the About window, so it owns its DPI/font;
+  // sharing dpi_/fontSmall_ let a viewer DPI change corrupt About's
+  // size and fonts.
+  UINT viewerDpi_ = 96;
+  HFONT viewerFont_ = nullptr;
 
   HFONT fontTitle_ = nullptr;
   HFONT fontBig_ = nullptr;

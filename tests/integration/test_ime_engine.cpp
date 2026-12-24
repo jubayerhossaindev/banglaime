@@ -94,6 +94,48 @@ SUBORNO_TEST(ImeEngine, SafeSwitchingAndCtrlAltBToggleWithoutTextLoss) {
   EXPECT_TRUE(ime.GetSettings().imeEnabled);
 }
 
+SUBORNO_TEST(ImeEngine, SwitchToLayoutRejectsUnknownLayout) {
+  ImeEngine ime;
+  ime.ProcessChar('a');
+  ime.ProcessChar('m');
+  ime.ProcessChar('i');
+  EXPECT_TRUE(ime.IsComposing());
+
+  // 0 and 4 are retired numbers, 7/99/255 were never layouts. None may
+  // become the current layout, and rejecting one must not commit or drop
+  // the composition in progress.
+  for (const int raw : {0, 4, 7, 99, 255}) {
+    const auto rejected = ime.SwitchToLayout(
+        static_cast<LayoutId>(raw)); // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+    EXPECT_FALSE(rejected.handled);
+    EXPECT_TRUE(rejected.committedUtf8.empty());
+    EXPECT_TRUE(rejected.composing);
+    EXPECT_EQ(ime.GetSettings().currentLayout, LayoutId::BornoPhonetic);
+    EXPECT_TRUE(ime.IsComposing());
+    EXPECT_EQ(ime.RawKeys(), "ami");
+  }
+
+  // The preserved composition still commits on the next valid switch.
+  const auto sw = ime.SwitchToLayout(LayoutId::AvroPhonetic);
+  EXPECT_TRUE(sw.handled);
+  EXPECT_EQ(sw.committedUtf8, "আমি");
+  EXPECT_EQ(ime.GetSettings().currentLayout, LayoutId::AvroPhonetic);
+  EXPECT_FALSE(ime.IsComposing());
+
+  // A known layout outside the cycle list is an explicit choice: it
+  // switches and is enabled, so currentLayout stays in enabledLayouts
+  // (the invariant ClampSettings enforces on save/load).
+  SettingsState st;
+  st.currentLayout = LayoutId::BornoPhonetic;
+  st.enabledLayouts = {LayoutId::BornoPhonetic};
+  ime.SetSettings(st);
+  const auto explicitSwitch = ime.SwitchToLayout(LayoutId::Probhat);
+  EXPECT_TRUE(explicitSwitch.handled);
+  EXPECT_EQ(ime.GetSettings().currentLayout, LayoutId::Probhat);
+  EXPECT_EQ(ime.GetSettings().enabledLayouts.size(), 2U);
+  EXPECT_EQ(ime.GetSettings().enabledLayouts[1], LayoutId::Probhat);
+}
+
 SUBORNO_TEST(ImeEngine, CandidateGenerationAndSelection) {
   ImeEngine ime;
   EXPECT_TRUE(
@@ -111,6 +153,181 @@ SUBORNO_TEST(ImeEngine, CandidateGenerationAndSelection) {
   const auto sel = ime.SelectCandidate(1);
   EXPECT_EQ(sel.committedUtf8, "ওইফি");
   EXPECT_FALSE(ime.IsComposing());
+}
+
+SUBORNO_TEST(ImeEngine, SettingsChangeDoesNotReinterpretActiveComposition) {
+  // Layout: "ami" typed as Borno phonetic keeps meaning আমি even when a
+  // settings reload (Top Bar / Settings window / registry watcher) makes
+  // National current mid-composition. The new layout applies to the
+  // *next* composition only, as the TSF settings-watcher comment states.
+  ImeEngine ime;
+  for (const char c : std::string("ami")) {
+    ime.ProcessChar(c);
+  }
+  EXPECT_EQ(ime.BuildCandidates().front(), "আমি");
+  SettingsState changed = ime.GetSettings();
+  changed.currentLayout = LayoutId::National;
+  ime.SetSettings(changed);
+  EXPECT_EQ(ime.GetSettings().currentLayout, LayoutId::National);
+  EXPECT_EQ(ime.BuildCandidates().front(), "আমি");
+  const auto committed = ime.ProcessCommit();
+  EXPECT_EQ(committed.committedUtf8, "আমি");
+  // The next composition does use the new layout.
+  for (const char c : std::string("ami")) {
+    ime.ProcessChar(c);
+  }
+  EXPECT_EQ(ime.BuildCandidates().front(), ime.ConvertString("ami", true));
+  EXPECT_TRUE(ime.BuildCandidates().front() != "আমি");
+  ime.ProcessCancel();
+
+  // Typing style: National Traditional "dj" is কি; flipping to Normal
+  // mid-composition (where the same keys read িক) must not rewrite it.
+  SettingsState national;
+  national.currentLayout = LayoutId::National;
+  national.typingStyle = TypingStyle::Traditional;
+  ime.SetSettings(national);
+  ime.ProcessChar('d');
+  const auto traditional = ime.ProcessChar('j');
+  EXPECT_EQ(traditional.composedUtf8, "কি");
+  national.typingStyle = TypingStyle::Normal;
+  ime.SetSettings(national);
+  EXPECT_EQ(ime.BuildCandidates().front(), "কি");
+  EXPECT_EQ(ime.ProcessCommit().committedUtf8, "কি");
+
+  // Phonetic auto-correct: turning it off mid-composition must not drop
+  // the displayed auto-correct primary for the word already typed.
+  ImeEngine phonetic;
+  EXPECT_TRUE(
+      phonetic.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
+  for (const char c : std::string("wifi")) {
+    phonetic.ProcessChar(c);
+  }
+  EXPECT_EQ(phonetic.BuildCandidates().front(), "ওয়াইফাই");
+  SettingsState noAutoCorrect = phonetic.GetSettings();
+  noAutoCorrect.phoneticAutoCorrect = false;
+  phonetic.SetSettings(noAutoCorrect);
+  EXPECT_EQ(phonetic.BuildCandidates().front(), "ওয়াইফাই");
+  EXPECT_EQ(phonetic.ProcessCommit().committedUtf8, "ওয়াইফাই");
+
+  // A candidate picked after a mid-composition layout change is learnt
+  // under the layout the keys were typed in, not the new one.
+  ImeEngine learnt;
+  EXPECT_TRUE(
+      learnt.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
+  for (const char c : std::string("wifi")) {
+    learnt.ProcessChar(c);
+  }
+  SettingsState avro = learnt.GetSettings();
+  avro.currentLayout = LayoutId::AvroPhonetic;
+  learnt.SetSettings(avro);
+  const auto picked = learnt.SelectCandidate(1);
+  EXPECT_EQ(picked.committedUtf8, "ওইফি");
+  EXPECT_TRUE(
+      learnt.LearntChoices().contains(LearntChoiceStorageKey(LayoutId::BornoPhonetic, "wifi")));
+  EXPECT_FALSE(
+      learnt.LearntChoices().contains(LearntChoiceStorageKey(LayoutId::AvroPhonetic, "wifi")));
+}
+
+SUBORNO_TEST(ImeEngine, SelectCandidateOutOfRangeIsNoOp) {
+  ImeEngine ime;
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
+  for (const char c : std::string("wifi")) {
+    ime.ProcessChar(c);
+  }
+  const auto candidates = ime.BuildCandidates();
+  EXPECT_EQ(candidates.size(), 3U);
+
+  // Boundary, far-past-the-end and wrapped-around indices alike: no
+  // silent primary commit, no learnt choice, composition untouched.
+  for (const std::size_t index :
+       {candidates.size(), candidates.size() + 1, std::size_t{99}, static_cast<std::size_t>(-1)}) {
+    const auto rejected = ime.SelectCandidate(index);
+    EXPECT_FALSE(rejected.handled);
+    EXPECT_TRUE(rejected.committedUtf8.empty());
+    EXPECT_TRUE(rejected.composing);
+    EXPECT_EQ(rejected.composedUtf8, candidates.front());
+    EXPECT_EQ(rejected.candidatesUtf8, candidates);
+    EXPECT_TRUE(ime.IsComposing());
+    EXPECT_EQ(ime.RawKeys(), "wifi");
+    EXPECT_TRUE(ime.LearntChoices().empty());
+    EXPECT_TRUE(ime.LastCommittedWord().empty());
+  }
+
+  // A valid index afterwards still selects and learns exactly as before.
+  const auto picked = ime.SelectCandidate(1);
+  EXPECT_TRUE(picked.handled);
+  EXPECT_EQ(picked.committedUtf8, "ওইফি");
+  EXPECT_FALSE(ime.IsComposing());
+  EXPECT_EQ(ime.LearntChoices().at(LearntChoiceStorageKey(LayoutId::BornoPhonetic, "wifi")),
+            "ওইফি");
+
+  // No composition at all: still a plain no-op.
+  const auto idle = ime.SelectCandidate(0);
+  EXPECT_FALSE(idle.handled);
+  EXPECT_TRUE(idle.committedUtf8.empty());
+}
+
+SUBORNO_TEST(ImeEngine, SwitchToggleCycleCommitDisplayedLearntCandidate) {
+  // The learnt choice is what the candidate window displays first for
+  // "wifi" (ওইফি), ahead of the auto-correct primary (ওয়াইফাই).
+  // Ending the composition by switching layout, toggling the IME or
+  // cycling layouts must commit that displayed candidate, exactly like
+  // ProcessCommit does -- never silently substitute the primary.
+  const auto typeLearntWifi = [](ImeEngine &ime) {
+    EXPECT_TRUE(
+        ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
+    for (const char c : std::string("wifi")) {
+      ime.ProcessChar(c);
+    }
+    EXPECT_EQ(ime.SelectCandidate(1).committedUtf8, "ওইফি");
+    for (const char c : std::string("wifi")) {
+      ime.ProcessChar(c);
+    }
+    EXPECT_EQ(ime.BuildCandidates().front(), "ওইফি");
+    EXPECT_EQ(ime.ConvertString("wifi", true), "ওয়াইফাই");
+  };
+
+  ImeEngine switched;
+  typeLearntWifi(switched);
+  const auto sw = switched.SwitchToLayout(LayoutId::AvroPhonetic);
+  EXPECT_TRUE(sw.handled);
+  EXPECT_EQ(sw.committedUtf8, "ওইফি");
+  EXPECT_EQ(switched.LastCommittedWord(), "ওইফি");
+  EXPECT_FALSE(switched.IsComposing());
+  EXPECT_EQ(switched.GetSettings().currentLayout, LayoutId::AvroPhonetic);
+
+  ImeEngine toggled;
+  typeLearntWifi(toggled);
+  const auto tog = toggled.ToggleImeEnabled();
+  EXPECT_TRUE(tog.handled);
+  EXPECT_EQ(tog.committedUtf8, "ওইফি");
+  EXPECT_EQ(toggled.LastCommittedWord(), "ওইফি");
+  EXPECT_FALSE(toggled.IsComposing());
+  EXPECT_FALSE(toggled.GetSettings().imeEnabled);
+
+  ImeEngine cycled;
+  typeLearntWifi(cycled);
+  const auto cyc = cycled.CycleEnabledLayout();
+  EXPECT_TRUE(cyc.handled);
+  EXPECT_EQ(cyc.committedUtf8, "ওইফি");
+  EXPECT_EQ(cycled.LastCommittedWord(), "ওইফি");
+  EXPECT_FALSE(cycled.IsComposing());
+  EXPECT_EQ(cycled.GetSettings().currentLayout, LayoutId::AvroPhonetic);
+
+  // Same guarantee when a settings reload moved the current layout
+  // mid-composition: the snapshot's displayed learnt candidate is
+  // still the text the switch commits.
+  ImeEngine reloaded;
+  typeLearntWifi(reloaded);
+  SettingsState changed = reloaded.GetSettings();
+  changed.currentLayout = LayoutId::National;
+  reloaded.SetSettings(changed);
+  EXPECT_EQ(reloaded.BuildCandidates().front(), "ওইফি");
+  const auto afterReload = reloaded.SwitchToLayout(LayoutId::Probhat);
+  EXPECT_TRUE(afterReload.handled);
+  EXPECT_EQ(afterReload.committedUtf8, "ওইফি");
+  EXPECT_EQ(reloaded.GetSettings().currentLayout, LayoutId::Probhat);
 }
 
 SUBORNO_TEST(ImeEngine, PerformanceMeasurement) {
@@ -173,10 +390,24 @@ SUBORNO_TEST(ImeEngine, CandidateChoiceLearningAndNextWordPrediction) {
 SUBORNO_TEST(ImeEngine, PruneLearntChoicesConflictingWithDictionary) {
   ImeEngine ime;
   ime.Dictionary().SetEntry("zqvrule", "পরীক্ষা-সংশোধিত");
-  ime.SetLearntChoices({{"zqvrule", "পরীক্ষা"}, {"otherkey", "অন্য"}});
-  const auto removed = ime.PruneLearntChoicesConflictingWithDictionary();
-  EXPECT_EQ(removed.size(), 1U);
-  EXPECT_EQ(removed[0], "zqvrule");
+  // The same raw keys learnt in both phonetic layouts and in a fixed
+  // layout, plus a legacy unscoped row (bound to Borno at load). The
+  // dictionary only feeds the phonetic layouts, so exactly the two
+  // phonetic rows are pruned, returned as scoped storage keys for
+  // persistence to delete; the fixed layout's choice survives.
+  ime.SetLearntChoices({
+      {"layout=1:zqvrule", "পরীক্ষা"},
+      {"layout=3:zqvrule", "পরীক্ষা"},
+      {"layout=5:zqvrule", "পরীক্ষা"},
+      {"otherkey", "অন্য"},
+  });
+  auto removed = ime.PruneLearntChoicesConflictingWithDictionary();
+  std::ranges::sort(removed);
+  EXPECT_EQ(removed.size(), 2U);
+  EXPECT_EQ(removed[0], "layout=1:zqvrule");
+  EXPECT_EQ(removed[1], "layout=3:zqvrule");
+  EXPECT_TRUE(ime.LearntChoices().contains("layout=5:zqvrule"));
+  EXPECT_TRUE(ime.LearntChoices().contains("layout=1:otherkey"));
   for (const char c : std::string("zqvrule")) {
     ime.ProcessChar(c);
   }
@@ -184,6 +415,178 @@ SUBORNO_TEST(ImeEngine, PruneLearntChoicesConflictingWithDictionary) {
   EXPECT_TRUE(!cands.empty());
   EXPECT_EQ(cands[0], "পরীক্ষা-সংশোধিত");
   ime.ProcessCancel();
+
+  ime.SwitchToLayout(LayoutId::National);
+  for (const char c : std::string("zqvrule")) {
+    ime.ProcessChar(c);
+  }
+  EXPECT_EQ(ime.BuildCandidates()[0], "পরীক্ষা");
+  ime.ProcessCancel();
+}
+
+SUBORNO_TEST(ImeEngine, LearntChoiceIsolatedPerLayout) {
+  ImeEngine ime;
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
+  const auto typeWifi = [&ime] {
+    for (const char c : std::string("wifi")) {
+      ime.ProcessChar(c);
+    }
+    return ime.BuildCandidates();
+  };
+
+  // Learn 'wifi' -> direct transliteration in the default Borno layout.
+  EXPECT_EQ(ime.GetSettings().currentLayout, LayoutId::BornoPhonetic);
+  typeWifi();
+  EXPECT_EQ(ime.SelectCandidate(1).committedUtf8, "ওইফি");
+  EXPECT_TRUE(typeWifi()[0] == "ওইফি");
+  ime.ProcessCancel();
+  // Recorded under a layout-scoped storage key, never the raw keys.
+  EXPECT_TRUE(ime.LearntChoices().contains("layout=1:wifi"));
+  EXPECT_FALSE(ime.LearntChoices().contains("wifi"));
+
+  // The Borno choice must not leak into Avro: Avro keeps its own primary first.
+  ime.SwitchToLayout(LayoutId::AvroPhonetic);
+  const auto avroCands = typeWifi();
+  EXPECT_EQ(avroCands[0], ime.ConvertString("wifi"));
+  EXPECT_TRUE(avroCands[0] != "ওইফি");
+  ime.ProcessCancel();
+
+  // Nor into a fixed layout, where the same raw keys are unrelated text.
+  ime.SwitchToLayout(LayoutId::National);
+  const auto nationalCands = typeWifi();
+  EXPECT_EQ(nationalCands[0], ime.ConvertString("wifi"));
+  EXPECT_TRUE(std::ranges::find(nationalCands, "ওইফি") == nationalCands.end());
+  ime.ProcessCancel();
+
+  // Learning a different choice for the same keys in Avro leaves Borno
+  // untouched, and each layout still promotes only its own choice.
+  ime.SwitchToLayout(LayoutId::AvroPhonetic);
+  const auto avroAgain = typeWifi();
+  const auto rawIt = std::ranges::find(avroAgain, "wifi");
+  EXPECT_TRUE(rawIt != avroAgain.end());
+  EXPECT_EQ(ime.SelectCandidate(static_cast<std::size_t>(rawIt - avroAgain.begin())).committedUtf8,
+            "wifi");
+  EXPECT_TRUE(typeWifi()[0] == "wifi");
+  ime.ProcessCancel();
+  EXPECT_EQ(ime.LearntChoices().size(), 2U);
+  EXPECT_TRUE(ime.LearntChoices().contains("layout=3:wifi"));
+
+  ime.SwitchToLayout(LayoutId::BornoPhonetic);
+  EXPECT_TRUE(typeWifi()[0] == "ওইফি");
+  ime.ProcessCancel();
+}
+
+SUBORNO_TEST(ImeEngine, LearntChoiceKeysRoundTripScopedAndLegacyBindsToLoadLayout) {
+  ImeEngine ime;
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
+  const auto typeWifi = [&ime] {
+    for (const char c : std::string("wifi")) {
+      ime.ProcessChar(c);
+    }
+    return ime.BuildCandidates();
+  };
+
+  // Legacy unscoped keys bind to the layout active at load (Borno here)...
+  ime.SetLearntChoices({{"wifi", "ওইফি"}});
+  EXPECT_TRUE(ime.LearntChoices().contains("layout=1:wifi"));
+  EXPECT_TRUE(typeWifi()[0] == "ওইফি");
+  ime.ProcessCancel();
+  ime.SwitchToLayout(LayoutId::AvroPhonetic);
+  EXPECT_TRUE(typeWifi()[0] != "ওইফি");
+  ime.ProcessCancel();
+
+  // ...while scoped keys from LearntChoices() keep their layout even when
+  // loaded into an engine whose current layout is a different one. This
+  // is the persistence round trip: store LearntChoices() verbatim, load
+  // them back with SetLearntChoices().
+  const auto saved = ime.LearntChoices();
+  ImeEngine restored;
+  EXPECT_TRUE(
+      restored.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
+  restored.SwitchToLayout(LayoutId::AvroPhonetic);
+  restored.SetLearntChoices(saved);
+  for (const char c : std::string("wifi")) {
+    restored.ProcessChar(c);
+  }
+  EXPECT_TRUE(restored.BuildCandidates()[0] != "ওইফি");
+  restored.ProcessCancel();
+  restored.SwitchToLayout(LayoutId::BornoPhonetic);
+  for (const char c : std::string("wifi")) {
+    restored.ProcessChar(c);
+  }
+  EXPECT_TRUE(restored.BuildCandidates()[0] == "ওইফি");
+  restored.ProcessCancel();
+
+  // An explicit legacy binding layout wins over the engine's current
+  // layout: the TSF layer loads choices before settings, so it passes
+  // the layout the activation will start in.
+  ImeEngine bound;
+  EXPECT_TRUE(
+      bound.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
+  EXPECT_EQ(bound.GetSettings().currentLayout, LayoutId::BornoPhonetic);
+  bound.SetLearntChoices({{"wifi", "ওইফি"}}, LayoutId::AvroPhonetic);
+  EXPECT_TRUE(bound.LearntChoices().contains("layout=3:wifi"));
+  for (const char c : std::string("wifi")) {
+    bound.ProcessChar(c);
+  }
+  EXPECT_TRUE(bound.BuildCandidates()[0] != "ওইফি");
+  bound.ProcessCancel();
+  bound.SwitchToLayout(LayoutId::AvroPhonetic);
+  for (const char c : std::string("wifi")) {
+    bound.ProcessChar(c);
+  }
+  EXPECT_TRUE(bound.BuildCandidates()[0] == "ওইফি");
+  bound.ProcessCancel();
+
+  // A scoped row beats a legacy row bound to the same layout and keys,
+  // regardless of hash iteration order, and non-canonical scoped keys
+  // are canonicalised to the one spelling persistence writes.
+  ImeEngine precedence;
+  precedence.SetLearntChoices({
+      {"wifi", "legacy-choice"},
+      {"layout=01:wifi", "scoped-choice"},
+  });
+  EXPECT_EQ(precedence.LearntChoices().size(), 1U);
+  EXPECT_EQ(precedence.LearntChoices().at("layout=1:wifi"), "scoped-choice");
+}
+
+SUBORNO_TEST(ImeEngine, LearntChoiceStorageKeyBuildAndParse) {
+  for (const LayoutId layout : {
+           LayoutId::BornoPhonetic,
+           LayoutId::Khipro,
+           LayoutId::AvroPhonetic,
+           LayoutId::National,
+           LayoutId::Probhat,
+       }) {
+    const std::string key = LearntChoiceStorageKey(layout, "wifi");
+    const auto parts = ParseLearntChoiceStorageKey(key);
+    EXPECT_TRUE(parts.has_value() && parts->layout == layout && parts->rawKeys == "wifi");
+  }
+  EXPECT_EQ(LearntChoiceStorageKey(LayoutId::BornoPhonetic, "wifi"), "layout=1:wifi");
+  // Raw keys may themselves contain the separator spelling; only the
+  // first colon splits layout from raw keys.
+  const auto nested = ParseLearntChoiceStorageKey("layout=3:layout=1:wifi");
+  EXPECT_TRUE(nested.has_value() && nested->layout == LayoutId::AvroPhonetic &&
+              nested->rawKeys == "layout=1:wifi");
+
+  // Legacy unscoped keys and scoped-looking keys naming a retired or
+  // unknown layout are not storage keys.
+  for (const std::string_view bad : {
+           "wifi",
+           "",
+           "layout=:wifi",
+           "layout=1:",
+           "layout=x:wifi",
+           "layout=0:wifi",
+           "layout=4:wifi",
+           "layout=99:wifi",
+           "layout=999999999999:wifi",
+           "layout=1wifi",
+       }) {
+    EXPECT_FALSE(ParseLearntChoiceStorageKey(bad).has_value());
+  }
 }
 
 SUBORNO_TEST(ImeEngine, UiSettingsClampingAndHelpers) {
@@ -432,7 +835,7 @@ SUBORNO_TEST(ImeEngine, SuggestionCandidatesBelowRuleConversion) {
   const std::string nextWord = "আমি\tবাংলা\t50\nআমি\tভালো\t30\n";
   EXPECT_TRUE(ime.LoadSuggestionData(lexicon, nextWord));
   EXPECT_TRUE(ime.HasSuggestionData());
-  EXPECT_TRUE(ime.Wfst().IsTrained());
+  EXPECT_TRUE(ime.Wfst()->IsTrained());
 
   // The rule conversion keeps rank 1 (no silent autocorrect); the
   // suggestion layer only fills the slots below it.
@@ -496,5 +899,83 @@ SUBORNO_TEST(ImeEngine, SuggestionPackLoadTrainsWfstInBackground) {
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
   EXPECT_TRUE(ime.WfstReady());
-  EXPECT_TRUE(ime.Wfst().IsTrained());
+  EXPECT_TRUE(ime.Wfst()->IsTrained());
+}
+
+namespace {
+
+// A pack large enough that background WFST training is still running
+// when the caller immediately reloads or destroys the engine.
+std::shared_ptr<const std::string> LargeLexiconPack(std::size_t entries) {
+  std::string lexicon;
+  for (std::size_t i = 0; i < entries; ++i) {
+    std::string roman = "shobdo";
+    for (std::size_t n = i; n > 0; n /= 26) {
+      roman.push_back(static_cast<char>('a' + (n % 26)));
+    }
+    lexicon += roman + "\tবাংলা\t10\n";
+  }
+  SuggestionEngine packer;
+  EXPECT_TRUE(packer.LoadLexiconTsv(lexicon));
+  return std::make_shared<const std::string>(packer.SerializeLexiconPack());
+}
+
+std::span<const std::byte> PackBytes(const std::shared_ptr<const std::string> &pack) {
+  return {reinterpret_cast<const std::byte *>(pack->data()), pack->size()};
+}
+
+} // namespace
+
+SUBORNO_TEST(ImeEngine, WfstSnapshotSurvivesReloadUnchanged) {
+  ImeEngine ime;
+  EXPECT_TRUE(!ime.WfstReady());
+  EXPECT_TRUE(!ime.Wfst()->IsTrained()); // never null, untrained before publish
+  EXPECT_TRUE(ime.LoadSuggestionData("ami\tআমি\t1000\nbangla\tবাংলা\t900\n", ""));
+  const auto snapshot = ime.Wfst();
+  EXPECT_TRUE(snapshot->IsTrained());
+  EXPECT_EQ(snapshot->TrainingPairCount(), 2U);
+
+  EXPECT_TRUE(ime.LoadSuggestionData("ami\tআমি\t1000\n", ""));
+  // The held snapshot is the old immutable model; the engine now
+  // publishes a different one. Neither read races the other.
+  EXPECT_EQ(snapshot->TrainingPairCount(), 2U);
+  EXPECT_TRUE(ime.Wfst() != snapshot);
+  EXPECT_EQ(ime.Wfst()->TrainingPairCount(), 1U);
+}
+
+SUBORNO_TEST(ImeEngine, StaleBackgroundWfstPublishCannotOverwriteReload) {
+  const auto pack = LargeLexiconPack(30000);
+  ImeEngine ime;
+  EXPECT_TRUE(ime.LoadSuggestionPack(PackBytes(pack), pack, ""));
+  // Reload synchronously while background training is in flight. This
+  // must neither join/stall on that training nor let its late publish
+  // overwrite the newer model.
+  const auto reloadStart = std::chrono::steady_clock::now();
+  EXPECT_TRUE(ime.LoadSuggestionData("ami\tআমি\t1000\n", ""));
+  const auto reloadMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - reloadStart)
+                            .count();
+  EXPECT_TRUE(reloadMs < 5000);
+  const auto published = ime.Wfst();
+  EXPECT_EQ(published->TrainingPairCount(), 1U);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (std::chrono::steady_clock::now() < deadline) {
+    EXPECT_TRUE(ime.Wfst() == published);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+}
+
+SUBORNO_TEST(ImeEngine, DestroyingEngineDuringWfstTrainingIsSafe) {
+  const auto pack = LargeLexiconPack(30000);
+  {
+    ImeEngine ime;
+    EXPECT_TRUE(ime.LoadSuggestionPack(PackBytes(pack), pack, ""));
+    // Scope exit destroys the engine with training in flight: no join
+    // stall, and the detached thread's late publish lands in the
+    // orphaned slot instead of freed engine memory.
+  }
+  ImeEngine ime;
+  EXPECT_TRUE(ime.LoadSuggestionData("ami\tআমি\t1000\n", ""));
+  EXPECT_TRUE(ime.WfstReady());
+  EXPECT_TRUE(ime.Wfst()->IsTrained());
 }

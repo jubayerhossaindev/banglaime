@@ -1,10 +1,72 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Real formatting gate. Replaces the old placeholder that only ran
+# `test -f .clang-format` and therefore always passed.
+#
+# Pins match the local gates so CI, lefthook and pre-commit agree:
+#   clang-format 23.1.8  (.pre-commit-config.yaml mirrors-clang-format)
+#   codespell    2.4.3   (.pre-commit-config.yaml)
+#   yamllint     1.38.0  (.pre-commit-config.yaml)
+#   actionlint   1.7.12  (.pre-commit-config.yaml, SHA-256 verified)
 name: Formatting
+
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formatting-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   formatting:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - run: test -f .clang-format
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned clang-format, codespell and yamllint
+        run: pip install "clang-format==23.1.8" "codespell==2.4.3" "yamllint==1.38.0"
+
+      - name: Assert clang-format version is exactly 23.1.8
+        run: |
+          clang-format --version
+          clang-format --version | grep -F "23.1.8"
+
+      - name: clang-format check (all own C++ sources and headers)
+        run: |
+          test -f .clang-format
+          test -f .clang-format-ignore
+          mapfile -t files < <(
+            find src apps tests benchmarks -type f \
+              \( -name '*.cpp' -o -name '*.cxx' -o -name '*.cc' \
+                -o -name '*.h' -o -name '*.hpp' -o -name '*.hxx' \) \
+              ! -path 'tests/upstream_reference/*' | sort
+          )
+          echo "Checking ${#files[@]} files"
+          test "${#files[@]}" -gt 0
+          clang-format --dry-run --Werror "${files[@]}"
+
+      - name: Install pinned actionlint 1.7.12 (SHA-256 verified)
+        run: |
+          curl -fsSL -o actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz" \
+            | sha256sum -c -
+          tar -xzf actionlint.tar.gz actionlint
+          ./actionlint -version
+
+      - name: actionlint (all workflows)
+        run: ./actionlint .github/workflows/*.yml
+
+      - name: codespell (uses .codespellrc)
+        run: codespell
+
+      - name: yamllint (uses .yamllint.yaml)
+        run: yamllint .github/workflows/

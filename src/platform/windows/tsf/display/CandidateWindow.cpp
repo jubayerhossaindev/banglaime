@@ -7,11 +7,14 @@
 #include "CandidateWindow.h"
 
 #include "../../Theme.h"
+#include "DllWindowClass.h"
 #include "Globals.h"
 #include "com/ComPtr.h"
 
 #include <algorithm>
+#include <array>
 #include <memory>
+#include <strsafe.h>
 #include <utility>
 
 namespace suborno::tsf {
@@ -19,7 +22,14 @@ namespace {
 
 // Number keys 1..6 pick an entry, so the list never shows more.
 constexpr size_t kMaxEntries = 6;
-constexpr wchar_t kClassName[] = L"SubornoIMECandidateWindow";
+constexpr wchar_t kClassBaseName[] = L"SubornoIMECandidateWindow";
+
+// Versioned, refcounted registration: a fixed name would survive a DLL
+// unload/reload in the host process with a stale window procedure.
+DllWindowClass &CandidateClass() {
+  static DllWindowClass windowClass;
+  return windowClass;
+}
 constexpr wchar_t kBaseTitle[] = L"Suborno Candidate List";
 
 // Scale a 96-DPI design value to the window's current DPI.
@@ -89,6 +99,109 @@ RECT WorkAreaForRect(const RECT &anchor) noexcept {
   return work;
 }
 
+// Intersections of `target` with each monitor work area, kept so the
+// covered area can be measured as a union: mirrored or overlapping
+// work areas must not count the same pixels twice (a window only 60%
+// inside a mirrored pair would otherwise sum to 120% and look fully
+// visible, so display-change recovery would never pull it back).
+// Fixed capacity, no allocation on a display-change path; work areas
+// beyond the cap are ignored, which can only under-count coverage and
+// trigger the safe refit, never a false "visible".
+constexpr size_t kMaxWorkAreaHits = 64;
+
+struct WorkAreaCoverage {
+  RECT target{};
+  std::array<RECT, kMaxWorkAreaHits> hits{};
+  size_t hitCount = 0;
+};
+
+BOOL CALLBACK CollectWorkAreaHits(HMONITOR monitor, HDC /*dc*/, LPRECT /*monitorRect*/,
+                                  LPARAM param) {
+  auto *coverage = reinterpret_cast<WorkAreaCoverage *>(param);
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (GetMonitorInfoW(monitor, &info) == FALSE) {
+    return TRUE;
+  }
+  RECT hit{};
+  if (IntersectRect(&hit, &coverage->target, &info.rcWork) != FALSE &&
+      coverage->hitCount < kMaxWorkAreaHits) {
+    coverage->hits[coverage->hitCount++] = hit;
+  }
+  return TRUE;
+}
+
+// Exact union area of the hits by x-coordinate compression: between
+// two adjacent distinct x edges the set of covering rects is
+// constant, so merge the y-intervals of the rects spanning that slab.
+long long WorkAreaUnionArea(const WorkAreaCoverage &coverage) {
+  std::array<LONG, 2 * kMaxWorkAreaHits> xs{};
+  size_t xCount = 0;
+  for (size_t i = 0; i < coverage.hitCount; ++i) {
+    xs[xCount++] = coverage.hits[i].left;
+    xs[xCount++] = coverage.hits[i].right;
+  }
+  std::sort(xs.data(), xs.data() + xCount);
+  const size_t uniqueXCount =
+      static_cast<size_t>(std::unique(xs.data(), xs.data() + xCount) - xs.data());
+
+  long long total = 0;
+  std::array<std::pair<LONG, LONG>, kMaxWorkAreaHits> spans{};
+  for (size_t slab = 0; slab + 1 < uniqueXCount; ++slab) {
+    size_t spanCount = 0;
+    for (size_t i = 0; i < coverage.hitCount; ++i) {
+      const RECT &hit = coverage.hits[i];
+      if (hit.left <= xs[slab] && hit.right >= xs[slab + 1]) {
+        spans[spanCount++] = {hit.top, hit.bottom};
+      }
+    }
+    std::sort(spans.data(), spans.data() + spanCount);
+    long long coveredY = 0;
+    LONG mergedTop = 0;
+    LONG mergedBottom = 0;
+    bool merging = false;
+    for (size_t i = 0; i < spanCount; ++i) {
+      if (!merging || spans[i].first > mergedBottom) {
+        if (merging) {
+          coveredY += static_cast<long long>(mergedBottom - mergedTop);
+        }
+        mergedTop = spans[i].first;
+        mergedBottom = spans[i].second;
+        merging = true;
+      } else {
+        mergedBottom = std::max(mergedBottom, spans[i].second);
+      }
+    }
+    if (merging) {
+      coveredY += static_cast<long long>(mergedBottom - mergedTop);
+    }
+    total += static_cast<long long>(xs[slab + 1] - xs[slab]) * coveredY;
+  }
+  return total;
+}
+
+// True when at least 99% of rc lies inside the monitor work areas
+// (union across monitors, so a popup straddling two monitors counts
+// as visible but a mirrored pair never double-counts). Mirrors the
+// desktop windows' display-change recovery test; the DLL cannot use
+// their ThemeDraw helper.
+bool RectMostlyVisibleOnWorkAreas(const RECT &rc) {
+  const long long area =
+      static_cast<long long>(rc.right - rc.left) * static_cast<long long>(rc.bottom - rc.top);
+  if (area <= 0) {
+    return false;
+  }
+  WorkAreaCoverage coverage{};
+  coverage.target = rc;
+  EnumDisplayMonitors(nullptr, nullptr, CollectWorkAreaHits, reinterpret_cast<LPARAM>(&coverage));
+  // Fully (or near-fully, e.g. a taskbar-gap straddle) visible: the
+  // user's position is valid, do not touch it. The union of hits is a
+  // subset of rc, so it cannot exceed area; the clamp only guards
+  // against arithmetic surprises.
+  const long long covered = std::min(WorkAreaUnionArea(coverage), area);
+  return covered * 100 >= area * 99;
+}
+
 // Ask TSF where the given range is rendered on screen.
 bool RangeScreenRect(TfEditCookie cookie, ITfContext *context, ITfRange *range,
                      RECT &out) noexcept {
@@ -140,19 +253,20 @@ BOOL CandidateWindow::Create(HWND parent) {
   if (window_ != nullptr) {
     return TRUE;
   }
-  WNDCLASSEXW windowClass{};
-  windowClass.cbSize = sizeof(windowClass);
-  windowClass.style = CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW | CS_IME;
-  windowClass.lpfnWndProc = &CandidateWindow::WindowProcedure;
-  windowClass.hInstance = g_dllInstance;
-  windowClass.hCursor = LoadCursorW(nullptr, IDC_HAND);
-  windowClass.lpszClassName = kClassName;
-  RegisterClassExW(&windowClass);
+  const wchar_t *className = CandidateClass().Acquire(
+      kClassBaseName, &CandidateWindow::WindowProcedure,
+      CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW | CS_IME, LoadCursorW(nullptr, IDC_HAND));
+  if (className == nullptr) {
+    return FALSE;
+  }
+  classAcquired_ = true;
 
-  window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, kClassName,
+  window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, className,
                             kBaseTitle, WS_POPUP, 0, 0, popupWidth_, popupHeight_, parent, nullptr,
                             g_dllInstance, this);
   if (window_ == nullptr) {
+    CandidateClass().Release();
+    classAcquired_ = false;
     return FALSE;
   }
   const UINT dpi = GetDpiForWindow(window_);
@@ -165,6 +279,12 @@ void CandidateWindow::Destroy() {
   if (window_ != nullptr) {
     DestroyWindow(window_);
     window_ = nullptr;
+  }
+  if (classAcquired_) {
+    // Unregisters the class (last window gone), so nothing stale is
+    // left registered if the DLL unloads after this.
+    CandidateClass().Release();
+    classAcquired_ = false;
   }
   if (font_ != nullptr) {
     DeleteObject(font_);
@@ -180,7 +300,9 @@ const wchar_t *BanglaCandidateFace() {
   static const wchar_t *face = []() -> const wchar_t * {
     LOGFONTW lf{};
     lf.lfCharSet = DEFAULT_CHARSET;
-    StringCchCopyW(lf.lfFaceName, ARRAYSIZE(lf.lfFaceName), L"Noto Sans Bengali");
+    if (FAILED(StringCchCopyW(lf.lfFaceName, ARRAYSIZE(lf.lfFaceName), L"Noto Sans Bengali"))) {
+      return L"Nirmala UI";
+    }
     bool found = false;
     HDC dc = GetDC(nullptr);
     if (dc != nullptr) {
@@ -211,14 +333,22 @@ void CandidateWindow::RebuildFont() {
                       DEFAULT_PITCH | FF_DONTCARE, osFont_ ? BanglaCandidateFace() : L"Segoe UI");
 }
 
-void CandidateWindow::AdoptDpi(UINT dpi) {
-  if (dpi == 0 || dpi == dpi_) {
+void CandidateWindow::AdoptDpi(UINT dpi, const RECT *suggested) {
+  // No early return when a suggested rect is present, even at an
+  // unchanged DPI: ignoring it left the popup straddling the old
+  // monitor edge / outside the new work area, sized against the old
+  // monitor. The suggested size itself is not used -- the popup size
+  // is recomputed from its entries at the new DPI.
+  const bool haveSuggested = suggested != nullptr && suggested->right > suggested->left &&
+                             suggested->bottom > suggested->top;
+  if (dpi != 0 && dpi != dpi_) {
+    dpi_ = dpi;
+    RebuildFont();
+  } else if (!haveSuggested) {
     return;
   }
-  dpi_ = dpi;
-  RebuildFont();
   if (shown_) {
-    LayoutEntries();
+    LayoutEntries(haveSuggested ? suggested : nullptr);
     Refresh();
   }
 }
@@ -404,7 +534,7 @@ void CandidateWindow::MoveToComposition(TfEditCookie ec, ITfContext *pContext,
   SetWindowPos(window_, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
-void CandidateWindow::LayoutEntries() {
+void CandidateWindow::LayoutEntries(const RECT *anchor) {
   if (window_ == nullptr || entries_.empty()) {
     return;
   }
@@ -459,9 +589,11 @@ void CandidateWindow::LayoutEntries() {
 
   // A long entry (or a full horizontal row) can exceed the monitor;
   // cap the popup to the work area and let painting ellipsize text.
+  // On a DPI change the anchor is the suggested rect, so the cap and
+  // the position fit use the new monitor, not the window's old rect.
   RECT windowRect{};
   GetWindowRect(window_, &windowRect);
-  const RECT work = WorkAreaForRect(windowRect);
+  const RECT work = WorkAreaForRect((anchor != nullptr) ? *anchor : windowRect);
   const int maxWidth = static_cast<int>(work.right - work.left) - margin * 2;
   if (maxWidth > 0 && popupWidth_ > maxWidth) {
     popupWidth_ = maxWidth;
@@ -469,8 +601,28 @@ void CandidateWindow::LayoutEntries() {
       rect.right = std::min<LONG>(rect.right, popupWidth_ - margin);
     }
   }
+  const int maxHeight = static_cast<int>(work.bottom - work.top) - margin * 2;
+  if (maxHeight > 0 && popupHeight_ > maxHeight) {
+    popupHeight_ = maxHeight;
+    for (RECT &rect : entryRects_) {
+      rect.bottom = std::min<LONG>(rect.bottom, popupHeight_ - margin);
+    }
+  }
 
-  SetWindowPos(window_, HWND_TOPMOST, 0, 0, popupWidth_, popupHeight_, SWP_NOMOVE | SWP_NOACTIVATE);
+  if (anchor != nullptr) {
+    // Suggested position + recomputed size, moved fully inside that
+    // monitor's work area (size already capped above).
+    const int x = std::clamp(
+        static_cast<int>(anchor->left), static_cast<int>(work.left),
+        std::max(static_cast<int>(work.left), static_cast<int>(work.right) - popupWidth_));
+    const int y = std::clamp(
+        static_cast<int>(anchor->top), static_cast<int>(work.top),
+        std::max(static_cast<int>(work.top), static_cast<int>(work.bottom) - popupHeight_));
+    SetWindowPos(window_, HWND_TOPMOST, x, y, popupWidth_, popupHeight_, SWP_NOACTIVATE);
+  } else {
+    SetWindowPos(window_, HWND_TOPMOST, 0, 0, popupWidth_, popupHeight_,
+                 SWP_NOMOVE | SWP_NOACTIVATE);
+  }
   const int corner = Scale(8, dpi_);
   if (HRGN region = CreateRoundRectRgn(0, 0, popupWidth_ + 1, popupHeight_ + 1, corner, corner)) {
     if (!SetWindowRgn(window_, region, TRUE)) {
@@ -565,8 +717,24 @@ LRESULT CandidateWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, L
   case WM_MOUSEACTIVATE:
     return MA_NOACTIVATE;
   case WM_DPICHANGED:
-    AdoptDpi(HIWORD(wParam));
+    AdoptDpi(HIWORD(wParam), reinterpret_cast<const RECT *>(lParam));
     return 0;
+  case WM_DISPLAYCHANGE: {
+    // Monitor unplugged/resolution changed while the list is shown: a
+    // popup left lost or clipped outside every work area is refit
+    // through the DPI path with its current rect as the anchor
+    // (entries re-laid-out, rect clamped into the nearest work area,
+    // SWP_NOACTIVATE so typing focus stays in the host application);
+    // a still-visible popup is left exactly where the composition
+    // anchored it. This window takes no mouse capture and has no
+    // drag/pressed state (hover clears on WM_MOUSELEAVE/Hide), so
+    // there is no capture state to reset here.
+    RECT current{};
+    if (shown_ && GetWindowRect(hwnd, &current) && !RectMostlyVisibleOnWorkAreas(current)) {
+      AdoptDpi(GetDpiForWindow(hwnd), &current);
+    }
+    return 0;
+  }
   case WM_MOUSEMOVE: {
     const int index =
         EntryAtPoint(static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)));
@@ -588,8 +756,12 @@ LRESULT CandidateWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, L
   case WM_LBUTTONUP: {
     const int index =
         EntryAtPoint(static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)));
-    if (pickHandler_ && index >= 0 && index < static_cast<int>(entries_.size())) {
-      pickHandler_(static_cast<size_t>(index));
+    // Copy before invoking: the handler may re-enter and clear or
+    // replace pickHandler_ (candidate commit, Deactivate), which would
+    // destroy the std::function while it is still executing.
+    const SelectCallback handler = pickHandler_;
+    if (handler && index >= 0 && index < static_cast<int>(entries_.size())) {
+      handler(static_cast<size_t>(index));
     }
     return 0;
   }

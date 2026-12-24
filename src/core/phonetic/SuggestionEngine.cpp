@@ -33,7 +33,25 @@ namespace {
 constexpr std::size_t kMaxLexiconEntries = 2000000;
 constexpr std::size_t kMaxNextWordRows = 4000000;
 constexpr std::size_t kMaxTsvBytes = 64ULL * 1024ULL * 1024ULL;
+// Binary packs get twice the text budget: the fixed-width sections
+// (nodes, terminals, entries) are denser than TSV but a full-size
+// lexicon legitimately exceeds its own TSV. The cap is checked
+// before any copy or checksum scan, so a hostile file cannot make
+// the loader allocate or walk unbounded bytes.
+constexpr std::size_t kMaxPackBytes = 128ULL * 1024ULL * 1024ULL;
 constexpr std::size_t kMaxPrefixNodesVisited = 20000;
+// Top-K bound for every query. The candidate window shows 6 and the
+// widest caller asks for 16, so 1024 is generous headroom; clamping
+// here keeps pool arithmetic (maxResults * 8, maxResults + 2) from
+// wrapping and keeps a keystroke query from materialising the whole
+// lexicon because a caller passed an unbounded limit.
+constexpr std::size_t kMaxTopK = 1024;
+constexpr std::size_t kMaxDecodeExpansions = 200000;
+constexpr std::size_t kMaxBeamWidth = 4096;
+
+std::size_t ClampTopK(std::size_t maxResults) {
+  return std::min(maxResults, kMaxTopK);
+}
 
 bool IsRomanKeyChar(char c) {
   return (c >= 'a' && c <= 'z') || c == '\'' || c == '-';
@@ -135,16 +153,24 @@ bool ParseCount(std::string_view text, std::uint32_t &value) {
   return true;
 }
 
-std::vector<std::string_view> SplitTabs(std::string_view line) {
-  std::vector<std::string_view> fields;
+// Splits one TSV line into at most four fields (the widest grammar
+// is the next-word trigram row). A fifth field fails immediately,
+// without scanning or allocating for the rest of the line: a line
+// of millions of tabs inside the byte cap must not amplify into a
+// field vector proportional to its tab count.
+bool SplitTabs(std::string_view line, std::array<std::string_view, 4> &fields,
+               std::size_t &fieldCount) {
+  fieldCount = 0;
   std::size_t start = 0;
   while (true) {
-    const std::size_t tab = line.find('\t', start);
-    if (tab == std::string_view::npos) {
-      fields.push_back(line.substr(start));
-      return fields;
+    if (fieldCount == fields.size()) {
+      return false;
     }
-    fields.push_back(line.substr(start, tab - start));
+    const std::size_t tab = line.find('\t', start);
+    fields[fieldCount++] = line.substr(start, tab == std::string_view::npos ? tab : tab - start);
+    if (tab == std::string_view::npos) {
+      return true;
+    }
     start = tab + 1;
   }
 }
@@ -179,6 +205,11 @@ double FrequencyScore(std::uint32_t frequency) {
 }
 
 void SortSuggestions(std::vector<Suggestion> &suggestions, std::size_t maxResults) {
+  maxResults = ClampTopK(maxResults);
+  if (maxResults == 0) {
+    suggestions.clear();
+    return;
+  }
   std::ranges::sort(suggestions, [](const Suggestion &a, const Suggestion &b) {
     if (a.score != b.score) {
       return a.score > b.score;
@@ -196,6 +227,20 @@ void SortSuggestions(std::vector<Suggestion> &suggestions, std::size_t maxResult
     }
   }
   suggestions = std::move(unique);
+}
+
+// Bounded top-K accumulation: callers push every candidate they scan,
+// and once the buffer reaches a small multiple of the limit it is
+// compacted to the best maxResults so far. Compaction is exact --
+// the final top-K is always a subset of (best K so far) plus later
+// candidates -- so memory stays O(K) however wide the scan is,
+// instead of collecting and sorting every match on a keystroke.
+void OfferSuggestion(std::vector<Suggestion> &results, Suggestion suggestion,
+                     std::size_t maxResults) {
+  results.push_back(std::move(suggestion));
+  if (results.size() >= ClampTopK(maxResults) * 8) {
+    SortSuggestions(results, maxResults);
+  }
 }
 
 std::unordered_map<std::string, double> CorrectionVariants(const std::string &input);
@@ -238,6 +283,11 @@ bool WeightedTransducer::SetFinal(int state, double weight) {
 std::vector<Suggestion> WeightedTransducer::Decode(std::string_view input, std::size_t maxResults,
                                                    std::size_t maxExpansions) const {
   std::vector<Suggestion> results;
+  // Clamp before any reserve/visit-cap arithmetic: an unbounded
+  // limit would wrap maxExpansions + 1 / maxResults + 2 or ask the
+  // arena for an allocation no keystroke can afford.
+  maxResults = ClampTopK(maxResults);
+  maxExpansions = std::min(maxExpansions, kMaxDecodeExpansions);
   if (maxResults == 0 || maxExpansions == 0) {
     return results;
   }
@@ -352,6 +402,8 @@ std::vector<Suggestion> WeightedTransducer::DecodeBeam(std::string_view input,
                                                        std::size_t maxResults,
                                                        std::size_t beamWidth) const {
   std::vector<Suggestion> results;
+  maxResults = ClampTopK(maxResults);
+  beamWidth = std::min(beamWidth, kMaxBeamWidth);
   if (maxResults == 0 || beamWidth == 0) {
     return results;
   }
@@ -494,8 +546,10 @@ std::vector<Suggestion> WeightedTransducer::DecodeBeam(std::string_view input,
 bool SuggestionEngine::LoadLexiconTsv(std::string_view tsv) {
   std::vector<LexiconEntry> parsed;
   const bool ok = ForEachTsvLine(tsv, [&](std::string_view line) {
-    const std::vector<std::string_view> fields = SplitTabs(line);
-    if (fields.size() < 2 || fields.size() > 3 || parsed.size() >= kMaxLexiconEntries) {
+    std::array<std::string_view, 4> fields{};
+    std::size_t fieldCount = 0;
+    if (!SplitTabs(line, fields, fieldCount) || fieldCount < 2 || fieldCount > 3 ||
+        parsed.size() >= kMaxLexiconEntries) {
       return false;
     }
     LexiconEntry entry;
@@ -503,7 +557,7 @@ bool SuggestionEngine::LoadLexiconTsv(std::string_view tsv) {
       return false;
     }
     entry.bangla = unicode::NormalizeNuktaFormsUtf8(fields[1]);
-    if (fields.size() == 3 && !ParseCount(fields[2], entry.frequency)) {
+    if (fieldCount == 3 && !ParseCount(fields[2], entry.frequency)) {
       return false;
     }
     parsed.push_back(std::move(entry));
@@ -530,24 +584,26 @@ bool SuggestionEngine::LoadNextWordTsv(std::string_view tsv) {
   NextWordTable trigrams;
   std::size_t rows = 0;
   const bool ok = ForEachTsvLine(tsv, [&](std::string_view line) {
-    const std::vector<std::string_view> fields = SplitTabs(line);
-    if ((fields.size() != 3 && fields.size() != 4) || ++rows > kMaxNextWordRows) {
+    std::array<std::string_view, 4> fields{};
+    std::size_t fieldCount = 0;
+    if (!SplitTabs(line, fields, fieldCount) || (fieldCount != 3 && fieldCount != 4) ||
+        ++rows > kMaxNextWordRows) {
       return false;
     }
     std::uint32_t count = 0;
-    if (!ParseCount(fields.back(), count)) {
+    if (!ParseCount(fields[fieldCount - 1], count)) {
       return false;
     }
-    for (std::size_t i = 0; i + 2 < fields.size(); ++i) {
+    for (std::size_t i = 0; i + 2 < fieldCount; ++i) {
       if (!IsValidWordUtf8(fields[i])) {
         return false;
       }
     }
-    const std::string next = unicode::NormalizeNuktaFormsUtf8(fields[fields.size() - 2]);
+    const std::string next = unicode::NormalizeNuktaFormsUtf8(fields[fieldCount - 2]);
     if (!IsValidWordUtf8(next)) {
       return false;
     }
-    if (fields.size() == 3) {
+    if (fieldCount == 3) {
       const std::string context = unicode::NormalizeNuktaFormsUtf8(fields[0]);
       bigrams.rows[context].emplace_back(next, count);
       bigrams.totals[context] += count;
@@ -663,6 +719,7 @@ SuggestionEngine::FindNodeLocked(std::string_view romanKey) const {
 std::vector<Suggestion> SuggestionEngine::Complete(std::string_view romanPrefix,
                                                    std::size_t maxResults) const {
   std::vector<Suggestion> results;
+  maxResults = ClampTopK(maxResults);
   std::string prefix;
   if (maxResults == 0 || !NormalizeRomanKey(romanPrefix, prefix)) {
     return results;
@@ -752,6 +809,7 @@ std::vector<Suggestion> SuggestionEngine::Complete(std::string_view romanPrefix,
 std::vector<Suggestion> SuggestionEngine::Correct(std::string_view romanInput,
                                                   std::size_t maxResults) const {
   std::vector<Suggestion> results;
+  maxResults = ClampTopK(maxResults);
   std::string input;
   if (maxResults == 0 || !NormalizeRomanKey(romanInput, input)) {
     return results;
@@ -776,8 +834,10 @@ std::vector<Suggestion> SuggestionEngine::Correct(std::string_view romanInput,
     for (const std::size_t entryIndex : node->entries) {
       const LexiconEntry &entry = entries_[entryIndex];
       const double exactBonus = cost == 0.0 ? 1000.0 : 0.0;
-      results.push_back(
-          Suggestion{.text = entry.bangla, .score = exactBonus + entryScores_[entryIndex] - cost});
+      OfferSuggestion(
+          results,
+          Suggestion{.text = entry.bangla, .score = exactBonus + entryScores_[entryIndex] - cost},
+          maxResults);
     }
   }
   SortSuggestions(results, maxResults);
@@ -787,6 +847,7 @@ std::vector<Suggestion> SuggestionEngine::Correct(std::string_view romanInput,
 std::vector<Suggestion> SuggestionEngine::PredictNext(std::string_view previousWord,
                                                       std::size_t maxResults) const {
   std::vector<Suggestion> results;
+  maxResults = ClampTopK(maxResults);
   if (maxResults == 0 || !IsValidWordUtf8(previousWord)) {
     return results;
   }
@@ -798,8 +859,9 @@ std::vector<Suggestion> SuggestionEngine::PredictNext(std::string_view previousW
   }
   const auto total = static_cast<double>(bigrams_.totals.at(context));
   for (const auto &[word, count] : it->second) {
-    results.push_back(
-        Suggestion{.text = word, .score = std::log(static_cast<double>(count) / total)});
+    OfferSuggestion(results,
+                    Suggestion{.text = word, .score = std::log(static_cast<double>(count) / total)},
+                    maxResults);
   }
   SortSuggestions(results, maxResults);
   return results;
@@ -809,6 +871,7 @@ std::vector<Suggestion> SuggestionEngine::PredictNext(std::string_view previousW
                                                       std::string_view previousWord,
                                                       std::size_t maxResults) const {
   std::vector<Suggestion> results;
+  maxResults = ClampTopK(maxResults);
   if (maxResults == 0 || !IsValidWordUtf8(previousWord2) || !IsValidWordUtf8(previousWord)) {
     return results;
   }
@@ -821,10 +884,12 @@ std::vector<Suggestion> SuggestionEngine::PredictNext(std::string_view previousW
       const auto total = static_cast<double>(trigrams_.totals.at(context));
       for (const auto &[word, count] : it->second) {
         // Trigram evidence outranks any bigram backoff candidate.
-        results.push_back(Suggestion{
-            .text = word,
-            .score = 1000.0 + std::log(static_cast<double>(count) / total),
-        });
+        OfferSuggestion(results,
+                        Suggestion{
+                            .text = word,
+                            .score = 1000.0 + std::log(static_cast<double>(count) / total),
+                        },
+                        maxResults);
       }
     }
   }
@@ -1436,6 +1501,9 @@ std::string SuggestionEngine::SerializeLexiconPack() const {
 }
 
 bool SuggestionEngine::LoadLexiconPack(std::string_view pack) {
+  if (pack.size() > kMaxPackBytes) {
+    return false; // refuse before copying the bytes into owned storage
+  }
   const auto owned = std::make_shared<std::string>(pack);
   const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(owned->data()),
                                          owned->size());
@@ -1444,21 +1512,12 @@ bool SuggestionEngine::LoadLexiconPack(std::string_view pack) {
 
 bool SuggestionEngine::LoadLexiconPack(std::span<const std::byte> pack,
                                        std::shared_ptr<const void> owner) {
-  if (pack.size() < kPackHeaderBytes + 8 ||
+  if (pack.size() < kPackHeaderBytes + 8 || pack.size() > kMaxPackBytes ||
       std::string_view(reinterpret_cast<const char *>(pack.data()), kLexiconPackMagic.size()) !=
           kLexiconPackMagic) {
     return false;
   }
   const std::byte *data = pack.data();
-  std::uint64_t stored = 0;
-  for (unsigned int i = 0; i < 8U; ++i) {
-    stored |= static_cast<std::uint64_t>(
-                  static_cast<unsigned char>(data[pack.size() - 8 + static_cast<std::size_t>(i)]))
-              << (8U * i);
-  }
-  if (stored != PackChecksum(data, pack.size() - 8)) {
-    return false;
-  }
   auto mapped = std::make_shared<MappedLexicon>();
   mapped->owner = std::move(owner);
   mapped->data = data;
@@ -1477,6 +1536,9 @@ bool SuggestionEngine::LoadLexiconPack(std::span<const std::byte> pack,
   std::memcpy(&mapped->maxScore, &maxScoreBits, 4);
   const std::size_t bodySize = pack.size() - 8;
   const std::size_t blockCount = (mapped->poolCount + kPoolBlockSize - 1) / kPoolBlockSize;
+  // Header caps and section arithmetic first: a crafted header is
+  // refused without checksumming or validating a body it cannot
+  // legitimately describe.
   if (version != 1 || mapped->entryCount > kMaxLexiconEntries ||
       mapped->nodesOffset != kPackHeaderBytes ||
       mapped->terminalsOffset != mapped->nodesOffset + (mapped->nodeCount * 8ULL) ||
@@ -1488,7 +1550,16 @@ bool SuggestionEngine::LoadLexiconPack(std::span<const std::byte> pack,
       // The builder's maxScore is log1p of a uint32 frequency; anything
       // larger makes Entries() cast an out-of-range expm1 (undefined).
       mapped->maxScore >
-          static_cast<float>(FrequencyScore(std::numeric_limits<std::uint32_t>::max())) ||
+          static_cast<float>(FrequencyScore(std::numeric_limits<std::uint32_t>::max()))) {
+    return false;
+  }
+  std::uint64_t stored = 0;
+  for (unsigned int i = 0; i < 8U; ++i) {
+    stored |= static_cast<std::uint64_t>(
+                  static_cast<unsigned char>(data[pack.size() - 8 + static_cast<std::size_t>(i)]))
+              << (8U * i);
+  }
+  if (stored != PackChecksum(data, pack.size() - 8) ||
       !ValidLexiconPackBody(data, bodySize, mapped->entryCount, mapped->nodeCount,
                             mapped->poolCount, mapped->terminalCount, mapped->nodesOffset,
                             mapped->terminalsOffset, mapped->entriesOffset,
@@ -1560,7 +1631,8 @@ std::int64_t SuggestionEngine::MappedWalk(const MappedLexicon &mapped, std::stri
 }
 
 void SuggestionEngine::MappedTerminalSuggestions(const MappedLexicon &mapped, std::uint32_t node,
-                                                 double bonus, std::vector<Suggestion> &results) {
+                                                 double bonus, std::vector<Suggestion> &results,
+                                                 std::size_t maxResults) {
   std::size_t lo = 0;
   std::size_t hi = mapped.terminalCount;
   while (lo < hi) {
@@ -1583,8 +1655,9 @@ void SuggestionEngine::MappedTerminalSuggestions(const MappedLexicon &mapped, st
     const std::uint32_t packed =
         ReadU32(mapped.data, mapped.entriesOffset + (static_cast<std::size_t>(i) * 4U));
     const double score = bonus + (static_cast<double>(packed >> 24U) / 255.0 * mapped.maxScore);
-    results.push_back(
-        Suggestion{.text = MappedPoolString(mapped, packed & 0xffffffU), .score = score});
+    OfferSuggestion(
+        results, Suggestion{.text = MappedPoolString(mapped, packed & 0xffffffU), .score = score},
+        maxResults);
   }
 }
 
@@ -1592,6 +1665,7 @@ std::vector<Suggestion> SuggestionEngine::MappedComplete(const MappedLexicon &ma
                                                          const std::string &prefix,
                                                          std::size_t maxResults) {
   std::vector<Suggestion> results;
+  maxResults = ClampTopK(maxResults);
   const std::int64_t start = MappedWalk(mapped, prefix);
   if (start < 0) {
     return results;
@@ -1604,7 +1678,7 @@ std::vector<Suggestion> SuggestionEngine::MappedComplete(const MappedLexicon &ma
     const auto [node, exactLevel] = stack.back();
     stack.pop_back();
     ++visited;
-    MappedTerminalSuggestions(mapped, node, exactLevel ? 1000.0 : 0.0, results);
+    MappedTerminalSuggestions(mapped, node, exactLevel ? 1000.0 : 0.0, results, maxResults);
     const std::int32_t base =
         ReadI32(mapped.data, mapped.nodesOffset + (static_cast<std::size_t>(node) * 8));
     if (base <= 0) {
@@ -1627,13 +1701,14 @@ std::vector<Suggestion> SuggestionEngine::MappedCorrect(const MappedLexicon &map
                                                         const std::string &input,
                                                         std::size_t maxResults) {
   std::vector<Suggestion> results;
+  maxResults = ClampTopK(maxResults);
   for (const auto &[key, cost] : CorrectionVariants(input)) {
     const std::int64_t node = MappedWalk(mapped, key);
     if (node < 0) {
       continue;
     }
     MappedTerminalSuggestions(mapped, static_cast<std::uint32_t>(node),
-                              (cost == 0.0 ? 1000.0 : 0.0) - cost, results);
+                              (cost == 0.0 ? 1000.0 : 0.0) - cost, results, maxResults);
   }
   SortSuggestions(results, maxResults);
   return results;

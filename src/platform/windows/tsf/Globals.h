@@ -147,6 +147,31 @@ HRESULT ChangeCurrentLanguageToSuborno() noexcept;
 // install-moment request; the foreground watcher above is the separate
 // Bangla-mode cross-app mechanism.
 HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept;
+// First-run self-provision for the account that actually signs in.
+// Setup normally provisions the original user via ExecAsOriginalUser,
+// but Setup started already elevated ("Run as administrator") has no
+// original user to return to, so that provisioning lands on the admin
+// account. On host startup this checks this user's own evidence: the
+// DefaultTipConfigured generation marker AND IsEnabledLanguageProfile
+// for the single profile. Both present means this user was already
+// provisioned for this generation (S_FALSE; a later deliberate English
+// default is respected, never force-repaired here). Missing evidence
+// with Bangla mode on runs the same in-process provision path as
+// --provision-input (enable -> InstallLayoutOrTip/SetDefaultLayoutOrTip
+// with override -> session ActivateProfile verify) exactly once per
+// startup, bounded by a persisted per-generation attempt cap so a
+// permanently failing provision cannot loop on every sign-in; an
+// explicit Top Bar layout/mode action remains the uncapped repair.
+// Missing evidence with Bangla mode off (StartAs=English / deliberate
+// English) only enables the profile so it is available in Win+Space:
+// it never sets the default, never activates, and never writes the
+// configured marker, so a later explicit Bangla choice can still
+// provision the default. S_OK = provisioned now (session generation
+// recorded, install-pending consumed, so startup must not repeat the
+// session activation); S_FALSE = nothing to provision; FAILED = the
+// bounded attempt failed or the cap is exhausted (startup must not
+// immediately retry the same heavy repair this session).
+HRESULT SelfProvisionInputForCurrentUserIfNeeded(bool banglaModeEnabled) noexcept;
 // Layout-editor refresh: diagnose only. When Suborno is active, instances
 // pick the new configuration up via registry notification/focus/keystroke
 // reload, so no deactivate/reactivate cycle is performed. S_FALSE when

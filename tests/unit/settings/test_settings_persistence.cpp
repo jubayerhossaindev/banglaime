@@ -166,3 +166,18 @@ SUBORNO_TEST(SettingsPersistence, ClampIsIdempotentForSaveLoadRoundTrip) {
   EXPECT_EQ(st.idleTimeSeconds, saved.idleTimeSeconds);
   EXPECT_EQ(st.layoutShortcut, saved.layoutShortcut);
 }
+
+SUBORNO_TEST(SettingsPersistence, StartAsLastStateMeansLastState) {
+  // LastState preserves the last persisted mode in BOTH directions; it
+  // must never force Bangla on after a deliberate English choice.
+  EXPECT_FALSE(ResolveStartAsImeEnabled(StartAsMode::LastState, false));
+  EXPECT_TRUE(ResolveStartAsImeEnabled(StartAsMode::LastState, true));
+  // Explicit startup preferences force their mode at startup only.
+  EXPECT_FALSE(ResolveStartAsImeEnabled(StartAsMode::English, true));
+  EXPECT_FALSE(ResolveStartAsImeEnabled(StartAsMode::English, false));
+  EXPECT_TRUE(ResolveStartAsImeEnabled(StartAsMode::Bangla, false));
+  EXPECT_TRUE(ResolveStartAsImeEnabled(StartAsMode::Bangla, true));
+  // Unknown value from a newer build keeps the last state.
+  EXPECT_FALSE(ResolveStartAsImeEnabled(InvalidEnum<StartAsMode>(99), false));
+  EXPECT_TRUE(ResolveStartAsImeEnabled(InvalidEnum<StartAsMode>(99), true));
+}

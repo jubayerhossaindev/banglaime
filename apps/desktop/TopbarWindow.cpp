@@ -110,12 +110,18 @@ bool TopbarWindow::Create() {
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
   int x = wa.left + ((wa.right - wa.left - width_) / 2);
   int y = wa.top + draw::DpiScale(6, dpi_);
-  if (settings_.rememberTopbarPosition && settings_.topbarX >= 0 && settings_.topbarY >= 0) {
+  // -1/-1 is the "no remembered position" sentinel; any other value,
+  // including negative coordinates on a left/above-primary monitor, is
+  // a real saved position. The fit below pulls a position saved on a
+  // since-disconnected monitor back into a live work area.
+  if (settings_.rememberTopbarPosition && !(settings_.topbarX == -1 && settings_.topbarY == -1)) {
     x = settings_.topbarX;
     y = settings_.topbarY;
   }
   RECT rc{.left = x, .top = y, .right = x + width_, .bottom = y + height_};
-  draw::ClampRectToMonitorWorkArea(rc);
+  draw::FitRectToMonitorWorkArea(rc);
+  width_ = rc.right - rc.left;
+  height_ = rc.bottom - rc.top;
   SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
   draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(12, dpi_));
 
@@ -223,15 +229,20 @@ void TopbarWindow::RefreshTooltips() {
   tooltip_.SetTools(hwnd_, hInst_, zoneRects_, kTexts, 4);
 }
 
-void TopbarWindow::OnDpiChanged(UINT newDpi) {
-  if (newDpi == 0 || newDpi == dpi_)
-    return;
-  dpi_ = newDpi;
+void TopbarWindow::OnDpiChanged(UINT newDpi, const RECT *suggested) {
+  // Apply the suggested rect even when the DPI value is unchanged:
+  // resizing in place (SWP_NOMOVE) left the bar straddling the old
+  // monitor edge or outside the new work area after a monitor move.
+  if (newDpi != 0)
+    dpi_ = newDpi;
   if (font_)
     DeleteObject(font_);
   font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Nirmala UI");
   RecalcLayout();
-  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
+  const RECT rc = draw::DpiChangedWindowRect(hwnd_, suggested, width_, height_);
+  width_ = rc.right - rc.left;
+  height_ = rc.bottom - rc.top;
+  SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
   draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(12, dpi_));
   // A resize can expose unpainted pixels; repaint now, not whenever the
   // low-priority WM_PAINT eventually runs.
@@ -259,6 +270,37 @@ void TopbarWindow::SetOpacityPercent(int pct) {
 void TopbarWindow::ResetIdleTimer() {
   lastActivityTick_ = GetTickCount64();
   SetOpacityPercent(100);
+}
+
+void TopbarWindow::SaveDraggedPosition() {
+  if (!hwnd_) {
+    return;
+  }
+  RECT rc{};
+  GetWindowRect(hwnd_, &rc);
+  auto st = suborno::tsf::SettingsStore::Load();
+  if (st.rememberTopbarPosition) {
+    st.topbarX = rc.left;
+    st.topbarY = rc.top;
+    suborno::tsf::SettingsStore::Save(st);
+  }
+}
+
+void TopbarWindow::CancelDrag() {
+  if (!dragging_ && !movedDuringDrag_ && downZone_ == Zone::None) {
+    return;
+  }
+  // The bar already sits at the dragged (clamped) position; only the
+  // persisted copy lagged behind, so a restart jumped it back.
+  if (movedDuringDrag_) {
+    SaveDraggedPosition();
+  }
+  dragging_ = false;
+  movedDuringDrag_ = false;
+  downZone_ = Zone::None;
+  if (hwnd_) {
+    InvalidateRect(hwnd_, nullptr, FALSE);
+  }
 }
 
 void TopbarWindow::OnTimer(UINT_PTR id) {
@@ -685,7 +727,35 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
     return FillRect(hdc, &rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH))) != 0 ? 1 : 0;
   }
   case WM_DPICHANGED:
-    self->OnDpiChanged(HIWORD(wParam));
+    self->OnDpiChanged(HIWORD(wParam), reinterpret_cast<const RECT *>(lParam));
+    return 0;
+  case WM_DISPLAYCHANGE: {
+    // Monitor unplugged/resolution changed: a bar left lost or
+    // clipped outside every work area is refit through the DPI path
+    // (rect fitted into the nearest work area, SWP_NOACTIVATE so
+    // typing focus stays in the host application); a still-visible
+    // position, including a multi-monitor straddle, is left exactly
+    // as placed.
+    RECT current{};
+    if (GetWindowRect(hwnd, &current) && !draw::RectMostlyVisibleOnWorkAreas(current)) {
+      self->OnDpiChanged(GetDpiForWindow(hwnd), nullptr);
+    }
+    return 0;
+  }
+  case WM_CAPTURECHANGED:
+    // Capture was taken away (Alt+Tab, another window, system dialog):
+    // the matching WM_LBUTTONUP will never arrive here, so end the
+    // drag/pressed state now instead of the bar sticking to the mouse
+    // (and idle dimming staying suppressed). No ReleaseCapture:
+    // capture is already gone. WM_LBUTTONUP snapshots its state
+    // before its own ReleaseCapture, so re-entering here from there
+    // cannot eat the click or the moved-position save.
+    if (reinterpret_cast<HWND>(lParam) != hwnd) {
+      self->CancelDrag();
+    }
+    return 0;
+  case WM_CANCELMODE:
+    self->CancelDrag();
     return 0;
   case WM_TIMER:
     self->OnTimer(wParam);
@@ -747,33 +817,31 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
     return 0;
   }
   case WM_LBUTTONUP: {
-    if (self->dragging_) {
+    // Snapshot and clear the drag state before ReleaseCapture: it
+    // synchronously sends WM_CAPTURECHANGED, whose reset must not eat
+    // the click or the moved-position save handled below.
+    const bool wasDragging = self->dragging_;
+    const bool moved = self->movedDuringDrag_;
+    const Zone downZone = self->downZone_;
+    self->dragging_ = false;
+    self->movedDuringDrag_ = false;
+    self->downZone_ = Zone::None;
+    if (wasDragging) {
       ReleaseCapture();
-      self->dragging_ = false;
-      if (self->movedDuringDrag_) {
-        RECT rc{};
-        GetWindowRect(hwnd, &rc);
-        auto st = suborno::tsf::SettingsStore::Load();
-        if (st.rememberTopbarPosition) {
-          st.topbarX = rc.left;
-          st.topbarY = rc.top;
-          suborno::tsf::SettingsStore::Save(st);
-        }
-        self->movedDuringDrag_ = false;
-        self->downZone_ = Zone::None;
+      if (moved) {
+        self->SaveDraggedPosition();
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
       }
     }
     POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     const Zone upZ = self->HitTest(pt);
-    if (upZ != Zone::None && upZ == self->downZone_) {
+    if (upZ != Zone::None && upZ == downZone) {
       // Mirror the click in the virtual focus model without taking
       // real keyboard focus away from the typing application.
       self->SetFocusZone(upZ, false);
       self->HandleZoneClick(upZ);
     }
-    self->downZone_ = Zone::None;
     InvalidateRect(hwnd, nullptr, FALSE);
     return 0;
   }

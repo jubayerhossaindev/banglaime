@@ -8,6 +8,11 @@ on:
   pull_request:
     branches: [main, master]
   workflow_dispatch:
+  # Release workflow calls this as a required gate on the exact same
+  # commit: Linux tests, Windows build/installer, desktop typing,
+  # WordPad typing and fresh install/uninstall E2E must all pass
+  # before any release build or publish job may start.
+  workflow_call:
 
 permissions:
   contents: read
@@ -24,6 +29,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install C++23 toolchain and CMake
         run: |
@@ -60,6 +67,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Cache Inno Setup 6 installation
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -202,6 +211,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download current x64 staged binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -273,6 +284,8 @@ jobs:
     steps:
       - name: Checkout repository for desktop application test scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download current x64 staged binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -303,6 +316,18 @@ jobs:
             throw "CI runner lacks the standard English (US) keyboard TIP 0409:00000409."
           }
           Write-Host "PASS: current user has en-US and standard keyboard TIP 0409:00000409."
+
+      - name: Seed visible pre-install indicator state for readback proof
+        shell: pwsh
+        run: |
+          # Discriminating precondition: docked language bar
+          # (ShowStatus=4) + legacy desktop language bar ON. Fresh
+          # install must hide both and save these exact values;
+          # uninstall must restore both. Without the seed, an
+          # already-hidden runner would pass vacuously.
+          $state = Join-Path $env:RUNNER_TEMP "suborno-indicator-state.json"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_indicator_state.ps1" -Phase SeedPreInstall -StatePath $state
+          if ($LASTEXITCODE -ne 0) { throw "Indicator pre-install seed failed." }
 
       - name: Install Suborno fresh and verify registration
         id: fresh_install
@@ -371,6 +396,13 @@ jobs:
           }
 
           Write-Host "PASS: fresh installed; EXE/DLL versions, COM registration and single 0x0845 profile verified."
+
+      - name: Verify indicator hidden after fresh install by registry and SPI readback
+        shell: pwsh
+        run: |
+          $state = Join-Path $env:RUNNER_TEMP "suborno-indicator-state.json"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_indicator_state.ps1" -Phase AssertHidden -PhaseLabel "fresh-install" -StatePath $state
+          if ($LASTEXITCODE -ne 0) { throw "Indicator fresh-install readback failed." }
 
       - name: Verify all five layouts type under the single Bangla (Bangladesh) TSF profile
         shell: pwsh
@@ -531,6 +563,32 @@ jobs:
             if ($output -notmatch [regex]::Escape($result)) { throw "Required physical Top Bar E2E result is missing: $result" }
           }
           Write-Host "PASS: physical Top Bar mouse click -> all five TSF layouts -> verified Bengali Unicode typing in all five desktop applications."
+
+      - name: Verify indicator still hidden after explicit select and startup relaunch
+        shell: pwsh
+        run: |
+          $state = Join-Path $env:RUNNER_TEMP "suborno-indicator-state.json"
+          # Explicit-select leg: the physical Top Bar clicks above are
+          # the explicit user selections; the hidden state and the
+          # saved pre-install values must survive them unchanged.
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_indicator_state.ps1" -Phase AssertHidden -PhaseLabel "explicit-select" -StatePath $state
+          if ($LASTEXITCODE -ne 0) { throw "Indicator explicit-select readback failed." }
+          # Startup leg: relaunch through the same --tray command the
+          # HKCU Run entry uses and read back while the host is alive.
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
+          $installedExe = Join-Path $installDir "Suborno.exe"
+          $tray = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
+          try {
+            Start-Sleep -Seconds 2
+            $tray.Refresh()
+            if ($tray.HasExited) { throw "Suborno tray host exited during indicator startup leg." }
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_indicator_state.ps1" -Phase AssertHidden -PhaseLabel "startup-relaunch" -StatePath $state
+            if ($LASTEXITCODE -ne 0) { throw "Indicator startup-relaunch readback failed." }
+          } finally {
+            $quit = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
+            if ($quit.ExitCode -ne 0) { throw "Suborno --quit failed after indicator startup leg." }
+          }
+          Write-Host "PASS: indicator hidden state survived explicit Top Bar selects and a startup relaunch (registry/SPI readback; taskbar indicator not proven)."
 
       - name: Run native UI audit for every desktop surface
         id: native_ui_audit
@@ -778,6 +836,13 @@ jobs:
           if (Test-Path $uninstallRegistryKey) {
             throw "Suborno uninstall registration remains after uninstall."
           }
+          # Indicator restore leg: the seeded visible pre-install
+          # state (ShowStatus=4, legacy bar ON) must be back exactly,
+          # with the saved Previous* markers consumed.
+          $indicatorState = Join-Path $env:RUNNER_TEMP "suborno-indicator-state.json"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_indicator_state.ps1" -Phase AssertRestored -PhaseLabel "uninstall-restore" -StatePath $indicatorState
+          if ($LASTEXITCODE -ne 0) { throw "Indicator uninstall-restore readback failed." }
+
           Write-Host "PASS: uninstall removed COM and all five TSF profile GUIDs, preserved HKCU/AppData sentinels, removed application binaries, and immediately deleted or safely queued the still-mapped TSF DLL for reboot deletion."
 
       - name: Upload installation, typing and uninstall diagnostics
@@ -795,6 +860,7 @@ jobs:
             ${{ runner.temp }}/suborno-topbar-click-typing.stdout.log
             ${{ runner.temp }}/suborno-topbar-click-typing.stderr.log
             ${{ runner.temp }}/suborno-uninstall.log
+            ${{ runner.temp }}/suborno-indicator-state.json
             ${{ runner.temp }}/suborno-pre-uninstall-locks.log
             ${{ runner.temp }}/suborno-native-ui-audit/**
           if-no-files-found: warn

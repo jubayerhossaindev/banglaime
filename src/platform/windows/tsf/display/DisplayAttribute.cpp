@@ -6,6 +6,7 @@
 #include <new>
 
 #include "../Globals.h"
+#include "com/ComBoundary.h"
 
 namespace suborno::tsf {
 namespace {
@@ -197,11 +198,13 @@ HRESULT STDMETHODCALLTYPE EnumDisplayAttributeInfo::Reset() {
 }
 
 HRESULT STDMETHODCALLTYPE EnumDisplayAttributeInfo::Skip(ULONG ulCount) {
-  position_ += ulCount;
-  if (position_ > kAttributeCount) {
-    position_ = kAttributeCount;
-  }
-  return position_ < kAttributeCount ? S_OK : S_FALSE;
+  // Saturating advance: a count near ULONG_MAX must clamp at the end, not
+  // wrap position_ back inside the sequence. S_OK only when the full
+  // requested count was skipped; landing exactly on the end still counts.
+  const com::EnumSkipResult result =
+      com::AdvanceEnumeratorPosition(position_, ulCount, kAttributeCount);
+  position_ = result.position;
+  return result.skippedAll ? S_OK : S_FALSE;
 }
 
 } // namespace suborno::tsf

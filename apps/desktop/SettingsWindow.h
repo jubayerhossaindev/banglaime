@@ -41,7 +41,7 @@ private:
 
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
   void OnPaint(HWND hwnd);
-  void OnDpiChanged(UINT newDpi);
+  void OnDpiChanged(UINT newDpi, const RECT *suggested);
   void RebuildFonts();
   void BuildHitZones();
   void OnLButtonDown(POINT pt);
@@ -59,6 +59,27 @@ private:
   bool IsZoneDisabled(int zoneId) const;
   void RefreshTooltips();
   void OnLButtonUp(POINT pt);
+  // Recover a window that ended up (mostly) outside every monitor work
+  // area — dragged off-screen, or its monitor was unplugged/resized —
+  // without moving a position that is still fully visible, including
+  // one straddling two monitors.
+  void EnsureVisibleOnWorkArea();
+  // Drop any in-progress window/slider drag and pressed look. Called on
+  // capture loss (WM_CAPTURECHANGED/WM_CANCELMODE), deactivation and
+  // before hiding/opening a dropdown so a stolen capture or focus loss
+  // cannot leave the drag or pressed/hover look stuck. clearHover is
+  // false only for this window's own ReleaseCapture re-entry
+  // (WM_CAPTURECHANGED with no new capture window), where the mouse is
+  // still over the zone and hover is still true.
+  void CancelDragState(bool clearHover = true);
+  // Clear pressed/hover/drag state and release any capture this window
+  // owns before hiding, so no stale look or held capture survives into
+  // the next Show(). Shared by Save (keep draft semantics: caller has
+  // already applied) and HideDiscardingDraft (explicit discard).
+  void HideWindow();
+  // Explicit discard (Close/Cancel/Escape/WM_CLOSE): the next Show()
+  // reloads persisted settings instead of reviving the abandoned draft.
+  void HideDiscardingDraft();
   void UpdateSliderFromPoint(int zoneId, POINT pt);
   void OpenDropdown(int dropdownId, const RECT &boxRc);
 
@@ -76,6 +97,10 @@ private:
   Tab activeTab_ = Tab::General;
   suborno::engine::SettingsState draft_;
   bool draftAutoStart_ = false;
+  // True once the user edits the draft. While dirty, Show() must not
+  // reload persisted settings over the unsaved edits; only an explicit
+  // Save (apply) or Close/Cancel/Escape (discard) clears it.
+  bool draftDirty_ = false;
   int hoverZoneId_ = 0;
   int pressedZoneId_ = 0;
   draw::HoverTooltip tooltip_;

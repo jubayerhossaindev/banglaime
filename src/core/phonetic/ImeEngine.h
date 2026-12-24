@@ -4,13 +4,14 @@
 #ifndef SUBORNO_CORE_PHONETIC_IME_ENGINE_H
 #define SUBORNO_CORE_PHONETIC_IME_ENGINE_H
 
-#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -50,18 +51,18 @@ public:
   // in once WfstReady() is true.
   bool LoadSuggestionPack(std::span<const std::byte> lexiconPack, std::shared_ptr<const void> owner,
                           std::string_view nextWordTsv);
-  bool WfstReady() const noexcept {
-    return wfstReady_.load(std::memory_order_acquire);
-  }
+  bool WfstReady() const;
   bool HasSuggestionData() const noexcept {
     return suggestion_ != nullptr && suggestion_->LexiconSize() > 0;
   }
   const SuggestionEngine *Suggestions() const noexcept {
     return suggestion_.get();
   }
-  const JointSequenceModel &Wfst() const noexcept {
-    return wfst_;
-  }
+  // Immutable snapshot of the published WFST model (never null; an
+  // untrained model before training publishes). Holding the shared_ptr
+  // keeps that exact model alive and unchanged across a reload, so
+  // readers never race the background training thread.
+  std::shared_ptr<const JointSequenceModel> Wfst() const;
   AutoCorrectDictionary &Dictionary() noexcept {
     return dict_;
   }
@@ -72,14 +73,31 @@ public:
     return khipro_.IsLoaded();
   }
 
+  // Applies new settings to the *next* composition. A composition
+  // already in progress keeps the layout/typing-style/auto-correct
+  // snapshot it started with (see compositionSettings_ below), so a
+  // settings reload from the Top Bar, Settings window or registry
+  // watcher can never reinterpret keys the user already typed; the
+  // displayed candidate stays the one that will commit.
   void SetSettings(const SettingsState &settings);
   const SettingsState &GetSettings() const noexcept {
     return settings_;
+  }
+  // Layout the active composition is being typed in. Differs from
+  // GetSettings().currentLayout only between a mid-composition
+  // SetSettings and the end of that composition; persistence of a
+  // learnt choice must scope by this layout, not the new one.
+  LayoutId CompositionLayout() const noexcept {
+    return compositionSettings_.has_value() ? compositionSettings_->currentLayout
+                                            : settings_.currentLayout;
   }
 
   // Safe layout/IME switching: commits active composition before switching so no text is lost.
   CompositionUpdate ToggleImeEnabled();
   CompositionUpdate CycleEnabledLayout();
+  // SwitchToLayout rejects an unknown LayoutId (handled=false, composition
+  // and current layout untouched). A known layout that was not enabled is
+  // enabled by the explicit switch, keeping currentLayout in enabledLayouts.
   CompositionUpdate SwitchToLayout(LayoutId layout);
 
   // Key processing during active session
@@ -87,28 +105,53 @@ public:
   CompositionUpdate ProcessBackspace();
   CompositionUpdate ProcessCancel(); // Ctrl+Backspace or Esc: discards composition
   CompositionUpdate ProcessCommit(); // Enter/Space/Focus loss: commits composition
+  // Selects candidates[index]. An out-of-range index (stale candidate
+  // window, raced click, bad caller) is a no-op: handled=false, nothing
+  // committed or learnt, composition left exactly as displayed. It must
+  // never silently fall back to committing the primary conversion.
   CompositionUpdate SelectCandidate(size_t index);
 
-  // Candidate choice & next-word prediction learning
+  // Candidate choice & next-word prediction learning. A learnt choice is
+  // scoped to the layout it was recorded in: the same raw keys mean
+  // different text in another layout, so a choice learnt in one layout
+  // must never be promoted in another. LearntChoices() therefore exposes
+  // layout-scoped storage keys ("layout=<id>:<rawKeys>", see
+  // LearntChoiceStorageKey in Types.h) that persistence must store
+  // verbatim. SetLearntChoices() also accepts legacy unscoped raw keys
+  // (saved before layout isolation), binding them to legacyBindingLayout
+  // -- the layout active at load -- instead of leaking them into every
+  // layout; an already-scoped entry for the same layout and raw keys
+  // always wins over a legacy entry bound to it.
   void RecordCandidateChoice(std::string_view rawKeys, std::string_view chosenUtf8);
-  void SetLearntChoices(std::unordered_map<std::string, std::string> choices);
+  void SetLearntChoices(const std::unordered_map<std::string, std::string> &choices);
+  void SetLearntChoices(const std::unordered_map<std::string, std::string> &choices,
+                        LayoutId legacyBindingLayout);
   const std::unordered_map<std::string, std::string> &LearntChoices() const noexcept {
     return learntChoices_;
   }
   void ClearLearntWords();
   void ClearCandidateChoices();
   // Drop learnt choices that conflict with current dictionary entries and
-  // return their keys. Called after a dictionary reload caused by an
-  // explicit user edit, so an updated rule is not shadowed by the stale
-  // learnt value for the same key.
+  // return their storage keys, so persistence can delete exactly those
+  // rows. The auto-correct dictionary only feeds the phonetic layouts,
+  // so a choice learnt in a fixed layout is never pruned by a dictionary
+  // edit. Called after a dictionary reload caused by an explicit user
+  // edit, so an updated rule is not shadowed by the stale learnt value
+  // for the same key.
   std::vector<std::string> PruneLearntChoicesConflictingWithDictionary();
   std::vector<std::string> PredictNextWords(std::string_view previousWordUtf8) const;
   const std::string &LastCommittedWord() const noexcept {
     return lastCommittedWord_;
   }
 
-  // Direct conversion helpers
+  // Direct conversion helpers (current settings, not the composition
+  // snapshot: previews and tools convert arbitrary text).
   std::string ConvertString(std::string_view input, bool withAutoCorrect = true) const;
+  // Primary conversion of the active composition under its snapshot
+  // settings; empty when not composing. Hosts that must materialise the
+  // composition text themselves use this, never ConvertString(RawKeys()),
+  // which would reinterpret the keys under newer settings.
+  std::string ConvertActiveComposition() const;
   std::vector<std::string> BuildCandidates() const;
 
   bool IsComposing() const noexcept {
@@ -120,14 +163,56 @@ public:
 
 private:
   CompositionUpdate BuildUpdate(bool handled) const;
+  // Ends the active composition by committing the candidate the user
+  // sees first (learnt choice ahead of the auto-correct primary),
+  // exactly as ProcessCommit does; empty when not composing. Every
+  // path that ends a composition without an explicit candidate pick
+  // (commit, layout switch/cycle, IME toggle) goes through here so
+  // the displayed text is never silently replaced by the primary
+  // conversion. Also records next-word learning and clears state.
+  std::string CommitDisplayedComposition();
+  void LearnNextWord(const std::string &committedUtf8);
+  // Settings governing the active composition: the snapshot taken when
+  // its first key arrived, or the current settings when not composing.
+  const SettingsState &CompositionSettings() const noexcept {
+    return compositionSettings_.has_value() ? *compositionSettings_ : settings_;
+  }
+  void ClearComposition() noexcept {
+    rawKeys_.clear();
+    compositionSettings_.reset();
+  }
+  std::string ConvertWithSettings(const SettingsState &settings, std::string_view input,
+                                  bool withAutoCorrect) const;
+  void RecordCandidateChoice(LayoutId layout, std::string_view rawKeys,
+                             std::string_view chosenUtf8);
+
+  // Publication slot for the background-trained WFST model. The slot is
+  // shared with the detached training thread, so neither a reload nor
+  // ~ImeEngine ever joins (and stalls on) training: bumping the
+  // generation invalidates any in-flight publish, and a late publish
+  // into an orphaned slot is dropped by the generation check.
+  struct WfstSlot {
+    std::mutex mutex;
+    std::shared_ptr<const JointSequenceModel> model;
+    std::uint64_t generation = 0;
+  };
+  // Clears the published model and invalidates in-flight training;
+  // returns the new generation a training thread must publish under.
+  std::uint64_t BeginWfstGeneration();
+  std::shared_ptr<const JointSequenceModel> WfstSnapshot() const;
+  static void PublishWfst(const std::shared_ptr<WfstSlot> &slot, std::uint64_t generation,
+                          std::shared_ptr<const JointSequenceModel> model);
 
   SettingsState settings_;
+  // Snapshot of settings_ taken when the active composition's first key
+  // arrived; empty while not composing. Every conversion, candidate and
+  // learnt-choice lookup for that composition reads this, never a
+  // settings_ replaced mid-word by SetSettings.
+  std::optional<SettingsState> compositionSettings_;
   AutoCorrectDictionary dict_;
   KhiproEngine khipro_;
   std::unique_ptr<SuggestionEngine> suggestion_;
-  JointSequenceModel wfst_;
-  std::thread wfstTrainThread_;
-  std::atomic<bool> wfstReady_{false};
+  std::shared_ptr<WfstSlot> wfstSlot_ = std::make_shared<WfstSlot>();
   std::string rawKeys_;
   std::string lastCommittedWord_;
   std::unordered_map<std::string, std::string> learntChoices_;

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -390,4 +391,49 @@ SUBORNO_TEST(SuggestionEngine, CraftedPackCycleAndHugeMaxScoreRejected) {
   EXPECT_FALSE(restored.LoadLexiconPack(crafted));
 
   EXPECT_EQ(restored.Entries().size(), engine.LexiconSize());
+}
+
+SUBORNO_TEST(SuggestionEngine, TabAmplificationRejectedAndTopKClamped) {
+  SuggestionEngine engine;
+  MakeEngine(engine);
+
+  // A line of nothing but tabs is a fifth field, refused without
+  // allocating a field per tab; the loaded lexicon survives.
+  const std::string tabFlood = "ami\tআমি" + std::string(100000, '\t') + "\n";
+  EXPECT_FALSE(engine.LoadLexiconTsv(tabFlood));
+  EXPECT_FALSE(engine.LoadNextWordTsv("আমি\tবাংলা\t5" + std::string(100000, '\t') + "\n"));
+  EXPECT_EQ(engine.LexiconSize(), std::size_t{13});
+  EXPECT_EQ(engine.Complete("ami", 6).front().text, "আমি");
+
+  // Unbounded limits clamp to the top-K bound instead of wrapping
+  // pool arithmetic (maxResults * 8 / + 2) or collecting everything.
+  constexpr std::size_t kUnbounded = std::numeric_limits<std::size_t>::max();
+  EXPECT_FALSE(engine.Complete("ama", kUnbounded).empty());
+  EXPECT_FALSE(engine.Correct("bangla", kUnbounded).empty());
+  EXPECT_TRUE(engine.LoadNextWordTsv("আমি\tবাংলা\t80\nআমি\tভালো\t20\n"));
+  EXPECT_EQ(engine.PredictNext("আমি", kUnbounded).size(), std::size_t{2});
+  EXPECT_EQ(engine.PredictNext("আমি", "বাংলা", kUnbounded).size(), std::size_t{0});
+  const WeightedTransducer transducer = engine.BuildTransducer();
+  EXPECT_FALSE(transducer.Decode("bangla", kUnbounded, kUnbounded).empty());
+  EXPECT_FALSE(transducer.DecodeBeam("bangla", kUnbounded, kUnbounded).empty());
+
+  // More completions than the bound: exactly the bound comes back.
+  std::string lexicon;
+  std::string nextWord;
+  for (int i = 0; i < 1100; ++i) {
+    std::string key = "a";
+    key.push_back(static_cast<char>('a' + ((i / 676) % 26)));
+    key.push_back(static_cast<char>('a' + ((i / 26) % 26)));
+    key.push_back(static_cast<char>('a' + (i % 26)));
+    lexicon += key + "\tক" + std::to_string(i) + "\t" + std::to_string(i + 1) + "\n";
+    nextWord += "আমি\tক" + std::to_string(i) + "\t" + std::to_string(i + 1) + "\n";
+  }
+  SuggestionEngine wide;
+  EXPECT_TRUE(wide.LoadLexiconTsv(lexicon));
+  EXPECT_TRUE(wide.LoadNextWordTsv(nextWord));
+  EXPECT_EQ(wide.Complete("a", kUnbounded).size(), std::size_t{1024});
+  EXPECT_EQ(wide.PredictNext("আমি", kUnbounded).size(), std::size_t{1024});
+  SuggestionEngine mapped;
+  EXPECT_TRUE(mapped.LoadLexiconPack(wide.SerializeLexiconPack()));
+  EXPECT_EQ(mapped.Complete("a", kUnbounded).size(), std::size_t{1024});
 }

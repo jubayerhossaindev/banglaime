@@ -15,29 +15,29 @@
 namespace suborno::tsf {
 
 struct ThemePalette {
-  COLORREF windowBg;
-  COLORREF cardBg;
-  COLORREF surfaceBg;
-  COLORREF surfaceHover;
-  COLORREF surfaceActive;
-  COLORREF accent;
-  COLORREF accentText;
-  COLORREF border;
-  COLORREF subtleBorder;
-  COLORREF textPrimary;
-  COLORREF textSecondary;
-  COLORREF checkBoxBg;
-  COLORREF checkBoxBorder;
-  COLORREF checkTick;
-  COLORREF sliderTrack;
-  COLORREF sliderThumb;
-  COLORREF wrenchColor;
+  COLORREF windowBg = 0;
+  COLORREF cardBg = 0;
+  COLORREF surfaceBg = 0;
+  COLORREF surfaceHover = 0;
+  COLORREF surfaceActive = 0;
+  COLORREF accent = 0;
+  COLORREF accentText = 0;
+  COLORREF border = 0;
+  COLORREF subtleBorder = 0;
+  COLORREF textPrimary = 0;
+  COLORREF textSecondary = 0;
+  COLORREF checkBoxBg = 0;
+  COLORREF checkBoxBorder = 0;
+  COLORREF checkTick = 0;
+  COLORREF sliderTrack = 0;
+  COLORREF sliderThumb = 0;
+  COLORREF wrenchColor = 0;
   // Disabled controls (idle-dimming sliders, offline SyncType copy):
   // a flatter surface and muted text so the state reads at a glance
   // without relying on the label alone. Values are derived per theme
   // (surfaceBg/textSecondary blended toward windowBg).
-  COLORREF surfaceDisabled;
-  COLORREF textDisabled;
+  COLORREF surfaceDisabled = 0;
+  COLORREF textDisabled = 0;
   bool isDark = false;
 };
 

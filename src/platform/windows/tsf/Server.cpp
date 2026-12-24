@@ -13,6 +13,7 @@
 #include "Globals.h"
 #include "Private.h"
 #include "SubornoTSF.h"
+#include "com/ComBoundary.h"
 
 #include <new>
 
@@ -79,7 +80,8 @@ public:
 
   STDMETHODIMP CreateInstance(_In_opt_ IUnknown *pUnkOuter, _In_ REFIID riid,
                               _COM_Outptr_ void **ppvObj) override {
-    return creator_(pUnkOuter, riid, ppvObj);
+    return suborno::com::InvokeComBoundary(
+        [this, pUnkOuter, riid, ppvObj] { return creator_(pUnkOuter, riid, ppvObj); });
   }
 
   STDMETHODIMP LockServer(BOOL fLock) override {
@@ -139,8 +141,20 @@ void DllRelease() {
   }
 }
 
+namespace {
+HRESULT DllGetClassObjectImpl(REFCLSID rclsid, REFIID riid, void **ppv);
+HRESULT DllUnregisterServerImpl();
+HRESULT DllRegisterServerImpl();
+} // namespace
+
 _Check_return_ STDAPI DllGetClassObject(_In_ REFCLSID rclsid, _In_ REFIID riid,
                                         _Outptr_ void **ppv) {
+  return suborno::com::InvokeComBoundary(
+      [rclsid, riid, ppv] { return DllGetClassObjectImpl(rclsid, riid, ppv); });
+}
+
+namespace {
+HRESULT DllGetClassObjectImpl(REFCLSID rclsid, REFIID riid, void **ppv) {
   if (ppv == nullptr) {
     return E_INVALIDARG;
   }
@@ -163,6 +177,7 @@ _Check_return_ STDAPI DllGetClassObject(_In_ REFCLSID rclsid, _In_ REFIID riid,
   }
   return g_sharedFactory->QueryInterface(riid, ppv);
 }
+} // namespace
 
 STDAPI DllCanUnloadNow() {
   const LONG count = suborno::tsf::g_dllRefCount.load(std::memory_order_acquire);
@@ -170,25 +185,31 @@ STDAPI DllCanUnloadNow() {
 }
 
 STDAPI DllUnregisterServer() {
+  return suborno::com::InvokeComBoundary([] { return DllUnregisterServerImpl(); });
+}
+
+namespace {
+HRESULT DllUnregisterServerImpl() {
   // Profiles and categories go first, COM registration last, stopping at
   // the first failure: if TSF data remains registered, the COM entry must
   // stay too so a later uninstall retry can still find and remove it.
-  using Step = HRESULT (*)();
-  const Step steps[] = {
-      suborno::tsf::UnregisterProfiles,
-      suborno::tsf::UnregisterCategories,
-      suborno::tsf::UnregisterServer,
-  };
-  for (const auto step : steps) {
-    const HRESULT hr = step();
-    if (FAILED(hr)) {
-      return hr;
-    }
+  HRESULT hr = suborno::tsf::UnregisterProfiles();
+  if (SUCCEEDED(hr)) {
+    hr = suborno::tsf::UnregisterCategories();
   }
-  return S_OK;
+  if (SUCCEEDED(hr)) {
+    hr = suborno::tsf::UnregisterServer();
+  }
+  return hr;
 }
+} // namespace
 
 STDAPI DllRegisterServer() {
+  return suborno::com::InvokeComBoundary([] { return DllRegisterServerImpl(); });
+}
+
+namespace {
+HRESULT DllRegisterServerImpl() {
   if (!suborno::tsf::RegisterServer()) {
     return E_FAIL;
   }
@@ -205,3 +226,4 @@ STDAPI DllRegisterServer() {
 
   return S_OK;
 }
+} // namespace

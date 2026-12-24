@@ -18,7 +18,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -62,6 +64,23 @@ enum class StartAsMode : std::uint8_t {
   English = 1,
   Bangla = 2,
 };
+
+// The one place StartAs is resolved: host/session startup only. LastState
+// means the last persisted mode, in both directions -- it must never force
+// Bangla on after a deliberate English choice, nor English off after
+// Bangla. An unknown value (newer build) also keeps the last state. After
+// startup an explicit user choice wins; no activation path re-applies this.
+constexpr bool ResolveStartAsImeEnabled(StartAsMode mode, bool lastImeEnabled) noexcept {
+  switch (mode) {
+  case StartAsMode::English:
+    return false;
+  case StartAsMode::Bangla:
+    return true;
+  case StartAsMode::LastState:
+  default:
+    return lastImeEnabled;
+  }
+}
 
 // Whether the Bangla/English toggle is shared by every application or kept
 // separately per application. Persisted for compatibility; see
@@ -264,6 +283,12 @@ constexpr void ResetIfBeyond(Enum &value, Enum largestKnown, Enum fallback) noex
   }
 }
 
+} // namespace detail
+
+// True only for a layout this build actually implements. The numbering has
+// gaps (0 and 4 are retired), so a range check is not enough: any value
+// arriving from storage, a cast or another process must pass this before it
+// may become the current layout.
 constexpr bool IsKnownLayout(LayoutId id) noexcept {
   switch (id) {
   case LayoutId::BornoPhonetic:
@@ -276,7 +301,77 @@ constexpr bool IsKnownLayout(LayoutId id) noexcept {
   return false;
 }
 
-} // namespace detail
+// Storage key for a learnt candidate choice: "layout=<id>:<rawKeys>".
+// The same raw keys mean different text in different layouts, so a choice
+// learnt in one layout must never be promoted in another; scoping the key
+// by layout is what keeps the learnt-choices store isolated per layout.
+// The form contains no tab or newline of its own, so it survives the
+// learnt-choices TSV verbatim. This spelling is on-disk format: the
+// engine, the TSF persistence layer and any migration must all build and
+// parse it through these helpers, never by hand.
+inline std::string LearntChoiceStorageKey(LayoutId layout, std::string_view rawKeys) {
+  std::string key = "layout=";
+  key += std::to_string(static_cast<uint32_t>(layout));
+  key.push_back(':');
+  key += rawKeys;
+  return key;
+}
+
+struct LearntChoiceStorageKeyParts {
+  LayoutId layout = LayoutId::BornoPhonetic;
+  std::string_view rawKeys;
+};
+
+// Parse a storage key built by LearntChoiceStorageKey. Returns nullopt
+// for anything else -- in particular for a legacy unscoped raw key saved
+// before layout isolation, and for a scoped-looking key naming a retired
+// or unknown layout number, which must not be trusted as a layout.
+inline std::optional<LearntChoiceStorageKeyParts>
+ParseLearntChoiceStorageKey(std::string_view key) noexcept {
+  constexpr std::string_view kPrefix = "layout=";
+  if (!key.starts_with(kPrefix)) {
+    return std::nullopt;
+  }
+  const std::string_view rest = key.substr(kPrefix.size());
+  const std::size_t colon = rest.find(':');
+  if (colon == std::string_view::npos || colon == 0 || colon + 1 >= rest.size()) {
+    return std::nullopt;
+  }
+  uint32_t layoutValue = 0;
+  for (const char digit : rest.substr(0, colon)) {
+    if (digit < '0' || digit > '9') {
+      return std::nullopt;
+    }
+    layoutValue = (layoutValue * 10U) + static_cast<uint32_t>(digit - '0');
+    if (layoutValue > static_cast<uint32_t>(LayoutId::Probhat)) {
+      return std::nullopt;
+    }
+  }
+  // Map the number to a layout explicitly instead of casting first and
+  // validating after: only the known enumerators can ever be produced,
+  // so a retired or unknown number (0, 4, ...) is rejected here.
+  LayoutId layout = LayoutId::BornoPhonetic;
+  switch (layoutValue) {
+  case static_cast<uint32_t>(LayoutId::BornoPhonetic):
+    layout = LayoutId::BornoPhonetic;
+    break;
+  case static_cast<uint32_t>(LayoutId::Khipro):
+    layout = LayoutId::Khipro;
+    break;
+  case static_cast<uint32_t>(LayoutId::AvroPhonetic):
+    layout = LayoutId::AvroPhonetic;
+    break;
+  case static_cast<uint32_t>(LayoutId::National):
+    layout = LayoutId::National;
+    break;
+  case static_cast<uint32_t>(LayoutId::Probhat):
+    layout = LayoutId::Probhat;
+    break;
+  default:
+    return std::nullopt;
+  }
+  return LearntChoiceStorageKeyParts{.layout = layout, .rawKeys = rest.substr(colon + 1)};
+}
 
 // Bring a settings record back inside the ranges this build understands.
 // Applied after loading from storage, where the values may have been
@@ -290,7 +385,7 @@ inline void ClampSettings(SettingsState &st) noexcept {
   kept.reserve(st.enabledLayouts.size());
   for (const LayoutId layout : st.enabledLayouts) {
     const bool alreadyKept = std::ranges::find(kept, layout) != kept.end();
-    if (detail::IsKnownLayout(layout) && !alreadyKept) {
+    if (IsKnownLayout(layout) && !alreadyKept) {
       kept.push_back(layout);
     }
   }

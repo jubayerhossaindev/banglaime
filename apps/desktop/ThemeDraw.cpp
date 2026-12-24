@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <commctrl.h>
+#include <utility>
 
 namespace suborno::app::draw {
 
@@ -68,35 +69,195 @@ void ApplyRoundedWindowRegion(HWND hwnd, int radiusPx) {
   SetWindowRgn(hwnd, rgn, TRUE);
 }
 
-void ClampRectToMonitorWorkArea(RECT &rc) {
+RECT MonitorWorkAreaForRect(const RECT &rc) {
   HMONITOR hMon = MonitorFromRect(&rc, MONITOR_DEFAULTTONEAREST);
   MONITORINFO mi{};
   mi.cbSize = sizeof(MONITORINFO);
+  if (hMon && GetMonitorInfoW(hMon, &mi) && mi.rcWork.right > mi.rcWork.left &&
+      mi.rcWork.bottom > mi.rcWork.top) {
+    return mi.rcWork;
+  }
   RECT wa{.left = 0,
           .top = 0,
           .right = GetSystemMetrics(SM_CXSCREEN),
           .bottom = GetSystemMetrics(SM_CYSCREEN)};
-  if (hMon && GetMonitorInfoW(hMon, &mi)) {
-    wa = mi.rcWork;
+  SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+  return wa;
+}
+
+void FitRectToWorkArea(RECT &rc, const RECT &workArea) {
+  const int waW = workArea.right - workArea.left;
+  const int waH = workArea.bottom - workArea.top;
+  if (waW <= 0 || waH <= 0) {
+    return;
+  }
+  const int w = std::clamp(static_cast<int>(rc.right - rc.left), 1, waW);
+  const int h = std::clamp(static_cast<int>(rc.bottom - rc.top), 1, waH);
+  rc.left = std::clamp(static_cast<int>(rc.left), static_cast<int>(workArea.left),
+                       static_cast<int>(workArea.right) - w);
+  rc.top = std::clamp(static_cast<int>(rc.top), static_cast<int>(workArea.top),
+                      static_cast<int>(workArea.bottom) - h);
+  rc.right = rc.left + w;
+  rc.bottom = rc.top + h;
+}
+
+void FitRectToMonitorWorkArea(RECT &rc) {
+  FitRectToWorkArea(rc, MonitorWorkAreaForRect(rc));
+}
+
+void ClampRectToMonitorWorkArea(RECT &rc) {
+  const RECT wa = MonitorWorkAreaForRect(rc);
+  const int waW = wa.right - wa.left;
+  const int waH = wa.bottom - wa.top;
+  if (waW <= 0 || waH <= 0) {
+    return;
   }
   const int w = rc.right - rc.left;
   const int h = rc.bottom - rc.top;
-  if (rc.right > wa.right) {
-    rc.left = wa.right - w;
-    rc.right = wa.right;
+  // Oversized rects anchor to the work-area origin; clamping the far
+  // edge first and the near edge second (the old order) pushed them
+  // back out past the far edge.
+  rc.left = (w >= waW) ? wa.left
+                       : std::clamp(static_cast<int>(rc.left), static_cast<int>(wa.left),
+                                    static_cast<int>(wa.right) - w);
+  rc.top = (h >= waH) ? wa.top
+                      : std::clamp(static_cast<int>(rc.top), static_cast<int>(wa.top),
+                                   static_cast<int>(wa.bottom) - h);
+  rc.right = rc.left + w;
+  rc.bottom = rc.top + h;
+}
+
+namespace {
+
+// Intersections of `target` with each monitor work area, kept so the
+// covered area can be measured as a union: mirrored or overlapping
+// work areas must not count the same pixels twice (a window only 60%
+// inside a mirrored pair would otherwise sum to 120% and look fully
+// visible, so display-change recovery would never pull it back).
+// Fixed capacity, no allocation on a display-change path; work areas
+// beyond the cap are ignored, which can only under-count coverage and
+// trigger the safe refit, never a false "visible".
+constexpr size_t kMaxWorkAreaHits = 64;
+
+struct WorkAreaCoverage {
+  RECT target{};
+  std::array<RECT, kMaxWorkAreaHits> hits{};
+  size_t hitCount = 0;
+};
+
+BOOL CALLBACK CollectWorkAreaHits(HMONITOR hMon, HDC /*hdc*/, LPRECT /*rcMon*/, LPARAM lParam) {
+  auto *coverage = reinterpret_cast<WorkAreaCoverage *>(lParam);
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(MONITORINFO);
+  if (GetMonitorInfoW(hMon, &mi) == FALSE) {
+    return TRUE;
   }
-  if (rc.bottom > wa.bottom) {
-    rc.top = wa.bottom - h;
-    rc.bottom = wa.bottom;
+  RECT hit{};
+  if (IntersectRect(&hit, &coverage->target, &mi.rcWork) != FALSE &&
+      coverage->hitCount < kMaxWorkAreaHits) {
+    coverage->hits[coverage->hitCount++] = hit;
   }
-  if (rc.left < wa.left) {
-    rc.left = wa.left;
-    rc.right = wa.left + w;
+  return TRUE;
+}
+
+// Exact union area of the hits by x-coordinate compression: between
+// two adjacent distinct x edges the set of covering rects is
+// constant, so merge the y-intervals of the rects spanning that slab.
+long long WorkAreaUnionArea(const WorkAreaCoverage &coverage) {
+  std::array<LONG, 2 * kMaxWorkAreaHits> xs{};
+  size_t xCount = 0;
+  for (size_t i = 0; i < coverage.hitCount; ++i) {
+    xs[xCount++] = coverage.hits[i].left;
+    xs[xCount++] = coverage.hits[i].right;
   }
-  if (rc.top < wa.top) {
-    rc.top = wa.top;
-    rc.bottom = wa.top + h;
+  std::sort(xs.data(), xs.data() + xCount);
+  const size_t uniqueXCount =
+      static_cast<size_t>(std::unique(xs.data(), xs.data() + xCount) - xs.data());
+
+  long long total = 0;
+  std::array<std::pair<LONG, LONG>, kMaxWorkAreaHits> spans{};
+  for (size_t slab = 0; slab + 1 < uniqueXCount; ++slab) {
+    size_t spanCount = 0;
+    for (size_t i = 0; i < coverage.hitCount; ++i) {
+      const RECT &hit = coverage.hits[i];
+      if (hit.left <= xs[slab] && hit.right >= xs[slab + 1]) {
+        spans[spanCount++] = {hit.top, hit.bottom};
+      }
+    }
+    std::sort(spans.data(), spans.data() + spanCount);
+    long long coveredY = 0;
+    LONG mergedTop = 0;
+    LONG mergedBottom = 0;
+    bool merging = false;
+    for (size_t i = 0; i < spanCount; ++i) {
+      if (!merging || spans[i].first > mergedBottom) {
+        if (merging) {
+          coveredY += static_cast<long long>(mergedBottom - mergedTop);
+        }
+        mergedTop = spans[i].first;
+        mergedBottom = spans[i].second;
+        merging = true;
+      } else {
+        mergedBottom = std::max(mergedBottom, spans[i].second);
+      }
+    }
+    if (merging) {
+      coveredY += static_cast<long long>(mergedBottom - mergedTop);
+    }
+    total += static_cast<long long>(xs[slab + 1] - xs[slab]) * coveredY;
   }
+  return total;
+}
+
+} // namespace
+
+bool RectMostlyVisibleOnWorkAreas(const RECT &rc) {
+  const long long area =
+      static_cast<long long>(rc.right - rc.left) * static_cast<long long>(rc.bottom - rc.top);
+  if (area <= 0) {
+    return false;
+  }
+  WorkAreaCoverage coverage{};
+  coverage.target = rc;
+  EnumDisplayMonitors(nullptr, nullptr, CollectWorkAreaHits, reinterpret_cast<LPARAM>(&coverage));
+  // Fully (or near-fully, e.g. a taskbar-gap straddle) visible: the
+  // user's position is valid, do not touch it. The union of hits is a
+  // subset of rc, so it cannot exceed area; the clamp only guards
+  // against arithmetic surprises.
+  const long long covered = std::min(WorkAreaUnionArea(coverage), area);
+  return covered * 100 >= area * 99;
+}
+
+UINT FitDpiForLogicalSize(UINT dpi, int logicalW, int logicalH, const RECT &workArea) {
+  if (dpi == 0) {
+    dpi = 96;
+  }
+  const int waW = workArea.right - workArea.left;
+  const int waH = workArea.bottom - workArea.top;
+  if (logicalW <= 0 || logicalH <= 0 || waW <= 0 || waH <= 0) {
+    return dpi;
+  }
+  const int maxDpi = std::min(MulDiv(waW, 96, logicalW), MulDiv(waH, 96, logicalH));
+  return std::min(dpi, static_cast<UINT>(std::max(48, maxDpi)));
+}
+
+RECT DpiChangedWindowRect(HWND hwnd, const RECT *suggested, int width, int height) {
+  RECT anchor{};
+  const bool haveSuggested = suggested != nullptr && suggested->right > suggested->left &&
+                             suggested->bottom > suggested->top;
+  if (haveSuggested) {
+    anchor = *suggested;
+  } else if (hwnd == nullptr || !GetWindowRect(hwnd, &anchor)) {
+    anchor = RECT{.left = 0, .top = 0, .right = width, .bottom = height};
+  }
+  RECT rc{.left = anchor.left,
+          .top = anchor.top,
+          .right = anchor.left + std::max(1, width),
+          .bottom = anchor.top + std::max(1, height)};
+  // Fit against the suggested rect's monitor, not the resized rect's:
+  // the system already chose that monitor for the DPI change.
+  FitRectToWorkArea(rc, MonitorWorkAreaForRect(anchor));
+  return rc;
 }
 
 void FillRoundRect(HDC hdc, const RECT &rc, int radiusPx, COLORREF fillCol, COLORREF borderCol,

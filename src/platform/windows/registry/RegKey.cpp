@@ -133,6 +133,42 @@ LONG RegKey::SetDword(const wchar_t *valueName, DWORD value) const {
                         reinterpret_cast<const unsigned char *>(&value), sizeof(value));
 }
 
+LONG RegKey::QueryBinary(const wchar_t *valueName, std::vector<unsigned char> &outValue) const {
+  if (handle_ == nullptr) {
+    return ERROR_INVALID_HANDLE;
+  }
+  DWORD type = 0;
+  DWORD byteCount = 0;
+  LONG result = RegQueryValueExW(handle_, valueName, nullptr, &type, nullptr, &byteCount);
+  if (result != ERROR_SUCCESS) {
+    return result;
+  }
+  if (type != REG_BINARY) {
+    return ERROR_INVALID_DATA;
+  }
+  std::vector<unsigned char> buffer(byteCount);
+  DWORD actualBytes = byteCount;
+  result = RegQueryValueExW(handle_, valueName, nullptr, &type,
+                            buffer.empty() ? nullptr : buffer.data(), &actualBytes);
+  if (result != ERROR_SUCCESS) {
+    return result;
+  }
+  if (type != REG_BINARY) {
+    return ERROR_INVALID_DATA;
+  }
+  buffer.resize(actualBytes);
+  outValue = std::move(buffer);
+  return ERROR_SUCCESS;
+}
+
+LONG RegKey::SetBinary(const wchar_t *valueName, const std::vector<unsigned char> &value) const {
+  if (handle_ == nullptr) {
+    return ERROR_INVALID_HANDLE;
+  }
+  return RegSetValueExW(handle_, valueName, 0, REG_BINARY, value.empty() ? nullptr : value.data(),
+                        static_cast<DWORD>(value.size()));
+}
+
 LONG RegKey::RecurseDeleteKey(HKEY parent, const wchar_t *subKey) {
   RegKey target;
   const LONG openResult = target.Open(parent, subKey, KEY_READ | KEY_WRITE);

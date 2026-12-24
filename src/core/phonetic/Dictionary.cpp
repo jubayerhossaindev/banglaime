@@ -9,10 +9,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
-#include <ios>
-#include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -27,6 +23,96 @@
 
 namespace suborno::engine {
 namespace {
+
+// Loader bounds. Text forms (JSON/TSV) cap at 64 MiB like the
+// suggestion TSVs; binary forms (SUBAC001/.sbd) at 128 MiB, since a
+// full-size .sbd record section alone is 64 MiB at the entry cap.
+// Every loader checks its byte cap before copying, parsing, or
+// checksumming, and the entry cap before building a rule table, so
+// a hostile or corrupt file cannot amplify into unbounded memory
+// on the 4 GB machines this IME targets. The shipped dictionary
+// is ~6 KB of TSV; these caps are growth headroom, not targets.
+constexpr std::size_t kMaxTextBytes = 64ULL * 1024ULL * 1024ULL;
+constexpr std::size_t kMaxBinaryBytes = 128ULL * 1024ULL * 1024ULL;
+constexpr std::size_t kMaxDictionaryEntries = 4000000;
+// The same caps bind the growth paths, not just the loaders:
+// SetEntry refuses past the entry cap (and past the .sbd u16 field
+// width, so every stored rule stays representable in the runtime
+// image), and the image builders refuse to emit an image the
+// loaders would reject for size or entry count.
+constexpr std::size_t kMaxSbdFieldBytes = 0xffffU;
+// Top-K bound for prefix completion: the widest caller asks for 16
+// keys, so 1024 is generous; clamping keeps selection arithmetic
+// (partial_sort offsets, reserves) from wrapping on a huge limit.
+constexpr std::size_t kMaxTopK = 1024;
+
+std::size_t ClampTopK(std::size_t maxResults) {
+  return std::min(maxResults, kMaxTopK);
+}
+
+// Prefix-completion ranking: shorter keys first, lexicographic
+// order breaking ties.
+bool CloserFirst(std::string_view left, std::string_view right) {
+  if (left.size() != right.size()) {
+    return left.size() < right.size();
+  }
+  return left < right;
+}
+
+// Ranking-key extractor for the three prefix-scan candidate types:
+// table pointers, pack-owned strings, and .sbd pool views.
+struct KeyView {
+  std::string_view operator()(const std::string *key) const {
+    return *key;
+  }
+  std::string_view operator()(const std::string &key) const {
+    return key;
+  }
+  std::string_view operator()(std::string_view key) const {
+    return key;
+  }
+};
+
+// Bounded top-K selection over a scanned range: only the K closest
+// candidates are ever stored, however wide the prefix range is, so
+// a one-letter prefix over a huge dictionary costs a scan, not a
+// collect-all allocation (or, for the pack, a string copy per
+// match). View extracts the ranking key from a stored candidate.
+template <typename T, typename View> class BoundedTopK {
+public:
+  BoundedTopK(std::size_t limit, View view) : limit_(ClampTopK(limit)), view_(view) {
+    heap_.reserve(limit_);
+  }
+
+  void Offer(T candidate) {
+    if (limit_ == 0) {
+      return;
+    }
+    const auto closer = [this](const T &left, const T &right) {
+      return CloserFirst(view_(left), view_(right));
+    };
+    if (heap_.size() < limit_) {
+      heap_.push_back(std::move(candidate));
+      std::push_heap(heap_.begin(), heap_.end(), closer);
+    } else if (CloserFirst(view_(candidate), view_(heap_.front()))) {
+      std::pop_heap(heap_.begin(), heap_.end(), closer);
+      heap_.back() = std::move(candidate);
+      std::push_heap(heap_.begin(), heap_.end(), closer);
+    }
+  }
+
+  std::vector<T> Finish() {
+    std::ranges::sort(heap_, [this](const T &left, const T &right) {
+      return CloserFirst(view_(left), view_(right));
+    });
+    return std::move(heap_);
+  }
+
+private:
+  std::size_t limit_;
+  View view_;
+  std::vector<T> heap_; // worst kept candidate on top
+};
 
 // A read head over the JSON text. Every parse step either consumes exactly
 // what it recognises or reports failure without the caller having to reason
@@ -223,15 +309,22 @@ using RuleTable = std::unordered_map<std::string, std::string>;
 // between two entries, which rules out leading, doubled, and trailing
 // commas without needing a special case for any of them.
 std::optional<RuleTable> ParseRuleObject(std::string_view document) {
+  if (document.size() > kMaxTextBytes) {
+    return std::nullopt;
+  }
   Cursor cursor{.text = document};
   cursor.SkipBlanks();
   if (!cursor.Eat('{')) {
     return std::nullopt;
   }
   RuleTable rules;
+  std::size_t pairs = 0;
   cursor.SkipBlanks();
   if (!cursor.Eat('}')) {
     while (true) {
+      if (++pairs > kMaxDictionaryEntries) {
+        return std::nullopt;
+      }
       std::optional<std::string> key = ReadString(cursor);
       if (!key.has_value()) {
         return std::nullopt;
@@ -280,51 +373,41 @@ std::vector<std::string> SortedKeysOf(const RuleTable &rules) {
 } // namespace
 
 bool AutoCorrectDictionary::LoadFromFile(const std::string &path) {
+  // Open and map exactly once. MappedFile checks regular-file type
+  // and the byte cap on the opened handle itself, so there is no
+  // stat-then-reopen window in which the path could be swapped for
+  // a FIFO (blocking a peek/read), a device, or an oversized file,
+  // and the magic check, the binary loaders and the text parsers
+  // all see the same bytes. Symlinks to a regular file are fine
+  // (the open follows them).
+  const MappedFile mapped = MappedFile::Open(path, kMaxBinaryBytes);
+  if (!mapped.IsOpen()) {
+    return false;
+  }
+  const std::span<const std::byte> bytes = mapped.Bytes();
+  const std::string_view document(reinterpret_cast<const char *>(bytes.data()), bytes.size());
   // Identify a binary dictionary by its magic header, never by
   // extension alone: .sbd is also used by unrelated software
   // (Thunderbird mail folders, SeqBuilder, Superbase), and a
   // renamed Suborno image must still load while a foreign or
-  // corrupt .sbd file must be refused. LoadFromSbd then validates
-  // version, section arithmetic and checksum before any lookup.
-  {
-    const std::u8string utf8PeekPath(path.begin(), path.end());
-    std::ifstream peek(std::filesystem::path(utf8PeekPath), std::ios::binary);
-    std::array<char, 8> magic{};
-    if (peek.is_open() && peek.read(magic.data(), static_cast<std::streamsize>(magic.size()))) {
-      const std::string_view magicView(magic.data(), magic.size());
-      if (magicView == "SBDT0001") {
-        // Zero-copy: map the file and answer lookups from the mapping.
-        const MappedFile mapped = MappedFile::Open(path);
-        if (!mapped.IsOpen()) {
-          return false;
-        }
-        return LoadFromSbd(mapped.Bytes(), mapped.Owner());
-      }
-      if (magicView == "SUBAC001") {
-        const MappedFile mapped = MappedFile::Open(path);
-        if (!mapped.IsOpen()) {
-          return false;
-        }
-        const std::span<const std::byte> bytes = mapped.Bytes();
-        return LoadFromPackBytes(
-            std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()));
-      }
-    }
+  // corrupt .sbd file must be refused. The binary loaders then
+  // re-check the byte cap and validate version, section arithmetic
+  // and checksum before any lookup.
+  if (document.starts_with("SBDT0001")) {
+    // Zero-copy: answer lookups straight from the mapping.
+    return LoadFromSbd(bytes, mapped.Owner());
+  }
+  if (document.starts_with("SUBAC001")) {
+    return LoadFromPackBytes(document);
   }
   if (path.ends_with(".sbd") || path.ends_with(".pack")) {
     // Claims to be a binary dictionary but carries no Suborno
     // magic: refuse it instead of parsing it as text.
     return false;
   }
-  // The path arrives as UTF-8 bytes; handing it to the filesystem as
-  // char8_t keeps non-ASCII directory names intact on Windows too.
-  const std::u8string utf8Path(path.begin(), path.end());
-  std::ifstream input(std::filesystem::path(utf8Path), std::ios::binary);
-  if (!input.is_open()) {
+  if (document.size() > kMaxTextBytes) {
     return false;
   }
-  const std::string document{std::istreambuf_iterator<char>(input),
-                             std::istreambuf_iterator<char>()};
   if (path.ends_with(".tsv")) {
     return LoadFromTsvString(document);
   }
@@ -388,7 +471,30 @@ bool AutoCorrectDictionary::ResolveAutoCorrect(std::string_view input, std::stri
 }
 
 void AutoCorrectDictionary::SetEntry(std::string key, std::string value) {
+  // Growth cap, checked before any materialisation so a refused
+  // insert leaves the current storage mode (table, pack or .sbd
+  // view) and every rule exactly as they were: a field wider than
+  // the .sbd u16 length could never be persisted, and a new key
+  // past the loader entry cap would build a dictionary no loader
+  // accepts. Replacing an existing key is always allowed.
+  if (key.size() > kMaxSbdFieldBytes || value.size() > kMaxSbdFieldBytes) {
+    return;
+  }
   const std::unique_lock lock(gate_);
+  std::size_t currentSize = table_.size();
+  bool exists = table_.contains(key);
+  if (!sbdBytes_.empty()) {
+    currentSize = sbdEntryCount_;
+    std::string existing;
+    exists = SbdLookup(key, existing);
+  } else if (!packBytes_.empty()) {
+    currentSize = packEntryCount_;
+    std::string existing;
+    exists = PackLookup(key, existing);
+  }
+  if (!exists && currentSize >= kMaxDictionaryEntries) {
+    return;
+  }
   if (!sbdBytes_.empty()) {
     table_ = SbdSnapshot();
     keyIndex_ = SortedKeysOf(table_);
@@ -411,6 +517,7 @@ void AutoCorrectDictionary::SetEntry(std::string key, std::string value) {
 std::vector<std::string> AutoCorrectDictionary::FindKeysWithPrefix(std::string_view prefix,
                                                                    std::size_t maxResults) const {
   std::vector<std::string> matches;
+  maxResults = ClampTopK(maxResults);
   if (prefix.empty() || maxResults == 0) {
     return matches;
   }
@@ -422,31 +529,20 @@ std::vector<std::string> AutoCorrectDictionary::FindKeysWithPrefix(std::string_v
     return PackKeysWithPrefix(prefix, maxResults);
   }
   // Every key carrying this prefix sits in one unbroken stretch of the
-  // sorted index. Rank pointers into that stretch and copy only the
-  // winners, so a wide prefix does not allocate a string per match.
-  std::vector<const std::string *> ranked;
+  // sorted index. Rank pointers into that stretch with a bounded
+  // top-K selection and copy only the winners, so a wide prefix
+  // neither allocates a string nor a pointer per match.
+  BoundedTopK<const std::string *, KeyView> ranked(maxResults, KeyView{});
   auto at = std::ranges::lower_bound(keyIndex_, prefix, {},
                                      [](const std::string &key) { return std::string_view(key); });
   for (; at != keyIndex_.end() && at->starts_with(prefix); ++at) {
     if (at->size() > prefix.size()) {
-      ranked.push_back(&*at);
+      ranked.Offer(&*at);
     }
   }
-  const auto closerFirst = [](const std::string *left, const std::string *right) {
-    if (left->size() != right->size()) {
-      return left->size() < right->size();
-    }
-    return *left < *right;
-  };
-  if (ranked.size() > maxResults) {
-    std::partial_sort(ranked.begin(), ranked.begin() + static_cast<std::ptrdiff_t>(maxResults),
-                      ranked.end(), closerFirst);
-    ranked.resize(maxResults);
-  } else {
-    std::ranges::sort(ranked, closerFirst);
-  }
-  matches.reserve(ranked.size());
-  for (const std::string *key : ranked) {
+  const std::vector<const std::string *> winners = ranked.Finish();
+  matches.reserve(winners.size());
+  for (const std::string *key : winners) {
     matches.push_back(*key);
   }
   return matches;
@@ -647,16 +743,8 @@ bool ValidAcPackBody(std::string_view pack, const AcPackView &view) {
 // Validates magic, version, section arithmetic and checksum. Every
 // offset the readers later trust is proven inside the body here.
 std::optional<AcPackView> ParseAcPack(std::string_view pack) {
-  if (pack.size() < kAcPackHeaderBytes + 8 || !pack.starts_with(kAcPackMagic)) {
-    return std::nullopt;
-  }
-  std::uint64_t stored = 0;
-  for (unsigned int i = 0; i < 8U; ++i) {
-    stored |= static_cast<std::uint64_t>(
-                  static_cast<unsigned char>(pack[pack.size() - 8 + static_cast<std::size_t>(i)]))
-              << (8U * i);
-  }
-  if (stored != AcPackChecksum(pack.substr(0, pack.size() - 8))) {
+  if (pack.size() < kAcPackHeaderBytes + 8 || pack.size() > kMaxBinaryBytes ||
+      !pack.starts_with(kAcPackMagic)) {
     return std::nullopt;
   }
   AcPackView view;
@@ -671,13 +759,25 @@ std::optional<AcPackView> ParseAcPack(std::string_view pack) {
   view.poolBlocksOffset = ReadU32(pack, 40);
   view.poolOffset = ReadU32(pack, 44);
   const std::size_t blockCount = (view.poolCount + kAcPoolBlockSize - 1) / kAcPoolBlockSize;
-  if (ReadU32(pack, 8) != 1 || view.terminalCount != view.entryCount ||
-      view.nodesOffset != kAcPackHeaderBytes ||
+  // Header caps and section arithmetic before the checksum scan: a
+  // crafted header is refused without walking a body it cannot
+  // legitimately describe.
+  if (ReadU32(pack, 8) != 1 || view.entryCount > kMaxDictionaryEntries ||
+      view.terminalCount != view.entryCount || view.nodesOffset != kAcPackHeaderBytes ||
       view.terminalsOffset != view.nodesOffset + (view.nodeCount * 8ULL) ||
       view.entriesOffset != view.terminalsOffset + (view.terminalCount * 8ULL) ||
       view.poolBlocksOffset != view.entriesOffset + (view.entryCount * 8ULL) ||
       view.poolOffset != view.poolBlocksOffset + (blockCount * 4ULL) ||
-      view.poolOffset > view.bodySize || !ValidAcPackBody(pack, view)) {
+      view.poolOffset > view.bodySize) {
+    return std::nullopt;
+  }
+  std::uint64_t stored = 0;
+  for (unsigned int i = 0; i < 8U; ++i) {
+    stored |= static_cast<std::uint64_t>(
+                  static_cast<unsigned char>(pack[pack.size() - 8 + static_cast<std::size_t>(i)]))
+              << (8U * i);
+  }
+  if (stored != AcPackChecksum(pack.substr(0, pack.size() - 8)) || !ValidAcPackBody(pack, view)) {
     return std::nullopt;
   }
   return view;
@@ -814,12 +914,16 @@ bool ValidTsvWeight(std::string_view text) {
 }
 
 std::optional<RuleTable> ParseRuleTsv(std::string_view document) {
+  if (document.size() > kMaxTextBytes) {
+    return std::nullopt;
+  }
   // A UTF-8 BOM (Windows editors add one) is not part of the first
   // key; without this the first rule silently never matches.
   if (document.starts_with("\xEF\xBB\xBF")) {
     document.remove_prefix(3);
   }
   RuleTable rules;
+  std::size_t rows = 0;
   std::size_t at = 0;
   while (at < document.size()) {
     const std::size_t newline = document.find('\n', at);
@@ -831,6 +935,9 @@ std::optional<RuleTable> ParseRuleTsv(std::string_view document) {
     }
     if (line.empty() || line.front() == '#') {
       continue;
+    }
+    if (++rows > kMaxDictionaryEntries) {
+      return std::nullopt;
     }
     std::array<std::string_view, 4> fields{};
     std::size_t fieldCount = 0;
@@ -873,18 +980,35 @@ std::optional<RuleTable> ParseRuleTsv(std::string_view document) {
 
 std::string
 AutoCorrectDictionary::BuildPack(const std::unordered_map<std::string, std::string> &entries) {
-  std::vector<std::pair<std::string, std::string>> sorted(entries.begin(), entries.end());
-  std::ranges::sort(sorted);
+  // Refuse to emit an image the loader would reject: past the entry
+  // cap here, past the byte cap at each growth point below and in
+  // the final size check. An empty return is the refusal signal;
+  // callers verify by loading the image before persisting it.
+  if (entries.size() > kMaxDictionaryEntries) {
+    return {};
+  }
+  // Views into the caller's table (alive and unmodified for the
+  // whole build) instead of string copies, so building cannot
+  // amplify a large input table several times over.
+  std::vector<const std::pair<const std::string, std::string> *> sorted;
+  sorted.reserve(entries.size());
+  for (const auto &entry : entries) {
+    sorted.push_back(&entry);
+  }
+  std::ranges::sort(sorted,
+                    [](const auto *left, const auto *right) { return left->first < right->first; });
 
-  std::vector<std::string> pool;
+  std::vector<std::string_view> pool;
   pool.reserve(sorted.size() * 2);
-  for (const auto &[key, value] : sorted) {
-    pool.push_back(key);
-    pool.push_back(value);
+  for (const auto *entry : sorted) {
+    pool.push_back(entry->first);
+    pool.push_back(entry->second);
   }
   std::ranges::sort(pool);
-  pool.erase(std::ranges::unique(pool).begin(), pool.end());
-  std::unordered_map<std::string, std::uint32_t> poolIndex;
+  const auto duplicateTail = std::ranges::unique(pool);
+  pool.erase(duplicateTail.begin(), duplicateTail.end());
+  std::unordered_map<std::string_view, std::uint32_t> poolIndex;
+  poolIndex.reserve(pool.size());
   for (std::size_t i = 0; i < pool.size(); ++i) {
     poolIndex.emplace(pool[i], static_cast<std::uint32_t>(i));
   }
@@ -896,7 +1020,7 @@ AutoCorrectDictionary::BuildPack(const std::unordered_map<std::string, std::stri
     }
     std::size_t shared = 0;
     if (i % kAcPoolBlockSize != 0) {
-      const std::string &previous = pool[i - 1];
+      const std::string_view previous = pool[i - 1];
       while (shared < previous.size() && shared < pool[i].size() &&
              previous[shared] == pool[i][shared]) {
         ++shared;
@@ -905,6 +1029,9 @@ AutoCorrectDictionary::BuildPack(const std::unordered_map<std::string, std::stri
     AppendVarint(poolBytes, shared);
     AppendVarint(poolBytes, pool[i].size() - shared);
     poolBytes.append(pool[i].substr(shared));
+    if (poolBytes.size() > kMaxBinaryBytes) {
+      return {}; // the pool alone busts the image cap
+    }
   }
 
   struct BuildNode {
@@ -914,7 +1041,7 @@ AutoCorrectDictionary::BuildPack(const std::unordered_map<std::string, std::stri
   std::vector<BuildNode> trie(1);
   for (std::size_t i = 0; i < sorted.size(); ++i) {
     int node = 0;
-    for (const char ch : sorted[i].first) {
+    for (const char ch : sorted[i]->first) {
       const int code = static_cast<unsigned char>(ch) + 1;
       int next = -1;
       for (const auto &[childCode, childNode] : trie[static_cast<std::size_t>(node)].children) {
@@ -924,6 +1051,12 @@ AutoCorrectDictionary::BuildPack(const std::unordered_map<std::string, std::stri
         }
       }
       if (next < 0) {
+        // Every trie node occupies a distinct double-array slot at
+        // 8 bytes in the image; past cap/8 nodes the image cannot
+        // fit however small the pool is.
+        if (trie.size() > kMaxBinaryBytes / 8) {
+          return {};
+        }
         next = static_cast<int>(trie.size());
         trie[static_cast<std::size_t>(node)].children.emplace_back(code, next);
         trie.emplace_back();
@@ -952,6 +1085,9 @@ AutoCorrectDictionary::BuildPack(const std::unordered_map<std::string, std::stri
       for (const auto &[code, child] : children) {
         (void)child;
         const std::size_t slot = candidate + static_cast<std::size_t>(code);
+        if (slot > kMaxBinaryBytes / 8) {
+          return {}; // sparse placement busts the image cap
+        }
         if (slot >= check.size()) {
           base.resize(slot + 256, 0);
           check.resize(slot + 256, -1);
@@ -995,6 +1131,9 @@ AutoCorrectDictionary::BuildPack(const std::unordered_map<std::string, std::stri
   const std::size_t entriesOffset = terminalsOffset + (terminals.size() * 8);
   const std::size_t poolBlocksOffset = entriesOffset + (sorted.size() * 8);
   const std::size_t poolOffset = poolBlocksOffset + (poolBlocks.size() * 4);
+  if (poolOffset + poolBytes.size() + 8 > kMaxBinaryBytes) {
+    return {};
+  }
 
   std::string out(kAcPackMagic);
   AppendU32(out, 1); // version
@@ -1016,9 +1155,9 @@ AutoCorrectDictionary::BuildPack(const std::unordered_map<std::string, std::stri
     AppendU32(out, node);
     AppendU32(out, entry);
   }
-  for (const auto &[key, value] : sorted) {
-    AppendU32(out, poolIndex.at(key));
-    AppendU32(out, poolIndex.at(value));
+  for (const auto *entry : sorted) {
+    AppendU32(out, poolIndex.at(entry->first));
+    AppendU32(out, poolIndex.at(entry->second));
   }
   for (const std::uint32_t block : poolBlocks) {
     AppendU32(out, block);
@@ -1048,6 +1187,9 @@ bool AutoCorrectDictionary::LoadFromTsvString(std::string_view tsvContent) {
 }
 
 bool AutoCorrectDictionary::LoadFromPackBytes(std::string_view packBytes) {
+  if (packBytes.size() > kMaxBinaryBytes) {
+    return false;
+  }
   const std::optional<AcPackView> view = ParseAcPack(packBytes);
   if (!view.has_value()) {
     return false;
@@ -1131,30 +1273,20 @@ std::vector<std::string> AutoCorrectDictionary::PackKeysWithPrefix(std::string_v
       high = mid;
     }
   }
-  std::vector<std::string> matches;
+  // Each key in the range is decoded to test the prefix, but only
+  // the bounded top-K winners are kept: a wide prefix must not copy
+  // every matching key out of the pool.
+  BoundedTopK<std::string, KeyView> ranked(maxResults, KeyView{});
   for (std::uint32_t i = low; i < view.entryCount; ++i) {
     std::string key = entryKey(i);
     if (!key.starts_with(prefix)) {
       break;
     }
     if (key.size() > prefix.size()) {
-      matches.push_back(std::move(key));
+      ranked.Offer(std::move(key));
     }
   }
-  const auto closerFirst = [](const std::string &left, const std::string &right) {
-    if (left.size() != right.size()) {
-      return left.size() < right.size();
-    }
-    return left < right;
-  };
-  if (matches.size() > maxResults) {
-    std::partial_sort(matches.begin(), matches.begin() + static_cast<std::ptrdiff_t>(maxResults),
-                      matches.end(), closerFirst);
-    matches.resize(maxResults);
-  } else {
-    std::ranges::sort(matches, closerFirst);
-  }
-  return matches;
+  return ranked.Finish();
 }
 
 std::unordered_map<std::string, std::string> AutoCorrectDictionary::PackSnapshot() const {
@@ -1194,7 +1326,7 @@ namespace {
 constexpr std::string_view kSbdMagic = "SBDT0001";
 constexpr std::size_t kSbdHeaderBytes = 64;
 constexpr std::size_t kSbdRecordBytes = 16;
-constexpr std::size_t kSbdMaxEntries = 4000000;
+constexpr std::size_t kSbdMaxEntries = kMaxDictionaryEntries;
 
 void AppendU16(std::string &out, std::uint16_t value) {
   const auto bits = static_cast<std::uint32_t>(value);
@@ -1229,7 +1361,22 @@ std::string_view SbdRecordValue(std::string_view bytes, const SbdView &view, std
 // record's pool bounds, and strict key order, so the binary search
 // can trust the image without re-checking on the keystroke path.
 std::optional<SbdView> ParseSbd(std::string_view bytes) {
-  if (bytes.size() < kSbdHeaderBytes + 8 || !bytes.starts_with(kSbdMagic)) {
+  if (bytes.size() < kSbdHeaderBytes + 8 || bytes.size() > kMaxBinaryBytes ||
+      !bytes.starts_with(kSbdMagic)) {
+    return std::nullopt;
+  }
+  SbdView view;
+  view.entryCount = ReadU32(bytes, 12);
+  view.recordsOffset = ReadU32(bytes, 16);
+  view.poolOffset = ReadU32(bytes, 20);
+  view.poolBytes = ReadU32(bytes, 24);
+  const std::size_t bodySize = bytes.size() - 8;
+  // Header caps and section arithmetic before the checksum scan.
+  if (ReadU32(bytes, 8) != 1 || view.entryCount == 0 || view.entryCount > kSbdMaxEntries ||
+      view.recordsOffset != kSbdHeaderBytes ||
+      view.poolOffset !=
+          view.recordsOffset + (static_cast<std::uint64_t>(view.entryCount) * kSbdRecordBytes) ||
+      static_cast<std::uint64_t>(view.poolOffset) + view.poolBytes != bodySize) {
     return std::nullopt;
   }
   std::uint64_t stored = 0;
@@ -1239,18 +1386,6 @@ std::optional<SbdView> ParseSbd(std::string_view bytes) {
               << (8U * i);
   }
   if (stored != AcPackChecksum(bytes.substr(0, bytes.size() - 8))) {
-    return std::nullopt;
-  }
-  SbdView view;
-  view.entryCount = ReadU32(bytes, 12);
-  view.recordsOffset = ReadU32(bytes, 16);
-  view.poolOffset = ReadU32(bytes, 20);
-  view.poolBytes = ReadU32(bytes, 24);
-  const std::size_t bodySize = bytes.size() - 8;
-  if (ReadU32(bytes, 8) != 1 || view.entryCount == 0 || view.entryCount > kSbdMaxEntries ||
-      view.recordsOffset != kSbdHeaderBytes ||
-      view.poolOffset != view.recordsOffset + (view.entryCount * kSbdRecordBytes) ||
-      view.poolOffset + view.poolBytes != bodySize) {
     return std::nullopt;
   }
   std::string_view previousKey;
@@ -1368,6 +1503,9 @@ void AutoCorrectDictionary::ClearSbdLocked() {
 
 bool AutoCorrectDictionary::LoadFromSbd(std::span<const std::byte> sbdBytes,
                                         std::shared_ptr<const void> owner) {
+  if (sbdBytes.size() > kMaxBinaryBytes) {
+    return false;
+  }
   const std::string_view bytes(reinterpret_cast<const char *>(sbdBytes.data()), sbdBytes.size());
   const std::optional<SbdView> view = ParseSbd(bytes);
   if (!view.has_value()) {
@@ -1388,6 +1526,9 @@ bool AutoCorrectDictionary::LoadFromSbd(std::span<const std::byte> sbdBytes,
 }
 
 bool AutoCorrectDictionary::LoadFromSbdBytes(std::string_view sbdBytes) {
+  if (sbdBytes.size() > kMaxBinaryBytes) {
+    return false; // refuse before copying the bytes into owned storage
+  }
   auto owned = std::make_shared<const std::string>(sbdBytes);
   const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(owned->data()),
                                          owned->size());
@@ -1417,32 +1558,20 @@ std::vector<std::string> AutoCorrectDictionary::SbdKeysWithPrefix(std::string_vi
       .poolOffset = sbdPoolOffset_,
       .poolBytes = 0,
   };
-  std::vector<std::string_view> ranked;
+  BoundedTopK<std::string_view, KeyView> ranked(maxResults, KeyView{});
   for (std::size_t i = SbdLowerBound(sbdBytes_, view, prefix); i < sbdEntryCount_; ++i) {
     const std::string_view key = SbdRecordKey(sbdBytes_, view, i);
     if (!key.starts_with(prefix)) {
       break;
     }
     if (key.size() > prefix.size()) {
-      ranked.push_back(key);
+      ranked.Offer(key);
     }
   }
-  const auto closerFirst = [](std::string_view left, std::string_view right) {
-    if (left.size() != right.size()) {
-      return left.size() < right.size();
-    }
-    return left < right;
-  };
-  if (ranked.size() > maxResults) {
-    std::partial_sort(ranked.begin(), ranked.begin() + static_cast<std::ptrdiff_t>(maxResults),
-                      ranked.end(), closerFirst);
-    ranked.resize(maxResults);
-  } else {
-    std::ranges::sort(ranked, closerFirst);
-  }
+  const std::vector<std::string_view> winners = ranked.Finish();
   std::vector<std::string> matches;
-  matches.reserve(ranked.size());
-  for (const std::string_view key : ranked) {
+  matches.reserve(winners.size());
+  for (const std::string_view key : winners) {
     matches.emplace_back(key);
   }
   return matches;

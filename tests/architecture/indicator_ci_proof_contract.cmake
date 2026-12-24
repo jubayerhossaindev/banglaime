@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Regression contract for the indicator CI proof leg (Slice AL):
+#   1. The installer E2E job seeds a visible pre-install indicator
+#      state (ShowStatus=4 docked + legacy desktop bar ON) and then
+#      asserts hidden-by-default readback after fresh install, after
+#      explicit Top Bar selects, and after a startup relaunch, plus
+#      exact restore after uninstall. Without the seed the assertions
+#      would pass vacuously on an already-hidden runner.
+#   2. The readback script is read-only in its assert phases (no
+#      SPI_SET probe that masks product state), asserts
+#      HideLanguageIndicator=1 and the exact saved Previous* values,
+#      bn-BD exact TIP and single 0x0845 profile, and prints the
+#      taskbar Input Indicator as [BLOCKED] instead of claiming it
+#      hidden: no documented API reports that surface.
+#   3. --provision-input persists the loaded settings so
+#      HideLanguageIndicator is actually written on fresh install,
+#      and the typing E2E asserts it instead of only logging it.
+#
+# Source contract, not runtime proof: the Windows CI run and a real-PC
+# visual check of the taskbar are the runtime proof. Wired into
+# tests/CMakeLists.txt as indicator_ci_proof_contract; also runnable
+# standalone: cmake -P tests/architecture/indicator_ci_proof_contract.cmake
+
+if(NOT DEFINED SOURCE_ROOT)
+  set(SOURCE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../..")
+endif()
+
+file(READ "${SOURCE_ROOT}/.github/workflows/ci-build-and-test.yml" workflow_text)
+file(READ "${SOURCE_ROOT}/scripts/windows/test_indicator_state.ps1" indicator_text)
+file(READ "${SOURCE_ROOT}/scripts/windows/test_desktop_app_typing.ps1" typing_text)
+file(READ "${SOURCE_ROOT}/apps/desktop/main.cpp" main_text)
+
+set(contract_failures "")
+
+function(require_contains text needle label)
+  string(FIND "${text}" "${needle}" found_at)
+  if(found_at EQUAL -1)
+    set(contract_failures
+        "${contract_failures}\n  - ${label} (missing: ${needle})"
+        PARENT_SCOPE)
+  endif()
+endfunction()
+
+function(require_absent text needle label)
+  string(FIND "${text}" "${needle}" found_at)
+  if(NOT found_at EQUAL -1)
+    set(contract_failures
+        "${contract_failures}\n  - ${label} (found: ${needle})"
+        PARENT_SCOPE)
+  endif()
+endfunction()
+
+# 1: workflow legs, in the installer E2E job.
+foreach(phase SeedPreInstall AssertHidden AssertRestored)
+  require_contains("${workflow_text}" "-Phase ${phase}"
+                   "workflow must run the indicator ${phase} leg")
+endforeach()
+foreach(label fresh-install explicit-select startup-relaunch uninstall-restore)
+  require_contains("${workflow_text}" "-PhaseLabel \"${label}\""
+                   "workflow must label the indicator ${label} readback")
+endforeach()
+
+# 2: seeded discriminating state, exact readback, honest taskbar split.
+require_contains("${indicator_text}" "$script:SeededShowStatus = 4"
+                 "pre-install seed must be the visible docked state")
+require_contains("${indicator_text}" "PreviousLangBarShowStatusExisted"
+                 "saved-state marker must be asserted, not only logged")
+require_contains("${indicator_text}" "HideLanguageIndicator=$(Format-Value"
+                 "HideLanguageIndicator must be asserted by value")
+require_contains("${indicator_text}" "[BLOCKED] Taskbar Input Indicator"
+                 "taskbar indicator must stay an explicit BLOCKED surface")
+require_contains("${indicator_text}" "bn-BD" "bn-BD entry must be read back exactly")
+# Assert phases must not mutate Windows state to pass: the only
+# SPI_SET call site is the pre-install seed.
+string(REGEX MATCHALL "SetLegacyLanguageBarEnabled" spi_set_calls "${indicator_text}")
+list(LENGTH spi_set_calls spi_set_count)
+if(NOT spi_set_count EQUAL 2)
+  set(contract_failures
+      "${contract_failures}\n  - indicator script must call SetLegacyLanguageBarEnabled only in the seed (definition + seed = 2, found ${spi_set_count})"
+  )
+endif()
+require_absent("${indicator_text}" "Save-WindowShot"
+               "log-only decision: no screenshot proof may be claimed or required")
+
+# 3: provision persists HideLanguageIndicator; typing E2E asserts it.
+require_contains("${main_text}" "SettingsStore::Save(provisionSettings)"
+                 "--provision-input must persist settings so HideLanguageIndicator is written")
+require_contains("${typing_text}" "HideLanguageIndicator is not persisted as 1"
+                 "typing E2E must assert HideLanguageIndicator, not only log it")
+require_contains("${typing_text}" "[BLOCKED] Taskbar Input Indicator"
+                 "typing E2E must keep the taskbar surface BLOCKED, not PASS")
+
+if(NOT contract_failures STREQUAL "")
+  message(FATAL_ERROR "Indicator CI proof contract broken:${contract_failures}")
+endif()
+message(STATUS "Indicator CI proof contract: PASS")

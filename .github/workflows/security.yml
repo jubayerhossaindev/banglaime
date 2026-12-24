@@ -1,10 +1,66 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Real security gate. Replaces the old placeholder grep that ended in
+# `|| true` and therefore always passed, secret or no secret.
+#
+# Pins match the local gates (.pre-commit-config.yaml / lefthook.yml):
+#   gitleaks   8.30.1  (SHA-256 verified release tarball)
+#   flawfinder 2.0.20
+# The gitleaks binary is used directly instead of gitleaks-action, so
+# no action license key or unpinned third-party action is involved.
 name: Security
+
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  security:
-    runs-on: ubuntu-latest
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - run: grep -R --exclude-dir=.git -n -E '(password|secret|api[_-]?key)[[:space:]]*=' . || true
+      # Full history: gitleaks must see every commit, not just HEAD.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install pinned gitleaks 8.30.1 (SHA-256 verified)
+        run: |
+          curl -fsSL -o gitleaks.tar.gz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz" \
+            | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks version
+
+      # Exit code is nonzero when a leak is found; --redact keeps the
+      # secret itself out of the CI log. Uses the repo .gitleaks.toml.
+      - name: gitleaks (full git history)
+        run: ./gitleaks git --redact --no-banner --config .gitleaks.toml .
+
+  flawfinder:
+    name: Dangerous-function scan (flawfinder)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned flawfinder
+        run: pip install "flawfinder==2.0.20"
+
+      # --error-level=4 fails the job on level-4+ hits; lower-level
+      # hits are still printed for review.
+      - name: flawfinder --error-level=4
+        run: flawfinder --error-level=4 --quiet src apps tests

@@ -118,6 +118,13 @@ constexpr auto kProbhatBindings = std::to_array<Binding>({
 struct Glyph {
   char32_t codePoint = U'\0';
   std::string_view origin;
+  // Probhat reph placeholders only: whether the key typed just before '|'
+  // counts as a consonant for the reph pass. The decision is bound to the
+  // placeholder itself at decode time, never recovered by counting '|'
+  // keys later: the Traditional pre-base kar pass can consume a placeholder
+  // (ি + | becomes রি্), and a count-based lookup would then hand that
+  // consumed reph's decision to the next surviving placeholder.
+  bool rephMayMove = false;
 };
 
 using Glyphs = std::vector<Glyph>;
@@ -161,7 +168,7 @@ const Binding *FindBinding(std::span<const Binding> table, std::string_view keys
 
 // Turn typed keys into glyphs, preferring a two-key binding over a one-key
 // binding at every position. Unbound bytes pass through unchanged.
-Glyphs DecodeKeys(std::string_view typed, std::span<const Binding> table) {
+Glyphs DecodeKeys(std::string_view typed, std::span<const Binding> table, Layout layout) {
   Glyphs glyphs;
   glyphs.reserve(typed.size());
   std::size_t pos = 0;
@@ -185,7 +192,16 @@ Glyphs DecodeKeys(std::string_view typed, std::span<const Binding> table) {
       continue;
     }
     for (const char32_t cp : binding->text) {
-      glyphs.push_back({.codePoint = cp, .origin = binding->keys});
+      bool rephMayMove = false;
+      if (layout == Layout::Probhat && cp == kRephPlaceholder) {
+        // The key typed just before the '|' inside this binding decides.
+        const std::size_t rephKeyOffset = binding->keys.find('|');
+        const std::size_t rephKeyAt =
+            rephKeyOffset == std::string_view::npos ? 0 : pos + rephKeyOffset;
+        rephMayMove = rephKeyAt > 0 &&
+                      kProbhatRephKeys.test(static_cast<unsigned char>(typed[rephKeyAt - 1]));
+      }
+      glyphs.push_back({.codePoint = cp, .origin = binding->keys, .rephMayMove = rephMayMove});
     }
     pos += width;
   }
@@ -311,28 +327,17 @@ void SwapCandrabinduAfterAakar(Glyphs &glyphs) {
 // precedes it: কর্ম typed as ক-ম-র্ comes out র্-ক-ম. When there is no
 // cluster to attach to — or, in Probhat, when the preceding key produced
 // its consonant too late for this pass — the র্ simply stays in place.
-void PlaceRephs(Glyphs &glyphs, std::string_view typed, Layout layout) {
-  // For Probhat, decide per typed '|' whether the key before it counts.
-  std::vector<bool> probhatMayMove;
-  if (layout == Layout::Probhat) {
-    for (std::size_t i = 0; i < typed.size(); ++i) {
-      if (typed[i] == '|') {
-        probhatMayMove.push_back(i > 0 &&
-                                 kProbhatRephKeys.test(static_cast<unsigned char>(typed[i - 1])));
-      }
-    }
-  }
-
-  std::size_t rephSeen = 0;
+void PlaceRephs(Glyphs &glyphs, Layout layout) {
   std::size_t i = 0;
   while (i < glyphs.size()) {
     if (glyphs[i].codePoint != kRephPlaceholder) {
       ++i;
       continue;
     }
-    const bool mayMove = layout == Layout::National ||
-                         (rephSeen < probhatMayMove.size() && probhatMayMove[rephSeen]);
-    ++rephSeen;
+    // Each Probhat placeholder carries its own decision (see Glyph), so a
+    // placeholder already consumed by the pre-base kar pass cannot shift
+    // the decision of the placeholders that follow it.
+    const bool mayMove = layout == Layout::National || glyphs[i].rephMayMove;
 
     std::size_t anchor = i;
     if (anchor > 0 && unicode::IsBengaliKarSign(glyphs[anchor - 1].codePoint)) {
@@ -398,7 +403,7 @@ std::string Convert(std::string_view typed, TypingStyle style, Layout layout) {
   const std::span<const Binding> table = layout == Layout::Probhat
                                              ? std::span<const Binding>(kProbhatBindings)
                                              : std::span<const Binding>(kNationalBindings);
-  Glyphs glyphs = DecodeKeys(typed, table);
+  Glyphs glyphs = DecodeKeys(typed, table, layout);
   if (style == TypingStyle::Traditional) {
     glyphs = MovePreBaseKars(glyphs, layout);
   }
@@ -406,7 +411,7 @@ std::string Convert(std::string_view typed, TypingStyle style, Layout layout) {
   if (layout == Layout::National) {
     SwapCandrabinduAfterAakar(glyphs);
   }
-  PlaceRephs(glyphs, typed, layout);
+  PlaceRephs(glyphs, layout);
   SwapKarPastPhala(glyphs);
 
   std::u32string text;

@@ -60,8 +60,7 @@ require_contains("${topbar_text}" "ERROR_CLASS_ALREADY_EXISTS"
 # 4: synchronous paint = explicit erase-invalidation + UpdateWindow.
 require_contains("${topbar_text}" "InvalidateRect(hwnd_, nullptr, TRUE)"
                  "PaintNow must explicitly invalidate with erase")
-require_contains("${topbar_text}" "UpdateWindow(hwnd_)"
-                 "PaintNow must force the synchronous paint")
+require_contains("${topbar_text}" "UpdateWindow(hwnd_)" "PaintNow must force the synchronous paint")
 
 # Buffered paint allocation failure falls back to direct painting,
 # never to blitting undefined pixels.

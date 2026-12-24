@@ -17,6 +17,8 @@ namespace suborno::app {
 namespace {
 
 constexpr wchar_t kSettingsClassName[] = L"SubornoModernSettingsWindow";
+constexpr int kSettingsLogicalWidth = 660;
+constexpr int kSettingsLogicalHeight = 510;
 
 enum ZoneId : int {
   Z_CLOSE = 1,
@@ -80,8 +82,14 @@ void SettingsWindow::RebuildFonts() {
 }
 
 void SettingsWindow::Show(HWND /*parent*/) {
-  draft_ = suborno::tsf::SettingsStore::Load();
-  draftAutoStart_ = controller_ ? controller_->IsAutoStartEnabled() : false;
+  // Never reload over unsaved edits: re-invoking Settings (tray, Topbar,
+  // shortcut) while a dirty draft exists must surface that draft, not
+  // silently reset it to the persisted state.
+  if (!draftDirty_) {
+    draft_ = suborno::tsf::SettingsStore::Load();
+    draftAutoStart_ = controller_ ? controller_->IsAutoStartEnabled() : false;
+  }
+  const bool wasVisible = hwnd_ != nullptr && IsWindowVisible(hwnd_) != FALSE;
 
   if (!hwnd_) {
     WNDCLASSEXW wc{};
@@ -98,32 +106,124 @@ void SettingsWindow::Show(HWND /*parent*/) {
     if (!hwnd_)
       return;
 
-    dpi_ = GetDpiForWindow(hwnd_);
-    if (dpi_ == 0)
-      dpi_ = 96;
-    width_ = draw::DpiScale(660, dpi_);
-    height_ = draw::DpiScale(510, dpi_);
-    RebuildFonts();
-
     RECT wa{.left = 0,
             .top = 0,
             .right = GetSystemMetrics(SM_CXSCREEN),
             .bottom = GetSystemMetrics(SM_CYSCREEN)};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    const int x = wa.left + ((wa.right - wa.left - width_) / 2);
-    const int y = wa.top + ((wa.bottom - wa.top - height_) / 2);
-    SetWindowPos(hwnd_, nullptr, x, y, width_, height_, SWP_NOZORDER);
+    // Cap the effective DPI so the fixed 660x510 layout fits the work
+    // area whole (e.g. 200% on a 1366x768 laptop) instead of centering
+    // an oversized window with its edges off-screen.
+    dpi_ = draw::FitDpiForLogicalSize(GetDpiForWindow(hwnd_), kSettingsLogicalWidth,
+                                      kSettingsLogicalHeight, wa);
+    width_ = draw::DpiScale(kSettingsLogicalWidth, dpi_);
+    height_ = draw::DpiScale(kSettingsLogicalHeight, dpi_);
+    RebuildFonts();
+
+    RECT rc{.left = wa.left + ((wa.right - wa.left - width_) / 2),
+            .top = wa.top + ((wa.bottom - wa.top - height_) / 2),
+            .right = 0,
+            .bottom = 0};
+    rc.right = rc.left + width_;
+    rc.bottom = rc.top + height_;
+    draw::FitRectToWorkArea(rc, wa);
+    width_ = rc.right - rc.left;
+    height_ = rc.bottom - rc.top;
+    SetWindowPos(hwnd_, nullptr, rc.left, rc.top, width_, height_, SWP_NOZORDER);
     draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(10, dpi_));
   }
 
+  // An existing window may sit off-screen (dragged away, monitor
+  // unplugged, resolution shrunk); Show() is the recovery path, so pull
+  // it back into a work area — but leave a still-visible position,
+  // including a multi-monitor straddle, exactly where the user put it.
+  EnsureVisibleOnWorkArea();
+
+  // A reopen (or re-invoke while visible) must never paint the previous
+  // session's pressed/hover/drag look: the mouse is wherever the user
+  // invoked Settings from, not necessarily over the last zone.
   pressedZoneId_ = 0;
+  hoverZoneId_ = 0;
+  draggingWindow_ = false;
+  draggingSliderId_ = 0;
   BuildHitZones();
-  focusZoneId_ = Z_TAB_GENERAL + static_cast<int>(activeTab_);
-  focusRingVisible_ = true;
+  if (!wasVisible) {
+    focusZoneId_ = Z_TAB_GENERAL + static_cast<int>(activeTab_);
+    focusRingVisible_ = true;
+  }
   ShowWindow(hwnd_, SW_SHOWNORMAL);
-  SetForegroundWindow(hwnd_);
+  if (SetForegroundWindow(hwnd_) == FALSE) {
+    // Foreground lock refused (e.g. invoked without a fresh input
+    // event): still raise the window and flash its taskbar button so
+    // the user can find it instead of it opening silently behind.
+    BringWindowToTop(hwnd_);
+    FLASHWINFO flash{.cbSize = sizeof(FLASHWINFO),
+                     .hwnd = hwnd_,
+                     .dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG,
+                     .uCount = 0,
+                     .dwTimeout = 0};
+    FlashWindowEx(&flash);
+  }
   SetFocus(hwnd_);
   InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void SettingsWindow::EnsureVisibleOnWorkArea() {
+  if (!hwnd_) {
+    return;
+  }
+  RECT rc{};
+  if (GetWindowRect(hwnd_, &rc) == FALSE) {
+    return;
+  }
+  if (rc.right <= rc.left || rc.bottom <= rc.top) {
+    return;
+  }
+  // Fully (or near-fully, e.g. a taskbar-gap straddle) visible: the
+  // user's position is valid, do not touch it. Shared union test, so
+  // mirrored/overlapping work areas never double-count coverage.
+  if (draw::RectMostlyVisibleOnWorkAreas(rc)) {
+    return;
+  }
+  // Lost or clipped (Save/Cancel may be unreachable): refit size/DPI to
+  // the nearest monitor's work area and clamp inside it, reusing the
+  // DPI-change path so the layout scales instead of clipping.
+  OnDpiChanged(GetDpiForWindow(hwnd_), nullptr);
+}
+
+void SettingsWindow::CancelDragState(bool clearHover) {
+  const bool wasActive = draggingWindow_ || draggingSliderId_ != 0 || pressedZoneId_ != 0 ||
+                         (clearHover && hoverZoneId_ != 0);
+  draggingWindow_ = false;
+  draggingSliderId_ = 0;
+  pressedZoneId_ = 0;
+  if (clearHover) {
+    hoverZoneId_ = 0;
+  }
+  if (wasActive && hwnd_) {
+    InvalidateRect(hwnd_, nullptr, FALSE);
+  }
+}
+
+void SettingsWindow::HideWindow() {
+  CancelDragState();
+  if (hwnd_ && GetCapture() == hwnd_) {
+    // Release before hiding: a capture held by a hidden window is
+    // dropped by the system anyway, and the matching button-up must
+    // not be swallowed by (or leak through) a window that is gone.
+    // ReleaseCapture re-enters WM_CAPTURECHANGED with no new capture
+    // window, which keeps hover cleared above (clearHover=false path
+    // only preserves hover, it never restores it).
+    ReleaseCapture();
+  }
+  if (hwnd_) {
+    ShowWindow(hwnd_, SW_HIDE);
+  }
+}
+
+void SettingsWindow::HideDiscardingDraft() {
+  draftDirty_ = false;
+  HideWindow();
 }
 
 void SettingsWindow::Destroy() {
@@ -153,14 +253,22 @@ void SettingsWindow::RefreshTheme(suborno::engine::ThemeId theme) {
   }
 }
 
-void SettingsWindow::OnDpiChanged(UINT newDpi) {
-  if (newDpi == 0 || newDpi == dpi_)
-    return;
-  dpi_ = newDpi;
-  width_ = draw::DpiScale(660, dpi_);
-  height_ = draw::DpiScale(510, dpi_);
+void SettingsWindow::OnDpiChanged(UINT newDpi, const RECT *suggested) {
+  // No early return on unchanged DPI: the suggested rect still has to
+  // be applied, and dpi_ may hold a work-area-capped value below the
+  // system DPI that a larger monitor now allows in full.
+  RECT current{};
+  GetWindowRect(hwnd_, &current);
+  const RECT wa = draw::MonitorWorkAreaForRect((suggested != nullptr) ? *suggested : current);
+  dpi_ = draw::FitDpiForLogicalSize((newDpi != 0) ? newDpi : dpi_, kSettingsLogicalWidth,
+                                    kSettingsLogicalHeight, wa);
+  width_ = draw::DpiScale(kSettingsLogicalWidth, dpi_);
+  height_ = draw::DpiScale(kSettingsLogicalHeight, dpi_);
   RebuildFonts();
-  SetWindowPos(hwnd_, nullptr, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOZORDER);
+  const RECT rc = draw::DpiChangedWindowRect(hwnd_, suggested, width_, height_);
+  width_ = rc.right - rc.left;
+  height_ = rc.bottom - rc.top;
+  SetWindowPos(hwnd_, nullptr, rc.left, rc.top, width_, height_, SWP_NOZORDER);
   draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(10, dpi_));
   BuildHitZones();
   InvalidateRect(hwnd_, nullptr, FALSE);
@@ -408,6 +516,7 @@ void SettingsWindow::UpdateSliderFromPoint(int zoneId, POINT pt) {
     } else {
       draft_.idleTimeSeconds = std::clamp(newVal, 1, 60);
     }
+    draftDirty_ = true;
     InvalidateRect(hwnd_, nullptr, FALSE);
     break;
   }
@@ -452,6 +561,15 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
   }
 
   openDropdownId_ = dropdownId;
+  // The menu runs a modal loop with its own capture and can swallow
+  // the matching WM_LBUTTONUP, and the mouse may end up anywhere when
+  // it closes. Release this window's press capture and clear
+  // pressed/hover before the modal loop starts; the open-dropdown
+  // look is painted from openDropdownId_, not from pressed/hover.
+  CancelDragState();
+  if (GetCapture() == hwnd_) {
+    ReleaseCapture();
+  }
   InvalidateRect(hwnd_, nullptr, FALSE);
   const UINT picked = ThemedMenu::Track(hInst_, hwnd_, anchor, items, pal, false, boxW);
   openDropdownId_ = 0;
@@ -495,6 +613,14 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
   }
   if (hitId != 0) {
     pressedZoneId_ = hitId;
+    // Capture before activating (activation timing is unchanged: still
+    // on button-down) so the matching button-up reaches this window
+    // even when released outside it, and so Alt+Tab/a system dialog
+    // stealing capture reports WM_CAPTURECHANGED here instead of
+    // leaving pressed/hover painted with no up/leave ever arriving.
+    // Activations that hide the window or open a dropdown release the
+    // capture again first (HideWindow/OpenDropdown).
+    SetCapture(hwnd_);
     SetFocus(hwnd_);
     SetFocusZone(hitId, false);
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -502,14 +628,15 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
 
   if (hitId == Z_SLIDER_OPACITY || hitId == Z_SLIDER_TIME) {
     draggingSliderId_ = hitId;
-    SetCapture(hwnd_);
     UpdateSliderFromPoint(hitId, pt);
     return;
   }
 
   ActivateZone(hitId, hitRc);
   // A dropdown runs a modal menu loop that can swallow the matching
-  // WM_LBUTTONUP; do not leave the pressed look stuck afterwards.
+  // WM_LBUTTONUP; OpenDropdown already released capture and cleared
+  // pressed/hover before that loop, this only re-asserts the pressed
+  // look cannot stick afterwards.
   if (hitId == Z_DD_START_AS || hitId == Z_DD_THEME || hitId == Z_DD_ORIENTATION ||
       hitId == Z_DD_SHORTCUT) {
     pressedZoneId_ = 0;
@@ -521,17 +648,24 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
   if (IsZoneDisabled(hitId)) {
     return;
   }
+  // Any control-zone activation edits the draft (tabs are < 100 and
+  // Save/Cancel/Close return below); mark it before the switch so no
+  // toggle/dropdown path can forget.
+  if (hitId >= 100) {
+    draftDirty_ = true;
+  }
   switch (hitId) {
   case Z_CLOSE:
   case Z_BTN_CANCEL:
-    ShowWindow(hwnd_, SW_HIDE);
+    HideDiscardingDraft();
     return;
   case Z_BTN_SAVE:
     // Keep the dialog open when persistence fails so the user can retry or cancel.
     if (!controller_ || !controller_->ApplySettings(draft_, true, draftAutoStart_)) {
       return;
     }
-    ShowWindow(hwnd_, SW_HIDE);
+    draftDirty_ = false;
+    HideWindow();
     return;
   case Z_TAB_GENERAL:
   case Z_TAB_INTERFACE:
@@ -636,7 +770,7 @@ bool SettingsWindow::OnKeyDown(WPARAM key) {
     return true;
   }
   if (key == VK_ESCAPE) {
-    ShowWindow(hwnd_, SW_HIDE);
+    HideDiscardingDraft();
     return true;
   }
 
@@ -677,6 +811,7 @@ bool SettingsWindow::OnKeyDown(WPARAM key) {
       } else {
         draft_.idleTimeSeconds = std::clamp(draft_.idleTimeSeconds + delta, 1, 60);
       }
+      draftDirty_ = true;
       InvalidateRect(hwnd_, nullptr, FALSE);
       return true;
     }
@@ -695,8 +830,20 @@ void SettingsWindow::OnMouseMove(POINT pt) {
     GetCursorPos(&cur);
     const int dx = cur.x - dragStartCursor_.x;
     const int dy = cur.y - dragStartCursor_.y;
-    SetWindowPos(hwnd_, nullptr, dragStartWin_.x + dx, dragStartWin_.y + dy, 0, 0,
-                 SWP_NOSIZE | SWP_NOZORDER);
+    // Clamp so the title bar can never be dragged out of reach: at
+    // least a grabbable strip stays inside the virtual screen (all
+    // monitors), while straddling two monitors stays allowed. Full
+    // work-area recovery happens in Show()/WM_DISPLAYCHANGE.
+    const int vsLeft = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int vsTop = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const int vsRight = vsLeft + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const int vsBottom = vsTop + GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    const int grabW = std::min(width_, draw::DpiScale(120, dpi_));
+    const int titleH = draw::DpiScale(42, dpi_);
+    const int x = std::clamp(static_cast<int>(dragStartWin_.x) + dx, vsLeft - width_ + grabW,
+                             vsRight - grabW);
+    const int y = std::clamp(static_cast<int>(dragStartWin_.y) + dy, vsTop, vsBottom - titleH);
+    SetWindowPos(hwnd_, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
     return;
   }
   if (draggingSliderId_ != 0) {
@@ -722,17 +869,21 @@ void SettingsWindow::OnMouseMove(POINT pt) {
 }
 
 void SettingsWindow::OnLButtonUp(POINT /*pt*/) {
-  if (pressedZoneId_ != 0) {
-    pressedZoneId_ = 0;
-    InvalidateRect(hwnd_, nullptr, FALSE);
-  }
-  if (draggingWindow_) {
+  // Snapshot and clear before ReleaseCapture: it synchronously sends
+  // WM_CAPTURECHANGED, whose reset must not eat this state, and only
+  // release capture this window still owns (a stolen capture is
+  // already gone and its WM_CAPTURECHANGED already cleared us).
+  // Hover is deliberately kept: it names the zone under the mouse,
+  // and a release outside the window already cleared it via
+  // mouse-move/mouse-leave while capture delivered those moves here.
+  const bool wasActive = pressedZoneId_ != 0 || draggingWindow_ || draggingSliderId_ != 0;
+  pressedZoneId_ = 0;
+  draggingWindow_ = false;
+  draggingSliderId_ = 0;
+  if (GetCapture() == hwnd_) {
     ReleaseCapture();
-    draggingWindow_ = false;
   }
-  if (draggingSliderId_ != 0) {
-    ReleaseCapture();
-    draggingSliderId_ = 0;
+  if (wasActive && hwnd_) {
     InvalidateRect(hwnd_, nullptr, FALSE);
   }
 }
@@ -1252,8 +1403,44 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
   case WM_ERASEBKGND:
     return 1;
   case WM_DPICHANGED:
-    self->OnDpiChanged(HIWORD(wParam));
+    self->OnDpiChanged(HIWORD(wParam), reinterpret_cast<const RECT *>(lParam));
     return 0;
+  case WM_DISPLAYCHANGE:
+    // Monitor unplugged/resolution changed: if the window no longer
+    // fits any work area, pull it back instead of leaving it lost.
+    self->EnsureVisibleOnWorkArea();
+    return 0;
+  case WM_CAPTURECHANGED:
+    // Capture was taken away (Alt+Tab, another window, system dialog):
+    // the matching WM_LBUTTONUP will never arrive here, so end any
+    // drag/slider/pressed state now instead of sticking to the mouse.
+    // Hover clears too when another window took capture; this window's
+    // own ReleaseCapture reports no new capture window (lParam null)
+    // and the mouse is still over the zone, so hover must survive
+    // that re-entry. No ReleaseCapture here: capture is already gone.
+    if (reinterpret_cast<HWND>(lParam) != hwnd) {
+      const bool hoverStale = lParam != 0;
+      self->CancelDragState(hoverStale);
+    }
+    return 0;
+  case WM_CANCELMODE:
+    self->CancelDragState();
+    return 0;
+  case WM_ACTIVATE:
+    // Focus loss without a press (Alt+Tab or clicking another app
+    // while merely hovering) delivers no capture change, button-up or
+    // mouse-leave while the other window covers this one, so pressed/
+    // hover would stay painted on the inactive window and greet the
+    // user on return. Deactivation ends that look (and any drag);
+    // activation itself changes nothing.
+    if (LOWORD(wParam) == WA_INACTIVE) {
+      self->CancelDragState();
+      return 0;
+    }
+    // Activation falls through: DefWindowProc sets keyboard focus to
+    // the newly active window, which Tab/Escape handling relies on
+    // after Alt+Tab back or a title-bar click.
+    break;
   case WM_MOUSEMOVE:
     self->OnMouseMove(
         {.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))});
@@ -1286,7 +1473,7 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     self->SetFocusZone(static_cast<int>(wParam), true);
     return 0;
   case WM_CLOSE:
-    ShowWindow(hwnd, SW_HIDE);
+    self->HideDiscardingDraft();
     return 0;
   case WM_PAINT:
     self->OnPaint(hwnd);
