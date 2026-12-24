@@ -85,6 +85,7 @@ public static class SubornoPhysicalKeyboard {
   public static bool WindowExists(IntPtr hwnd) { return hwnd!=IntPtr.Zero && IsWindow(hwnd); }
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll", SetLastError=true)] static extern bool SystemParametersInfoW(uint action, uint param, out int pvParam, uint winIni);
+  [DllImport("user32.dll", SetLastError=true)] static extern bool SystemParametersInfoW(uint action, uint param, ref int pvParam, uint winIni);
   public static bool GetLegacyLanguageBarEnabled() {
     int enabled;
     // SPI_GETSYSTEMLANGUAGEBAR = 0x1050: live legacy desktop language
@@ -92,6 +93,12 @@ public static class SubornoPhysicalKeyboard {
     if(!SystemParametersInfoW(0x1050, 0, out enabled, 0))
       throw new InvalidOperationException("SPI_GETSYSTEMLANGUAGEBAR failed, error " + Marshal.GetLastWin32Error());
     return enabled != 0;
+  }
+  public static void SetLegacyLanguageBarEnabled(bool enabled) {
+    int value = enabled ? 1 : 0;
+    // SPI_SETSYSTEMLANGUAGEBAR = 0x1051, SPIF_UPDATEINIFILE|SPIF_SENDCHANGE.
+    if(!SystemParametersInfoW(0x1051, 0, ref value, 0x0001 | 0x0002))
+      throw new InvalidOperationException("SPI_SETSYSTEMLANGUAGEBAR failed, error " + Marshal.GetLastWin32Error());
   }
   public static IntPtr[] GetVisibleWindowsForClass(string expectedClassName) {
     List<IntPtr> windows=new List<IntPtr>();
@@ -851,10 +858,29 @@ function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
   # unconditionally: restoring a saved PreviousLegacyLanguageBarEnabled=1
   # re-enabled it on a real PC, where it stayed visible on the desktop.
   # The saved value is restored only on uninstall / Settings hide-off.
+  # The desktop host applies this at startup, which can lag the Top Bar
+  # window becoming visible; poll briefly before judging.
   $legacyEnabled = [SubornoPhysicalKeyboard]::GetLegacyLanguageBarEnabled()
+  $legacyDeadline = [DateTime]::UtcNow.AddSeconds(10)
+  while($legacyEnabled -and [DateTime]::UtcNow -lt $legacyDeadline) {
+    Start-Sleep -Milliseconds 500
+    $legacyEnabled = [SubornoPhysicalKeyboard]::GetLegacyLanguageBarEnabled()
+  }
   Write-Host "[DIAG] SPI_GETSYSTEMLANGUAGEBAR (legacy desktop language bar) = $legacyEnabled"
+  try { Write-Host "[DIAG] Get-WinLanguageBarOption: $(Get-WinLanguageBarOption | Out-String)" } catch { Write-Host "[DIAG] Get-WinLanguageBarOption failed: $($_.Exception.Message)" }
+  try {
+    $saved = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name HideLanguageIndicator,PreviousLegacyLanguageBarEnabled,PreviousLangBarShowStatus -ErrorAction Stop
+    Write-Host "[DIAG] HideLanguageIndicator=$($saved.HideLanguageIndicator) PreviousLegacyLanguageBarEnabled=$($saved.PreviousLegacyLanguageBarEnabled) PreviousLangBarShowStatus=$($saved.PreviousLangBarShowStatus)"
+  } catch { Write-Host "[DIAG] saved indicator state read failed: $($_.Exception.Message)" }
   if($legacyEnabled) {
-    throw "Legacy desktop language bar is ON while the indicator is hidden (SPI_GETSYSTEMLANGUAGEBAR=True); expected OFF."
+    # Discriminating probe: does a same-session SPI_SET(0) stick? If yes,
+    # something after install/host re-enabled the bar; if no, the live
+    # state only changes at sign-in on this Windows build.
+    [SubornoPhysicalKeyboard]::SetLegacyLanguageBarEnabled($false)
+    Start-Sleep -Milliseconds 500
+    $afterProbe = [SubornoPhysicalKeyboard]::GetLegacyLanguageBarEnabled()
+    Write-Host "[DIAG] SPI_GETSYSTEMLANGUAGEBAR after script SPI_SET(0) probe = $afterProbe"
+    throw "Legacy desktop language bar is ON while the indicator is hidden (SPI_GETSYSTEMLANGUAGEBAR=True, after script SPI_SET(0) probe=$afterProbe); expected OFF."
   }
   $report.Add("[PASS] Language bar indicator registry verified Hidden by default (ShowStatus=3) and legacy desktop language bar OFF (SPI_GETSYSTEMLANGUAGEBAR=False).")
   Write-Host "[PASS] Language bar indicator Hidden by default (ShowStatus=3, legacy bar OFF)."
