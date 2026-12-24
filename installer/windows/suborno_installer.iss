@@ -1051,9 +1051,8 @@ var
 begin
   { Remove the .sbd default only while it still points at our
     ProgId. If the user or another program claimed .sbd after
-    install, their association survives uninstall untouched. The
-    ProgId key and OpenWithProgids value are removed by the
-    [Registry] uninsdelete flags. }
+    install, their association survives uninstall untouched. The ProgId key and OpenWithProgids value are removed by the
+    Registry section uninsdelete flags. }
   if RegQueryStringValue(HKCR64, '.sbd', '', ExistingProgId) and
      (ExistingProgId = 'Suborno.BinaryDictionary') then
   begin
