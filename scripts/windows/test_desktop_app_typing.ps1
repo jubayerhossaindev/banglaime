@@ -1890,7 +1890,14 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     # Notepad opened, the DLL never loaded in its thread
     # (tsfDiagTotalLines=0, 2026-12-24) and Wait-TargetBanglaReady timed
     # out. KeepCurrentProfile legs already activated once by design.
-    if(!$KeepCurrentProfile -and !$UseTopbar){Activate-Profile $p}
+    $notepadReadyArgs=@{}
+    if(!$KeepCurrentProfile -and !$UseTopbar){
+      Activate-Profile $p
+      # Fresh Notepad PID: its first applied state line must carry the
+      # requested layout, otherwise a stale registry read types Roman.
+      $notepadReadyArgs.RequiredLayoutId=[int]$p.LayoutId
+      $notepadReadyArgs.LayoutBaseline=0
+    }
     $null=Start-SubornoProcessUserContext -FilePath $exe -Arguments ([char]34 + $file + [char]34) -AllowImmediateExit
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
     do {
@@ -1908,8 +1915,11 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
         # to Notepad and the product watcher activates it. Evidence +
         # exact readback only; no verifier/language retry.
         Write-Host "[CI-DIAG] physical TopBar: select while Notepad foreground fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id) profile=$($p.Name)"
+        $notepadBaseline=@(Get-TsfPidLines $window).Count
         Activate-Profile $p
-        Write-Host "[CI-DIAG] physical TopBar: select done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id)"
+        $notepadReadyArgs.RequiredLayoutId=[int]$p.LayoutId
+        $notepadReadyArgs.LayoutBaseline=[int]$notepadBaseline
+        Write-Host "[CI-DIAG] physical TopBar: select done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id) layoutBaseline=$notepadBaseline"
       }
       if(!$KeepCurrentProfile -and !$UseTopbar){
         Write-Host ("[DIAG] Notepad language request: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($window.MainWindowHandle))
@@ -1925,12 +1935,15 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
       # and exact readback gates are unchanged.
       if($SessionFirstActivation -and $script:RealHostSession){
         Write-Host "[CI-DIAG] real-host session: one Top Bar select start fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id) hostPid=$($script:SubornoTopbarProcess.Id)"
+        $sessionBaseline=@(Get-TsfPidLines $window).Count
         Select-Layout-FromTopbar $p
+        $notepadReadyArgs.RequiredLayoutId=[int]$p.LayoutId
+        $notepadReadyArgs.LayoutBaseline=[int]$sessionBaseline
         $script:ProfileActivationCount++
         $script:LastActivatedProfileGuid = $p.Guid
         Write-Host "[CI-DIAG] real-host session: one Top Bar select done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id) activationCount=$script:ProfileActivationCount"
       }
-      Wait-TargetBanglaReady $window "Notepad" $(if($KeepCurrentProfile){$null}else{$p})
+      Wait-TargetBanglaReady $window "Notepad" $(if($KeepCurrentProfile){$null}else{$p}) @notepadReadyArgs
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
