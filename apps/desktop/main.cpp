@@ -203,7 +203,7 @@ public:
     // Win+Space commit may produce no foreground event for the app the
     // user returns to (switcher UI is transient), so poll the foreground
     // HKL transition once a second; cheap and no keyboard hook.
-    SetTimer(hwndHost_, kDeliberateEnglishTimerId, 1000, nullptr);
+    // EXPERIMENT: no deliberate-English HKL poll timer.
 
     nid_.cbSize = sizeof(NOTIFYICONDATAW);
     nid_.hWnd = hwndHost_;
@@ -980,6 +980,11 @@ private:
   }
 
   void OnForegroundChanged(HWND foreground, bool isRetry = false) {
+    // EXPERIMENT: host never reactivates on foreground/focus. Install
+    // default + session activation once; Windows owns Win+Space.
+    (void)foreground;
+    (void)isRetry;
+    return;
     if (!foreground) {
       return;
     }

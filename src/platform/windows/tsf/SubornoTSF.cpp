@@ -798,15 +798,11 @@ bool IsForegroundThread() noexcept {
 // the persisted mode follows the user's choice, so the foreground
 // watcher -- which re-checks persisted mode on every foreground event
 // and every retry -- respects it instead of reactivating Bangla.
-void PersistProfileChoice(bool banglaMode) noexcept {
-  auto settings = SettingsStore::Load();
-  if (settings.imeEnabled == banglaMode) {
-    return;
-  }
-  settings.imeEnabled = banglaMode;
-  if (SettingsStore::Save(settings)) {
-    SettingsStore::NotifySettingsChanged();
-  }
+void PersistProfileChoice(bool /*banglaMode*/) noexcept {
+  // EXPERIMENT (experiment/no-watcher-winspace): Windows owns Win+Space.
+  // ImeEnabled is written only by Top Bar / Ctrl+Alt+B. No sink,
+  // Deactivate, or ActivateEx path may flip the persisted mode, so the
+  // experiment result cannot be confounded by mode writes.
 }
 } // namespace
 

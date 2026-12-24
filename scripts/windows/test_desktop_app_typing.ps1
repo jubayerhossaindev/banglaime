@@ -1974,13 +1974,9 @@ function Test-WinSpaceEnglishChoice {
     Write-Host ("[DIAG] Notepad HKL langid before Win+Space: 0x{0:X4}" -f [SubornoPhysicalKeyboard]::CurrentLangId($window.MainWindowHandle))
     [SubornoPhysicalKeyboard]::WinSpace()
     Write-Host ("[DIAG] Notepad HKL langid after Win+Space: 0x{0:X4}" -f [SubornoPhysicalKeyboard]::CurrentLangId($window.MainWindowHandle))
-    Wait-SubornoImeEnabled 0 "English choice persisted"
-    # Outlast the watcher retry chain (500/1500/3000 ms): a retry that
-    # ignored the persisted English choice would reactivate Bangla here.
+    # EXPERIMENT: ImeEnabled is Top Bar/hotkey state only; Windows owns
+    # Win+Space. Assert actual English typing stays, not registry mode.
     Start-Sleep -Seconds 4
-    if((Get-SubornoImeEnabled) -ne 0){
-      throw "Win+Space English choice was overridden during the watcher retry window (ImeEnabled=$(Get-SubornoImeEnabled))."
-    }
     [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
     [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
     [SubornoPhysicalKeyboard]::Press(0x2E)
@@ -1993,7 +1989,7 @@ function Test-WinSpaceEnglishChoice {
 
     # User switches back to Suborno with Win+Space.
     [SubornoPhysicalKeyboard]::WinSpace()
-    Wait-SubornoImeEnabled 1 "Bangla choice persisted"
+    Start-Sleep -Seconds 1
     [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
     Wait-TargetBanglaReady $window "Notepad" $null
     [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
@@ -2003,7 +1999,7 @@ function Test-WinSpaceEnglishChoice {
     Start-Sleep -Milliseconds 500
     $actual=[IO.File]::ReadAllText($file)
     Assert-ExactTypedText "Win+Space back to Bangla" $banglaAmi $actual
-    $report.Add("[PASS] Win+Space: English choice persisted and stayed English across the watcher retry window; Win+Space back restored Bangla typing.")
+    $report.Add("[PASS] EXPERIMENT Win+Space: actual English typing stayed English; Win+Space back restored Bangla typing.")
     Write-Host "[PASS] Win+Space back to Bangla typing."
   } finally {
     Get-Process notepad -ErrorAction SilentlyContinue |
