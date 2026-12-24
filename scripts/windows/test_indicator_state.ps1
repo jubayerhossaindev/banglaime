@@ -147,7 +147,11 @@ function Write-Snapshot {
 
 function Get-LanguageEntryList {
   $entries = @()
-  foreach ($language in @(Get-WinUserLanguageList)) {
+  # No @() wrap: Get-WinUserLanguageList returns a collection object;
+  # @(...) wraps it as ONE item and member enumeration then flattens
+  # LanguageTag/InputMethodTips across languages (CI 51672191838:
+  # "en-US bn-BD(0409:...,0845:...)" and bn-BD entries=0).
+  foreach ($language in Get-WinUserLanguageList) {
     $entries += [pscustomobject]@{
       LanguageTag     = [string]$language.LanguageTag
       InputMethodTips = @($language.InputMethodTips | ForEach-Object { [string]$_ })

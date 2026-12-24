@@ -1184,6 +1184,10 @@ DWORD RestoreDefaultInputMethod() {
       // and overrideRestored stays false, so the capture survives.
     }
     const BOOL disabled = installLayoutOrTip(kSubornoTip, kIlotUninstall);
+    std::wcout << L"Restore-default evidence: disabled=" << (disabled != FALSE ? 1 : 0)
+               << L" restored=" << (restored != FALSE ? 1 : 0) << L" overrideRestored="
+               << (overrideRestored ? 1 : 0) << L" captured=" << captured.size() << L" previous="
+               << (previous.empty() ? L"<none>" : previous) << L"\n";
     // Also disable any stale 0x0409 item from older builds.
     installLayoutOrTip(kStaleSubornoTip, kIlotUninstall);
     result = (disabled != FALSE && restored != FALSE && overrideRestored) ? ERROR_SUCCESS
@@ -1513,6 +1517,42 @@ DWORD RestoreLanguageIndicator() {
         success = false;
       }
     }
+  }
+  // Convergence: the lang-bar notify / SPI broadcast can be applied
+  // asynchronously by the shell and flip the state back after the
+  // immediate readback above passed (CI run 51672191838: helper
+  // reported restored, final state ShowStatus=3/SPI=False). Re-assert
+  // and re-read both surfaces until they hold the saved state, bounded.
+  for (int attempt = 0; success && attempt < 20; ++attempt) {
+    const RegistryDwordValue showAfter = ReadRegistryDwordValue(kLangBarKey, L"ShowStatus");
+    const bool showOk = existed.value != 0
+                            ? (showAfter.status == RegistryDwordValue::Status::Found &&
+                               showAfter.value == previousShowStatus.value)
+                            : showAfter.status == RegistryDwordValue::Status::Absent;
+    bool legacyOk = true;
+    if (previousLegacy.status == RegistryDwordValue::Status::Found) {
+      BOOL legacyAfter = FALSE;
+      legacyOk = SystemParametersInfoW(SPI_GETSYSTEMLANGUAGEBAR, 0, &legacyAfter, 0) != FALSE &&
+                 (legacyAfter != FALSE) == (previousLegacy.value != 0);
+    }
+    if (showOk && legacyOk) {
+      break;
+    }
+    if (attempt == 19) {
+      success = false;
+      break;
+    }
+    if (!showOk && existed.value != 0) {
+      RegSetKeyValueW(HKEY_CURRENT_USER, kLangBarKey, L"ShowStatus", REG_DWORD,
+                      &previousShowStatus.value, sizeof(previousShowStatus.value));
+    }
+    if (!legacyOk) {
+      const BOOL legacyEnabled = previousLegacy.value != 0 ? TRUE : FALSE;
+      SystemParametersInfoW(kSpiSetSystemLanguageBar, 0,
+                            reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(legacyEnabled)),
+                            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    }
+    Sleep(100);
   }
   if (!success) {
     std::wcerr << L"Could not fully restore the Windows language indicator state; "
