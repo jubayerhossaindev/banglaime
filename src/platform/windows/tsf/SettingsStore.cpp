@@ -310,33 +310,6 @@ SettingsState SettingsStore::Load() {
   return st;
 }
 
-void SettingsStore::WritePendingEnglishChoice(unsigned long processId) {
-  RegKey key;
-  if (key.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_WRITE) != ERROR_SUCCESS) {
-    return;
-  }
-  key.SetDword(L"PendingEnglishPid", static_cast<DWORD>(processId));
-  key.SetDword(L"PendingEnglishTick", static_cast<DWORD>(GetTickCount64()));
-}
-
-bool SettingsStore::ReadPendingEnglishChoice(unsigned long &processId, unsigned long &tickLow) {
-  RegKey key;
-  if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) != ERROR_SUCCESS) {
-    return false;
-  }
-  return key.QueryDword(L"PendingEnglishPid", processId) == ERROR_SUCCESS && processId != 0 &&
-         key.QueryDword(L"PendingEnglishTick", tickLow) == ERROR_SUCCESS;
-}
-
-void SettingsStore::ClearPendingEnglishChoice() {
-  RegKey key;
-  if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_WRITE) != ERROR_SUCCESS) {
-    return;
-  }
-  key.SetDword(L"PendingEnglishPid", 0);
-  key.SetDword(L"PendingEnglishTick", 0);
-}
-
 bool SettingsStore::Save(const SettingsState &stateIn) {
   SettingsState state = stateIn;
   ClampSettings(state);
@@ -353,7 +326,6 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
   key.QueryDword(L"SettingsRevision", currentRevision);
   const DWORD nextRevision = currentRevision == 0xFFFFFFFFu ? 1u : currentRevision + 1u;
   const std::vector<SettingsEntry> entries = {
-      {.name = L"SettingsRevision", .value = nextRevision},
       {.name = L"PhoneticCorrection", .value = state.phoneticAutoCorrect ? 1u : 0u},
       {.name = L"TypingStyle", .value = static_cast<DWORD>(state.typingStyle)},
       {.name = L"ImeEnabled", .value = state.imeEnabled ? 1u : 0u},
@@ -393,6 +365,8 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
       {.name = L"ChangeLocaleToBnBD", .value = state.changeLocaleToBnBD ? 1u : 0u},
       {.name = L"IgnoreCapsLock", .value = state.ignoreCapsLock ? 1u : 0u},
       {.name = L"SelectCandidateWithNumbers", .value = state.selectCandidateWithNumbers ? 1u : 0u},
+      // Publish last: a reader must not cache a new revision with the old mode/layout.
+      {.name = L"SettingsRevision", .value = nextRevision},
   };
 
   if (!ApplySettingsTransaction<SettingsEntry, RegistryValueSnapshot>(

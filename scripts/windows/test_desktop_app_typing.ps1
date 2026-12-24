@@ -194,6 +194,15 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint threadId);
   [StructLayout(LayoutKind.Sequential)] private struct GUITHREADINFO { public int cbSize; public int flags; public IntPtr hwndActive; public IntPtr hwndFocus; public IntPtr hwndCapture; public IntPtr hwndMenuOwner; public IntPtr hwndMoveSize; public IntPtr hwndCaret; public RECT rcCaret; }
   [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO info);
+  public static uint FocusThread(IntPtr hwnd) {
+    if (hwnd==IntPtr.Zero || hwnd!=GetForegroundWindow()) return 0;
+    uint owner, focused;
+    uint tid=GetWindowThreadProcessId(hwnd,out owner);
+    GUITHREADINFO info=new GUITHREADINFO(); info.cbSize=Marshal.SizeOf(info);
+    if(tid==0 || !GetGUIThreadInfo(tid,ref info) || info.hwndFocus==IntPtr.Zero) return 0;
+    uint focusTid=GetWindowThreadProcessId(info.hwndFocus,out focused);
+    return owner==focused ? focusTid : 0;
+  }
   public static int CurrentLangId(IntPtr hwnd){ uint pid; uint tid=GetWindowThreadProcessId(hwnd,out pid); return (int)(GetKeyboardLayout(tid).ToInt64() & 0xFFFF); }
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int maxCount);
   [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
@@ -873,6 +882,11 @@ function Set-LayoutRegistry($p) {
   New-Item -Path $settingsRegistryPath -Force | Out-Null
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value ([int]$p.LayoutId) -Force | Out-Null
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 1 -Force | Out-Null
+  # Mirror SettingsStore::Save's publication order. Without a new revision
+  # a previously active DLL can legally keep the prior layout on its fast path.
+  $revision = Get-ItemPropertyValue -LiteralPath $settingsRegistryPath -Name SettingsRevision -ErrorAction SilentlyContinue
+  $nextRevision = if($null -eq $revision -or $revision -eq -1){1}else{[int64]$revision + 1}
+  New-ItemProperty -LiteralPath $settingsRegistryPath -Name SettingsRevision -PropertyType DWord -Value $nextRevision -Force | Out-Null
   [SubornoPhysicalKeyboard]::BroadcastSettingsChanged()
   Assert-LayoutRegistry $p
 }
@@ -1968,7 +1982,7 @@ function Test-WinSpaceEnglishChoice {
     catch { Dump-WinSpaceDiagnostics "English wait failed"; throw }
     # Outlast the watcher retry chain (500/1500/3000 ms): a retry that
     # ignored the persisted English choice would reactivate Bangla here.
-    Start-Sleep -Seconds 4
+    Start-Sleep -Seconds 6
     if((Get-SubornoImeEnabled) -ne 0){
       throw "Win+Space English choice was overridden during the watcher retry window (ImeEnabled=$(Get-SubornoImeEnabled))."
     }
@@ -2518,15 +2532,38 @@ function Test-VSCode(
       if(!$KeepCurrentProfile){Activate-Profile $p}
       Write-TopbarProgress "VS Code: $($p.Name) layout selected on the single Suborno profile; waiting for target ActivateEx evidence."
       Wait-TargetBanglaReady $window "VS Code" $(if($KeepCurrentProfile){$null}else{$p}) -NoClick
-      $readyDiagLines=@(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue).Count
-      $focusDeadline=(Get-Date).AddSeconds(3)
-      while((Get-Date) -lt $focusDeadline){
-        $diagText=Get-Content -LiteralPath $script:TsfDiagnosticsPath -Raw -ErrorAction SilentlyContinue
-        if($diagText -match "OnSetFocus.*pid=$($window.Id)"){break}
+      # Activation in another thread, background focus and an old layout
+      # do not qualify. Revalidate after Electron's existing settle interval.
+      $focusDeadline=[DateTime]::UtcNow.AddSeconds(8)
+      $ready=$false
+      $stableSince=$null
+      $stableThread=0
+      do {
+        $tid=[SubornoPhysicalKeyboard]::FocusThread($window.MainWindowHandle)
+        $active=$false; $focused=$false; $modeReady=$false
+        $identity=" pid=$($window.Id) tid=$tid "
+        foreach($line in (Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue)){
+          if(!$line.Contains($identity)){continue}
+          if($line -match 'ActivateEx begin|Deactivate called'){
+            $active=$false; $focused=$false; $modeReady=$false
+          }
+          if($line.Contains('ActivateEx completed')){$active=$true}
+          if($line.Contains('OnSetFocus key sink ')){$focused=$line.Contains('key sink foreground')}
+          if($line -match 'settings applied|ActivateEx completed'){
+            $modeReady=$line.Contains(" layout=$($p.LayoutId) imeEnabled=1 ")
+          }
+        }
+        if($tid -and $active -and $focused -and $modeReady){
+          if(!$stableSince -or $stableThread -ne $tid){
+            $stableSince=[DateTime]::UtcNow
+            $stableThread=$tid
+          }
+          if(([DateTime]::UtcNow-$stableSince).TotalMilliseconds -ge 2500){$ready=$true; break}
+        } else { $stableSince=$null }
         Start-Sleep -Milliseconds 100
-      }
-      Start-Sleep -Milliseconds 2500
-      Write-Host "[E2E] VS Code first-key evidence layout=$($p.Name) targetPid=$($window.Id) diagLines=$readyDiagLines"
+      } while([DateTime]::UtcNow -lt $focusDeadline)
+      Write-Host "[E2E] VS Code first-key evidence layout=$($p.Name) targetPid=$($window.Id) tid=$tid active=$active focused=$focused modeReady=$modeReady"
+      if(!$ready){throw "VS Code focused TSF thread did not stabilize for $($p.Name)."}
       Write-TopbarProgress "VS Code: $($p.Name) target Bangla-ready; sending real keys."
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
@@ -2798,16 +2835,22 @@ function Test-PerAppForegroundActivation {
   $wordPadLeaf = $null
   $notepadLeaf = $null
   try {
-    if(-not $SessionRepair) {
-      $report.Add("[PASS] Per-app default-only leg: no session activation in normal paths; only persistent default TIP configuration is under test.")
+    # Capture the switch and preceding app too. Starting at Notepad hid
+    # the mode-off writer in attempts 1 and 3 of run 51635598637.
+    $newDiag = @()
+    $diagMark = 0
+    if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+      $diagMark = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue).Count
     }
-    # Bangla mode on, Avro layout selected, before per-app mode is enabled:
-    # afterwards a read-only profile query from a new process would only
-    # describe that process thread, so layout selection must happen first.
+    $watcherMark = 0
+    if($script:WatcherLogPath -and (Test-Path -LiteralPath $script:WatcherLogPath)) {
+      $watcherMark = @(Get-Content -LiteralPath $script:WatcherLogPath -ErrorAction SilentlyContinue).Count
+    }
+    $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
     Activate-Profile $avro
+    Write-Host "[CI-DIAG] per-app after-select imeEnabled=$(Get-SubornoImeEnabled)"
     if($SessionRepair) {
-      # Explicit global recovery command only; layout selection above must
-      # not trigger TF_IPPMF_FORSESSION by itself.
+      # Also exercise the explicit global recovery command on the repair leg.
       $repair = Start-Process -FilePath $SubornoExePath -ArgumentList "--activate-suborno-whole-desktop" -Wait -PassThru
       if($repair.ExitCode -ne 0) { throw "Explicit whole-desktop activation command failed with exit code $($repair.ExitCode)." }
       $report.Add("[PASS] Session-repair leg: explicit --activate-suborno-whole-desktop global command succeeded.")
@@ -2825,6 +2868,7 @@ function Test-PerAppForegroundActivation {
     }
     $report.Add("[PASS] Per-app input enabled via SPI_SETTHREADLOCALINPUTSETTINGS (persisted in UserPreferencesMask).")
 
+    Write-Host "[CI-DIAG] per-app after-scope imeEnabled=$(Get-SubornoImeEnabled)"
     # Another app in the foreground first.
     $wordPadFile = Join-Path $env:RUNNER_TEMP $(if($otherAppIsWordPad) { "Suborno-PerApp-Foreground.rtf" } else { "Suborno-PerApp-Foreground.txt" })
     if($otherAppIsWordPad) {
@@ -2856,15 +2900,7 @@ function Test-PerAppForegroundActivation {
     [IO.File]::WriteAllText($notepadFile, "", [Text.UTF8Encoding]::new($false))
     $notepadLeaf = [IO.Path]::GetFileName($notepadFile)
     $notepadExe = Join-Path $env:WINDIR "System32\notepad.exe"
-    $diagMark = 0
-    if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
-      $diagMark = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue).Count
-    }
-    $watcherMark = 0
-    if($script:WatcherLogPath -and (Test-Path -LiteralPath $script:WatcherLogPath)) {
-      $watcherMark = @(Get-Content -LiteralPath $script:WatcherLogPath -ErrorAction SilentlyContinue).Count
-    }
-    Write-Host "[CI-DIAG] per-app fresh Notepad diagMark=$diagMark watcherMark=$watcherMark hostAlive=$([bool](Get-Process Suborno -ErrorAction SilentlyContinue))"
+    Write-Host "[CI-DIAG] per-app fresh Notepad imeEnabled=$(Get-SubornoImeEnabled) diagMark=$diagMark watcherMark=$watcherMark hostAlive=$([bool](Get-Process Suborno -ErrorAction SilentlyContinue))"
     $null = Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $notepadFile + [char]34)
     $until = [DateTime]::UtcNow.AddSeconds(20); $notepadWindow = $null
     do {
@@ -2883,6 +2919,8 @@ function Test-PerAppForegroundActivation {
     # describe this process thread in per-app mode, so the proof is the
     # typed Bengali text itself.
     Start-Sleep -Seconds 3
+    $targetThread = [SubornoPhysicalKeyboard]::FocusThread($notepadWindow.MainWindowHandle)
+    Write-Host "[CI-DIAG] per-app before-keys pid=$($notepadWindow.Id) tid=$targetThread imeEnabled=$(Get-SubornoImeEnabled)"
     Type-Text $avro.Input
     [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
     Start-Sleep -Milliseconds 500
@@ -2899,6 +2937,10 @@ function Test-PerAppForegroundActivation {
     }
     if($actual.TrimEnd() -cne $avro.Expected.TrimEnd()) {
       throw "Per-app foreground activation failed: fresh Notepad typed '$($actual.TrimEnd())' instead of Bengali '$($avro.Expected.TrimEnd())' without layout re-selection."
+    }
+    $targetEvents = @($newDiag | Where-Object { $_ -like "* pid=$($notepadWindow.Id) tid=$targetThread *" -and $_ -match 'ActivateEx completed|Deactivate called' })
+    if(!$targetThread -or !$targetEvents.Count -or $targetEvents[-1] -notlike "*ActivateEx completed*"){
+      throw "Per-app Notepad exact text lacked active target-thread evidence pid=$($notepadWindow.Id) tid=$targetThread."
     }
     Assert-LayoutRegistry $avro
     $report.Add("[PASS] Per-app foreground activation ($legLabel leg): other app foreground, then fresh Notepad typed exact Bengali (Avro) readback on the single Suborno profile without re-selecting a layout.")
