@@ -3245,6 +3245,17 @@ try {
   $sessionStatus="FAIL"
   $sessionProfile=$profiles | Where-Object {$_.Name -eq "Avro Phonetic"} | Select-Object -First 1
   if(!$sessionProfile){throw "Avro layout is missing from the E2E layout table."}
+  # CI #1184 discriminating probe (ADR-001): every non-session leg now
+  # passes with post-launch activation, but one activation then fresh
+  # Notepad (KeepCurrentProfile) still has no DLL evidence. Microsoft
+  # documents SPI_SETTHREADLOCALINPUTSETTINGS FALSE = Global (session)
+  # scope, TRUE = Local (per-thread). Set Global scope before the one
+  # session activation, log before/after, restore afterwards. No
+  # re-activation between apps: activation-count gate unchanged.
+  $sessionOriginalThreadLocal=[SubornoPhysicalKeyboard]::GetThreadLocalInputSettings()
+  Write-Host "[CI-DIAG] session scope before threadLocal=$sessionOriginalThreadLocal"
+  [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings($false)
+  Write-Host "[CI-DIAG] session scope after threadLocal=$([SubornoPhysicalKeyboard]::GetThreadLocalInputSettings())"
   try {
     Activate-Profile $sessionProfile
     $sessionActivationCount = $script:ProfileActivationCount
@@ -3273,6 +3284,8 @@ try {
     $report.Add("[FAIL] Session-wide cross-app layout retention: $sessionFailure")
     Write-Warning "Session-wide cross-app layout retention failed: $sessionFailure"
   }
+  [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings([bool]$sessionOriginalThreadLocal)
+  Write-Host "[CI-DIAG] session scope restored threadLocal=$([SubornoPhysicalKeyboard]::GetThreadLocalInputSettings())"
 
   $terminalStatus="FAIL"
   try {
