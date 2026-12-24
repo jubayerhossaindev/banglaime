@@ -206,6 +206,7 @@ private:
   DWORD textEditSinkCookie_ = TF_INVALID_COOKIE;
   DWORD activeLangProfileSinkCookie_ = TF_INVALID_COOKIE;
   DWORD profileActivationSinkCookie_ = TF_INVALID_COOKIE;
+  ULONGLONG winSpaceGestureTick_ = 0;
   DWORD threadFocusSinkCookie_ = TF_INVALID_COOKIE;
   TfGuidAtom displayAttrInputAtom_ = TF_INVALID_GUIDATOM;
   bool preservedKeyRegistered_ = false;

@@ -970,7 +970,8 @@ STDMETHODIMP SubornoTSF::Deactivate() {
   TraceTsfActivation("Deactivate called");
   FlushTsfDiagnostics();
   StopSettingsWatcher();
-  if (IsWinSpaceHeld()) {
+  if (IsWinSpaceHeld() ||
+      (winSpaceGestureTick_ != 0 && GetTickCount64() - winSpaceGestureTick_ < 3000)) {
     TraceTsfActivation("Deactivate by Win+Space: switching Bangla mode off");
     PersistProfileChoice(false);
   }
@@ -1238,6 +1239,14 @@ STDMETHODIMP SubornoTSF::OnTestKeyDown(ITfContext *pContext, WPARAM wParam, LPAR
   // process and does not receive the Layout Editor's profile-refresh notification.
   ReloadAutoCorrectDictionaryIfChanged();
   ReloadSettings(false);
+  if (wParam == VK_SPACE && IsWinHeld()) {
+    // Win+Space gesture seen in the target thread: the switch commits
+    // on Win release, when Space is already up and the switcher UI owns
+    // foreground, so Deactivate/onActivated guards alone miss it.
+    winSpaceGestureTick_ = GetTickCount64();
+    TraceTsfActivation("Win+Space gesture recorded in target thread");
+    FlushTsfDiagnostics();
+  }
 
   char ch = '\0';
   size_t candIdx = 0;
@@ -1260,6 +1269,14 @@ STDMETHODIMP SubornoTSF::OnKeyDown(ITfContext *pContext, WPARAM wParam, LPARAM /
   // the source of truth for the internal layout.
   ReloadAutoCorrectDictionaryIfChanged();
   ReloadSettings(false);
+  if (wParam == VK_SPACE && IsWinHeld()) {
+    // Win+Space gesture seen in the target thread: the switch commits
+    // on Win release, when Space is already up and the switcher UI owns
+    // foreground, so Deactivate/onActivated guards alone miss it.
+    winSpaceGestureTick_ = GetTickCount64();
+    TraceTsfActivation("Win+Space gesture recorded in target thread");
+    FlushTsfDiagnostics();
+  }
 
   char ch = '\0';
   size_t candIdx = 0;
@@ -1520,7 +1537,8 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     // stand down instead of reactivating Bangla on focus return.
     // Deactivation while another window is foreground is focus churn
     // (Top Bar click, app switch) and changes nothing.
-    if (IsForegroundThread() || IsWinHeld()) {
+    if (IsForegroundThread() || IsWinHeld() ||
+        (winSpaceGestureTick_ != 0 && GetTickCount64() - winSpaceGestureTick_ < 3000)) {
       TraceTsfActivation("OnActivated Suborno deactivated in foreground: English choice");
       PersistProfileChoice(false);
       FlushTsfDiagnostics();

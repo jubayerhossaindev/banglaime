@@ -83,6 +83,11 @@ public static class SubornoPhysicalKeyboard {
     return GetWindowProcessId(GetForegroundWindow());
   }
   public static bool WindowExists(IntPtr hwnd) { return hwnd!=IntPtr.Zero && IsWindow(hwnd); }
+  [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint threadId);
+  public static int GetKeyboardLayoutLangId(IntPtr hwnd) {
+    uint pid; uint tid = GetWindowThreadProcessId(hwnd, out pid);
+    return (int)((long)GetKeyboardLayout(tid) & 0xFFFF);
+  }
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll", SetLastError=true)] static extern bool SystemParametersInfoW(uint action, uint param, out int pvParam, uint winIni);
   [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", SetLastError=true)] static extern bool SystemParametersInfoSetW(uint action, uint param, IntPtr pvParam, uint winIni);
@@ -1971,7 +1976,9 @@ function Test-WinSpaceEnglishChoice {
     Write-Host "[PASS] Win+Space precondition: Bangla typing in Notepad."
 
     # User switches to English. No Top Bar click, no re-select.
+    Write-Host ("[DIAG] Notepad HKL langid before Win+Space: 0x{0:X4}" -f [SubornoPhysicalKeyboard]::GetKeyboardLayoutLangId($window.MainWindowHandle))
     [SubornoPhysicalKeyboard]::WinSpace()
+    Write-Host ("[DIAG] Notepad HKL langid after Win+Space: 0x{0:X4}" -f [SubornoPhysicalKeyboard]::GetKeyboardLayoutLangId($window.MainWindowHandle))
     Wait-SubornoImeEnabled 0 "English choice persisted"
     # Outlast the watcher retry chain (500/1500/3000 ms): a retry that
     # ignored the persisted English choice would reactivate Bangla here.
