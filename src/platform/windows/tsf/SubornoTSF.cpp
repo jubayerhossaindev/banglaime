@@ -995,10 +995,22 @@ STDMETHODIMP SubornoTSF::Deactivate() {
   TraceTsfActivation(deactivatePhase);
   FlushTsfDiagnostics();
   StopSettingsWatcher();
-  if (IsWinSpaceHeld() ||
+  // CI evidence 2026-12-24 (run 51595934292): Win+Space to English
+  // produced exactly one Deactivate in the foreground Notepad thread
+  // (foregroundThread=1, winHeld=0, gestureAgeMs=-1) and NO
+  // keyboard-layout profile-activation sink callback at all -- the
+  // sink is unadvised here in Deactivate before English activates, so
+  // waiting for that callback can never learn the choice. Foreground
+  // Deactivate is therefore the deliberate-switch signal: profile
+  // deactivation in the thread the user is typing in only happens on
+  // an input switch (Win+Space / Alt+Shift / mouse switcher), not on
+  // focus churn (Top Bar click deactivates behind a non-foreground
+  // thread, foregroundThread=0). App-close deactivation is covered by
+  // the E2E close/reopen leg asserting mode stays Bangla.
+  if (IsForegroundThread() || IsWinSpaceHeld() ||
       (winSpaceGestureTick_ != 0 && GetTickCount64() - winSpaceGestureTick_ < 3000)) {
-    TraceTsfActivation("Deactivate by Win+Space: switching Bangla mode off");
-    PersistProfileChoice(false, "Deactivate-winspace");
+    TraceTsfActivation("Deactivate in foreground: English choice, Bangla mode off");
+    PersistProfileChoice(false, "Deactivate-foreground");
   }
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
@@ -1618,13 +1630,13 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ DWORD dwProfileType, _In_ LANGID langi
     // foreground thread or Win still held. A fresh app inheriting
     // English never reaches here, because this sink is only advised
     // while Suborno is active in the thread.
-    if (IsForegroundThread() || IsWinHeld()) {
-      TraceTsfActivation("ProfileActivationSink English layout active: English choice");
-      PersistProfileChoice(false, "ProfileActivationSink-english-layout");
-      FlushTsfDiagnostics();
-    } else {
-      TraceTsfActivation("ProfileActivationSink English layout in background: mode unchanged");
-    }
+    // Guardless: this sink is only advised while Suborno is active in
+    // this thread, so a non-Bangla layout activating here is a switch
+    // away in this thread. Foreground/Win timing guards missed the
+    // real gesture (switcher UI foreground, Win already released).
+    TraceTsfActivation("ProfileActivationSink English layout active: English choice");
+    PersistProfileChoice(false, "ProfileActivationSink-english-layout");
+    FlushTsfDiagnostics();
     return S_OK;
   }
   if (dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && isActive &&

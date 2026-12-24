@@ -2018,6 +2018,18 @@ function Test-WinSpaceEnglishChoice {
     Assert-ExactTypedText "Win+Space back to Bangla" $banglaAmi $actual
     $report.Add("[PASS] Win+Space: English choice persisted and stayed English across the watcher retry window; Win+Space back restored Bangla typing.")
     Write-Host "[PASS] Win+Space back to Bangla typing."
+
+    # Closing Notepad must not be learned as an English choice:
+    # foreground Deactivate on app close would flip mode off and the
+    # next app would start English. Graceful close, then mode must
+    # still be Bangla.
+    $null=$window.CloseMainWindow()
+    Start-Sleep -Seconds 2
+    if((Get-SubornoImeEnabled) -ne 1){
+      Dump-WinSpaceDiagnostics "Notepad close flipped mode"
+      throw "Closing Notepad flipped Bangla mode off (ImeEnabled=$(Get-SubornoImeEnabled))."
+    }
+    Write-Host "[PASS] Notepad close kept Bangla mode."
   } finally {
     Get-Process notepad -ErrorAction SilentlyContinue |
       Where-Object {$_.MainWindowTitle -like "*$leaf*"} |
