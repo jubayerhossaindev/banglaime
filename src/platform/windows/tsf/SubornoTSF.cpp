@@ -614,13 +614,12 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
     settingsRevision_ = revision;
     settingsRevisionValid_ = true;
   }
-  const bool previousImeEnabled = engine_.GetSettings().imeEnabled;
   // P0-1: StartAs applies only at Suborno.exe startup (main.cpp Create()).
   // ActivateEx/ReloadSettings must never let StartAs override the live
-  // Bangla/English mode. ImeEnabled comes from registry only; startAs is
-  // a startup-time preference, not a per-reload mode reset.
+  // Bangla/English mode. ImeEnabled comes from registry only (already
+  // loaded into st by SettingsStore::Load()); startAs is a startup-time
+  // preference, not a per-reload mode reset.
   if (!isInitialActivation) {
-    st.imeEnabled = previousImeEnabled;
     st.startAs = engine_.GetSettings().startAs;
   }
   engine_.SetSettings(st);
