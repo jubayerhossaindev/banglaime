@@ -535,6 +535,52 @@ bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide, bool force) {
   return true;
 }
 
+bool SettingsStore::SetImeMode(bool enabled) noexcept {
+  // Atomic single-field write: persists only ImeEnabled + SettingsRevision
+  // under HKCU\Software\Suborno, reading current values first so another
+  // process's concurrent changes to other fields are never overwritten
+  // by this single-field write (P0-2: single mode writer, not full
+  // Load→Save).
+  RegKey key;
+  if (key.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
+    return false;
+  }
+
+  DWORD currentImeEnabled = 0;
+  const bool hasCurrent =
+      key.QueryDword(L"ImeEnabled", currentImeEnabled) == ERROR_SUCCESS;
+  const DWORD enabledDword = enabled ? 1u : 0u;
+  if (hasCurrent && currentImeEnabled == enabledDword) {
+    return true; // already the desired value; nothing to write
+  }
+
+  DWORD currentRevision = 0;
+  const bool hasRevision =
+      key.QueryDword(L"SettingsRevision", currentRevision) == ERROR_SUCCESS;
+  const DWORD nextRevision =
+      hasRevision ? (currentRevision == 0xFFFFFFFFu ? 1u : currentRevision + 1u) : 1u;
+
+  const std::vector<SettingsEntry> entries = {
+      {.name = L"ImeEnabled", .value = enabledDword},
+      {.name = L"SettingsRevision", .value = nextRevision},
+  };
+
+  return ApplySettingsTransaction<SettingsEntry, RegistryValueSnapshot>(
+      entries,
+      [&key](const SettingsEntry &entry, std::optional<RegistryValueSnapshot> &out) {
+        return SnapshotRegistryValue(key.Get(), entry, out);
+      },
+      [&key](const SettingsEntry &entry) {
+        if (const auto *dword = std::get_if<DWORD>(&entry.value)) {
+          return key.SetDword(entry.name, *dword) == ERROR_SUCCESS;
+        }
+        return key.SetString(entry.name, std::get<std::wstring>(entry.value)) == ERROR_SUCCESS;
+      },
+      [&key](const SettingsEntry &entry, const std::optional<RegistryValueSnapshot> &snapshot) {
+        return RestoreRegistryValue(key.Get(), entry, snapshot);
+      });
+}
+
 void SettingsStore::NotifySettingsChanged() {
   // RegisterWindowMessageW is intentionally called outside DllMain/loader lock.
   // Function-local static initialization is thread-safe under C++11 and later.

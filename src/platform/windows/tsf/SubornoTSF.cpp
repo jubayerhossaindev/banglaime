@@ -594,6 +594,13 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   // a full Load() is ~35 registry reads. SettingsStore::Save bumps
   // SettingsRevision on every write, so one DWORD read proves nothing
   // changed. Initial activation always loads in full.
+  //
+  // P1-4: Read settings first, then revision, then cache both together.
+  // Reading revision first and settings second risks caching a new
+  // revision with stale values when another process writes between the
+  // two reads; the next reload would see a matching revision and skip,
+  // leaving the app on old mode/layout forever.
+  auto st = SettingsStore::Load();
   DWORD revision = 0;
   DWORD revisionBytes = sizeof(revision);
   const bool hasRevision =
@@ -608,9 +615,14 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
     settingsRevisionValid_ = true;
   }
   const bool previousImeEnabled = engine_.GetSettings().imeEnabled;
-  auto st = SettingsStore::Load();
-  // StartAs and RememberLastLayout belong to host startup. Each new
-  // application inherits the live choice, even on its first activation.
+  // P0-1: StartAs applies only at Suborno.exe startup (main.cpp Create()).
+  // ActivateEx/ReloadSettings must never let StartAs override the live
+  // Bangla/English mode. ImeEnabled comes from registry only; startAs is
+  // a startup-time preference, not a per-reload mode reset.
+  if (!isInitialActivation) {
+    st.imeEnabled = previousImeEnabled;
+    st.startAs = engine_.GetSettings().startAs;
+  }
   engine_.SetSettings(st);
   CandidateWindow::GetInstance().ApplySettings(st);
   SyncGlobalSettings();
@@ -1738,17 +1750,15 @@ void SubornoTSF::ToggleImeFromUi() {
   CandidateWindow::GetInstance().ClearCandidates();
   const auto previousSettings = engine_.GetSettings();
   engine_.ToggleImeEnabled();
-  if (!SettingsStore::Save(engine_.GetSettings())) {
-    const bool preferencesRestored = SettingsStore::Save(previousSettings);
-    engine_.SetSettings(preferencesRestored ? previousSettings : SettingsStore::Load());
+  // P0-2: Single atomic mode writer. Write only ImeEnabled + revision,
+  // not the full settings snapshot, so another process's concurrent
+  // changes to layout/theme/etc. are never overwritten.
+  if (!SettingsStore::SetImeMode(engine_.GetSettings().imeEnabled)) {
+    engine_.SetSettings(previousSettings);
     SyncGlobalSettings();
     SettingsStore::NotifySettingsChanged();
-    const HRESULT compartmentResult = SyncKeyboardOpenCloseCompartment();
-    TraceTsfActivation(
-        preferencesRestored
-            ? "ToggleImeFromUi persistence failed; previous registry preferences restored"
-            : "ToggleImeFromUi persistence and registry rollback failed; reloaded saved settings",
-        FAILED(compartmentResult) ? compartmentResult : E_FAIL);
+    TraceTsfActivation("ToggleImeFromUi SetImeMode persistence failed; in-memory state rolled back",
+                       E_FAIL);
     if (pLangBarButton_) {
       pLangBarButton_->UpdateUI();
     }

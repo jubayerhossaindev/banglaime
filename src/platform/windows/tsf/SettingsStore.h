@@ -26,6 +26,14 @@ public:
   // SPIF_SENDCHANGE broadcast on every click.
   static bool ApplyLanguageIndicatorSetting(bool hide, bool force = false);
 
+  // Atomic single-field write: persists only ImeEnabled + SettingsRevision
+  // under HKCU\Software\Suborno, reading current values first so another
+  // process's concurrent changes to other fields are never overwritten.
+  // Returns false only when the registry write fails. Callers must update
+  // in-memory state (SyncGlobalSettings) and broadcast
+  // NotifySettingsChanged() themselves.
+  static bool SetImeMode(bool enabled) noexcept;
+
   // Learnt words & candidate choice persistence under %APPDATA%\Suborno
   static std::unordered_map<std::string, std::string> LoadLearntChoices();
   static void SaveLearntChoice(const std::string &rawKeysUtf8, const std::string &chosenUtf8);
