@@ -28,7 +28,7 @@
 #      pre-created fixed directory would be attacker-owned and the
 #      helper replaceable before it runs as the original user.
 #      Staging uses a fresh unique directory (CreateDir fails if it
-#      already exists, FileCopy FailIfExists), an explicit icacls
+#      already exists, CopyFile FailIfExists), an explicit icacls
 #      DACL (Administrators/SYSTEM full, Users read+execute only),
 #      a stale-leftover sweep, retry delete, and DeinitializeUninstall
 #      cleanup on abort. Staging/ACL failure fails closed: the
@@ -93,7 +93,7 @@ require_contains("${installer_text}" "SubornoTsfCleanup-uninstall-"
                  "staging directory name must be unique per uninstall")
 require_contains("${installer_text}" "CreateDir(StagingDirectory)"
                  "staging must create a fresh directory, never reuse an existing one")
-require_contains("${installer_text}" "FileCopy(SourceExecutable, StagedCandidate, True)"
+require_contains("${installer_text}" "CopyFile(SourceExecutable, StagedCandidate, True)"
                  "staged copy must fail if the destination already exists")
 require_contains("${installer_text}" "icacls.exe" "staged helper ACL must be hardened explicitly")
 require_contains("${installer_text}" "/inheritance:r"
@@ -110,7 +110,7 @@ require_contains("${installer_text}" "DeleteFileWithRetry"
                  "staged helper removal must retry bounded times")
 require_absent("${installer_text}" "ForceDirectories(StagingDirectory)"
                "fixed staging directory reuse trusts a possibly attacker-owned folder")
-require_absent("${installer_text}" "FileCopy(SourceExecutable, StagedCleanupExecutable, False)"
+require_absent("${installer_text}" "CopyFile(SourceExecutable, StagedCleanupExecutable, False)"
                "staged copy must never overwrite an existing copy in place")
 # No elevated per-user deletion/restore left in the script.
 require_absent("${installer_text}" "DelTree(ExpandConstant('{userappdata}"

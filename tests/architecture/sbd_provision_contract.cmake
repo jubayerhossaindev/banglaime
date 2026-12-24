@@ -116,7 +116,7 @@ require_contains(
   "stale staged leftovers must be swept before staging")
 require_contains("${installer_text}" "CreateDir(StagingDirectory)"
                  "staging must create a fresh unique directory, never reuse an existing one")
-require_contains("${installer_text}" "FileCopy(SourceExecutable, StagedCandidate, True)"
+require_contains("${installer_text}" "CopyFile(SourceExecutable, StagedCandidate, True)"
                  "staged copy must fail if the destination already exists")
 require_contains("${installer_text}" "HardenStagedCleanupAcl(StagingDirectory, True)"
                  "staging directory ACL must be hardened before the copy")
@@ -126,7 +126,7 @@ require_contains("${installer_text}" "never trusted or reused"
                  "a pre-existing staged leftover must never be trusted or reused")
 require_absent("${installer_text}" "ForceDirectories(StagingDirectory)"
                "reusing a fixed staging directory trusts a possibly attacker-owned folder")
-require_absent("${installer_text}" "FileCopy(SourceExecutable, StagedCandidate, False)"
+require_absent("${installer_text}" "CopyFile(SourceExecutable, StagedCandidate, False)"
                "staged copy must never overwrite an existing copy in place")
 require_contains("${installer_text}" "DeleteFileWithRetry"
                  "staged helper removal must retry instead of leaving a locked copy")

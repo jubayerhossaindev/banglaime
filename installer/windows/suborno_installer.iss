@@ -976,7 +976,7 @@ begin
     by another user (who would own it and could replace the helper)
     or left by a killed uninstaller is never trusted or reused;
     the next candidate is tried instead. The timestamp+counter name
-    only needs collision-freedom, which CreateDir and FileCopy
+    only needs collision-freedom, which CreateDir and CopyFile
     FailIfExists enforce: guessing names can at most make staging
     fail closed (per-user steps skipped with a warning), never make
     an attacker copy run as the original user. }
@@ -991,7 +991,7 @@ begin
       StagedCandidate :=
         StagingDirectory + '\SubornoTsfCleanup-uninstall.exe';
       if HardenStagedCleanupAcl(StagingDirectory, True) and
-         FileCopy(SourceExecutable, StagedCandidate, True) and
+         CopyFile(SourceExecutable, StagedCandidate, True) and
          HardenStagedCleanupAcl(StagedCandidate, False) then
       begin
         StagedCleanupExecutable := StagedCandidate;
@@ -1020,7 +1020,7 @@ end;
 { The staged copy is preferred over the (app) copy. It is the only
   post-uninstall helper with evidence behind it: copied during
   InitializeUninstall (before Inno removes (app)) into a fresh unique
-  directory that no other user pre-created, with FileCopy
+  directory that no other user pre-created, with CopyFile
   FailIfExists and an explicit DACL (Administrators/SYSTEM full,
   Users read+execute) on both directory and file; any staging or ACL
   failure deletes it and leaves StagedCleanupExecutable empty. The
