@@ -3444,6 +3444,11 @@ public static class SubornoDefaultTipProbe {
   # configuration captured as US only, Suborno profile enabled, US still
   # default. Host startup must repair the default and record step 0.
   Stop-SubornoTopbarHost
+  # Real-PC state modelled is a Bangla-mode user; earlier legs leave
+  # StartAs=English/ImeEnabled=0 which startup correctly respects
+  # (CI 51676914082: stage=english-mode-enabled). Establish Bangla mode.
+  Set-ItemProperty -LiteralPath $key -Name "StartAs" -Value 2 -Type DWord
+  Set-ItemProperty -LiteralPath $key -Name "ImeEnabled" -Value 1 -Type DWord
   if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
     throw "Marker regression setup: could not set US layout as default (leg 0)."
   }

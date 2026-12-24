@@ -20,7 +20,7 @@
 #                    is registered only under 0x0845 (E501, no E502-E505).
 #   AssertRestored : after uninstall, ShowStatus and the legacy SPI are
 #                    back to the seeded pre-install values, the saved
-#                    Previous* markers and HideLanguageIndicator are
+#                    Previous* markers removed, HideLanguageIndicator=0,
 #                    gone, and no language entry still carries a Suborno
 #                    TIP.
 #
@@ -258,7 +258,10 @@ function Test-RestoredState {
   if (-not $snapshot.LegacyLanguageBarEnabled) {
     $mismatches += "SPI_GETSYSTEMLANGUAGEBAR=False, expected True (seeded legacy desktop language bar restored ON)"
   }
-  foreach ($name in @("HideLanguageIndicator", "PreviousLangBarShowStatus",
+  if ($snapshot.HideLanguageIndicator -ne 0) {
+    $mismatches += "HideLanguageIndicator=$(Format-Value $snapshot.HideLanguageIndicator), expected explicit 0 after uninstall restore (absent defaults to hide and re-hides on any later settings save)"
+  }
+  foreach ($name in @("PreviousLangBarShowStatus",
                       "PreviousLangBarShowStatusExisted",
                       "PreviousLegacyLanguageBarEnabled")) {
     if ($null -ne $snapshot[$name]) {
@@ -343,6 +346,6 @@ if ($Phase -eq "AssertHidden") {
   if ($bangla.Count -gt 0) {
     Write-Host "[BLOCKED] bn-BD language entry remains after uninstall without a Suborno TIP (tips: $($bangla[0].InputMethodTips -join ',')); entry removal is not proven by this leg."
   }
-  Write-Host "[PASS] Indicator $label`: ShowStatus restored to seeded $($script:SeededShowStatus), legacy desktop language bar restored ON (SPI_GETSYSTEMLANGUAGEBAR=True), Previous* markers and HideLanguageIndicator removed, no Suborno TIP remains in the language list."
+  Write-Host "[PASS] Indicator $label`: ShowStatus restored to seeded $($script:SeededShowStatus), legacy desktop language bar restored ON (SPI_GETSYSTEMLANGUAGEBAR=True), Previous* markers removed and HideLanguageIndicator=0, no Suborno TIP remains in the language list."
 }
 exit 0

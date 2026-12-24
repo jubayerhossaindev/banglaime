@@ -1579,7 +1579,16 @@ DWORD RestoreLanguageIndicator() {
     RegDeleteValueW(key, L"PreviousLangBarShowStatus");
     RegDeleteValueW(key, L"PreviousLegacyLanguageBarEnabled");
     RegDeleteValueW(key, L"PreviousLangBarShowStatusExisted");
-    RegDeleteValueW(key, L"HideLanguageIndicator");
+    // Explicit show, not delete: HideLanguageIndicator is also the
+    // persisted setting and its absent default is hide=true, so any
+    // still-mapped TSF DLL settings save after uninstall re-hid the
+    // indicator (CI 51672191838..51676914082). Writing 0 makes every
+    // later save apply the restored shown state; settings are kept
+    // for reinstall by policy, so a reinstall preserves this choice
+    // while a truly fresh install still defaults to hidden.
+    const DWORD showIndicator = 0;
+    RegSetValueExW(key, L"HideLanguageIndicator", 0, REG_DWORD,
+                   reinterpret_cast<const BYTE *>(&showIndicator), sizeof(showIndicator));
     RegCloseKey(key);
   }
   const RegistryDwordValue marker =
