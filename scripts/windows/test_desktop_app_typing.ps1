@@ -1758,7 +1758,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
   throw "$AppName target not Bangla-ready before typing (foreground/ActivateEx evidence missing; HKL langId diagnostic only); keys not sent."
 }
 
-function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurrentProfile) {
+function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurrentProfile, [switch]$SessionFirstActivation) {
   $exe=Join-Path $env:WINDIR "System32\notepad.exe"
   if(!(Test-Path $exe)){throw "Notepad.exe is unavailable."}
   foreach($p in $SelectedProfiles) {
@@ -1794,7 +1794,12 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
         # No external verifier here: it steals focus/deactivates target.
       }
       Write-TopbarProgress "Notepad: $($p.Name) layout selected on the single Suborno profile; sending real keys."
-      Wait-TargetBanglaReady $window "Notepad" $(if($KeepCurrentProfile){$null}else{$p})
+      # SessionFirstActivation: the one session activation happens
+      # post-launch while this first Notepad is foreground (real use:
+      # select layout in the app you are typing in, then switch apps
+      # without re-selecting). Later KeepCurrentProfile apps pass
+      # $null and must inherit with no re-activation.
+      Wait-TargetBanglaReady $window "Notepad" $(if($KeepCurrentProfile -and -not $SessionFirstActivation){$null}else{$p})
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
@@ -3257,10 +3262,15 @@ try {
   [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings($false)
   Write-Host "[CI-DIAG] session scope after threadLocal=$([SubornoPhysicalKeyboard]::GetThreadLocalInputSettings())"
   try {
-    Activate-Profile $sessionProfile
+    # CI #1185: scope was already Global (threadLocal=False) and
+    # pre-launch FORSESSION activation still did not make fresh
+    # Notepad inherit. Real-use sequence instead: first Notepad
+    # foreground, one post-launch activation there, then every later
+    # app KeepCurrentProfile with activation count proving exactly
+    # one activation for the whole cross-app sequence.
     $sessionActivationCount = $script:ProfileActivationCount
+    Test-Notepad -SelectedProfiles @($sessionProfile) -KeepCurrentProfile -SessionFirstActivation
     $sessionProfileGuid = $script:LastActivatedProfileGuid
-    Test-Notepad -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
     Assert-ActivationHostAlive
     Test-VSCode -CodeExe $codeExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
     Assert-ActivationHostAlive
@@ -3271,14 +3281,14 @@ try {
     $terminalSessionStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
     Assert-ActivationHostAlive
     if($terminalSessionStatus -ne "PASS"){throw "Windows Terminal session-wide typing returned $terminalSessionStatus."}
-    if($script:ProfileActivationCount -ne $sessionActivationCount){
-      throw "The session test re-activated a TSF profile while switching applications (activation count changed from $sessionActivationCount to $script:ProfileActivationCount)."
+    if($script:ProfileActivationCount -ne ($sessionActivationCount + 1)){
+      throw "The session test must activate exactly once (first Notepad foreground) and never while switching applications (activation count changed from $sessionActivationCount to $script:ProfileActivationCount)."
     }
     if($script:LastActivatedProfileGuid -cne $sessionProfileGuid){
       throw "The session test changed the single TSF profile GUID during application switching."
     }
     $sessionStatus="PASS"
-    $report.Add("[PASS] One Avro activation retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; profile activation count stayed $sessionActivationCount.")
+    $report.Add("[PASS] One Avro activation in first Notepad retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; profile activation count $sessionActivationCount -> $script:ProfileActivationCount (exactly one).")
   } catch {
     $sessionFailure = $_.Exception.Message
     $report.Add("[FAIL] Session-wide cross-app layout retention: $sessionFailure")
