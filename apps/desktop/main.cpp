@@ -946,6 +946,13 @@ private:
       // the next foreground change reactivate even for a known window.
       self->lastForeground_ = nullptr;
       self->BroadcastRefreshToWindows();
+      // No foreground event follows a settings change in the already
+      // foreground window (CI #1204: Layout Editor deactivated after
+      // rule update, watcher never re-ran). Reactivate the current
+      // foreground window; mode-off is checked inside.
+      if (HWND foreground = GetForegroundWindow()) {
+        self->OnForegroundChanged(foreground, true);
+      }
       return 0;
     }
 
