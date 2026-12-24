@@ -35,9 +35,12 @@ public:
   // older releases appended overrides to a user's file.
   bool LoadFromJsonString(std::string_view jsonContent);
 
-  // Source-of-truth text form: one `key<TAB>value` rule per line
-  // (resources/dictionaries/ac.tsv). Same all-or-nothing contract and
-  // last-duplicate-wins rule as the JSON loader.
+  // Source-of-truth text form (resources/dictionaries/ac.tsv): '#'
+  // comment lines, then one `key<TAB>value[<TAB>weight[<TAB>flags]]`
+  // rule per line -- the same grammar dictc compiles, so a document
+  // one side accepts is never refused by the other. Same
+  // all-or-nothing contract and last-duplicate-wins rule as the
+  // JSON loader.
   bool LoadFromTsvString(std::string_view tsvContent);
 
   // Runtime binary form (SUBAC001): a double-array trie over rule keys

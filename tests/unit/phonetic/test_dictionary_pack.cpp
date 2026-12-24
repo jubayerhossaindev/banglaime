@@ -53,6 +53,31 @@ SUBORNO_TEST(DictionaryPack, TsvLoadAnswersLikeJson) {
   ExpectFixtureAnswers(dictionary);
 }
 
+SUBORNO_TEST(DictionaryPack, TsvGrammarMatchesDictc) {
+  // The documented source grammar (comment lines, optional weight
+  // and flags) must load through the runtime TSV loader exactly as
+  // dictc accepts it; the two parsers may never disagree.
+  AutoCorrectDictionary dictionary;
+  EXPECT_TRUE(dictionary.LoadFromTsvString("# key\tvalue\tweight\tflags\n"
+                                           "wifi\twaifai\t900\t0\n"
+                                           "xD\txD\t500\tliteral\n"
+                                           "account\taZkaunT\n"
+                                           "ami\tami\r\n"
+                                           "amader\tamader\t0\n"
+                                           ":)\t:)\t1000\tliteral\n"));
+  ExpectFixtureAnswers(dictionary);
+  // Malformed weight/flags and an entry-less document are refused
+  // whole, leaving the last valid dictionary untouched.
+  EXPECT_FALSE(dictionary.LoadFromTsvString("wifi\twaifai\t1001\n"));
+  EXPECT_FALSE(dictionary.LoadFromTsvString("wifi\twaifai\t-1\n"));
+  EXPECT_FALSE(dictionary.LoadFromTsvString("wifi\twaifai\t900\tliteral\n"));
+  EXPECT_FALSE(dictionary.LoadFromTsvString("wifi\twaifai\t900\tbogus\n"));
+  EXPECT_FALSE(dictionary.LoadFromTsvString("wifi\t\n"));
+  EXPECT_FALSE(dictionary.LoadFromTsvString("# only a comment\n"));
+  EXPECT_FALSE(dictionary.LoadFromTsvString(""));
+  ExpectFixtureAnswers(dictionary);
+}
+
 SUBORNO_TEST(DictionaryPack, PackRoundTripAnswersLikeJson) {
   const std::string pack = AutoCorrectDictionary::BuildPack(Fixture());
   EXPECT_EQ(pack, AutoCorrectDictionary::BuildPack(Fixture())); // deterministic
