@@ -19,8 +19,13 @@ if [ -z "$pwsh_bin" ]; then
   fi
 fi
 
+# PowerShell writes its startup profile cache (StartupProfileData-*) under
+# $HOME. Keep that out of the repository when HOME points at the checkout.
+pwsh_home="$(mktemp -d)"
+trap 'rm -rf "$pwsh_home"' EXIT
+
 cd "$repo_root"
-"$pwsh_bin" -NoProfile -File tests/windows/test_layout_readiness.ps1
-"$pwsh_bin" -NoProfile -File tests/windows/test_settings_revision.ps1
+HOME="$pwsh_home" XDG_CONFIG_HOME="$pwsh_home/.config" "$pwsh_bin" -NoProfile -File tests/windows/test_layout_readiness.ps1
+HOME="$pwsh_home" XDG_CONFIG_HOME="$pwsh_home/.config" "$pwsh_bin" -NoProfile -File tests/windows/test_settings_revision.ps1
 
 printf '%s\n' "[PASS] PowerShell regression tests."
