@@ -1216,6 +1216,12 @@ function Invoke-LayoutEditorAudit($w){
   # activation wait and the first key (CI #1199-#1205). Retry the
   # physical typing up to 3 times; the exact updated-text and
   # reload-log assertions below are unchanged.
+  Invoke-DipClick $w 70 71
+  Invoke-DipClick $w 462 418
+  Start-Sleep -Milliseconds 500
+  [BanglaAuditNative]::Show([long]$w.Hwnd)
+  $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno Keyboard Layout Editor"
+  $testInputEdit=[BanglaAuditNative]::DialogItem([long]$w.Hwnd,6001)
   $updatedRuntimeText=""
   foreach($attempt in 1..3){
    if(-not [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")){throw "Unable to clear the Layout Editor live test input before the updated custom-rule runtime check."}
