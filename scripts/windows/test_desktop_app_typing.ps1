@@ -932,6 +932,11 @@ function Start-SubornoTopbarHost {
     throw "Unexpected pre-existing Suborno tray host detected in the fresh installer E2E job."
   }
 
+  if(-not $env:SUBORNO_TSF_DIAGNOSTICS -and $env:RUNNER_TEMP) {
+    $script:TsfDiagnosticsPath = Join-Path $env:RUNNER_TEMP "suborno-tsf-diagnostics.log"
+    $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
+    [Environment]::SetEnvironmentVariable("SUBORNO_TSF_DIAGNOSTICS",$script:TsfDiagnosticsPath,"Process")
+  }
   Write-TopbarProgress "Launching the freshly installed Suborno.exe directly; no pre-test --quit process is required."
   $exeToStart = if($script:SubornoExePathResolved){$script:SubornoExePathResolved}else{$SubornoExePath}
   $script:SubornoTopbarProcess = Start-Process -FilePath $exeToStart -PassThru

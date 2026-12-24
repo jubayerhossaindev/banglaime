@@ -49,6 +49,9 @@ using suborno::tsf::RegKey;
 using suborno::tsf::SettingsStore;
 
 constexpr UINT WM_TRAY_ICON = WM_APP + 101;
+constexpr UINT WM_FOREGROUND_CHANGED = WM_APP + 102;
+constexpr UINT_PTR kForegroundRetryTimerId = 0x5B01;
+constexpr UINT kForegroundRetryDelayMs = 500;
 // Ctrl+Alt+B is owned by this host process through RegisterHotKey, not by
 // the TSF key sink: a preserved key only reaches the thread where the
 // Suborno profile is already active, so in an app still on the US layout
@@ -847,13 +850,23 @@ private:
                                            DWORD /*eventTime*/) {
     if (event != EVENT_SYSTEM_FOREGROUND || idObject != OBJID_WINDOW || idChild != CHILDID_SELF)
       return;
-    if (s_instance_)
-      s_instance_->OnForegroundChanged(hwnd);
+    // Do not run COM activation inside the WinEvent callback: post to
+    // the host window so activation runs on the host message loop and
+    // a foreground event arriving during activation is queued, not lost.
+    if (s_instance_ && s_instance_->hwndHost_)
+      PostMessageW(s_instance_->hwndHost_, WM_FOREGROUND_CHANGED, reinterpret_cast<WPARAM>(hwnd),
+                   0);
   }
 
-  void OnForegroundChanged(HWND foreground) {
-    if (!foreground || reactivatingForeground_) {
-      TraceWatcher(L"reentrant-or-null", foreground, S_FALSE);
+  void OnForegroundChanged(HWND foreground, bool isRetry = false) {
+    if (!foreground) {
+      return;
+    }
+    if (reactivatingForeground_) {
+      // Never drop a foreground event that arrives while COM activation
+      // pumps messages: remember the newest window and process it after.
+      pendingForeground_ = foreground;
+      TraceWatcher(L"pending", foreground, S_FALSE);
       return;
     }
     DWORD processId = 0;
@@ -875,7 +888,7 @@ private:
       return;
     }
     const ULONGLONG now = GetTickCount64();
-    if (foreground == lastForeground_ &&
+    if (!isRetry && foreground == lastForeground_ &&
         now - lastForegroundActivationTick_ < kForegroundReactivationDebounceMs) {
       TraceWatcher(L"debounced", foreground, S_FALSE);
       return;
@@ -888,7 +901,24 @@ private:
     const HRESULT activationResult =
         suborno::tsf::ActivateSubornoForForegroundApp(settings_.imeEnabled);
     reactivatingForeground_ = false;
-    TraceWatcher(L"result", foreground, activationResult);
+    TraceWatcher(isRetry ? L"retry-result" : L"result", foreground, activationResult);
+    if (!isRetry && hwndHost_) {
+      // A fresh app's foreground event can fire before its TSF thread
+      // manager/input context exists, so the first activation may not
+      // reach it and no second foreground event follows (clicking the
+      // already-foreground window changes nothing). One delayed retry
+      // while the same window is still foreground covers that race;
+      // it is the same no-language-request activation, once.
+      retryForeground_ = foreground;
+      SetTimer(hwndHost_, kForegroundRetryTimerId, kForegroundRetryDelayMs, nullptr);
+    }
+    if (pendingForeground_ && pendingForeground_ != foreground) {
+      const HWND pending = pendingForeground_;
+      pendingForeground_ = nullptr;
+      OnForegroundChanged(pending);
+    } else {
+      pendingForeground_ = nullptr;
+    }
     if (activationResult != S_OK) {
       // Allow a later foreground event for this same window to retry.
       lastForeground_ = nullptr;
@@ -915,6 +945,20 @@ private:
       // the next foreground change reactivate even for a known window.
       self->lastForeground_ = nullptr;
       self->BroadcastRefreshToWindows();
+      return 0;
+    }
+
+    if (msg == WM_FOREGROUND_CHANGED) {
+      self->OnForegroundChanged(reinterpret_cast<HWND>(wParam));
+      return 0;
+    }
+    if (msg == WM_TIMER && wParam == kForegroundRetryTimerId) {
+      KillTimer(hwnd, kForegroundRetryTimerId);
+      const HWND retry = self->retryForeground_;
+      self->retryForeground_ = nullptr;
+      if (retry && retry == GetForegroundWindow()) {
+        self->OnForegroundChanged(retry, true);
+      }
       return 0;
     }
 
@@ -956,6 +1000,8 @@ private:
   HWND hwndHost_ = nullptr;
   HWINEVENTHOOK foregroundHook_ = nullptr;
   HWND lastForeground_ = nullptr;
+  HWND pendingForeground_ = nullptr;
+  HWND retryForeground_ = nullptr;
   ULONGLONG lastForegroundActivationTick_ = 0;
   bool reactivatingForeground_ = false;
   NOTIFYICONDATAW nid_{};
