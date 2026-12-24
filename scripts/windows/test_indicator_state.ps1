@@ -169,6 +169,11 @@ function Write-RestoreEvidenceDiag {
   # which is exactly the state this diag exists to report.
   $item = Get-ItemProperty -LiteralPath $script:SubornoKey -ErrorAction SilentlyContinue
   $get = { param($Name) $prop = $item.PSObject.Properties[$Name]; if ($null -eq $prop) { "<absent>" } else { $prop.Value } }
+  $names = if ($null -eq $item) { "<no key>" } else { ($item.PSObject.Properties.Name | Sort-Object) -join ',' }
+  Write-Host "[DIAG] indicator $Label SubornoValueNames=$names"
+  $wow = Get-ItemProperty -LiteralPath "HKCU:\Software\WOW6432Node\Suborno" -ErrorAction SilentlyContinue
+  $wowNames = if ($null -eq $wow) { "<no key>" } else { ($wow.PSObject.Properties.Name | Sort-Object) -join ',' }
+  Write-Host "[DIAG] indicator $Label Wow6432SubornoValueNames=$wowNames"
   Write-Host "[DIAG] indicator $Label RestoreDefaultEvidence=$(& $get 'RestoreDefaultEvidence') DefaultTipLastResult=$(& $get 'DefaultTipLastResult') DefaultTipConfigured=$(& $get 'DefaultTipConfigured') PreviousInputConfiguration=$((& $get 'PreviousInputConfiguration') -join ';') PreviousDefaultInputMethod=$(& $get 'PreviousDefaultInputMethod') HideLanguageIndicator=$(& $get 'HideLanguageIndicator') PreviousLangBarShowStatusExisted=$(& $get 'PreviousLangBarShowStatusExisted')"
 }
 
