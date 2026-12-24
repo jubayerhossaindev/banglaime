@@ -26,7 +26,7 @@ SUBORNO_TEST(AvroPhonetic, NumbersAndDecimalEightFix) {
 
 SUBORNO_TEST(AvroPhonetic, AutoCorrectAndEnglishPassthrough) {
   AutoCorrectDictionary dict;
-  EXPECT_TRUE(dict.LoadFromFile(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(dict.LoadFromFile(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
 
   EXPECT_EQ(AvroPhonetic::Convert(":)", &dict, true), ":)");
   EXPECT_EQ(AvroPhonetic::Convert("wikipedia", &dict, true), "উইকিপিডিয়া");

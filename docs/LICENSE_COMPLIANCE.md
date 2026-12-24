@@ -15,7 +15,7 @@ legal advice.
 | **borno-lite** legacy layouts (`resources/layouts/legacy/Borno.kbl`, `Borno-Encoding.kbl`, `National.kbl`) and images (`resources/images/borno_lite.png`, `resources/images/close_icon.png`) | `https://github.com/JayedAhsan/borno-lite`; these files are byte-identical copies from borno-lite | `GPL-3.0-only` (borno-lite root `LICENSE`) | PASS — attribution recorded here, in `docs/THIRD_PARTY_NOTICES.md`, and in the About dialog |
 | **cppAvroPhonetic** (Avro Phonetic transliteration rules; see also `tests/upstream_reference/AvroPhonetic.hpp`) | Copyright (C) 2014-2015 Muhammad Mominul Huque, based on Avro Phonetic by Dr. Mehdi Hasan Khan / OmicronLab | `GPL-3.0-or-later` (per the upstream source header; it is **not** Mozilla Public License) | PASS — copyright header preserved verbatim |
 | **Khipro MIM specification** (`resources/layouts/phonetic/bn-khipro.mim`) | Copyright (C) 2024 rank_coder (per the header inside the `.mim` file) | **MIT** (not GPL) | PASS — copyright and MIT permission notice preserved in the file header and recorded here; the `KhiproEngine` interpreter executing it is clean-room Suborno code under `GPL-3.0-or-later` |
-| **Auto-correct dictionary** (`resources/dictionaries/ac.json`) | Authored from scratch for Suborno; see `docs/AUTOCORRECT_WORDLIST.md` (previous list had unverified provenance and was replaced) | `GPL-3.0-or-later` | PASS — see §3 |
+| **Auto-correct dictionary** (`resources/dictionaries/autocorrect.tsv`) | Authored from scratch for Suborno; see `docs/AUTOCORRECT_WORDLIST.md` (previous list had unverified provenance and was replaced) | `GPL-3.0-or-later` | PASS — see §3 |
 | **Noto Sans Bengali** (`resources/fonts/NotoSansBengali.ttf`) | Copyright 2022 The Noto Project Authors (`https://github.com/notofonts/bengali`) | SIL Open Font License 1.1 (`resources/fonts/OFL.txt`; see also `docs/FONT_LICENSES.md`) | PASS — original license included and installed |
 | **Suggestion lexicon data** (`resources/suggestion/lexicon.tsv`, `nextword.tsv`; held-out sets in `tests/data/`) | AI4Bharat Aksharantar (manually collected rows, CC BY 4.0; Wikidata rows CC0) + BanglaTLit aggregated counts (MIT, Copyright (c) 2024 Aplycaebous); provenance in `resources/suggestion/provenance.json` | `CC-BY-4.0 AND MIT AND CC0-1.0` (lexicon), `MIT` (next-word/held-out sentences), `CC-BY-4.0` (held-out pairs) | PASS — attribution in `docs/THIRD_PARTY_NOTICES.md`, per-file annotations in `REUSE.toml` |
 | **Standard C++23 STL & Windows SDK headers** | System / toolchain libraries | System Library Exception under GPLv3 Section 1 | PASS |
@@ -61,7 +61,7 @@ reimplementation; see the project license audit for details.
 
 ## 3. Auto-correct dictionary provenance
 
-`resources/dictionaries/ac.json` is now an own-authored list (386 entries)
+`resources/dictionaries/autocorrect.tsv` is now an own-authored list (386 entries)
 written from scratch for Suborno; see `docs/AUTOCORRECT_WORDLIST.md` for
 how it was created and verified. It replaces the previous 1,810-entry
 list, whose provenance was UNVERIFIED (no source or license note in the

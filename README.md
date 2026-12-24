@@ -73,7 +73,7 @@
 | একটিমাত্র TSF profile, indicator hidden | 🟢 PR #21-এ বাস্তবায়িত; পাঁচ layout এক profile-এ, indicator default hidden |
 | Welcome page ও নতুন logo | ✅ PR #31 merge হয়েছে |
 | Suggestion engine (WFST) | ✅ PR #51 merge হয়েছে — clean-room WFST, ৩৮,৬৫৭ entry lexicon, binary trie pack |
-| নিজস্ব শব্দতালিকা (ac.json বিকল্প) | ✅ PR #54 merge হয়েছে — নিজস্ব ৩৮৬-entry তালিকা |
+| নিজস্ব AutoCorrect শব্দতালিকা (`autocorrect.tsv` → `autocorrect.sbd`) | ✅ PR #54 merge হয়েছে — নিজস্ব ৩৮৬-entry তালিকা |
 | Icon নিজস্বকরণ | ✅ PR #56 merge হয়েছে — BornoTSF.ico সরানো; পাঁচ layout icon নিজস্ব করা বাকি |
 | DPI / multi-monitor / screen reader | ⚪ NOT RUN — আসল Windows যাচাই বাকি |
 | Release publish | ⛔ হয়নি — উপরের gate শেষ হলে |

@@ -40,7 +40,8 @@ constexpr double kPerfBudgetUs = 500.0;
 
 SUBORNO_TEST(ImeEngine, CompositionLifecycleAndBackspace) {
   ImeEngine ime;
-  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
   EXPECT_TRUE(ime.LoadKhiproSpec(suborno::test::AssetPath("layouts/phonetic/bn-khipro.mim")));
 
   const auto u1 = ime.ProcessChar('a');
@@ -95,7 +96,8 @@ SUBORNO_TEST(ImeEngine, SafeSwitchingAndCtrlAltBToggleWithoutTextLoss) {
 
 SUBORNO_TEST(ImeEngine, CandidateGenerationAndSelection) {
   ImeEngine ime;
-  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
 
   for (const char c : std::string("wifi")) {
     ime.ProcessChar(c);
@@ -114,7 +116,8 @@ SUBORNO_TEST(ImeEngine, CandidateGenerationAndSelection) {
 SUBORNO_TEST(ImeEngine, PerformanceMeasurement) {
   ImeEngine ime;
   const auto tDict0 = std::chrono::steady_clock::now();
-  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
   EXPECT_TRUE(ime.LoadKhiproSpec(suborno::test::AssetPath("layouts/phonetic/bn-khipro.mim")));
   const auto tDict1 = std::chrono::steady_clock::now();
   const auto loadUs =
@@ -129,14 +132,15 @@ SUBORNO_TEST(ImeEngine, PerformanceMeasurement) {
   const auto convUs = std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
   const double avgUs = static_cast<double>(convUs) / kIterations;
 
-  std::cout << "[PERF] AssetLoad(ac.json+bn-khipro.mim)=" << loadUs
+  std::cout << "[PERF] AssetLoad(autocorrect.tsv+bn-khipro.mim)=" << loadUs
             << "us, AvgWordTransliteration=" << avgUs << "us (" << kIterations << " runs)\n";
   EXPECT_TRUE(avgUs < kPerfBudgetUs); // 0.5 ms/keystroke; relaxed under sanitizers
 }
 
 SUBORNO_TEST(ImeEngine, CandidateChoiceLearningAndNextWordPrediction) {
   ImeEngine ime;
-  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
 
   // Type 'wifi' and pick secondary direct transliteration ('ওইফি')
   for (const char c : std::string("wifi")) {
@@ -254,7 +258,8 @@ SUBORNO_TEST(AutoCorrectDictionary, StrictJsonEscapingAndValidation) {
 
 SUBORNO_TEST(ImeEngine, DictionaryPrefixCandidatesRankingCapAndRawLast) {
   ImeEngine ime;
-  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
 
   for (const char c : std::string("wi")) {
     ime.ProcessChar(c);
@@ -289,7 +294,8 @@ SUBORNO_TEST(ImeEngine, DictionaryPrefixCandidatesRankingCapAndRawLast) {
 
 SUBORNO_TEST(ImeEngine, LearntChoiceOutranksPrefixCandidates) {
   ImeEngine ime;
-  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
   ime.SetLearntChoices({{"wi", "শেখা-পছন্দ"}});
   for (const char c : std::string("wi")) {
     ime.ProcessChar(c);
@@ -326,7 +332,8 @@ SUBORNO_TEST(ImeEngine, PrefixCandidatesDeduplicatedAgainstExactAndEachOther) {
 
 SUBORNO_TEST(ImeEngine, NoPrefixCandidatesWhenInapplicable) {
   ImeEngine ime;
-  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
 
   // A single typed character gets no completions.
   ime.ProcessChar('w');
@@ -398,7 +405,8 @@ SUBORNO_TEST(AutoCorrectDictionary, FindKeysWithPrefixRankingAndIndexSync) {
 
 SUBORNO_TEST(ImeEngine, CandidateGenerationPerformance) {
   ImeEngine ime;
-  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
   for (const char c : std::string("ba")) {
     ime.ProcessChar(c);
   }

@@ -18,7 +18,7 @@ namespace suborno::engine {
 
 // Thread-safe store for auto-correct rules: a flat map from a typed word to
 // the text it should become. Rules arrive as one JSON object whose keys and
-// values are all strings (the ac.json shape); anything else is refused as a
+// values are all strings (the legacy JSON shape); anything else is refused as a
 // whole, leaving whatever was loaded before untouched.
 class AutoCorrectDictionary {
 public:
@@ -35,7 +35,9 @@ public:
   // older releases appended overrides to a user's file.
   bool LoadFromJsonString(std::string_view jsonContent);
 
-  // Source-of-truth text form (resources/dictionaries/ac.tsv): '#'
+  // Source-of-truth text form (resources/dictionaries/autocorrect.tsv,
+  // the AutoCorrect dictionary, 386 rules, distinct from the
+  // suggestion lexicon.tsv): '#'
   // comment lines, then one `key<TAB>value[<TAB>weight[<TAB>flags]]`
   // rule per line -- the same grammar dictc compiles, so a document
   // one side accepts is never refused by the other. Same

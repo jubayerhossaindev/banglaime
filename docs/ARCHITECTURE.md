@@ -28,7 +28,7 @@ Suborno IME separates **pure Bangla Unicode text processing** from **Windows TSF
 |  - Unicode (UTF-8/16/32, Grapheme Clusters, Bengali Classifiers)  |
 |  - ImeEngine (Composition, Backspace, Candidates, Layout Switch)  |
 |  - BornoPhonetic, AvroPhonetic, KhiproEngine, FixedLayouts        |
-|  - Dictionary (Thread-Safe ac.json + User Custom Dictionary)      |
+|  - Dictionary (Thread-Safe autocorrect.sbd + User Custom Dictionary)      |
 +-------------------------------------------------------------------+
 ```
 

@@ -32,7 +32,8 @@ std::string ConvertSentenceWordByWord(const ImeEngine &ime, const std::string &i
 
 SUBORNO_TEST(GoldenCorpus, BanglaSentencesAndProperNouns) {
   ImeEngine ime;
-  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
   EXPECT_TRUE(ime.LoadKhiproSpec(suborno::test::AssetPath("layouts/phonetic/bn-khipro.mim")));
 
   // Borno Phonetic corpus
@@ -50,7 +51,8 @@ SUBORNO_TEST(GoldenCorpus, BanglaSentencesAndProperNouns) {
 
 SUBORNO_TEST(GoldenCorpus, ConjunctsAndMixedTyping) {
   ImeEngine ime;
-  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
 
   ime.SwitchToLayout(LayoutId::BornoPhonetic);
   EXPECT_EQ(ime.ConvertString("kkhomota"), "ক্ষমতা");

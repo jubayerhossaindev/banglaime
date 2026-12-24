@@ -54,7 +54,7 @@ because REUSE reserves `LICENSES/` for license texts only.
 
 ## Auto-correct dictionary
 
-- **What:** `resources/dictionaries/ac.json`.
+- **What:** `resources/dictionaries/autocorrect.tsv` (compiled to `autocorrect.sbd`).
 - **Origin:** Own-authored list (386 entries) written from scratch for
   Suborno; see `docs/AUTOCORRECT_WORDLIST.md`. It replaced an earlier
   1,810-entry list whose provenance was unverified; that list and its

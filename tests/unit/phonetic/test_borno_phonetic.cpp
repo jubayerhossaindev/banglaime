@@ -281,7 +281,7 @@ SUBORNO_TEST(BornoPhonetic, ConsecutiveKarNormalizationAndEscapes) {
 
 SUBORNO_TEST(BornoPhonetic, AutoCorrectIntegration) {
   AutoCorrectDictionary dict;
-  EXPECT_TRUE(dict.LoadFromFile(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(dict.LoadFromFile(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
   EXPECT_TRUE(dict.Size() > 300);
 
   EXPECT_EQ(BornoPhonetic::Convert(":)", &dict, true), ":)");

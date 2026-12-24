@@ -36,10 +36,10 @@ Suborno is registered under **Bangla (Bangladesh)** (`0x0845`); a Bengali Window
 ## 5. Settings or Custom Dictionaries Not Loading (`%APPDATA%\Suborno`)
 
 - Suborno checks assets in priority order:
-  1. `%APPDATA%\Suborno\dictionaries\ac.json` & `%APPDATA%\Suborno\layouts\bn-khipro.mim`
+  1. `%APPDATA%\Suborno\dictionaries\autocorrect.sbd` & `%APPDATA%\Suborno\layouts\bn-khipro.mim`
   2. `<AppDir>\assets\...` (`C:\Program Files\Suborno\assets\...`)
   3. `%ProgramData%\Suborno\...`
-- If you customized `%APPDATA%\Suborno\dictionaries\ac.json` with invalid JSON, delete or validate your override file so Suborno falls back to `{app}\assets\dictionaries\ac.json`.
+- If a per-user `%APPDATA%\Suborno\dictionaries\autocorrect.sbd` override is corrupt, delete it so Suborno falls back to the installed `{app}\assets\dictionaries\autocorrect.sbd`. A legacy per-user `ac.json` is migrated once by the Layout Editor and then removed.
 
 ## 6. Installer Upgrade Blocked (`Exit Code` / Locked Binary)
 

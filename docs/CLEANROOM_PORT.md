@@ -28,7 +28,7 @@ derived attribution সরবে; বাকি অংশে GPL-3.0-or-later att
 | ৫ | `SubornoTSF` মূল class (composition/key handling) | বাকি |
 | ৬ | Engine: `Types`, `Dictionary`, `KhiproEngine` | বাকি |
 | ৭ | Engine: `BornoPhonetic`, `AvroPhonetic`, `FixedLayouts` | বাকি |
-| ৮ | `ac.json` নিজস্ব/মুক্ত শব্দতালিকা, icon/logo নিজস্ব | বাকি |
+| ৮ | `autocorrect.tsv` নিজস্ব/মুক্ত AutoCorrect শব্দতালিকা, icon/logo নিজস্ব | বাকি |
 | ৯ | About/docs/installer attribution হালনাগাদ, test oracle golden corpus-এ বদলি | বাকি |
 
 আকার: TSF + engine প্রায় পুরো codebase — সপ্তাহের কাজ, ধাপে ধাপে।

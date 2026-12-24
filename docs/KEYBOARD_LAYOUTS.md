@@ -21,14 +21,14 @@ Select the active layout from the Suborno Top Bar. When the Top Bar is hidden, r
 - **Special Consonants & Signs**: `k`/`kh`/`g`/`gh`, `Ng` = ঙ, `NG` = ঞ, `ng` = ং, `T`/`Th`/`D`/`Dh`/`N`, `t`/`th`/`d`/`dh`/`n`, `R` = ড়, `Rh` = ঢ়, `S`/`sh` = শ, `Sh` = ষ, `TH`/`X`/`t`` ` = ৎ, `xx` = ঁ, `::` = ঃ.
 - **Conjuncts & Reph**: `kkh` -> ক্ষ, `jNG` -> জ্ঞ, `rr` -> Reph (`র্`), e.g., `korrmo` -> কর্ম, `suborrNo` -> সুবর্ণ.
 - **Escaping to English**: `\` after a token preserves literal backslash; `\\` outputs preceding text as literal ASCII (e.g., `english\\` -> `english`).
-- **Auto-Correct**: Uses the bundled `resources/dictionaries/ac.json` (can be toggled in Settings or Candidate Window); the installer stages it under the runtime `assets/` directory.
+- **Auto-Correct**: Source `resources/dictionaries/autocorrect.tsv` (386 rules) is compiled by dictc to `autocorrect.sbd` (can be toggled in Settings or Candidate Window); the installer stages the `.sbd` under the runtime `assets/` directory.
 
 ## 2. Avro Phonetic
 
 - Full Avro phonetic rule set: `ami` -> আমি, `bangla` -> বাংলা, `amar sOnar bangla` -> আমার সোনার বাংলা, `brriShTi` -> বৃষ্টি, `kShoma` -> ক্ষমা, `shoNgkho` -> শঙ্খ, `onno` -> অন্ন.
 - Uses `` ` `` (backtick) as join-breaker (`্` / vowel break).
 - Digits convert `0..9` to `০..৯` (including decimal numbers like `0.8` -> `০.৮` and `3.14` -> `৩.১৪`).
-- Auto-correct (`ac.json`) supported.
+- Auto-correct (`autocorrect.tsv` → `autocorrect.sbd`) supported.
 
 ## 3. Khipro (`bn-khipro.mim`)
 

@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "../../src/core/common/Types.h"
+#include "../../src/core/phonetic/Dictionary.h"
 #include "AboutWindow.h"
 #include "AppController.h"
 #include "LayoutEditorWindow.h"
@@ -1189,6 +1190,36 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
 
   if (cmdLine == L"--quit") {
     return RequestApplicationShutdown();
+  }
+
+  // Explorer double-click on a .sbd file (file association): verify
+  // and describe it, never execute or edit it. Identification is by
+  // magic header/version/checksum inside the loader, so a foreign
+  // .sbd (Thunderbird/SeqBuilder/Superbase) is reported as not a
+  // Suborno dictionary instead of being opened as one.
+  constexpr std::wstring_view kVerifyPrefix = L"--verify-dictionary ";
+  if (cmdLine.starts_with(kVerifyPrefix)) {
+    std::wstring path = cmdLine.substr(kVerifyPrefix.size());
+    if (path.size() >= 2 && path.front() == L'"' && path.back() == L'"') {
+      path = path.substr(1, path.size() - 2);
+    }
+    suborno::engine::AutoCorrectDictionary dictionary;
+    if (dictionary.LoadFromFile(suborno::app::draw::WideToUtf8(path))) {
+      const std::wstring message = L"This is a valid Suborno Binary Dictionary (.sbd).\n\nRules: " +
+                                   std::to_wstring(dictionary.Size()) +
+                                   L"\n\nIt is compiled data used by Suborno while typing; "
+                                   L"there is nothing to edit here. To change rules, open "
+                                   L"Suborno Settings / Layout Editor.";
+      MessageBoxW(nullptr, message.c_str(), L"Suborno Binary Dictionary",
+                  MB_OK | MB_ICONINFORMATION);
+      return 0;
+    }
+    MessageBoxW(nullptr,
+                L"This file is not a valid Suborno Binary Dictionary.\n\n"
+                L"It may be corrupt, or a .sbd file from another program "
+                L"(the extension is shared). Suborno has not changed it.",
+                L"Suborno Binary Dictionary", MB_OK | MB_ICONWARNING);
+    return 1;
   }
 
   if (cmdLine == L"--provision-input") {

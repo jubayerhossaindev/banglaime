@@ -279,13 +279,41 @@ std::vector<std::string> SortedKeysOf(const RuleTable &rules) {
 } // namespace
 
 bool AutoCorrectDictionary::LoadFromFile(const std::string &path) {
-  if (path.ends_with(".sbd")) {
-    // Zero-copy: map the file and answer lookups from the mapping.
-    const MappedFile mapped = MappedFile::Open(path);
-    if (!mapped.IsOpen()) {
-      return false;
+  // Identify a binary dictionary by its magic header, never by
+  // extension alone: .sbd is also used by unrelated software
+  // (Thunderbird mail folders, SeqBuilder, Superbase), and a
+  // renamed Suborno image must still load while a foreign or
+  // corrupt .sbd file must be refused. LoadFromSbd then validates
+  // version, section arithmetic and checksum before any lookup.
+  {
+    const std::u8string utf8PeekPath(path.begin(), path.end());
+    std::ifstream peek(std::filesystem::path(utf8PeekPath), std::ios::binary);
+    std::array<char, 8> magic{};
+    if (peek.is_open() && peek.read(magic.data(), static_cast<std::streamsize>(magic.size()))) {
+      const std::string_view magicView(magic.data(), magic.size());
+      if (magicView == "SBDT0001") {
+        // Zero-copy: map the file and answer lookups from the mapping.
+        const MappedFile mapped = MappedFile::Open(path);
+        if (!mapped.IsOpen()) {
+          return false;
+        }
+        return LoadFromSbd(mapped.Bytes(), mapped.Owner());
+      }
+      if (magicView == "SUBAC001") {
+        const MappedFile mapped = MappedFile::Open(path);
+        if (!mapped.IsOpen()) {
+          return false;
+        }
+        const std::span<const std::byte> bytes = mapped.Bytes();
+        return LoadFromPackBytes(
+            std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()));
+      }
     }
-    return LoadFromSbd(mapped.Bytes(), mapped.Owner());
+  }
+  if (path.ends_with(".sbd") || path.ends_with(".pack")) {
+    // Claims to be a binary dictionary but carries no Suborno
+    // magic: refuse it instead of parsing it as text.
+    return false;
   }
   // The path arrives as UTF-8 bytes; handing it to the filesystem as
   // char8_t keeps non-ASCII directory names intact on Windows too.
@@ -298,9 +326,6 @@ bool AutoCorrectDictionary::LoadFromFile(const std::string &path) {
                              std::istreambuf_iterator<char>()};
   if (path.ends_with(".tsv")) {
     return LoadFromTsvString(document);
-  }
-  if (path.ends_with(".pack")) {
-    return LoadFromPackBytes(document);
   }
   return LoadFromJsonString(document);
 }
@@ -635,6 +660,56 @@ std::int64_t AcTerminalEntry(std::string_view pack, const AcPackView &view, std:
 // or "0". Weight and flags are validated here even though the rule
 // table keeps only key and value, so a document dictc accepts can
 // never fail the runtime loader, and a malformed one fails both.
+// Strict UTF-8 with no control characters: a rule key or value is
+// printable text (Bengali included). Invalid bytes would otherwise
+// compile into the .sbd pool and surface as mojibake at typing time,
+// so both parsers refuse them at load/build time instead.
+bool ValidTsvText(std::string_view text) {
+  std::size_t at = 0;
+  while (at < text.size()) {
+    const auto first = static_cast<unsigned char>(text[at]);
+    std::size_t length = 0;
+    std::uint32_t codePoint = 0;
+    if (first < 0x80U) {
+      length = 1;
+      codePoint = first;
+    } else if ((first & 0xE0U) == 0xC0U) {
+      length = 2;
+      codePoint = first & 0x1FU;
+    } else if ((first & 0xF0U) == 0xE0U) {
+      length = 3;
+      codePoint = first & 0x0FU;
+    } else if ((first & 0xF8U) == 0xF0U) {
+      length = 4;
+      codePoint = first & 0x07U;
+    } else {
+      return false;
+    }
+    if (at + length > text.size()) {
+      return false;
+    }
+    for (std::size_t i = 1; i < length; ++i) {
+      const auto next = static_cast<unsigned char>(text[at + i]);
+      if ((next & 0xC0U) != 0x80U) {
+        return false;
+      }
+      codePoint = (codePoint << 6U) | (next & 0x3FU);
+    }
+    std::uint32_t minimum = 0x10000U;
+    if (length == 2) {
+      minimum = 0x80U;
+    } else if (length == 3) {
+      minimum = 0x800U;
+    }
+    if ((length > 1 && codePoint < minimum) || codePoint > 0x10FFFFU ||
+        (codePoint >= 0xD800U && codePoint <= 0xDFFFU) || codePoint < 0x20U || codePoint == 0x7FU) {
+      return false;
+    }
+    at += length;
+  }
+  return true;
+}
+
 bool ValidTsvWeight(std::string_view text) {
   if (text.empty() || text.size() > 4) {
     return false;
@@ -650,6 +725,11 @@ bool ValidTsvWeight(std::string_view text) {
 }
 
 std::optional<RuleTable> ParseRuleTsv(std::string_view document) {
+  // A UTF-8 BOM (Windows editors add one) is not part of the first
+  // key; without this the first rule silently never matches.
+  if (document.starts_with("\xEF\xBB\xBF")) {
+    document.remove_prefix(3);
+  }
   RuleTable rules;
   std::size_t at = 0;
   while (at < document.size()) {
@@ -663,7 +743,7 @@ std::optional<RuleTable> ParseRuleTsv(std::string_view document) {
     if (line.empty() || line.front() == '#') {
       continue;
     }
-    std::string_view fields[4];
+    std::array<std::string_view, 4> fields{};
     std::size_t fieldCount = 0;
     std::size_t fieldAt = 0;
     while (true) {
@@ -678,7 +758,11 @@ std::optional<RuleTable> ParseRuleTsv(std::string_view document) {
       }
       fieldAt = tab + 1;
     }
-    if (fieldCount < 2 || fields[0].empty() || fields[1].empty()) {
+    // Same bounds dictc enforces: key 1-64 bytes, value fits the
+    // .sbd u16 length, both printable UTF-8. Anything wider would
+    // be silently dropped or corrupted by the binary form.
+    if (fieldCount < 2 || fields[0].empty() || fields[0].size() > 64 || fields[1].empty() ||
+        fields[1].size() > 0xffffU || !ValidTsvText(fields[0]) || !ValidTsvText(fields[1])) {
       return std::nullopt;
     }
     if (fieldCount >= 3 && !ValidTsvWeight(fields[2])) {
@@ -1074,7 +1158,7 @@ std::optional<SbdView> ParseSbd(std::string_view bytes) {
   view.poolOffset = ReadU32(bytes, 20);
   view.poolBytes = ReadU32(bytes, 24);
   const std::size_t bodySize = bytes.size() - 8;
-  if (ReadU32(bytes, 8) != 1 || view.entryCount > kSbdMaxEntries ||
+  if (ReadU32(bytes, 8) != 1 || view.entryCount == 0 || view.entryCount > kSbdMaxEntries ||
       view.recordsOffset != kSbdHeaderBytes ||
       view.poolOffset != view.recordsOffset + (view.entryCount * kSbdRecordBytes) ||
       view.poolOffset + view.poolBytes != bodySize) {
@@ -1087,8 +1171,11 @@ std::optional<SbdView> ParseSbd(std::string_view bytes) {
     const std::size_t keyLength = ReadU16(bytes, at + 4);
     const std::size_t valueLength = ReadU16(bytes, at + 6);
     const std::size_t valueOffset = ReadU32(bytes, at + 8);
-    if (keyLength == 0 || keyOffset + keyLength > view.poolBytes ||
-        valueOffset + valueLength > view.poolBytes) {
+    // Empty values, unknown flag bits and a nonzero reserved field
+    // are not version-1 images dictc or the editor can produce.
+    if (keyLength == 0 || valueLength == 0 || keyOffset + keyLength > view.poolBytes ||
+        valueOffset + valueLength > view.poolBytes ||
+        (static_cast<unsigned char>(bytes[at + 13]) & ~1U) != 0 || ReadU16(bytes, at + 14) != 0) {
       return std::nullopt;
     }
     const std::string_view key = SbdRecordKey(bytes, view, i);

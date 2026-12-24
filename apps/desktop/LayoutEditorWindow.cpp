@@ -89,12 +89,17 @@ void LayoutEditorWindow::RebuildFonts() {
 }
 
 void LayoutEditorWindow::LoadEngineAndRules() {
-  std::wstring acPath = suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\autocorrect.sbd");
-  if (acPath.empty()) {
-    acPath = suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\ac.json");
+  std::wstring dictionaryPath =
+      suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\autocorrect.sbd");
+  if (dictionaryPath.empty()) {
+    // Migration only: a per-user ac.json from a pre-.sbd install is
+    // read once here so its custom rules are not lost; the shipped
+    // dictionary is autocorrect.sbd and saving removes the legacy
+    // file. The TSF/OSK runtime never reads ac.json.
+    dictionaryPath = suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\ac.json");
   }
-  if (!acPath.empty()) {
-    engine_.LoadAutoCorrectDictionary(draw::WideToUtf8(acPath));
+  if (!dictionaryPath.empty()) {
+    engine_.LoadAutoCorrectDictionary(draw::WideToUtf8(dictionaryPath));
   }
   const std::wstring khiproPath = suborno::tsf::ResolveAssetPath(hInst_, L"layouts\\bn-khipro.mim");
   if (!khiproPath.empty()) {

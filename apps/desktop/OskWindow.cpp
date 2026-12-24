@@ -452,10 +452,8 @@ void OskWindow::RebuildLayout() {
 
 void OskWindow::Show() {
   settings_ = suborno::tsf::SettingsStore::Load();
-  std::wstring dictPath = suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\autocorrect.sbd");
-  if (dictPath.empty()) {
-    dictPath = suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\ac.json");
-  }
+  const std::wstring dictPath =
+      suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\autocorrect.sbd");
   if (!dictPath.empty()) {
     previewEngine_.LoadAutoCorrectDictionary(draw::WideToUtf8(dictPath));
   }

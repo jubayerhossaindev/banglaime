@@ -1,3 +1,7 @@
+# AutoCorrect dictionary (386 rules): typed word -> phonetic respelling.
+# Source of truth; dictc compiles this to autocorrect.sbd at build time.
+# Distinct from resources/suggestion/lexicon.tsv (suggestion candidates).
+# Grammar: key<TAB>value[<TAB>weight 0-1000[<TAB>flags literal|0]]
 8)	8)
 :'(	:'(
 :(	:(

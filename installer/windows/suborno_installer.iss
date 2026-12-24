@@ -60,6 +60,7 @@ RestartApplications=no
 AlwaysRestart=no
 RestartIfNeededByRun=no
 ChangesEnvironment=no
+ChangesAssociations=yes
 SetupLogging=yes
 AllowNoIcons=yes
 
@@ -80,7 +81,6 @@ Source: "{#StagingDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\assets\dictionaries\autocorrect.sbd"; DestDir: "{app}\assets\dictionaries"; Flags: ignoreversion
-Source: "{#StagingDir}\assets\dictionaries\ac.json"; DestDir: "{app}\assets\dictionaries"; Flags: ignoreversion
 Source: "{#StagingDir}\assets\suggestion\lexicon.pack"; DestDir: "{app}\assets\suggestion"; Flags: ignoreversion
 Source: "{#StagingDir}\assets\suggestion\nextword.tsv"; DestDir: "{app}\assets\suggestion"; Flags: ignoreversion
 Source: "{#StagingDir}\assets\suggestion\provenance.json"; DestDir: "{app}\assets\suggestion"; Flags: ignoreversion
@@ -111,6 +111,24 @@ Name: "{autodesktop}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; Tasks: des
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--provision-input"; StatusMsg: "Provisioning Bangla input..."; Flags: waituntilterminated runasoriginaluser
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
+
+[Registry]
+; .sbd file association: Explorer shows "Suborno Binary Dictionary"
+; with the Suborno icon instead of an unknown blank type. The
+; extension is shared with unrelated software (Thunderbird mail
+; folders, DNASTAR SeqBuilder, Superbase, discontinued Microsoft
+; Office Accounting), so the ProgId is always registered (it only
+; adds an "Open with" choice) but the .sbd default is claimed ONLY
+; when nothing else owns it -- see ShouldClaimSbdExtension below.
+; Double-click verifies/describes the file; it never executes or
+; edits the dictionary. Uninstall removes the ProgId, and removes
+; the .sbd default only while it still points at our ProgId
+; (RemoveSbdAssociationIfOurs), preserving any later user choice.
+Root: HKCR; Subkey: "Suborno.BinaryDictionary"; ValueType: string; ValueName: ""; ValueData: "Suborno Binary Dictionary"; Flags: uninsdeletekey
+Root: HKCR; Subkey: "Suborno.BinaryDictionary\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"
+Root: HKCR; Subkey: "Suborno.BinaryDictionary\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" --verify-dictionary ""%1"""
+Root: HKCR; Subkey: ".sbd\OpenWithProgids"; ValueType: string; ValueName: "Suborno.BinaryDictionary"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCR; Subkey: ".sbd"; ValueType: string; ValueName: ""; ValueData: "Suborno.BinaryDictionary"; Check: ShouldClaimSbdExtension
 
 [UninstallDelete]
 Type: dirifempty; Name: "{app}\assets\icons"
@@ -998,10 +1016,60 @@ begin
   end;
 end;
 
+function ShouldClaimSbdExtension: Boolean;
+var
+  ExistingProgId, UserChoiceProgId: String;
+begin
+  { Claim the .sbd default only when it is unclaimed or already
+    ours. A per-user UserChoice (Windows 8+ default-app choice)
+    owned by another program also blocks claiming: the user chose
+    that program deliberately. }
+  Result := False;
+  if RegQueryStringValue(HKCU64,
+       'Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.sbd\UserChoice',
+       'ProgId', UserChoiceProgId) and (UserChoiceProgId <> '') and
+     (UserChoiceProgId <> 'Suborno.BinaryDictionary') then
+  begin
+    Log('.sbd UserChoice belongs to ' + UserChoiceProgId +
+        '; keeping it, Suborno is only an Open-with choice.');
+    Exit;
+  end;
+  if RegQueryStringValue(HKCR64, '.sbd', '', ExistingProgId) and
+     (ExistingProgId <> '') and
+     (ExistingProgId <> 'Suborno.BinaryDictionary') then
+  begin
+    Log('.sbd already belongs to ' + ExistingProgId +
+        '; keeping it, Suborno is only an Open-with choice.');
+    Exit;
+  end;
+  Result := True;
+end;
+
+procedure RemoveSbdAssociationIfOurs;
+var
+  ExistingProgId: String;
+begin
+  { Remove the .sbd default only while it still points at our
+    ProgId. If the user or another program claimed .sbd after
+    install, their association survives uninstall untouched. The
+    ProgId key and OpenWithProgids value are removed by the
+    [Registry] uninsdelete flags. }
+  if RegQueryStringValue(HKCR64, '.sbd', '', ExistingProgId) and
+     (ExistingProgId = 'Suborno.BinaryDictionary') then
+  begin
+    RegDeleteValue(HKCR64, '.sbd', '');
+    Log('Removed .sbd default association (it was Suborno''s).');
+  end
+  else
+    Log('.sbd default is not Suborno''s; leaving association untouched.');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   PendingOperations: String;
 begin
+  if CurUninstallStep = usUninstall then
+    RemoveSbdAssociationIfOurs;
   if CurUninstallStep <> usPostUninstall then
     Exit;
 

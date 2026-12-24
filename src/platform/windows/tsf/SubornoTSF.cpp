@@ -475,7 +475,7 @@ void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
   }
   autoCorrectDictionaryCheckTick_ = nowTick;
   // Layout Editor publishes a monotonically increasing per-user revision after
-  // atomically replacing ac.json. Read this inexpensive DWORD before each key so
+  // atomically replacing autocorrect.sbd. Read this inexpensive DWORD before each key so
   // a same-size/same-timestamp replacement cannot leave a stale TSF dictionary.
   DWORD dictionaryRevision = 0;
   DWORD revisionSize = sizeof(dictionaryRevision);
@@ -488,14 +488,12 @@ void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
                       dictionaryRevision != autoCorrectDictionaryRevision_);
 
   // The sorted .sbd image (dictc output, memory-mapped at load) is
-  // the runtime dictionary; ac.json is only a fallback for an
-  // install that predates it. A per-user autocorrect.sbd written by
-  // the Layout Editor wins over the installed copy through
+  // the only runtime dictionary: no JSON/TSV parsing on the
+  // keystroke path. A per-user autocorrect.sbd written by the
+  // Layout Editor wins over the installed copy through
   // ResolveAssetPath's search order.
-  std::wstring dictionaryPath = ResolveAssetPath(g_dllInstance, L"dictionaries\\autocorrect.sbd");
-  if (dictionaryPath.empty()) {
-    dictionaryPath = ResolveAssetPath(g_dllInstance, L"dictionaries\\ac.json");
-  }
+  const std::wstring dictionaryPath =
+      ResolveAssetPath(g_dllInstance, L"dictionaries\\autocorrect.sbd");
   if (dictionaryPath.empty()) {
     TraceTsfActivation("No auto-correct dictionary asset is currently available");
     return;
