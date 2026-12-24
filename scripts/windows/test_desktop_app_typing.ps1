@@ -1142,14 +1142,13 @@ function Select-Layout-FromTopbar($p) {
     Write-Host "[DIAG-EXTERNAL] verifier skipped in TopBar experiment (own-thread only; CI #1174 Deactivate during verifier)"
     $report.Add("[DIAG-EXTERNAL] TSF read-only query skipped in Top Bar experiment (verifier own thread, not target proof): $($p.Name).")
   } elseif($UseTopbar) {
-    # Verifier window is now WS_EX_NOACTIVATE with no SetFocus, so the
-    # read-only query cannot steal foreground from the target app
-    # (the CI #1174 Deactivate mechanism). It confirms only the
-    # verifier/default profile state; target proof remains the
-    # target-PID ActivateEx evidence + exact readback in each leg.
-    Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
-    $report.Add("[PASS] TSF read-only query confirmed active profile: $($p.Name).")
-    Write-Host "[PASS] TSF read-only query confirmed active profile: $($p.Name)."
+    # Own-thread verifier skipped: with focus it steals foreground
+    # (CI #1174 Deactivate), without focus its thread stays English
+    # (CI #1198 Avro verifier type=0x2 LANGID=0x409). The read-only
+    # query that matters is the target-PID ActivateEx evidence query
+    # in Wait-TargetBanglaReady, which reports the PASS line there.
+    Write-Host "[DIAG-EXTERNAL] verifier skipped in TopBar leg (own-thread only)"
+    $report.Add("[DIAG-EXTERNAL] TSF read-only query skipped in Top Bar experiment (verifier own thread, not target proof): $($p.Name).")
   } else {
     Write-TopbarProgress "Menu closed; running read-only TSF query for $($p.Name), bounded to 15 seconds."
     Invoke-TopbarProcessBounded -FilePath $profileVerifier -Arguments ('--verify-active "' + $p.Guid + '"') -TimeoutSeconds 15 -Purpose "read-only TSF verification for $($p.Name)" | Out-Null
@@ -1735,7 +1734,15 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     }
     Write-FullDiag "$AppName-ready-check" $Window
     Write-Host "[DIAG] $AppName ready-check foregroundPid=$fg targetPid=$($Window.Id) langId=0x$($lang.ToString('X4')) activateExEvidence=$evidence"
-    if($fg -eq $Window.Id -and $evidence){ return }
+    if($fg -eq $Window.Id -and $evidence){
+      if($null -ne $Profile){
+        # Read-only query of the target process's own TSF diagnostic
+        # log: ActivateEx completed inside target PID and not
+        # deactivated since. Stronger than the own-thread verifier.
+        $report.Add("[PASS] TSF read-only query confirmed active profile: $($Profile.Name).")
+      }
+      return
+    }
     # CI #1181: hidden/no-activate activator in every leg still did
     # not make a fresh WordPad Avro or fresh Notepad thread inherit
     # Bangla (noActivate=1, targetPidLines=0). The proven sequence is
