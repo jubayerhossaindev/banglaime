@@ -1180,16 +1180,13 @@ HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) no
   // provision, explicit Top Bar select, Bangla-mode watcher), never
   // after a deliberate English choice. GetActiveProfile verification
   // still decides success either way.
-  const auto attemptActivation = [manager](int attempt, bool dontCareCurrentLanguage) noexcept {
+  const auto attemptActivation = [manager](int attempt, DWORD extraFlags) noexcept {
     const HRESULT languageHr = ChangeCurrentLanguageToSubornoImpl();
     if (FAILED(languageHr)) {
       OutputDebugStringW(L"Suborno diagnostic: ChangeCurrentLanguage(0x0845) failed; "
                          L"continuing to ActivateProfile, verification decides.\n");
     }
-    DWORD flags = kActivateFlags;
-    if (dontCareCurrentLanguage) {
-      flags |= TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
-    }
+    const DWORD flags = kActivateFlags | extraFlags;
     const HRESULT hr =
         manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
                                  GuidProfileSuborno, nullptr, flags);
@@ -1197,17 +1194,60 @@ HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) no
     const DWORD activateHr = static_cast<DWORD>(hr);
     RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"ActivateProfileLastHr", REG_DWORD,
                     &activateHr, sizeof(activateHr));
+    std::array<wchar_t, 32> attemptName{};
+    _snwprintf_s(attemptName.data(), attemptName.size(), _TRUNCATE, L"ActivateAttempt%dHr",
+                 attempt);
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", attemptName.data(), REG_DWORD,
+                    &activateHr, sizeof(activateHr));
     return hr;
   };
-  HRESULT hr = attemptActivation(1, false);
+  HRESULT hr = attemptActivation(1, 0);
   if (SUCCEEDED(hr) && ActiveProfileIsSuborno(manager)) {
     return S_OK;
   }
-  hr = attemptActivation(2, true);
-  if (FAILED(hr)) {
-    return hr;
+  hr = attemptActivation(2, TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+  if (SUCCEEDED(hr) && ActiveProfileIsSuborno(manager)) {
+    return S_OK;
   }
-  return ActiveProfileIsSuborno(manager) ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+  // Attempt 3: TF_IPPMF_ENABLEPROFILE additionally enables the profile
+  // for the user as part of activation (documented flag); attempt 2
+  // proved DONTCARE alone still returns E_FAIL in the provision
+  // thread (CI run 51670264657), and a fresh-process retry also failed
+  // (51670707871), so the per-process language-list cache hypothesis
+  // is falsified too.
+  hr = attemptActivation(3, TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE | TF_IPPMF_ENABLEPROFILE);
+  if (SUCCEEDED(hr) && ActiveProfileIsSuborno(manager)) {
+    return S_OK;
+  }
+  // Attempt 4: the older ITfInputProcessorProfiles entry point, which
+  // switches the calling thread's language profile directly. If it
+  // lands, repeat the session activation so other threads follow.
+  {
+    ITfInputProcessorProfiles *profiles = nullptr;
+    const HRESULT createHr =
+        CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                         IID_ITfInputProcessorProfiles, reinterpret_cast<void **>(&profiles));
+    HRESULT languageProfileHr = createHr;
+    if (SUCCEEDED(createHr) && profiles != nullptr) {
+      languageProfileHr = profiles->ActivateLanguageProfile(SubornoTSFCLSID, TEXTSERVICE_LANGID,
+                                                            GuidProfileSuborno);
+      profiles->Release();
+    }
+    const DWORD attempt4Hr = static_cast<DWORD>(languageProfileHr);
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"ActivateAttempt4Hr", REG_DWORD,
+                    &attempt4Hr, sizeof(attempt4Hr));
+    if (SUCCEEDED(languageProfileHr) && ActiveProfileIsSuborno(manager)) {
+      hr = attemptActivation(5, TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+      if (SUCCEEDED(hr) && ActiveProfileIsSuborno(manager)) {
+        return S_OK;
+      }
+      return ActiveProfileIsSuborno(manager) ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+    }
+    if (FAILED(languageProfileHr)) {
+      return languageProfileHr;
+    }
+  }
+  return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
 }
 
 } // namespace

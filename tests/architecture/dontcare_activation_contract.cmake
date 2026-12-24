@@ -68,9 +68,9 @@ endfunction()
 
 # 1: the deferral flag is only the proven-failure fallback (attempt 2),
 # never the up-front cf3c27b experiment.
-require_contains("${globals_text}" "attemptActivation(1, false)"
+require_contains("${globals_text}" "attemptActivation(1, 0)"
                  "immediate attempt must run without DONTCARE first")
-require_contains("${globals_text}" "attemptActivation(2, true)"
+require_contains("${globals_text}" "attemptActivation(2, TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE)"
                  "DONTCARE fallback must run only as attempt 2")
 require_absent("${globals_text}" "FORPROCESS|FORSESSION|DONTCARE (experiment)"
                "the cf3c27b DONTCARE experiment must stay reverted")
@@ -79,7 +79,7 @@ require_absent("${globals_text}" "FORPROCESS|FORSESSION|DONTCARE (experiment)"
 require_contains(
   "${globals_text}" "constexpr DWORD kActivateFlags = TF_IPPMF_FORPROCESS | TF_IPPMF_FORSESSION;"
   "activation flags must be FORPROCESS|FORSESSION only")
-require_contains("${globals_text}" "DWORD flags = kActivateFlags;"
+require_contains("${globals_text}" "const DWORD flags = kActivateFlags | extraFlags;"
                  "ActivateSubornoProfileAndVerify must start from the base flags")
 
 # 3: language switch precedes ActivateProfile inside each attempt, so

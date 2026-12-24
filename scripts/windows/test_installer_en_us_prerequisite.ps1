@@ -74,7 +74,9 @@ function Invoke-InstallWithoutPrerequisiteCase([string]$caseName) {
     # these the installer log only shows exit 1.
     foreach ($diagName in @("DefaultTipLastResult", "ProvisionInputLastHr",
                             "DefaultTipConfigured", "ChangeLanguageLastHr",
-                            "ChangeLanguageAfter", "ActivateProfileLastHr")) {
+                            "ChangeLanguageAfter", "ActivateProfileLastHr",
+                            "ActivateAttempt1Hr", "ActivateAttempt2Hr",
+                            "ActivateAttempt3Hr", "ActivateAttempt4Hr")) {
       $diag = Get-RegistryValueState "Software\Suborno" $diagName
       Write-Host "[DIAG] $diagName exists=$($diag.Exists) value=$($diag.Value)"
     }
