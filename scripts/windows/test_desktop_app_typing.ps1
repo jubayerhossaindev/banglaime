@@ -1488,7 +1488,7 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
 
   if ($KeepCurrentProfile) {
     Write-Host "[DIAG-EXTERNAL] verifier skipped before .txt typing (own-thread only)"
-  } else {
+  } elseif (-not $UseTopbar) {
     Activate-Profile $phraseProfile
   }
 
@@ -1530,6 +1530,10 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
     }
 
     [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+    if ($UseTopbar -and -not $KeepCurrentProfile) {
+      Write-Host "[CI-DIAG] physical TopBar .txt: select while Notepad foreground fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id) profile=$($phraseProfile.Name)"
+      Activate-Profile $phraseProfile
+    }
     if ($postLaunchTxt) {
       Wait-TargetBanglaReady $window "Notepad" $phraseProfile
     } else {
@@ -1781,7 +1785,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     # Notepad opened, the DLL never loaded in its thread
     # (tsfDiagTotalLines=0, 2026-12-24) and Wait-TargetBanglaReady timed
     # out. KeepCurrentProfile legs already activated once by design.
-    if(!$KeepCurrentProfile){Activate-Profile $p}
+    if(!$KeepCurrentProfile -and !$UseTopbar){Activate-Profile $p}
     $null=Start-SubornoProcessUserContext -FilePath $exe -Arguments ([char]34 + $file + [char]34) -AllowImmediateExit
     $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
     do {
@@ -1793,6 +1797,15 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     if(!$window){throw "Notepad window not found for $leaf."}
     try {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
+      if($UseTopbar -and !$KeepCurrentProfile){
+        # Physical Top Bar leg, session sequence: Notepad foreground
+        # first, then one Top Bar select; menu close returns foreground
+        # to Notepad and the product watcher activates it. Evidence +
+        # exact readback only; no verifier/language retry.
+        Write-Host "[CI-DIAG] physical TopBar: select while Notepad foreground fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id) profile=$($p.Name)"
+        Activate-Profile $p
+        Write-Host "[CI-DIAG] physical TopBar: select done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id)"
+      }
       if(!$KeepCurrentProfile -and !$UseTopbar){
         Write-Host ("[DIAG] Notepad language request: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($window.MainWindowHandle))
         # No external verifier here: it steals focus/deactivates target.
