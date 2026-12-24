@@ -1527,7 +1527,8 @@ DWORD RestoreLanguageIndicator() {
   // immediate readback above passed (CI run 51672191838: helper
   // reported restored, final state ShowStatus=3/SPI=False). Re-assert
   // and re-read both surfaces until they hold the saved state, bounded.
-  for (int attempt = 0; success && attempt < 20; ++attempt) {
+  int heldChecks = 0;
+  for (int attempt = 0; success && attempt < 60; ++attempt) {
     const RegistryDwordValue showAfter = ReadRegistryDwordValue(kLangBarKey, L"ShowStatus");
     const bool showOk = existed.value != 0
                             ? (showAfter.status == RegistryDwordValue::Status::Found &&
@@ -1540,9 +1541,18 @@ DWORD RestoreLanguageIndicator() {
                  (legacyAfter != FALSE) == (previousLegacy.value != 0);
     }
     if (showOk && legacyOk) {
-      break;
+      // Dwell: an async flipper re-hid the indicator within 2 s of
+      // helper exit in CI 51672191838..51674672967 even with no
+      // notify. Require the restored state to hold ~2 s,
+      // re-asserting after any flip, before dropping saved state.
+      if (++heldChecks >= 20) {
+        break;
+      }
+      Sleep(100);
+      continue;
     }
-    if (attempt == 19) {
+    heldChecks = 0;
+    if (attempt == 59) {
       success = false;
       break;
     }

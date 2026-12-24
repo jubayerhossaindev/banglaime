@@ -3460,6 +3460,8 @@ public static class SubornoDefaultTipProbe {
     Start-Sleep -Milliseconds 500
   } while([DateTime]::UtcNow -lt $leg0Until)
   $stepLeg0 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+  $diagLeg0 = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+  Write-Host "[DIAG] marker leg0 ImeEnabled=$($diagLeg0.ImeEnabled) StartAs=$($diagLeg0.StartAs) SelfProvisionAttempts=$($diagLeg0.SelfProvisionAttempts) SelfProvisionGeneration=$($diagLeg0.SelfProvisionGeneration) SelfProvisionEvidence=$($diagLeg0.SelfProvisionEvidence) InstallPending=$($diagLeg0.InstallSessionActivationPending) SessionActivatedGeneration=$($diagLeg0.SessionActivatedGeneration) DefaultTipConfigured=$($diagLeg0.DefaultTipConfigured)"
   if($defaultLeg0 -cne $subornoItem) {
     throw "Marker regression leg 0: marker-absent PC state was not repaired on startup; default is '$defaultLeg0', expected exact '$subornoItem', DefaultTipLastResult=$stepLeg0."
   }

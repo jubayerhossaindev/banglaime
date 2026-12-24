@@ -1497,6 +1497,15 @@ HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept {
   return S_OK;
 }
 
+namespace {
+void RecordSelfProvisionEvidence(const wchar_t *stage, bool banglaModeEnabled) noexcept {
+  const std::wstring evidence =
+      std::wstring(L"stage=") + stage + L" banglaMode=" + (banglaModeEnabled ? L"1" : L"0");
+  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"SelfProvisionEvidence", REG_SZ,
+                  evidence.c_str(), static_cast<DWORD>((evidence.size() + 1) * sizeof(wchar_t)));
+}
+} // namespace
+
 HRESULT SelfProvisionInputForCurrentUserIfNeeded(bool banglaModeEnabled) noexcept {
   // Evidence first, in this user's own HKCU/TSF state (see Globals.h):
   // the generation marker alone proved nothing on the real PC (marker
@@ -1515,12 +1524,14 @@ HRESULT SelfProvisionInputForCurrentUserIfNeeded(bool banglaModeEnabled) noexcep
   }
   const ProfileEnabledEvidence evidence = QuerySubornoProfileEnabledForUser();
   if (markerCurrent && evidence == ProfileEnabledEvidence::Enabled) {
+    RecordSelfProvisionEvidence(L"already-provisioned", banglaModeEnabled);
     return S_FALSE; // Already provisioned; deliberate choices stand.
   }
   if (!banglaModeEnabled && evidence == ProfileEnabledEvidence::Enabled) {
     // English mode with the profile already available: nothing to do,
     // and no attempt-cap budget spent, so English-mode startups can
     // never exhaust the cap before Bangla is chosen.
+    RecordSelfProvisionEvidence(L"english-mode-enabled", banglaModeEnabled);
     return S_FALSE;
   }
 
@@ -1550,6 +1561,7 @@ HRESULT SelfProvisionInputForCurrentUserIfNeeded(bool banglaModeEnabled) noexcep
     OutputDebugStringW(L"Suborno diagnostic: first-run self-provision attempt cap "
                        L"reached for this generation; explicit layout/mode selection "
                        L"remains the repair path.\n");
+    RecordSelfProvisionEvidence(L"attempt-cap", banglaModeEnabled);
     return HRESULT_FROM_WIN32(ERROR_RETRY);
   }
   const DWORD generation = kDefaultTipConfiguredGeneration;
@@ -1587,6 +1599,7 @@ HRESULT SelfProvisionInputForCurrentUserIfNeeded(bool banglaModeEnabled) noexcep
   // ActivateProfile verify). This is the Run-as-administrator install
   // case: the account that actually signs in gets Bangla input without
   // re-running Setup.
+  RecordSelfProvisionEvidence(L"provisioning", banglaModeEnabled);
   const HRESULT provision = ActivateSubornoForWholeDesktopExplicitly();
   if (FAILED(provision)) {
     OutputDebugStringW(L"Suborno diagnostic: first-run self-provision failed; see "
