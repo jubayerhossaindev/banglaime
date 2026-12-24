@@ -722,6 +722,29 @@ HRESULT SubornoTSF::SyncKeyboardOpenCloseCompartment() {
   return result;
 }
 
+namespace {
+// EXPERIMENT: true only while the user is physically switching input with
+// Win+Space. No hook and no polling: read once inside (de)activation.
+// Space is required so Win+E or Win+D never count as a language choice.
+bool IsWinSpaceHeld() noexcept {
+  const auto down = [](int key) noexcept { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+  return down(VK_SPACE) && (down(VK_LWIN) || down(VK_RWIN));
+}
+
+// Makes Win+Space behave like choosing English/Bangla in the Top Bar, so
+// the foreground watcher respects the user's choice.
+void PersistWinSpaceChoice(bool banglaMode) noexcept {
+  auto settings = SettingsStore::Load();
+  if (settings.imeEnabled == banglaMode) {
+    return;
+  }
+  settings.imeEnabled = banglaMode;
+  if (SettingsStore::Save(settings)) {
+    SettingsStore::NotifySettingsChanged();
+  }
+}
+} // namespace
+
 STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClientId,
                                     DWORD dwFlags) {
   TraceTsfActivation("ActivateEx begin");
@@ -736,7 +759,11 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
   activateFlags_ = dwFlags;
 
   InitEngineResources();
-  ReloadSettings(true);
+  const bool chosenByWinSpace = IsWinSpaceHeld();
+  if (chosenByWinSpace) {
+    PersistWinSpaceChoice(true);
+  }
+  ReloadSettings(!chosenByWinSpace);
   StartSettingsWatcher();
   TraceTsfActivation(g_isImeEnabled.load() ? "ActivateEx IME enabled" : "ActivateEx IME disabled");
 
@@ -855,6 +882,10 @@ STDMETHODIMP SubornoTSF::Deactivate() {
   TraceTsfActivation("Deactivate called");
   FlushTsfDiagnostics();
   StopSettingsWatcher();
+  if (IsWinSpaceHeld()) {
+    TraceTsfActivation("Deactivate by Win+Space: switching Bangla mode off");
+    PersistWinSpaceChoice(false);
+  }
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
