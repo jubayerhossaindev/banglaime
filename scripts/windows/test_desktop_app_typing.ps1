@@ -2909,7 +2909,9 @@ public static class SubornoDefaultTipProbe {
       throw "Session activation leg 3: DefaultTipLastResult=$stepSession, expected 0 after verified session activation."
     }
     [SubornoPhysicalKeyboard]::ClickClientCenter($sessionWindow.MainWindowHandle)
-    Start-Sleep -Milliseconds 500
+    # CI #1202: typed '' with only a fixed 500ms wait. Require the
+    # same foreground + target ActivateEx evidence before keys.
+    Wait-TargetBanglaReady $sessionWindow "Notepad" $null
     Type-Text $avro.Input
     [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
     Start-Sleep -Milliseconds 500
