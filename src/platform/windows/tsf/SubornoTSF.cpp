@@ -1007,10 +1007,42 @@ STDMETHODIMP SubornoTSF::Deactivate() {
   // focus churn (Top Bar click deactivates behind a non-foreground
   // thread, foregroundThread=0). App-close deactivation is covered by
   // the E2E close/reopen leg asserting mode stays Bangla.
-  if (IsForegroundThread() || IsWinSpaceHeld() ||
-      (winSpaceGestureTick_ != 0 && GetTickCount64() - winSpaceGestureTick_ < 3000)) {
-    TraceTsfActivation("Deactivate in foreground: English choice, Bangla mode off");
-    PersistProfileChoice(false, "Deactivate-foreground");
+  // Close discriminator (CI 51598744389/51600143191: foreground
+  // Deactivate alone also fires when Notepad closes, flipping mode
+  // off for the next app): ask this thread who is active NOW. On a
+  // Win+Space switch the incoming English layout is already the
+  // active profile; on app close Suborno is still active while the
+  // thread tears down. Only the former is a deliberate choice.
+  bool activeIsSuborno = true;
+  {
+    ITfInputProcessorProfileMgr *manager = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_ITfInputProcessorProfileMgr,
+                                   reinterpret_cast<void **>(&manager))) &&
+        manager) {
+      TF_INPUTPROCESSORPROFILE active{};
+      const HRESULT activeResult = manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
+      manager->Release();
+      char activePhase[256]{};
+      std::snprintf(activePhase, sizeof(activePhase),
+                    "Deactivate active-profile type=%lu langid=0x%04X clsidData1=0x%08lX "
+                    "profileData1=0x%08lX",
+                    static_cast<unsigned long>(active.dwProfileType),
+                    static_cast<unsigned>(active.langid),
+                    static_cast<unsigned long>(active.clsid.Data1),
+                    static_cast<unsigned long>(active.guidProfile.Data1));
+      TraceTsfActivation(activePhase, activeResult);
+      if (SUCCEEDED(activeResult)) {
+        activeIsSuborno = IsEqualCLSID(active.clsid, SubornoTSFCLSID) &&
+                          IsEqualGUID(active.guidProfile, GuidProfileSuborno);
+      }
+    }
+  }
+  if (!activeIsSuborno &&
+      (IsForegroundThread() || IsWinSpaceHeld() ||
+       (winSpaceGestureTick_ != 0 && GetTickCount64() - winSpaceGestureTick_ < 3000))) {
+    TraceTsfActivation("Deactivate in foreground, other profile active: English choice");
+    PersistProfileChoice(false, "Deactivate-foreground-other-active");
   }
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
