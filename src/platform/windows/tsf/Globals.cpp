@@ -923,7 +923,7 @@ HRESULT ChangeCurrentLanguageToSubornoImpl() noexcept {
 // Notepad typed Roman and WordPad never loaded the DLL. Posting
 // WM_INPUTLANGCHANGEREQUEST with an 0x0845 HKL to the foreground window
 // is the documented per-thread language switch (Win+Space equivalent).
-void RequestForegroundBanglaInput() noexcept {
+void RequestForegroundBanglaInput(bool waitForLayout = true) noexcept {
   HWND foreground = GetForegroundWindow();
   if (foreground == nullptr) {
     return;
@@ -953,12 +953,14 @@ void RequestForegroundBanglaInput() noexcept {
   // uses; wParam=0 requests were ignored by WordPad in CI.
   const BOOL posted = PostMessageW(foreground, WM_INPUTLANGCHANGEREQUEST,
                                    INPUTLANGCHANGE_SYSCHARSET, reinterpret_cast<LPARAM>(bangla));
-  for (int i = 0; i < 40; ++i) {
-    if ((reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(foregroundTid)) & 0xFFFF) ==
-        TEXTSERVICE_LANGID) {
-      break;
+  if (waitForLayout) {
+    for (int i = 0; i < 40; ++i) {
+      if ((reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(foregroundTid)) & 0xFFFF) ==
+          TEXTSERVICE_LANGID) {
+        break;
+      }
+      Sleep(50);
     }
-    Sleep(50);
   }
   std::array<wchar_t, 224> message{};
   _snwprintf_s(
@@ -972,8 +974,8 @@ void RequestForegroundBanglaInput() noexcept {
   OutputDebugStringW(message.data());
 }
 
-HRESULT
-ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
+HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager,
+                                        bool waitForForegroundLayout = true) noexcept {
   const LANGID currentLangId =
       static_cast<LANGID>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) & 0xFFFF);
   const DWORD flags = kActivateFlags;
@@ -993,8 +995,8 @@ ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
   // failure is logged (inside the helper) but does not short-circuit:
   // ActivateProfile + GetActiveProfile verification below is the gate,
   // so a language switch that already happened is never failed twice.
-  const auto attemptActivation = [manager](int attempt) noexcept {
-    RequestForegroundBanglaInput();
+  const auto attemptActivation = [manager, waitForForegroundLayout](int attempt) noexcept {
+    RequestForegroundBanglaInput(waitForForegroundLayout);
     const HRESULT languageHr = ChangeCurrentLanguageToSubornoImpl();
     if (FAILED(languageHr)) {
       OutputDebugStringW(L"Suborno diagnostic: ChangeCurrentLanguage(0x0845) failed; "
@@ -1098,10 +1100,10 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
   // item (state-aware no-op when Suborno already is the default, so the
   // user's whole input configuration is not rewritten on focus changes).
   // TF_IPPMF_FORSESSION runs here only for an explicit user action
-  // (Top Bar layout/mode selection, below); startup and foreground
-  // changes must not replace other applications' active input method.
-  // The install-moment session activation below is the other exception,
-  // once per install. OtherProfileActive is NOT
+  // (Top Bar layout/mode selection, below). The foreground watcher uses
+  // ActivateSubornoForForegroundApp below, and the install-moment
+  // session activation is the other exception, once per install.
+  // OtherProfileActive is NOT
   // automatically a failure -- the user may intentionally have selected
   // another input method. Global session activation exists only as the
   // separate explicit command below.
@@ -1135,9 +1137,9 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId /*layout*/,
     // INACTIVE, then the US layout became active and typing was Roman
     // -- because this path never re-activated the profile. Under the
     // old 0x0409 registration Suborno shared the English language, so
-    // the missing activation was hidden. Automatic paths (startup,
-    // foreground watcher) still never session-activate, so a deliberate
-    // user default/input choice is respected there.
+    // the missing activation was hidden. The foreground watcher repeats
+    // session activation for each newly foreground app while Bangla
+    // mode remains on; English/mode-off disables that watcher path.
     return ActivateSubornoProfileAndVerify(manager.get());
   }
   return S_OK;
@@ -1160,6 +1162,33 @@ HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept {
     return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
   }
   return ActivateSubornoProfileAndVerify(manager.get());
+}
+
+HRESULT ActivateSubornoForForegroundApp(bool banglaModeEnabled) noexcept {
+  if (!banglaModeEnabled) {
+    return S_FALSE;
+  }
+  const ComApartment com;
+  if (!com.usable()) {
+    return com.result();
+  }
+  ProfileMgrPtr manager;
+  const HRESULT hr = CreateProfileMgr(manager);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  if (!EnsureSubornoProfileEnabledForUser()) {
+    return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+  }
+  // Keep the persistent default verified without rewriting it on every
+  // app switch. A respected deliberate default (marker) does not block
+  // the Bangla-mode foreground activation the user selected in Suborno.
+  (void)EnsureSubornoIsDefaultTip(false);
+  // The target app is already foreground and this host stays hidden /
+  // no-activate. Do not wait for its HKL to report 0x0845: a TIP may
+  // keep reporting the US HKL even after ActivateEx, and blocking the
+  // host UI thread here would delay the activation itself.
+  return ActivateSubornoProfileAndVerify(manager.get(), false);
 }
 
 HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept {

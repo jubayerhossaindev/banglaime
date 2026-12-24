@@ -181,6 +181,12 @@ public:
       OutputDebugStringW(L"Suborno: install session activation failed; see "
                          L"DefaultTipLastResult step code.\n");
     }
+    if (settings_.imeEnabled && sessionResult != S_OK) {
+      // No foreground event fires for the app that was already
+      // foreground when the host started. Treat it as the first
+      // foreground app; English/mode-off returns without activation.
+      OnForegroundChanged(GetForegroundWindow());
+    }
     return true;
   }
 
@@ -340,8 +346,9 @@ public:
       // one still on the US layout where the TSF toggle never arrives.
       // Repairing only the default would leave that app Roman and the
       // toggle would look broken, so this explicit action activates
-      // Suborno for the whole desktop session. Automatic paths
-      // (startup, foreground, layout) still never do this.
+      // Suborno for the whole desktop session. The foreground watcher
+      // then repeats hidden session activation for each newly
+      // foreground app while Bangla mode stays on.
       const HRESULT activationResult = suborno::tsf::ActivateSubornoForWholeDesktopExplicitly();
       if (FAILED(activationResult)) {
         OutputDebugStringW(L"Suborno: explicit toggle-on session activation failed; see "
@@ -760,18 +767,20 @@ private:
     }
   }
 
-  // In per-app input-method mode each app thread starts on the user's
-  // default input item, so the durable fix is the default-TIP
-  // configuration, not an activation message to the foreground app
-  // (WM_INPUTLANGCHANGEREQUEST cannot name a TIP). On foreground change
-  // while Bangla mode is on, ActivateLayoutProfile only verifies state:
-  // enablement, default item, and the active profile via GetActiveProfile.
-  // Foreground change is not an explicit repair operation, so no
-  // session-wide activation runs here and another active input method
-  // (possibly the user's deliberate choice) is left untouched.
-  // This is a WinEvent hook, not a keyboard hook; WINEVENT_SKIPOWNPROCESS
-  // keeps Suborno's own windows out, and the pid check below is
-  // belt-and-braces.
+  // One-select cross-app contract: the user selects a Bangla layout
+  // once in the Top Bar, then every newly foreground supported app
+  // types Bangla without re-selection. CI proved a fresh app thread
+  // does not reliably inherit the profile from the default item or a
+  // pre-launch session activation, while hidden session activation
+  // while that app is foreground loads the DLL in its thread. So while
+  // Bangla mode is on, this watcher performs that hidden session
+  // activation for each new foreground app. English/mode-off is the
+  // user's explicit off state: no activation runs and the foreground
+  // app keeps its current input method.
+  // This is a WinEvent hook, not a keyboard hook; WINEVENT_OUTOFCONTEXT
+  // means the callback is not mapped into the target process, and
+  // WINEVENT_SKIPOWNPROCESS keeps Suborno's own windows out. The pid
+  // check below is belt-and-braces.
   void InstallForegroundHook() {
     s_instance_ = this;
     foregroundHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
@@ -799,6 +808,12 @@ private:
         processId == GetCurrentProcessId()) {
       return;
     }
+    // Reload persisted state: mode/layout can change through the TSF
+    // toggle or another Suborno surface without this host seeing the
+    // click. English/mode-off must never activate.
+    const SettingsState persisted = SettingsStore::Load();
+    settings_.imeEnabled = persisted.imeEnabled;
+    settings_.currentLayout = persisted.currentLayout;
     if (!settings_.imeEnabled) {
       // Do not remember the window: enabling Bangla and refocusing it must
       // still trigger activation.
@@ -815,10 +830,14 @@ private:
     // Guard against re-entry if the COM activation pumps messages and a
     // queued foreground event is delivered inside the call.
     reactivatingForeground_ = true;
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
+    const HRESULT activationResult =
+        suborno::tsf::ActivateSubornoForForegroundApp(settings_.imeEnabled);
     reactivatingForeground_ = false;
     if (activationResult != S_OK) {
-      OutputDebugStringW(L"Suborno: failed to reactivate the TSF profile on focus change.\n");
+      // Allow a later foreground event for this same window to retry.
+      lastForeground_ = nullptr;
+      OutputDebugStringW(L"Suborno: failed to activate the TSF profile for the "
+                         L"foreground app.\n");
     }
   }
 

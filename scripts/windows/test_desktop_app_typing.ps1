@@ -618,6 +618,7 @@ $script:ProfileActivationCount = 0
 $script:LastActivatedProfileGuid = $null
 $script:ActivationHostProcess = $null
 $script:SubornoTopbarProcess = $null
+$script:RealHostSession = $false
 
 
 function Test-CurrentProcessElevated {
@@ -915,7 +916,7 @@ function Get-TopbarMenuWindow {
 }
 
 function Start-SubornoTopbarHost {
-  if(-not $UseTopbar -and -not $script:TopbarExperiment){return}
+  if(-not $UseTopbar -and -not $script:TopbarExperiment -and -not $script:RealHostSession){return}
 
   # This is a clean, freshly installed CI job. The installer is invoked with
   # /VERYSILENT and its postinstall launch is explicitly skipped, so there is
@@ -952,7 +953,7 @@ function Start-SubornoTopbarHost {
 }
 
 function Stop-SubornoTopbarHost {
-  if((-not $UseTopbar -and -not $script:TopbarExperiment) -or $null -eq $script:SubornoTopbarProcess){return}
+  if((-not $UseTopbar -and -not $script:TopbarExperiment -and -not $script:RealHostSession) -or $null -eq $script:SubornoTopbarProcess){return}
   try {
     $script:SubornoTopbarProcess.Refresh()
     if(-not $script:SubornoTopbarProcess.HasExited) {
@@ -1038,7 +1039,7 @@ function Test-TargetActivateExEvidence($Window) {
 }
 
 function Select-Layout-FromTopbar($p) {
-  if(-not $UseTopbar -and -not $script:TopbarExperiment){throw "Select-Layout-FromTopbar called outside -UseTopbar mode."}
+  if(-not $UseTopbar -and -not $script:TopbarExperiment -and -not $script:RealHostSession){throw "Select-Layout-FromTopbar called outside -UseTopbar mode."}
   Write-TopbarProgress "Selecting $($p.Name): locating visible Top Bar window."
   $topbar = Get-TopbarWindow
   if($topbar -eq [IntPtr]::Zero){throw "Visible SubornoFloatingTopbar window was not found."}
@@ -1132,7 +1133,7 @@ function Select-Layout-FromTopbar($p) {
 
   if($script:TopbarExperiment){ Write-Host "[PROBE-TOPBAR] menuClosedElapsedMs=$([int]([DateTime]::UtcNow - $script:TopbarMenuClickUtc).TotalMilliseconds)"; Write-TopbarProbe "menu-closed" }
   Start-Sleep -Milliseconds 500
-  if($script:TopbarExperiment) {
+  if($script:TopbarExperiment -or $script:RealHostSession) {
     # CI #1174: ActivateEx+InitKeyEventSink in WordPad pid7056/tid7448
     # at 22:51:45.979, Deactivate 110ms later while the external
     # read-only verifier process was running. One variable: experiment
@@ -1206,7 +1207,7 @@ function Stop-ActivationHost {
 }
 
 function Assert-ActivationHostAlive {
-  if($UseTopbar) {
+  if($UseTopbar -or $script:RealHostSession) {
     if($null -eq $script:SubornoTopbarProcess) {
       throw "The Suborno topbar host process is not running."
     }
@@ -1704,7 +1705,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     # passive wait coincided with Deactivate. In the experiment leg
     # do not click WordPad here; caller foregrounds it once without a
     # mouse click, then this loop only waits for diag flush/evidence.
-    if(-not $script:TopbarExperiment -and -not $postLaunchActivated){
+    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $postLaunchActivated){
       [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
     }
     $fg=[SubornoPhysicalKeyboard]::GetForegroundProcessId()
@@ -1733,14 +1734,14 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     # cross-app inheritance is still tested without re-activation.
     # After activation: no click and no language request, matching
     # the experiment; ready evidence + exact readback gates unchanged.
-    if(-not $script:TopbarExperiment -and -not $UseTopbar -and $null -ne $Profile -and -not $postLaunchActivated -and $fg -eq $Window.Id -and -not $evidence){
+    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $UseTopbar -and $null -ne $Profile -and -not $postLaunchActivated -and $fg -eq $Window.Id -and -not $evidence){
       Write-Host "[CI-DIAG] $AppName post-launch activator start fgPid=$fg targetPid=$($Window.Id) profile=$($Profile.Name)"
       Activate-Profile $Profile
       $postLaunchActivated=$true
       Write-Host "[CI-DIAG] $AppName post-launch activator done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$($Window.Id)"
       continue
     }
-    if($script:TopbarExperiment -or $postLaunchActivated){
+    if($script:TopbarExperiment -or $script:RealHostSession -or $postLaunchActivated){
       Write-Host "[CI-DIAG] $AppName ready-check: Win+Space/language request skipped (post-launch activator sequence)"
     } else {
       Write-Host ("[DIAG] $AppName language request retry: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($Window.MainWindowHandle))
@@ -1749,7 +1750,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     # repeated restarts would steal foreground/undo activation. After
     # post-launch activation this loop is evidence-wait only, with no
     # click, exactly like the Top Bar experiment (CI #1178-#1181).
-    if(-not $script:TopbarExperiment -and -not $postLaunchActivated){
+    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $postLaunchActivated){
       [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
     }
     Start-Sleep -Milliseconds 500
@@ -1794,12 +1795,21 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
         # No external verifier here: it steals focus/deactivates target.
       }
       Write-TopbarProgress "Notepad: $($p.Name) layout selected on the single Suborno profile; sending real keys."
-      # SessionFirstActivation: the one session activation happens
-      # post-launch while this first Notepad is foreground (real use:
-      # select layout in the app you are typing in, then switch apps
-      # without re-selecting). Later KeepCurrentProfile apps pass
-      # $null and must inherit with no re-activation.
-      Wait-TargetBanglaReady $window "Notepad" $(if($KeepCurrentProfile -and -not $SessionFirstActivation){$null}else{$p})
+      # SessionFirstActivation with the real Suborno.exe host: exactly
+      # one physical Top Bar Avro select while this first Notepad is
+      # foreground. Menu close returns foreground to Notepad, whose
+      # foreground event triggers the product watcher hidden session
+      # activation. Later apps get no select and no activator; their
+      # foreground events must do the same. Target ActivateEx evidence
+      # and exact readback gates are unchanged.
+      if($SessionFirstActivation -and $script:RealHostSession){
+        Write-Host "[CI-DIAG] real-host session: one Top Bar select start fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id) hostPid=$($script:SubornoTopbarProcess.Id)"
+        Select-Layout-FromTopbar $p
+        $script:ProfileActivationCount++
+        $script:LastActivatedProfileGuid = $p.Guid
+        Write-Host "[CI-DIAG] real-host session: one Top Bar select done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id) activationCount=$script:ProfileActivationCount"
+      }
+      Wait-TargetBanglaReady $window "Notepad" $(if($KeepCurrentProfile){$null}else{$p})
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 500
@@ -1910,7 +1920,7 @@ function Test-Browser(
         $element=$found.value.'element-6066-11e4-a52e-4f735466cecf'
         if(!$element){throw "$browser $($field.Name) element was not found."}
         $null=WD $base "POST" "/session/$session/element/$element/click" @{}
-        Start-Sleep -Milliseconds 150
+        Start-Sleep -Milliseconds $(if($script:RealHostSession){1000}else{150})
 
         $expectedElementId = if($field.Name -eq "input") { "tsf-input" } else { "tsf-area" }
         $focusState = WD $base "POST" "/session/$session/execute/sync" @{
@@ -2261,7 +2271,7 @@ function Test-VSCode(
       if(!$KeepCurrentProfile){Activate-Profile $p}
       Write-TopbarProgress "VS Code: $($p.Name) layout selected on the single Suborno profile; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      Start-Sleep -Milliseconds 250
+      Start-Sleep -Milliseconds $(if($script:RealHostSession){1000}else{250})
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 300
@@ -3245,29 +3255,41 @@ try {
   $terminalExe=Find-WindowsTerminalExe
   $codeStatus=Test-VSCode -CodeExe $codeExe
 
-  # Prove session-wide behavior with one Avro activation. The browser helpers
-  # deliberately skip Activate-Profile in this sequence, just like Notepad/Code.
+  # Prove the real-use contract with the real Suborno.exe host: one
+  # physical Top Bar Avro select in the first Notepad, then VS Code,
+  # Chrome, Edge and Windows Terminal with no re-select and no test
+  # activator. The product foreground watcher must hidden-activate
+  # each newly foreground app while Bangla mode is on. Exact readback
+  # in every app and Notepad target-thread ActivateEx evidence remain
+  # the gates; the select count proves exactly one user selection.
   $sessionStatus="FAIL"
   $sessionProfile=$profiles | Where-Object {$_.Name -eq "Avro Phonetic"} | Select-Object -First 1
   if(!$sessionProfile){throw "Avro layout is missing from the E2E layout table."}
-  # CI #1184 discriminating probe (ADR-001): every non-session leg now
-  # passes with post-launch activation, but one activation then fresh
-  # Notepad (KeepCurrentProfile) still has no DLL evidence. Microsoft
-  # documents SPI_SETTHREADLOCALINPUTSETTINGS FALSE = Global (session)
-  # scope, TRUE = Local (per-thread). Set Global scope before the one
-  # session activation, log before/after, restore afterwards. No
-  # re-activation between apps: activation-count gate unchanged.
   $sessionOriginalThreadLocal=[SubornoPhysicalKeyboard]::GetThreadLocalInputSettings()
   Write-Host "[CI-DIAG] session scope before threadLocal=$sessionOriginalThreadLocal"
   [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings($false)
   Write-Host "[CI-DIAG] session scope after threadLocal=$([SubornoPhysicalKeyboard]::GetThreadLocalInputSettings())"
   try {
-    # CI #1185: scope was already Global (threadLocal=False) and
-    # pre-launch FORSESSION activation still did not make fresh
-    # Notepad inherit. Real-use sequence instead: first Notepad
-    # foreground, one post-launch activation there, then every later
-    # app KeepCurrentProfile with activation count proving exactly
-    # one activation for the whole cross-app sequence.
+    Stop-ActivationHost
+    if([string]::IsNullOrWhiteSpace($SubornoExePath)){
+      $inproc = "Registry::HKEY_CLASSES_ROOT\CLSID\$script:SubornoClsid\InProcServer32"
+      $dllPath = (Get-Item -LiteralPath $inproc -ErrorAction Stop).GetValue("")
+      $candidate = Join-Path (Split-Path -Parent $dllPath) "Suborno.exe"
+      if(!(Test-Path -LiteralPath $candidate)){throw "Installed Suborno.exe not found next to DLL: $candidate"}
+      $script:SubornoExePathResolved = $candidate
+    } else { $script:SubornoExePathResolved = $SubornoExePath }
+    Set-Variable -Name profileVerifier -Scope Script -Value $activator
+    # Start English/mode-off on Borno so the single Avro Top Bar select
+    # is a real transition and the watcher must not activate before it.
+    $settingsRegistryPath="HKCU:\Software\Suborno"
+    New-Item -Path $settingsRegistryPath -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 1 -Force|Out-Null
+    $script:RealHostSession = $true
+    Start-SubornoTopbarHost
+    Assert-ActivationHostAlive
+    Write-Host "[CI-DIAG] real-host session: hostPid=$($script:SubornoTopbarProcess.Id) exe=$script:SubornoExePathResolved mode=off layout=Borno"
     $sessionActivationCount = $script:ProfileActivationCount
     Test-Notepad -SelectedProfiles @($sessionProfile) -KeepCurrentProfile -SessionFirstActivation
     $sessionProfileGuid = $script:LastActivatedProfileGuid
@@ -3282,20 +3304,22 @@ try {
     Assert-ActivationHostAlive
     if($terminalSessionStatus -ne "PASS"){throw "Windows Terminal session-wide typing returned $terminalSessionStatus."}
     if($script:ProfileActivationCount -ne ($sessionActivationCount + 1)){
-      throw "The session test must activate exactly once (first Notepad foreground) and never while switching applications (activation count changed from $sessionActivationCount to $script:ProfileActivationCount)."
+      throw "The real-host session test must select Avro exactly once and never re-select while switching applications (select count changed from $sessionActivationCount to $script:ProfileActivationCount)."
     }
     if($script:LastActivatedProfileGuid -cne $sessionProfileGuid){
       throw "The session test changed the single TSF profile GUID during application switching."
     }
     $sessionStatus="PASS"
-    $report.Add("[PASS] One Avro activation in first Notepad retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; profile activation count $sessionActivationCount -> $script:ProfileActivationCount (exactly one).")
+    $report.Add("[PASS] Real Suborno.exe host: one Top Bar Avro select retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; select count $sessionActivationCount -> $script:ProfileActivationCount (exactly one), foreground watcher activation per app.")
   } catch {
     $sessionFailure = $_.Exception.Message
     $report.Add("[FAIL] Session-wide cross-app layout retention: $sessionFailure")
     Write-Warning "Session-wide cross-app layout retention failed: $sessionFailure"
+  } finally {
+    try { Stop-SubornoTopbarHost } finally { $script:RealHostSession = $false }
+    [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings([bool]$sessionOriginalThreadLocal)
+    Write-Host "[CI-DIAG] session scope restored threadLocal=$([SubornoPhysicalKeyboard]::GetThreadLocalInputSettings())"
   }
-  [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings([bool]$sessionOriginalThreadLocal)
-  Write-Host "[CI-DIAG] session scope restored threadLocal=$([SubornoPhysicalKeyboard]::GetThreadLocalInputSettings())"
 
   $terminalStatus="FAIL"
   try {
@@ -3310,7 +3334,7 @@ try {
   $wordPadStatus=Test-WordPad (Find-WordPadExe)
   $wordStatus=Test-Word (Find-WordExe)
   $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("VS Code: $codeStatus");$report.Add("Windows Terminal: $terminalStatus");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus");$report.Add("[BLOCKED] Firefox full-sentence - test removed by user decision; Chrome and Edge provide browser typing proof.")
-  $report.Add("Session-wide layout after one activation: $sessionStatus")
+  $report.Add("Session-wide layout after one Top Bar select: $sessionStatus")
   if($terminalStatus -eq "PASS" -and $sessionStatus -eq "PASS"){
     $report.Add("Overall: PASS - Notepad, Chrome, Edge, VS Code and Windows Terminal; session-wide layout retention PASS; Word Desktop: $wordStatus")
     Write-Host "PASS: Notepad, Chrome, Edge, VS Code and Windows Terminal typed successfully."

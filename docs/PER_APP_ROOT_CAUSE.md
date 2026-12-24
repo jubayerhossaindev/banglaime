@@ -34,6 +34,21 @@
 - Taskbar Input Indicator-এর প্রদর্শন Windows-এর current input configuration ও Shell settings-এর ওপর নির্ভরশীল; একাধিক enabled input method থাকলেই সব Windows version-এ ENG দেখা যাবে এমন নিশ্চয়তা নেই। `SPI_SETSYSTEMLANGUAGEBAR` modern Input Switcher নিয়ন্ত্রণ করে না।
 - Hidden setting (`ShowStatus=3`) re-assert হচ্ছিল না — তবে সেটি legacy language bar-এর বিষয়, modern indicator-এর গ্যারান্টি নয়।
 
+## Superseding contract (2026-12-24): one select, every app
+
+CI evidence superseded the older no-foreground-session-activation
+policy below: default item + pre-launch `TF_IPPMF_FORSESSION` did not
+make a fresh Notepad thread inherit Suborno, while hidden session
+activation while the target app was already foreground loaded the DLL
+in that app thread and exact Bangla readback passed. Product contract
+now: user selects a Bangla layout once in the Top Bar; while Bangla
+mode is on, the Suborno.exe foreground watcher
+(`EVENT_SYSTEM_FOREGROUND`, `WINEVENT_OUTOFCONTEXT |
+WINEVENT_SKIPOWNPROCESS`, no keyboard hook/injection) performs hidden
+session activation for each newly foreground app. English/mode-off
+performs no activation. Older sections below that forbid foreground
+session activation are historical and superseded by this contract.
+
 ## Fix (PR #57)
 
 - Installation ও default selection আলাদা (Mozc-inspired sequence; Mozc নিজে single-profile string দুই API-তেই দিয়ে তারপর `FORPROCESS | FORSESSION` activation করে, Suborno-র complete captured classic LANGID/KLID/TIP list নিজস্ব adaptation, আলাদা preservation/regression testing লাগে): `InstallLayoutOrTip(classicList, 0)` দিয়ে complete captured classic LANGID/KLID/TIP configuration install, তারপর `SetDefaultLayoutOrTip(exactSubornoProfile, 0)` দিয়ে default নির্বাচন। একাধিক profile-সহ list-এ `ILOT_DEFPROFILE` দিলে কোন item default হবে Microsoft document করে না, তাই ordering assumption ব্যবহার হয় না — <https://learn.microsoft.com/en-us/windows/win32/tsf/installlayoutortip>

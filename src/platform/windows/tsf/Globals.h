@@ -83,9 +83,12 @@ ActiveProfileDiagnosis DiagnoseActiveKeyboardProfile() noexcept;
 // the default input method (EnsureSubornoIsDefaultTip, a no-op when it
 // already is) so newly started app threads begin on this profile even in
 // per-thread (Local) input-method mode, then diagnose the active profile.
-// Ordinary internal layout selection, mode switching, application startup
-// and foreground changes MUST NEVER trigger TF_IPPMF_FORSESSION: layout
-// is HKCU registry state that TSF instances reload on focus
+// Ordinary internal layout selection and mode switching are explicit
+// actions. The foreground watcher has its own entry point below: while
+// Bangla mode is on, a newly foreground application receives hidden
+// session activation so one Top Bar selection works across apps; while
+// English/mode-off is selected it must not activate Suborno. Layout is
+// HKCU registry state that TSF instances reload on focus
 // (ITfKeyEventSink::OnSetFocus), on registry change notification, and
 // before each keystroke. Pass requestForegroundActivation=false when
 // Bangla mode is off and the foreground app must not be pulled away from
@@ -104,7 +107,7 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
 // on every thread of the current desktop (TF_IPPMF_FORSESSION). This is
 // NOT a target-application activation mechanism and may replace other
 // applications' active input method, so it is never called from layout
-// selection, ordinary startup, or foreground handling -- only from the
+// selection or ordinary startup -- only from the
 // explicit --activate-suborno-whole-desktop command and from the user
 // personally toggling Bangla mode ON (Ctrl+Alt+B host hotkey or Top Bar
 // shield), where the foreground app may still be on the US layout and a
@@ -112,6 +115,13 @@ HRESULT ActivateLayoutProfile(suborno::engine::LayoutId layout,
 // install-moment once-per-install activation is the separate function
 // below.
 HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept;
+// Foreground-watcher activation for the one-select cross-app contract.
+// Bangla mode on: while the target application is already foreground,
+// post the Bangla language request to it and ActivateProfile with
+// TF_IPPMF_FORPROCESS|TF_IPPMF_FORSESSION from the hidden Suborno host
+// (no foreground steal, no keyboard hook). English/mode-off: S_FALSE and
+// no activation, so the foreground app keeps its current input method.
+HRESULT ActivateSubornoForForegroundApp(bool banglaModeEnabled) noexcept;
 // Switch the calling thread's current input language to Bangla (0x0845)
 // with ITfInputProcessorProfiles::ChangeCurrentLanguage and log the
 // HRESULT (plus GetCurrentLanguage before/after) via OutputDebugString.
@@ -132,8 +142,9 @@ HRESULT ChangeCurrentLanguageToSuborno() noexcept;
 // install is pending and this generation already activated, or Bangla
 // mode is off (request not consumed); failure records
 // DefaultTipLastResult step 14, never silent, and keeps the request
-// pending. Layout, mode, ordinary startup and foreground paths never
-// repeat this, and a later deliberate Win+Space choice is respected.
+// pending. Layout, mode and ordinary startup paths never repeat this
+// install-moment request; the foreground watcher above is the separate
+// Bangla-mode cross-app mechanism.
 HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept;
 // Layout-editor refresh: diagnose only. When Suborno is active, instances
 // pick the new configuration up via registry notification/focus/keystroke
