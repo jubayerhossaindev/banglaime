@@ -5,8 +5,8 @@
 # (scripts/windows/test_desktop_app_typing.ps1::Test-TsfLayoutApplied).
 #
 # CI 2026-12-24 run 51653755908: Chrome Khipro leg typed "baxla" but the
-# engine was still on the previous Avro layout (expected kannada? no:
-# 'বাংলা', got 'বাক্সলা') because the readiness gate only looked for an
+# engine was still on the previous Avro layout (expected 'বাংলা', got
+# 'বাক্সলা') because the readiness gate only looked for an
 # 'ActivateEx completed' line from the previous layout. The gate must
 # require the target PID's LATEST state line, recorded after the layout
 # switch baseline, to carry " layout=<id> imeEnabled=1 ".
