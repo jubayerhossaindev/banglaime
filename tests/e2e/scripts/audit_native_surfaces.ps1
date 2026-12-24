@@ -1221,12 +1221,18 @@ function Invoke-LayoutEditorAudit($w){
    [BanglaAuditNative]::PressKey($virtualKey)
   }
   [BanglaAuditNative]::PressKey(0x20)
-  Start-Sleep -Milliseconds 350
-  if(-not (Test-Path -LiteralPath $script:TsfDiagnosticLogPath)){
-   throw "TSF activation diagnostics were not produced; cannot verify the runtime dictionary reload."
+  # CI #1201: reload line landed ~130ms after the fixed 350ms read.
+  # Poll for the evidence instead of a fixed sleep; same proof.
+  $reloadDeadline=[DateTime]::UtcNow.AddSeconds(10)
+  $reloadCountAfterUpdate=$reloadCountBeforeUpdate
+  while([DateTime]::UtcNow -lt $reloadDeadline){
+   if(Test-Path -LiteralPath $script:TsfDiagnosticLogPath){
+    $traceAfterUpdate=[IO.File]::ReadAllText($script:TsfDiagnosticLogPath)
+    $reloadCountAfterUpdate=([regex]::Matches($traceAfterUpdate,[regex]::Escape($reloadPattern))).Count
+    if($reloadCountAfterUpdate -gt $reloadCountBeforeUpdate){break}
+   }
+   Start-Sleep -Milliseconds 100
   }
-  $traceAfterUpdate=[IO.File]::ReadAllText($script:TsfDiagnosticLogPath)
-  $reloadCountAfterUpdate=([regex]::Matches($traceAfterUpdate,[regex]::Escape($reloadPattern))).Count
   if($reloadCountAfterUpdate -le $reloadCountBeforeUpdate){
    throw "TSF did not log a successful dictionary reload after the rule update. See $script:TsfDiagnosticLogPath."
   }
