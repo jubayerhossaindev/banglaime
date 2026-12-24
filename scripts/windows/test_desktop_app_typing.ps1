@@ -1095,7 +1095,8 @@ function Test-TargetActivateExEvidence($Window) {
     if($lines[$i] -like "*ActivateEx completed*"){$lastActivate=$i}
     if($lines[$i] -like "*Deactivate called*"){$lastDeactivate=$i}
   }
-  return ($lastActivate -ge 0 -and $lastActivate -gt $lastDeactivate)
+  if($lastActivate -lt 0 -or $lastActivate -le $lastDeactivate){return $false}
+  return ($lines[$lastActivate] -match 'ActivateEx completed .*imeEnabled=1(?:\s|$)')
 }
 
 function Select-Layout-FromTopbar($p) {
@@ -1547,7 +1548,11 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
   [IO.File]::WriteAllText($file, "", [Text.UTF8Encoding]::new($false))
 
   if ($KeepCurrentProfile) {
-    Write-Host "[DIAG-EXTERNAL] verifier skipped before .txt typing (own-thread only)"
+    Write-Host "[DIAG-EXTERNAL] verifier/activator skipped before session-retention .txt typing; target-PID TSF readiness is required"
+    if ([string]::IsNullOrWhiteSpace($script:TsfDiagnosticsPath) -or
+        -not (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+      throw "$Label session-retention test has no active TSF diagnostics file; no keys were sent."
+    }
   } elseif (-not $UseTopbar) {
     Activate-Profile $phraseProfile
   }
@@ -1594,10 +1599,13 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
       Write-Host "[CI-DIAG] physical TopBar .txt: select while Notepad foreground fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) notepadPid=$($window.Id) profile=$($phraseProfile.Name)"
       Activate-Profile $phraseProfile
     }
-    if ($postLaunchTxt) {
+    if ($KeepCurrentProfile) {
+      # Do not activate or reselect in the session-retention path.
+      Wait-TargetBanglaReady $window "$Label session-retention" $null
+    } elseif ($postLaunchTxt) {
       Wait-TargetBanglaReady $window "Notepad" $phraseProfile
     } else {
-      Start-Sleep -Milliseconds 200
+      throw "$Label has no target-thread readiness path; no keys were sent."
     }
     Type-Text $inputText
     [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
@@ -1791,7 +1799,9 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile, [switch]$No
         if($lines[$i] -like "*ActivateEx completed*"){$lastActivate=$i}
         if($lines[$i] -like "*Deactivate called*"){$lastDeactivate=$i}
       }
-      $evidence=($lastActivate -ge 0 -and $lastActivate -gt $lastDeactivate)
+      $activateLine = if($lastActivate -ge 0){$lines[$lastActivate]}else{""}
+      $evidence=($lastActivate -ge 0 -and $lastActivate -gt $lastDeactivate -and
+                 $activateLine -match 'ActivateEx completed .*imeEnabled=1(?:\s|$)')
     }
     Write-FullDiag "$AppName-ready-check" $Window
     Write-Host "[DIAG] $AppName ready-check foregroundPid=$fg targetPid=$($Window.Id) langId=0x$($lang.ToString('X4')) activateExEvidence=$evidence"
