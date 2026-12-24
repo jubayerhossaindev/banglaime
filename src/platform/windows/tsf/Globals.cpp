@@ -816,7 +816,11 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction, bool forceReinstall) noe
       }
     }
   }
-  if (isDefault && !EnsureDefaultInputMethodOverride()) {
+  // SetDefaultLayoutOrTip can fail on a fresh runner while the profile
+  // is enabled; the documented override is the product default proof,
+  // so explicit/install paths still set+readback it.
+  if ((isDefault || explicitUserAction || forceReinstall) &&
+      !EnsureDefaultInputMethodOverride()) {
     RecordDefaultTipStep(DefaultTipStep::ReadbackNotDefault);
     isDefault = false;
   }
