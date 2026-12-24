@@ -2518,7 +2518,15 @@ function Test-VSCode(
       if(!$KeepCurrentProfile){Activate-Profile $p}
       Write-TopbarProgress "VS Code: $($p.Name) layout selected on the single Suborno profile; waiting for target ActivateEx evidence."
       Wait-TargetBanglaReady $window "VS Code" $(if($KeepCurrentProfile){$null}else{$p}) -NoClick
-      Write-Host "[E2E] VS Code first-key evidence layout=$($p.Name) targetPid=$($window.Id) diagLines=$(@(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue).Count)"
+      $readyDiagLines=@(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue).Count
+      $focusDeadline=(Get-Date).AddSeconds(3)
+      while((Get-Date) -lt $focusDeadline){
+        $diagText=Get-Content -LiteralPath $script:TsfDiagnosticsPath -Raw -ErrorAction SilentlyContinue
+        if($diagText -match "OnSetFocus.*pid=$($window.Id)"){break}
+        Start-Sleep -Milliseconds 100
+      }
+      Start-Sleep -Milliseconds 500
+      Write-Host "[E2E] VS Code first-key evidence layout=$($p.Name) targetPid=$($window.Id) diagLines=$readyDiagLines"
       Write-TopbarProgress "VS Code: $($p.Name) target Bangla-ready; sending real keys."
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
