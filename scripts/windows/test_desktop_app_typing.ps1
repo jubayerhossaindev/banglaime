@@ -3863,6 +3863,8 @@ public static class SubornoDefaultTipProbe {
       Where-Object { $_.MainWindowTitle -like "*$p0Leaf*" } |
       Stop-Process -Force -ErrorAction SilentlyContinue
   }
+  $snapItem = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+  Write-Host "[DIAG] marker-legs-end PreviousLangBarShowStatus=$($snapItem.PreviousLangBarShowStatus) PreviousLegacy=$($snapItem.PreviousLegacyLanguageBarEnabled) Hide=$($snapItem.HideLanguageIndicator)"
   return "PASS"
 }
 
