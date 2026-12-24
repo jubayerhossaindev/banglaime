@@ -1986,8 +1986,17 @@ function Test-Browser(
         Wait-TargetBanglaReady $window $browser $(if($KeepCurrentProfile){$null}else{$p})
         Write-TopbarProgress "$browser $($field.Name): DOM focus='$activeElementId'; foreground PID=$foregroundPid; target ActivateEx evidence verified."
         Type-Text $p.Input
-        $result=WD $base "GET" "/session/$session/element/$element/property/value"
-        $actual=[string]$result.value
+        # Poll the field value like the VS Code file readback: TSF
+        # composition commit is asynchronous, so an immediate read can
+        # see '' even though the keys were eaten (CI 2026-12-24 chrome
+        # Borno got '' with ActivateEx evidence + DOM focus verified).
+        # Exact assert below is unchanged; only the read waits.
+        $readDeadline=[DateTime]::UtcNow.AddSeconds(10);$actual=""
+        do {
+          $result=WD $base "GET" "/session/$session/element/$element/property/value"
+          $actual=[string]$result.value
+          if($actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
+        } while($actual.TrimEnd() -cne $p.Expected.TrimEnd() -and [DateTime]::UtcNow -lt $readDeadline)
         Assert-ExactTypedText "$browser $($field.Name) $($p.Name)" $p.Expected $actual
         $report.Add("[PASS] $browser $($field.Name) - $($p.Name) - $actual")
         Write-TopbarProgress "$browser $($field.Name): PASS for $($p.Name)."
