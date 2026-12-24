@@ -52,7 +52,14 @@ using suborno::tsf::SettingsStore;
 constexpr UINT WM_TRAY_ICON = WM_APP + 101;
 constexpr UINT WM_FOREGROUND_CHANGED = WM_APP + 102;
 constexpr UINT_PTR kForegroundRetryTimerId = 0x5B01;
-constexpr UINT kForegroundRetryDelayMs = 500;
+// Bounded retry chain after a foreground change: a fresh app's TSF
+// thread can take longer than one 500 ms retry to exist (CI flake:
+// VS Code Khipro typed Roman after Top Bar select while the same
+// sequence passed in Notepad/Chrome/Edge). Retries stop at the last
+// delay, only while the same window stays foreground, and
+// OnForegroundChanged re-checks persisted Bangla mode on every retry,
+// so an explicit English/mode-off choice is never overridden.
+constexpr UINT kForegroundRetryDelaysMs[] = {500, 1500, 3000};
 // Ctrl+Alt+B is owned by this host process through RegisterHotKey, not by
 // the TSF key sink: a preserved key only reaches the thread where the
 // Suborno profile is already active, so in an app still on the US layout
@@ -923,11 +930,12 @@ private:
       // A fresh app's foreground event can fire before its TSF thread
       // manager/input context exists, so the first activation may not
       // reach it and no second foreground event follows (clicking the
-      // already-foreground window changes nothing). One delayed retry
-      // while the same window is still foreground covers that race;
-      // it is the same no-language-request activation, once.
+      // already-foreground window changes nothing). A bounded delayed
+      // retry chain while the same window is still foreground covers
+      // that race; it is the same no-language-request activation.
       retryForeground_ = foreground;
-      SetTimer(hwndHost_, kForegroundRetryTimerId, kForegroundRetryDelayMs, nullptr);
+      foregroundRetryIndex_ = 0;
+      SetTimer(hwndHost_, kForegroundRetryTimerId, kForegroundRetryDelaysMs[0], nullptr);
     }
     if (pendingForeground_ && pendingForeground_ != foreground) {
       const HWND pending = pendingForeground_;
@@ -1002,10 +1010,22 @@ private:
     if (msg == WM_TIMER && wParam == kForegroundRetryTimerId) {
       KillTimer(hwnd, kForegroundRetryTimerId);
       const HWND retry = self->retryForeground_;
-      self->retryForeground_ = nullptr;
       if (retry && retry == GetForegroundWindow()) {
         self->OnForegroundChanged(retry, true);
+        // Continue the bounded chain only while Bangla mode is still
+        // on (OnForegroundChanged reloads persisted mode) and the
+        // same window is still foreground.
+        ++self->foregroundRetryIndex_;
+        if (self->settings_.imeEnabled &&
+            self->foregroundRetryIndex_ < std::size(kForegroundRetryDelaysMs) &&
+            retry == GetForegroundWindow()) {
+          SetTimer(hwnd, kForegroundRetryTimerId,
+                   kForegroundRetryDelaysMs[self->foregroundRetryIndex_], nullptr);
+          return 0;
+        }
       }
+      self->retryForeground_ = nullptr;
+      self->foregroundRetryIndex_ = 0;
       return 0;
     }
 
@@ -1050,6 +1070,7 @@ private:
   HWND lastForeground_ = nullptr;
   HWND pendingForeground_ = nullptr;
   HWND retryForeground_ = nullptr;
+  std::size_t foregroundRetryIndex_ = 0;
   ULONGLONG lastForegroundActivationTick_ = 0;
   bool reactivatingForeground_ = false;
   NOTIFYICONDATAW nid_{};

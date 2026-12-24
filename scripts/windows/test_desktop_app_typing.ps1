@@ -1896,6 +1896,13 @@ function Test-Browser(
   [IO.File]::WriteAllText($htmlPath,$html,[Text.UTF8Encoding]::new($false))
   $userData=Join-Path $env:RUNNER_TEMP ("suborno-"+$browser.ToLowerInvariant()+"-profile")
   New-Item -ItemType Directory -Path $userData -Force|Out-Null
+  # Diag env before the driver/browser launch so the browser process
+  # inherits it and target-PID ActivateEx evidence can gate typing.
+  $script:TsfDiagnosticsPath = Join-Path $env:RUNNER_TEMP "suborno-tsf-diagnostics.log"
+  Remove-Item -LiteralPath $script:TsfDiagnosticsPath -Force -ErrorAction SilentlyContinue
+  $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
+  [Environment]::SetEnvironmentVariable("SUBORNO_TSF_DIAGNOSTICS",$script:TsfDiagnosticsPath,"Process")
+  [IO.File]::WriteAllText($script:TsfDiagnosticsPath,"")
   $driver=Start-Process -FilePath $driverPath -ArgumentList "--port=$port" -WindowStyle Hidden -PassThru
   $base="http://127.0.0.1:$port";$session=$null
   try {
@@ -1942,14 +1949,19 @@ function Test-Browser(
 
     foreach($p in @($SelectedProfiles) + @(Get-FullSentenceProfiles $SelectedProfiles)) {
       Write-TopbarProgress "${browser}: starting layout $($p.Name)."
-      if(!$KeepCurrentProfile){Activate-Profile $p}
+      $layoutActivated=$false
       foreach($field in @(@{Css="#tsf-input";Name="input"},@{Css="#tsf-area";Name="textarea"})) {
         Write-TopbarProgress "${browser}: preparing $($field.Name) for $($p.Name)."
         $found=WD $base "POST" "/session/$session/element" @{using="css selector";value=$field.Css}
         $element=$found.value.'element-6066-11e4-a52e-4f735466cecf'
         if(!$element){throw "$browser $($field.Name) element was not found."}
+        # Focus the field before selecting the layout (proven Notepad
+        # sequence), then gate keys on target-PID ActivateEx evidence
+        # instead of a fixed sleep. The browser process is reused
+        # across layouts, so evidence is ActivateEx with no later
+        # Deactivate in that PID; exact readback below is unchanged.
         $null=WD $base "POST" "/session/$session/element/$element/click" @{}
-        Start-Sleep -Milliseconds $(if($script:RealHostSession -or $UseTopbar){1000}else{150})
+        if(!$KeepCurrentProfile -and !$layoutActivated){Activate-Profile $p;$layoutActivated=$true}
 
         $expectedElementId = if($field.Name -eq "input") { "tsf-input" } else { "tsf-area" }
         $focusState = WD $base "POST" "/session/$session/execute/sync" @{
@@ -1971,7 +1983,8 @@ function Test-Browser(
         }
 
         Write-Host "[DIAG-EXTERNAL] verifier skipped before browser typing (own-thread only)"
-        Write-TopbarProgress "$browser $($field.Name): DOM focus='$activeElementId'; foreground PID=$foregroundPid; active TSF profile verified."
+        Wait-TargetBanglaReady $window $browser $(if($KeepCurrentProfile){$null}else{$p})
+        Write-TopbarProgress "$browser $($field.Name): DOM focus='$activeElementId'; foreground PID=$foregroundPid; target ActivateEx evidence verified."
         Type-Text $p.Input
         $result=WD $base "GET" "/session/$session/element/$element/property/value"
         $actual=[string]$result.value
@@ -2284,6 +2297,15 @@ function Test-VSCode(
     $leaf=[IO.Path]::GetFileName($file)
     $userData=Join-Path $env:RUNNER_TEMP ("suborno-vscode-"+[guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $userData -Force|Out-Null
+    # Fresh target-thread evidence for this layout, same as the
+    # Notepad leg: diag env set before launch so the fresh VS Code
+    # process inherits it, file truncated so a reused PID cannot
+    # satisfy the gate with stale ActivateEx lines.
+    $script:TsfDiagnosticsPath = Join-Path $env:RUNNER_TEMP "suborno-tsf-diagnostics.log"
+    Remove-Item -LiteralPath $script:TsfDiagnosticsPath -Force -ErrorAction SilentlyContinue
+    $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
+    [Environment]::SetEnvironmentVariable("SUBORNO_TSF_DIAGNOSTICS",$script:TsfDiagnosticsPath,"Process")
+    [IO.File]::WriteAllText($script:TsfDiagnosticsPath,"")
     $startedAt=Get-Date
     $arguments='--disable-extensions --disable-updates --skip-welcome --user-data-dir="'+$userData+'" --new-window "'+$file+'"'
     $null=Start-Process -FilePath $CodeExe -ArgumentList $arguments
@@ -2297,10 +2319,19 @@ function Test-VSCode(
     if(!$window){throw "VS Code editor window was not found for $leaf."}
 
     try {
-      if(!$KeepCurrentProfile){Activate-Profile $p}
-      Write-TopbarProgress "VS Code: $($p.Name) layout selected on the single Suborno profile; sending real keys."
+      # Proven Notepad sequence (CI green legs): focus the target
+      # first, then select the layout, then gate keys on target-PID
+      # ActivateEx evidence. The old VS Code sequence selected first,
+      # clicked into the editor afterwards, slept a fixed 1 s and
+      # typed blind: CI 2026-12-24 Khipro typed Roman 'baxla' while
+      # Borno/Avro passed minutes earlier in the same run. No click
+      # after select, no fixed-sleep guessing; exact readback below
+      # is unchanged.
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      Start-Sleep -Milliseconds $(if($script:RealHostSession -or $UseTopbar){1000}else{250})
+      if(!$KeepCurrentProfile){Activate-Profile $p}
+      Write-TopbarProgress "VS Code: $($p.Name) layout selected on the single Suborno profile; waiting for target ActivateEx evidence."
+      Wait-TargetBanglaReady $window "VS Code" $(if($KeepCurrentProfile){$null}else{$p})
+      Write-TopbarProgress "VS Code: $($p.Name) target Bangla-ready; sending real keys."
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 300
