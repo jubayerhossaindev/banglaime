@@ -2412,7 +2412,7 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 
     $arguments='-w new powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "'+$consoleScript+'" "'+$file+'"'
     $windowHandle=[IntPtr]::Zero
-    if(!$KeepCurrentProfile){Activate-Profile $p}
+    if(!$KeepCurrentProfile -and !$UseTopbar){Activate-Profile $p}
     $null=Start-Process -FilePath $TerminalExe -ArgumentList $arguments
     $windowProcessId = 0
     $until=[DateTime]::UtcNow.AddSeconds(30)
@@ -2441,6 +2441,13 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
       # Same post-launch variable for this non-session leg: terminal
       # foreground first, then hidden activator, then exact typing.
       # KeepCurrentProfile session leg and Top Bar leg unchanged.
+      if($UseTopbar -and !$KeepCurrentProfile){
+        # Physical Top Bar leg, session sequence: Terminal foreground
+        # first, then Top Bar select; watcher + exact readback only.
+        Write-Host "[CI-DIAG] physical TopBar Terminal: select while foreground fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId profile=$($p.Name)"
+        Activate-Profile $p
+        [SubornoPhysicalKeyboard]::Foreground($windowHandle)
+      }
       if(!$KeepCurrentProfile -and !$UseTopbar){
         Write-Host "[CI-DIAG] Windows Terminal post-launch activator start fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId profile=$($p.Name)"
         Activate-Profile $p
