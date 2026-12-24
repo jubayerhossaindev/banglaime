@@ -152,6 +152,13 @@ public:
 
   bool Create() {
     settings_ = SettingsStore::Load();
+    // Indicator first, before any window exists: hidden from the first
+    // moment is the contract, and applying after topbar_->Create() left
+    // a race where the Top Bar was already visible (and E2E already
+    // asserting) while the legacy desktop bar was still ON. The
+    // installer applies it too, but elevated, so this original-user
+    // apply is the one that must land before anything shows.
+    SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator, true);
     // Install/restart contract: Bangla mode starts ON by itself, the user
     // does nothing. StartAs=LastState (0, the saved default) used to
     // preserve a mode-off state across restart, and with mode off every
@@ -209,9 +216,6 @@ public:
 
     topbar_->Create();
     EnsureAutoStartConfigured();
-    // Indicator hidden by default (user decision, no consent prompt); the
-    // installer already applied it, this covers a different UAC account.
-    SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator, true);
     InstallForegroundHook();
     // Restore the session profile at startup, but only pull the foreground
     // app onto Suborno when Bangla mode is on.
@@ -239,6 +243,11 @@ public:
       // foreground app; English/mode-off returns without activation.
       OnForegroundChanged(GetForegroundWindow());
     }
+    // Profile/language activation above can switch Windows back to the
+    // legacy desktop bar (CI: SPI_GETSYSTEMLANGUAGEBAR=True after
+    // install + host startup). Non-force re-check: no-op broadcast-free
+    // when already hidden/off, forces OFF again if activation undid it.
+    SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator);
     return true;
   }
 
@@ -1160,6 +1169,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     // must never run elevated (HKCU/input configuration would land on
     // the admin account) and never starts the Top Bar host.
     const HRESULT provisionResult = suborno::tsf::ActivateSubornoForWholeDesktopExplicitly();
+    // Indicator last, in the original user's context: the elevated
+    // installer's ApplyHiddenLanguageIndicator lands on the admin
+    // account, and the InstallLayoutOrTip / language change above can
+    // switch this user's session back to the legacy desktop bar
+    // (CI run 51570116421: SPI_GETSYSTEMLANGUAGEBAR=True after
+    // install). Re-assert the hidden state after provisioning.
+    SettingsStore::ApplyLanguageIndicatorSetting(SettingsStore::Load().hideLanguageIndicator, true);
     std::array<wchar_t, 192> message{};
     _snwprintf_s(message.data(), message.size(), _TRUNCATE,
                  L"Suborno P0DIAG --provision-input hr=0x%08lX pid=%lu tid=%lu\n",

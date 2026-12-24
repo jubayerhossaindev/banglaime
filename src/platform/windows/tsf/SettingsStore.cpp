@@ -450,10 +450,24 @@ bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide, bool force) {
         legacyEnabled == FALSE) {
       return true;
     }
+    // Notify first, SPI off LAST: CI (run 51570116421) proved the live
+    // state ended ON after install + host startup even though both the
+    // installer and this apply set it OFF. ShowFloating(TF_SFT_HIDDEN)
+    // and the profile/language provisioning that follows install can
+    // switch Windows back to the legacy desktop bar, so the final
+    // operation here must be the SPI_SET(FALSE), verified by readback.
+    NotifyLangBarVisibility(TF_SFT_HIDDEN);
     if (!SetLegacyLanguageBarEnabled(false)) {
       return false;
     }
-    NotifyLangBarVisibility(TF_SFT_HIDDEN);
+    BOOL legacyAfter = FALSE;
+    if (SystemParametersInfoW(SPI_GETSYSTEMLANGUAGEBAR, 0, &legacyAfter, 0) != FALSE &&
+        legacyAfter != FALSE) {
+      OutputDebugStringW(L"Suborno: legacy language bar still ON after SPI_SET(FALSE) readback.\n");
+      if (!SetLegacyLanguageBarEnabled(false)) {
+        return false;
+      }
+    }
     return true;
   }
 
