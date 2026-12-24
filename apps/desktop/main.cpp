@@ -97,16 +97,16 @@ int RequestApplicationShutdown() {
 constexpr wchar_t kRunRegPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValueName[] = L"SubornoIME";
 
-// Opt-in watcher diagnostic (SUBORNO_TSF_DIAGNOSTICS file, same channel
-// the TSF DLL diagnostics use in CI): one line per foreground decision
+// Opt-in watcher diagnostic (SUBORNO_WATCHER_LOG file in CI; separate
+// from the TSF DLL diagnostic file so neither locks the other): one line per foreground decision
 // so a target that stays Roman can be attributed to no event, a
 // debounced event, mode-off, or an activation call that returned S_OK
 // on the host thread without reaching the target. No file is written
 // when the variable is unset (normal user runs).
 void TraceWatcher(const wchar_t *decision, HWND foreground, HRESULT hr) noexcept {
   std::array<wchar_t, MAX_PATH> path{};
-  const DWORD length = GetEnvironmentVariableW(L"SUBORNO_TSF_DIAGNOSTICS", path.data(),
-                                               static_cast<DWORD>(path.size()));
+  const DWORD length =
+      GetEnvironmentVariableW(L"SUBORNO_WATCHER_LOG", path.data(), static_cast<DWORD>(path.size()));
   if (length == 0 || length >= path.size()) {
     return;
   }

@@ -932,10 +932,10 @@ function Start-SubornoTopbarHost {
     throw "Unexpected pre-existing Suborno tray host detected in the fresh installer E2E job."
   }
 
-  if(-not $env:SUBORNO_TSF_DIAGNOSTICS -and $env:RUNNER_TEMP) {
-    $script:TsfDiagnosticsPath = Join-Path $env:RUNNER_TEMP "suborno-tsf-diagnostics.log"
-    $env:SUBORNO_TSF_DIAGNOSTICS = $script:TsfDiagnosticsPath
-    [Environment]::SetEnvironmentVariable("SUBORNO_TSF_DIAGNOSTICS",$script:TsfDiagnosticsPath,"Process")
+  if(-not $env:SUBORNO_WATCHER_LOG -and $env:RUNNER_TEMP) {
+    $script:WatcherLogPath = Join-Path $env:RUNNER_TEMP "suborno-watcher.log"
+    $env:SUBORNO_WATCHER_LOG = $script:WatcherLogPath
+    [Environment]::SetEnvironmentVariable("SUBORNO_WATCHER_LOG",$script:WatcherLogPath,"Process")
   }
   Write-TopbarProgress "Launching the freshly installed Suborno.exe directly; no pre-test --quit process is required."
   $exeToStart = if($script:SubornoExePathResolved){$script:SubornoExePathResolved}else{$SubornoExePath}
@@ -2625,7 +2625,11 @@ function Test-PerAppForegroundActivation {
     if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
       $diagMark = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue).Count
     }
-    Write-Host "[CI-DIAG] per-app fresh Notepad diagMark=$diagMark hostAlive=$([bool](Get-Process Suborno -ErrorAction SilentlyContinue))"
+    $watcherMark = 0
+    if($script:WatcherLogPath -and (Test-Path -LiteralPath $script:WatcherLogPath)) {
+      $watcherMark = @(Get-Content -LiteralPath $script:WatcherLogPath -ErrorAction SilentlyContinue).Count
+    }
+    Write-Host "[CI-DIAG] per-app fresh Notepad diagMark=$diagMark watcherMark=$watcherMark hostAlive=$([bool](Get-Process Suborno -ErrorAction SilentlyContinue))"
     $null = Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $notepadFile + [char]34)
     $until = [DateTime]::UtcNow.AddSeconds(20); $notepadWindow = $null
     do {
@@ -2652,6 +2656,11 @@ function Test-PerAppForegroundActivation {
       $newDiag = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue | Select-Object -Skip $diagMark)
       Write-Host "[CI-DIAG] per-app fresh Notepad pid=$($notepadWindow.Id) newDiagLines=$($newDiag.Count)"
       foreach($diagLine in $newDiag) { Write-Host "[CI-DIAG] per-app diag: $diagLine" }
+    }
+    if($script:WatcherLogPath -and (Test-Path -LiteralPath $script:WatcherLogPath)) {
+      $newWatcher = @(Get-Content -LiteralPath $script:WatcherLogPath -ErrorAction SilentlyContinue | Select-Object -Skip $watcherMark)
+      Write-Host "[CI-DIAG] per-app watcher newLines=$($newWatcher.Count)"
+      foreach($watcherLine in $newWatcher) { Write-Host "[CI-DIAG] per-app watcher: $watcherLine" }
     }
     if($actual.TrimEnd() -cne $avro.Expected.TrimEnd()) {
       throw "Per-app foreground activation failed: fresh Notepad typed '$($actual.TrimEnd())' instead of Bengali '$($avro.Expected.TrimEnd())' without layout re-selection."
