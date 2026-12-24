@@ -1032,8 +1032,8 @@ end;
   staging failed (exact {app} path, never a search): in a normal
   install {app} is the admin-owned Program Files directory
   (DefaultDirName={autopf64}, DisableDirPage=yes), with the /DIR=
-  and previous user-writable-directory residuals documented at
-  [Setup], and that same {app} helper was already trusted elevated
+  and previous user-writable-directory residuals documented in the
+  Setup section, and that same {app} helper was already trusted elevated
   earlier in this uninstall. With neither copy the callers warn and
   skip the per-user step; there is no elevated wrong-account
   fallback. }
