@@ -920,10 +920,21 @@ HRESULT ChangeCurrentLanguageToSubornoImpl() noexcept {
 // thread, and FORSESSION ActivateProfile cannot switch a per-thread
 // English target (language mismatch fails; DONTCARE only defers) --
 // proven in CI: helper verified Suborno in its own thread while fresh
-// Notepad typed Roman and WordPad never loaded the DLL. Posting
+// Notepad typed Roman and WordPad never loaded the DLL. Sending
 // WM_INPUTLANGCHANGEREQUEST with an 0x0845 HKL to the foreground window
 // is the documented per-thread language switch (Win+Space equivalent).
-void RequestForegroundBanglaInput(bool waitForLayout = true) noexcept {
+// It is sent synchronously (bounded) BEFORE ActivateProfile: a posted
+// request is asynchronous and, when the target thread processes it
+// after ActivateProfile, it can switch that thread to the Bangla
+// keyboard layout and deactivate the TIP (CI #1187 Deactivate 2 ms
+// after ActivateEx; CI #1189 physical Top Bar Notepad ActivateEx then
+// Deactivate 521 ms later, while the watcher path -- which posts no
+// request -- passed the whole one-select session leg including the
+// second Windows Terminal window). Ordering the request first makes
+// ActivateProfile the last word. This changes only the explicit
+// select / whole-desktop / install paths that request it; the
+// foreground watcher still posts no language request at all.
+void RequestForegroundBanglaInput() noexcept {
   HWND foreground = GetForegroundWindow();
   if (foreground == nullptr) {
     return;
@@ -951,23 +962,20 @@ void RequestForegroundBanglaInput(bool waitForLayout = true) noexcept {
   }
   // INPUTLANGCHANGE_SYSCHARSET: the wParam Mozc's session broadcast
   // uses; wParam=0 requests were ignored by WordPad in CI.
-  const BOOL posted = PostMessageW(foreground, WM_INPUTLANGCHANGEREQUEST,
-                                   INPUTLANGCHANGE_SYSCHARSET, reinterpret_cast<LPARAM>(bangla));
-  if (waitForLayout) {
-    for (int i = 0; i < 40; ++i) {
-      if ((reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(foregroundTid)) & 0xFFFF) ==
-          TEXTSERVICE_LANGID) {
-        break;
-      }
-      Sleep(50);
-    }
-  }
+  // Synchronous with a bound: the target thread finishes handling the
+  // language switch before ActivateProfile runs, and a hung target
+  // cannot stall explicit selection (the old Sleep(50) poll could add
+  // up to 2 s waiting for an HKL a TIP may never report).
+  DWORD_PTR sendResult = 0;
+  const LRESULT sent =
+      SendMessageTimeoutW(foreground, WM_INPUTLANGCHANGEREQUEST, INPUTLANGCHANGE_SYSCHARSET,
+                          reinterpret_cast<LPARAM>(bangla), SMTO_ABORTIFHUNG, 200, &sendResult);
   std::array<wchar_t, 224> message{};
   _snwprintf_s(
       message.data(), message.size(), _TRUNCATE,
-      L"Suborno P0DIAG foreground language request posted=%d pid=%lu tid=%lu "
+      L"Suborno P0DIAG foreground language request sent=%d pid=%lu tid=%lu "
       L"hkl=0x%08lX current=0x%08lX\n",
-      posted != FALSE ? 1 : 0, static_cast<unsigned long>(foregroundPid),
+      sent != 0 ? 1 : 0, static_cast<unsigned long>(foregroundPid),
       static_cast<unsigned long>(foregroundTid),
       static_cast<unsigned long>(reinterpret_cast<ULONG_PTR>(bangla)),
       static_cast<unsigned long>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(foregroundTid))));
@@ -975,7 +983,6 @@ void RequestForegroundBanglaInput(bool waitForLayout = true) noexcept {
 }
 
 HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager,
-                                        bool waitForForegroundLayout = true,
                                         bool postLanguageRequest = true) noexcept {
   const LANGID currentLangId =
       static_cast<LANGID>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) & 0xFFFF);
@@ -996,10 +1003,9 @@ HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager,
   // failure is logged (inside the helper) but does not short-circuit:
   // ActivateProfile + GetActiveProfile verification below is the gate,
   // so a language switch that already happened is never failed twice.
-  const auto attemptActivation = [manager, waitForForegroundLayout,
-                                  postLanguageRequest](int attempt) noexcept {
+  const auto attemptActivation = [manager, postLanguageRequest](int attempt) noexcept {
     if (postLanguageRequest) {
-      RequestForegroundBanglaInput(waitForForegroundLayout);
+      RequestForegroundBanglaInput();
     }
     const HRESULT languageHr = ChangeCurrentLanguageToSubornoImpl();
     if (FAILED(languageHr)) {
@@ -1197,9 +1203,11 @@ HRESULT ActivateSubornoForForegroundApp(bool banglaModeEnabled) noexcept {
   // thread to the Bangla keyboard layout and deactivates the TIP
   // (CI #1187 Deactivate 2 ms after ActivateEx; CI #1188 second
   // Windows Terminal window typed Roman). Hidden FORSESSION
-  // ActivateProfile while the app is foreground is the proven
-  // mechanism; the language request alone was falsified in CI #1177.
-  return ActivateSubornoProfileAndVerify(manager.get(), false, false);
+  // ActivateProfile while the app is foreground, with no language
+  // request, passed the CI #1189 one-select session leg (Notepad ->
+  // VS Code -> Chrome -> Edge -> both Windows Terminal windows);
+  // the language request alone was falsified in CI #1177.
+  return ActivateSubornoProfileAndVerify(manager.get(), false);
 }
 
 HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept {
