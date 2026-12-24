@@ -5,6 +5,7 @@
 #define SUBORNO_CORE_PHONETIC_DICTIONARY_H
 
 #include <cstddef>
+#include <cstdint>
 #include <shared_mutex>
 #include <string>
 #include <string_view>
@@ -31,6 +32,23 @@ public:
   // key repeats inside the object, the last occurrence wins, matching how
   // older releases appended overrides to a user's file.
   bool LoadFromJsonString(std::string_view jsonContent);
+
+  // Source-of-truth text form: one `key<TAB>value` rule per line
+  // (resources/dictionaries/ac.tsv). Same all-or-nothing contract and
+  // last-duplicate-wins rule as the JSON loader.
+  bool LoadFromTsvString(std::string_view tsvContent);
+
+  // Runtime binary form (SUBAC001): a double-array trie over rule keys
+  // plus a front-coded string pool for keys and values, FNV-1a
+  // checksummed. Loading validates the header and checksum and keeps
+  // the bytes; lookups walk the trie directly with no parse step and
+  // no per-entry allocation. A malformed pack changes nothing.
+  bool LoadFromPackBytes(std::string_view packBytes);
+
+  // Builds the binary pack for a rule table. Deterministic: identical
+  // tables produce byte-identical packs.
+  [[nodiscard]] static std::string
+  BuildPack(const std::unordered_map<std::string, std::string> &entries);
 
   // Drops all rules and marks the dictionary as not loaded.
   void Clear();
@@ -66,7 +84,31 @@ public:
                                               std::size_t maxResults) const;
 
 private:
+  [[nodiscard]] bool PackLookup(std::string_view key, std::string &output) const;
+  [[nodiscard]] std::vector<std::string> PackKeysWithPrefix(std::string_view prefix,
+                                                            std::size_t maxResults) const;
+  [[nodiscard]] std::unordered_map<std::string, std::string> PackSnapshot() const;
+
   mutable std::shared_mutex gate_;
+  // Non-empty only in pack mode; table_/keyIndex_ are then empty and
+  // every read is answered from these bytes.
+  std::string packBytes_;
+  std::size_t packEntryCount_ = 0;
+  // Section offsets validated once at load; lookups never re-validate
+  // or re-checksum the pack on the keystroke path.
+  struct PackSections {
+    std::uint32_t entryCount = 0;
+    std::uint32_t nodeCount = 0;
+    std::uint32_t poolCount = 0;
+    std::uint32_t terminalCount = 0;
+    std::size_t nodesOffset = 0;
+    std::size_t terminalsOffset = 0;
+    std::size_t entriesOffset = 0;
+    std::size_t poolBlocksOffset = 0;
+    std::size_t poolOffset = 0;
+    std::size_t bodySize = 0;
+  };
+  PackSections packSections_{};
   std::unordered_map<std::string, std::string> table_;
   // Sorted mirror of the table keys for prefix range lookup, kept in
   // step with the table by every mutating operation under gate_.

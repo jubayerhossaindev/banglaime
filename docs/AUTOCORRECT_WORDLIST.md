@@ -58,3 +58,36 @@ first-party sources only:
 
 Do not bulk-import any external dictionary or word list without a
 recorded license that permits redistribution under GPL-3.0-or-later.
+
+## TSV source and binary pack (2026-12-24)
+
+`resources/dictionaries/ac.tsv` (`key<TAB>value`, sorted) is now the
+source-of-truth text form of the same 386 rules; a unit test pins it
+identical to `ac.json`. `AutoCorrectDictionary` loads `.tsv` directly
+and also the runtime binary form `SUBAC001`: a double-array trie over
+rule keys plus a front-coded string pool, FNV-1a checksummed, built by
+`AutoCorrectDictionary::BuildPack`. The suggestion lexicon already
+ships the same design as `SUBDAT1`; this is its auto-correct twin.
+
+Benchmark (`suborno_bench_ac_dictionary`, Linux shared VM, noisy —
+treat as orders of magnitude, reproduce before quoting):
+
+| Format | Bytes | Load | Lookup | Prefix(3) |
+|---|---:|---:|---:|---:|
+| ac.json (386) | 8,419 | ~0.1–0.9 ms | ~60–470 ns | ~0.2–3.6 µs |
+| ac.tsv (386) | 5,326 | ~0.09–0.5 ms | ~60–410 ns | ~0.2–3.5 µs |
+| ac pack (386) | 27,039 | ~0.06–0.47 ms | ~100–910 ns | ~0.6–20 µs |
+| lexicon TSV (34,284 keys) | 1,065,109 | ~33–101 ms | ~110–690 ns | ~1.3–7.5 µs |
+| lexicon pack (34,284 keys) | 2,271,503 | ~9–23 ms | ~400–1,540 ns | ~5.6–20 µs |
+
+Honest conclusion: the pack wins **load time** at scale (no parse, no
+per-entry allocation) and loses **lookup/prefix** to the in-memory hash
+map + sorted key index, and it is larger on disk. For 386 rules that
+trade is not yet worth switching the shipped runtime path; the pack
+becomes the right default when the rule list grows into the tens of
+thousands, or after the pool decode is made allocation-free. Until
+then `ac.json` stays the shipped file, `ac.tsv` is the editable
+source, and the pack is built/tested/benchmarked but not yet staged
+by the installer. Next steps: build-time pack generation + installer
+staging, Layout Editor writing TSV, user-override migration, then
+delete `ac.json`.

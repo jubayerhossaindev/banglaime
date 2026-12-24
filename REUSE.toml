@@ -23,6 +23,7 @@ path = [
   ".vscode/settings.json",
   "CMakePresets.json",
   "resources/dictionaries/ac.json",
+  "resources/dictionaries/ac.tsv",
   "resources/suggestion/provenance.json",
   "tests/e2e/ui_surface_manifest.json",
   "tests/fuzz_corpus/dictionary-valid.json",
