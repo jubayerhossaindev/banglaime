@@ -354,7 +354,7 @@ public:
         OutputDebugStringW(L"Suborno: explicit toggle-on session activation failed; see "
                            L"DefaultTipLastResult step code.\n");
       }
-      lastForeground_ = nullptr;
+      RememberExplicitlyActivatedForeground();
     }
   }
 
@@ -404,7 +404,7 @@ public:
     // Suborno in the foreground app (proven on the user PC, 2026-12-23).
     const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout, true, true, true);
     if (activationResult == S_OK) {
-      lastForeground_ = nullptr;
+      RememberExplicitlyActivatedForeground();
       return;
     }
 
@@ -798,6 +798,24 @@ private:
       return;
     if (s_instance_)
       s_instance_->OnForegroundChanged(hwnd);
+  }
+
+  // Explicit select/toggle-on already session-activated the app that is
+  // foreground now. Remember it so the queued foreground event for that
+  // same window does not immediately re-activate: CI #1187 showed the
+  // second activation's WM_INPUTLANGCHANGEREQUEST landing after
+  // ActivateEx and Deactivate following 2 ms later in Notepad. The
+  // watcher still activates every later newly foreground app.
+  void RememberExplicitlyActivatedForeground() {
+    HWND foreground = GetForegroundWindow();
+    DWORD processId = 0;
+    if (foreground && GetWindowThreadProcessId(foreground, &processId) != 0 &&
+        processId != GetCurrentProcessId()) {
+      lastForeground_ = foreground;
+      lastForegroundActivationTick_ = GetTickCount64();
+    } else {
+      lastForeground_ = nullptr;
+    }
   }
 
   void OnForegroundChanged(HWND foreground) {
