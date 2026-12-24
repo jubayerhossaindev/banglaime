@@ -151,10 +151,12 @@ function Get-LanguageEntryList {
   # @(...) wraps it as ONE item and member enumeration then flattens
   # LanguageTag/InputMethodTips across languages (CI 51672191838:
   # "en-US bn-BD(0409:...,0845:...)" and bn-BD entries=0).
-  foreach ($language in Get-WinUserLanguageList) {
+  # Pipeline form: foreach over the returned collection object does
+  # not enumerate it in pwsh (member enumeration merges the tags).
+  Get-WinUserLanguageList | ForEach-Object {
     $entries += [pscustomobject]@{
-      LanguageTag     = [string]$language.LanguageTag
-      InputMethodTips = @($language.InputMethodTips | ForEach-Object { [string]$_ })
+      LanguageTag     = [string]$_.LanguageTag
+      InputMethodTips = @($_.InputMethodTips | ForEach-Object { [string]$_ })
     }
   }
   return $entries
@@ -319,6 +321,7 @@ do {
   if ($Phase -eq "AssertHidden") { $result = Test-HiddenState }
   else { $result = Test-RestoredState }
   if ($result.Mismatches.Count -eq 0) { break }
+  Write-Snapshot "$label poll" $result.Snapshot
   Start-Sleep -Milliseconds 500
 } while ([DateTime]::UtcNow -lt $deadline)
 
