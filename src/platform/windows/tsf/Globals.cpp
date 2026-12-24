@@ -1003,12 +1003,29 @@ HRESULT ChangeCurrentLanguageToSubornoImpl() noexcept {
 // GetActiveProfile verification is controller-thread evidence only --
 // target proof is the target process's ActivateEx + exact readback.
 HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
+  const LANGID currentLangId =
+      static_cast<LANGID>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) & 0xFFFF);
+  DWORD flags = kActivateFlags;
+  if (currentLangId != TEXTSERVICE_LANGID) {
+    // EXPERIMENT (Explorer rename/search stays English until Win+Space):
+    // the PC-verified build 63b3372 added this flag on mismatch. It only
+    // defers activation for a mismatched language; GetActiveProfile
+    // below still decides success. Revert if the PC test does not improve.
+    flags |= TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+    // Log both LANGIDs for the PC test.
+    std::array<wchar_t, 192> message{};
+    _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+                 L"Suborno diagnostic: current input LANGID 0x%04X != profile LANGID "
+                 L"0x%04X; activating with FORPROCESS|FORSESSION|DONTCARE (experiment).\n",
+                 currentLangId, TEXTSERVICE_LANGID);
+    OutputDebugStringW(message.data());
+  }
   // Every explicit attempt first switches the current input language
   // to 0x0845, then activates the profile. A ChangeCurrentLanguage
   // failure is logged (inside the helper) but does not short-circuit:
   // ActivateProfile + GetActiveProfile verification below is the gate,
   // so a language switch that already happened is never failed twice.
-  const auto attemptActivation = [manager](int attempt) noexcept {
+  const auto attemptActivation = [manager, flags](int attempt) noexcept {
     const HRESULT languageHr = ChangeCurrentLanguageToSubornoImpl();
     if (FAILED(languageHr)) {
       OutputDebugStringW(L"Suborno diagnostic: ChangeCurrentLanguage(0x0845) failed; "
@@ -1016,10 +1033,9 @@ HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) no
     }
     const HRESULT hr =
         manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
-                                 GuidProfileSuborno, nullptr, kActivateFlags);
-    LogActivateProfileCall(kActivateFlags, hr, attempt);
-    // TSF returns S_FALSE for a disabled profile, even though SUCCEEDED is true.
-    return hr == S_FALSE ? HRESULT_FROM_WIN32(ERROR_INVALID_STATE) : hr;
+                                 GuidProfileSuborno, nullptr, flags);
+    LogActivateProfileCall(flags, hr, attempt);
+    return hr;
   };
   HRESULT hr = attemptActivation(1);
   if (FAILED(hr)) {
