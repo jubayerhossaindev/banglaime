@@ -590,9 +590,11 @@ begin
 end;
 
 { Windows language indicator (ENG): hidden by default from install.
-  Hiding needs both parts: the legacy desktop language bar enabled
-  (SPI_SETSYSTEMLANGUAGEBAR, which removes the modern ENG switcher) and
-  that bar itself hidden (HKCU\Software\Microsoft\CTF\LangBar ShowStatus
+  While hiding is active the legacy desktop language bar is forced OFF
+  (SPI_SETSYSTEMLANGUAGEBAR with 0; per Microsoft this API has no effect
+  on the modern Input Switcher, so enabling it never removed ENG, it
+  only added a visible desktop bar on a real PC) and ShowStatus is
+  Hidden (HKCU\Software\Microsoft\CTF\LangBar ShowStatus
   = 3; 0 = floating, 4 = docked). The previous values are saved once
   under HKCU\Software\Suborno (PreviousLangBarShowStatus,
   PreviousLangBarShowStatusExisted as the saved-state marker, and
@@ -661,8 +663,8 @@ begin
     end;
   end;
 
-  { ShowStatus first, then the legacy bar, so the desktop language bar
-    never flashes visible while ENG is being removed. Failures are
+  { ShowStatus first, then the legacy bar off, so the desktop language
+    bar never flashes visible while it is being removed. Failures are
     logged, not fatal: the application re-applies the same state on its
     first settings save. }
   if not RegWriteDWordValue(HKCU64, 'Software\Microsoft\CTF\LangBar',
@@ -670,16 +672,17 @@ begin
     Log('WARNING: Could not set the Windows language bar to Hidden.')
   else
   begin
-    { Never force the desktop language bar on; give back the saved choice. }
-    if not RegQueryDWordValue(HKCU64, 'Software\Suborno',
-         'PreviousLegacyLanguageBarEnabled', LegacyEnabled) then
-      LegacyEnabled := 0;
+    { While hiding is active the legacy bar is unconditionally OFF.
+      Restoring the saved previous value here re-enabled the desktop
+      bar on a real PC (PreviousLegacyLanguageBarEnabled=1); it is
+      restored only on uninstall or Settings hide-off. }
+    LegacyEnabled := 0;
     if SystemParametersInfoW(SPI_SETSYSTEMLANGUAGEBAR, 0, LegacyEnabled,
          SPIF_UPDATEINIFILE or SPIF_SENDCHANGE) then
-      Log('Desktop language bar left at the previous user choice; ' +
-          'previous state saved for restore.')
+      Log('Desktop language bar forced off while the indicator is ' +
+          'hidden; previous state saved for restore.')
     else
-      Log('WARNING: Could not restore the desktop language bar choice.');
+      Log('WARNING: Could not turn the desktop language bar off.');
   end;
   RegWriteDWordValue(HKCU64, 'Software\Suborno', 'HideLanguageIndicator', 1);
 end;
