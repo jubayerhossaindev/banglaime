@@ -26,10 +26,20 @@
 #   Trusted sequence (Mozc-style, and this file's own header comment):
 #   ChangeCurrentLanguage(0x0845) on the calling thread, then
 #   ActivateProfile with TF_IPPMF_FORPROCESS|TF_IPPMF_FORSESSION
-#   only, then GetActiveProfile verification. Explorer rename/search
-#   keeps its EVENT_OBJECT_FOCUS reactivation (WinEvent, out of
-#   context, Explorer/SearchApp only); removing DONTCARE must not
-#   remove that focus path.
+#   only, then GetActiveProfile verification.
+#
+#   Evidence update (CI run 51669814142, missing-en-us installer leg):
+#   removing DONTCARE entirely broke install provision --
+#   ChangeCurrentLanguage(0x0845) returned E_FAIL (current language
+#   stayed 0x0809) and ActivateProfile without DONTCARE then also
+#   returned E_FAIL, exactly the documented mismatch failure. The
+#   pre-removal build 43caeae passed this leg. DONTCARE therefore
+#   returns only as attempt 2, after the immediate attempt has
+#   demonstrably failed, on explicit-Bangla paths only; it is never
+#   added up front from the host LANGID alone, and GetActiveProfile
+#   verification still decides. Explorer rename/search keeps its
+#   EVENT_OBJECT_FOCUS reactivation (WinEvent, out of context,
+#   Explorer/SearchApp only).
 #
 # Source contract, not runtime proof: target-PID ActivateEx + exact
 # Unicode readback in Explorer rename/search, VS Code first key and
@@ -56,10 +66,12 @@ function(require_absent text needle label)
   endif()
 endfunction()
 
-# 1: the deferral flag is never OR-ed into activation flags, on any
-# path. (The explanatory header comment may still name it.)
-require_absent("${globals_text}" "flags |= TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE"
-               "explicit/watcher/focus activation must not defer with DONTCARE")
+# 1: the deferral flag is only the proven-failure fallback (attempt 2),
+# never the up-front cf3c27b experiment.
+require_contains("${globals_text}" "attemptActivation(1, false)"
+                 "immediate attempt must run without DONTCARE first")
+require_contains("${globals_text}" "attemptActivation(2, true)"
+                 "DONTCARE fallback must run only as attempt 2")
 require_absent("${globals_text}" "FORPROCESS|FORSESSION|DONTCARE (experiment)"
                "the cf3c27b DONTCARE experiment must stay reverted")
 
@@ -67,8 +79,8 @@ require_absent("${globals_text}" "FORPROCESS|FORSESSION|DONTCARE (experiment)"
 require_contains(
   "${globals_text}" "constexpr DWORD kActivateFlags = TF_IPPMF_FORPROCESS | TF_IPPMF_FORSESSION;"
   "activation flags must be FORPROCESS|FORSESSION only")
-require_contains("${globals_text}" "const DWORD flags = kActivateFlags;"
-                 "ActivateSubornoProfileAndVerify must use the base flags unchanged")
+require_contains("${globals_text}" "DWORD flags = kActivateFlags;"
+                 "ActivateSubornoProfileAndVerify must start from the base flags")
 
 # 3: language switch precedes ActivateProfile inside each attempt, so
 # a mismatch fails visibly instead of being marked for later.
@@ -81,7 +93,7 @@ if(lang_at EQUAL -1
     FATAL_ERROR "DONTCARE contract broken: ChangeCurrentLanguage must run before ActivateProfile")
 endif()
 
-# 4: Explorer/Search focus reactivation survives the DONTCARE removal:
+# 4: Explorer/Search focus reactivation survives:
 # out-of-context WinEvent focus hook, gated to explorer/SearchApp.
 require_contains("${main_text}" "EVENT_OBJECT_FOCUS"
                  "Explorer rename/search focus reactivation must remain")

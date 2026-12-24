@@ -42,15 +42,14 @@ constexpr GUID FamilyGuid(unsigned char tag) noexcept {
               .Data4 = {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, tag}};
 }
 
-// TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is deliberately never used:
+// TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is not in the base flags:
 // Microsoft documents that when the current input language does not match
 // the requested profile's LANGID (Suborno: 0x0845), that flag only marks
 // the profile for deferred activation when the input language later
-// changes -- it does not make the profile active now. Adding it on a
-// LANGID mismatch (the old code) therefore guaranteed the explicit
-// activation verified as still-US on an English-current thread (WordPad
-// CI leg, 2026-12-23). Mozc activates with FORPROCESS|FORSESSION only,
-// which switches the session input language to the profile's language;
+// changes -- and with the flag off, a mismatch fails the call outright.
+// It is therefore never added up front; ActivateSubornoProfileAndVerify
+// uses it only as the fallback after the immediate attempt has failed
+// (CI run 51669814142). Mozc activates with FORPROCESS|FORSESSION only;
 // GetActiveProfile verification below decides whether it happened.
 // Mozc sequence flags: ActivateProfile for this process and every thread
 // of the current desktop session.
@@ -1161,42 +1160,35 @@ HRESULT ChangeCurrentLanguageToSubornoImpl() noexcept {
 // GetActiveProfile verification is controller-thread evidence only --
 // target proof is the target process's ActivateEx + exact readback.
 HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
-  const LANGID currentLangId =
-      static_cast<LANGID>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) & 0xFFFF);
-  const DWORD flags = kActivateFlags;
-  if (currentLangId != TEXTSERVICE_LANGID) {
-    // LANGID mismatch is the normal explicit-activation case (English
-    // current, Bangla profile): log it, but never add
-    // TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE, which would only mark the
-    // profile for deferred activation on a later language switch
-    // instead of switching now (see the kActivateFlags comment). The
-    // cf3c27b experiment decided that flag from this host thread's
-    // LANGID before ChangeCurrentLanguage ran and without reading the
-    // target thread, so it leaked a deferral mark into every path --
-    // explicit select, foreground watcher, Explorer/Search focus
-    // reactivation -- while buying no success: GetActiveProfile
-    // verification below already reported a deferred attempt as
-    // failure, and the leftover mark could reactivate Suborno after a
-    // deliberate English choice. Explorer rename/search keeps its
-    // focus reactivation in the host; this function stays the one
-    // immediate FORPROCESS|FORSESSION activation for all paths.
-    std::array<wchar_t, 192> message{};
-    _snwprintf_s(message.data(), message.size(), _TRUNCATE,
-                 L"Suborno diagnostic: current input LANGID 0x%04X != profile LANGID "
-                 L"0x%04X; activating with FORPROCESS|FORSESSION only.\n",
-                 currentLangId, TEXTSERVICE_LANGID);
-    OutputDebugStringW(message.data());
-  }
-  // Every explicit attempt first switches the current input language
-  // to 0x0845, then activates the profile. A ChangeCurrentLanguage
-  // failure is logged (inside the helper) but does not short-circuit:
-  // ActivateProfile + GetActiveProfile verification below is the gate,
-  // so a language switch that already happened is never failed twice.
-  const auto attemptActivation = [manager](int attempt) noexcept {
+  // Attempt 1 is the immediate Mozc-style sequence: switch the calling
+  // thread to 0x0845, then ActivateProfile FORPROCESS|FORSESSION, then
+  // GetActiveProfile verification.
+  //
+  // Attempt 2 exists because attempt 1 is proven insufficient in the
+  // install-provision thread (CI run 51669814142, missing-en-us case):
+  // ChangeCurrentLanguage(0x0845) returned E_FAIL with the current
+  // language still 0x0809, and ActivateProfile without
+  // TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE then also returned E_FAIL --
+  // Microsoft documents that a current-language mismatch fails the
+  // call when the flag is off. The pre-batch build (43caeae), which
+  // added DONTCARE on mismatch, passed this exact installer leg, and
+  // the PC-verified build 63b3372 used it too. So DONTCARE is not
+  // added up front (the cf3c27b experiment leaked a deferral mark
+  // into every path based on the host thread's LANGID alone); it is
+  // the fallback after the immediate attempt has demonstrably failed,
+  // on paths that only run for an explicit Bangla choice (install
+  // provision, explicit Top Bar select, Bangla-mode watcher), never
+  // after a deliberate English choice. GetActiveProfile verification
+  // still decides success either way.
+  const auto attemptActivation = [manager](int attempt, bool dontCareCurrentLanguage) noexcept {
     const HRESULT languageHr = ChangeCurrentLanguageToSubornoImpl();
     if (FAILED(languageHr)) {
       OutputDebugStringW(L"Suborno diagnostic: ChangeCurrentLanguage(0x0845) failed; "
                          L"continuing to ActivateProfile, verification decides.\n");
+    }
+    DWORD flags = kActivateFlags;
+    if (dontCareCurrentLanguage) {
+      flags |= TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
     }
     const HRESULT hr =
         manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
@@ -1207,14 +1199,11 @@ HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) no
                     &activateHr, sizeof(activateHr));
     return hr;
   };
-  HRESULT hr = attemptActivation(1);
-  if (FAILED(hr)) {
-    return hr;
-  }
-  if (ActiveProfileIsSuborno(manager)) {
+  HRESULT hr = attemptActivation(1, false);
+  if (SUCCEEDED(hr) && ActiveProfileIsSuborno(manager)) {
     return S_OK;
   }
-  hr = attemptActivation(2);
+  hr = attemptActivation(2, true);
   if (FAILED(hr)) {
     return hr;
   }
