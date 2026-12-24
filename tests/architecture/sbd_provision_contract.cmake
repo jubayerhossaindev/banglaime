@@ -134,8 +134,16 @@ require_contains("${installer_text}" "procedure DeinitializeUninstall();"
                  "staged helper must be removed on uninstall abort paths too")
 
 # 4: indicator live refresh.
-require_contains("${cleanup_text}" "NotifyLangBarVisibility(TF_SFT_SHOWNORMAL)"
-                 "uninstall indicator restore must live-refresh the language bar")
+# Evidence update (CI 51672191838/51672827245/51673496725): the
+# ShowFloating notify in the uninstall restore flipped the final
+# state back to ShowStatus=3/SPI=False after the helper reported
+# success; the seeded-state leg proved registry ShowStatus + SPI
+# alone hold. Uninstall restore must therefore NOT notify, and must
+# convergence-verify both surfaces before dropping the saved state.
+require_absent("${cleanup_text}" "NotifyLangBarVisibility(TF_SFT_SHOWNORMAL)"
+               "uninstall indicator restore notify flips the restored state back to hidden")
+require_absent("${cleanup_text}" "NotifyLangBarVisibility(TF_SFT_DESKBAND)"
+               "uninstall indicator restore notify flips the restored state back to hidden")
 require_contains("${settings_text}" "NotifyLangBarVisibility(TF_SFT_DESKBAND)"
                  "Settings show path must live-refresh the docked language bar")
 require_contains(
