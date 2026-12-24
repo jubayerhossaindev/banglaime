@@ -1125,6 +1125,12 @@ HRESULT ChangeCurrentLanguageToSubornoImpl() noexcept {
   } else if (SUCCEEDED(hr)) {
     hr = E_UNEXPECTED;
   }
+  const DWORD languageHr = static_cast<DWORD>(hr);
+  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"ChangeLanguageLastHr", REG_DWORD,
+                  &languageHr, sizeof(languageHr));
+  const DWORD languageAfter = after;
+  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"ChangeLanguageAfter", REG_DWORD,
+                  &languageAfter, sizeof(languageAfter));
   std::array<wchar_t, 320> message{};
   _snwprintf_s(message.data(), message.size(), _TRUNCATE,
                L"Suborno P0DIAG ChangeCurrentLanguage langid=0x%04X hr=0x%08lX "
@@ -1196,6 +1202,9 @@ HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) no
         manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
                                  GuidProfileSuborno, nullptr, flags);
     LogActivateProfileCall(flags, hr, attempt);
+    const DWORD activateHr = static_cast<DWORD>(hr);
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"ActivateProfileLastHr", REG_DWORD,
+                    &activateHr, sizeof(activateHr));
     return hr;
   };
   HRESULT hr = attemptActivation(1);

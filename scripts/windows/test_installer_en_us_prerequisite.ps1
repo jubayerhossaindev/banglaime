@@ -73,7 +73,8 @@ function Invoke-InstallWithoutPrerequisiteCase([string]$caseName) {
     # default-TIP step code and the provision HRESULT in HKCU; without
     # these the installer log only shows exit 1.
     foreach ($diagName in @("DefaultTipLastResult", "ProvisionInputLastHr",
-                            "DefaultTipConfigured")) {
+                            "DefaultTipConfigured", "ChangeLanguageLastHr",
+                            "ChangeLanguageAfter", "ActivateProfileLastHr")) {
       $diag = Get-RegistryValueState "Software\Suborno" $diagName
       Write-Host "[DIAG] $diagName exists=$($diag.Exists) value=$($diag.Value)"
     }
