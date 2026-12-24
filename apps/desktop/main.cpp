@@ -55,6 +55,7 @@ using suborno::tsf::SettingsStore;
 constexpr UINT WM_TRAY_ICON = WM_APP + 101;
 constexpr UINT WM_FOREGROUND_CHANGED = WM_APP + 102;
 constexpr UINT_PTR kForegroundRetryTimerId = 0x5B01;
+constexpr UINT_PTR kDeliberateEnglishTimerId = 0x5B02;
 // Bounded retry chain after a foreground change: a fresh app's TSF
 // thread can take longer than one 500 ms retry to exist (CI flake:
 // VS Code Khipro typed Roman after Top Bar select while the same
@@ -199,6 +200,10 @@ public:
     }
 
     wmSettingsChanged_ = RegisterWindowMessageW(SUBORNO_SYNC_MSG_NAME);
+    // Win+Space commit may produce no foreground event for the app the
+    // user returns to (switcher UI is transient), so poll the foreground
+    // HKL transition once a second; cheap and no keyboard hook.
+    SetTimer(hwndHost_, kDeliberateEnglishTimerId, 1000, nullptr);
 
     nid_.cbSize = sizeof(NOTIFYICONDATAW);
     nid_.hWnd = hwndHost_;
@@ -945,6 +950,35 @@ private:
                    isFocus ? 1 : 0);
   }
 
+  void CheckDeliberateEnglishChoice() {
+    const HWND foreground = GetForegroundWindow();
+    if (!foreground) {
+      return;
+    }
+    DWORD processId = 0;
+    const DWORD threadId = GetWindowThreadProcessId(foreground, &processId);
+    if (threadId == 0) {
+      return;
+    }
+    const SettingsState persisted = SettingsStore::Load();
+    if (!persisted.imeEnabled) {
+      return;
+    }
+    const LANGID langId = LOWORD(reinterpret_cast<uintptr_t>(GetKeyboardLayout(threadId)));
+    if (langId == TEXTSERVICE_LANGID) {
+      banglaObservedWindows_[foreground] = true;
+    } else if (banglaObservedWindows_.contains(foreground)) {
+      banglaObservedWindows_.erase(foreground);
+      settings_ = persisted;
+      settings_.imeEnabled = false;
+      if (SettingsStore::Save(settings_)) {
+        SettingsStore::NotifySettingsChanged();
+      }
+      TraceWatcher(L"deliberate-english-timer", foreground, S_FALSE);
+      lastForeground_ = nullptr;
+    }
+  }
+
   void OnForegroundChanged(HWND foreground, bool isRetry = false) {
     if (!foreground) {
       return;
@@ -1108,6 +1142,10 @@ private:
         return 0;
       }
       self->OnForegroundChanged(target);
+      return 0;
+    }
+    if (msg == WM_TIMER && wParam == kDeliberateEnglishTimerId) {
+      self->CheckDeliberateEnglishChoice();
       return 0;
     }
     if (msg == WM_TIMER && wParam == kForegroundRetryTimerId) {
