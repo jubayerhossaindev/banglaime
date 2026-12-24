@@ -2619,12 +2619,17 @@ function Test-WindowsTerminal(
   foreach($p in @($SelectedProfiles) + @(Get-FullSentenceProfiles $SelectedProfiles)) {
     Write-TopbarProgress "Windows Terminal: starting layout $($p.Name)."
     $file=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".txt")
+    $readyFile=$file+".ready"
     if(Test-Path $file){Remove-Item -LiteralPath $file -Force}
+    if(Test-Path $readyFile){Remove-Item -LiteralPath $readyFile -Force}
     $consoleScript=Join-Path $env:RUNNER_TEMP ("Suborno-Terminal-"+[guid]::NewGuid().ToString("N")+".ps1")
     $scriptContent=@'
 Add-Type -TypeDefinition @"
 using System;
+using System.IO;
 using System.Text;
+using System.Diagnostics;
+using System.Threading;
 using System.Runtime.InteropServices;
 
 public static class SubornoTerminalUnicodeInput
@@ -2642,11 +2647,15 @@ public static class SubornoTerminalUnicodeInput
         out uint charactersRead,
         IntPtr control);
 
-    public static string ReadLine()
+    public static string ReadLine(string readyPath)
     {
         IntPtr input = GetStdHandle(StandardInputHandle);
         if (input == IntPtr.Zero || input == new IntPtr(-1))
             throw new InvalidOperationException("The Windows Terminal standard-input handle is invalid.");
+
+        string ready = "ready;pid=" + Process.GetCurrentProcess().Id +
+                       ";tid=" + Thread.CurrentThread.ManagedThreadId;
+        File.WriteAllText(readyPath, ready, new UTF8Encoding(false));
 
         StringBuilder buffer = new StringBuilder(4096);
         uint charactersRead;
@@ -2660,7 +2669,7 @@ public static class SubornoTerminalUnicodeInput
     }
 }
 "@
-$typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
+$typedLine = [SubornoTerminalUnicodeInput]::ReadLine($args[1])
 [IO.File]::WriteAllText($args[0], $typedLine, [Text.UTF8Encoding]::new($false))
 '@
     [IO.File]::WriteAllText($consoleScript,$scriptContent,[Text.UTF8Encoding]::new($true))
@@ -2673,7 +2682,7 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
       $existingWindowHandles[[string]$existingHandle.ToInt64()]=$true
     }
 
-    $arguments='-w new powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "'+$consoleScript+'" "'+$file+'"'
+    $arguments='-w new powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "'+$consoleScript+'" "'+$file+'" "'+$readyFile+'"'
     $windowHandle=[IntPtr]::Zero
     if(!$KeepCurrentProfile -and !$UseTopbar){Activate-Profile $p}
     $null=Start-Process -FilePath $TerminalExe -ArgumentList $arguments
@@ -2716,11 +2725,998 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
         Activate-Profile $p
         Write-Host "[CI-DIAG] Windows Terminal post-launch activator done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId"
       }
-      Write-TopbarProgress "Windows Terminal: $($p.Name) window focused; sending real keys."
-      Start-Sleep -Seconds 3
+      Write-TopbarProgress "Windows Terminal: $($p.Name) waiting for child ReadConsoleW readiness."
+      $readyDeadline=[DateTime]::UtcNow.AddSeconds(20)
+      do {
+        if(Test-Path -LiteralPath $readyFile){break}
+        if([SubornoPhysicalKeyboard]::GetForegroundProcessId() -ne $windowProcessId){
+          [SubornoPhysicalKeyboard]::Foreground($windowHandle)
+        }
+        Start-Sleep -Milliseconds 100
+      } while([DateTime]::UtcNow -lt $readyDeadline)
+      if(-not (Test-Path -LiteralPath $readyFile)){
+        throw "Windows Terminal $($p.Name): child ReadConsoleW-ready signal timed out; no keys were sent."
+      }
+      $readySignal=[IO.File]::ReadAllText($readyFile)
+      if($readySignal -notmatch '^ready;pid=\d+;tid=\d+
+      [SubornoPhysicalKeyboard]::Press(0x0D)
+      $until=[DateTime]::UtcNow.AddSeconds(15);$actual=$null
+      do {
+        if(Test-Path $file){$actual=[IO.File]::ReadAllText($file)}
+        if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){Start-Sleep -Milliseconds 250}
+      } while(($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()) -and [DateTime]::UtcNow -lt $until)
+      if($null -eq $actual -or $actual.TrimEnd() -cne $p.Expected.TrimEnd()){
+        $actualText = if($null -eq $actual){"<null>"}else{$actual.TrimEnd()}
+        $actualUnits = Format-TerminalUnicodeUnits $actualText
+        $expectedUnits = Format-TerminalUnicodeUnits $p.Expected.TrimEnd()
+        throw "Windows Terminal $($p.Name): expected '$($p.Expected.TrimEnd())' [$expectedUnits], got '$actualText' [$actualUnits]."
+      }
+      $report.Add("[PASS] Windows Terminal PowerShell input - $($p.Name) - $actual")
+      Write-TopbarProgress "Windows Terminal: PASS for $($p.Name)."
+      Write-Host "[PASS] Windows Terminal - $($p.Name)"
+    } finally {
+      $terminalWindowProcessId = $windowProcessId
+      $terminalProcessIsTestOwned =
+        $script:InitialWindowsTerminalProcessIds -notcontains $terminalWindowProcessId
+      Write-Host "[TERMINAL CLEANUP] Requesting close for test window HWND $($windowHandle.ToInt64()), PID $terminalWindowProcessId."
+      [SubornoPhysicalKeyboard]::CloseWindow($windowHandle)
+
+      $windowCloseDeadline = [DateTime]::UtcNow.AddSeconds(10)
+      while ([SubornoPhysicalKeyboard]::WindowExists($windowHandle) -and
+             [DateTime]::UtcNow -lt $windowCloseDeadline) {
+        Start-Sleep -Milliseconds 100
+      }
+      if ([SubornoPhysicalKeyboard]::WindowExists($windowHandle)) {
+        throw "The test-created Windows Terminal window did not close within 10 seconds (HWND $($windowHandle.ToInt64()), PID $terminalWindowProcessId)."
+      }
+      Write-Host "[TERMINAL CLEANUP] Test window HWND $($windowHandle.ToInt64()) has closed."
+
+      if ($terminalProcessIsTestOwned) {
+        $terminalProcess = Get-Process -Id $terminalWindowProcessId -ErrorAction SilentlyContinue
+        if ($terminalProcess -and -not $terminalProcess.WaitForExit(5000)) {
+          $otherWindowsForProcess = @(
+            [SubornoPhysicalKeyboard]::GetVisibleWindowsForProcess("WindowsTerminal") |
+              Where-Object {
+                [SubornoPhysicalKeyboard]::GetWindowProcessId($_) -eq $terminalWindowProcessId
+              }
+          )
+          if ($otherWindowsForProcess.Count -eq 0) {
+            Write-Warning "[TERMINAL CLEANUP] Test-owned WindowsTerminal.exe PID $terminalWindowProcessId remained alive without any visible windows; stopping only this process created after the test-start baseline."
+            Stop-Process -Id $terminalWindowProcessId -Force -ErrorAction Stop
+            $terminalProcess = Get-Process -Id $terminalWindowProcessId -ErrorAction SilentlyContinue
+            if ($terminalProcess) {
+              if (-not $terminalProcess.WaitForExit(5000)) {
+                throw "Test-owned WindowsTerminal.exe PID $terminalWindowProcessId did not exit after bounded cleanup."
+              }
+            }
+          } else {
+            throw "Test-owned WindowsTerminal.exe PID $terminalWindowProcessId still owns $($otherWindowsForProcess.Count) visible window(s); refusing to terminate a process with another window."
+          }
+        }
+        if (Get-Process -Id $terminalWindowProcessId -ErrorAction SilentlyContinue) {
+          throw "Test-owned WindowsTerminal.exe PID $terminalWindowProcessId remained alive after window cleanup."
+        }
+        Write-Host "[TERMINAL CLEANUP] Test-owned WindowsTerminal.exe PID $terminalWindowProcessId exited."
+      } else {
+        Write-Host "[TERMINAL CLEANUP] Preserved pre-existing Windows Terminal process PID $terminalWindowProcessId; only the test-created window was closed."
+      }
+    }
+  }
+  return "PASS"
+}
+
+
+function Test-PerAppForegroundActivation {
+  param([bool]$SessionRepair = $false)
+  # Session-activation isolation: ordinary layout selection, startup and
+  # foreground handling never run TF_IPPMF_FORSESSION, so the default-only
+  # leg proves persistent default-TIP configuration alone. The
+  # session-repair leg separately invokes the explicit global command
+  # --activate-suborno-whole-desktop (whole-desktop scope).
+  $legLabel = if($SessionRepair) { "session-repair" } else { "default-only" }
+  # Per-app regression: with Windows per-app-window input enabled
+  # (thread-local input settings), a newly opened app starts on the default
+  # input method. Suborno must activate its single profile in the app that
+  # comes to the foreground, so typing Bangla in a fresh Notepad works
+  # without re-selecting a layout, even though another app was foreground
+  # immediately before Notepad opened.
+  if(-not $UseTopbar) {
+    $report.Add("[BLOCKED] Per-app foreground activation requires the desktop host (-UseTopbar); activator-only mode has no foreground watcher.")
+    Write-Warning "BLOCKED: per-app foreground activation needs -UseTopbar."
+    return "BLOCKED"
+  }
+  $wordPadExe = Find-WordPadExe
+  $otherAppIsWordPad = [bool]$wordPadExe
+  if(-not $wordPadExe) {
+    # Server 2025 has no WordPad: use a second Notepad as the other
+    # foreground app so the per-app gate never silently skips.
+    $wordPadExe = Join-Path $env:WINDIR "System32\notepad.exe"
+  }
+  $avro = $profiles | Where-Object { $_.Name -eq "Avro Phonetic" } | Select-Object -First 1
+  $originalThreadLocal = $null
+  $wordPadLeaf = $null
+  $notepadLeaf = $null
+  try {
+    if(-not $SessionRepair) {
+      $report.Add("[PASS] Per-app default-only leg: no session activation in normal paths; only persistent default TIP configuration is under test.")
+    }
+    # Bangla mode on, Avro layout selected, before per-app mode is enabled:
+    # afterwards a read-only profile query from a new process would only
+    # describe that process thread, so layout selection must happen first.
+    Activate-Profile $avro
+    if($SessionRepair) {
+      # Explicit global recovery command only; layout selection above must
+      # not trigger TF_IPPMF_FORSESSION by itself.
+      $repair = Start-Process -FilePath $SubornoExePath -ArgumentList "--activate-suborno-whole-desktop" -Wait -PassThru
+      if($repair.ExitCode -ne 0) { throw "Explicit whole-desktop activation command failed with exit code $($repair.ExitCode)." }
+      $report.Add("[PASS] Session-repair leg: explicit --activate-suborno-whole-desktop global command succeeded.")
+    }
+    try {
+      $originalThreadLocal = [SubornoPhysicalKeyboard]::GetThreadLocalInputSettings()
+      [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings($true)
+      if(-not [SubornoPhysicalKeyboard]::GetThreadLocalInputSettings()) {
+        throw "SPI_SETTHREADLOCALINPUTSETTINGS did not enable per-app input."
+      }
+    } catch {
+      $report.Add("[BLOCKED] Per-app foreground activation: could not enable per-app input via SPI_SETTHREADLOCALINPUTSETTINGS: $($_.Exception.Message)")
+      Write-Warning "BLOCKED: per-app input could not be enabled: $($_.Exception.Message)"
+      return "BLOCKED"
+    }
+    $report.Add("[PASS] Per-app input enabled via SPI_SETTHREADLOCALINPUTSETTINGS (persisted in UserPreferencesMask).")
+
+    # Another app in the foreground first.
+    $wordPadFile = Join-Path $env:RUNNER_TEMP $(if($otherAppIsWordPad) { "Suborno-PerApp-Foreground.rtf" } else { "Suborno-PerApp-Foreground.txt" })
+    if($otherAppIsWordPad) {
+      [IO.File]::WriteAllText($wordPadFile, "{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs22 }", [Text.Encoding]::ASCII)
+    } else {
+      [IO.File]::WriteAllText($wordPadFile, "", [Text.UTF8Encoding]::new($false))
+    }
+    $wordPadLeaf = [IO.Path]::GetFileName($wordPadFile)
+    $startedAt = Get-Date
+    $null = Start-Process -FilePath $wordPadExe -ArgumentList ([char]34 + $wordPadFile + [char]34) -PassThru
+    $until = [DateTime]::UtcNow.AddSeconds(20); $wordPadWindow = $null
+    do {
+      $wordPadWindow = Get-Process $(if($otherAppIsWordPad) { "wordpad" } else { "notepad" }) -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.StartTime -ge $startedAt.AddSeconds(-2) -and ($otherAppIsWordPad -or $_.MainWindowTitle -like "*$wordPadLeaf*") } |
+        Sort-Object StartTime -Descending | Select-Object -First 1
+      if(-not $wordPadWindow) { Start-Sleep -Milliseconds 250 }
+    } while(-not $wordPadWindow -and [DateTime]::UtcNow -lt $until)
+    if(-not $wordPadWindow) { throw "Per-app regression: WordPad window was not found." }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($wordPadWindow.MainWindowHandle)
+    Start-Sleep -Milliseconds 500
+    if([SubornoPhysicalKeyboard]::GetForegroundProcessId() -ne $wordPadWindow.Id) {
+      throw "Per-app regression: WordPad did not become the foreground app before Notepad opened."
+    }
+    Write-TopbarProgress "Per-app regression: WordPad is foreground; opening a fresh Notepad without re-selecting a layout."
+
+    # Fresh Notepad: in per-app mode its thread starts on the default input
+    # method; foreground activation must bring the single Suborno profile in.
+    $notepadFile = Join-Path $env:RUNNER_TEMP "suborno-per-app-foreground.txt"
+    [IO.File]::WriteAllText($notepadFile, "", [Text.UTF8Encoding]::new($false))
+    $notepadLeaf = [IO.Path]::GetFileName($notepadFile)
+    $notepadExe = Join-Path $env:WINDIR "System32\notepad.exe"
+    $diagMark = 0
+    if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+      $diagMark = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue).Count
+    }
+    $watcherMark = 0
+    if($script:WatcherLogPath -and (Test-Path -LiteralPath $script:WatcherLogPath)) {
+      $watcherMark = @(Get-Content -LiteralPath $script:WatcherLogPath -ErrorAction SilentlyContinue).Count
+    }
+    Write-Host "[CI-DIAG] per-app fresh Notepad diagMark=$diagMark watcherMark=$watcherMark hostAlive=$([bool](Get-Process Suborno -ErrorAction SilentlyContinue))"
+    $null = Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $notepadFile + [char]34)
+    $until = [DateTime]::UtcNow.AddSeconds(20); $notepadWindow = $null
+    do {
+      $notepadWindow = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$notepadLeaf*" } |
+        Select-Object -First 1
+      if(-not $notepadWindow) { Start-Sleep -Milliseconds 250 }
+    } while(-not $notepadWindow -and [DateTime]::UtcNow -lt $until)
+    if(-not $notepadWindow) { throw "Per-app regression: Notepad window was not found." }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($notepadWindow.MainWindowHandle)
+    if([SubornoPhysicalKeyboard]::GetForegroundProcessId() -ne $notepadWindow.Id) {
+      throw "Per-app regression: Notepad did not become the foreground app."
+    }
+    # Give the foreground watcher time to activate the profile in this
+    # thread. A read-only profile query from this script process would only
+    # describe this process thread in per-app mode, so the proof is the
+    # typed Bengali text itself.
+    Start-Sleep -Seconds 3
+    Type-Text $avro.Input
+    [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
+    Start-Sleep -Milliseconds 500
+    $actual = [IO.File]::ReadAllText($notepadFile)
+    if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+      $newDiag = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue | Select-Object -Skip $diagMark)
+      Write-Host "[CI-DIAG] per-app fresh Notepad pid=$($notepadWindow.Id) newDiagLines=$($newDiag.Count)"
+      foreach($diagLine in $newDiag) { Write-Host "[CI-DIAG] per-app diag: $diagLine" }
+    }
+    if($script:WatcherLogPath -and (Test-Path -LiteralPath $script:WatcherLogPath)) {
+      $newWatcher = @(Get-Content -LiteralPath $script:WatcherLogPath -ErrorAction SilentlyContinue | Select-Object -Skip $watcherMark)
+      Write-Host "[CI-DIAG] per-app watcher newLines=$($newWatcher.Count)"
+      foreach($watcherLine in $newWatcher) { Write-Host "[CI-DIAG] per-app watcher: $watcherLine" }
+    }
+    if($actual.TrimEnd() -cne $avro.Expected.TrimEnd()) {
+      throw "Per-app foreground activation failed: fresh Notepad typed '$($actual.TrimEnd())' instead of Bengali '$($avro.Expected.TrimEnd())' without layout re-selection."
+    }
+    Assert-LayoutRegistry $avro
+    $report.Add("[PASS] Per-app foreground activation ($legLabel leg): other app foreground, then fresh Notepad typed exact Bengali (Avro) readback on the single Suborno profile without re-selecting a layout.")
+    Write-Host "[PASS] Per-app foreground activation typed Bengali in fresh Notepad."
+    return "PASS"
+  } finally {
+    if($notepadLeaf) {
+      Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowTitle -like "*$notepadLeaf*" } |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+    if($wordPadLeaf) {
+      Get-Process wordpad,notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowTitle -like "*$wordPadLeaf*" } |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+    if($null -ne $originalThreadLocal) {
+      try {
+        # Restore the runner's original per-app setting even after failure,
+        # and GET-read it back (SPI_GETTHREADLOCALINPUTSETTINGS = 0x104E).
+        [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings([bool]$originalThreadLocal)
+        if([SubornoPhysicalKeyboard]::GetThreadLocalInputSettings() -ne [bool]$originalThreadLocal) {
+          Write-Warning "Per-app input setting restore readback mismatch."
+        }
+      } catch {
+        Write-Warning "Could not restore the original per-app input setting: $($_.Exception.Message)"
+      }
+    }
+  }
+}
+
+function Test-DefaultTipMarkerUpgrade {
+  # Regression (real-PC failure): legacy DefaultTipConfigured=1 survived
+  # uninstall while the default was restored to US, so every later
+  # automatic startup respected the stale marker and fresh apps typed
+  # Roman. The marker now stores the app-version generation: a stale
+  # marker must repair the default once on host startup, while a
+  # deliberate user default change within the same version is respected.
+  if(-not $UseTopbar) { return "BLOCKED" }
+  if(-not ("SubornoDefaultTipProbe" -as [type])) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SubornoDefaultTipProbe {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct LayoutOrTipProfile {
+    public uint dwProfileType;
+    public ushort langid;
+    public Guid clsid;
+    public Guid guidProfile;
+    public Guid catid;
+    public uint dwSubstituteLayout;
+    public uint dwFlags;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szId;
+  }
+  [DllImport("input.dll", CharSet = CharSet.Unicode)]
+  static extern uint EnumEnabledLayoutOrTip(string a, string b, string c,
+      [Out] LayoutOrTipProfile[] profiles, uint count);
+  [DllImport("input.dll", CharSet = CharSet.Unicode)]
+  public static extern bool SetDefaultLayoutOrTip(string item, uint flags);
+  public static string DefaultItem() {
+    uint count = EnumEnabledLayoutOrTip(null, null, null, null, 0);
+    if (count == 0 || count > 256) return "";
+    var profiles = new LayoutOrTipProfile[count];
+    uint copied = EnumEnabledLayoutOrTip(null, null, null, profiles, count);
+    for (uint i = 0; i < copied && i < count; i++) {
+      var p = profiles[i];
+      if ((p.dwFlags & 0x1) != 0 && (p.dwFlags & 0x2) == 0) {
+        if (p.clsid != Guid.Empty) {
+          return string.Format("0x{0:X4}:{1}{2}", p.langid,
+              p.clsid.ToString("B").ToUpperInvariant(),
+              p.guidProfile.ToString("B").ToUpperInvariant());
+        }
+        // Keyboard layout: the KLID is in szId. dwSubstituteLayout is a
+        // TIP's substitute HKL and is 0 for a plain layout; formatting
+        // it here reported the US default as 0x0409:0x00000000 and
+        // failed leg 2 even though the user choice was respected.
+        uint klid;
+        string szId = p.szId == null ? "" : p.szId.Trim();
+        int colon = szId.IndexOf(':');
+        if (colon >= 0) szId = szId.Substring(colon + 1);
+        if (szId.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+          szId = szId.Substring(2);
+        if (!uint.TryParse(szId,
+                System.Globalization.NumberStyles.HexNumber, null, out klid)
+            || klid == 0) {
+          return "0x" + p.langid.ToString("X4") + ":unparsable-szId-" + p.szId;
+        }
+        return string.Format("0x{0:X4}:0x{1:X8}", p.langid, klid);
+      }
+    }
+    return "";
+  }
+}
+'@
+  }
+  $subornoItem = "0x0845:" + $script:SubornoClsid + $script:SubornoProfileGuid
+  $usItem = "0x0409:0x00000409"
+  $key = "HKCU:\Software\Suborno"
+  # Leg 0: exact real-PC state (Windows 10): marker absent, previous
+  # configuration captured as US only, Suborno profile enabled, US still
+  # default. Host startup must repair the default and record step 0.
+  Stop-SubornoTopbarHost
+  if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
+    throw "Marker regression setup: could not set US layout as default (leg 0)."
+  }
+  Remove-ItemProperty -LiteralPath $key -Name "DefaultTipConfigured" -ErrorAction SilentlyContinue
+  Set-ItemProperty -LiteralPath $key -Name "PreviousInputConfiguration" -Value @($usItem) -Type MultiString
+  Set-ItemProperty -LiteralPath $key -Name "PreviousDefaultInputMethod" -Value $usItem -Type String
+  Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
+  Start-SubornoTopbarHost
+  $defaultLeg0 = $null
+  $leg0Until = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $defaultLeg0 = [SubornoDefaultTipProbe]::DefaultItem()
+    if($defaultLeg0 -ceq $subornoItem){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg0Until)
+  $stepLeg0 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+  if($defaultLeg0 -cne $subornoItem) {
+    throw "Marker regression leg 0: marker-absent PC state was not repaired on startup; default is '$defaultLeg0', expected exact '$subornoItem', DefaultTipLastResult=$stepLeg0."
+  }
+  if($stepLeg0 -ne 0) {
+    throw "Marker regression leg 0: DefaultTipLastResult=$stepLeg0, expected 0 after verified repair."
+  }
+  $report.Add("[PASS] Default-TIP PC state: marker absent + previous config US only + US default repaired to exact Suborno default on startup; step result 0.")
+  # Leg 1: stale legacy marker + US default (post-uninstall state), then a
+  # fresh host start (upgrade) must repair the default to exact Suborno.
+  Stop-SubornoTopbarHost
+  if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
+    throw "Marker regression setup: could not set US layout as default."
+  }
+  Set-ItemProperty -LiteralPath $key -Name "DefaultTipConfigured" -Value 1 -Type DWord
+  Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
+  Start-SubornoTopbarHost
+  $defaultAfterUpgrade = $null
+  $leg1Until = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $defaultAfterUpgrade = [SubornoDefaultTipProbe]::DefaultItem()
+    if($defaultAfterUpgrade -ceq $subornoItem){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg1Until)
+  if($defaultAfterUpgrade -cne $subornoItem) {
+    throw "Marker regression: stale DefaultTipConfigured=1 with US default was not repaired on upgrade startup; default is '$defaultAfterUpgrade', expected exact '$subornoItem'."
+  }
+  $markerAfterUpgrade = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipConfigured").DefaultTipConfigured
+  if($markerAfterUpgrade -eq 1) {
+    throw "Marker regression: DefaultTipConfigured was not rewritten to the current version generation after repair."
+  }
+  $report.Add("[PASS] Default-TIP marker upgrade: stale marker=1 + US default repaired to exact Suborno default on startup; marker rewritten to generation $markerAfterUpgrade.")
+  # Leg 2: same version, user deliberately chooses US default; automatic
+  # startup must respect it and not force Suborno back.
+  Stop-SubornoTopbarHost
+  if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
+    throw "Marker regression setup: could not set US layout as user-chosen default."
+  }
+  Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
+  Start-SubornoTopbarHost
+  $leg2Until = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $stepLeg2 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+    if($null -ne $stepLeg2){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg2Until)
+  if($null -eq $stepLeg2) {
+    throw "Marker regression leg 2: startup recorded no DefaultTipLastResult within 20 seconds; cannot prove the user choice was evaluated."
+  }
+  if($stepLeg2 -ne 4) {
+    throw "Marker regression leg 2: DefaultTipLastResult=$stepLeg2, expected 4 (MarkerRespected) when the same-version user default is evaluated on startup."
+  }
+  $defaultAfterUserChoice = [SubornoDefaultTipProbe]::DefaultItem()
+  if($defaultAfterUserChoice -cne $usItem) {
+    throw "Marker regression: same-version user default choice was overridden on startup; default is '$defaultAfterUserChoice', expected '$usItem'."
+  }
+  $report.Add("[PASS] Default-TIP marker same-version: deliberate user US default respected on startup (no forced repair).")
+  # Restore Suborno default via explicit layout selection for later steps.
+  $avro = $profiles | Where-Object { $_.Name -eq "Avro Phonetic" } | Select-Object -First 1
+  Activate-Profile $avro
+  $restored = $null
+  $cleanupUntil = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $restored = [SubornoDefaultTipProbe]::DefaultItem()
+    if($restored -ceq $subornoItem){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $cleanupUntil)
+  if($restored -cne $subornoItem) {
+    throw "Marker regression cleanup: explicit layout selection did not restore exact Suborno default; default is '$restored'."
+  }
+  # Leg 3: install-moment session activation, exactly once per version
+  # generation (Mozc enable -> default -> session activation). Simulate
+  # the install state: US default, stale configured marker, no session
+  # marker, and a Notepad window opened BEFORE the host starts. The first
+  # user-context host startup must bring that already-open window onto
+  # Suborno with no layout re-selection, proven by exact typed readback
+  # in the same window.
+  Stop-SubornoTopbarHost
+  if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
+    throw "Session activation setup: could not set US layout as default (leg 3)."
+  }
+  Set-ItemProperty -LiteralPath $key -Name "DefaultTipConfigured" -Value 1 -Type DWord
+  Remove-ItemProperty -LiteralPath $key -Name "SessionActivatedGeneration" -ErrorAction SilentlyContinue
+  Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
+  $sessionFile = Join-Path $env:RUNNER_TEMP "suborno-session-activation.txt"
+  [IO.File]::WriteAllText($sessionFile, "", [Text.UTF8Encoding]::new($false))
+  $sessionLeaf = [IO.Path]::GetFileName($sessionFile)
+  $notepadExe = Join-Path $env:WINDIR "System32\notepad.exe"
+  $null = Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $sessionFile + [char]34)
+  try {
+    $until = [DateTime]::UtcNow.AddSeconds(20); $sessionWindow = $null
+    do {
+      $sessionWindow = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$sessionLeaf*" } |
+        Select-Object -First 1
+      if(-not $sessionWindow) { Start-Sleep -Milliseconds 250 }
+    } while(-not $sessionWindow -and [DateTime]::UtcNow -lt $until)
+    if(-not $sessionWindow) { throw "Session activation leg 3: pre-open Notepad window was not found." }
+    Start-Sleep -Seconds 1
+    Start-SubornoTopbarHost
+    $sessionUntil = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+      $sessionMarker = (Get-ItemProperty -LiteralPath $key -Name "SessionActivatedGeneration" -ErrorAction SilentlyContinue).SessionActivatedGeneration
+      if($null -ne $sessionMarker){break}
+      Start-Sleep -Milliseconds 500
+    } while([DateTime]::UtcNow -lt $sessionUntil)
+    if($null -eq $sessionMarker) {
+      $stepSession = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+      throw "Session activation leg 3: SessionActivatedGeneration was not written within 20 seconds; DefaultTipLastResult=$stepSession."
+    }
+    $configuredGeneration = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipConfigured").DefaultTipConfigured
+    if($sessionMarker -ne $configuredGeneration) {
+      throw "Session activation leg 3: SessionActivatedGeneration=$sessionMarker does not match the version generation $configuredGeneration."
+    }
+    $stepSession = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+    if($stepSession -ne 0) {
+      throw "Session activation leg 3: DefaultTipLastResult=$stepSession, expected 0 after verified session activation."
+    }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($sessionWindow.MainWindowHandle)
+    # CI #1202: typed '' with only a fixed 500ms wait. Require the
+    # same foreground + target ActivateEx evidence before keys.
+    Wait-TargetBanglaReady $sessionWindow "Notepad" $null
+    Type-Text $avro.Input
+    [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
+    Start-Sleep -Milliseconds 500
+    $sessionActual = [IO.File]::ReadAllText($sessionFile)
+    if($sessionActual.TrimEnd() -cne $avro.Expected.TrimEnd()) {
+      throw "Session activation leg 3: Notepad opened before host startup typed '$($sessionActual.TrimEnd())' instead of exact Bengali '$($avro.Expected.TrimEnd())' without layout re-selection."
+    }
+    $report.Add("[PASS] Install session activation once: pre-open Notepad typed exact Bengali after first host startup, no layout re-selection; SessionActivatedGeneration=$sessionMarker, step result 0.")
+  } finally {
+    Get-Process notepad -ErrorAction SilentlyContinue |
+      Where-Object { $_.MainWindowTitle -like "*$sessionLeaf*" } |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+  # Leg 4: same version, user deliberately chooses US afterwards; a second
+  # host startup must not repeat session activation or override the choice.
+  Stop-SubornoTopbarHost
+  if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
+    throw "Session activation setup: could not set US layout as user-chosen default (leg 4)."
+  }
+  Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
+  Start-SubornoTopbarHost
+  $leg4Until = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $stepLeg4 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+    if($null -ne $stepLeg4){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg4Until)
+  if($stepLeg4 -ne 4) {
+    throw "Session activation leg 4: DefaultTipLastResult=$stepLeg4, expected 4 (MarkerRespected); second startup must not force Suborno back."
+  }
+  $defaultLeg4 = [SubornoDefaultTipProbe]::DefaultItem()
+  if($defaultLeg4 -cne $usItem) {
+    throw "Session activation leg 4: deliberate user US default was overridden on second startup; default is '$defaultLeg4', expected '$usItem'."
+  }
+  $report.Add("[PASS] Install session activation once only: same-version deliberate US choice respected on second startup (step 4, no repeated session activation).")
+  # Restore Suborno default via explicit layout selection for later steps.
+  Activate-Profile $avro
+  $restoredFinal = $null
+  $finalUntil = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $restoredFinal = [SubornoDefaultTipProbe]::DefaultItem()
+    if($restoredFinal -ceq $subornoItem){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $finalUntil)
+  if($restoredFinal -cne $subornoItem) {
+    throw "Session activation cleanup: explicit layout selection did not restore exact Suborno default; default is '$restoredFinal'."
+  }
+  # Leg 5: same-version reinstall re-arms activation even though the
+  # generation marker is already consumed (the real-PC regression:
+  # marker 0x10008, default verified, mode on, yet Explorer rename and
+  # text files typed Roman, and no later same-version setup retried
+  # because the marker matched). Simulate that state: marker present,
+  # Suborno default, a Notepad window opened while US owned its thread,
+  # then the installer pending request. First host startup must consume
+  # the request and pull the pre-open window onto Suborno, proven by
+  # exact typed readback with no layout re-selection.
+  Stop-SubornoTopbarHost
+  if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
+    throw "Session activation setup: could not set US layout as default (leg 5 pre-open window)."
+  }
+  $reinstallFile = Join-Path $env:RUNNER_TEMP "suborno-session-reinstall.txt"
+  [IO.File]::WriteAllText($reinstallFile, "", [Text.UTF8Encoding]::new($false))
+  $reinstallLeaf = [IO.Path]::GetFileName($reinstallFile)
+  $null = Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $reinstallFile + [char]34)
+  try {
+    $until5 = [DateTime]::UtcNow.AddSeconds(20); $reinstallWindow = $null
+    do {
+      $reinstallWindow = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$reinstallLeaf*" } |
+        Select-Object -First 1
+      if(-not $reinstallWindow) { Start-Sleep -Milliseconds 250 }
+    } while(-not $reinstallWindow -and [DateTime]::UtcNow -lt $until5)
+    if(-not $reinstallWindow) { throw "Session activation leg 5: pre-open Notepad window was not found." }
+    Start-Sleep -Seconds 1
+    if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($subornoItem, 0)) {
+      throw "Session activation setup: could not restore Suborno default (leg 5)."
+    }
+    $markerBeforeReinstall = (Get-ItemProperty -LiteralPath $key -Name "SessionActivatedGeneration" -ErrorAction SilentlyContinue).SessionActivatedGeneration
+    if($null -eq $markerBeforeReinstall) {
+      throw "Session activation leg 5: generation marker must already be consumed before the simulated reinstall."
+    }
+    Set-ItemProperty -LiteralPath $key -Name "InstallSessionActivationPending" -Value 1 -Type DWord
+    Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
+    Start-SubornoTopbarHost
+    $leg5Until = [DateTime]::UtcNow.AddSeconds(20); $pendingAfter = 1
+    do {
+      $pendingAfter = (Get-ItemProperty -LiteralPath $key -Name "InstallSessionActivationPending" -ErrorAction SilentlyContinue).InstallSessionActivationPending
+      if($null -eq $pendingAfter){break}
+      Start-Sleep -Milliseconds 500
+    } while([DateTime]::UtcNow -lt $leg5Until)
+    if($null -ne $pendingAfter) {
+      $stepLeg5 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+      throw "Session activation leg 5: install pending request was not consumed within 20 seconds despite consumed generation marker; DefaultTipLastResult=$stepLeg5."
+    }
+    $stepLeg5 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+    if($stepLeg5 -ne 0) {
+      throw "Session activation leg 5: DefaultTipLastResult=$stepLeg5, expected 0 after reinstall session activation."
+    }
+    [SubornoPhysicalKeyboard]::ClickClientCenter($reinstallWindow.MainWindowHandle)
+    Start-Sleep -Milliseconds 500
+    Type-Text $avro.Input
+    [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
+    Start-Sleep -Milliseconds 500
+    $reinstallActual = [IO.File]::ReadAllText($reinstallFile)
+    if($reinstallActual.TrimEnd() -cne $avro.Expected.TrimEnd()) {
+      throw "Session activation leg 5: Notepad opened before simulated reinstall typed '$($reinstallActual.TrimEnd())' instead of exact Bengali '$($avro.Expected.TrimEnd())' without layout re-selection."
+    }
+    $report.Add("[PASS] Same-version reinstall session activation: consumed generation marker did not block the pending install request; pre-open Notepad typed exact Bengali, pending consumed, step result 0.")
+  } finally {
+    Get-Process notepad -ErrorAction SilentlyContinue |
+      Where-Object { $_.MainWindowTitle -like "*$reinstallLeaf*" } |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+  # Leg 6: after the reinstall activation, a deliberate US choice with
+  # no pending install request is respected again on ordinary startup.
+  Stop-SubornoTopbarHost
+  if(-not [SubornoDefaultTipProbe]::SetDefaultLayoutOrTip($usItem, 0)) {
+    throw "Session activation setup: could not set US layout as user-chosen default (leg 6)."
+  }
+  Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
+  Start-SubornoTopbarHost
+  $leg6Until = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $stepLeg6 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+    if($null -ne $stepLeg6){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg6Until)
+  if($stepLeg6 -ne 4) {
+    throw "Session activation leg 6: DefaultTipLastResult=$stepLeg6, expected 4 (MarkerRespected); ordinary startup after reinstall must not force Suborno back."
+  }
+  $defaultLeg6 = [SubornoDefaultTipProbe]::DefaultItem()
+  if($defaultLeg6 -cne $usItem) {
+    throw "Session activation leg 6: deliberate user US default was overridden on ordinary startup; default is '$defaultLeg6', expected '$usItem'."
+  }
+  $report.Add("[PASS] After reinstall activation: deliberate US choice respected on ordinary startup (step 4, no pending request, no repeated session activation).")
+  Activate-Profile $avro
+  $restoredLeg6 = $null
+  $leg6CleanupUntil = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $restoredLeg6 = [SubornoDefaultTipProbe]::DefaultItem()
+    if($restoredLeg6 -ceq $subornoItem){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg6CleanupUntil)
+  if($restoredLeg6 -cne $subornoItem) {
+    throw "Session activation leg 6 cleanup: explicit layout selection did not restore exact Suborno default; default is '$restoredLeg6'."
+  }
+  # Leg 7: real-PC mode trap. After restart the PC had StartAs=0
+  # (LastState), ImeEnabled=0, Top Bar Avro, Notepad Roman, and
+  # Ctrl+Alt+B did nothing because the TSF toggle only reaches threads
+  # where Suborno is already active. Host startup (install launch and
+  # autostart alike) must turn Bangla mode back ON by itself and
+  # persist ImeEnabled=1; the user does nothing.
+  Stop-SubornoTopbarHost
+  Set-ItemProperty -LiteralPath $key -Name "StartAs" -Value 0 -Type DWord
+  Set-ItemProperty -LiteralPath $key -Name "ImeEnabled" -Value 0 -Type DWord
+  Start-SubornoTopbarHost
+  $leg7Until = [DateTime]::UtcNow.AddSeconds(20); $imeLeg7 = 0
+  do {
+    $imeLeg7 = (Get-ItemProperty -LiteralPath $key -Name "ImeEnabled" -ErrorAction SilentlyContinue).ImeEnabled
+    if($imeLeg7 -eq 1){break}
+    Start-Sleep -Milliseconds 500
+  } while([DateTime]::UtcNow -lt $leg7Until)
+  if($imeLeg7 -ne 1) {
+    throw "Mode startup leg 7: ImeEnabled=$imeLeg7 after host startup with StartAs=0 and mode off, expected 1 (Bangla mode turns itself on at install/restart)."
+  }
+  $report.Add("[PASS] Mode startup: StartAs=0 + ImeEnabled=0 repaired to ImeEnabled=1 on host startup, no user action.")
+  # Leg 8: an explicit StartAs=English choice in Settings is respected;
+  # startup must not force Bangla mode on against it.
+  Stop-SubornoTopbarHost
+  Set-ItemProperty -LiteralPath $key -Name "StartAs" -Value 1 -Type DWord
+  Set-ItemProperty -LiteralPath $key -Name "ImeEnabled" -Value 0 -Type DWord
+  Start-SubornoTopbarHost
+  Start-Sleep -Seconds 3
+  $imeLeg8 = (Get-ItemProperty -LiteralPath $key -Name "ImeEnabled" -ErrorAction SilentlyContinue).ImeEnabled
+  if($imeLeg8 -ne 0) {
+    throw "Mode startup leg 8: ImeEnabled=$imeLeg8 with explicit StartAs=English, expected 0 (explicit English start respected)."
+  }
+  $report.Add("[PASS] Mode startup: explicit StartAs=English respected, ImeEnabled stays 0 on host startup.")
+  # Restore the normal Bangla-on state for later steps.
+  Stop-SubornoTopbarHost
+  Set-ItemProperty -LiteralPath $key -Name "StartAs" -Value 0 -Type DWord
+  Set-ItemProperty -LiteralPath $key -Name "ImeEnabled" -Value 1 -Type DWord
+  Start-SubornoTopbarHost
+  Activate-Profile $avro
+  # Leg 9 (P0 acceptance): existing Notepad instance, Suborno selected,
+  # Bangla mode on, exact full sentence, no restart, no reopen, no manual
+  # input-method change during typing. The opt-in TSF diagnostic log must
+  # prove every stage INSIDE the Notepad process (pid match): active
+  # profile, g_isImeEnabled, compartment values, OnTestKeyDown/OnKeyDown
+  # eaten with classify reason, engine processed, composition, commit.
+  # Registry markers alone are not acceptance; exact Unicode readback is.
+  $p0File = Join-Path $env:RUNNER_TEMP "suborno-p0-existing-notepad.txt"
+  [IO.File]::WriteAllText($p0File, "", [Text.UTF8Encoding]::new($false))
+  $p0Leaf = [IO.Path]::GetFileName($p0File)
+  $p0Diag = Join-Path $env:RUNNER_TEMP "suborno-p0-tsf-diagnostics.log"
+  Remove-Item -LiteralPath $p0Diag -Force -ErrorAction SilentlyContinue
+  $env:SUBORNO_TSF_DIAGNOSTICS = $p0Diag
+  $null = Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $p0File + [char]34)
+  try {
+    $p0Until = [DateTime]::UtcNow.AddSeconds(20); $p0Window = $null
+    do {
+      $p0Window = Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$p0Leaf*" } |
+        Select-Object -First 1
+      if(-not $p0Window) { Start-Sleep -Milliseconds 250 }
+    } while(-not $p0Window -and [DateTime]::UtcNow -lt $p0Until)
+    if(-not $p0Window) { throw "P0 leg 9: existing Notepad window was not found." }
+    Start-Sleep -Seconds 1
+    [SubornoPhysicalKeyboard]::ClickClientCenter($p0Window.MainWindowHandle)
+    Start-Sleep -Milliseconds 500
+    Type-Text $script:FullSentenceInput
+    [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
+    Start-Sleep -Milliseconds 500
+    $p0Actual = [IO.File]::ReadAllText($p0File)
+    $p0Lines = @()
+    if(Test-Path -LiteralPath $p0Diag) {
+      $p0Lines = @(Get-Content -LiteralPath $p0Diag -ErrorAction SilentlyContinue |
+        Where-Object { $_ -like "*pid=$($p0Window.Id) *" })
+      $p0Lines | Select-Object -Last 60 | ForEach-Object { Write-Host "[P0-TSF-DIAG] $_" }
+    }
+    if($p0Actual.TrimEnd() -cne $script:FullSentenceExpected.TrimEnd()) {
+      throw "P0 leg 9: existing Notepad typed '$($p0Actual.TrimEnd())' instead of exact Bengali '$($script:FullSentenceExpected.TrimEnd())'; stage log lines for pid=$($p0Window.Id): $($p0Lines.Count). See [P0-TSF-DIAG] lines for the failing stage."
+    }
+    foreach($stage in @("stage1-3","stage4-5 OnTestKeyDown eaten","stage4-5 OnKeyDown eaten","stage7 engine-processed","stage8 composition","stage8 commit")) {
+      if(-not ($p0Lines | Where-Object { $_ -like "*$stage*" } | Select-Object -First 1)) {
+        throw "P0 leg 9: diagnostic stage '$stage' missing inside Notepad pid=$($p0Window.Id); exact text passed but target-thread stage evidence is incomplete."
+      }
+    }
+    if($p0Lines | Where-Object { $_ -like "*REJECTED*ime-mode-off*" } | Select-Object -First 1) {
+      throw "P0 leg 9: a key was rejected with reason ime-mode-off inside Notepad pid=$($p0Window.Id) although Bangla mode was on."
+    }
+    $report.Add("[PASS] P0 existing-Notepad acceptance: exact full Bengali sentence without restart/reopen/manual switch; all 8 diagnostic stages proven inside Notepad pid=$($p0Window.Id).")
+  } finally {
+    Remove-Item Env:SUBORNO_TSF_DIAGNOSTICS -ErrorAction SilentlyContinue
+    Get-Process notepad -ErrorAction SilentlyContinue |
+      Where-Object { $_.MainWindowTitle -like "*$p0Leaf*" } |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+  return "PASS"
+}
+
+function Find-WordExe {
+  $pf86=[Environment]::GetFolderPath("ProgramFilesX86")
+  $paths=@(
+    (Join-Path $env:ProgramFiles "Microsoft Office\root\Office16\WINWORD.EXE"),
+    (Join-Path $pf86 "Microsoft Office\root\Office16\WINWORD.EXE"),
+    (Join-Path $env:ProgramFiles "Microsoft Office\Office16\WINWORD.EXE"),
+    (Join-Path $pf86 "Microsoft Office\Office16\WINWORD.EXE")
+  )
+  foreach($p in $paths){if($p -and (Test-Path $p)){return $p}}
+  $cmd=Get-Command winword.exe -ErrorAction SilentlyContinue
+  if($cmd){return $cmd.Source}
+  return $null
+}
+function Test-Word([string]$wordExe) {
+  if(!$wordExe){
+    $report.Add("[BLOCKED] Microsoft Word Desktop - WINWORD.EXE not installed on GitHub-hosted runner.")
+    Write-Warning "BLOCKED: Microsoft Word Desktop is not installed on this runner."
+    return "BLOCKED"
+  }
+  $word=$null
+  try {
+    $word=New-Object -ComObject Word.Application
+    $word.Visible=$true;$word.DisplayAlerts=0
+    foreach($p in @($profiles) + @(Get-FullSentenceProfiles $profiles)) {
+      $doc=$word.Documents.Add()
+      Activate-Profile $p
+      $selection=$word.Selection
+      $selection.SetRange(0,0)
+      [SubornoPhysicalKeyboard]::Foreground([IntPtr]$word.ActiveWindow.Hwnd)
+      Start-Sleep -Milliseconds 200
+      [SubornoPhysicalKeyboard]::Type($p.Input,$hkl)
+      Start-Sleep -Milliseconds 400
+      $actual=([string]$doc.Content.Text).TrimEnd([char]13,[char]7)
+      Assert-ExactTypedText "Word $($p.Name)" $p.Expected $actual
+      $docx=Join-Path $env:RUNNER_TEMP ("Suborno-Word-"+($p.Name -replace '[^A-Za-z0-9]+','-')+".docx")
+      $doc.SaveAs2($docx,16)
+      if(!(Test-Path $docx)){throw "Word failed to save $docx"}
+      $report.Add("[PASS] Microsoft Word Desktop - $($p.Name) - saved .docx")
+      Write-Host "[PASS] Microsoft Word Desktop - $($p.Name)"
+      $doc.Close($false)
+      [void][Runtime.InteropServices.Marshal]::ReleaseComObject($doc)
+    }
+    return "PASS"
+  } finally {
+    if($word){try{$word.Quit($false)}catch{};[void][Runtime.InteropServices.Marshal]::ReleaseComObject($word)}
+    [GC]::Collect();[GC]::WaitForPendingFinalizers()
+  }
+}
+
+try {
+  Assert-SingleProfileRegistration
+  Set-SubornoDefaultInputOverride
+  # CI only: the language list and override above take effect at next
+  # sign-in; the running session still starts new apps in en-US (#1172,
+  # WordPad HKL 0x0409, DLL never loaded).
+  if($env:GITHUB_ACTIONS -eq 'true') {
+    Write-Host "[CI-DIAG] session default input language: $([SubornoPhysicalKeyboard]::SetSessionDefaultBangla())"
+  }
+  if($UseTopbar) {
+    # Reproduce the real regression precondition: an English-startup user with
+    # the TSF keyboard closed must be able to choose a layout and type Bangla
+    # through the physical Top Bar without toggling IME separately.
+    $settingsRegistryPath="HKCU:\Software\Suborno"
+    New-Item -Path $settingsRegistryPath -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
+    # Start on Avro (3), then the first physical Top Bar selection is Borno (1).
+    # This guarantees a real layout transition while the persisted mode is closed.
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 3 -Force|Out-Null
+    $disabledSettings=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs,ImeEnabled,CurrentLayout -ErrorAction Stop
+    if([int]$disabledSettings.StartAs -ne 1 -or [int]$disabledSettings.ImeEnabled -ne 0 -or
+       [int]$disabledSettings.CurrentLayout -ne 3){
+      throw "Unable to establish the English-startup / IME-disabled / Avro-layout regression precondition."
+    }
+    $report.Add("[PASS] Regression precondition established: StartAs=English, ImeEnabled=0, active starting layout=Avro.")
+    Write-TopbarProgress "Confirmed English startup with IME disabled; selecting a layout must enable Bangla before first key."
+    Write-TopbarProgress "Starting the fresh installed Top Bar application host."
+    Start-SubornoTopbarHost
+    Assert-ActivationHostAlive
+    Assert-LanguageBarHiddenDefault
+    Write-TopbarProgress "Top Bar host is alive; beginning five-app physical click sequence."
+  }
+  if($UseTopbar) {
+    $topbarProfiles = @($profiles)
+    if($topbarProfiles.Count -ne 5 -or @($topbarProfiles | Where-Object { $_.Guid -cne $script:SubornoProfileGuid }).Count -ne 0) {
+      throw "Top Bar E2E requires all five layouts on the single Suborno TSF profile."
+    }
+
+    Write-TopbarProgress "App sequence 1/5: Notepad across all five layouts."
+    Write-Host "[TOPBAR E2E] 1/5: real Top Bar click -> Notepad typing."
+    Test-Notepad -SelectedProfiles $topbarProfiles
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-TopbarProgress "App sequence 2/5: Chrome across all five layouts."
+    Write-Host "[TOPBAR E2E] 2/5: real Top Bar click -> Chrome input/textarea typing."
+    Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9525 -SelectedProfiles $topbarProfiles
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-TopbarProgress "App sequence 3/5: Edge across all five layouts."
+    Write-Host "[TOPBAR E2E] 3/5: real Top Bar click -> Edge input/textarea typing."
+    Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9526 -SelectedProfiles $topbarProfiles
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-TopbarProgress "App sequence 4/5: VS Code across all five layouts."
+    Write-Host "[TOPBAR E2E] 4/5: real Top Bar click -> VS Code TXT typing."
+    $codeExe = Find-VSCodeExe
+    if(-not $codeExe) { throw "VS Code Code.exe is unavailable for Top Bar E2E." }
+    Test-VSCode -CodeExe $codeExe -SelectedProfiles $topbarProfiles
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+
+    Write-TopbarProgress "App sequence 5/5: Windows Terminal across all five layouts."
+    Write-Host "[TOPBAR E2E] 5/5: real Top Bar click -> Windows Terminal PowerShell input."
+    $terminalExe = Find-WindowsTerminalExe
+    if(-not $terminalExe) { throw "Windows Terminal wt.exe is unavailable for Top Bar E2E." }
+    $terminalStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles $topbarProfiles
+    if($terminalStatus -ne "PASS") { throw "Windows Terminal Top Bar typing returned $terminalStatus." }
+    $report.Add("[PASS] Top Bar click-to-real-typing completed through all five layouts in Notepad, Chrome, Edge, VS Code and Windows Terminal.")
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Write-TopbarProgress "Per-app foreground activation regression."
+    $perAppStatus = Test-PerAppForegroundActivation -SessionRepair $false
+    if($perAppStatus -eq "PASS") { $perAppStatus = Test-PerAppForegroundActivation -SessionRepair $true }
+    if($perAppStatus -eq "BLOCKED") {
+      # BLOCKED is not acceptance PASS: the per-app regression is a
+      # required gate on this path, so a blocked leg fails the run.
+      throw "Per-app foreground activation is BLOCKED on this runner; acceptance requires PASS with exact readback. See report."
+    } elseif($perAppStatus -ne "PASS") {
+      throw "Per-app foreground activation returned $perAppStatus."
+    }
+    Write-TopbarProgress "Default-TIP marker upgrade regression."
+    $markerStatus = Test-DefaultTipMarkerUpgrade
+    if($markerStatus -ne "PASS") { throw "Default-TIP marker upgrade regression returned $markerStatus." }
+    Assert-SingleProfileRegistration
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    $report.Add("[BLOCKED] Firefox full-sentence - test removed by user decision; Chrome and Edge provide browser typing proof.")
+    $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Write-TopbarProgress "All five applications and all five layouts passed. Stopping Top Bar host."
+    Stop-SubornoTopbarHost
+    Write-TopbarProgress "Top Bar host cleanup completed."
+    Write-Host "PASS: physical Top Bar click -> all five layouts on the single Suborno TSF profile -> verified Bengali Unicode typing in all five desktop applications, plus per-app foreground activation."
+    exit 0
+  }
+
+  Assert-LanguageBarHiddenDefault -AllowAbsent
+  $null = Test-PerAppForegroundActivation -SessionRepair $false
+  $null = Test-PerAppForegroundActivation -SessionRepair $true
+  if($OnlyWordPad) {
+    $wordPadStatus=Test-WordPad (Find-WordPadExe)
+    if($wordPadStatus -ne "PASS"){throw "WordPad is not available or its real-keyboard typing test did not pass."}
+    $report.Add("WordPad: PASS")
+    $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Stop-ActivationHost
+    Stop-SubornoTopbarHost
+    Write-Host "PASS: WordPad accepted real keyboard input for all selected Suborno layouts."
+    exit 0
+  }
+  Test-Notepad
+  Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9515
+  Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9516
+
+  $codeExe=Find-VSCodeExe
+  $terminalExe=Find-WindowsTerminalExe
+  $codeStatus=Test-VSCode -CodeExe $codeExe
+
+  # Prove the real-use contract with the real Suborno.exe host: one
+  # physical Top Bar Avro select in the first Notepad, then VS Code,
+  # Chrome, Edge and Windows Terminal with no re-select and no test
+  # activator. The product foreground watcher must hidden-activate
+  # each newly foreground app while Bangla mode is on. Exact readback
+  # in every app and Notepad target-thread ActivateEx evidence remain
+  # the gates; the select count proves exactly one user selection.
+  $sessionStatus="FAIL"
+  $sessionProfile=$profiles | Where-Object {$_.Name -eq "Avro Phonetic"} | Select-Object -First 1
+  if(!$sessionProfile){throw "Avro layout is missing from the E2E layout table."}
+  $sessionOriginalThreadLocal=[SubornoPhysicalKeyboard]::GetThreadLocalInputSettings()
+  Write-Host "[CI-DIAG] session scope before threadLocal=$sessionOriginalThreadLocal"
+  [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings($false)
+  Write-Host "[CI-DIAG] session scope after threadLocal=$([SubornoPhysicalKeyboard]::GetThreadLocalInputSettings())"
+  try {
+    Stop-ActivationHost
+    if([string]::IsNullOrWhiteSpace($SubornoExePath)){
+      $inproc = "Registry::HKEY_CLASSES_ROOT\CLSID\$script:SubornoClsid\InProcServer32"
+      $dllPath = (Get-Item -LiteralPath $inproc -ErrorAction Stop).GetValue("")
+      $candidate = Join-Path (Split-Path -Parent $dllPath) "Suborno.exe"
+      if(!(Test-Path -LiteralPath $candidate)){throw "Installed Suborno.exe not found next to DLL: $candidate"}
+      $script:SubornoExePathResolved = $candidate
+    } else { $script:SubornoExePathResolved = $SubornoExePath }
+    Set-Variable -Name profileVerifier -Scope Script -Value $activator
+    # Start English/mode-off on Borno so the single Avro Top Bar select
+    # is a real transition and the watcher must not activate before it.
+    $settingsRegistryPath="HKCU:\Software\Suborno"
+    New-Item -Path $settingsRegistryPath -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 1 -Force|Out-Null
+    $script:RealHostSession = $true
+    Start-SubornoTopbarHost
+    Assert-ActivationHostAlive
+    Write-Host "[CI-DIAG] real-host session: hostPid=$($script:SubornoTopbarProcess.Id) exe=$script:SubornoExePathResolved mode=off layout=Borno"
+    $sessionActivationCount = $script:ProfileActivationCount
+    Test-Notepad -SelectedProfiles @($sessionProfile) -KeepCurrentProfile -SessionFirstActivation
+    $sessionProfileGuid = $script:LastActivatedProfileGuid
+    Assert-ActivationHostAlive
+    Test-VSCode -CodeExe $codeExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9517 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9518 -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    $terminalSessionStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
+    Assert-ActivationHostAlive
+    if($terminalSessionStatus -ne "PASS"){throw "Windows Terminal session-wide typing returned $terminalSessionStatus."}
+    Test-WinSpaceEnglishChoice
+    Assert-ActivationHostAlive
+    if($script:ProfileActivationCount -ne ($sessionActivationCount + 1)){
+      throw "The real-host session test must select Avro exactly once and never re-select while switching applications (select count changed from $sessionActivationCount to $script:ProfileActivationCount)."
+    }
+    if($script:LastActivatedProfileGuid -cne $sessionProfileGuid){
+      throw "The session test changed the single TSF profile GUID during application switching."
+    }
+    $sessionStatus="PASS"
+    $report.Add("[PASS] Real Suborno.exe host: one Top Bar Avro select retained across Notepad -> VS Code -> Chrome -> Edge -> Windows Terminal; select count $sessionActivationCount -> $script:ProfileActivationCount (exactly one), foreground watcher activation per app.")
+  } catch {
+    Dump-WinSpaceDiagnostics "session leg failed"
+    $sessionFailure = $_.Exception.Message
+    $report.Add("[FAIL] Session-wide cross-app layout retention: $sessionFailure")
+    Write-Warning "Session-wide cross-app layout retention failed: $sessionFailure"
+  } finally {
+    try { Stop-SubornoTopbarHost } finally { $script:RealHostSession = $false }
+    [SubornoPhysicalKeyboard]::SetThreadLocalInputSettings([bool]$sessionOriginalThreadLocal)
+    Write-Host "[CI-DIAG] session scope restored threadLocal=$([SubornoPhysicalKeyboard]::GetThreadLocalInputSettings())"
+  }
+
+  $terminalStatus="FAIL"
+  try {
+    $terminalStatus=Test-WindowsTerminal -TerminalExe $terminalExe
+  } catch {
+    $terminalStatus="FAIL"
+    $terminalFailure = $_.Exception.Message
+    $report.Add("[FAIL] Windows Terminal five-layout typing: $terminalFailure")
+    Write-Warning "Windows Terminal five-layout typing failed: $terminalFailure"
+  }
+
+  $wordPadStatus=Test-WordPad (Find-WordPadExe)
+  $wordStatus=Test-Word (Find-WordExe)
+  $report.Add("Notepad: PASS");$report.Add("Chrome: PASS");$report.Add("Edge: PASS");$report.Add("VS Code: $codeStatus");$report.Add("Windows Terminal: $terminalStatus");$report.Add("WordPad: $wordPadStatus");$report.Add("Word Desktop: $wordStatus");$report.Add("[BLOCKED] Firefox full-sentence - test removed by user decision; Chrome and Edge provide browser typing proof.")
+  $report.Add("Session-wide layout after one Top Bar select: $sessionStatus")
+  if($terminalStatus -eq "PASS" -and $sessionStatus -eq "PASS"){
+    $report.Add("Overall: PASS - Notepad, Chrome, Edge, VS Code and Windows Terminal; session-wide layout retention PASS; Word Desktop: $wordStatus")
+    Write-Host "PASS: Notepad, Chrome, Edge, VS Code and Windows Terminal typed successfully."
+  } else {
+    $report.Add("Overall: FAIL - Windows Terminal or cross-app session retention did not pass.")
+  }
+  if($terminalStatus -ne "PASS" -or $sessionStatus -ne "PASS"){
+    $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    throw "Windows Terminal typing or session-wide cross-app layout retention failed. sessionStatus=$sessionStatus sessionFailure='$sessionFailure' terminalStatus=$terminalStatus terminalFailure='$terminalFailure'"
+  }
+  if($wordStatus -ne "PASS"){Write-Warning "BLOCKED: Microsoft Word Desktop is unavailable; a runner with Office is required for that test."}
+  if($UseTopbar) {
+    $report.Add("[PASS] Top Bar click-to-real-typing completed through Notepad, Chrome, Edge, VS Code and Windows Terminal.")
+  }
+  $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+} catch {
+  Stop-ActivationHost
+  Stop-SubornoTopbarHost
+  $report.Add("[FAIL] $($_.Exception.Message)")
+  Write-Host "::error::DESKTOP-TYPING-FAIL: $($_.Exception.Message)"
+  Write-Host "ScriptStackTrace: $($_.ScriptStackTrace)"
+  $report.Add("[FAIL] ScriptStackTrace: $($_.ScriptStackTrace)")
+  if($UseTopbar){Write-TopbarProgress "FAIL: $($_.Exception.Message)"}
+  $report|Set-Content -LiteralPath $ReportPath -Encoding UTF8
+  Write-Error $_
+  exit 1
+}
+
+Stop-ActivationHost
+Stop-SubornoTopbarHost
+){
+        throw "Windows Terminal $($p.Name): invalid console-ready signal '$readySignal'; no keys were sent."
+      }
+      $foregroundPid=[SubornoPhysicalKeyboard]::GetForegroundProcessId()
+      if($foregroundPid -ne $windowProcessId){
+        [SubornoPhysicalKeyboard]::Foreground($windowHandle)
+        Start-Sleep -Milliseconds 150
+        $foregroundPid=[SubornoPhysicalKeyboard]::GetForegroundProcessId()
+      }
+      if($foregroundPid -ne $windowProcessId){
+        throw "Windows Terminal $($p.Name): console ready but Terminal window is not foreground; no keys were sent."
+      }
+      Write-Host "[CI-DIAG] Windows Terminal console ready: $readySignal; foreground PID=$foregroundPid"
+      Start-Sleep -Milliseconds 200
       if($script:RealHostSession){
         $wtEvidence = Test-TargetActivateExEvidence ([pscustomobject]@{Id=$windowProcessId})
-        Write-Host "[CI-DIAG] real-host session: Windows Terminal $($p.Name) fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId activateExEvidence=$wtEvidence"
+        if(-not $wtEvidence -and $script:InitialWindowsTerminalProcessIds -notcontains $windowProcessId){
+          throw "Windows Terminal $($p.Name): fresh target PID has no completed Bangla-enabled ActivateEx evidence; no keys were sent."
+        }
+        if(-not $wtEvidence){
+          Write-Host "[DIAG-UNAVAILABLE] Pre-existing Windows Terminal PID; target TSF diagnostics not inherited. Exact Unicode readback remains mandatory."
+        }
       }
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Press(0x0D)
