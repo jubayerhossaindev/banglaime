@@ -884,8 +884,10 @@ function Set-LayoutRegistry($p) {
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 1 -Force | Out-Null
   # Mirror SettingsStore::Save's publication order. Without a new revision
   # a previously active DLL can legally keep the prior layout on its fast path.
-  $revision = Get-ItemPropertyValue -LiteralPath $settingsRegistryPath -Name SettingsRevision -ErrorAction SilentlyContinue
-  $nextRevision = if($null -eq $revision -or $revision -eq -1){1}else{[int64]$revision + 1}
+  $properties = Get-ItemProperty -LiteralPath $settingsRegistryPath -ErrorAction Stop
+  $revisionProperty = $properties.PSObject.Properties["SettingsRevision"]
+  $revision = if($null -eq $revisionProperty){$null}else{$revisionProperty.Value}
+  $nextRevision = if($null -eq $revision -or $revision -eq -1 -or $revision -eq 4294967295){1}else{[int64]$revision + 1}
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name SettingsRevision -PropertyType DWord -Value $nextRevision -Force | Out-Null
   [SubornoPhysicalKeyboard]::BroadcastSettingsChanged()
   Assert-LayoutRegistry $p

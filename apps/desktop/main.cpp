@@ -1097,7 +1097,10 @@ private:
     }
     // A queued event may now describe a switcher, the Top Bar or an
     // already replaced foreground. Never start session activation there.
-    if (foreground != GetForegroundWindow() || processId == GetCurrentProcessId() ||
+    const bool editableHostWindow = (layoutWin_ && foreground == layoutWin_->Hwnd()) ||
+                                    (welcomeWin_ && foreground == welcomeWin_->Hwnd());
+    if (foreground != GetForegroundWindow() ||
+        (processId == GetCurrentProcessId() && !editableHostWindow) ||
         (GetWindowLongPtrW(foreground, GWL_EXSTYLE) & WS_EX_NOACTIVATE) != 0)
       return;
     if (IsTransientShellWindow(foreground, processId, foregroundThreadId)) {
