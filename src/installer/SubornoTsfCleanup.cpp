@@ -1420,35 +1420,12 @@ DWORD RemoveSbdAssociationIfOurs() {
   return ERROR_SUCCESS;
 }
 
-// Best-effort live refresh of the desktop language bar, mirroring
-// SettingsStore::NotifyLangBarVisibility: registry/SPI state alone
-// left the shell showing the old surface until sign-out on a real PC.
-// TF_CreateLangBarMgr is resolved from the System32 msctf.dll by full
-// path; failure never fails the restore itself.
-void NotifyLangBarVisibility(DWORD showFloatingFlags) {
-  std::array<wchar_t, MAX_PATH> systemDirectory{};
-  const UINT length =
-      GetSystemDirectoryW(systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
-  if (length == 0 || length >= systemDirectory.size()) {
-    return;
-  }
-  const std::wstring msctfPath = std::wstring(systemDirectory.data(), length) + L"\\msctf.dll";
-  HMODULE msctf = LoadLibraryExW(msctfPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-  if (msctf == nullptr) {
-    return;
-  }
-  using CreateLangBarMgrFn = HRESULT(WINAPI *)(ITfLangBarMgr **);
-  const auto createLangBarMgr =
-      reinterpret_cast<CreateLangBarMgrFn>(GetProcAddress(msctf, "TF_CreateLangBarMgr"));
-  if (createLangBarMgr != nullptr) {
-    ITfLangBarMgr *langBarMgr = nullptr;
-    if (SUCCEEDED(createLangBarMgr(&langBarMgr)) && langBarMgr != nullptr) {
-      langBarMgr->ShowFloating(showFloatingFlags);
-      langBarMgr->Release();
-    }
-  }
-  FreeLibrary(msctf);
-}
+// No ShowFloating notify in the restore path: CI proved the notify
+// flipped the restored state back to hidden after success
+// (runs 51672191838/51672827245/51673496725); registry ShowStatus +
+// SPI with the convergence loop below hold the restored surface.
+// The former NotifyLangBarVisibility helper was dead code and broke
+// the clang -Werror build once its workflow was re-enabled.
 
 // --restore-indicator: undo the hidden language indicator using the
 // state SettingsStore saved under HKCU\Software\Suborno before hiding
