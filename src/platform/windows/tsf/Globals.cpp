@@ -41,19 +41,8 @@ constexpr GUID FamilyGuid(unsigned char tag) noexcept {
               .Data4 = {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, tag}};
 }
 
-// TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is not in the base flags (see the
-// mismatch experiment in ActivateSubornoProfileAndVerify):
-// Microsoft documents that when the current input language does not match
-// the requested profile's LANGID (Suborno: 0x0845), that flag only marks
-// the profile for deferred activation when the input language later
-// changes -- it does not make the profile active now. Adding it on a
-// LANGID mismatch (the old code) therefore guaranteed the explicit
-// activation verified as still-US on an English-current thread (WordPad
-// CI leg, 2026-12-23). Mozc activates with FORPROCESS|FORSESSION only,
-// which switches the session input language to the profile's language;
-// GetActiveProfile verification below decides whether it happened.
-// Mozc sequence flags: ActivateProfile for this process and every thread
-// of the current desktop session.
+// A deferred activation can override a later choice. Request immediate
+// activation only, after changing the input language.
 constexpr DWORD kActivateFlags = TF_IPPMF_FORPROCESS | TF_IPPMF_FORSESSION;
 
 // Balances one CoInitializeEx call. A thread already in another apartment
@@ -819,8 +808,7 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction, bool forceReinstall) noe
   // SetDefaultLayoutOrTip can fail on a fresh runner while the profile
   // is enabled; the documented override is the product default proof,
   // so explicit/install paths still set+readback it.
-  if ((isDefault || explicitUserAction || forceReinstall) &&
-      !EnsureDefaultInputMethodOverride()) {
+  if ((isDefault || explicitUserAction || forceReinstall) && !EnsureDefaultInputMethodOverride()) {
     RecordDefaultTipStep(DefaultTipStep::ReadbackNotDefault);
     isDefault = false;
   }
@@ -1015,29 +1003,12 @@ HRESULT ChangeCurrentLanguageToSubornoImpl() noexcept {
 // GetActiveProfile verification is controller-thread evidence only --
 // target proof is the target process's ActivateEx + exact readback.
 HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
-  const LANGID currentLangId =
-      static_cast<LANGID>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) & 0xFFFF);
-  DWORD flags = kActivateFlags;
-  if (currentLangId != TEXTSERVICE_LANGID) {
-    // EXPERIMENT (Explorer rename/search stays English until Win+Space):
-    // the PC-verified build 63b3372 added this flag on mismatch. It only
-    // defers activation for a mismatched language; GetActiveProfile
-    // below still decides success. Revert if the PC test does not improve.
-    flags |= TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
-    // Log both LANGIDs for the PC test.
-    std::array<wchar_t, 192> message{};
-    _snwprintf_s(message.data(), message.size(), _TRUNCATE,
-                 L"Suborno diagnostic: current input LANGID 0x%04X != profile LANGID "
-                 L"0x%04X; activating with FORPROCESS|FORSESSION|DONTCARE (experiment).\n",
-                 currentLangId, TEXTSERVICE_LANGID);
-    OutputDebugStringW(message.data());
-  }
   // Every explicit attempt first switches the current input language
   // to 0x0845, then activates the profile. A ChangeCurrentLanguage
   // failure is logged (inside the helper) but does not short-circuit:
   // ActivateProfile + GetActiveProfile verification below is the gate,
   // so a language switch that already happened is never failed twice.
-  const auto attemptActivation = [manager, flags](int attempt) noexcept {
+  const auto attemptActivation = [manager](int attempt) noexcept {
     const HRESULT languageHr = ChangeCurrentLanguageToSubornoImpl();
     if (FAILED(languageHr)) {
       OutputDebugStringW(L"Suborno diagnostic: ChangeCurrentLanguage(0x0845) failed; "
@@ -1045,9 +1016,10 @@ HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) no
     }
     const HRESULT hr =
         manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, SubornoTSFCLSID,
-                                 GuidProfileSuborno, nullptr, flags);
-    LogActivateProfileCall(flags, hr, attempt);
-    return hr;
+                                 GuidProfileSuborno, nullptr, kActivateFlags);
+    LogActivateProfileCall(kActivateFlags, hr, attempt);
+    // TSF returns S_FALSE for a disabled profile, even though SUCCEEDED is true.
+    return hr == S_FALSE ? HRESULT_FROM_WIN32(ERROR_INVALID_STATE) : hr;
   };
   HRESULT hr = attemptActivation(1);
   if (FAILED(hr)) {

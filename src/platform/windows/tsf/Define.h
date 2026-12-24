@@ -30,6 +30,12 @@
 #define TEXTSERVICE_DESC L"Suborno IME"
 
 #define SUBORNO_REG_KEY L"Software\\Suborno"
+#define SUBORNO_HOST_CLASS L"SubornoIME_TrayHostWindow"
+#ifndef RC_INVOKED
+// Posted observations only. No pointers cross the process boundary.
+inline constexpr UINT kSubornoEnglishObserved = WM_APP + 103;
+inline constexpr UINT kSubornoBanglaObserved = WM_APP + 104;
+#endif
 #define SUBORNO_SYNC_MSG_NAME L"SubornoIME_SettingsChanged"
 #define SUBORNO_SINGLE_MUTEX L"Local\\SubornoIME_HostInstance"
 

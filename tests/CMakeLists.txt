@@ -129,6 +129,7 @@ add_executable(
   unit/layouts/test_fixed_layouts_upstream_differential.cpp
   unit/composition/test_composition.cpp
   unit/settings/test_settings_transaction.cpp
+  unit/settings/test_profile_choice.cpp
   unit/settings/test_settings_persistence.cpp
   unit/layouts/test_layout_editor_rules.cpp
   unit/layouts/test_us_qwerty_key.cpp

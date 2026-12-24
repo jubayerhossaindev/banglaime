@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <new>
@@ -114,6 +115,15 @@ const std::wstring &DiagnosticPath() {
   }();
   return path;
 }
+
+// Per-TSF-thread snapshot of the layout/mode actually loaded into the
+// emitting instance's engine. SyncGlobalSettings updates this on the owning
+// TSF thread; diagnostic lines must not read the process-wide globals alone,
+// because another TSF instance in the same process can overwrite them while
+// the instance that receives the next keystroke still holds an older layout.
+thread_local bool t_traceStateValid = false;
+thread_local DWORD t_traceLayout = 0;
+thread_local bool t_traceImeEnabled = true;
 void FlushTsfDiagnostics() {
   if (DiagnosticPath().empty())
     return;
@@ -141,7 +151,7 @@ void TraceTsfActivation(const char *phase, HRESULT result = S_OK, WPARAM key = 0
   GetLocalTime(&now);
   static std::atomic<unsigned long long> sequence{0};
   const unsigned long long seq = sequence.fetch_add(1) + 1;
-  char line[640]{};
+  char line[1024]{};
   const int lineLength = std::snprintf(
       line, sizeof(line),
       "%04u-%02u-%02uT%02u:%02u:%02u.%03u seq=%llu tick=%llu %s pid=%lu tid=%lu layout=%lu "
@@ -150,7 +160,8 @@ void TraceTsfActivation(const char *phase, HRESULT result = S_OK, WPARAM key = 0
       static_cast<unsigned long long>(GetTickCount64()), phase,
       static_cast<unsigned long>(GetCurrentProcessId()),
       static_cast<unsigned long>(GetCurrentThreadId()),
-      static_cast<unsigned long>(g_currentLayout.load()), g_isImeEnabled.load() ? 1 : 0,
+      static_cast<unsigned long>(t_traceStateValid ? t_traceLayout : g_currentLayout.load()),
+      (t_traceStateValid ? t_traceImeEnabled : g_isImeEnabled.load()) ? 1 : 0,
       static_cast<unsigned long>(result), static_cast<unsigned long long>(key));
   if (lineLength <= 0 || static_cast<size_t>(lineLength) >= sizeof(line))
     return;
@@ -234,15 +245,40 @@ void SubornoTSF::TraceKeyStage(const char *stage, ITfContext *pContext, WPARAM w
   std::snprintf(phase, sizeof(phase),
                 "%s detail=%s registryImeEnabled=%lu memoryImeEnabled=%d openClose=%ld "
                 "conversion=%ld disabled=%ld emptyContext=%ld composing=%d clientId=%lu "
-                "clsidData1=0x%08lX profileData1=0x%08lX langid=0x%04X",
+                "engineLayout=%lu clsidData1=0x%08lX profileData1=0x%08lX langid=0x%04X",
                 stage, detail, static_cast<unsigned long>(registryImeEnabled),
                 g_isImeEnabled.load() ? 1 : 0, compartments.openClose, compartments.conversion,
                 compartments.disabled, compartments.emptyContext, IsComposing() ? 1 : 0,
                 static_cast<unsigned long>(tfClientId_),
+                static_cast<unsigned long>(engine_.GetSettings().currentLayout),
                 static_cast<unsigned long>(SubornoTSFCLSID.Data1),
                 static_cast<unsigned long>(GuidProfileSuborno.Data1),
                 static_cast<unsigned>(TEXTSERVICE_LANGID));
   TraceTsfActivation(phase, S_OK, wParam);
+  // On a failed exact-text assertion, expose the composition's final
+  // instance state even if the process is terminated during cleanup.
+  if (std::strncmp(stage, "stage8 commit", 13) == 0) {
+    DWORD registryLayout = 0xFFFFFFFF;
+    DWORD layoutBytes = sizeof(registryLayout);
+    const LSTATUS layoutStatus =
+        RegGetValueW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, L"CurrentLayout", RRF_RT_REG_DWORD,
+                     nullptr, &registryLayout, &layoutBytes);
+    DWORD registryRevision = 0xFFFFFFFF;
+    DWORD revisionBytes = sizeof(registryRevision);
+    const LSTATUS revisionStatus =
+        RegGetValueW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, L"SettingsRevision", RRF_RT_REG_DWORD,
+                     nullptr, &registryRevision, &revisionBytes);
+    char layoutPhase[256]{};
+    std::snprintf(layoutPhase, sizeof(layoutPhase),
+                  "commit-layout engine=%lu registry=%lu registryStatus=%ld "
+                  "registryRevision=%lu revisionStatus=%ld cachedRevision=%lu cachedValid=%d",
+                  static_cast<unsigned long>(engine_.GetSettings().currentLayout),
+                  static_cast<unsigned long>(registryLayout), layoutStatus,
+                  static_cast<unsigned long>(registryRevision), revisionStatus,
+                  static_cast<unsigned long>(settingsRevision_), settingsRevisionValid_ ? 1 : 0);
+    TraceTsfActivation(layoutPhase);
+    FlushTsfDiagnostics();
+  }
 }
 
 void SubornoTSF::TraceActiveProfileIdentity(const char *stage) const {
@@ -558,6 +594,13 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   // a full Load() is ~35 registry reads. SettingsStore::Save bumps
   // SettingsRevision on every write, so one DWORD read proves nothing
   // changed. Initial activation always loads in full.
+  //
+  // P1-4: Read settings first, then revision, then cache both together.
+  // Reading revision first and settings second risks caching a new
+  // revision with stale values when another process writes between the
+  // two reads; the next reload would see a matching revision and skip,
+  // leaving the app on old mode/layout forever.
+  auto st = SettingsStore::Load();
   DWORD revision = 0;
   DWORD revisionBytes = sizeof(revision);
   const bool hasRevision =
@@ -572,20 +615,21 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
     settingsRevisionValid_ = true;
   }
   const bool previousImeEnabled = engine_.GetSettings().imeEnabled;
-  auto st = SettingsStore::Load();
-  if (isInitialActivation) {
-    if (st.startAs == suborno::engine::StartAsMode::English) {
-      st.imeEnabled = false;
-    } else if (st.startAs == suborno::engine::StartAsMode::Bangla) {
-      st.imeEnabled = true;
-    }
-    if (!st.rememberLastLayout) {
-      st.currentLayout = suborno::engine::LayoutId::BornoPhonetic;
-    }
+  // P0-1: StartAs applies only at Suborno.exe startup (main.cpp Create()).
+  // ActivateEx/ReloadSettings must never let StartAs override the live
+  // Bangla/English mode. ImeEnabled comes from registry only; startAs is
+  // a startup-time preference, not a per-reload mode reset.
+  if (!isInitialActivation) {
+    st.imeEnabled = previousImeEnabled;
+    st.startAs = engine_.GetSettings().startAs;
   }
   engine_.SetSettings(st);
   CandidateWindow::GetInstance().ApplySettings(st);
   SyncGlobalSettings();
+  if (!DiagnosticPath().empty()) {
+    TraceTsfActivation("settings applied");
+    FlushTsfDiagnostics();
+  }
   if (pThreadMgr_ && previousImeEnabled != st.imeEnabled) {
     const HRESULT compartmentResult = SyncKeyboardOpenCloseCompartment();
     if (FAILED(compartmentResult)) {
@@ -729,6 +773,9 @@ void SubornoTSF::StopSettingsWatcher() {
 
 void SubornoTSF::SyncGlobalSettings() {
   const auto &st = engine_.GetSettings();
+  t_traceLayout = static_cast<DWORD>(st.currentLayout);
+  t_traceImeEnabled = st.imeEnabled;
+  t_traceStateValid = true;
   g_isImeEnabled.store(st.imeEnabled);
   g_phoneticCorrection.store(st.phoneticAutoCorrect);
   g_typingStyle.store(static_cast<DWORD>(st.typingStyle));
@@ -780,13 +827,7 @@ bool IsWinHeld() noexcept {
   return down(VK_LWIN) || down(VK_RWIN);
 }
 
-// True when this TSF thread owns the foreground window. A profile
-// switch away from Suborno in the foreground thread is the user's
-// deliberate English choice (Win+Space commit, Alt+Shift). The same
-// deactivation while another window is foreground is focus churn --
-// e.g. clicking the Top Bar deactivates Suborno in the app behind it
-// (real-PC proof 2026-12-23) -- and must not turn Bangla mode off,
-// because the layout select that follows re-activates it.
+// Diagnostic only: foreground ownership alone cannot identify a user choice.
 bool IsForegroundThread() noexcept {
   const HWND foreground = GetForegroundWindow();
   if (foreground == nullptr) {
@@ -815,45 +856,50 @@ bool IsOwnHostProcess() noexcept {
   return _wcsicmp(base.data(), L"Suborno.exe") == 0;
 }
 
-// Makes a Windows profile switch (Win+Space / Alt+Shift to English, or
-// back to Suborno) behave like choosing English/Bangla in the Top Bar:
-// the persisted mode follows the user's choice, so the foreground
-// watcher -- which re-checks persisted mode on every foreground event
-// and every retry -- respects it instead of reactivating Bangla.
-void PersistProfileChoice(bool banglaMode, const char *caller) noexcept {
-  auto settings = SettingsStore::Load();
-  char phase[256]{};
-  std::snprintf(phase, sizeof(phase),
-                "PersistProfileChoice caller=%s want=%d before=%d foregroundThread=%d winHeld=%d "
-                "winSpaceHeld=%d",
-                caller, banglaMode ? 1 : 0, settings.imeEnabled ? 1 : 0,
-                IsForegroundThread() ? 1 : 0, IsWinHeld() ? 1 : 0, IsWinSpaceHeld() ? 1 : 0);
-  TraceTsfActivation(phase);
-  if (settings.imeEnabled == banglaMode) {
-    TraceTsfActivation("PersistProfileChoice noop already-desired");
+// The host serializes profile observations with explicit Top Bar choices.
+// A background activation or a callback from the host is never user input.
+void ReportProfileObservation(UINT message) {
+  const HWND window = GetForegroundWindow();
+  DWORD foregroundPid = 0;
+  const DWORD foregroundThread = window ? GetWindowThreadProcessId(window, &foregroundPid) : 0;
+  const bool ownHost = IsOwnHostProcess();
+  const bool accepted = window && foregroundThread == GetCurrentThreadId() && !ownHost;
+
+  // Opt-in only: these values identify the callback and the active window,
+  // not the typed text. They distinguish a dropped notification from one
+  // that reached the host but was rejected there.
+  if (!DiagnosticPath().empty()) {
+    char phase[256]{};
+    std::snprintf(phase, sizeof(phase),
+                  "profile-observation %s %s foregroundHwnd=%llu foregroundPid=%lu "
+                  "foregroundTid=%lu ownHost=%d",
+                  message == kSubornoEnglishObserved ? "English" : "Suborno",
+                  accepted ? "forward" : "discard",
+                  static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(window)),
+                  static_cast<unsigned long>(foregroundPid),
+                  static_cast<unsigned long>(foregroundThread), ownHost ? 1 : 0);
+    TraceTsfActivation(phase);
     FlushTsfDiagnostics();
-    return;
   }
-  settings.imeEnabled = banglaMode;
-  const bool saved = SettingsStore::Save(settings);
-  TraceTsfActivation(saved ? "PersistProfileChoice saved" : "PersistProfileChoice SAVE-FAILED",
-                     saved ? S_OK : E_FAIL);
-  FlushTsfDiagnostics();
-  if (saved) {
-    SettingsStore::NotifySettingsChanged();
+  if (!accepted)
+    return;
+  if (const HWND host = FindWindowW(SUBORNO_HOST_CLASS, nullptr)) {
+    const BOOL sent = PostMessageW(host, message, reinterpret_cast<WPARAM>(window),
+                                   static_cast<LPARAM>(GetCurrentThreadId()));
+    TraceTsfActivation(message == kSubornoEnglishObserved ? "observe English" : "observe Suborno",
+                       sent ? S_OK : HRESULT_FROM_WIN32(GetLastError()));
+    FlushTsfDiagnostics();
+  } else {
+    TraceTsfActivation("profile-observation host-not-found", HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+    FlushTsfDiagnostics();
   }
 }
+
 } // namespace
 
 STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClientId,
                                     DWORD dwFlags) {
   TraceTsfActivation("ActivateEx begin");
-  SettingsStore::ClearPendingEnglishChoice();
-  if (IsForegroundThread()) {
-    // Win+Space back to Suborno is a deliberate Bangla choice; persist
-    // it so a late pending-English resolution cannot leave mode off.
-    PersistProfileChoice(true, "ActivateEx-foreground");
-  }
   if (!pThreadMgr) {
     TraceTsfActivation("ActivateEx null thread manager", E_INVALIDARG);
     return E_INVALIDARG;
@@ -865,25 +911,7 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
   activateFlags_ = dwFlags;
 
   InitEngineResources();
-  // Returning to Suborno with Win+Space has the same released-Space
-  // timing as leaving it: Space (and usually Win) is already up when
-  // ActivateEx runs, so a key-state check cannot prove the choice.
-  // Activation in the foreground thread while persisted mode is off is
-  // the user's external selection (Win+Space, mouse switcher, or
-  // Alt+Shift): every internal activation path either persists Bangla
-  // mode first (Top Bar / Ctrl+Alt+B), checks it before activating
-  // (foreground watcher and retry chain), or does not activate at all
-  // when mode is off (startup / install session). The one exception is
-  // an explicit StartAs=English preference, which keeps mode off.
-  const auto persisted = SettingsStore::Load();
-  const bool chosenExternally = !persisted.imeEnabled &&
-                                persisted.startAs != suborno::engine::StartAsMode::English &&
-                                (IsWinSpaceHeld() || IsWinHeld() || IsForegroundThread());
-  if (chosenExternally) {
-    TraceTsfActivation("ActivateEx foreground with mode off: Bangla choice");
-    PersistProfileChoice(true, "ActivateEx-external");
-  }
-  ReloadSettings(!chosenExternally);
+  ReloadSettings(true);
   StartSettingsWatcher();
   TraceTsfActivation(g_isImeEnabled.load() ? "ActivateEx IME enabled" : "ActivateEx IME disabled");
 
@@ -997,6 +1025,10 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
                 g_isImeEnabled.load() ? "imeEnabled-true" : "imeEnabled-FALSE");
   SyncKeyboardOpenCloseCompartment();
   TraceTsfActivation("ActivateEx completed");
+  if (!g_isImeEnabled.load())
+    ReportProfileObservation(kSubornoBanglaObserved);
+  else
+    TraceTsfActivation("profile-observation Suborno suppressed: ActivateEx mode-on");
   // Evidence must be observable while this thread stays active and
   // focused: the buffer otherwise flushes only at 8 KiB, on focus loss,
   // or on Deactivate, so a ready-check polling the diagnostic file can
@@ -1019,25 +1051,9 @@ STDMETHODIMP SubornoTSF::Deactivate() {
   TraceTsfActivation(deactivatePhase);
   FlushTsfDiagnostics();
   StopSettingsWatcher();
-  // CI evidence 2026-12-24 (run 51595934292): Win+Space to English
-  // produced exactly one Deactivate in the foreground Notepad thread
-  // (foregroundThread=1, winHeld=0, gestureAgeMs=-1) and NO
-  // keyboard-layout profile-activation sink callback at all -- the
-  // sink is unadvised here in Deactivate before English activates, so
-  // waiting for that callback can never learn the choice. Foreground
-  // Deactivate is therefore the deliberate-switch signal: profile
-  // deactivation in the thread the user is typing in only happens on
-  // an input switch (Win+Space / Alt+Shift / mouse switcher), not on
-  // focus churn (Top Bar click deactivates behind a non-foreground
-  // thread, foregroundThread=0). App-close deactivation is covered by
-  // the E2E close/reopen leg asserting mode stays Bangla.
-  // Close discriminator (CI 51598744389/51600143191: foreground
-  // Deactivate alone also fires when Notepad closes, flipping mode
-  // off for the next app): ask this thread who is active NOW. On a
-  // Win+Space switch the incoming English layout is already the
-  // active profile; on app close Suborno is still active while the
-  // thread tears down. Only the former is a deliberate choice.
-  bool activeIsSuborno = true;
+  // Teardown can also report English. Let the host check window continuity.
+  bool english = false;
+
   {
     ITfInputProcessorProfileMgr *manager = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
@@ -1057,19 +1073,12 @@ STDMETHODIMP SubornoTSF::Deactivate() {
                     static_cast<unsigned long>(active.guidProfile.Data1));
       TraceTsfActivation(activePhase, activeResult);
       FlushTsfDiagnostics();
-      if (SUCCEEDED(activeResult)) {
-        activeIsSuborno = IsEqualCLSID(active.clsid, SubornoTSFCLSID) &&
-                          IsEqualGUID(active.guidProfile, GuidProfileSuborno);
-      }
+      english = activeResult == S_OK && active.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT &&
+                PRIMARYLANGID(active.langid) == LANG_ENGLISH;
     }
   }
-  if (!activeIsSuborno && !IsOwnHostProcess() &&
-      (IsForegroundThread() || IsWinSpaceHeld() ||
-       (winSpaceGestureTick_ != 0 && GetTickCount64() - winSpaceGestureTick_ < 3000))) {
-    TraceTsfActivation("Deactivate in foreground, other profile active: pending English");
-    SettingsStore::WritePendingEnglishChoice(GetCurrentProcessId());
-    FlushTsfDiagnostics();
-  }
+  if (english)
+    ReportProfileObservation(kSubornoEnglishObserved);
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
   CandidateWindow::GetInstance().ClearCandidates();
@@ -1145,8 +1154,8 @@ STDMETHODIMP SubornoTSF::OnEndEdit(_In_ ITfContext * /*pContext*/, TfEditCookie 
 STDMETHODIMP SubornoTSF::OnSetFocus(BOOL fForeground) {
   TraceTsfActivation(fForeground ? "OnSetFocus key sink foreground"
                                  : "OnSetFocus key sink background");
+  FlushTsfDiagnostics();
   if (!fForeground) {
-    FlushTsfDiagnostics();
     RequestSimpleCommit();
     showingNextWordPredictions_ = false;
     CandidateWindow::GetInstance().Hide();
@@ -1589,16 +1598,9 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
       TF_INPUTPROCESSORPROFILE active{};
       const HRESULT hr = manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
       manager->Release();
-      if (SUCCEEDED(hr)) {
-        const bool subornoActive = IsEqualCLSID(active.clsid, SubornoTSFCLSID) &&
-                                   IsEqualGUID(active.guidProfile, GuidProfileSuborno);
-        TraceTsfActivation(subornoActive ? "OnActivated NULL identity: Suborno active"
-                                         : "OnActivated NULL identity: other profile active",
-                           hr);
-        if (!subornoActive && !IsOwnHostProcess() && IsForegroundThread()) {
-          SettingsStore::WritePendingEnglishChoice(GetCurrentProcessId());
-        }
-      }
+      if (hr == S_OK && active.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT &&
+          PRIMARYLANGID(active.langid) == LANG_ENGLISH)
+        ReportProfileObservation(kSubornoEnglishObserved);
     }
     FlushTsfDiagnostics();
     return S_OK;
@@ -1623,27 +1625,11 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     TraceTsfActivation("OnActivated refreshing auto-correct dictionary", S_OK, guidProfile.Data1);
     ReloadAutoCorrectDictionaryIfChanged();
 
-    // The profile no longer encodes the layout: take currentLayout (and
-    // every other preference) from the per-user registry settings, which
-    // the desktop app owns. Do not write settings back here -- the registry
-    // is the source of truth and a write could clobber a concurrent change.
-    // Same external-selection rule as ActivateEx, for an existing
-    // instance that receives profile activation without a fresh
-    // ActivateEx: foreground activation with persisted mode off is the
-    // user choosing Suborno again, so Bangla mode follows. Background
-    // activation (session activation reaching other apps) changes
-    // nothing; internal paths persist mode on before activating.
-    if (IsForegroundThread() || IsWinHeld()) {
-      const auto persisted = SettingsStore::Load();
-      if (!persisted.imeEnabled && persisted.startAs != suborno::engine::StartAsMode::English) {
-        TraceTsfActivation("OnActivated foreground with mode off: Bangla choice");
-        PersistProfileChoice(true, "OnActivated-langprofile");
-      }
-    }
-    const auto settings = SettingsStore::Load();
-    engine_.SetSettings(settings);
-    CandidateWindow::GetInstance().ApplySettings(settings);
-    SyncGlobalSettings();
+    ReloadSettings(true);
+    if (!g_isImeEnabled.load())
+      ReportProfileObservation(kSubornoBanglaObserved);
+    else
+      TraceTsfActivation("profile-observation Suborno suppressed: OnActivated mode-on");
     TraceActiveProfileIdentity("stage1 OnActivated");
     TraceKeyStage("stage1-3 OnActivated suborno-selected", nullptr, guidProfile.Data1,
                   g_isImeEnabled.load() ? "imeEnabled-true" : "imeEnabled-FALSE");
@@ -1661,21 +1647,7 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     if (pLangBarButton_) {
       pLangBarButton_->SetStatus(TF_LBI_STATUS_HIDDEN, TRUE);
     }
-    // The Suborno profile was deactivated in this thread. When this
-    // thread is foreground (or Win is still held mid Win+Space), that
-    // is the user switching to English in the app they are typing in:
-    // persist English so the foreground watcher and its retry chain
-    // stand down instead of reactivating Bangla on focus return.
-    // Deactivation while another window is foreground is focus churn
-    // (Top Bar click, app switch) and changes nothing.
-    if (IsForegroundThread() || IsWinHeld() ||
-        (winSpaceGestureTick_ != 0 && GetTickCount64() - winSpaceGestureTick_ < 3000)) {
-      TraceTsfActivation("OnActivated Suborno deactivated in foreground: English choice");
-      PersistProfileChoice(false, "OnActivated-langprofile-deactivated");
-      FlushTsfDiagnostics();
-    } else {
-      TraceTsfActivation("OnActivated Suborno deactivated in background: mode unchanged");
-    }
+    // Inactivity alone is not an English selection.
   }
   return S_OK;
 }
@@ -1708,39 +1680,9 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ DWORD dwProfileType, _In_ LANGID langi
                     : -1LL);
   TraceTsfActivation(sinkPhase, S_OK, guidProfile.Data1);
   FlushTsfDiagnostics();
-  if (dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && isActive && langid != TEXTSERVICE_LANGID) {
-    // A non-Bangla keyboard layout (English) became active in this
-    // thread. Same deliberate-choice guard as profile deactivation:
-    // foreground thread or Win still held. A fresh app inheriting
-    // English never reaches here, because this sink is only advised
-    // while Suborno is active in the thread.
-    // Guardless: this sink is only advised while Suborno is active in
-    // this thread, so a non-Bangla layout activating here is a switch
-    // away in this thread. Foreground/Win timing guards missed the
-    // real gesture (switcher UI foreground, Win already released).
-    TraceTsfActivation("ProfileActivationSink English layout active: English choice");
-    PersistProfileChoice(false, "ProfileActivationSink-english-layout");
-    FlushTsfDiagnostics();
-    return S_OK;
-  }
-  if (dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && isActive &&
-      IsEqualCLSID(clsid, SubornoTSFCLSID) && IsEqualGUID(guidProfile, GuidProfileSuborno) &&
-      (IsForegroundThread() || IsWinHeld())) {
-    const auto persisted = SettingsStore::Load();
-    if (!persisted.imeEnabled && persisted.startAs != suborno::engine::StartAsMode::English) {
-      TraceTsfActivation("ProfileActivationSink Suborno active in foreground: Bangla choice");
-      PersistProfileChoice(true, "ProfileActivationSink-suborno-active");
-      FlushTsfDiagnostics();
-    }
-    return S_OK;
-  }
-  if (dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && !isActive &&
-      IsEqualCLSID(clsid, SubornoTSFCLSID) && IsEqualGUID(guidProfile, GuidProfileSuborno) &&
-      (IsForegroundThread() || IsWinHeld())) {
-    TraceTsfActivation("ProfileActivationSink Suborno inactive in foreground: English choice");
-    PersistProfileChoice(false, "ProfileActivationSink-suborno-inactive");
-    FlushTsfDiagnostics();
-  }
+  if (dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && isActive &&
+      PRIMARYLANGID(langid) == LANG_ENGLISH)
+    ReportProfileObservation(kSubornoEnglishObserved);
   return S_OK;
 }
 
@@ -1808,17 +1750,15 @@ void SubornoTSF::ToggleImeFromUi() {
   CandidateWindow::GetInstance().ClearCandidates();
   const auto previousSettings = engine_.GetSettings();
   engine_.ToggleImeEnabled();
-  if (!SettingsStore::Save(engine_.GetSettings())) {
-    const bool preferencesRestored = SettingsStore::Save(previousSettings);
-    engine_.SetSettings(preferencesRestored ? previousSettings : SettingsStore::Load());
+  // P0-2: Single atomic mode writer. Write only ImeEnabled + revision,
+  // not the full settings snapshot, so another process's concurrent
+  // changes to layout/theme/etc. are never overwritten.
+  if (!SettingsStore::SetImeMode(engine_.GetSettings().imeEnabled)) {
+    engine_.SetSettings(previousSettings);
     SyncGlobalSettings();
     SettingsStore::NotifySettingsChanged();
-    const HRESULT compartmentResult = SyncKeyboardOpenCloseCompartment();
-    TraceTsfActivation(
-        preferencesRestored
-            ? "ToggleImeFromUi persistence failed; previous registry preferences restored"
-            : "ToggleImeFromUi persistence and registry rollback failed; reloaded saved settings",
-        FAILED(compartmentResult) ? compartmentResult : E_FAIL);
+    TraceTsfActivation("ToggleImeFromUi SetImeMode persistence failed; in-memory state rolled back",
+                       E_FAIL);
     if (pLangBarButton_) {
       pLangBarButton_->UpdateUI();
     }
