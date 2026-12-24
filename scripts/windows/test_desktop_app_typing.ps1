@@ -85,7 +85,7 @@ public static class SubornoPhysicalKeyboard {
   public static bool WindowExists(IntPtr hwnd) { return hwnd!=IntPtr.Zero && IsWindow(hwnd); }
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll", SetLastError=true)] static extern bool SystemParametersInfoW(uint action, uint param, out int pvParam, uint winIni);
-  [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", SetLastError=true)] static extern bool SystemParametersInfoSetW(uint action, uint param, ref int pvParam, uint winIni);
+  [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", SetLastError=true)] static extern bool SystemParametersInfoSetW(uint action, uint param, IntPtr pvParam, uint winIni);
   public static bool GetLegacyLanguageBarEnabled() {
     int enabled;
     // SPI_GETSYSTEMLANGUAGEBAR = 0x1050: live legacy desktop language
@@ -95,9 +95,10 @@ public static class SubornoPhysicalKeyboard {
     return enabled != 0;
   }
   public static void SetLegacyLanguageBarEnabled(bool enabled) {
-    int value = enabled ? 1 : 0;
-    // SPI_SETSYSTEMLANGUAGEBAR = 0x1051, SPIF_UPDATEINIFILE|SPIF_SENDCHANGE.
-    if(!SystemParametersInfoSetW(0x1051, 0, ref value, 0x0001 | 0x0002))
+    // SPI_SETSYSTEMLANGUAGEBAR = 0x1051: pvParam is the BOOL cast to
+    // PVOID (Microsoft: "Set pvParam to TRUE/FALSE"), not a pointer;
+    // passing an address is nonzero and always enables the bar.
+    if(!SystemParametersInfoSetW(0x1051, 0, enabled ? (IntPtr)1 : IntPtr.Zero, 0x0001 | 0x0002))
       throw new InvalidOperationException("SPI_SETSYSTEMLANGUAGEBAR failed, error " + Marshal.GetLastWin32Error());
   }
   public static IntPtr[] GetVisibleWindowsForClass(string expectedClassName) {

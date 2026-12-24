@@ -630,6 +630,12 @@ const
 function SystemParametersInfoW(uiAction: Cardinal; uiParam: Cardinal;
   var pvParam: Cardinal; fWinIni: Cardinal): Boolean;
   external 'SystemParametersInfoW@user32.dll stdcall';
+{ SPI_SETSYSTEMLANGUAGEBAR takes the BOOL cast to PVOID by value
+  (Microsoft: "Set pvParam to TRUE/FALSE"), not a pointer: passing the
+  variable address is nonzero and always enables the legacy bar. }
+function SystemParametersInfoSetW(uiAction: Cardinal; uiParam: Cardinal;
+  pvParam: Cardinal; fWinIni: Cardinal): Boolean;
+  external 'SystemParametersInfoW@user32.dll stdcall';
 
 procedure ApplyHiddenLanguageIndicator();
 var
@@ -696,7 +702,7 @@ begin
       bar on a real PC (PreviousLegacyLanguageBarEnabled=1); it is
       restored only on uninstall or Settings hide-off. }
     LegacyEnabled := 0;
-    if SystemParametersInfoW(SPI_SETSYSTEMLANGUAGEBAR, 0, LegacyEnabled,
+    if SystemParametersInfoSetW(SPI_SETSYSTEMLANGUAGEBAR, 0, LegacyEnabled,
          SPIF_UPDATEINIFILE or SPIF_SENDCHANGE) then
       Log('Desktop language bar forced off while the indicator is ' +
           'hidden; previous state saved for restore.')
@@ -724,7 +730,7 @@ begin
   if RegQueryDWordValue(HKCU64, 'Software\Suborno',
        'PreviousLegacyLanguageBarEnabled', PreviousLegacyEnabled) then
   begin
-    if not SystemParametersInfoW(SPI_SETSYSTEMLANGUAGEBAR, 0,
+    if not SystemParametersInfoSetW(SPI_SETSYSTEMLANGUAGEBAR, 0,
          PreviousLegacyEnabled, SPIF_UPDATEINIFILE or SPIF_SENDCHANGE) then
       Success := False;
   end;

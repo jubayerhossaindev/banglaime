@@ -7,6 +7,7 @@
 #include "RegKey.h"
 #include "SettingsTransaction.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -196,9 +197,14 @@ void NotifyLangBarVisibility(DWORD showFloatingFlags) {
 }
 
 bool SetLegacyLanguageBarEnabled(bool enabled) {
-  BOOL value = enabled ? TRUE : FALSE;
-  return SystemParametersInfoW(SPI_SETSYSTEMLANGUAGEBAR, 0, &value,
-                               SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
+  // Microsoft: "Set pvParam to TRUE/FALSE" for SPI_SETSYSTEMLANGUAGEBAR,
+  // like SPI_SETTHREADLOCALINPUTSETTINGS the BOOL travels cast to PVOID,
+  // NOT as a pointer. Passing &value (a nonzero address) enabled the
+  // legacy bar even when disabling: CI probe SPI_SET(0) read back True.
+  return SystemParametersInfoW(
+             SPI_SETSYSTEMLANGUAGEBAR, 0,
+             reinterpret_cast<PVOID>(static_cast<uintptr_t>(enabled ? TRUE : FALSE)),
+             SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
 }
 
 } // namespace
