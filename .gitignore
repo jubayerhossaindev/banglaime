@@ -436,3 +436,4 @@ FodyWeavers.xsd
 *.msix
 *.msm
 *.msp
+StartupProfileData-NonInteractive
