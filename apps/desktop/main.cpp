@@ -986,6 +986,14 @@ private:
       unsigned long pendingTick = 0;
       if (SettingsStore::ReadPendingEnglishChoice(pendingPid, pendingTick) &&
           pendingPid == processId) {
+        if (pendingPid == GetCurrentProcessId()) {
+          // Own host thread deactivated (Top Bar focus churn): never a
+          // user English choice. CI watcher log proved this flipped
+          // mode off after the Top Bar Avro click itself.
+          SettingsStore::ClearPendingEnglishChoice();
+          TraceWatcher(L"pending-english-own-host-cancel", foreground, S_FALSE);
+          return;
+        }
         const unsigned long ageMs = static_cast<unsigned long>(GetTickCount64()) - pendingTick;
         if (ageMs >= 10000) {
           SettingsStore::ClearPendingEnglishChoice();
@@ -1059,7 +1067,13 @@ private:
     {
       unsigned long pendingPid = 0;
       unsigned long pendingTick = 0;
-      if (SettingsStore::ReadPendingEnglishChoice(pendingPid, pendingTick)) {
+      if (SettingsStore::ReadPendingEnglishChoice(pendingPid, pendingTick) &&
+          pendingPid == GetCurrentProcessId()) {
+        // Own host deactivation is focus churn, not an English choice:
+        // cancel and fall through so Bangla activation still runs.
+        SettingsStore::ClearPendingEnglishChoice();
+        TraceWatcher(L"pending-english-own-host-cancel", foreground, S_FALSE);
+      } else if (SettingsStore::ReadPendingEnglishChoice(pendingPid, pendingTick)) {
         const unsigned long ageMs = static_cast<unsigned long>(GetTickCount64()) - pendingTick;
         if (isRetry && ageMs < 10000 && pendingPid == processId) {
           // Retry chain for the deactivated window: never reactivate
