@@ -1191,7 +1191,15 @@ function Invoke-LayoutEditorAudit($w){
    $reloadCountBeforeUpdate=([regex]::Matches($traceBeforeUpdate,[regex]::Escape($reloadPattern))).Count
   }
   Invoke-DipClick $w 499 311
-  Start-Sleep -Milliseconds 350
+  # Poll for the replaced image instead of a fixed sleep: the editor
+  # rebuilds and atomically replaces the .sbd, and CI timing varies.
+  # The exact-one-key/value assertion below is unchanged.
+  $updateDeadline=[DateTime]::UtcNow.AddSeconds(10)
+  do{
+   Start-Sleep -Milliseconds 100
+   $sbdProbe=[Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($customDictionaryPath))
+   if($sbdProbe.Contains("পরীক্ষা-সংশোধিত")){break}
+  }while([DateTime]::UtcNow -lt $updateDeadline)
   $sbdBytes=[IO.File]::ReadAllBytes($customDictionaryPath)
   $sbdText=[Text.Encoding]::UTF8.GetString($sbdBytes)
   if(-not $sbdText.StartsWith("SBDT0001")){
@@ -1200,7 +1208,7 @@ function Invoke-LayoutEditorAudit($w){
   $keyOccurrences=[regex]::Matches($sbdText,[regex]::Escape($ruleKey)).Count
   $updatedOccurrences=[regex]::Matches($sbdText,[regex]::Escape("পরীক্ষা-সংশোধিত")).Count
   if($keyOccurrences -ne 1 -or $updatedOccurrences -ne 1){
-   throw "Updating an existing custom rule did not replace its value without duplicate exact keys."
+   throw "Updating an existing custom rule did not replace its value without duplicate exact keys (keyOccurrences=$keyOccurrences updatedOccurrences=$updatedOccurrences)."
   }
   Add-Result "LAYOUT-EDITOR-RULE-UPDATE" "Layout Editor updates an existing custom rule safely" "PASS" "Existing rule value updated in place with exactly one sorted-record key."
   # Focus churn in the editor can deactivate TSF between the
