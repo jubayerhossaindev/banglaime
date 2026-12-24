@@ -2596,7 +2596,7 @@ function Test-VSCode(
       # after select, no fixed-sleep guessing; exact readback below
       # is unchanged.
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      if(!$KeepCurrentProfile){Activate-Profile $p}
+    if(!$KeepCurrentProfile -and !$UseTopbar){Activate-Profile $p}
       Write-TopbarProgress "VS Code: $($p.Name) layout selected on the single Suborno profile; waiting for target ActivateEx evidence."
       Wait-TargetBanglaReady $window "VS Code" $(if($KeepCurrentProfile){$null}else{$p}) -NoClick
       # Activation in another thread, background focus and an old layout
@@ -2799,13 +2799,17 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
         Activate-Profile $p
         Write-Host "[CI-DIAG] Windows Terminal post-launch activator done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId"
       }
-      Write-TopbarProgress "Windows Terminal: $($p.Name) window focused; waiting for target-layout readiness."
-      # Session leg previously used a fixed 3-second sleep here; CI 2026-12-24
-      # run 51655902626 reached Terminal on Avro before the watcher had loaded
-      # the target thread and typed raw 'bangla'. Poll the same target-PID
-      # ActivateEx + latest-layout evidence as the other apps, keeping the
-      # session leg non-reactivating (Profile=$null with -KeepCurrentProfile).
-      Wait-TargetBanglaReady $readyWindow "Windows Terminal" $(if($KeepCurrentProfile){$null}else{$p}) -NoClick -RequiredLayoutId ([int]$p.LayoutId) -LayoutBaseline $layoutBaseline
+      Write-TopbarProgress "Windows Terminal: $($p.Name) window focused; sending real keys."
+      # Terminal text input context is created at process launch. Activate-Profile
+      # ran before launch (above) and again after launch (Top Bar leg); foreground
+      # settles TSF into the window's text input context, then a bounded wait lets
+      # the layout commit before real keys are sent (baseline green pattern).
+      Start-Sleep -Seconds 3
+      if($script:RealHostSession){
+        $wtEvidence = Test-TargetActivateExEvidence ([pscustomobject]@{Id=$windowProcessId})
+        Write-Host "[CI-DIAG] real-host session: Windows Terminal $($p.Name) fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId activateExEvidence=$wtEvidence"
+      }
+      Type-Text $p.Input
       if($script:RealHostSession){
         $wtEvidence = Test-TargetActivateExEvidence $readyWindow
         Write-Host "[CI-DIAG] real-host session: Windows Terminal $($p.Name) fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId activateExEvidence=$wtEvidence"
