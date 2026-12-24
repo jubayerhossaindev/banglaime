@@ -487,7 +487,15 @@ void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
       hasRevision && (!autoCorrectDictionaryRevisionValid_ ||
                       dictionaryRevision != autoCorrectDictionaryRevision_);
 
-  const std::wstring dictionaryPath = ResolveAssetPath(g_dllInstance, L"dictionaries\\ac.json");
+  // The sorted .sbd image (dictc output, memory-mapped at load) is
+  // the runtime dictionary; ac.json is only a fallback for an
+  // install that predates it. A per-user autocorrect.sbd written by
+  // the Layout Editor wins over the installed copy through
+  // ResolveAssetPath's search order.
+  std::wstring dictionaryPath = ResolveAssetPath(g_dllInstance, L"dictionaries\\autocorrect.sbd");
+  if (dictionaryPath.empty()) {
+    dictionaryPath = ResolveAssetPath(g_dllInstance, L"dictionaries\\ac.json");
+  }
   if (dictionaryPath.empty()) {
     TraceTsfActivation("No auto-correct dictionary asset is currently available");
     return;
