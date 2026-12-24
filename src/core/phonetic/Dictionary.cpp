@@ -629,6 +629,26 @@ std::int64_t AcTerminalEntry(std::string_view pack, const AcPackView &view, std:
   return -1;
 }
 
+// The one TSV grammar, shared with dictc (tools/dictc/main.cpp):
+// '#' comment lines, then key<TAB>value[<TAB>weight[<TAB>flags]]
+// with weight an integer 0-1000 and flags "literal" (key == value)
+// or "0". Weight and flags are validated here even though the rule
+// table keeps only key and value, so a document dictc accepts can
+// never fail the runtime loader, and a malformed one fails both.
+bool ValidTsvWeight(std::string_view text) {
+  if (text.empty() || text.size() > 4) {
+    return false;
+  }
+  int weight = 0;
+  for (const char ch : text) {
+    if (ch < '0' || ch > '9') {
+      return false;
+    }
+    weight = (weight * 10) + (ch - '0');
+  }
+  return weight <= 1000;
+}
+
 std::optional<RuleTable> ParseRuleTsv(std::string_view document) {
   RuleTable rules;
   std::size_t at = 0;
@@ -640,15 +660,38 @@ std::optional<RuleTable> ParseRuleTsv(std::string_view document) {
     if (!line.empty() && line.back() == '\r') {
       line.remove_suffix(1);
     }
-    if (line.empty()) {
+    if (line.empty() || line.front() == '#') {
       continue;
     }
-    const std::size_t tab = line.find('\t');
-    if (tab == std::string_view::npos || tab == 0 ||
-        line.find('\t', tab + 1) != std::string_view::npos) {
+    std::string_view fields[4];
+    std::size_t fieldCount = 0;
+    std::size_t fieldAt = 0;
+    while (true) {
+      if (fieldCount == 4) {
+        return std::nullopt;
+      }
+      const std::size_t tab = line.find('\t', fieldAt);
+      fields[fieldCount++] =
+          line.substr(fieldAt, tab == std::string_view::npos ? tab : tab - fieldAt);
+      if (tab == std::string_view::npos) {
+        break;
+      }
+      fieldAt = tab + 1;
+    }
+    if (fieldCount < 2 || fields[0].empty() || fields[1].empty()) {
       return std::nullopt;
     }
-    rules.insert_or_assign(std::string(line.substr(0, tab)), std::string(line.substr(tab + 1)));
+    if (fieldCount >= 3 && !ValidTsvWeight(fields[2])) {
+      return std::nullopt;
+    }
+    if (fieldCount == 4 && fields[3] != "0" &&
+        !(fields[3] == "literal" && fields[0] == fields[1])) {
+      return std::nullopt;
+    }
+    rules.insert_or_assign(std::string(fields[0]), std::string(fields[1]));
+  }
+  if (rules.empty()) {
+    return std::nullopt;
   }
   return rules;
 }
