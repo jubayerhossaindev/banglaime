@@ -1943,6 +1943,17 @@ function Wait-SubornoImeEnabled([int]$Expected, [string]$Label) {
 # chain, and Win+Space back must restore Bangla typing. Runs inside
 # the real-host session leg, after the one-select cross-app proof, so
 # the host watcher is the real product watcher.
+
+function Dump-WinSpaceDiagnostics([string]$Label) {
+  Write-Host "[DIAG] WinSpace dump: $Label foregroundPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) imeEnabled=$(Get-SubornoImeEnabled)"
+  if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+    Get-Content -LiteralPath $script:TsfDiagnosticsPath -Tail 60 | ForEach-Object { Write-Host "[DIAG] WinSpace tsf: $_" }
+  }
+  if($script:WatcherLogPath -and (Test-Path -LiteralPath $script:WatcherLogPath)) {
+    Get-Content -LiteralPath $script:WatcherLogPath -Tail 60 | ForEach-Object { Write-Host "[DIAG] WinSpace watcher: $_" }
+  }
+}
+
 function Test-WinSpaceEnglishChoice {
   $exe=Join-Path $env:WINDIR "System32\notepad.exe"
   if(!(Test-Path $exe)){throw "Notepad.exe is unavailable for the Win+Space test."}
@@ -1974,7 +1985,9 @@ function Test-WinSpaceEnglishChoice {
     Write-Host ("[DIAG] Notepad HKL langid before Win+Space: 0x{0:X4}" -f [SubornoPhysicalKeyboard]::CurrentLangId($window.MainWindowHandle))
     [SubornoPhysicalKeyboard]::WinSpace()
     Write-Host ("[DIAG] Notepad HKL langid after Win+Space: 0x{0:X4}" -f [SubornoPhysicalKeyboard]::CurrentLangId($window.MainWindowHandle))
-    Wait-SubornoImeEnabled 0 "English choice persisted"
+    Dump-WinSpaceDiagnostics "immediately after Win+Space to English"
+    try { Wait-SubornoImeEnabled 0 "English choice persisted" }
+    catch { Dump-WinSpaceDiagnostics "English wait failed"; throw }
     # Outlast the watcher retry chain (500/1500/3000 ms): a retry that
     # ignored the persisted English choice would reactivate Bangla here.
     Start-Sleep -Seconds 4

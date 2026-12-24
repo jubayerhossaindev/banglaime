@@ -131,9 +131,11 @@ void TraceWatcher(const wchar_t *decision, HWND foreground, HRESULT hr) noexcept
   std::array<wchar_t, 320> line{};
   const int written = _snwprintf_s(
       line.data(), line.size(), _TRUNCATE,
-      L"watcher decision=%ls hwnd=%llu pid=%lu tid=%lu targetLangId=0x%04X "
-      L"hr=0x%08lX tick=%llu\r\n",
-      decision, static_cast<unsigned long long>(reinterpret_cast<ULONG_PTR>(foreground)),
+      L"watcher decision=%ls hostPid=%lu hostTid=%lu hwnd=%llu pid=%lu tid=%lu "
+      L"targetLangId=0x%04X hr=0x%08lX tick=%llu\r\n",
+      decision, static_cast<unsigned long>(GetCurrentProcessId()),
+      static_cast<unsigned long>(GetCurrentThreadId()),
+      static_cast<unsigned long long>(reinterpret_cast<ULONG_PTR>(foreground)),
       static_cast<unsigned long>(processId), static_cast<unsigned long>(threadId), targetLangId,
       static_cast<unsigned long>(hr), static_cast<unsigned long long>(GetTickCount64()));
   if (written <= 0) {

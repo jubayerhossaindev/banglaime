@@ -12,6 +12,7 @@
 #include "LanguageBar.h"
 #include "SettingsStore.h"
 
+#include <atomic>
 #include <cstdio>
 #include <functional>
 #include <limits>
@@ -138,13 +139,16 @@ void TraceTsfActivation(const char *phase, HRESULT result = S_OK, WPARAM key = 0
   // SUBORNO_TSF_DIAGNOSTICS; no keystroke content is recorded, only the VK.
   SYSTEMTIME now{};
   GetLocalTime(&now);
-  char line[512]{};
+  static std::atomic<unsigned long long> sequence{0};
+  const unsigned long long seq = sequence.fetch_add(1) + 1;
+  char line[640]{};
   const int lineLength = std::snprintf(
       line, sizeof(line),
-      "%04u-%02u-%02uT%02u:%02u:%02u.%03u %s pid=%lu tid=%lu layout=%lu imeEnabled=%d "
-      "hr=0x%08lX key=0x%08llX\n",
-      now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds,
-      phase, static_cast<unsigned long>(GetCurrentProcessId()),
+      "%04u-%02u-%02uT%02u:%02u:%02u.%03u seq=%llu tick=%llu %s pid=%lu tid=%lu layout=%lu "
+      "imeEnabled=%d hr=0x%08lX key=0x%08llX\n",
+      now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds, seq,
+      static_cast<unsigned long long>(GetTickCount64()), phase,
+      static_cast<unsigned long>(GetCurrentProcessId()),
       static_cast<unsigned long>(GetCurrentThreadId()),
       static_cast<unsigned long>(g_currentLayout.load()), g_isImeEnabled.load() ? 1 : 0,
       static_cast<unsigned long>(result), static_cast<unsigned long long>(key));
@@ -798,13 +802,26 @@ bool IsForegroundThread() noexcept {
 // the persisted mode follows the user's choice, so the foreground
 // watcher -- which re-checks persisted mode on every foreground event
 // and every retry -- respects it instead of reactivating Bangla.
-void PersistProfileChoice(bool banglaMode) noexcept {
+void PersistProfileChoice(bool banglaMode, const char *caller) noexcept {
   auto settings = SettingsStore::Load();
+  char phase[256]{};
+  std::snprintf(phase, sizeof(phase),
+                "PersistProfileChoice caller=%s want=%d before=%d foregroundThread=%d winHeld=%d "
+                "winSpaceHeld=%d",
+                caller, banglaMode ? 1 : 0, settings.imeEnabled ? 1 : 0,
+                IsForegroundThread() ? 1 : 0, IsWinHeld() ? 1 : 0, IsWinSpaceHeld() ? 1 : 0);
+  TraceTsfActivation(phase);
   if (settings.imeEnabled == banglaMode) {
+    TraceTsfActivation("PersistProfileChoice noop already-desired");
+    FlushTsfDiagnostics();
     return;
   }
   settings.imeEnabled = banglaMode;
-  if (SettingsStore::Save(settings)) {
+  const bool saved = SettingsStore::Save(settings);
+  TraceTsfActivation(saved ? "PersistProfileChoice saved" : "PersistProfileChoice SAVE-FAILED",
+                     saved ? S_OK : E_FAIL);
+  FlushTsfDiagnostics();
+  if (saved) {
     SettingsStore::NotifySettingsChanged();
   }
 }
@@ -840,7 +857,7 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
                                 (IsWinSpaceHeld() || IsWinHeld() || IsForegroundThread());
   if (chosenExternally) {
     TraceTsfActivation("ActivateEx foreground with mode off: Bangla choice");
-    PersistProfileChoice(true);
+    PersistProfileChoice(true, "ActivateEx-external");
   }
   ReloadSettings(!chosenExternally);
   StartSettingsWatcher();
@@ -967,13 +984,21 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
 }
 
 STDMETHODIMP SubornoTSF::Deactivate() {
-  TraceTsfActivation("Deactivate called");
+  char deactivatePhase[256]{};
+  std::snprintf(deactivatePhase, sizeof(deactivatePhase),
+                "Deactivate called foregroundThread=%d winHeld=%d winSpaceHeld=%d "
+                "gestureAgeMs=%lld",
+                IsForegroundThread() ? 1 : 0, IsWinHeld() ? 1 : 0, IsWinSpaceHeld() ? 1 : 0,
+                winSpaceGestureTick_ != 0
+                    ? static_cast<long long>(GetTickCount64() - winSpaceGestureTick_)
+                    : -1LL);
+  TraceTsfActivation(deactivatePhase);
   FlushTsfDiagnostics();
   StopSettingsWatcher();
   if (IsWinSpaceHeld() ||
       (winSpaceGestureTick_ != 0 && GetTickCount64() - winSpaceGestureTick_ < 3000)) {
     TraceTsfActivation("Deactivate by Win+Space: switching Bangla mode off");
-    PersistProfileChoice(false);
+    PersistProfileChoice(false, "Deactivate-winspace");
   }
   RequestSimpleCommit();
   showingNextWordPredictions_ = false;
@@ -1470,8 +1495,18 @@ STDMETHODIMP SubornoTSF::GetDisplayAttributeInfo(_In_ REFGUID guidInfo,
 
 STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfile,
                                      _In_ BOOL isActivated) {
-  TraceTsfActivation(isActivated ? "OnActivated profile enabled" : "OnActivated profile disabled",
-                     S_OK, guidProfile.Data1);
+  char langPhase[320]{};
+  std::snprintf(langPhase, sizeof(langPhase),
+                "OnActivated-langprofile %s clsidData1=0x%08lX profileData1=0x%08lX "
+                "foregroundThread=%d winHeld=%d winSpaceHeld=%d gestureAgeMs=%lld",
+                isActivated ? "enabled" : "disabled", static_cast<unsigned long>(clsid.Data1),
+                static_cast<unsigned long>(guidProfile.Data1), IsForegroundThread() ? 1 : 0,
+                IsWinHeld() ? 1 : 0, IsWinSpaceHeld() ? 1 : 0,
+                winSpaceGestureTick_ != 0
+                    ? static_cast<long long>(GetTickCount64() - winSpaceGestureTick_)
+                    : -1LL);
+  TraceTsfActivation(langPhase, S_OK, guidProfile.Data1);
+  FlushTsfDiagnostics();
   if (!IsEqualCLSID(clsid, SubornoTSFCLSID))
     return S_OK;
 
@@ -1506,7 +1541,7 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
       const auto persisted = SettingsStore::Load();
       if (!persisted.imeEnabled && persisted.startAs != suborno::engine::StartAsMode::English) {
         TraceTsfActivation("OnActivated foreground with mode off: Bangla choice");
-        PersistProfileChoice(true);
+        PersistProfileChoice(true, "OnActivated-langprofile");
       }
     }
     const auto settings = SettingsStore::Load();
@@ -1540,7 +1575,7 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
     if (IsForegroundThread() || IsWinHeld() ||
         (winSpaceGestureTick_ != 0 && GetTickCount64() - winSpaceGestureTick_ < 3000)) {
       TraceTsfActivation("OnActivated Suborno deactivated in foreground: English choice");
-      PersistProfileChoice(false);
+      PersistProfileChoice(false, "OnActivated-langprofile-deactivated");
       FlushTsfDiagnostics();
     } else {
       TraceTsfActivation("OnActivated Suborno deactivated in background: mode unchanged");
@@ -1559,11 +1594,24 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ REFCLSID clsid, _In_ REFGUID guidProfi
 // Deactivate misses.
 STDMETHODIMP SubornoTSF::OnActivated(_In_ DWORD dwProfileType, _In_ LANGID langid,
                                      _In_ REFCLSID clsid, _In_ REFGUID /*catid*/,
-                                     _In_ REFGUID guidProfile, _In_ HKL /*hkl*/,
-                                     _In_ DWORD dwFlags) {
+                                     _In_ REFGUID guidProfile, _In_ HKL hkl, _In_ DWORD dwFlags) {
   const bool isActive = (dwFlags & TF_IPSINK_FLAG_ACTIVE) != 0;
-  TraceTsfActivation(isActive ? "ProfileActivationSink active" : "ProfileActivationSink inactive",
-                     S_OK, guidProfile.Data1);
+  char sinkPhase[384]{};
+  std::snprintf(sinkPhase, sizeof(sinkPhase),
+                "ProfileActivationSink %s type=%lu langid=0x%04X clsidData1=0x%08lX "
+                "profileData1=0x%08lX hkl=0x%08llX flags=0x%08lX foregroundThread=%d winHeld=%d "
+                "winSpaceHeld=%d gestureAgeMs=%lld",
+                isActive ? "active" : "inactive", static_cast<unsigned long>(dwProfileType),
+                static_cast<unsigned>(langid), static_cast<unsigned long>(clsid.Data1),
+                static_cast<unsigned long>(guidProfile.Data1),
+                static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(hkl)),
+                static_cast<unsigned long>(dwFlags), IsForegroundThread() ? 1 : 0,
+                IsWinHeld() ? 1 : 0, IsWinSpaceHeld() ? 1 : 0,
+                winSpaceGestureTick_ != 0
+                    ? static_cast<long long>(GetTickCount64() - winSpaceGestureTick_)
+                    : -1LL);
+  TraceTsfActivation(sinkPhase, S_OK, guidProfile.Data1);
+  FlushTsfDiagnostics();
   if (dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && isActive && langid != TEXTSERVICE_LANGID) {
     // A non-Bangla keyboard layout (English) became active in this
     // thread. Same deliberate-choice guard as profile deactivation:
@@ -1572,7 +1620,7 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ DWORD dwProfileType, _In_ LANGID langi
     // while Suborno is active in the thread.
     if (IsForegroundThread() || IsWinHeld()) {
       TraceTsfActivation("ProfileActivationSink English layout active: English choice");
-      PersistProfileChoice(false);
+      PersistProfileChoice(false, "ProfileActivationSink-english-layout");
       FlushTsfDiagnostics();
     } else {
       TraceTsfActivation("ProfileActivationSink English layout in background: mode unchanged");
@@ -1585,7 +1633,7 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ DWORD dwProfileType, _In_ LANGID langi
     const auto persisted = SettingsStore::Load();
     if (!persisted.imeEnabled && persisted.startAs != suborno::engine::StartAsMode::English) {
       TraceTsfActivation("ProfileActivationSink Suborno active in foreground: Bangla choice");
-      PersistProfileChoice(true);
+      PersistProfileChoice(true, "ProfileActivationSink-suborno-active");
       FlushTsfDiagnostics();
     }
     return S_OK;
@@ -1594,7 +1642,7 @@ STDMETHODIMP SubornoTSF::OnActivated(_In_ DWORD dwProfileType, _In_ LANGID langi
       IsEqualCLSID(clsid, SubornoTSFCLSID) && IsEqualGUID(guidProfile, GuidProfileSuborno) &&
       (IsForegroundThread() || IsWinHeld())) {
     TraceTsfActivation("ProfileActivationSink Suborno inactive in foreground: English choice");
-    PersistProfileChoice(false);
+    PersistProfileChoice(false, "ProfileActivationSink-suborno-inactive");
     FlushTsfDiagnostics();
   }
   return S_OK;
