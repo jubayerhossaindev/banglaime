@@ -1133,7 +1133,10 @@ function Select-Layout-FromTopbar($p) {
 
   if($script:TopbarExperiment){ Write-Host "[PROBE-TOPBAR] menuClosedElapsedMs=$([int]([DateTime]::UtcNow - $script:TopbarMenuClickUtc).TotalMilliseconds)"; Write-TopbarProbe "menu-closed" }
   Start-Sleep -Milliseconds 500
-  if($script:TopbarExperiment -or $script:RealHostSession) {
+  if($script:TopbarExperiment -or $script:RealHostSession -or $UseTopbar) {
+    # CI #1174/#1189/#1190: physical Top Bar leg follows the proven
+    # real-host session sequence: watcher + target ActivateEx evidence
+    # + exact readback only, no own-thread verifier.
     # CI #1174: ActivateEx+InitKeyEventSink in WordPad pid7056/tid7448
     # at 22:51:45.979, Deactivate 110ms later while the external
     # read-only verifier process was running. One variable: experiment
@@ -1503,7 +1506,7 @@ function Test-NotepadTxtRoundTrip([string]$ProfileName, [string]$InputText, [str
   # the hidden post-launch activator once and gates on target-PID
   # ActivateEx evidence before exact typing. KeepCurrentProfile and
   # Top Bar legs are unchanged.
-  $postLaunchTxt = (-not $KeepCurrentProfile -and -not $UseTopbar)
+  $postLaunchTxt = (-not $KeepCurrentProfile)
   if ($postLaunchTxt) {
     $script:TsfDiagnosticsPath = Join-Path $env:RUNNER_TEMP "suborno-tsf-diagnostics.log"
     Remove-Item -LiteralPath $script:TsfDiagnosticsPath -Force -ErrorAction SilentlyContinue
@@ -1705,7 +1708,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     # passive wait coincided with Deactivate. In the experiment leg
     # do not click WordPad here; caller foregrounds it once without a
     # mouse click, then this loop only waits for diag flush/evidence.
-    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $postLaunchActivated){
+    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $UseTopbar -and -not $postLaunchActivated){
       [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
     }
     $fg=[SubornoPhysicalKeyboard]::GetForegroundProcessId()
@@ -1741,7 +1744,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
       Write-Host "[CI-DIAG] $AppName post-launch activator done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$($Window.Id)"
       continue
     }
-    if($script:TopbarExperiment -or $script:RealHostSession -or $postLaunchActivated){
+    if($script:TopbarExperiment -or $script:RealHostSession -or $UseTopbar -or $postLaunchActivated){
       Write-Host "[CI-DIAG] $AppName ready-check: Win+Space/language request skipped (post-launch activator sequence)"
     } else {
       Write-Host ("[DIAG] $AppName language request retry: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($Window.MainWindowHandle))
@@ -1750,7 +1753,7 @@ function Wait-TargetBanglaReady($Window, [string]$AppName, $Profile) {
     # repeated restarts would steal foreground/undo activation. After
     # post-launch activation this loop is evidence-wait only, with no
     # click, exactly like the Top Bar experiment (CI #1178-#1181).
-    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $postLaunchActivated){
+    if(-not $script:TopbarExperiment -and -not $script:RealHostSession -and -not $UseTopbar -and -not $postLaunchActivated){
       [SubornoPhysicalKeyboard]::ClickClientCenter($Window.MainWindowHandle)
     }
     Start-Sleep -Milliseconds 500
@@ -1790,7 +1793,7 @@ function Test-Notepad([object[]]$SelectedProfiles = $profiles, [switch]$KeepCurr
     if(!$window){throw "Notepad window not found for $leaf."}
     try {
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      if(!$KeepCurrentProfile){
+      if(!$KeepCurrentProfile -and !$UseTopbar){
         Write-Host ("[DIAG] Notepad language request: " + [SubornoPhysicalKeyboard]::RequestBanglaInput($window.MainWindowHandle))
         # No external verifier here: it steals focus/deactivates target.
       }
@@ -1920,7 +1923,7 @@ function Test-Browser(
         $element=$found.value.'element-6066-11e4-a52e-4f735466cecf'
         if(!$element){throw "$browser $($field.Name) element was not found."}
         $null=WD $base "POST" "/session/$session/element/$element/click" @{}
-        Start-Sleep -Milliseconds $(if($script:RealHostSession){1000}else{150})
+        Start-Sleep -Milliseconds $(if($script:RealHostSession -or $UseTopbar){1000}else{150})
 
         $expectedElementId = if($field.Name -eq "input") { "tsf-input" } else { "tsf-area" }
         $focusState = WD $base "POST" "/session/$session/execute/sync" @{
@@ -2271,7 +2274,7 @@ function Test-VSCode(
       if(!$KeepCurrentProfile){Activate-Profile $p}
       Write-TopbarProgress "VS Code: $($p.Name) layout selected on the single Suborno profile; sending real keys."
       [SubornoPhysicalKeyboard]::ClickClientCenter($window.MainWindowHandle)
-      Start-Sleep -Milliseconds $(if($script:RealHostSession){1000}else{250})
+      Start-Sleep -Milliseconds $(if($script:RealHostSession -or $UseTopbar){1000}else{250})
       Type-Text $p.Input
       [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
       Start-Sleep -Milliseconds 300
