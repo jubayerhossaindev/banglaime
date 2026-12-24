@@ -67,6 +67,40 @@ public static class SubornoPhysicalKeyboard {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern short VkKeyScanExW(char ch, IntPtr hkl);
   [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr LoadKeyboardLayoutW(string id, uint flags);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+  // TSF ITfInputProcessorProfileMgr for session-wide profile activation.
+  // Windows Terminal (UWP/WinUI) ignores WM_INPUTLANGCHANGEREQUEST but honors
+  // ITfInputProcessorProfileActivationSink via LanguageProfileNotifier.
+  // ActivateProfile(TF_IPPMF_FORSESSION) activates Bangla (0x0845) for all
+  // threads in the current desktop, which Windows Terminal picks up.
+  [ComImport]
+  [Guid("9D0F4A00-1392-11D2-84EC-000000000000")]
+  [ClassInterface(ClassInterfaceType.None)]
+  private class TfInputProcessorProfiles {}
+
+  [ComImport]
+  [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  [Guid("9D0F4A01-1392-11D2-84EC-000000000000")]
+  private interface ITfInputProcessorProfileMgr {
+    int ActivateProfile(int dwProfileType, ref Guid rclsid, short langid, ref Guid rguidProfile, int dwFlags);
+  }
+
+  private const int TF_PROFILETYPE_KEYBOARDLAYOUT = 1;
+  private const short LANGID_BANGLA = 0x0845;
+  private const int TF_IPPMF_FORSESSION = 0x00000001;
+
+  public static string ActivateBanglaProfileTsf() {
+    try {
+      object raw = Activator.CreateInstance(typeof(TfInputProcessorProfiles));
+      ITfInputProcessorProfileMgr mgr = (ITfInputProcessorProfileMgr)raw;
+      Guid clsid = Guid.Empty;
+      Guid profile = Guid.Empty;
+      int hr = mgr.ActivateProfile(TF_PROFILETYPE_KEYBOARDLAYOUT, ref clsid, LANGID_BANGLA, ref profile, TF_IPPMF_FORSESSION);
+      if (hr != 0) return "TSF-FAIL hr=0x"+hr.ToString("X8");
+      return "TSF-OK ActivateProfile(FORSESSION,0x0845)";
+    } catch (Exception ex) {
+      return "TSF-EXCEPT "+ex.Message;
+    }
+  }
   private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extra);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
@@ -228,6 +262,12 @@ public static class SubornoPhysicalKeyboard {
     GUITHREADINFO gti=new GUITHREADINFO(); gti.cbSize=Marshal.SizeOf(gti);
     IntPtr focus=GetGUIThreadInfo(tid,ref gti)?gti.hwndFocus:IntPtr.Zero;
     if(focus==IntPtr.Zero) focus=hwnd;
+    // TSF first: Windows Terminal (UWP/WinUI) ignores WM_INPUTLANGCHANGEREQUEST
+    // but honors ITfInputProcessorProfileActivationSink via LanguageProfileNotifier.
+    // ActivateProfile(FORSESSION) activates Bangla (0x0845) session-wide so
+    // Windows Terminal's TSF client picks it up. WM_INPUTLANGCHANGEREQUEST
+    // remains as a fallback for classic Win32 apps (Notepad, WordPad).
+    string tsf=ActivateBanglaProfileTsf();
     bool attached=false; bool posted=false; int attachError=0; int postError=0;
     try {
       if(selfTid!=tid) {
@@ -256,9 +296,9 @@ public static class SubornoPhysicalKeyboard {
         keybd_event(0x20,0,2,UIntPtr.Zero); Thread.Sleep(50);
         keybd_event(0x5B,0,2,UIntPtr.Zero);
       }
-      if((cur & 0xFFFF)==0x0845) return "pid="+pid+" tid="+tid+" focus=0x"+focus.ToInt64().ToString("X")+" attach="+attached+" attachError="+attachError+" hkl=0x04090845 layouts:"+seen+" before=0x"+before.ToString("X8")+" current=0x"+cur.ToString("X8")+" winSpace="+winSpace+" HKL-VERIFIED";
+      if((cur & 0xFFFF)==0x0845) return "pid="+pid+" tid="+tid+" focus=0x"+focus.ToInt64().ToString("X")+" attach="+attached+" attachError="+attachError+" hkl=0x04090845 layouts:"+seen+" before=0x"+before.ToString("X8")+" current=0x"+cur.ToString("X8")+" winSpace="+winSpace+" HKL-VERIFIED tsf="+tsf;
     }
-    return "pid="+pid+" tid="+tid+" focus=0x"+focus.ToInt64().ToString("X")+" attach="+attached+" attachError="+attachError+" hkl=0x04090845 layouts:"+seen+" before=0x"+before.ToString("X8")+" current=0x"+GetKeyboardLayout(tid).ToInt64().ToString("X8")+" winSpace="+winSpace+" TIMEOUT";
+    return "pid="+pid+" tid="+tid+" focus=0x"+focus.ToInt64().ToString("X")+" attach="+attached+" attachError="+attachError+" hkl=0x04090845 layouts:"+seen+" before=0x"+before.ToString("X8")+" current=0x"+GetKeyboardLayout(tid).ToInt64().ToString("X8")+" winSpace="+winSpace+" TIMEOUT tsf="+tsf;
   }
   // Message-only variant for the TopBar experiment (CI #1176): post
   // WM_INPUTLANGCHANGEREQUEST (0x0050, wParam=INPUTLANGCHANGE_SYSCHARSET,
