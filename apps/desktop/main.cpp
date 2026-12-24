@@ -311,13 +311,13 @@ public:
         topbar_->Show(true);
       }
     } else {
-      settings_.topbarVisible = true;
+      // Paint first, persist second: double-click open must never show
+      // an unpainted white bar while the registry save runs.
+      ShowTopbarNow();
       if (!PersistAndSync()) {
         // PersistAndSync restores the last-known-good state and informs the
         // user.
       }
-      if (topbar_ && settings_.topbarVisible)
-        topbar_->Show(true);
       // First launch only: --tray autostart and the audit switches above
       // never show the welcome surface.
       if (!WelcomeAlreadyShown())
@@ -694,6 +694,35 @@ private:
     lastForeground_ = nullptr;
     BroadcastRefreshToWindows();
     return true;
+  }
+
+  // Double-click/tray open must paint the Top Bar before any slower
+  // work (registry save, settings broadcast, Settings window). The old
+  // order ran PersistAndSync first, so on a busy 4 GB PC the bar could
+  // sit unpainted/white while that work ran on the UI thread. Painting
+  // first is safe: PersistAndSync still broadcasts afterwards, and
+  // TopbarWindow skips the duplicate repaint when nothing visual
+  // changed. If the save fails and restores a hidden state, the
+  // broadcast hides the bar again.
+  void ShowTopbarNow() {
+    settings_.topbarVisible = true;
+    if (!topbar_) {
+      return;
+    }
+    const bool wasVisible = topbar_->IsVisible();
+    topbar_->UpdateFromSettings(settings_);
+    if (wasVisible) {
+      // Explicit open also wakes a dimmed bar and repaints it now, even
+      // when the settings themselves did not change.
+      topbar_->Show(true);
+    } else if (!topbar_->IsVisible()) {
+      topbar_->Show(true);
+    }
+    if (!wasVisible) {
+      // Create() reloads settings from the registry; re-apply the host
+      // state so theme/layout match what PersistAndSync is about to save.
+      topbar_->UpdateFromSettings(settings_);
+    }
   }
 
   void BroadcastRefreshToWindows() {
@@ -1085,7 +1114,7 @@ private:
       return 0;
     case WM_TRAY_ICON:
       if (lParam == WM_LBUTTONUP) {
-        self->settings_.topbarVisible = true;
+        self->ShowTopbarNow();
         self->PersistAndSync();
       } else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
         self->ShowTrayMenu();
@@ -1093,7 +1122,9 @@ private:
       return 0;
     case WM_COMMAND:
       if (LOWORD(wParam) == IDM_TRAY_OPEN) {
-        self->settings_.topbarVisible = true;
+        // Existing-host double-click: paint the bar before the save
+        // and before Settings opens, never after them.
+        self->ShowTopbarNow();
         self->PersistAndSync();
         self->ShowSettings();
         return 0;

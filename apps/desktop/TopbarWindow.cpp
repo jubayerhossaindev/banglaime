@@ -44,6 +44,17 @@ enum TopbarMenuCmd : UINT {
   CMD_CLOSE_EXIT,
 };
 
+// Only these settings change what the Top Bar itself draws. Comparing
+// them lets BroadcastRefreshToWindows skip a second synchronous repaint
+// when the caller already showed and painted the bar before doing the
+// slower registry/broadcast work (the double-click-open path).
+bool SameTopbarVisualState(const suborno::engine::SettingsState &a,
+                           const suborno::engine::SettingsState &b) noexcept {
+  return a.theme == b.theme && a.imeEnabled == b.imeEnabled && a.currentLayout == b.currentLayout &&
+         a.topbarVisible == b.topbarVisible && a.enableIdleDimming == b.enableIdleDimming &&
+         a.idleOpacityPercent == b.idleOpacityPercent && a.idleTimeSeconds == b.idleTimeSeconds;
+}
+
 } // namespace
 
 TopbarWindow::TopbarWindow(HINSTANCE hInst, IAppController *controller)
@@ -57,20 +68,27 @@ bool TopbarWindow::Create() {
   if (hwnd_)
     return true;
 
+  // Load first: WM_ERASEBKGND can arrive as soon as the window exists,
+  // and it paints the selected theme's windowBg. A hardcoded dark class
+  // brush would black-flash the light themes (Cream/Light/Mist/Pearl),
+  // and the old brush was also leaked (never saved or deleted) while
+  // WM_ERASEBKGND returned 1 without painting, so DefWindowProc never
+  // used that brush anyway. No class brush + theme-aware erase is the
+  // documented contract: hbrBackground NULL means the application
+  // erases the background itself.
+  settings_ = suborno::tsf::SettingsStore::Load();
+
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(WNDCLASSEXW);
   wc.style = CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW;
   wc.lpfnWndProc = TopbarWindow::WndProc;
   wc.hInstance = hInst_;
   wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-  // Dark class background: the layered window must never flash white
-  // while the first WM_PAINT is still queued behind startup work
-  // (real-PC video: blank white bar for ~2 s on double-click open).
-  wc.hbrBackground = CreateSolidBrush(RGB(24, 24, 28));
+  wc.hbrBackground = nullptr;
   wc.lpszClassName = kTopbarClassName;
-  RegisterClassExW(&wc);
-
-  settings_ = suborno::tsf::SettingsStore::Load();
+  if (RegisterClassExW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+    return false;
+  }
 
   hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
                           kTopbarClassName, L"Suborno Topbar", WS_POPUP, 0, 0, width_, height_,
@@ -110,8 +128,9 @@ bool TopbarWindow::Create() {
     // Paint synchronously before returning: the caller still has heavy
     // startup work (indicator, TSF activation) on this UI thread before
     // the message loop runs, and an unpainted layered window shows as a
-    // blank white rectangle until then.
-    UpdateWindow(hwnd_);
+    // blank white rectangle until then (real-PC video: ~2 s white bar
+    // on double-click open).
+    PaintNow();
   }
   return true;
 }
@@ -129,14 +148,26 @@ void TopbarWindow::Destroy() {
   }
 }
 
+void TopbarWindow::PaintNow() {
+  if (!hwnd_ || !IsWindowVisible(hwnd_)) {
+    return;
+  }
+  // Explicit invalidation is required: UpdateWindow only sends WM_PAINT
+  // synchronously when the update region is non-empty. bErase=TRUE makes
+  // BeginPaint send WM_ERASEBKGND first, which fills the theme
+  // background, so even a failed or delayed full paint can never leave
+  // the default white surface on screen.
+  InvalidateRect(hwnd_, nullptr, TRUE);
+  UpdateWindow(hwnd_);
+}
+
 void TopbarWindow::Show(bool visible) {
   if (!hwnd_ && !Create())
     return;
   ShowWindow(hwnd_, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
   if (visible) {
     ResetIdleTimer();
-    InvalidateRect(hwnd_, nullptr, FALSE);
-    UpdateWindow(hwnd_);
+    PaintNow();
   }
 }
 
@@ -145,14 +176,22 @@ bool TopbarWindow::IsVisible() const noexcept {
 }
 
 void TopbarWindow::UpdateFromSettings(const suborno::engine::SettingsState &st) {
+  const bool visualStateChanged = !SameTopbarVisualState(settings_, st);
   settings_ = st;
-  if (hwnd_) {
-    Show(settings_.topbarVisible);
-    if (!settings_.enableIdleDimming) {
-      SetOpacityPercent(100);
-    }
-    InvalidateRect(hwnd_, nullptr, FALSE);
+  if (!hwnd_) {
+    return;
   }
+  if (!settings_.enableIdleDimming) {
+    SetOpacityPercent(100);
+  }
+  if (!visualStateChanged && IsVisible() == settings_.topbarVisible) {
+    // Already showing exactly this state (double-click path paints
+    // first, then PersistAndSync broadcasts the same settings back).
+    return;
+  }
+  // Show() paints synchronously; the old trailing InvalidateRect left
+  // the new theme/layout queued behind whatever the UI thread did next.
+  Show(settings_.topbarVisible);
 }
 
 void TopbarWindow::RecalcLayout() {
@@ -194,7 +233,9 @@ void TopbarWindow::OnDpiChanged(UINT newDpi) {
   RecalcLayout();
   SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
   draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(12, dpi_));
-  InvalidateRect(hwnd_, nullptr, FALSE);
+  // A resize can expose unpainted pixels; repaint now, not whenever the
+  // low-priority WM_PAINT eventually runs.
+  PaintNow();
 }
 
 TopbarWindow::Zone TopbarWindow::HitTest(POINT pt) const noexcept {
@@ -502,6 +543,12 @@ void TopbarWindow::OnPaint(HWND hwnd) {
     HDC hdc = bp.Dc();
     const auto &pal = suborno::tsf::GetThemePalette(settings_.theme);
 
+    // Fill the whole client area first: the off-screen bitmap starts
+    // undefined, and FillRoundRect alone leaves the corner pixels to
+    // whatever the bitmap contained. The window region clips the
+    // corners, but no pixel inside the bar may ever be white/undefined.
+    SetDCBrushColor(hdc, pal.windowBg);
+    FillRect(hdc, &rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     draw::FillRoundRect(hdc, rc, draw::DpiScale(12, dpi_), pal.windowBg, pal.border, 1);
 
     // Zone hover highlight; while the mouse button is held on a zone
@@ -621,8 +668,22 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
   switch (msg) {
   case WM_MOUSEACTIVATE:
     return MA_NOACTIVATE;
-  case WM_ERASEBKGND:
-    return 1;
+  case WM_ERASEBKGND: {
+    // Actually erase, in the selected theme. Returning nonzero without
+    // painting (the old code) tells Windows the background is done
+    // while the surface stays default white until WM_PAINT runs --
+    // exactly the white bar in the real-PC video. DC_BRUSH with
+    // SetDCBrushColor needs no allocated brush, so nothing can leak.
+    const HDC hdc = reinterpret_cast<HDC>(wParam);
+    if (!hdc) {
+      return 0;
+    }
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    const auto &pal = suborno::tsf::GetThemePalette(self->settings_.theme);
+    SetDCBrushColor(hdc, pal.windowBg);
+    return FillRect(hdc, &rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH))) != 0 ? 1 : 0;
+  }
   case WM_DPICHANGED:
     self->OnDpiChanged(HIWORD(wParam));
     return 0;

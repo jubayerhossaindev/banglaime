@@ -183,6 +183,10 @@ add_test(NAME engine_platform_independence
          COMMAND "${CMAKE_COMMAND}" "-DENGINE_ROOT=${CMAKE_SOURCE_DIR}/src/core" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/architecture/architecture_boundaries.cmake")
 
+add_test(NAME topbar_paint_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/topbar_paint_contract.cmake")
+
 if(SUBORNO_BUILD_FUZZERS)
   file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/fuzz_corpus/"
        DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/fuzz_corpus")

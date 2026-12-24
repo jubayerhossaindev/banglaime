@@ -36,6 +36,7 @@ private:
 
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
   void OnPaint(HWND hwnd);
+  void PaintNow();
   void OnTimer(UINT_PTR id);
   void OnDpiChanged(UINT newDpi);
   void RecalcLayout();

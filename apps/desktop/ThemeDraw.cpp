@@ -24,11 +24,29 @@ BufferedPaint::BufferedPaint(HWND, HDC targetDc, const RECT &rc) : targetDc_(tar
   const int w = std::max(1L, rc.right - rc.left);
   const int h = std::max(1L, rc.bottom - rc.top);
   memDc_ = CreateCompatibleDC(targetDc);
-  bmp_ = CreateCompatibleBitmap(targetDc, w, h);
+  bmp_ = memDc_ ? CreateCompatibleBitmap(targetDc, w, h) : nullptr;
+  if (!memDc_ || !bmp_) {
+    // GDI allocation failure must not blank the window (the old code
+    // selected a null bitmap and blitted undefined pixels). Fall back
+    // to painting directly on the target DC: some flicker, never a
+    // white/empty surface.
+    if (bmp_) {
+      DeleteObject(bmp_);
+      bmp_ = nullptr;
+    }
+    if (memDc_) {
+      DeleteDC(memDc_);
+    }
+    memDc_ = targetDc;
+    return;
+  }
   oldBmp_ = static_cast<HBITMAP>(SelectObject(memDc_, bmp_));
 }
 
 BufferedPaint::~BufferedPaint() {
+  if (!bmp_) {
+    return; // Direct-paint fallback: nothing to blit or release.
+  }
   const int w = std::max(1L, rc_.right - rc_.left);
   const int h = std::max(1L, rc_.bottom - rc_.top);
   BitBlt(targetDc_, rc_.left, rc_.top, w, h, memDc_, 0, 0, SRCCOPY);
