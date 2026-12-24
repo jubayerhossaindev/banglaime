@@ -34,8 +34,8 @@ $script:TsfDiagnosticsPath = $tmp
 $window = [pscustomobject]@{ Id = 4242 }
 
 # Line shape mirrors SubornoTSF.cpp TraceTsfActivation() verbatim.
-function New-TsfStateLine([string]$Phase, [int]$Pid, [int]$LayoutId, [int]$ImeEnabled) {
-  return "2026-12-24T19:43:20.123 seq=7 tick=100 $Phase pid=$Pid tid=11 layout=$LayoutId imeEnabled=$ImeEnabled hr=0x00000000 key=0x0000000000000000"
+function New-TsfStateLine([string]$Phase, [int]$ProcId, [int]$LayoutId, [int]$ImeEnabled) {
+  return "2026-12-24T19:43:20.123 seq=7 tick=100 $Phase pid=$ProcId tid=11 layout=$LayoutId imeEnabled=$ImeEnabled hr=0x00000000 key=0x0000000000000000"
 }
 function Set-Diag([string[]]$Lines) {
   [IO.File]::WriteAllLines($tmp, [string[]]$Lines)
