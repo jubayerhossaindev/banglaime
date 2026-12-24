@@ -163,6 +163,12 @@ function Get-LanguageEntryList {
   return $entries
 }
 
+function Write-RestoreEvidenceDiag {
+  param([string]$Label)
+  $item = Get-ItemProperty -LiteralPath $script:SubornoKey -ErrorAction SilentlyContinue
+  Write-Host "[DIAG] indicator $Label RestoreDefaultEvidence=$($item.RestoreDefaultEvidence) DefaultTipLastResult=$($item.DefaultTipLastResult) DefaultTipConfigured=$($item.DefaultTipConfigured) PreviousInputConfiguration=$($item.PreviousInputConfiguration -join ';') PreviousDefaultInputMethod=$($item.PreviousDefaultInputMethod)"
+}
+
 function Write-LanguageDiag {
   param([string]$Label)
   try {
@@ -330,8 +336,7 @@ do {
 } while ([DateTime]::UtcNow -lt $deadline)
 
 Write-Snapshot $label $result.Snapshot
-$evidence = Get-ItemProperty -LiteralPath "Registry::HKEY_CURRENT_USER\Software\Suborno" -Name "RestoreDefaultEvidence" -ErrorAction SilentlyContinue
-if ($evidence) { Write-Host "[DIAG] indicator $label RestoreDefaultEvidence=$($evidence.RestoreDefaultEvidence)" }
+Write-RestoreEvidenceDiag $label
 Write-LanguageDiag $label
 Write-TaskbarBlockedLine
 

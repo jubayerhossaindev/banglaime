@@ -3457,14 +3457,20 @@ public static class SubornoDefaultTipProbe {
   Set-ItemProperty -LiteralPath $key -Name "PreviousDefaultInputMethod" -Value $usItem -Type String
   Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
   Start-SubornoTopbarHost
-  $defaultLeg0 = $null
+  # CI 51678934623: default flipped to Suborno while the host was still
+  # in the SetDefault readback poll, so DefaultTipLastResult was the
+  # intermediate 16 (SetDefaultStarted), marker not yet written, and
+  # this leg threw before the verified repair could record step 0.
+  # Wait for the terminal step (not 15/16) as completion evidence;
+  # the assertion below is unchanged: step must be exactly 0.
+  $defaultLeg0 = $null; $stepLeg0 = $null
   $leg0Until = [DateTime]::UtcNow.AddSeconds(20)
   do {
     $defaultLeg0 = [SubornoDefaultTipProbe]::DefaultItem()
-    if($defaultLeg0 -ceq $subornoItem){break}
+    $stepLeg0 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+    if($defaultLeg0 -ceq $subornoItem -and $null -ne $stepLeg0 -and $stepLeg0 -ne 15 -and $stepLeg0 -ne 16){break}
     Start-Sleep -Milliseconds 500
   } while([DateTime]::UtcNow -lt $leg0Until)
-  $stepLeg0 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
   $diagLeg0 = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
   Write-Host "[DIAG] marker leg0 ImeEnabled=$($diagLeg0.ImeEnabled) StartAs=$($diagLeg0.StartAs) SelfProvisionAttempts=$($diagLeg0.SelfProvisionAttempts) SelfProvisionGeneration=$($diagLeg0.SelfProvisionGeneration) SelfProvisionEvidence=$($diagLeg0.SelfProvisionEvidence) InstallPending=$($diagLeg0.InstallSessionActivationPending) SessionActivatedGeneration=$($diagLeg0.SessionActivatedGeneration) DefaultTipConfigured=$($diagLeg0.DefaultTipConfigured)"
   if($defaultLeg0 -cne $subornoItem) {
@@ -3483,11 +3489,12 @@ public static class SubornoDefaultTipProbe {
   Set-ItemProperty -LiteralPath $key -Name "DefaultTipConfigured" -Value 1 -Type DWord
   Remove-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue
   Start-SubornoTopbarHost
-  $defaultAfterUpgrade = $null
+  $defaultAfterUpgrade = $null; $stepLeg1 = $null
   $leg1Until = [DateTime]::UtcNow.AddSeconds(20)
   do {
     $defaultAfterUpgrade = [SubornoDefaultTipProbe]::DefaultItem()
-    if($defaultAfterUpgrade -ceq $subornoItem){break}
+    $stepLeg1 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+    if($defaultAfterUpgrade -ceq $subornoItem -and $null -ne $stepLeg1 -and $stepLeg1 -ne 15 -and $stepLeg1 -ne 16){break}
     Start-Sleep -Milliseconds 500
   } while([DateTime]::UtcNow -lt $leg1Until)
   if($defaultAfterUpgrade -cne $subornoItem) {
@@ -3509,7 +3516,7 @@ public static class SubornoDefaultTipProbe {
   $leg2Until = [DateTime]::UtcNow.AddSeconds(20)
   do {
     $stepLeg2 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
-    if($null -ne $stepLeg2){break}
+    if($null -ne $stepLeg2 -and $stepLeg2 -ne 15 -and $stepLeg2 -ne 16){break}
     Start-Sleep -Milliseconds 500
   } while([DateTime]::UtcNow -lt $leg2Until)
   if($null -eq $stepLeg2) {
@@ -3569,7 +3576,8 @@ public static class SubornoDefaultTipProbe {
     $sessionUntil = [DateTime]::UtcNow.AddSeconds(20)
     do {
       $sessionMarker = (Get-ItemProperty -LiteralPath $key -Name "SessionActivatedGeneration" -ErrorAction SilentlyContinue).SessionActivatedGeneration
-      if($null -ne $sessionMarker){break}
+      $stepSessionWait = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+      if($null -ne $sessionMarker -and $null -ne $stepSessionWait -and $stepSessionWait -ne 15 -and $stepSessionWait -ne 16){break}
       Start-Sleep -Milliseconds 500
     } while([DateTime]::UtcNow -lt $sessionUntil)
     if($null -eq $sessionMarker) {
@@ -3612,7 +3620,7 @@ public static class SubornoDefaultTipProbe {
   $leg4Until = [DateTime]::UtcNow.AddSeconds(20)
   do {
     $stepLeg4 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
-    if($null -ne $stepLeg4){break}
+    if($null -ne $stepLeg4 -and $stepLeg4 -ne 15 -and $stepLeg4 -ne 16){break}
     Start-Sleep -Milliseconds 500
   } while([DateTime]::UtcNow -lt $leg4Until)
   if($stepLeg4 -ne 4) {
@@ -3675,7 +3683,8 @@ public static class SubornoDefaultTipProbe {
     $leg5Until = [DateTime]::UtcNow.AddSeconds(20); $pendingAfter = 1
     do {
       $pendingAfter = (Get-ItemProperty -LiteralPath $key -Name "InstallSessionActivationPending" -ErrorAction SilentlyContinue).InstallSessionActivationPending
-      if($null -eq $pendingAfter){break}
+      $stepLeg5Wait = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
+      if($null -eq $pendingAfter -and $null -ne $stepLeg5Wait -and $stepLeg5Wait -ne 15 -and $stepLeg5Wait -ne 16){break}
       Start-Sleep -Milliseconds 500
     } while([DateTime]::UtcNow -lt $leg5Until)
     if($null -ne $pendingAfter) {
@@ -3712,7 +3721,7 @@ public static class SubornoDefaultTipProbe {
   $leg6Until = [DateTime]::UtcNow.AddSeconds(20)
   do {
     $stepLeg6 = (Get-ItemProperty -LiteralPath $key -Name "DefaultTipLastResult" -ErrorAction SilentlyContinue).DefaultTipLastResult
-    if($null -ne $stepLeg6){break}
+    if($null -ne $stepLeg6 -and $stepLeg6 -ne 15 -and $stepLeg6 -ne 16){break}
     Start-Sleep -Milliseconds 500
   } while([DateTime]::UtcNow -lt $leg6Until)
   if($stepLeg6 -ne 4) {
