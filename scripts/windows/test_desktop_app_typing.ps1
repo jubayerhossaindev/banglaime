@@ -1043,6 +1043,33 @@ function Test-TargetActivateExEvidence($Window) {
   return ($lastActivate -ge 0 -and $lastActivate -gt $lastDeactivate)
 }
 
+function Get-TsfPidLines([int]$ProcessId) {
+  if(-not $script:TsfDiagnosticsPath -or -not (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) { return @() }
+  return @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue | Where-Object { $_ -like "*pid=$ProcessId *" })
+}
+
+function Test-TsfLayoutApplied([object]$Window, [int]$TargetLayoutId, [int]$Baseline) {
+  $baseline = if($Baseline -lt 0){0}else{$Baseline}
+  $lines = Get-TsfPidLines $Window.Id
+  $lastLayout = $null
+  $lastIme = $null
+  $index = 0
+  foreach($line in $lines) {
+    if($index -lt $baseline) { $index++; continue }
+    if($line -like "*layout=*" -and $line -like "*imeEnabled=*") {
+      $layoutMatch = [regex]::Match($line, 'layout=(\d+)')
+      $imeMatch = [regex]::Match($line, 'imeEnabled=(\d+)')
+      if($layoutMatch.Success -and $imeMatch.Success) {
+        $lastLayout = [int]$layoutMatch.Groups[1].Value
+        $lastIme = [int]$imeMatch.Groups[1].Value
+      }
+    }
+    $index++
+  }
+  if($null -eq $lastLayout) { return $false }
+  return ($lastLayout -eq $TargetLayoutId -and $lastIme -eq 1)
+}
+
 function Select-Layout-FromTopbar($p) {
   if(-not $UseTopbar -and -not $script:TopbarExperiment -and -not $script:RealHostSession){throw "Select-Layout-FromTopbar called outside -UseTopbar mode."}
   Write-TopbarProgress "Selecting $($p.Name): locating visible Top Bar window."
