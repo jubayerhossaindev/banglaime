@@ -21,7 +21,10 @@ public:
   // Save() calls this after persisting; it is also safe to call at
   // startup. Returns false only when the Windows state could not be
   // read or written.
-  static bool ApplyLanguageIndicatorSetting(bool hide);
+  // force re-asserts the Windows state even when it already matches
+  // (startup). Save() passes false so a layout switch does not pay a
+  // SPIF_SENDCHANGE broadcast on every click.
+  static bool ApplyLanguageIndicatorSetting(bool hide, bool force = false);
 
   // Learnt words & candidate choice persistence under %APPDATA%\Suborno
   static std::unordered_map<std::string, std::string> LoadLearntChoices();

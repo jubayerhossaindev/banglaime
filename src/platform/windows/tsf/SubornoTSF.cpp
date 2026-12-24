@@ -463,6 +463,15 @@ void SubornoTSF::InitEngineResources() {
 }
 
 void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
+  // Called up to three times per keystroke; the registry + file-stat
+  // probe is throttled to 100 ms once a fingerprint exists. A dictionary
+  // republish is still picked up within 100 ms.
+  const ULONGLONG nowTick = GetTickCount64();
+  if (autoCorrectDictionaryFingerprintValid_ && autoCorrectDictionaryCheckTick_ != 0 &&
+      nowTick - autoCorrectDictionaryCheckTick_ < 100) {
+    return;
+  }
+  autoCorrectDictionaryCheckTick_ = nowTick;
   // Layout Editor publishes a monotonically increasing per-user revision after
   // atomically replacing ac.json. Read this inexpensive DWORD before each key so
   // a same-size/same-timestamp replacement cannot leave a stale TSF dictionary.
@@ -533,6 +542,23 @@ void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
 
 void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   ReloadAutoCorrectDictionaryIfChanged();
+  // Per-keystroke fast path: OnTestKeyDown + OnKeyDown both reload, and
+  // a full Load() is ~35 registry reads. SettingsStore::Save bumps
+  // SettingsRevision on every write, so one DWORD read proves nothing
+  // changed. Initial activation always loads in full.
+  DWORD revision = 0;
+  DWORD revisionBytes = sizeof(revision);
+  const bool hasRevision =
+      RegGetValueW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, L"SettingsRevision", RRF_RT_REG_DWORD,
+                   nullptr, &revision, &revisionBytes) == ERROR_SUCCESS;
+  if (!isInitialActivation && hasRevision && settingsRevisionValid_ &&
+      revision == settingsRevision_) {
+    return;
+  }
+  if (hasRevision) {
+    settingsRevision_ = revision;
+    settingsRevisionValid_ = true;
+  }
   const bool previousImeEnabled = engine_.GetSettings().imeEnabled;
   auto st = SettingsStore::Load();
   if (isInitialActivation) {

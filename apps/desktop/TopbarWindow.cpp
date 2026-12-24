@@ -63,6 +63,10 @@ bool TopbarWindow::Create() {
   wc.lpfnWndProc = TopbarWindow::WndProc;
   wc.hInstance = hInst_;
   wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  // Dark class background: the layered window must never flash white
+  // while the first WM_PAINT is still queued behind startup work
+  // (real-PC video: blank white bar for ~2 s on double-click open).
+  wc.hbrBackground = CreateSolidBrush(RGB(24, 24, 28));
   wc.lpszClassName = kTopbarClassName;
   RegisterClassExW(&wc);
 
@@ -103,6 +107,11 @@ bool TopbarWindow::Create() {
 
   if (settings_.topbarVisible) {
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    // Paint synchronously before returning: the caller still has heavy
+    // startup work (indicator, TSF activation) on this UI thread before
+    // the message loop runs, and an unpainted layered window shows as a
+    // blank white rectangle until then.
+    UpdateWindow(hwnd_);
   }
   return true;
 }
@@ -127,6 +136,7 @@ void TopbarWindow::Show(bool visible) {
   if (visible) {
     ResetIdleTimer();
     InvalidateRect(hwnd_, nullptr, FALSE);
+    UpdateWindow(hwnd_);
   }
 }
 

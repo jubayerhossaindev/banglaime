@@ -163,6 +163,12 @@ HRESULT RefreshActiveSubornoProfile() noexcept;
 // action (explicitUserAction); a later deliberate user choice of another
 // default is respected on automatic calls. False when Suborno is not
 // the default afterwards.
-bool EnsureSubornoIsDefaultTip(bool explicitUserAction = false) noexcept;
+// forceReinstall re-runs InstallLayoutOrTip + SetDefaultLayoutOrTip even
+// when enumeration already shows Suborno as default (install/provision
+// and whole-desktop recovery only). Ordinary explicit layout selection
+// passes false: reinstalling the default on every Top Bar click made
+// layout switching visibly slow on a 4 GB PC.
+bool EnsureSubornoIsDefaultTip(bool explicitUserAction = false,
+                               bool forceReinstall = false) noexcept;
 
 } // namespace suborno::tsf

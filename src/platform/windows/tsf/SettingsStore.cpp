@@ -313,7 +313,11 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
   // Every value is written as one transaction: the previous values are
   // captured first and restored on any failure, so a save that fails
   // part-way never leaves a mix of old and new settings behind (BUG-027).
+  DWORD currentRevision = 0;
+  key.QueryDword(L"SettingsRevision", currentRevision);
+  const DWORD nextRevision = currentRevision == 0xFFFFFFFFu ? 1u : currentRevision + 1u;
   const std::vector<SettingsEntry> entries = {
+      {.name = L"SettingsRevision", .value = nextRevision},
       {.name = L"PhoneticCorrection", .value = state.phoneticAutoCorrect ? 1u : 0u},
       {.name = L"TypingStyle", .value = static_cast<DWORD>(state.typingStyle)},
       {.name = L"ImeEnabled", .value = state.imeEnabled ? 1u : 0u},
@@ -381,7 +385,7 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
   return ApplyLanguageIndicatorSetting(state.hideLanguageIndicator);
 }
 
-bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide) {
+bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide, bool force) {
   RegKey subornoKey;
   if (subornoKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) !=
       ERROR_SUCCESS) {
@@ -440,6 +444,14 @@ bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide) {
     if (subornoKey.QueryDword(L"PreviousLegacyLanguageBarEnabled", previousLegacy) !=
         ERROR_SUCCESS) {
       previousLegacy = 0;
+    }
+    // Already hidden and the legacy bar already matches: skip the
+    // SPIF_SENDCHANGE broadcast + lang-bar notify. Save() runs on every
+    // layout switch, and re-asserting unchanged Windows state there was
+    // pure latency. Startup passes force=true for the shell-lag case.
+    if (!force && currentShowStatusExisted && currentShowStatus == kLangBarShowStatusHidden &&
+        (legacyEnabled != FALSE) == (previousLegacy != 0)) {
+      return true;
     }
     if (!SetLegacyLanguageBarEnabled(previousLegacy != 0)) {
       return false;

@@ -541,7 +541,7 @@ bool CapturePreviousDefaultInputMethod(const std::vector<LayoutOrTipProfile> &pr
 
 } // namespace
 
-bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
+bool EnsureSubornoIsDefaultTip(bool explicitUserAction, bool forceReinstall) noexcept {
   // Language-switch latency (real-PC report): foreground/layout paths call
   // this on every focus change, and each call loaded input.dll and
   // enumerated every enabled layout/TIP. A non-explicit call shortly after
@@ -604,6 +604,19 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
   // single-item install + set-default is idempotent. Automatic paths
   // keep the state-aware no-op above (no rewrite on focus changes, and
   // a deliberate later user default is respected via the marker).
+  if (isDefault && !forceReinstall) {
+    // Fast path (layout switch): enumeration already proves Suborno is
+    // the default TIP, so reinstalling it and polling the asynchronous
+    // readback only adds latency. Record the verified state exactly as
+    // the slow path does below.
+    const DWORD configured = kDefaultTipConfiguredGeneration;
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured", REG_DWORD,
+                    &configured, sizeof(configured));
+    RecordDefaultTipStep(DefaultTipStep::Ok);
+    lastVerifiedDefaultTick.store(GetTickCount64(), std::memory_order_relaxed);
+    FreeLibrary(inputDll);
+    return true;
+  }
   if (!isDefault || explicitUserAction) {
     OutputDebugStringW(explicitUserAction
                            ? L"Suborno diagnostic: explicit default-TIP path; always "
@@ -712,7 +725,7 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
         bool reinstalledDropped = false;
         std::vector<LayoutOrTipProfile> after;
         std::vector<LayoutOrTipProfile> dropped;
-        for (int attempt = 0; attempt < 50; ++attempt) {
+        for (int attempt = 0; attempt < 250; ++attempt) {
           after = EnabledLayoutOrTipProfiles(inputDll);
           dropped = droppedItems(after);
           if (!dropped.empty() && !reinstalledDropped) {
@@ -729,7 +742,7 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction) noexcept {
           if (dropped.empty() && SubornoIsAlreadyDefaultTip(after)) {
             break;
           }
-          Sleep(100);
+          Sleep(20);
         }
         if (!dropped.empty()) {
           RecordDefaultTipStep(DefaultTipStep::PreservationFailed);
@@ -1116,7 +1129,7 @@ HRESULT ActivateSubornoForWholeDesktopExplicitly() noexcept {
   if (FAILED(hr)) {
     return hr;
   }
-  if (!EnsureSubornoProfileEnabledForUser() || !EnsureSubornoIsDefaultTip(true)) {
+  if (!EnsureSubornoProfileEnabledForUser() || !EnsureSubornoIsDefaultTip(true, true)) {
     return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
   }
   return ActivateSubornoProfileAndVerify(manager.get());

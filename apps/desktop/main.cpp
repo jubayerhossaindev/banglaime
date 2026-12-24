@@ -204,7 +204,7 @@ public:
     EnsureAutoStartConfigured();
     // Indicator hidden by default (user decision, no consent prompt); the
     // installer already applied it, this covers a different UAC account.
-    SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator);
+    SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator, true);
     InstallForegroundHook();
     // Restore the session profile at startup, but only pull the foreground
     // app onto Suborno when Bangla mode is on.

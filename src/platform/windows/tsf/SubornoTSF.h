@@ -211,6 +211,9 @@ private:
   bool autoCorrectDictionaryFingerprintValid_ = false;
   DWORD autoCorrectDictionaryRevision_ = 0;
   bool autoCorrectDictionaryRevisionValid_ = false;
+  DWORD settingsRevision_ = 0;
+  bool settingsRevisionValid_ = false;
+  ULONGLONG autoCorrectDictionaryCheckTick_ = 0;
   LONG refCount_ = 1;
 };
 
