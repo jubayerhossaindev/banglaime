@@ -832,14 +832,16 @@ private:
   // user's explicit off state: no activation runs and the foreground
   // app keeps its current input method.
   // This is a WinEvent hook, not a keyboard hook; WINEVENT_OUTOFCONTEXT
-  // means the callback is not mapped into the target process, and
-  // WINEVENT_SKIPOWNPROCESS keeps Suborno's own windows out. The pid
-  // check below is belt-and-braces.
+  // means the callback is not mapped into the target process. Own
+  // windows are included: CI #1199/#1200 proved the Layout Editor's
+  // own edit control loses the profile on focus churn and, with own
+  // process skipped, nothing reactivates it, so custom-rule typing
+  // stayed Roman. Suborno's own surfaces must type Bangla too.
   void InstallForegroundHook() {
     s_instance_ = this;
     foregroundHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
                                       &AppHost::ForegroundEventProc, 0, 0,
-                                      WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+                                      WINEVENT_OUTOFCONTEXT);
     if (!foregroundHook_) {
       OutputDebugStringW(L"Suborno: failed to install the foreground WinEvent hook.\n");
     }
@@ -870,8 +872,7 @@ private:
       return;
     }
     DWORD processId = 0;
-    if (GetWindowThreadProcessId(foreground, &processId) == 0 ||
-        processId == GetCurrentProcessId()) {
+    if (GetWindowThreadProcessId(foreground, &processId) == 0) {
       return;
     }
     // Reload persisted state: mode/layout can change through the TSF
