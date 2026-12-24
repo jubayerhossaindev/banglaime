@@ -36,11 +36,14 @@ jobs:
         run: cmake --build build/san-cov --parallel
       - name: Run CTest under ASan+UBSan
         run: ctest --test-dir build/san-cov --output-on-failure
+      # negative_hits: known gcov bug (gcc.gnu.org/bugzilla 68080);
+      # gcovr itself prescribes the flag, report stays mandatory.
       - name: Coverage summary (gcovr, report only)
         run: |
           pip install "gcovr==8.9"
           gcovr --root . --filter 'src/' --filter 'apps/' \
             --exclude 'tests/' --print-summary \
+            --gcov-ignore-parse-errors negative_hits.warn_once_per_file \
             --xml coverage.xml build/san-cov || true
           test -s coverage.xml
       - name: Upload coverage report
