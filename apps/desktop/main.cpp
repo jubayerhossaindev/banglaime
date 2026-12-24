@@ -19,6 +19,7 @@
 #include <cwchar>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "../../src/core/common/Types.h"
@@ -241,6 +242,10 @@ public:
     if (foregroundHook_) {
       UnhookWinEvent(foregroundHook_);
       foregroundHook_ = nullptr;
+    }
+    if (focusHook_) {
+      UnhookWinEvent(focusHook_);
+      focusHook_ = nullptr;
     }
     if (s_instance_ == this)
       s_instance_ = nullptr;
@@ -840,24 +845,35 @@ private:
   void InstallForegroundHook() {
     s_instance_ = this;
     foregroundHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
-                                      &AppHost::ForegroundEventProc, 0, 0,
-                                      WINEVENT_OUTOFCONTEXT);
+                                      &AppHost::ForegroundEventProc, 0, 0, WINEVENT_OUTOFCONTEXT);
     if (!foregroundHook_) {
       OutputDebugStringW(L"Suborno: failed to install the foreground WinEvent hook.\n");
     }
+    // Explorer rename/search: F2 or search-box click creates the edit
+    // focus inside the already-foreground Explorer window, so no
+    // foreground event fires and activation never reaches that edit
+    // (PC proof 2026-12-24: Win+Space fixed it, Top Bar select did not).
+    // Watch focus too; the handler re-activates only for Explorer /
+    // SearchApp, so other apps keep the proven foreground-only path.
+    focusHook_ = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, nullptr,
+                                 &AppHost::ForegroundEventProc, 0, 0, WINEVENT_OUTOFCONTEXT);
   }
 
   static void CALLBACK ForegroundEventProc(HWINEVENTHOOK /*hook*/, DWORD event, HWND hwnd,
                                            LONG idObject, LONG idChild, DWORD /*eventThread*/,
                                            DWORD /*eventTime*/) {
-    if (event != EVENT_SYSTEM_FOREGROUND || idObject != OBJID_WINDOW || idChild != CHILDID_SELF)
+    const bool isFocus = event == EVENT_OBJECT_FOCUS;
+    if (!isFocus &&
+        (event != EVENT_SYSTEM_FOREGROUND || idObject != OBJID_WINDOW || idChild != CHILDID_SELF))
+      return;
+    if (isFocus && !hwnd)
       return;
     // Do not run COM activation inside the WinEvent callback: post to
     // the host window so activation runs on the host message loop and
     // a foreground event arriving during activation is queued, not lost.
     if (s_instance_ && s_instance_->hwndHost_)
       PostMessageW(s_instance_->hwndHost_, WM_FOREGROUND_CHANGED, reinterpret_cast<WPARAM>(hwnd),
-                   0);
+                   isFocus ? 1 : 0);
   }
 
   void OnForegroundChanged(HWND foreground, bool isRetry = false) {
@@ -957,7 +973,30 @@ private:
     }
 
     if (msg == WM_FOREGROUND_CHANGED) {
-      self->OnForegroundChanged(reinterpret_cast<HWND>(wParam));
+      HWND target = reinterpret_cast<HWND>(wParam);
+      if (lParam == 1) {
+        // Focus event: only Explorer/SearchApp edit focus re-activates.
+        DWORD pid = 0;
+        GetWindowThreadProcessId(target, &pid);
+        HANDLE proc = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+        std::array<wchar_t, MAX_PATH> image{};
+        DWORD size = static_cast<DWORD>(image.size());
+        const bool ok = proc && QueryFullProcessImageNameW(proc, 0, image.data(), &size);
+        if (proc)
+          CloseHandle(proc);
+        const std::wstring_view name =
+            ok ? std::wstring_view(image.data(), size) : std::wstring_view{};
+        const auto slash = name.find_last_of(L'\\');
+        const std::wstring_view base =
+            slash == std::wstring_view::npos ? name : name.substr(slash + 1);
+        if (base != L"explorer.exe" && base != L"SearchApp.exe")
+          return 0;
+        if (HWND root = GetAncestor(target, GA_ROOT))
+          target = root;
+        self->OnForegroundChanged(target, true);
+        return 0;
+      }
+      self->OnForegroundChanged(target);
       return 0;
     }
     if (msg == WM_TIMER && wParam == kForegroundRetryTimerId) {
@@ -1007,6 +1046,7 @@ private:
   HINSTANCE hInst_ = nullptr;
   HWND hwndHost_ = nullptr;
   HWINEVENTHOOK foregroundHook_ = nullptr;
+  HWINEVENTHOOK focusHook_ = nullptr;
   HWND lastForeground_ = nullptr;
   HWND pendingForeground_ = nullptr;
   HWND retryForeground_ = nullptr;

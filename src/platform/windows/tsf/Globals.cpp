@@ -41,7 +41,8 @@ constexpr GUID FamilyGuid(unsigned char tag) noexcept {
               .Data4 = {0x8f, 0x21, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, tag}};
 }
 
-// TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is deliberately never used:
+// TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE is not in the base flags (see the
+// mismatch experiment in ActivateSubornoProfileAndVerify):
 // Microsoft documents that when the current input language does not match
 // the requested profile's LANGID (Suborno: 0x0845), that flag only marks
 // the profile for deferred activation when the input language later
@@ -933,15 +934,18 @@ HRESULT ChangeCurrentLanguageToSubornoImpl() noexcept {
 HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) noexcept {
   const LANGID currentLangId =
       static_cast<LANGID>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(0)) & 0xFFFF);
-  const DWORD flags = kActivateFlags;
+  DWORD flags = kActivateFlags;
   if (currentLangId != TEXTSERVICE_LANGID) {
-    // LANGID mismatch is the normal explicit-activation case (English
-    // current, Bangla profile): log it, but never add DONTCARE, which
-    // would defer activation instead of switching now (see above).
+    // EXPERIMENT (Explorer rename/search stays English until Win+Space):
+    // the PC-verified build 63b3372 added this flag on mismatch. It only
+    // defers activation for a mismatched language; GetActiveProfile
+    // below still decides success. Revert if the PC test does not improve.
+    flags |= TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+    // Log both LANGIDs for the PC test.
     std::array<wchar_t, 192> message{};
     _snwprintf_s(message.data(), message.size(), _TRUNCATE,
                  L"Suborno diagnostic: current input LANGID 0x%04X != profile LANGID "
-                 L"0x%04X; activating with FORPROCESS|FORSESSION only.\n",
+                 L"0x%04X; activating with FORPROCESS|FORSESSION|DONTCARE (experiment).\n",
                  currentLangId, TEXTSERVICE_LANGID);
     OutputDebugStringW(message.data());
   }
@@ -950,7 +954,7 @@ HRESULT ActivateSubornoProfileAndVerify(ITfInputProcessorProfileMgr *manager) no
   // failure is logged (inside the helper) but does not short-circuit:
   // ActivateProfile + GetActiveProfile verification below is the gate,
   // so a language switch that already happened is never failed twice.
-  const auto attemptActivation = [manager](int attempt) noexcept {
+  const auto attemptActivation = [manager, flags](int attempt) noexcept {
     const HRESULT languageHr = ChangeCurrentLanguageToSubornoImpl();
     if (FAILED(languageHr)) {
       OutputDebugStringW(L"Suborno diagnostic: ChangeCurrentLanguage(0x0845) failed; "
