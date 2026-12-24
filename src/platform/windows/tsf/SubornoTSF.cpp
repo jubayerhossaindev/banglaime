@@ -849,6 +849,11 @@ STDMETHODIMP SubornoTSF::ActivateEx(ITfThreadMgr *pThreadMgr, TfClientId tfClien
                                     DWORD dwFlags) {
   TraceTsfActivation("ActivateEx begin");
   SettingsStore::ClearPendingEnglishChoice();
+  if (IsForegroundThread()) {
+    // Win+Space back to Suborno is a deliberate Bangla choice; persist
+    // it so a late pending-English resolution cannot leave mode off.
+    PersistProfileChoice(true, "ActivateEx-foreground");
+  }
   if (!pThreadMgr) {
     TraceTsfActivation("ActivateEx null thread manager", E_INVALIDARG);
     return E_INVALIDARG;
