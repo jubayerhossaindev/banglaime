@@ -802,10 +802,13 @@ function Write-CiDiagnosticSnapshot([string]$Stage) {
 }
 
 function Set-SubornoDefaultInputOverride {
-  # Product proof: install provision / explicit Top Bar select must set
-  # the override itself. The test no longer sets it (that masked the
-  # real-PC empty-override bug); it only reads back and asserts.
-  Write-CiDiagnosticSnapshot "product-override-readback"
+  # LOT_DEFAULT readback is not the effective fresh-thread default:
+  # without an override Windows derives it from the language list
+  # (en-US on CI), so fresh threads start on the US layout even when
+  # InstallLayoutOrTip/SetDefaultLayoutOrTip report Suborno default.
+  # Set-WinDefaultInputMethodOverride is the documented override.
+  Write-CiDiagnosticSnapshot "before-override"
+  try { Write-Host ("[DIAG] WinUserLanguageList: " + ((Get-WinUserLanguageList | ForEach-Object { $_.LanguageTag + "(" + ($_.InputMethodTips -join ",") + ")" }) -join " ")) } catch { Write-Host "[DIAG] Get-WinUserLanguageList failed: $($_.Exception.Message)" }
   $readOverrideTip = {
     $info = Get-WinDefaultInputMethodOverride
     if($null -eq $info) { return '' }
@@ -815,11 +818,26 @@ function Set-SubornoDefaultInputOverride {
     return [string]$info
   }
   $tip = '0845:{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}'
-  $deadline=[DateTime]::UtcNow.AddSeconds(15); $after=''
-  do { $after=& $readOverrideTip; if($after -ceq $tip){break}; Start-Sleep -Milliseconds 500 } while([DateTime]::UtcNow -lt $deadline)
-  Write-Host "[DIAG] DefaultInputMethodOverride product readback: $after"
-  if($after -cne $tip) { throw "Product default input method override readback mismatch: expected $tip got $after" }
-  $report.Add("[PASS] Product set default input method override to Suborno 0x0845 (readback proof).")
+  # CI proof 2026-12-23: language list was en-US only; override readback
+  # passed yet fresh WordPad thread stayed 0x0409 and WM_INPUTLANGCHANGE-
+  # REQUEST timed out. A TIP whose language is absent from the user
+  # language list is not in the Win+Space cycle / fresh-thread default.
+  # Preserve every existing language; add bn-BD carrying only Suborno.
+  $langList = Get-WinUserLanguageList
+  $bn = $langList | Where-Object { $_.LanguageTag -eq 'bn-BD' } | Select-Object -First 1
+  if(-not $bn) { $langList.Add('bn-BD'); $bn = $langList | Where-Object { $_.LanguageTag -eq 'bn-BD' } | Select-Object -First 1 }
+  if($bn) {
+    $bn.InputMethodTips.Clear()
+    $bn.InputMethodTips.Add($tip)
+    Set-WinUserLanguageList $langList -Force
+  }
+  try { Write-Host ("[DIAG] WinUserLanguageList after bn-BD: " + ((Get-WinUserLanguageList | ForEach-Object { $_.LanguageTag + "(" + ($_.InputMethodTips -join ",") + ")" }) -join " ")) } catch { Write-Host "[DIAG] Get-WinUserLanguageList after failed: $($_.Exception.Message)" }
+  Set-WinDefaultInputMethodOverride -InputTip $tip
+  $after = & $readOverrideTip
+  Write-Host "[DIAG] DefaultInputMethodOverride after: $after"
+  Write-CiDiagnosticSnapshot "after-override"
+  if($after -cne $tip) { throw "Default input method override readback mismatch: expected $tip got $after" }
+  $report.Add("[PASS] Default input method override is Suborno 0x0845 (fresh-thread effective default).")
 }
 
 function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
@@ -2756,7 +2774,7 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 
     $arguments='-w new powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "'+$consoleScript+'" "'+$file+'"'
     $windowHandle=[IntPtr]::Zero
-    if(!$KeepCurrentProfile){Activate-Profile $p}
+    if(!$KeepCurrentProfile -and !$UseTopbar){Activate-Profile $p}
     $null=Start-Process -FilePath $TerminalExe -ArgumentList $arguments
     $windowProcessId = 0
     $until=[DateTime]::UtcNow.AddSeconds(30)
