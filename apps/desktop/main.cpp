@@ -94,6 +94,47 @@ int RequestApplicationShutdown() {
 constexpr wchar_t kRunRegPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValueName[] = L"SubornoIME";
 
+// Opt-in watcher diagnostic (SUBORNO_TSF_DIAGNOSTICS file, same channel
+// the TSF DLL diagnostics use in CI): one line per foreground decision
+// so a target that stays Roman can be attributed to no event, a
+// debounced event, mode-off, or an activation call that returned S_OK
+// on the host thread without reaching the target. No file is written
+// when the variable is unset (normal user runs).
+void TraceWatcher(const wchar_t *decision, HWND foreground, HRESULT hr) noexcept {
+  std::array<wchar_t, MAX_PATH> path{};
+  const DWORD length = GetEnvironmentVariableW(L"SUBORNO_TSF_DIAGNOSTICS", path.data(),
+                                               static_cast<DWORD>(path.size()));
+  if (length == 0 || length >= path.size()) {
+    return;
+  }
+  DWORD processId = 0;
+  const DWORD threadId = foreground ? GetWindowThreadProcessId(foreground, &processId) : 0;
+  const LANGID targetLangId =
+      threadId
+          ? static_cast<LANGID>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(threadId)) & 0xFFFF)
+          : 0;
+  std::array<wchar_t, 320> line{};
+  const int written = _snwprintf_s(
+      line.data(), line.size(), _TRUNCATE,
+      L"watcher decision=%ls hwnd=%llu pid=%lu tid=%lu targetLangId=0x%04X "
+      L"hr=0x%08lX tick=%llu\r\n",
+      decision, static_cast<unsigned long long>(reinterpret_cast<ULONG_PTR>(foreground)),
+      static_cast<unsigned long>(processId), static_cast<unsigned long>(threadId), targetLangId,
+      static_cast<unsigned long>(hr), static_cast<unsigned long long>(GetTickCount64()));
+  if (written <= 0) {
+    return;
+  }
+  const HANDLE file = CreateFileW(path.data(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  DWORD bytesWritten = 0;
+  WriteFile(file, line.data(), static_cast<DWORD>(written) * static_cast<DWORD>(sizeof(wchar_t)),
+            &bytesWritten, nullptr);
+  CloseHandle(file);
+}
+
 class AppHost final : public suborno::app::IAppController {
 public:
   explicit AppHost(HINSTANCE hInst) : hInst_(hInst) {}
@@ -811,8 +852,10 @@ private:
   }
 
   void OnForegroundChanged(HWND foreground) {
-    if (!foreground || reactivatingForeground_)
+    if (!foreground || reactivatingForeground_) {
+      TraceWatcher(L"reentrant-or-null", foreground, S_FALSE);
       return;
+    }
     DWORD processId = 0;
     if (GetWindowThreadProcessId(foreground, &processId) == 0 ||
         processId == GetCurrentProcessId()) {
@@ -827,12 +870,14 @@ private:
     if (!settings_.imeEnabled) {
       // Do not remember the window: enabling Bangla and refocusing it must
       // still trigger activation.
+      TraceWatcher(L"mode-off", foreground, S_FALSE);
       lastForeground_ = nullptr;
       return;
     }
     const ULONGLONG now = GetTickCount64();
     if (foreground == lastForeground_ &&
         now - lastForegroundActivationTick_ < kForegroundReactivationDebounceMs) {
+      TraceWatcher(L"debounced", foreground, S_FALSE);
       return;
     }
     lastForeground_ = foreground;
@@ -843,6 +888,7 @@ private:
     const HRESULT activationResult =
         suborno::tsf::ActivateSubornoForForegroundApp(settings_.imeEnabled);
     reactivatingForeground_ = false;
+    TraceWatcher(L"result", foreground, activationResult);
     if (activationResult != S_OK) {
       // Allow a later foreground event for this same window to retry.
       lastForeground_ = nullptr;

@@ -2616,6 +2616,11 @@ function Test-PerAppForegroundActivation {
     [IO.File]::WriteAllText($notepadFile, "", [Text.UTF8Encoding]::new($false))
     $notepadLeaf = [IO.Path]::GetFileName($notepadFile)
     $notepadExe = Join-Path $env:WINDIR "System32\notepad.exe"
+    $diagMark = 0
+    if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+      $diagMark = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue).Count
+    }
+    Write-Host "[CI-DIAG] per-app fresh Notepad diagMark=$diagMark hostAlive=$([bool](Get-Process Suborno -ErrorAction SilentlyContinue))"
     $null = Start-Process -FilePath $notepadExe -ArgumentList ([char]34 + $notepadFile + [char]34)
     $until = [DateTime]::UtcNow.AddSeconds(20); $notepadWindow = $null
     do {
@@ -2638,6 +2643,11 @@ function Test-PerAppForegroundActivation {
     [SubornoPhysicalKeyboard]::Chord(0x11, 0x53)
     Start-Sleep -Milliseconds 500
     $actual = [IO.File]::ReadAllText($notepadFile)
+    if($script:TsfDiagnosticsPath -and (Test-Path -LiteralPath $script:TsfDiagnosticsPath)) {
+      $newDiag = @(Get-Content -LiteralPath $script:TsfDiagnosticsPath -ErrorAction SilentlyContinue | Select-Object -Skip $diagMark)
+      Write-Host "[CI-DIAG] per-app fresh Notepad pid=$($notepadWindow.Id) newDiagLines=$($newDiag.Count)"
+      foreach($diagLine in $newDiag) { Write-Host "[CI-DIAG] per-app diag: $diagLine" }
+    }
     if($actual.TrimEnd() -cne $avro.Expected.TrimEnd()) {
       throw "Per-app foreground activation failed: fresh Notepad typed '$($actual.TrimEnd())' instead of Bengali '$($avro.Expected.TrimEnd())' without layout re-selection."
     }
