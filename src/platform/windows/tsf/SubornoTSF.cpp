@@ -619,6 +619,7 @@ void SubornoTSF::ReloadSettings(bool isInitialActivation) {
   // Bangla/English mode. ImeEnabled comes from registry only (already
   // loaded into st by SettingsStore::Load()); startAs is a startup-time
   // preference, not a per-reload mode reset.
+  const bool previousImeEnabled = engine_.GetSettings().imeEnabled;
   if (!isInitialActivation) {
     st.startAs = engine_.GetSettings().startAs;
   }
