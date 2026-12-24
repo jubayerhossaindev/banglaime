@@ -2405,6 +2405,16 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
 
     try {
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
+      # CI #1183: Notepad/txt/Chrome/Edge/VS Code passed; Windows
+      # Terminal Borno typed Roman with pre-launch activation only.
+      # Same post-launch variable for this non-session leg: terminal
+      # foreground first, then hidden activator, then exact typing.
+      # KeepCurrentProfile session leg and Top Bar leg unchanged.
+      if(!$KeepCurrentProfile -and !$UseTopbar){
+        Write-Host "[CI-DIAG] Windows Terminal post-launch activator start fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId profile=$($p.Name)"
+        Activate-Profile $p
+        Write-Host "[CI-DIAG] Windows Terminal post-launch activator done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId"
+      }
       Write-TopbarProgress "Windows Terminal: $($p.Name) window focused; sending real keys."
       Start-Sleep -Seconds 3
       Type-Text $p.Input
