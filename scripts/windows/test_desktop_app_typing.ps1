@@ -2779,6 +2779,8 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
     }
 
     try {
+      $readyWindow = [pscustomobject]@{ Id = $windowProcessId; MainWindowHandle = $windowHandle }
+      $layoutBaseline = @(Get-TsfPidLines $readyWindow).Count
       [SubornoPhysicalKeyboard]::Foreground($windowHandle)
       # CI #1183: Notepad/txt/Chrome/Edge/VS Code passed; Windows
       # Terminal Borno typed Roman with pre-launch activation only.
@@ -2797,10 +2799,15 @@ $typedLine = [SubornoTerminalUnicodeInput]::ReadLine()
         Activate-Profile $p
         Write-Host "[CI-DIAG] Windows Terminal post-launch activator done fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId"
       }
-      Write-TopbarProgress "Windows Terminal: $($p.Name) window focused; sending real keys."
-      Start-Sleep -Seconds 3
+      Write-TopbarProgress "Windows Terminal: $($p.Name) window focused; waiting for target-layout readiness."
+      # Session leg previously used a fixed 3-second sleep here; CI 2026-12-24
+      # run 51655902626 reached Terminal on Avro before the watcher had loaded
+      # the target thread and typed raw 'bangla'. Poll the same target-PID
+      # ActivateEx + latest-layout evidence as the other apps, keeping the
+      # session leg non-reactivating (Profile=$null with -KeepCurrentProfile).
+      Wait-TargetBanglaReady $readyWindow "Windows Terminal" $(if($KeepCurrentProfile){$null}else{$p}) -NoClick -RequiredLayoutId ([int]$p.LayoutId) -LayoutBaseline $layoutBaseline
       if($script:RealHostSession){
-        $wtEvidence = Test-TargetActivateExEvidence ([pscustomobject]@{Id=$windowProcessId})
+        $wtEvidence = Test-TargetActivateExEvidence $readyWindow
         Write-Host "[CI-DIAG] real-host session: Windows Terminal $($p.Name) fgPid=$([SubornoPhysicalKeyboard]::GetForegroundProcessId()) targetPid=$windowProcessId activateExEvidence=$wtEvidence"
       }
       Type-Text $p.Input
