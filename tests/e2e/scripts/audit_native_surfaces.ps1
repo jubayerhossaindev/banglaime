@@ -1576,11 +1576,16 @@ function Invoke-TopbarAudit($w){
  # and the English state. Theme is switched through the real Tools >
  # Quick Theme submenu (rows Light/Dark/Green) and restored to Dark.
  foreach($tc in @(@{n="Light";row=0;r=247;g=248;b=247},@{n="Green";row=2;r=6;g=64;b=42},@{n="Dark";row=1;r=16;g=22;b=19})){
-  Invoke-DipClick $w 139 20;$tools=Wait-Menu $script:CurrentProcess.Id
-  $qt=Get-MenuRowPoint $tools 2;Invoke-ScreenClick $qt.x $qt.y
-  $menus=@(Wait-MenuCount $script:CurrentProcess.Id 2)
-  $sub=@($menus|Where-Object{$_.Hwnd -ne $tools.Hwnd})[0]
-  $tp=Get-MenuRowPoint $sub $tc.row;Invoke-ScreenClick $tp.x $tp.y
+  # Keyboard selection is deterministic: Down x3 to Quick Theme,
+  # Right opens the submenu with Light focused, Down to the theme
+  # row, Enter. (Physical submenu row clicks landed one row off in
+  # CI run 51791049542: Green selected Dark.)
+  Invoke-DipClick $w 139 20;$null=Wait-Menu $script:CurrentProcess.Id
+  1..3|ForEach-Object{[BanglaAuditNative]::PressKey(0x28)}
+  [BanglaAuditNative]::PressKey(0x27)
+  $null=Wait-MenuCount $script:CurrentProcess.Id 2
+  for($d=0;$d -lt $tc.row;$d++){[BanglaAuditNative]::PressKey(0x28)}
+  [BanglaAuditNative]::PressKey(0x0D)
   Wait-NoMenu $script:CurrentProcess.Id;Start-Sleep -Milliseconds 250
   $shot=Save-WindowShot $w ("topbar-"+$tc.n.ToLowerInvariant()+".png")
   $img=[System.Drawing.Image]::FromFile($shot)
