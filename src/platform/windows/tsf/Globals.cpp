@@ -822,13 +822,18 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction, bool forceReinstall) noe
       // (CaptureConfigurationFailed) aborted before InstallLayoutOrTip
       // ever ran, so Suborno never became default. Preservation of
       // every verified item is still checked after the rewrite below.
-      if (!SubornoIsAlreadyDefaultTip(profiles) &&
-          !CapturePreviousInputConfiguration(verifiedProfiles)) {
+      // Capture unconditionally (capture-once inside): LOT_DEFAULT is
+      // per-language, so the sole bn-BD TIP reports default even while
+      // en-US owns the session, and gating capture on
+      // !SubornoIsAlreadyDefaultTip meant the previous configuration
+      // was never captured on a fresh install (CI 51689214262:
+      // PreviousInputConfiguration absent, uninstall restore 1627,
+      // TIP left in the language list).
+      if (!CapturePreviousInputConfiguration(verifiedProfiles)) {
         OutputDebugStringW(L"Suborno diagnostic: previous-configuration capture failed; "
                            L"continuing with enable/default (step 6 is not fatal).\n");
       }
-      if (!SubornoIsAlreadyDefaultTip(profiles) &&
-          !CapturePreviousDefaultInputMethod(verifiedProfiles)) {
+      if (!CapturePreviousDefaultInputMethod(verifiedProfiles)) {
         OutputDebugStringW(L"Suborno diagnostic: previous-default capture failed; "
                            L"continuing with enable/default (step 7 is not fatal).\n");
       }

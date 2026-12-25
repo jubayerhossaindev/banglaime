@@ -765,13 +765,24 @@ bool ApplyLanguageIndicatorSettingLocked(bool hide, bool force) {
       return false;
     }
 
-    if (!hasSavedPrevious) {
+    // Rank-3 guard: never record an already-hidden state as the
+    // "previous" state. If the saved-state marker was lost (registry
+    // wipe, partial delete) while Suborno's own hidden state is live,
+    // capturing ShowStatus=3/legacy-off here would make uninstall
+    // "restore" hidden and permanently lose the user's visible
+    // pre-install state (CI 51682865959: Previous 4/1 became 3/0).
+    // When both surfaces are already hidden/off this apply changes
+    // nothing, so there is nothing to undo: leave the marker absent
+    // and let uninstall/show leave Windows exactly as it is, which
+    // also preserves a user who hid the indicator themselves.
+    const bool alreadyHidden = currentShowStatusExisted &&
+                               currentShowStatus == kLangBarShowStatusHidden &&
+                               legacyEnabled == FALSE;
+    if (!hasSavedPrevious && !alreadyHidden) {
       // Save the pre-Suborno Windows state before touching it. The
       // Existed flag is written last: its presence marks a complete
       // saved state, and it is never overwritten afterwards, so repeat
-      // applies (and upgrades) keep the original values. This also runs
-      // when Windows is already hidden, so undoing restores the user's
-      // own hidden state instead of forcing the indicator back on.
+      // applies (and upgrades) keep the original values.
       if (subornoKey.SetDword(L"PreviousLangBarShowStatus",
                               currentShowStatusExisted ? currentShowStatus : 0) != ERROR_SUCCESS ||
           subornoKey.SetDword(L"PreviousLegacyLanguageBarEnabled", legacyEnabled ? 1u : 0u) !=

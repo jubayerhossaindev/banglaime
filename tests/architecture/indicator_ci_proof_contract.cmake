@@ -31,6 +31,7 @@ file(READ "${SOURCE_ROOT}/.github/workflows/ci-build-and-test.yml" workflow_text
 file(READ "${SOURCE_ROOT}/scripts/windows/test_indicator_state.ps1" indicator_text)
 file(READ "${SOURCE_ROOT}/scripts/windows/test_desktop_app_typing.ps1" typing_text)
 file(READ "${SOURCE_ROOT}/apps/desktop/main.cpp" main_text)
+file(READ "${SOURCE_ROOT}/src/platform/windows/tsf/SettingsStore.cpp" settings_text)
 
 set(contract_failures "")
 
@@ -91,6 +92,19 @@ require_contains("${typing_text}" "HideLanguageIndicator is not persisted as 1"
                  "typing E2E must assert HideLanguageIndicator, not only log it")
 require_contains("${typing_text}" "[BLOCKED] Taskbar Input Indicator"
                  "typing E2E must keep the taskbar surface BLOCKED, not PASS")
+
+# 4: Rank-3 guard + registry-wipe regression. An already-hidden state
+# must never be captured as the previous state, and no test/workflow
+# script may New-Item -Force an existing registry key (the PowerShell
+# registry provider deletes all its values, CI 51687328044).
+require_contains("${settings_text}" "alreadyHidden"
+                 "hide apply must guard against capturing hidden as previous")
+require_absent("${workflow_text}" "New-Item -Path $settingsKey -Force"
+               "workflow must not wipe HKCU Suborno values before uninstall")
+require_absent("${typing_text}" "New-Item -Path $settingsRegistryPath -Force"
+               "typing E2E must not wipe HKCU Suborno values")
+require_absent("${indicator_text}" "New-Item -Path $script:LangBarKey -Force"
+               "indicator seed must not wipe LangBar values")
 
 if(NOT contract_failures STREQUAL "")
   message(FATAL_ERROR "Indicator CI proof contract broken:${contract_failures}")
