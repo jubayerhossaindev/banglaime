@@ -178,9 +178,19 @@ foreach(needle IN ITEMS
     "kFalling"
     "SPI_GETCLIENTAREAANIMATION"
     "reduceAnimation"
-    "KillTimer(hwnd_, kAnimTimerId)")
+    "KillTimer(hwnd_, kAnimTimerId)"
+    "বাংলা কীবোর্ড"
+    "ভাষা আমার অধিকার"
+    "লেখা আমার শক্তি"
+    "DrawLily"
+    "DrawKeyboardBackdrop"
+    "শুরু করুন")
   require_contains("${welcome_text}" "${needle}"
                    "welcome must keep ${needle}")
+endforeach()
+foreach(needle IN ITEMS "Borno" "Ctrl+Alt+B" [=[L"IME"]=])
+  require_not_contains("${welcome_text}" "${needle}"
+                       "welcome must not show ${needle}")
 endforeach()
 
 # Settings MVP P0 batch (2026-12-25): contact address, effective learnt
