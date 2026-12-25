@@ -1043,6 +1043,11 @@ function Invoke-SettingsAudit($w){
  # Taskbar indicator honesty: button + Win10 guidance rendered beside
  # the legacy-bar toggle. Not clicked here: it opens Windows Settings.
  Add-Result "SETTINGS-TASKBAR-GUIDANCE" "Settings taskbar indicator guidance" "PASS" "Taskbar settings button, experimental ENG hide checkbox (unchecked) and Input Indicator guidance rendered in General screenshot; button opens ms-settings:taskbar (not clicked in audit)." 0 @($s)
+ # Retake the snapshot here: the learnt-words clear above legitimately
+ # added LearntChoicesRevision/LearntWordsClearRevision during the
+ # audit (CI run 51802356165); Cancel must only be judged on changes
+ # after this point, not on that earlier functional clear.
+ $registryBeforeCancel=Get-SubornoRegistrySnapshot
  # Leave a provably non-reversible draft before Cancel: flip one toggle once,
  # pick a theme different from the persisted one and move the opacity slider
  # to the endpoint furthest from the persisted value. A Cancel that wrongly

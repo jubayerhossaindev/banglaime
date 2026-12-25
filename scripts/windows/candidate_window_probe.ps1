@@ -38,6 +38,25 @@ public static class CandidateProbeNative {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
   [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint key, out byte alpha, out uint flags);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, IntPtr extra);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
+  [DllImport("user32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hwnd);
+  public static void ClickWindowCenter(IntPtr hwnd) {
+    RECT r; GetWindowRect(hwnd, out r);
+    int x = (r.Left + r.Right) / 2, y = (r.Top + r.Bottom) / 2;
+    SetCursorPos(x, y);
+    mouse_event(0x0002, 0, 0, 0, IntPtr.Zero); // LEFTDOWN
+    mouse_event(0x0004, 0, 0, 0, IntPtr.Zero); // LEFTUP
+  }
+  public static void FocusWindow(IntPtr hwnd) {
+    uint pid; uint target = GetWindowThreadProcessId(hwnd, out pid);
+    uint current = GetCurrentThreadId();
+    bool attached = target != 0 && target != current && AttachThreadInput(current, target, true);
+    try { SetForegroundWindow(hwnd); SetFocus(hwnd); }
+    finally { if (attached) AttachThreadInput(current, target, false); }
+  }
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint flags);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 }
@@ -260,7 +279,8 @@ try {
   # focus assert failed). Condition-wait with retry, then assert.
   $fgDeadline = [DateTime]::UtcNow.AddSeconds(10)
   do {
-    [void][CandidateProbeNative]::SetForegroundWindow($notepad.MainWindowHandle)
+    [CandidateProbeNative]::FocusWindow($notepad.MainWindowHandle)
+    [CandidateProbeNative]::ClickWindowCenter($notepad.MainWindowHandle)
     Start-Sleep -Milliseconds 250
     $fgPid = [uint32]0
     [void][CandidateProbeNative]::GetWindowThreadProcessId(
