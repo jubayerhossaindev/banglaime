@@ -134,6 +134,13 @@ SUBORNO_TEST(ThemeContrast, EveryThemeMeetsWcagAa) {
     EXPECT_TRUE(ContrastRatio(danger, cardBg) >= 4.5);
     EXPECT_TRUE(ContrastRatio(keyText, keyBg) >= 4.5);
     EXPECT_TRUE(ContrastRatio(keySubText, keyBg) >= 4.5);
+    // The OSK corner Bangla legend is brand red in every theme
+    // (owner audit 2026-12-25): Dark/Green shipped pale pink
+    // RGB(255, 194, 187), which reads pink, not red. Red-dominant
+    // means the red channel clears green/blue by a wide margin;
+    // pink fails this even though its contrast passes.
+    EXPECT_TRUE(keySubText.r - keySubText.g >= 100);
+    EXPECT_TRUE(keySubText.r - keySubText.b >= 100);
     EXPECT_TRUE(ContrastRatio(selectedText, selectedBg) >= 4.5);
     // Candidate popup pairs: number badge (textSecondary on the
     // surfaceBg chip in every state) and hovered row text.

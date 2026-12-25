@@ -60,9 +60,12 @@ private:
   void RebuildFonts();
   void SendVirtualKeyClick(const KeyDef &kd);
   std::wstring ComputeKeyLegend(const KeyDef &kd) const;
+  // What the key types in Bangla mode, regardless of the current
+  // mode: the red corner preview stays visible in English mode.
+  std::wstring ComputeBanglaLegend(const KeyDef &kd) const;
   // Keyboard focus model (BUG-008), following SettingsWindow: header
   // buttons, mode pills, and every key form one Tab order (ids match
-  // the accessibility element ids: 1..5 header, 100+i keys) with a
+  // the accessibility element ids: 1..5 pill row, 100+i keys) with a
   // visible focus ring, arrow-key grid navigation, and Enter/Space
   // activation. The window stays WS_EX_NOACTIVATE so mouse use never
   // steals focus from the typing application; keyboard focus enters
@@ -87,7 +90,6 @@ private:
   int width_ = 740;
   int height_ = 300;
 
-  HFONT fontTitle_ = nullptr;
   HFONT fontKey_ = nullptr;
   HFONT fontBangla_ = nullptr;
   HFONT fontHint_ = nullptr;
