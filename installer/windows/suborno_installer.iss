@@ -686,14 +686,17 @@ var
   AmarBox: TPanel;
   AmarBnBox: TPanel;
 begin
-  { Inno TColor literals are $BBGGRR, not #RRGGBB (official Inno
-    docs: color values are "$bbggrr"). Palette used below, CSS ->
-    Inno: #006A4E->$4E6A00, #C62828->$2828C6, #0B7A43->$437A0B,
-    #1B9E4B->$4B9E1B, #ECF6E9->$E9F6EC, #DFF2E2->$E2F2DF,
-    #FBE3E3->$E3E3FB, #20301C->$1C3020, #E8EDE6->$E6EDE8,
-    #E4EAE2->$E2EAE4, #B8C4BA->$BAC4B8. Writing the CSS order
-    renders olive headings, a blue sparkle icon and a blue-tinted
-    pink card; the contract test forbids the CSS-order literals. }
+  { Inno TColor literals are $BBGGRR, not CSS RRGGBB order
+    (official Inno docs: color values are "$bbggrr"). Palette,
+    CSS -> Inno: 006A4E->$4E6A00, C62828->$2828C6,
+    0B7A43->$437A0B, 1B9E4B->$4B9E1B, ECF6E9->$E9F6EC,
+    DFF2E2->$E2F2DF, FBE3E3->$E3E3FB, 20301C->$1C3020,
+    E8EDE6->$E6EDE8, E4EAE2->$E2EAE4, B8C4BA->$BAC4B8.
+    Writing the CSS order renders olive headings, a blue sparkle
+    icon and a blue-tinted pink card; the contract test forbids
+    the CSS-order literals. (No line here may start with the hash
+    character: Inno's preprocessor would read it as a directive
+    even inside this comment -- CI run 51791462676, line 692.) }
   WizardForm.Color := $F7FAF7;
   WizardForm.Font.Name := 'Segoe UI';
   WizardForm.Font.Size := 9;

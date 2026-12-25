@@ -115,6 +115,15 @@ foreach(css_literal IN ITEMS
   require_not_contains("${installer_text}" "${css_literal}"
                        "${css_literal} is CSS #RRGGBB order; Inno wants $BBGGRR")
 endforeach()
+# Inno's preprocessor reads a line starting with #hex as a directive
+# even inside a Pascal comment (CI 51791462676: line 692, "Unknown
+# preprocessor directive"). Palette comments must not lead with #.
+string(REGEX MATCH "\n[ \t]*#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]"
+       leading_hash_hex "${installer_text}")
+if(leading_hash_hex)
+  set(contract_failures
+      "${contract_failures}\n  - line starting with #hex is an Inno preprocessor directive, even in a comment")
+endif()
 require_not_contains("${installer_text}" ".Transparent"
                      "TNewStaticText has no Transparent property in Inno Setup")
 require_not_contains("${settings_text}" "github.com"
