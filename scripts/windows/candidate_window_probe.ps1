@@ -254,8 +254,21 @@ try {
     Start-Sleep -Milliseconds 200
   } while ([DateTime]::UtcNow -lt $deadline)
   if ($notepad.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Notepad window did not appear.' }
-  [void][CandidateProbeNative]::SetForegroundWindow($notepad.MainWindowHandle)
-  Start-Sleep -Milliseconds 500
+  # Foreground must provably be Notepad before typing: the WordPad
+  # leg before this probe can leave its window foreground (CI run
+  # 51800264521: fg pid was WordPad, probe typed there and the
+  # focus assert failed). Condition-wait with retry, then assert.
+  $fgDeadline = [DateTime]::UtcNow.AddSeconds(10)
+  do {
+    [void][CandidateProbeNative]::SetForegroundWindow($notepad.MainWindowHandle)
+    Start-Sleep -Milliseconds 250
+    $fgPid = [uint32]0
+    [void][CandidateProbeNative]::GetWindowThreadProcessId(
+      [CandidateProbeNative]::GetForegroundWindow(), [ref]$fgPid)
+  } while ($fgPid -ne $notepad.Id -and [DateTime]::UtcNow -lt $fgDeadline)
+  if ($fgPid -ne $notepad.Id) {
+    throw "Notepad never became foreground (fg pid $fgPid); candidate probe cannot type."
+  }
 
   foreach ($theme in $themes) {
     Set-SubornoSettings @{ Theme = $theme.Id }

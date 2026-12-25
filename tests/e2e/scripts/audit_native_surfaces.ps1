@@ -963,9 +963,14 @@ function Invoke-SettingsAudit($w){
  Add-Result "SETTINGS-SWITCHING-MODE-FIXED" "Settings switching mode fixed read-only value" "PASS" "Only Global (All Windows) is supported by TSF; the value is rendered without a dropdown and remains noninteractive." 0 @($fixedShot)
  Invoke-DipClick $w 74 158
  Invoke-ToggleGroupAudit $w "SETTINGS-TOPBAR-IDLE-TOGGLE" "Settings Topbar idle dimming toggle" @(@{n="Enable Idle Dimming";x=250;y=116})
- # Sliders are disabled while idle dimming is off, so enable it, prove
- # both range values move to the clicked endpoints, then restore.
- Invoke-DipClick $w 250 116
+ # Sliders are disabled while idle dimming is off. Default is ON,
+ # so read the UIA toggle state first and click only if it is off
+ # (CI run 51800264521: blind click turned it OFF, slider clicks
+ # were ignored and the value stayed at the 50 default). Restore
+ # the original state afterwards.
+ Save-UIA $w "settings-topbar-idle-state-uia.json"
+ $idleWasOn=(Get-UIAToggleState "settings-topbar-idle-state-uia.json" "Enable Idle Dimming") -eq "On"
+ if(-not $idleWasOn){Invoke-DipClick $w 250 116;Start-Sleep -Milliseconds 150}
  foreach($x in @(310,414)){Invoke-DipClick $w $x 163;Invoke-DipClick $w $x 205}
  Start-Sleep -Milliseconds 150
  Save-UIA $w "settings-topbar-sliders-uia.json"
@@ -974,7 +979,7 @@ function Invoke-SettingsAudit($w){
  $idleTime=@($sliderNodes|Where-Object{$_.name -eq "Idle Time"})|Select-Object -First 1
  if($null -eq $opacity -or $null -eq $opacity.range_value -or [double]$opacity.range_value -lt 95){throw "Idle Opacity slider did not reach maximum endpoint (UIA range_value=$($opacity.range_value))"}
  if($null -eq $idleTime -or $null -eq $idleTime.range_value -or [double]$idleTime.range_value -lt 55){throw "Idle Time slider did not reach maximum endpoint (UIA range_value=$($idleTime.range_value))"}
- Invoke-DipClick $w 250 116
+ if(-not $idleWasOn){Invoke-DipClick $w 250 116}
  Add-Result "SETTINGS-TOPBAR-SLIDERS" "Settings Topbar slider endpoints" "PASS" "UIA range_value readback: Idle Opacity=$($opacity.range_value), Idle Time=$($idleTime.range_value) at maximum endpoints."
  Invoke-DipClick $w 74 70
  Invoke-ToggleGroupAudit $w "SETTINGS-GENERAL-TOGGLES" "Settings General toggle hit zones" @(
@@ -1219,8 +1224,11 @@ function Invoke-OskAudit($w){
   # Keep this separate from the Bengali sample above: it proves per-key output
   # rather than only confirming that the OSK window rendered or accepted hover.
   try{
-   Invoke-DipClick $w 62 54
-   Start-Sleep -Milliseconds 120
+   # ENG pill centre in the reference pill-row layout (same point
+   # the mode-highlight proof above clicks); the old 62,54 point
+   # now lands on the first key row.
+   Invoke-DipClick $w 68 28
+   Wait-SubornoDword "ImeEnabled" 0
    $imeState=Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name ImeEnabled -ErrorAction Stop
    if([int]$imeState.ImeEnabled -ne 0){throw 'Unable to switch OSK to English mode for deterministic key-output verification.'}
    $receiverEdit=[BanglaAuditNative]::FirstEdit($receiver)
