@@ -19,8 +19,9 @@ namespace suborno::app {
 
 class IAppController;
 
-// First-run welcome surface: dawn hero (red sun with origami স, Shaheed
-// Minar pillars), slogan, layout selection, a real typing test box and
+// First-run welcome surface: reference hero (split red/green স logo,
+// lilies and a faint keyboard, falling Bangla letters), two-colour
+// slogan, layout selection, a real typing test box and
 // Start / Later actions. Shown once; the host persists the seen marker
 // through the finish callback. The Bangla/English shortcut itself is not
 // advertised as text on this surface (product decision).
@@ -38,6 +39,9 @@ public:
   HWND Hwnd() const noexcept {
     return hwnd_;
   }
+  // Draws the typing box placeholder in an AA-contrast colour; called
+  // from the edit subclass after the native control paints.
+  void PaintEditPlaceholder(HWND edit);
 
 private:
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -60,6 +64,7 @@ private:
   int height_ = 560;
 
   HFONT fontTitle_ = nullptr;
+  HFONT fontSubtitle_ = nullptr;
   HFONT fontSlogan_ = nullptr;
   HFONT fontBody_ = nullptr;
   HFONT fontSmall_ = nullptr;
