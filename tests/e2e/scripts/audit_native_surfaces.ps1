@@ -963,9 +963,12 @@ function Invoke-SettingsAudit($w){
  Add-Result "SETTINGS-SWITCHING-MODE-FIXED" "Settings switching mode fixed read-only value" "PASS" "Only Global (All Windows) is supported by TSF; the value is rendered without a dropdown and remains noninteractive." 0 @($fixedShot)
  Invoke-DipClick $w 74 158
  Invoke-ToggleGroupAudit $w "SETTINGS-TOPBAR-IDLE-TOGGLE" "Settings Topbar idle dimming toggle" @(@{n="Enable Idle Dimming";x=250;y=116})
- # Sliders are disabled while idle dimming is off, so enable it, prove
- # both range values move to the clicked endpoints, then restore.
- Invoke-DipClick $w 250 116
+ # Sliders are disabled while idle dimming is off. The product
+ # default is ON, so read the restored toggle state and click only
+ # when it is actually off; an unconditional click turned it off and
+ # left the sliders disabled at their defaults.
+ $idleState=Get-UIAToggleState "settings-topbar-idle-toggle-restored-uia.json" "Enable Idle Dimming"
+ if($idleState -ne "On"){Invoke-DipClick $w 250 116;Start-Sleep -Milliseconds 150}
  foreach($x in @(310,414)){Invoke-DipClick $w $x 163;Invoke-DipClick $w $x 205}
  Start-Sleep -Milliseconds 150
  Save-UIA $w "settings-topbar-sliders-uia.json"
@@ -1216,10 +1219,10 @@ function Invoke-OskAudit($w){
   # Keep this separate from the Bengali sample above: it proves per-key output
   # rather than only confirming that the OSK window rendered or accepted hover.
   try{
-   Invoke-DipClick $w 62 54
-   Start-Sleep -Milliseconds 120
-   $imeState=Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name ImeEnabled -ErrorAction Stop
-   if([int]$imeState.ImeEnabled -ne 0){throw 'Unable to switch OSK to English mode for deterministic key-output verification.'}
+   # ENG pill centre is 68,28 DIP (RebuildLayout: margin 14, top 12,
+   # pill 108x32); the stale 62,54 click hit the first key row.
+   Invoke-DipClick $w 68 28
+   try{Wait-SubornoDword "ImeEnabled" 0}catch{throw 'Unable to switch OSK to English mode for deterministic key-output verification.'}
    $receiverEdit=[BanglaAuditNative]::FirstEdit($receiver)
    if($receiverEdit -eq [IntPtr]::Zero){throw 'The Notepad receiver edit control was not found.'}
    $keyRows=@('`1234567890-=','qwertyuiop[]\',"asdfghjkl;'",'zxcvbnm,./')
