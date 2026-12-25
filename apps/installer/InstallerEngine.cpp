@@ -9,6 +9,7 @@
 #include "InstallerEngine.h"
 
 #include "PayloadArchive.h"
+#include "VersionPolicy.h"
 
 #include <aclapi.h>
 #include <sddl.h>
@@ -520,46 +521,6 @@ bool RestoreRegistryValue(const RegistrySnapshot &snapshot) {
 
 std::wstring UninstallKey(bool legacy) {
   return std::wstring(kUninstallRoot) + kAppId + (legacy ? L"_is1" : L"");
-}
-
-struct ParsedVersion {
-  std::array<int, 4> parts{0, 0, 0, 0};
-  bool valid = false;
-};
-
-ParsedVersion ParseVersion(const std::wstring &version) {
-  ParsedVersion parsed;
-  if (version.empty()) {
-    return parsed;
-  }
-  std::size_t start = 0;
-  for (std::size_t i = 0; i < parsed.parts.size(); ++i) {
-    const std::size_t dot = version.find(L'.', start);
-    const std::wstring component =
-        version.substr(start, dot == std::wstring::npos ? std::wstring::npos : dot - start);
-    if (component.empty() || component.size() > 9 ||
-        !std::all_of(component.begin(), component.end(),
-                     [](wchar_t ch) { return ch >= L'0' && ch <= L'9'; })) {
-      return ParsedVersion{};
-    }
-    long long value = 0;
-    for (const wchar_t ch : component) {
-      value = value * 10 + (ch - L'0');
-    }
-    if (value > 100000000LL) {
-      return ParsedVersion{};
-    }
-    parsed.parts[i] = static_cast<int>(value);
-    if (dot == std::wstring::npos) {
-      parsed.valid = true;
-      return parsed;
-    }
-    start = dot + 1U;
-    if (start >= version.size()) {
-      return ParsedVersion{};
-    }
-  }
-  return ParsedVersion{};
 }
 
 bool IsWindowsSupported() {
@@ -1320,6 +1281,10 @@ int MachineInstall(const Options &options, Logger &logger) {
     return 1;
   }
   const std::wstring installedVersion = RecordedInstalledVersion();
+  if (IsLegacyMigrationVersion(installedVersion, kProductVersion)) {
+    logger.Log(L"Legacy 1.0.8 install migrates to 0.1.0; settings and learned "
+               L"words are preserved.");
+  }
   if (IsDowngrade(installedVersion) && options.silent) {
     logger.Log(L"Silent downgrade refused.");
     return 1;
@@ -1655,8 +1620,8 @@ int MachineUninstall(const Options &options, Logger &logger) {
   }
   if (!removalsOk) {
     logger.Log(L"Uninstall incomplete; uninstall entry kept for retry.");
-    std::error_code removeError;
-    fs::remove_all(transaction, removeError);
+    std::error_code cleanupError;
+    fs::remove_all(transaction, cleanupError);
     return 1;
   }
 
@@ -1934,15 +1899,7 @@ std::wstring RecordedInstalledVersion() {
 }
 
 bool IsDowngrade(const std::wstring &installedVersion) {
-  if (installedVersion.empty()) {
-    return false;
-  }
-  const ParsedVersion installed = ParseVersion(installedVersion);
-  const ParsedVersion current = ParseVersion(kProductVersion);
-  if (!installed.valid || !current.valid) {
-    return true;
-  }
-  return installed.parts > current.parts;
+  return IsDowngradeVersion(installedVersion, kProductVersion);
 }
 
 bool VerifyOwnPayload(std::wstring &version, std::wstring &error) {

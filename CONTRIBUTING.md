@@ -6,11 +6,11 @@ Thank you for contributing to **Suborno IME**. All contributions must preserve c
 
 1. **License & SPDX Headers** (REUSE 3.3):
    <!-- REUSE-IgnoreStart -->
-   - Every new own C++, header, `.rc`, `.iss`, build, script, or config
+   - Every new own C++, header, `.rc`, build, script, or config
      file must carry both tags in its comment syntax, e.g. in C++:
      `// SPDX-FileCopyrightText: 2026 Suborno IME Authors` and
      `// SPDX-License-Identifier: GPL-3.0-or-later`
-     (use `;` in `.iss`/`.def`, `#` in CMake/YAML/shell, `rem` in `.bat`).
+     (use `;` in `.def`, `#` in CMake/YAML/shell, `rem` in `.bat`).
    <!-- REUSE-IgnoreEnd -->
    - Files that cannot carry a comment (Markdown, JSON, binary, data
      tables) and third-party files are annotated in `REUSE.toml`

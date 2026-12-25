@@ -8,7 +8,9 @@
 //
 // Modes:
 //   (default)              install flow: welcome -> features ->
-//                          installing -> update -> done
+//                          installing -> complete (Figma order).
+//                          Update notification / up-to-date and
+//                          uninstall are separate flows.
 //   --uninstall            uninstall screen
 //   --silent               no window; documented CI/deployment mode
 //   --install-dir=<path>   custom install directory
@@ -49,8 +51,17 @@
 
 namespace {
 
-constexpr float kWidth = 880.0F;
-constexpr float kHeight = 620.0F;
+// Figma truth (2026-12-26): the real installer window section is
+// 760x800 inside a 1280x1024 board. Design tokens below come from
+// the Welcome frame context; Figma has no variables, so tokens live
+// in code. Radius 14, border #e4eee5, green #067a3c/#0a7a3d,
+// red #e0232e, ink #17211a/#33413a, gradient white -> #f5faf5 55%
+// -> #fdf3f4, shadow 0 24 55 #17462821 + 0 6 18 #e0232e0d.
+constexpr float kWidth = 760.0F;
+constexpr float kHeight = 800.0F;
+constexpr float kRadius = 14.0F;
+constexpr float kMargin = 48.0F;
+constexpr float kFooterTop = 708.0F;
 std::wstring bengaliVersion() {
   std::wstring result;
   for (const wchar_t ch : std::wstring(suborno::installer::kProductVersion)) {
@@ -83,17 +94,17 @@ constexpr Color rgb(std::uint32_t hex, float alpha = 1.0F) {
           static_cast<float>(hex & 0xFFU) / 255.0F, alpha};
 }
 
-Color kGreen = rgb(0x0B7A43);
-Color kGreenBright = rgb(0x16A34A);
+Color kGreen = rgb(0x067A3C);
+Color kGreenBright = rgb(0x0A7A3D);
 Color kGreenSoft = rgb(0xE7F6EC);
-Color kRed = rgb(0xC62828);
+Color kRed = rgb(0xE0232E);
 Color kPink = rgb(0xF8BBD0);
-Color kInk = rgb(0x1F2937);
-Color kMuted = rgb(0x5B6B5E);
+Color kInk = rgb(0x17211A);
+Color kMuted = rgb(0x33413A);
 Color kCard = rgb(0xFFFFFF);
-Color kBorder = rgb(0xD7E8DC);
+Color kBorder = rgb(0xE4EEE5);
 Color kTrack = rgb(0xE3EDE5);
-Color kBackground = rgb(0xF7FBF7);
+Color kBackground = rgb(0xF5FAF5);
 Color kOnAccent = rgb(0xFFFFFF);
 
 template <typename T> struct ComPtr {
@@ -203,13 +214,14 @@ void applyTheme(const std::wstring &theme) {
 // ---------------------------------------------------------------- text
 ComPtr<IDWriteTextFormat> makeFormat(App &app, float size, bool bold) {
   ComPtr<IDWriteTextFormat> format;
-  // Nirmala UI ships with Windows and shapes Bengali conjuncts
-  // correctly through DirectWrite; the system font fallback covers
-  // any glyph it lacks. This is the fix for the garbled Welcome
-  // heading the GDI path produced on the user's PC.
-  app.dwrite->CreateTextFormat(
-      L"Nirmala UI", nullptr, bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-      DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"bn-BD", format.put());
+  // Figma fonts: Noto Sans Bengali (body) and Noto Serif Bengali
+  // (display heading). DirectWrite system fallback covers machines
+  // without them (Nirmala UI ships with Windows and shapes Bengali
+  // conjuncts correctly); no font is a runtime dependency.
+  app.dwrite->CreateTextFormat(size >= 44.0F ? L"Noto Serif Bengali" : L"Noto Sans Bengali",
+                               nullptr, bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+                               DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"bn-BD",
+                               format.put());
   return format;
 }
 
@@ -348,6 +360,9 @@ void drawKeyboardBackdrop(App &app, ID2D1RenderTarget *rt, float x, float y, flo
 
 void drawBackground(ID2D1RenderTarget *rt) {
   rt->Clear(kBackground.d2d());
+  // Footer band (Figma): white strip with a hairline border.
+  fillRounded(rt, D2D1::RectF(0, kFooterTop, kWidth, kHeight), 0, kCard);
+  fillRounded(rt, D2D1::RectF(0, kFooterTop, kWidth, kFooterTop + 1), 0, kBorder);
   // Soft green/pink wash, top-right like the reference hero.
   fillEllipse(rt, kWidth - 60, 30, 420, 240, rgb(0xFCE7F1, 0.55F));
   fillEllipse(rt, kWidth - 190, 150, 330, 210, rgb(0xDCF2E3, 0.65F));
@@ -368,7 +383,7 @@ void addButton(App &app, D2D1_RECT_F rect, std::wstring label, int id, bool prim
 
 void drawButtons(App &app, ID2D1RenderTarget *rt) {
   for (const Button &button : app.buttons) {
-    const float radius = (button.rect.bottom - button.rect.top) / 2.0F;
+    const float radius = kRadius;
     Color fill = button.primary ? kGreenBright : kCard;
     if (!button.enabled) {
       fill = rgb(0xE5E7EB);
@@ -404,32 +419,42 @@ void drawCheck(App &app, ID2D1RenderTarget *rt, float cx, float cy, float radius
            radius * 1.3F, rgb(0xFFFFFF), true, DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 
+void drawFooterButtons(App &app, const wchar_t *secondary, int secondaryId, const wchar_t *primary,
+                       int primaryId, bool primaryEnabled = true) {
+  // Figma footer: quiet text action left, green primary right,
+  // separated from content by the footer band.
+  addButton(app, D2D1::RectF(kMargin, kFooterTop + 16, kMargin + 188, kFooterTop + 68), secondary,
+            secondaryId, false);
+  addButton(app,
+            D2D1::RectF(kWidth - kMargin - 228, kFooterTop + 16, kWidth - kMargin, kFooterTop + 68),
+            primary, primaryId, true, primaryEnabled);
+}
+
 void drawWelcome(App &app, ID2D1RenderTarget *rt) {
-  drawKeyboardBackdrop(app, rt, 470, 360, 0.92F, 0.55F);
-  drawFlowers(rt, 716, 226, 1.05F);
-  drawLogo(app, rt, 128, 196, 66);
-  drawText(app, rt, L"সুবর্ণ", D2D1::RectF(216, 118, 560, 196), 64, kGreen, true);
-  drawText(app, rt, L"বাংলা কীবোর্ড", D2D1::RectF(220, 192, 560, 238), 32, kInk, true);
-  drawText(app, rt, L"ভাষা আমার অধিকার", D2D1::RectF(220, 244, 560, 282), 25, kInk, true);
-  drawText(app, rt, L"লেখা আমার শক্তি", D2D1::RectF(220, 278, 560, 316), 25, kRed, true);
+  drawFlowers(rt, 612, 430, 0.95F);
+  drawLogo(app, rt, 112, 202, 64);
+  drawText(app, rt, L"সুবর্ণ", D2D1::RectF(204, 104, 560, 196), 76, kGreen, true);
+  drawText(app, rt, L"বাংলা কীবোর্ড", D2D1::RectF(208, 198, 560, 244), 34, kInk, true);
+  drawText(app, rt, L"ভাষা আমার অধিকার", D2D1::RectF(208, 262, 560, 300), 26, kInk, true);
+  drawText(app, rt, L"লেখা আমার শক্তি", D2D1::RectF(208, 300, 560, 338), 26, kGreen, true);
   drawText(app, rt,
-           L"সুবর্ণ বাংলা কীবোর্ড ইনস্টল করতে স্বাগতম।\n"
-           L"সহজে, দ্রুত ও নির্ভুলভাবে বাংলায় লিখুন —\n"
-           L"যেকোনো অ্যাপে, যেকোনো সময়।",
-           D2D1::RectF(64, 330, 520, 440), 20, kMuted);
-  const D2D1_RECT_F pill = D2D1::RectF(64, 452, 452, 496);
-  fillRounded(rt, pill, 22, kGreenSoft);
+           L"সুবর্ণ বাংলা কীবোর্ড ইনস্টল করতে স্বাগতম। সহজে,\n"
+           L"দ্রুত ও নির্ভুলভাবে বাংলায় লিখুন — যেকোনো\n"
+           L"অ্যাপে, যেকোনো সময়।",
+           D2D1::RectF(kMargin, 448, 540, 556), 21, kInk);
+  const D2D1_RECT_F pill = D2D1::RectF(kMargin, 592, kMargin + 392, 642);
+  fillRounded(rt, pill, kRadius, kGreenSoft);
+  strokeRounded(rt, pill, kRadius, kBorder);
   drawText(app, rt, std::wstring{L"✓  সংস্করণ "} + bengaliVersion() + L"  •  Windows 10 / 11",
-           D2D1::RectF(pill.left + 18, pill.top + 9, pill.right, pill.bottom), 18, kGreen, true);
-  addButton(app, D2D1::RectF(64, 528, 240, 580), L"বাতিল করুন", 1, false);
-  addButton(app, D2D1::RectF(600, 528, 816, 580), L"শুরু করুন  →", 2, true);
+           D2D1::RectF(pill.left + 20, pill.top + 11, pill.right, pill.bottom), 19, kGreen, true);
+  drawFooterButtons(app, L"বাতিল করুন", 1, L"শুরু করুন  →", 2);
 }
 
 void drawFeatures(App &app, ID2D1RenderTarget *rt) {
-  drawLogo(app, rt, kWidth / 2, 104, 30);
-  drawText(app, rt, L"কেন সুবর্ণ বেছে নেবেন?", D2D1::RectF(140, 148, kWidth - 140, 204), 36, kInk,
-           true, DWRITE_TEXT_ALIGNMENT_CENTER);
-  drawText(app, rt, L"বাংলা লেখাকে করুন আরও সহজ ও আনন্দের।", D2D1::RectF(140, 202, kWidth - 140, 238),
+  drawLogo(app, rt, kWidth / 2, 112, 32);
+  drawText(app, rt, L"কেন সুবর্ণ বেছে নেবেন?", D2D1::RectF(80, 160, kWidth - 80, 214), 37, kInk, true,
+           DWRITE_TEXT_ALIGNMENT_CENTER);
+  drawText(app, rt, L"বাংলা লেখাকে করুন আরও সহজ ও আনন্দের।", D2D1::RectF(80, 214, kWidth - 80, 248),
            20, kMuted, false, DWRITE_TEXT_ALIGNMENT_CENTER);
   struct Card {
     const wchar_t *icon;
@@ -438,24 +463,22 @@ void drawFeatures(App &app, ID2D1RenderTarget *rt) {
     const wchar_t *body;
   };
   const std::array<Card, 3> cards = {
-      {{L"⌨", rgb(0xDCF2E3), L"সহজ টাইপিং", L"ইংরেজি অক্ষরে লিখলেই\nবাংলা শব্দ সঙ্গে সঙ্গে।"},
-       {L"✦", rgb(0xFCE4EC), L"স্মার্ট সাজেশন", L"সঠিক শব্দের সুন্দর\nসাজেশন ও\nঅটো-কারেকশন।"},
-       {L"▣", rgb(0xDCF2E3), L"সব অ্যাপে চলে",
-        L"Word, Browser,\nFacebook, সব\nজায়গায় ব্যবহারযোগ্য।"}}};
+      {{L"⌨", rgb(0xDCF2E3), L"সহজ টাইপিং", L"ইংরেজি অক্ষরে লিখলেই বাংলা শব্দ সঙ্গে সঙ্গে।"},
+       {L"✦", rgb(0xFCE4EC), L"স্মার্ট সাজেশন", L"সঠিক শব্দের সুন্দর সাজেশন ও অটো-কারেকশন।"},
+       {L"▣", rgb(0xDCF2E3), L"সব অ্যাপে চলে", L"Word, Browser, Facebook — সব জায়গায় ব্যবহারযোগ্য।"}}};
   for (std::size_t i = 0; i < cards.size(); ++i) {
-    const float x = 84.0F + static_cast<float>(i) * 248.0F;
-    const D2D1_RECT_F card = D2D1::RectF(x, 252, x + 224, 448);
-    fillRounded(rt, card, 18, kCard);
-    strokeRounded(rt, card, 18, kBorder);
-    fillEllipse(rt, x + 112, 322, 40, 40, cards[i].tint);
-    drawText(app, rt, cards[i].icon, D2D1::RectF(x + 62, 292, x + 162, 356), 40, kGreen, true,
+    const float y = 272.0F + static_cast<float>(i) * 130.0F;
+    const D2D1_RECT_F card = D2D1::RectF(64, y, kWidth - 64, y + 114);
+    fillRounded(rt, card, kRadius, kCard);
+    strokeRounded(rt, card, kRadius, kBorder);
+    fillEllipse(rt, 128, y + 57, 38, 38, cards[i].tint);
+    drawText(app, rt, cards[i].icon, D2D1::RectF(90, y + 28, 166, y + 92), 38, kGreen, true,
              DWRITE_TEXT_ALIGNMENT_CENTER);
-    drawText(app, rt, cards[i].title, D2D1::RectF(x + 12, 376, x + 212, 412), 23, kInk, true,
-             DWRITE_TEXT_ALIGNMENT_CENTER);
-    drawText(app, rt, cards[i].body, D2D1::RectF(x + 12, 408, x + 212, 448), 16, kMuted, false,
-             DWRITE_TEXT_ALIGNMENT_CENTER);
+    drawText(app, rt, cards[i].title, D2D1::RectF(192, y + 22, kWidth - 88, y + 58), 24, kInk,
+             true);
+    drawText(app, rt, cards[i].body, D2D1::RectF(192, y + 58, kWidth - 88, y + 104), 18, kMuted);
   }
-  const D2D1_RECT_F desktopBox = D2D1::RectF(84, 466, 112, 494);
+  const D2D1_RECT_F desktopBox = D2D1::RectF(64, 668, 92, 696);
   fillRounded(rt, desktopBox, 6, app.desktopIcon ? kGreenBright : kCard);
   strokeRounded(rt, desktopBox, 6, app.focusId == 9 ? kGreen : kBorder,
                 app.focusId == 9 ? 2.0F : 1.0F);
@@ -464,27 +487,25 @@ void drawFeatures(App &app, ID2D1RenderTarget *rt) {
              D2D1::RectF(desktopBox.left, desktopBox.top - 2, desktopBox.right, desktopBox.bottom),
              24, kOnAccent, true, DWRITE_TEXT_ALIGNMENT_CENTER);
   }
-  drawText(app, rt, L"ডেস্কটপে সুবর্ণের আইকন রাখুন", D2D1::RectF(124, 468, 430, 500), 18, kInk, true);
+  drawText(app, rt, L"ডেস্কটপে সুবর্ণের আইকন রাখুন", D2D1::RectF(104, 670, 420, 700), 18, kInk, true);
   drawText(app, rt, L"✓ হালকা ও দ্রুত  •  ✓ ইন্টারনেট ছাড়াই  •  সম্পূর্ণ ফ্রি",
-           D2D1::RectF(430, 468, kWidth - 84, 500), 17, kGreen, true,
-           DWRITE_TEXT_ALIGNMENT_TRAILING);
-  addButton(app, D2D1::RectF(64, 528, 252, 580), L"←  পূর্ববর্তী", 3, false);
-  addButton(app, D2D1::RectF(612, 528, 816, 580), L"পরবর্তী  →", 4, true);
+           D2D1::RectF(64, 640, kWidth - 64, 668), 17, kGreen, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+  drawFooterButtons(app, L"←  পূর্ববর্তী", 3, L"পরবর্তী  →", 4);
 }
 
 void drawInstalling(App &app, ID2D1RenderTarget *rt) {
-  drawLogo(app, rt, kWidth / 2, 108, 32);
+  drawLogo(app, rt, kWidth / 2, 116, 34);
   drawText(app, rt,
            app.failed ? (app.uninstallMode ? L"আনইনস্টল শেষ হয়নি" : L"ইনস্টল শেষ হয়নি")
                       : (app.uninstallMode ? L"আনইনস্টল হচ্ছে..." : L"ইনস্টল হচ্ছে..."),
-           D2D1::RectF(140, 156, kWidth - 140, 210), 38, kInk, true, DWRITE_TEXT_ALIGNMENT_CENTER);
-  drawText(
-      app, rt,
-      app.failed ? (app.errorMessage.empty() ? L"চিন্তা নেই — সেটিংস নিরাপদ আছে। আবার চেষ্টা করুন।"
-                                             : app.errorMessage)
-                 : L"অনুগ্রহ করে একটু অপেক্ষা করুন।",
-      D2D1::RectF(140, 208, kWidth - 140, 244), 20, kMuted, false, DWRITE_TEXT_ALIGNMENT_CENTER);
-  const D2D1_RECT_F track = D2D1::RectF(84, 272, kWidth - 84, 302);
+           D2D1::RectF(80, 168, kWidth - 80, 222), 38, kInk, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+  drawText(app, rt,
+           app.failed
+               ? (app.errorMessage.empty() ? L"চিন্তা নেই — সেটিংস নিরাপদ আছে। আবার চেষ্টা করুন।"
+                                           : app.errorMessage)
+               : L"অনুগ্রহ করে একটু অপেক্ষা করুন।",
+           D2D1::RectF(80, 222, kWidth - 80, 286), 20, kMuted, false, DWRITE_TEXT_ALIGNMENT_CENTER);
+  const D2D1_RECT_F track = D2D1::RectF(64, 316, kWidth - 64, 346);
   fillRounded(rt, track, 15, kTrack);
   const float filled =
       (track.right - track.left) * static_cast<float>(std::clamp(app.progress, 0, 100)) / 100.0F;
@@ -495,131 +516,134 @@ void drawInstalling(App &app, ID2D1RenderTarget *rt) {
   drawText(app, rt,
            (app.uninstallMode ? L"আনইনস্টল হচ্ছে  •  " : L"ইনস্টল হচ্ছে  •  ") +
                std::to_wstring(app.progress) + L"%",
-           D2D1::RectF(84, 312, 420, 344), 18, kInk, true);
+           D2D1::RectF(64, 358, 380, 390), 18, kInk, true);
   drawText(app, rt, app.statusLine.empty() ? L"ফাইল কপি হচ্ছে..." : app.statusLine,
-           D2D1::RectF(460, 312, kWidth - 84, 344), 17, kMuted, false,
+           D2D1::RectF(380, 358, kWidth - 64, 390), 17, kMuted, false,
            DWRITE_TEXT_ALIGNMENT_TRAILING);
-  const D2D1_RECT_F panel = D2D1::RectF(84, 360, kWidth - 84, 492);
-  fillRounded(rt, panel, 16, kGreenSoft);
-  strokeRounded(rt, panel, 16, kBorder);
+  const D2D1_RECT_F panel = D2D1::RectF(64, 420, kWidth - 64, 584);
+  fillRounded(rt, panel, kRadius, kGreenSoft);
+  strokeRounded(rt, panel, kRadius, kBorder);
   const std::array<const wchar_t *, 3> steps = {L"প্রোগ্রাম ফাইল কপি হচ্ছে", L"বাংলা অভিধান যোগ হচ্ছে",
                                                 L"কীবোর্ড সেটআপ হচ্ছে..."};
   for (std::size_t i = 0; i < steps.size(); ++i) {
-    const float y = 386.0F + static_cast<float>(i) * 40.0F;
+    const float y = 448.0F + static_cast<float>(i) * 48.0F;
     const bool done = app.progress >= static_cast<int>((i + 1) * 33);
-    drawCheck(app, rt, 124, y + 12, 13, done);
-    drawText(app, rt, steps[i], D2D1::RectF(152, y, kWidth - 120, y + 32), 19, kInk);
+    drawCheck(app, rt, 108, y + 13, 13, done);
+    drawText(app, rt, steps[i], D2D1::RectF(136, y, kWidth - 96, y + 34), 19, kInk);
   }
-  const D2D1_RECT_F pill = D2D1::RectF(318, 508, 562, 546);
-  fillRounded(rt, pill, 19, kCard);
-  strokeRounded(rt, pill, 19, kBorder);
+  const D2D1_RECT_F pill = D2D1::RectF(228, 612, 532, 652);
+  fillRounded(rt, pill, 20, kCard);
+  strokeRounded(rt, pill, 20, kBorder);
   drawText(app, rt, L"◷  কয়েক মুহূর্ত লাগতে পারে",
-           D2D1::RectF(pill.left, pill.top + 6, pill.right, pill.bottom), 17, kMuted, false,
+           D2D1::RectF(pill.left, pill.top + 7, pill.right, pill.bottom), 17, kMuted, false,
            DWRITE_TEXT_ALIGNMENT_CENTER);
   if (app.failed) {
-    addButton(app, D2D1::RectF(612, 556, 816, 604), L"আবার চেষ্টা করুন", 4, true);
+    addButton(
+        app,
+        D2D1::RectF(kWidth - kMargin - 228, kFooterTop + 16, kWidth - kMargin, kFooterTop + 68),
+        L"আবার চেষ্টা করুন", 4, true);
   }
 }
 
+// Up-to-date screen: separate update flow (Figma 06), never part of
+// the install flow Welcome -> Features -> Installing -> Complete.
 void drawUpdate(App &app, ID2D1RenderTarget *rt) {
-  drawLogo(app, rt, kWidth / 2, 104, 30);
-  drawText(app, rt, L"সুবর্ণ প্রস্তুত", D2D1::RectF(90, 150, kWidth - 90, 206), 37, kInk, true,
+  drawLogo(app, rt, kWidth / 2, 116, 32);
+  drawText(app, rt, L"সুবর্ণ হালনাগাদ আছে", D2D1::RectF(80, 166, kWidth - 80, 220), 37, kInk, true,
            DWRITE_TEXT_ALIGNMENT_CENTER);
-  drawText(app, rt, L"ইনস্টল শেষ হয়েছে।\nপুনরায় চালু করার প্রয়োজন নেই।",
-           D2D1::RectF(190, 208, kWidth - 190, 272), 20, kMuted, false,
+  drawText(app, rt, L"আপনার কাছে সর্বশেষ সংস্করণ আছে।\nপুনরায় চালু করার প্রয়োজন নেই।",
+           D2D1::RectF(120, 222, kWidth - 120, 290), 20, kMuted, false,
            DWRITE_TEXT_ALIGNMENT_CENTER);
-  const D2D1_RECT_F card = D2D1::RectF(120, 292, kWidth - 120, 392);
-  fillRounded(rt, card, 18, kCard);
-  strokeRounded(rt, card, 18, kBorder);
-  drawCheck(app, rt, 178, 342, 27, true);
-  drawText(app, rt, L"সুবর্ণ বাংলা কীবোর্ড", D2D1::RectF(224, 312, 560, 348), 24, kInk, true);
-  drawText(app, rt, std::wstring{L"সংস্করণ "} + bengaliVersion(), D2D1::RectF(224, 348, 560, 380),
+  const D2D1_RECT_F card = D2D1::RectF(84, 330, kWidth - 84, 442);
+  fillRounded(rt, card, kRadius, kCard);
+  strokeRounded(rt, card, kRadius, kBorder);
+  drawCheck(app, rt, 146, 386, 27, true);
+  drawText(app, rt, L"সুবর্ণ বাংলা কীবোর্ড", D2D1::RectF(192, 354, 520, 392), 24, kInk, true);
+  drawText(app, rt, std::wstring{L"সংস্করণ "} + bengaliVersion(), D2D1::RectF(192, 392, 520, 426),
            18, kMuted);
-  const D2D1_RECT_F badge = D2D1::RectF(592, 322, 732, 362);
+  const D2D1_RECT_F badge = D2D1::RectF(540, 366, 656, 406);
   fillRounded(rt, badge, 12, kGreenSoft);
   drawText(app, rt, L"✓ প্রস্তুত", D2D1::RectF(badge.left, badge.top + 7, badge.right, badge.bottom),
            18, kGreen, true, DWRITE_TEXT_ALIGNMENT_CENTER);
-  drawText(app, rt, L"↻", D2D1::RectF(140, 418, 200, 478), 42, kGreen, true,
+  drawText(app, rt, L"↻", D2D1::RectF(96, 478, 156, 538), 42, kGreen, true,
            DWRITE_TEXT_ALIGNMENT_CENTER);
-  drawText(app, rt, L"পুনরায় চালু করার প্রয়োজন নেই", D2D1::RectF(216, 420, kWidth - 120, 456), 23,
-           kInk, true);
+  drawText(app, rt, L"পুনরায় চালু করার প্রয়োজন নেই", D2D1::RectF(172, 482, kWidth - 84, 518), 23, kInk,
+           true);
   drawText(app, rt, L"আপনি এখনই লিখতে পারেন, আপনার কাজে\nকোনো ব্যাঘাত হবে না।",
-           D2D1::RectF(216, 456, kWidth - 120, 512), 19, kMuted);
-  addButton(app, D2D1::RectF(64, 528, 252, 580), L"পূর্ববর্তী", 3, false);
-  addButton(app, D2D1::RectF(612, 528, 816, 580), L"পরবর্তী  →", 5, true);
+           D2D1::RectF(172, 518, kWidth - 84, 578), 19, kMuted);
+  drawFooterButtons(app, L"বন্ধ করুন", 1, L"বাংলা লেখা শুরু করুন  →", 7);
 }
 
 void drawUpdateNotification(App &app, ID2D1RenderTarget *rt) {
-  drawKeyboardBackdrop(app, rt, 500, 330, 0.78F, 0.38F);
-  drawLogo(app, rt, kWidth / 2, 104, 32);
-  drawText(app, rt, L"নতুন আপডেট এসেছে", D2D1::RectF(120, 150, kWidth - 120, 206), 38, kInk, true,
+  drawKeyboardBackdrop(app, rt, 420, 470, 0.72F, 0.35F);
+  drawLogo(app, rt, kWidth / 2, 116, 34);
+  drawText(app, rt, L"নতুন আপডেট এসেছে", D2D1::RectF(80, 168, kWidth - 80, 222), 38, kInk, true,
            DWRITE_TEXT_ALIGNMENT_CENTER);
   drawText(app, rt, L"সুবর্ণের নতুন সংস্করণ প্রস্তুত।\nআপনার সেটিংস ও শেখা শব্দ ঠিক থাকবে।",
-           D2D1::RectF(170, 210, kWidth - 170, 276), 20, kMuted, false,
+           D2D1::RectF(110, 224, kWidth - 110, 292), 20, kMuted, false,
            DWRITE_TEXT_ALIGNMENT_CENTER);
-  const D2D1_RECT_F card = D2D1::RectF(150, 300, kWidth - 150, 430);
-  fillRounded(rt, card, 18, kCard);
-  strokeRounded(rt, card, 18, kBorder);
-  drawCheck(app, rt, 205, 365, 27, true);
-  drawText(app, rt, L"সুবর্ণ বাংলা কীবোর্ড", D2D1::RectF(250, 326, 650, 364), 25, kInk, true);
+  const D2D1_RECT_F card = D2D1::RectF(84, 336, kWidth - 84, 478);
+  fillRounded(rt, card, kRadius, kCard);
+  strokeRounded(rt, card, kRadius, kBorder);
+  drawCheck(app, rt, 150, 407, 27, true);
+  drawText(app, rt, L"সুবর্ণ বাংলা কীবোর্ড", D2D1::RectF(196, 368, 640, 406), 25, kInk, true);
   drawText(app, rt, std::wstring{L"সংস্করণ "} + bengaliVersion() + L"  •  পুনরায় চালু লাগবে না",
-           D2D1::RectF(250, 366, 680, 402), 19, kMuted);
-  addButton(app, D2D1::RectF(64, 528, 252, 580), L"পরে", 1, false);
-  addButton(app, D2D1::RectF(540, 528, 816, 580), L"এখন আপডেট করুন  →", 4, true);
+           D2D1::RectF(196, 408, 660, 444), 19, kMuted);
+  drawFooterButtons(app, L"পরে", 1, L"এখন আপডেট করুন  →", 4);
 }
 
 void drawDone(App &app, ID2D1RenderTarget *rt) {
-  // Confetti, reference finish screen.
   const std::array<Color, 4> confetti = {kGreenBright, kPink, rgb(0xA5D6A7), rgb(0xF48FB1)};
   for (int i = 0; i < 46; ++i) {
-    const float x = 70.0F + static_cast<float>((i * 173) % 740);
-    const float y = 70.0F + static_cast<float>((i * 97) % 300);
+    const float x = 60.0F + static_cast<float>((i * 173) % 640);
+    const float y = 70.0F + static_cast<float>((i * 97) % 320);
     fillEllipse(rt, x, y, 5, 9, confetti[static_cast<std::size_t>(i) % confetti.size()]);
   }
-  drawCheck(app, rt, kWidth / 2, 128, 36, true);
-  drawText(app, rt, L"ইনস্টল সম্পন্ন হয়েছে!", D2D1::RectF(140, 182, kWidth - 140, 238), 40, kInk, true,
+  drawCheck(app, rt, kWidth / 2, 138, 38, true);
+  drawText(app, rt, L"ইনস্টল সম্পন্ন হয়েছে!", D2D1::RectF(80, 196, kWidth - 80, 252), 40, kInk, true,
            DWRITE_TEXT_ALIGNMENT_CENTER);
-  drawText(app, rt, L"সুবর্ণ বাংলা কীবোর্ড এখন প্রস্তুত।", D2D1::RectF(140, 238, kWidth - 140, 272), 20,
+  drawText(app, rt, L"সুবর্ণ বাংলা কীবোর্ড এখন প্রস্তুত।", D2D1::RectF(80, 254, kWidth - 80, 290), 20,
            kMuted, false, DWRITE_TEXT_ALIGNMENT_CENTER);
-  const D2D1_RECT_F card = D2D1::RectF(120, 292, kWidth - 120, 486);
-  fillRounded(rt, card, 18, kCard);
-  strokeRounded(rt, card, 18, kBorder);
-  drawText(app, rt, L"টাইপ করুন:", D2D1::RectF(152, 312, 360, 344), 19, kInk, true);
-  const D2D1_RECT_F input = D2D1::RectF(152, 352, 398, 414);
+  const D2D1_RECT_F card = D2D1::RectF(64, 330, kWidth - 64, 566);
+  fillRounded(rt, card, kRadius, kCard);
+  strokeRounded(rt, card, kRadius, kBorder);
+  drawText(app, rt, L"টাইপ করুন:", D2D1::RectF(96, 356, 320, 388), 19, kInk, true);
+  const D2D1_RECT_F input = D2D1::RectF(96, 400, 320, 466);
   fillRounded(rt, input, 12, kCard);
   strokeRounded(rt, input, 12, kBorder);
   drawText(app, rt, L"amar",
            D2D1::RectF(input.left + 20, input.top + 14, input.right, input.bottom), 26, kInk);
-  drawText(app, rt, L"→", D2D1::RectF(408, 362, 462, 410), 34, kMuted, true,
+  drawText(app, rt, L"→", D2D1::RectF(328, 412, 380, 460), 34, kMuted, true,
            DWRITE_TEXT_ALIGNMENT_CENTER);
-  const D2D1_RECT_F output = D2D1::RectF(472, 344, 728, 422);
-  fillRounded(rt, output, 14, kGreenSoft);
-  strokeRounded(rt, output, 14, kGreenBright, 2.0F);
+  const D2D1_RECT_F output = D2D1::RectF(388, 392, 664, 474);
+  fillRounded(rt, output, kRadius, kGreenSoft);
+  strokeRounded(rt, output, kRadius, kGreenBright, 2.0F);
   drawText(app, rt, L"আমার",
-           D2D1::RectF(output.left, output.top + 8, output.right - 44, output.bottom), 44, kGreen,
+           D2D1::RectF(output.left, output.top + 10, output.right - 44, output.bottom), 44, kGreen,
            true, DWRITE_TEXT_ALIGNMENT_CENTER);
-  drawCheck(app, rt, 700, 398, 14, true);
-  drawText(app, rt, L"ইংরেজিতে লিখুন, বাংলায় পান\n— এত সহজ!", D2D1::RectF(152, 428, 430, 486), 19,
+  drawCheck(app, rt, 636, 448, 14, true);
+  drawText(app, rt, L"ইংরেজিতে লিখুন, বাংলায় পান — এত সহজ!", D2D1::RectF(96, 494, 620, 532), 19,
            kMuted);
-  drawKeyboardBackdrop(app, rt, 478, 430, 0.42F, 0.9F);
-  addButton(app, D2D1::RectF(64, 528, 252, 580), L"পূর্ববর্তী", 6, false);
-  addButton(app, D2D1::RectF(540, 528, 816, 580), L"বাংলা লেখা শুরু করুন  →", 7, true);
+  drawKeyboardBackdrop(app, rt, 430, 586, 0.42F, 0.9F);
+  // Complete is the end of the install flow: no Previous that could
+  // walk back and start a second install.
+  drawFooterButtons(app, L"বন্ধ করুন", 1, L"বাংলা লেখা শুরু করুন  →", 7);
 }
 
 void drawUninstall(App &app, ID2D1RenderTarget *rt) {
-  drawKeyboardBackdrop(app, rt, 500, 300, 0.8F, 0.35F);
-  drawLogo(app, rt, kWidth / 2, 104, 30);
-  drawText(app, rt, L"সুবর্ণ মুছে ফেলবেন?", D2D1::RectF(140, 150, kWidth - 140, 206), 38, kInk, true,
+  drawKeyboardBackdrop(app, rt, 430, 500, 0.72F, 0.32F);
+  drawLogo(app, rt, kWidth / 2, 112, 32);
+  drawText(app, rt, L"সুবর্ণ মুছে ফেলবেন?", D2D1::RectF(80, 162, kWidth - 80, 216), 38, kInk, true,
            DWRITE_TEXT_ALIGNMENT_CENTER);
   drawText(app, rt, L"সুবর্ণ বাংলা কীবোর্ড আনইনস্টল করা হবে।\nআপনার লেখা বন্ধ হয়ে যাবে।",
-           D2D1::RectF(190, 208, kWidth - 190, 272), 20, kMuted, false,
+           D2D1::RectF(120, 220, kWidth - 120, 288), 20, kMuted, false,
            DWRITE_TEXT_ALIGNMENT_CENTER);
-  drawText(app, rt, L"🗑", D2D1::RectF(kWidth / 2 - 40, 282, kWidth / 2 + 40, 356), 58, kGreen,
+  drawText(app, rt, L"🗑", D2D1::RectF(kWidth / 2 - 40, 312, kWidth / 2 + 40, 388), 58, kGreen,
            false, DWRITE_TEXT_ALIGNMENT_CENTER);
-  const D2D1_RECT_F card = D2D1::RectF(120, 376, kWidth - 120, 506);
-  fillRounded(rt, card, 18, kCard);
-  strokeRounded(rt, card, 18, kBorder);
-  const D2D1_RECT_F box = D2D1::RectF(152, 402, 182, 432);
+  const D2D1_RECT_F card = D2D1::RectF(64, 424, kWidth - 64, 576);
+  fillRounded(rt, card, kRadius, kCard);
+  strokeRounded(rt, card, kRadius, kBorder);
+  const D2D1_RECT_F box = D2D1::RectF(96, 456, 126, 486);
   fillRounded(rt, box, 6, app.deleteData ? kGreenBright : kCard);
   strokeRounded(rt, box, 6, app.deleteData ? kGreenBright : rgb(0x9DB8A4), 2.0F);
   if (app.deleteData) {
@@ -627,16 +651,15 @@ void drawUninstall(App &app, ID2D1RenderTarget *rt) {
              rgb(0xFFFFFF), true, DWRITE_TEXT_ALIGNMENT_CENTER);
   }
   drawText(app, rt, L"আমার সেটিংস ও ব্যক্তিগত শব্দভাণ্ডার মুছে ফেলুন",
-           D2D1::RectF(198, 398, kWidth - 140, 432), 20, kInk, true);
-  drawText(app, rt, L"(না চাইলে টিক চিহ্নটি খালি রাখুন)", D2D1::RectF(198, 430, kWidth - 140, 460),
-           17, kMuted);
-  const D2D1_RECT_F pill = D2D1::RectF(152, 466, kWidth - 152, 502);
-  fillRounded(rt, pill, 18, kGreenSoft);
+           D2D1::RectF(142, 452, kWidth - 88, 488), 20, kInk, true);
+  drawText(app, rt, L"(না চাইলে টিক চিহ্নটি খালি রাখুন)", D2D1::RectF(142, 486, kWidth - 88, 516), 17,
+           kMuted);
+  const D2D1_RECT_F pill = D2D1::RectF(96, 526, kWidth - 96, 564);
+  fillRounded(rt, pill, 19, kGreenSoft);
   drawText(app, rt, L"♥  যেকোনো সময় আবার ইনস্টল করতে পারবেন।",
            D2D1::RectF(pill.left, pill.top + 6, pill.right, pill.bottom), 18, kGreen, true,
            DWRITE_TEXT_ALIGNMENT_CENTER);
-  addButton(app, D2D1::RectF(64, 528, 252, 580), L"বাতিল করুন", 1, false);
-  addButton(app, D2D1::RectF(560, 528, 816, 580), L"🗑  আনইনস্টল করুন", 8, true, !app.installing);
+  drawFooterButtons(app, L"বাতিল করুন", 1, L"🗑  আনইনস্টল করুন", 8, !app.installing);
 }
 
 void paint(App &app, ID2D1RenderTarget *rt) {
@@ -761,7 +784,7 @@ void onButton(App &app, int id) {
     app.screen = Screen::Features;
     break;
   case 3:
-    app.screen = app.screen == Screen::Update ? Screen::Features : Screen::Welcome;
+    app.screen = Screen::Welcome;
     break;
   case 4:
     if (app.failed && app.uninstallMode) {
@@ -774,7 +797,7 @@ void onButton(App &app, int id) {
     app.screen = Screen::Done;
     break;
   case 6:
-    app.screen = Screen::Update;
+    app.screen = Screen::Done;
     break;
   case 7: {
     const std::wstring dir = installedDirectory();
@@ -844,14 +867,14 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
   case WM_LBUTTONDOWN: {
     const float x = static_cast<float>(static_cast<short>(LOWORD(lParam))) / app.scale;
     const float y = static_cast<float>(static_cast<short>(HIWORD(lParam))) / app.scale;
-    if (app.screen == Screen::Features && x >= 76 && x <= 440 && y >= 458 && y <= 504) {
+    if (app.screen == Screen::Features && x >= 56 && x <= 440 && y >= 660 && y <= 704) {
       app.desktopIcon = !app.desktopIcon;
       app.desktopIconChanged = true;
       app.focusId = 9;
       InvalidateRect(hwnd, nullptr, FALSE);
       return 0;
     }
-    if (app.screen == Screen::Uninstall && x >= 140 && x <= 760 && y >= 392 && y <= 442) {
+    if (app.screen == Screen::Uninstall && x >= 64 && x <= 696 && y >= 444 && y <= 500) {
       app.deleteData = !app.deleteData;
       app.focusId = 10;
       InvalidateRect(hwnd, nullptr, FALSE);
@@ -961,7 +984,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
     }
     if (code == 0) {
       app.progress = 100;
-      app.screen = Screen::Update;
+      app.screen = Screen::Done;
     } else {
       app.failed = true;
     }

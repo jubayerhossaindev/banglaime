@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Suborno IME Authors
 #ifndef SUBORNO_CORE_COMMON_UPDATE_INFO_H
 #define SUBORNO_CORE_COMMON_UPDATE_INFO_H
+#include "SubornoVersion.h"
+
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -15,7 +17,7 @@ namespace suborno::engine {
 // the host may fetch a small manifest later; until a real update
 // server exists nothing claims an update is available.
 struct UpdateInfo {
-  std::string currentVersion = "1.0.8";
+  std::string currentVersion = std::string{version::kString};
   std::string latestVersion;
   std::uint64_t sizeBytes = 0;
   std::vector<std::string> whatsNew;

@@ -11,7 +11,7 @@ Windows CI and real-PC proof are listed at the end and are still owed.
 ## Invariants any solution must keep
 
 - The installed TSF DLL name is exactly `SubornoIME.dll`. No versioned
-  side-by-side DLL name (`SubornoIME-1.0.9.dll` and similar) may be
+  side-by-side DLL name (a versioned DLL name) may be
   introduced to dodge the in-use problem; that decision is final.
 - Upgrade never closes, or blocks on, user applications. Since
   2026-12-25 (real-PC screenshot: "still being used... Setup cannot

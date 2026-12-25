@@ -31,5 +31,6 @@ This summary is not a substitute for the license text in
 `resources/fonts/OFL.txt`, which governs.
 
 The installer registers Noto Sans Bengali as a shared Windows font and
-deliberately leaves it installed on uninstall (`uninsneveruninstall`) so
-other programs that use it are not broken.
+removes it on uninstall only when setup itself installed it and the
+file hash still matches; a pre-existing or changed font is left alone
+so other programs that use it are not broken.

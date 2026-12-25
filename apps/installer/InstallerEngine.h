@@ -11,13 +11,15 @@
 #endif
 #include <windows.h>
 
+#include "../../src/core/common/SubornoVersion.h"
+
 #include <functional>
 #include <string>
 
 namespace suborno::installer {
 
 inline constexpr wchar_t kAppId[] = L"{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}";
-inline constexpr wchar_t kProductVersion[] = L"1.0.8";
+inline constexpr const wchar_t *kProductVersion = version::kStringW.data();
 inline constexpr int kExitRegistrationOrProvisioningFailed = 10;
 inline constexpr int kExitRollbackIncomplete = 11;
 

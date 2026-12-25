@@ -52,10 +52,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          # cmake/Version.cmake is the canonical version. Every other
-          # version literal (vcpkg, installer, TSF header, .rc files,
-          # Syft config) and, on a tag push, the release tag itself must
-          # match it exactly, or the release stops before building.
+          # src/core/common/SubornoVersion.h is the single version source.
+          # vcpkg/Syft literals and, on a tag push, the release tag must
+          # match it; installer/TSF/.rc surfaces must derive from it.
           function Get-VersionMatch([string]$Path, [string]$Pattern, [string]$Label) {
             $text = Get-Content -LiteralPath $Path -Raw
             if ($text -notmatch $Pattern) {
@@ -63,32 +62,28 @@ jobs:
             }
             return $Matches[1]
           }
-          $canonical = Get-VersionMatch 'cmake/Version.cmake' 'set\(SUBORNO_PROJECT_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"\)' 'SUBORNO_PROJECT_VERSION'
-          $parts = $canonical.Split('.')
-          $full = "$canonical.0"
-          $commaFull = ($parts + '0') -join ','
+          $canonical = Get-VersionMatch 'src/core/common/SubornoVersion.h' 'kString = "([0-9]+\.[0-9]+\.[0-9]+)"' 'version kString'
           $checks = [ordered]@{
-            'cmake/Version.cmake SUBORNO_VERSION_MAJOR/MINOR/PATCH' = @(
-              ((Get-VersionMatch 'cmake/Version.cmake' 'set\(SUBORNO_VERSION_MAJOR ([0-9]+)\)' 'SUBORNO_VERSION_MAJOR') + '.' +
-              (Get-VersionMatch 'cmake/Version.cmake' 'set\(SUBORNO_VERSION_MINOR ([0-9]+)\)' 'SUBORNO_VERSION_MINOR') + '.' +
-              (Get-VersionMatch 'cmake/Version.cmake' 'set\(SUBORNO_VERSION_PATCH ([0-9]+)\)' 'SUBORNO_VERSION_PATCH')),
-              $canonical)
             'vcpkg.json version-string' = @(
               (Get-Content -LiteralPath 'vcpkg.json' -Raw | ConvertFrom-Json).'version-string', $canonical)
-            'installer engine version' = @(
-              (Get-VersionMatch 'apps/installer/InstallerEngine.h' 'kProductVersion\[\] = L"([^"]+)"' 'kProductVersion'), $canonical)
-            'installer FILEVERSION' = @(
-              (Get-VersionMatch 'apps/installer/SubornoSetup.rc.in' 'FILEVERSION\s+([0-9]+,[0-9]+,[0-9]+,[0-9]+)' 'FILEVERSION'), $commaFull)
-            'Define.h SUBORNO_VERSION_SHORT' = @(
-              (Get-VersionMatch 'src/platform/windows/tsf/Define.h' '#define SUBORNO_VERSION_SHORT L"([^"]+)"' 'SUBORNO_VERSION_SHORT'), $canonical)
-            'Define.h SUBORNO_VERSION_STRING' = @(
-              (Get-VersionMatch 'src/platform/windows/tsf/Define.h' '#define SUBORNO_VERSION_STRING L"([^"]+)"' 'SUBORNO_VERSION_STRING'), $full)
             '.syft.yaml source.version' = @(
               (Get-VersionMatch '.syft.yaml' '(?m)^\s+version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$' 'source.version'), $canonical)
-            'SubornoApp.rc FILEVERSION' = @(
-              (Get-VersionMatch 'apps/desktop/SubornoApp.rc' 'FILEVERSION\s+([0-9]+,[0-9]+,[0-9]+,[0-9]+)' 'FILEVERSION'), $commaFull)
-            'SubornoTSF.rc FILEVERSION' = @(
-              (Get-VersionMatch 'src/platform/windows/tsf/SubornoTSF.rc' 'FILEVERSION\s+([0-9]+,[0-9]+,[0-9]+,[0-9]+)' 'FILEVERSION'), $commaFull)
+          }
+          # Derived surfaces must reference the single source, never a
+          # copied literal (owner decision 2026-12-26, version 0.1.0).
+          $derived = [ordered]@{
+            'apps/installer/InstallerEngine.h' = 'version::kStringW'
+            'src/platform/windows/tsf/Define.h' = 'SubornoVersion.h'
+            'apps/installer/SubornoSetup.rc.in' = '@SUBORNO_VERSION_COMMA@'
+            'apps/desktop/SubornoApp.rc' = '@SUBORNO_VERSION_COMMA@'
+            'src/platform/windows/tsf/SubornoTSF.rc' = '@SUBORNO_VERSION_COMMA@'
+            'cmake/Version.cmake' = 'SubornoVersion.h'
+          }
+          foreach ($path in $derived.Keys) {
+            if ((Get-Content -LiteralPath $path -Raw) -notmatch [regex]::Escape($derived[$path])) {
+              throw "Version consistency: $path does not derive from SubornoVersion.h"
+            }
+            Write-Host "OK: $path derives from the single version source"
           }
           $mismatches = @()
           foreach ($label in $checks.Keys) {

@@ -60,7 +60,7 @@ derived attribution সরবে; বাকি অংশে GPL-3.0-or-later att
 | `docs/audit/FINAL-AUDIT-REPORT.md` | doc উল্লেখ | 42 | বাকি |
 | `docs/audit/README.md` | doc উল্লেখ | 30 | বাকি |
 | `docs/implementation/folder-migration.md` | doc উল্লেখ | 30 | বাকি |
-| `installer/windows/suborno_installer.iss` | resource/build | 781 | বাকি |
+| installer (deleted; full custom native engine in apps/installer) | resource/build | - | সম্পন্ন |
 | `src/core/common/Types.h` | derived code | 325 | বাকি |
 | `src/core/layouts/FixedLayouts.cpp` | derived code | 381 | বাকি |
 | `src/core/layouts/FixedLayouts.h` | derived code | 23 | বাকি |

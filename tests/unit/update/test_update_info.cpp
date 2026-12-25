@@ -5,21 +5,21 @@
 #include <cstdint>
 using namespace suborno::engine;
 SUBORNO_TEST(UpdateInfo, VersionCompare) {
-  EXPECT_TRUE(CompareVersions("1.0.8", "1.0.9") < 0);
+  EXPECT_TRUE(CompareVersions("0.1.0", "0.2.0") < 0);
   EXPECT_TRUE(CompareVersions("1.1.0", "1.0.99") > 0);
-  EXPECT_EQ(CompareVersions("v1.0.8", "1.0.8"), 0);
+  EXPECT_EQ(CompareVersions("v0.1.0", "0.1.0"), 0);
   EXPECT_TRUE(CompareVersions("bad", "1.0.0") < 0);
 }
 SUBORNO_TEST(UpdateInfo, BanglaDetailsFull) {
   UpdateInfo u;
-  u.currentVersion = "1.0.8";
+  u.currentVersion = "0.1.0";
   u.latestVersion = "1.1.0";
   u.sizeBytes = std::uint64_t{12} * 1024 * 1024;
   u.whatsNew = {"নতুন রঙের থিম"};
   u.fixes = {"app বদলালে English হওয়া ঠিক হয়েছে"};
   auto const s = UpdateSummaryBangla(u);
   auto const d = UpdateDetailsBangla(u);
-  EXPECT_TRUE(s.contains("1.0.8") && s.contains("1.1.0"));
+  EXPECT_TRUE(s.contains("0.1.0") && s.contains("1.1.0"));
   EXPECT_TRUE(d.contains("কী কী নতুন"));
   EXPECT_TRUE(d.contains("কী ঠিক হয়েছে"));
   EXPECT_TRUE(d.contains("12 MB"));
@@ -30,12 +30,12 @@ SUBORNO_TEST(UpdateInfo, BanglaDetailsFull) {
 }
 SUBORNO_TEST(UpdateInfo, NotifyRulesAndManifest) {
   UpdateInfo u;
-  u.currentVersion = "1.0.8";
+  u.currentVersion = "0.1.0";
   u.latestVersion = "1.0.9";
   EXPECT_TRUE(ShouldNotifyUpdate(u, true, 100, 0));
   EXPECT_FALSE(ShouldNotifyUpdate(u, false, 100, 0));
   EXPECT_FALSE(ShouldNotifyUpdate(u, true, 100, 200));
-  u.latestVersion = "1.0.8";
+  u.latestVersion = "0.1.0";
   EXPECT_FALSE(ShouldNotifyUpdate(u, true, 100, 0));
   auto m = ParseUpdateManifest("version=1.2.0\nsize=5242880\nnew=নতুন থিম\nfix=বাংলা ঠিক হয়েছে\n");
   EXPECT_TRUE(m.has_value());

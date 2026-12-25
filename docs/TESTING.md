@@ -2,7 +2,7 @@
 
 Suborno IME uses a layered verification model: portable C++23 engine tests, Windows x64 native TSF/COM and installer tests, and interactive desktop typing acceptance. A successful compile is not evidence that text is entered correctly through a real TSF text store.
 
-## Current build target: 1.0.8
+## Current build target: 0.1.0
 
 The root CMake project is the canonical build and test entry point. It uses C++23 and the current source tree under src/core, src/application, src/infrastructure, src/presentation, and src/platform.
 

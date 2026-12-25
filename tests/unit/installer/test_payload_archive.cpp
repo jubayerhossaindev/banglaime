@@ -28,7 +28,7 @@ std::vector<std::uint8_t> Packed() {
   });
   std::vector<std::uint8_t> output;
   std::string error;
-  EXPECT_TRUE(AppendPayload(Bytes("MZ-setup"), entries, "1.0.8", output, error));
+  EXPECT_TRUE(AppendPayload(Bytes("MZ-setup"), entries, "0.1.0", output, error));
   EXPECT_TRUE(error.empty());
   return output;
 }
@@ -49,7 +49,7 @@ SUBORNO_TEST(PayloadArchive, RoundTripAndVerify) {
   Archive archive;
   std::string error;
   EXPECT_TRUE(ParseArchive(packed, archive, error));
-  EXPECT_EQ(archive.version, std::string("1.0.8"));
+  EXPECT_EQ(archive.version, std::string("0.1.0"));
   EXPECT_EQ(archive.entries.size(), std::size_t{2});
   EXPECT_TRUE(VerifyArchive(packed, archive, error));
   std::span<const std::uint8_t> data;
@@ -74,16 +74,16 @@ SUBORNO_TEST(PayloadArchive, RejectsTraversalDuplicateAndUnknownFlags) {
   std::string error;
   EXPECT_FALSE(AppendPayload(Bytes("MZ"),
                              {InputEntry{.path = "../evil.dll", .flags = 0, .data = Bytes("x")}},
-                             "1.0.8", output, error));
+                             "0.1.0", output, error));
   EXPECT_FALSE(AppendPayload(Bytes("MZ"),
                              {
                                  InputEntry{.path = "a.txt", .flags = 0, .data = Bytes("x")},
                                  InputEntry{.path = "a.txt", .flags = 0, .data = Bytes("y")},
                              },
-                             "1.0.8", output, error));
+                             "0.1.0", output, error));
   EXPECT_FALSE(AppendPayload(Bytes("MZ"),
                              {InputEntry{.path = "a.txt", .flags = 0x8000U, .data = Bytes("x")}},
-                             "1.0.8", output, error));
+                             "0.1.0", output, error));
   EXPECT_FALSE(IsSafeRelativePath("C:/evil.dll"));
   EXPECT_FALSE(IsSafeRelativePath("assets//evil.dll"));
   EXPECT_FALSE(IsSafeRelativePath("CON"));
@@ -98,7 +98,7 @@ SUBORNO_TEST(PayloadArchive, RejectsTraversalDuplicateAndUnknownFlags) {
                                  InputEntry{.path = "Suborno.exe", .flags = 0, .data = Bytes("x")},
                                  InputEntry{.path = "suborno.exe", .flags = 0, .data = Bytes("y")},
                              },
-                             "1.0.8", output, error));
+                             "0.1.0", output, error));
 }
 
 SUBORNO_TEST(PayloadArchive, IgnoresAuthenticodeCertificateSuffix) {
@@ -123,7 +123,7 @@ SUBORNO_TEST(PayloadArchive, IgnoresAuthenticodeCertificateSuffix) {
   });
   std::vector<std::uint8_t> packed;
   std::string error;
-  EXPECT_TRUE(AppendPayload(executable, entries, "1.0.8", packed, error));
+  EXPECT_TRUE(AppendPayload(executable, entries, "0.1.0", packed, error));
   const auto certificateOffset = static_cast<std::uint32_t>(packed.size());
   const std::uint32_t certificateSize = 16U;
   const std::size_t directoryOffset = optionalOffset + std::size_t{144};

@@ -4,6 +4,10 @@ All notable changes to **Suborno IME** are documented in this file.
 
 ## [Unreleased]
 
+### Changed (2026-12-26)
+
+- Product version is now 0.1.0 (Bangla UI ০.১.০, Windows file version 0.1.0.0), single source src/core/common/SubornoVersion.h. An older installed 1.0.8 migrates to 0.1.0 without a downgrade block or fear message; settings and learned words are preserved. The DLL filename stays SubornoIME.dll with no version in it.
+
 ### Fixed
 
 - TSF profile LANGID is now Bangla (Bangladesh) 0x0845. Proven on a real Windows 10 PC (2026-12-23): under English (US) 0x0409, CUAS apps (Notepad/WordPad) never dispatched keys to the Suborno sink; under 0x0845 Notepad types Bangla. Stale 0x0409 registrations are removed on upgrade/uninstall, and explicit Top Bar layout selection session-activates the profile so the menu click cannot deactivate Suborno in the foreground app. Key translation no longer loads the English keyboard layout inside OnTestKeyDown (that deactivated the Bangla profile and ate the first letter on the user PC); it uses Suborno's own US QWERTY table.

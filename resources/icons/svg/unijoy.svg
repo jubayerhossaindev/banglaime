@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#FFFFFF" stroke="#064E2B" stroke-width="4"/>
+  <rect x="22" y="22" width="38" height="34" rx="8" fill="#064E2B"/>
+  <rect x="68" y="22" width="38" height="34" rx="8" fill="#E6F4EA" stroke="#0A7A3D" stroke-width="2"/>
+  <text x="41" y="45" text-anchor="middle" font-family="'Hind Siliguri', sans-serif" font-size="20" font-weight="700" fill="#FFFFFF">ক</text>
+  <text x="87" y="45" text-anchor="middle" font-family="'Hind Siliguri', sans-serif" font-size="20" font-weight="700" fill="#064E2B">খ</text>
+  <rect x="22" y="64" width="84" height="14" rx="7" fill="#0A7A3D" fill-opacity="0.2"/>
+  <text x="64" y="104" text-anchor="middle" font-family="'Hind Siliguri', 'Noto Sans Bengali', sans-serif" font-size="20" font-weight="700" fill="#14201A">ইউনিজয়</text>
+</svg>

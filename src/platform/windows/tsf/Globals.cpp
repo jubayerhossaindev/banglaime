@@ -222,8 +222,9 @@ constexpr DWORD kLotDisabled = 0x0002;
 // 0x0409 builds of the same version, whose marker would otherwise be
 // respected forever while the default still pointed at the old profile.
 constexpr DWORD kDefaultTipConfiguredGeneration =
-    (1u << 24) | (static_cast<DWORD>(SUBORNO_VERSION_MAJOR) << 16) |
-    (static_cast<DWORD>(SUBORNO_VERSION_MINOR) << 8) | static_cast<DWORD>(SUBORNO_VERSION_PATCH);
+    (1u << 24) | (static_cast<DWORD>(suborno::version::kMajor) << 16) |
+    (static_cast<DWORD>(suborno::version::kMinor) << 8) |
+    static_cast<DWORD>(suborno::version::kPatch);
 constexpr wchar_t kPreviousDefaultInputMethod[] = L"PreviousDefaultInputMethod";
 constexpr wchar_t kPreviousInputConfiguration[] = L"PreviousInputConfiguration";
 

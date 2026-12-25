@@ -4,7 +4,7 @@
 # Generates SPDX 2.3 JSON + CycloneDX JSON. See docs/sbom.md
 source:
   name: suborno-ime
-  version: 1.0.8
+  version: 0.1.0
 output:
   - spdx-json=dist/sbom/sbom.spdx.json
   - cyclonedx-json=dist/sbom/sbom.cyclonedx.json

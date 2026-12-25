@@ -240,7 +240,9 @@ compile_one_clang_cl() {
   for d in "${win_include_dirs[@]}"; do
     includes+=("/I${d}")
   done
-  if "${clang_cl}" /nologo /std:c++latest /W4 /WX /EHsc /permissive- \
+  # -Wshadow mirrors MSVC C4456 (declaration hides a previous local),
+  # which clang-cl /W4 alone does not diagnose; CI caught it twice.
+  if "${clang_cl}" /nologo /std:c++latest /W4 /WX /EHsc /permissive- -Wshadow \
       /utf-8 /c /DUNICODE /D_UNICODE /DNOMINMAX /D_WIN32_WINNT=0x0A00 \
       /external:W0 \
       /external:I"${xwin_sdk}/crt/include" \

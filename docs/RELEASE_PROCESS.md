@@ -1,6 +1,6 @@
 # Suborno IME Release Process
 
-This document defines the release procedure for the x64 Windows package Suborno-Setup-x64.exe. The current project target is 1.0.8. A version number in the source tree does not mean a release has been published.
+This document defines the release procedure for the x64 Windows package Suborno-Setup-x64.exe. The current project target is 0.1.0 (owner decision 2026-12-26; single source src/core/common/SubornoVersion.h). A version number in the source tree does not mean a release has been published.
 
 ## 1. Version consistency
 
@@ -13,7 +13,7 @@ Before preparing a release, verify that these sources agree:
 - apps/installer/InstallerEngine.h product version and SubornoSetup.rc.in file version.
 - CHANGELOG.md release notes.
 
-The installed TSF DLL is SubornoIME.dll (no version in the filename, by owner decision 2026-12-23); upgrades delete any older versioned DLL (e.g. SubornoTSF-1.0.8.dll) via the cleanup helper before re-registering COM. Keep the installer AppId stable across upgrades. Do not change the AppId to resolve an upgrade problem.
+The installed TSF DLL is SubornoIME.dll (no version in the filename, by owner decision 2026-12-23); upgrades delete any older versioned DLL (e.g. a versioned legacy DLL name) via the cleanup helper before re-registering COM. Keep the installer AppId stable across upgrades. Do not change the AppId to resolve an upgrade problem.
 
 ## 2. Source, license and packaging review
 

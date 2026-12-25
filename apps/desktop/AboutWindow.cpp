@@ -478,10 +478,10 @@ void AboutWindow::OnPaint(HWND hwnd) {
 
     SelectObject(hdc, fontBody_);
     RECT infoRc{.left = s(124), .top = s(114), .right = width_ - s(24), .bottom = s(184)};
-    DrawTextW(hdc,
-              L"ভাষা আমার অধিকার, লেখা আমার "
-              L"শক্তি\nসংস্করণ " SUBORNO_VERSION_SHORT L"\nমুক্ত সফটওয়্যার (GNU GPL v3.0+)",
-              -1, &infoRc, DT_LEFT | DT_NOPREFIX);
+    const std::wstring infoText = std::wstring{L"ভাষা আমার অধিকার, লেখা আমার শক্তি\nসংস্করণ "} +
+                                  std::wstring{suborno::version::kBanglaW} +
+                                  L"\nমুক্ত সফটওয়্যার (GNU GPL v3.0+)";
+    DrawTextW(hdc, infoText.c_str(), -1, &infoRc, DT_LEFT | DT_NOPREFIX);
 
     // Clean infinity emblem + Open-source attribution matching Screenshot 19
     const int midY = s(228);

@@ -1,6 +1,6 @@
 {
   "name": "suborno-ime",
-  "version-string": "1.0.8",
+  "version-string": "0.1.0",
   "description": "Portable Bengali IME engine and Windows TSF implementation",
   "dependencies": []
 }

@@ -5,11 +5,9 @@
 
 #include <windows.h>
 
-#define SUBORNO_VERSION_MAJOR 1
-#define SUBORNO_VERSION_MINOR 0
-#define SUBORNO_VERSION_PATCH 8
-#define SUBORNO_VERSION_STRING L"1.0.8.0"
-#define SUBORNO_VERSION_SHORT L"1.0.8"
+#include "../../../core/common/SubornoVersion.h"
+
+// Version constants live in suborno::version (SubornoVersion.h).
 
 #define TEXTSERVICE_MODEL L"Apartment"
 // LANGID decision (proven on the user's Windows 10 PC, 2026-12-23):

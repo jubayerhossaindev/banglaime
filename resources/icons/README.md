@@ -45,3 +45,21 @@ split-circle স icon above. The five per-layout icons remain
 BornoTSF-derived GPL material until own replacements are approved;
 their attribution above and in `docs/LICENSE_COMPLIANCE.md` must be
 preserved while they ship.
+
+## SVG icon set (2026-12-26)
+
+`suborno.svg` is the Figma primary app icon (128x128, green #077a3c,
+red #c91d27, white dental স path), owner-supplied. Build-time PNG
+renders `suborno-{16,20,24,32,48,64,128,256}.png` feed
+`scripts/windows/generate_suborno_icon.ps1`, which packs the single
+ICO used by EXE, shortcuts, tray, installer and uninstall. No
+runtime SVG/WebView dependency.
+
+`svg/` holds the 35 named Figma vector icons (settings, OSK, bug
+report, contact, accessibility, privacy, update, uninstall,
+export/import/reset, layout badges, wordmark, monochrome, ...).
+They are native-geometry/resource sources: screens draw them with
+Direct2D geometry or build-time renders, never as a whole-screen
+image and never through a runtime SVG library. The 14 unnamed
+source icons (svg_1..svg_14) are not copied until their real
+names are proven from the Figma sheet/code; see the mapping audit.

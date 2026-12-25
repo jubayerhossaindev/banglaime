@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "../../src/core/common/SubornoVersion.h"
 #include "AccessibilityProvider.h"
 #include "AppController.h"
 #include "Theme.h"
@@ -609,8 +610,10 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     draw::FillRoundRect(hdc, versionPill, s(13), dark ? pal.surfaceBg : RGB(232, 246, 236),
                         pal.border, 1);
     SetTextColor(hdc, dark ? RGB(110, 220, 150) : RGB(10, 122, 62));
-    DrawTextW(hdc, L"সংস্করণ ১.০.৮  •  Windows 10 / 11", -1, &versionPill,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    const std::wstring versionText = std::wstring{L"সংস্করণ "} +
+                                     std::wstring{suborno::version::kBanglaW} +
+                                     L"  •  Windows 10 / 11";
+    DrawTextW(hdc, versionText.c_str(), -1, &versionPill, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     // Layout pills.
     SelectObject(hdc, fontSmall_);

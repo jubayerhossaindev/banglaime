@@ -137,3 +137,26 @@ are separate gates.
 - Payload SHA-256 proves integrity against corruption, not publisher
   authenticity. Authenticode signing remains a separate release gate;
   the archive parser tolerates a certificate suffix for that future step.
+
+## Update 2026-12-26 (Figma truth + version 0.1.0)
+
+- Installer window is 760x800 (Figma section), not 880x620. Design
+  tokens (radius 14, border #e4eee5, green #067a3c/#0a7a3d, red
+  #e0232e, ink #17211a/#33413a, Noto Sans/Serif Bengali) live in
+  `apps/installer/main.cpp`; Figma has no variables.
+- Flow: Welcome -> Features -> Installing -> Complete. Update
+  notification / up-to-date and uninstall are separate flows.
+  Duplicate Figma frames (Top Bar English, Settings General,
+  Settings Topbar) resolve to one canonical design; no duplicate
+  code or screens were created.
+- Product version 0.1.0 (০.১.০, file version 0.1.0.0), single
+  source `src/core/common/SubornoVersion.h`. Legacy installed
+  1.0.8 migrates without downgrade block/fear; settings and
+  learned words preserved (`apps/installer/VersionPolicy.h`,
+  unit-tested). DLL filename is only `SubornoIME.dll`; the
+  architecture contract rejects versioned DLL filenames and the
+  old version on active surfaces.
+- Visual baseline: `tests/visual/baseline/installer/` holds the
+  760x800 window crops; `scripts/visual_compare.py` reports
+  SSIM/pixel-diff. Same-to-same PASS needs SSIM >= 0.99 and
+  pixel diff <= 1% on CI screenshots; not yet measured.

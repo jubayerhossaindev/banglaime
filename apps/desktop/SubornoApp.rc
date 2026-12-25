@@ -15,8 +15,8 @@ IDI_APP_ICON ICON "@SUBORNO_ICON_PATH_RC@"
 // later (FILEOS 0x40004), US-English strings in Unicode (0x409 / 1200).
 // The debug flag follows the build configuration.
 1 VERSIONINFO
- FILEVERSION 1,0,8,0
- PRODUCTVERSION 1,0,8,0
+ FILEVERSION @SUBORNO_VERSION_COMMA@
+ PRODUCTVERSION @SUBORNO_VERSION_COMMA@
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -33,12 +33,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Suborno IME Contributors"
             VALUE "FileDescription", "Suborno IME - Native Bangla Input Host"
-            VALUE "FileVersion", "1.0.8.0"
+            VALUE "FileVersion", "@SUBORNO_VERSION_FILE@"
             VALUE "InternalName", "Suborno.exe"
             VALUE "LegalCopyright", "GPL-3.0-or-later (Derived from BornoTSF)"
             VALUE "OriginalFilename", "Suborno.exe"
             VALUE "ProductName", "Suborno IME"
-            VALUE "ProductVersion", "1.0.8.0"
+            VALUE "ProductVersion", "@SUBORNO_VERSION_FILE@"
         END
     END
     BLOCK "VarFileInfo"

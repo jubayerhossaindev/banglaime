@@ -8,7 +8,7 @@ New-Item -ItemType Directory -Force dist\sbom | Out-Null
 if (-not (Get-Command syft -ErrorAction SilentlyContinue)) {
   throw "syft not found. Install: winget install Anchore.Syft"
 }
-$version = if ($env:SUBORNO_VERSION) { $env:SUBORNO_VERSION } else { "1.0.8" }
+$version = if ($env:SUBORNO_VERSION) { $env:SUBORNO_VERSION } else { (Select-String -Path (Join-Path $PSScriptRoot "..\src\core\common\SubornoVersion.h") -Pattern 'kString = "([^"]+)"').Matches[0].Groups[1].Value }
 syft scan "dir:$ScanDir" --source-name suborno-ime --source-version $version `
   --exclude "./build/**" --exclude "./dist/**" --exclude "./.git/**" `
   -o "spdx-json=dist/sbom/sbom.spdx.json" `

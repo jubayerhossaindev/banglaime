@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="sb-hdr" x1="0%" y1="0%" x2="100%" y2="18%">
+      <stop offset="0%" stop-color="#077a3c"/>
+      <stop offset="52%" stop-color="#077a3c"/>
+      <stop offset="54%" stop-color="#c91d27"/>
+      <stop offset="100%" stop-color="#c91d27"/>
+    </linearGradient>
+    <radialGradient id="sb-hdr-s" cx="32%" cy="24%" r="68%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.18"/>
+    </radialGradient>
+  </defs>
+  <circle cx="64" cy="64" r="64" fill="url(#sb-hdr)"/>
+  <circle cx="64" cy="64" r="64" fill="url(#sb-hdr-s)"/>
+  <circle cx="64" cy="64" r="62" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="2"/>
+  <path d="M88.5 98.4 80.2 94.8V70.1Q78.6 66.6 77.3 64.8Q76.1 63.1 74.3 63.1Q72.5 63.1 70.9 65.2Q69.2 67.2 66.1 73.1Q62.8 79.3 59.7 82.4Q56.6 85.4 52.1 85.4Q46.5 85.4 42.3 80.3Q38.1 75.2 34.7 67.4L39.7 64.7Q42.2 69 44 70.4Q45.9 71.8 48.2 71.8Q51.3 71.8 53.6 68.7Q55.9 65.6 58.6 60.1Q57 53.3 52.8 50.9Q48.6 48.4 43.2 48.4Q41.5 48.4 40 48.5Q38.6 48.7 37.6 48.9L27 31.6H96.6L101 38.9H89.3V98.2ZM69.5 49.2Q72.9 49.2 75.5 51.9Q78 54.6 80.7 60.6Q80.5 57.4 80.4 54.2Q80.3 51 80.3 48V38.9H50.7Q55.7 40.9 58.4 44.5Q61.1 48.2 62 53.7Q64.1 50.9 65.9 50Q67.8 49.2 69.5 49.2Z" fill="#ffffff"/>
+</svg>

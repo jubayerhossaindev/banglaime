@@ -123,6 +123,55 @@ require_file_contains("apps/installer/InstallerEngine.cpp" "InstallPathWritableB
 require_file_contains("apps/installer/SubornoSetup.manifest" "supportedOS"
                       "Windows version manifest")
 
+# Owner decisions 2026-12-26: product version 0.1.0 from one source,
+# DLL filename is only SubornoIME.dll (never a version in the name).
+require_file_contains("src/core/common/SubornoVersion.h"
+                      "kString = \"0.1.0\""
+                      "single version source 0.1.0")
+require_file_contains("src/core/common/SubornoVersion.h" "০.১.০"
+                      "Bangla UI version ০.১.০")
+require_file_contains("apps/installer/VersionPolicy.h" "IsLegacyMigrationVersion"
+                      "legacy 1.0.8 migration policy")
+require_file_contains("apps/installer/main.cpp" "760.0F"
+                      "Figma installer window width 760")
+require_file_contains("apps/installer/main.cpp" "800.0F"
+                      "Figma installer window height 800")
+
+foreach(root IN LISTS active_roots)
+  file(GLOB_RECURSE active_files LIST_DIRECTORIES false
+       "${SOURCE_ROOT}/${root}/*")
+  foreach(path IN LISTS active_files)
+    if(path STREQUAL "${CMAKE_CURRENT_LIST_FILE}")
+      continue()
+    endif()
+    if(path MATCHES "\\.(ico|png|bmp|ttf|pack|sbd|mim)$")
+      continue()
+    endif()
+    file(RELATIVE_PATH relative_path "${SOURCE_ROOT}" "${path}")
+    file(READ "${path}" text)
+    # Versioned DLL filename, e.g. SubornoIME-0.1.0.dll: forbidden.
+    # The cleanup helper's legacy glob patterns are the one exception:
+    # they exist to delete such files from old installs.
+    string(REGEX MATCH "[A-Za-z][A-Za-z0-9]*-[0-9]+\\.[0-9]+\\.[0-9]+\\.dll"
+                 versioned_dll "${text}")
+    if(versioned_dll AND
+       NOT relative_path STREQUAL "src/installer/SubornoTsfCleanup.cpp")
+      list(APPEND failures
+           "versioned DLL filename '${versioned_dll}' in ${relative_path}")
+    endif()
+    # Old product version on an active surface: forbidden. The legacy
+    # migration policy and its unit test name it on purpose.
+    string(FIND "${text}" "1.0.8" found_old_version)
+    if(NOT found_old_version EQUAL -1 AND
+       NOT relative_path STREQUAL "apps/installer/VersionPolicy.h" AND
+       NOT relative_path STREQUAL "tests/unit/installer/test_version_policy.cpp" AND
+       NOT relative_path STREQUAL "apps/installer/InstallerEngine.cpp")
+      list(APPEND failures
+           "old product version 1.0.8 on active surface ${relative_path}")
+    endif()
+  endforeach()
+endforeach()
+
 if(failures)
   string(REPLACE ";" "\n  - " failure_text "${failures}")
   message(FATAL_ERROR

@@ -137,6 +137,7 @@ add_executable(
   unit/candidate/test_candidate_animation.cpp
   unit/update/test_update_info.cpp
   unit/installer/test_payload_archive.cpp
+  unit/installer/test_version_policy.cpp
   "${CMAKE_SOURCE_DIR}/apps/installer/PayloadArchive.cpp"
   unit/com/test_com_ptr.cpp
   unit/com/test_com_boundary.cpp

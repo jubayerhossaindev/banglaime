@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#FFEDEA" stroke="#C61D17" stroke-width="4"/>
+  <path d="M26 70 A38 38 0 0 1 102 70" fill="#C61D17" fill-opacity="0.18" stroke="#C61D17" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="64" cy="54" r="16" fill="#C61D17"/>
+  <line x1="22" y1="72" x2="106" y2="72" stroke="#0A7A3D" stroke-width="3.5" stroke-linecap="round"/>
+  <text x="64" y="104" text-anchor="middle" font-family="'Hind Siliguri', 'Noto Sans Bengali', sans-serif" font-size="20" font-weight="700" fill="#930004">প্রভাত</text>
+</svg>

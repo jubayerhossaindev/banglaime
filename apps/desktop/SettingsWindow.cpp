@@ -856,7 +856,9 @@ std::wstring SettingsWindow::HelpPanelText() const {
            L"আপনার লেখা থাকে না। Email আপনি নিজে Send না করলে কিছুই যায় না।";
   case 4:
     return L"সম্পর্কে (About)\n\nসুবর্ণ\nভাষা আমার অধিকার, লেখা আমার শক্তি\n\n"
-           L"সংস্করণ " SUBORNO_VERSION_SHORT L"\n"
+           L"সংস্করণ " +
+           std::wstring{std::wstring{suborno::version::kBanglaW}} +
+           L"\n"
            L"লেআউট: Avro, Khipro, National, Probhat\n"
            L"একবার লেআউট বাছলেই সব অ্যাপে বাংলা হবে; English চাইলে টপ বার থেকে "
            L"English বাছুন।\n\n"
@@ -926,9 +928,9 @@ void SettingsWindow::RunHelpAction(int zoneId) {
   }
   if (zoneId == Z_BTN_HELP_COPY) {
     const std::wstring report =
-        L"Suborno Bug Report\nVersion: " SUBORNO_VERSION_SHORT L"\nLayout: " +
-        draw::Utf8ToWide(suborno::engine::LayoutDisplayName(draft_.currentLayout)) + L"\nTheme: " +
-        draw::Utf8ToWide(suborno::engine::ThemeDisplayName(draft_.theme)) +
+        L"Suborno Bug Report\nVersion: " + std::wstring{suborno::version::kStringW} +
+        L"\nLayout: " + draw::Utf8ToWide(suborno::engine::LayoutDisplayName(draft_.currentLayout)) +
+        L"\nTheme: " + draw::Utf8ToWide(suborno::engine::ThemeDisplayName(draft_.theme)) +
         L"\nসমস্যা: (এখানে লিখুন কোন app-এ কী হলো)\n";
     bool copied = false;
     if (OpenClipboard(hwnd_) != FALSE) {

@@ -13,7 +13,7 @@ if ! command -v syft >/dev/null 2>&1; then
 fi
 syft scan "dir:$SCAN_DIR" \
   --source-name suborno-ime \
-  --source-version "${SUBORNO_VERSION:-1.0.8}" \
+  --source-version "${SUBORNO_VERSION:-$(sed -n 's/.*kString = "\([^"]*\)".*/\1/p' "$(dirname "$0")/../src/core/common/SubornoVersion.h")}" \
   --exclude "./build/**" --exclude "./dist/**" --exclude "./.git/**" \
   -o "spdx-json=$OUT_DIR/sbom.spdx.json" \
   -o "cyclonedx-json=$OUT_DIR/sbom.cyclonedx.json"

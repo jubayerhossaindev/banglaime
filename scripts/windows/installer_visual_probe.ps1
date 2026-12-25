@@ -44,13 +44,13 @@ foreach ($screen in $screens) {
     $bitmap = [System.Drawing.Bitmap]::FromFile($png)
     try {
         Write-Host "[installer-visual] $theme/$screen $($bitmap.Width)x$($bitmap.Height)"
-        if ($bitmap.Width -ne 880 -or $bitmap.Height -ne 620) {
-            throw "installer screenshot '$theme/$screen' size $($bitmap.Width)x$($bitmap.Height), want 880x620"
+        if ($bitmap.Width -ne 760 -or $bitmap.Height -ne 800) {
+            throw "installer screenshot '$theme/$screen' size $($bitmap.Width)x$($bitmap.Height), want 760x800 (Figma installer window)"
         }
         $samples = @(
             $bitmap.GetPixel(20, 20).ToArgb(),
             $bitmap.GetPixel(440, 310).ToArgb(),
-            $bitmap.GetPixel(860, 600).ToArgb()
+            $bitmap.GetPixel(700, 600).ToArgb()
         ) | Select-Object -Unique
         if ($samples.Count -lt 2) {
             throw "installer screenshot '$theme/$screen' appears blank"
