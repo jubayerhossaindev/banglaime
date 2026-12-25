@@ -13,11 +13,15 @@ Windows CI and real-PC proof are listed at the end and are still owed.
 - The installed TSF DLL name is exactly `SubornoIME.dll`. No versioned
   side-by-side DLL name (`SubornoIME-1.0.9.dll` and similar) may be
   introduced to dodge the in-use problem; that decision is final.
-- Interactive upgrade never force-closes applications. The current
-  `--graceful-only` Restart Manager path fails closed instead. Silent
-  setup never shuts anything down and fails closed while a target is in
-  use. `CloseApplications=no`, no automatic reboot, and the original DLL
-  name is never queued in `PendingFileRenameOperations`.
+- Upgrade never closes, or blocks on, user applications. Since
+  2026-12-25 (real-PC screenshot: "still being used... Setup cannot
+  continue" scared the user even though the host was not running) the
+  old DLL/host/cleanup binaries are renamed aside to unique
+  `*.delete-<random>` names (`--rename-for-upgrade`), new files take
+  the original names, and only the unique names may be queued in
+  `PendingFileRenameOperations`. Only Suborno's own tray host is
+  asked to quit, best-effort. `CloseApplications=no`, no automatic
+  reboot.
 - `regsvr32` is only ever passed a canonical path derived from `{app}`
   or the bootstrap DLL embedded in Setup, never a registry value.
 - Per-user state (settings, learned words, captured previous input
@@ -29,9 +33,10 @@ Windows CI and real-PC proof are listed at the end and are still owed.
 ## Current sequence and its failure windows
 
 `PrepareToInstall` runs external actions Inno Setup does not log:
-extract bootstraps (preflight), gracefully close every process mapping
-`Suborno.exe`/`SubornoIME.dll`/legacy DLLs, unregister the TSF server
-with the embedded bootstrap DLL, then delete the old DLLs. Only after
+extract bootstraps (preflight), ask only Suborno's own tray host to
+quit (best-effort), unregister the TSF server with the embedded
+bootstrap DLL, then rename the old DLL/host/cleanup binaries aside to
+unique names. Only after
 that does Inno copy files, write registry/icons, finalize the
 uninstaller, and run `CurStepChanged(ssPostInstall)` registration and
 per-user provisioning.
@@ -45,14 +50,14 @@ can no longer cancel and later errors do not roll back. Therefore:
 | Window | State after failure/cancel today | Recovery |
 | --- | --- | --- |
 | Bootstrap extraction fails | Old install intact (preflight runs first) | Retry |
-| Graceful close fails/times out | Old install intact, but some applications may already have closed gracefully — disruptive even on failure | Retry after saving/closing manually |
+| Host quit not confirmed | Nothing closed; rename-aside still frees the original names | Continue; no user action |
 | Unregister fails (possibly partly) | Old files present, registration state uncertain | **Now:** previous registration restored + readback-verified on the upgrade path (`RestorePreviousTsfRegistration`); if restore fails, message says so |
-| DLL delete fails after unregister | Old DLL present but unregistered; typing dead until re-run | **Now:** same restore as above |
-| Cancel/fatal error during file copy, after old DLL deleted | Old version gone; Inno rollback removes newly logged files but cannot restore the externally deleted DLL, its registration, or overwritten file contents; mixed/partial install possible | Re-run Setup (repair over partial state) |
-| Registration/provisioning fails in `ssPostInstall` | New files remain, partial registration rolled back, failure reported with non-zero exit; old version already deleted | Re-run Setup |
+| Rename-aside fails after unregister | Old DLL present but unregistered; typing dead until re-run | **Now:** same restore as above |
+| Cancel/fatal error during file copy, after old binaries renamed aside | Old version gone; Inno rollback removes newly logged files but cannot restore the externally renamed DLL, its registration, or overwritten file contents; mixed/partial install possible | Re-run Setup (repair over partial state) |
+| Registration/provisioning fails in `ssPostInstall` | New files remain, partial registration rolled back, failure reported with non-zero exit; old version already renamed aside | Re-run Setup |
 | Setup killed / power loss after `PrepareToInstall` | Same as cancel during copy, plus no code runs at all | Re-run Setup; no journal exists to detect the interrupted transaction |
 
-The implemented slice closes only the unregister/delete-failure window.
+The implemented slice closes only the unregister/rename-failure window.
 It deliberately does not rename-and-restore the DLL across the copy
 phase: restoring only the DLL while `Suborno.exe`, the cleanup helper,
 dictionaries and registry entries are new or partial would create a
@@ -63,10 +68,11 @@ claiming "transactional" for that would be false.
 
 The DLL is mapped into every text application using Bangla input, so an
 in-place same-name replacement cannot overwrite it while mapped. The
-current policy closes those applications gracefully (save prompts
-included) or fails closed. Options, in increasing risk order:
+former policy closed those applications gracefully (save prompts
+included) or failed closed with a scary message. Options considered,
+in increasing risk order:
 
-1. **Keep graceful close (current).** Proven shape, disruptive: an
+1. **Keep graceful close (former).** Proven shape, disruptive: an
    upgrade can close Notepad/Chrome/VS Code, and a later failure leaves
    them closed for nothing.
 2. **Host-only close + fail closed listing blockers.** Only quit
@@ -83,8 +89,10 @@ included) or fails closed. Options, in increasing risk order:
    the old host process and Top Bar versus the new host singleton,
    settings-format compatibility between old DLL and new host, and
    TSF profile re-activation in processes that loaded the old DLL.
-   This must be an evidence-gated experiment on CI and a real PC, not
-   a drive-by change.
+   **Adopted 2026-12-25** after the real-PC block screenshot: the
+   owner decided the scary block itself was the bigger product risk.
+   CI locked-DLL upgrade leg proves no-block + lock-holder survival;
+   mixed-session behaviour on a real PC remains owed proof.
 
 ## Full transactional design (not yet implemented)
 

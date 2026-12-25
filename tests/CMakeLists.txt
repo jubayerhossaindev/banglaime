@@ -246,6 +246,10 @@ add_test(NAME indicator_ci_proof_contract
          COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/architecture/indicator_ci_proof_contract.cmake")
 
+add_test(NAME installer_upgrade_no_block_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/installer_upgrade_no_block_contract.cmake")
+
 add_test(NAME upgrade_rollback_contract
          COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/architecture/upgrade_rollback_contract.cmake")

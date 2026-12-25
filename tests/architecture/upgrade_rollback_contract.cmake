@@ -4,14 +4,15 @@
 # Regression contract for the transactional-upgrade residual
 # (docs/TRANSACTIONAL_UPGRADE_DESIGN.md):
 #   1. Implemented minimal slice: when upgrade preparation fails after
-#      unregistration (unregister itself fails, or DLL deletion fails),
+#      unregistration (unregister itself fails, or rename-aside fails),
 #      the previous TSF registration is restored from the canonical
 #      {app}\SubornoIME.dll path and verified by registry readback,
 #      with an honest message either way. Uninstall never restores.
 #   2. Invariants the full backup/journal design must keep: final DLL
 #      name exactly SubornoIME.dll (no versioned side-by-side name),
-#      interactive upgrade graceful-only (never force-close), silent
-#      fail-closed, CloseApplications=no, regsvr32 only ever passed a
+#      upgrade never closes or blocks on user applications (rename-aside
+#      instead; see installer_upgrade_no_block_contract), CloseApplications=no,
+#      regsvr32 only ever passed a
 #      canonical {app} or embedded-bootstrap path.
 #   3. Honesty pin: until the full design lands, the installer must
 #      keep stating that the upgrade is not transactional. Whoever
@@ -62,15 +63,18 @@ require_absent("${installer_text}" "SubornoIME-"
                "no versioned side-by-side DLL name may dodge the in-use problem")
 require_contains("${installer_text}" "CloseApplications=no"
                  "Setup must not force-close applications")
-require_contains("${installer_text}" "--graceful-only"
-                 "interactive upgrade must stay graceful-only")
+require_contains("${installer_text}" "--rename-for-upgrade"
+                 "upgrade must rename old binaries aside, never close user apps")
+require_absent("${installer_text}" "still being used by one or more applications"
+               "upgrade must not block with the still-being-used message")
 require_contains("${installer_text}" "does not make the upgrade transactional"
                  "residual honesty comment must stay until the full design lands")
 require_contains("${installer_text}" "docs/TRANSACTIONAL_UPGRADE_DESIGN.md"
                  "installer must point at the transactional design doc")
 
-# Helper: graceful-only returns before any force-close prompt, and the
-# rename capability the backup design builds on still exists.
+# Helper: the diagnostic graceful-only mode still returns before any
+# force-close prompt, and the rename capability the backup design
+# builds on still exists.
 string(FIND "${cleanup_text}" "if (gracefulOnly)" graceful_at)
 string(FIND "${cleanup_text}" "RmForceShutdown" force_at)
 if(graceful_at EQUAL -1
@@ -105,7 +109,7 @@ endif()
 # 1: both Prepare failure branches restore, upgrade-only. Extract the
 # PrepareExistingSubornoInstallation body and check call sites there.
 string(FIND "${installer_text}" "function PrepareExistingSubornoInstallation(" prepare_at)
-string(FIND "${installer_text}" "function HasPendingDeleteForTsfDll(" prepare_end_at)
+string(FIND "${installer_text}" "function PrepareToInstall(" prepare_end_at)
 if(prepare_at EQUAL -1
    OR prepare_end_at EQUAL -1
    OR NOT prepare_at LESS prepare_end_at)

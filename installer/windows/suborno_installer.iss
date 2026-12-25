@@ -52,12 +52,29 @@ UninstallDisplayName=Suborno IME
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+; Suborno theme: red-green welcome banner with the dental-স logo and
+; slogan, generated from the project identity (assets beside this
+; script). Inno Setup limits: wizard images, icon, fonts and page
+; colors only -- no custom window chrome or animation.
+WizardImageFile=assets\wizard-large.bmp,assets\wizard-large-2x.bmp
+WizardSmallImageFile=assets\wizard-small.bmp,assets\wizard-small-2x.bmp
+WizardImageStretch=no
+WizardImageBackColor=$006A4E
+WizardSmallImageBackColor=$006A4E
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 PrivilegesRequired=admin
-; The native helper releases every Suborno TSF DLL user before unregistering or deleting it.
-; Setup never force-closes applications or initiates an automatic reboot.
+; An upgrade never asks the user to close applications and never blocks
+; because the old TSF DLL is still mapped in Explorer or a text app
+; (PC screenshot 2026-12-25: that block scared users). Setup asks only
+; its own tray host to quit, unregisters the old server, renames the old
+; DLL/host/cleanup binaries aside to unique *.delete-<random> names, and
+; installs the new files under the original names; only the unique
+; renamed names may be queued for deletion at the next restart. Open
+; applications keep the old DLL in memory until they restart; new
+; applications load the new one. Setup never force-closes applications
+; or initiates an automatic reboot.
 ; During explicit uninstall the native helper renames the already-unregistered
 ; TSF DLL to a unique *.dll.delete-<random> name and deletes it immediately, or
 ; queues only that unique name for deletion at the next restart. The original
@@ -74,6 +91,18 @@ AllowNoIcons=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Messages]
+; Calm, simple wording: no restart demand, no scary block text.
+WelcomeLabel1=সুবর্ণ-এ স্বাগতম%nWelcome to Suborno
+WelcomeLabel2=ভাষা আমার অধিকার, লেখা আমার শক্তি%n%nNext চাপলেই install/update হয়ে যাবে। কোনো app বন্ধ করতে হবে না, computer restart-ও লাগবে না। আপনার settings আর শেখা শব্দ থেকে যাবে।%n%nJust press Next. No need to close any app or restart your computer. Your settings and learned words stay safe.
+FinishedHeadingLabel=হয়ে গেছে! Suborno is ready
+FinishedLabelNoIcons=সুবর্ণ install/update শেষ। এখন বাংলা লিখতে পারবেন।%n%nSuborno is installed and ready. You can type Bangla now.
+FinishedLabel=সুবর্ণ install/update শেষ। এখন বাংলা লিখতে পারবেন।%n%nSuborno is installed and ready. You can type Bangla now.
+ClickFinish=Finish চাপুন।%nClick Finish to close Setup.
+PreparingDesc=সুবর্ণ প্রস্তুত হচ্ছে, এক মুহূর্ত...%nSuborno is getting ready, one moment...
+PreviousInstallNotCompleted=সুবর্ণ update প্রস্তুত হচ্ছে। আপনার settings আর শেখা শব্দ নিরাপদ।%n%nSuborno update is getting ready. Your settings and learned words are safe.
+CannotContinue=আবার Setup চালালেই হবে।%nPlease run Setup again.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -209,6 +238,107 @@ begin
     InstalledVer);
 end;
 
+
+{ A previous version could queue Suborno files (or the install
+  directory) in PendingFileRenameOperations. Inno Setup then refuses
+  to continue at the Preparing page and demands a restart
+  ("previous program removal was not completed", PC screenshot
+  2026-12-25) -- exactly the scary block the owner banned. Those
+  entries are ours alone: the files were renamed aside or are about
+  to be replaced by this Setup, so clearing only Suborno entries
+  (every other program's entries are preserved byte-for-byte) makes
+  upgrade/reinstall work with no restart. Current versions never
+  queue in-place names at all; this clears leftovers from older
+  versions. Runs in InitializeSetup, before Inno's pending check. }
+procedure ClearStalePendingOperationsForSuborno();
+var
+  PendingOperations, Remaining, SourcePath, DestinationPath: String;
+  KeptOperations, CleanSource: String;
+  SeparatorPosition: Integer;
+  RemovedCount: Integer;
+begin
+  if not RegQueryMultiStringValue(
+    HKLM64,
+    'SYSTEM\CurrentControlSet\Control\Session Manager',
+    'PendingFileRenameOperations',
+    PendingOperations) then
+    Exit;
+  KeptOperations := '';
+  RemovedCount := 0;
+  Remaining := PendingOperations;
+  while Remaining <> '' do
+  begin
+    SeparatorPosition := Pos(#0, Remaining);
+    if SeparatorPosition > 0 then
+    begin
+      SourcePath := Copy(Remaining, 1, SeparatorPosition - 1);
+      Delete(Remaining, 1, SeparatorPosition);
+    end
+    else
+    begin
+      SourcePath := Remaining;
+      Remaining := '';
+    end;
+    DestinationPath := '';
+    if Remaining <> '' then
+    begin
+      SeparatorPosition := Pos(#0, Remaining);
+      if SeparatorPosition > 0 then
+      begin
+        DestinationPath := Copy(Remaining, 1, SeparatorPosition - 1);
+        Delete(Remaining, 1, SeparatorPosition);
+      end
+      else
+      begin
+        DestinationPath := Remaining;
+        Remaining := '';
+      end;
+    end;
+    CleanSource := Lowercase(SourcePath);
+    if Copy(CleanSource, 1, 4) = '\??\' then
+      Delete(CleanSource, 1, 4);
+    if (Pos('\suborno\', CleanSource) > 0) or
+       (Pos('subornoime.dll', CleanSource) > 0) or
+       (Pos('suborno.exe', CleanSource) > 0) or
+       ((Pos('.delete-', CleanSource) > 0) and (Pos('suborno', CleanSource) > 0)) or
+       (Pos('notosansbengali.ttf', CleanSource) > 0) then
+    begin
+      RemovedCount := RemovedCount + 1;
+      Log('Cleared stale pending restart entry for Suborno: ' + SourcePath);
+    end
+    else
+      KeptOperations := KeptOperations + SourcePath + #0 + DestinationPath + #0;
+  end;
+  if RemovedCount > 0 then
+  begin
+    if KeptOperations = '' then
+      RegDeleteValue(HKLM64,
+        'SYSTEM\CurrentControlSet\Control\Session Manager',
+        'PendingFileRenameOperations')
+    else
+      RegWriteMultiStringValue(HKLM64,
+        'SYSTEM\CurrentControlSet\Control\Session Manager',
+        'PendingFileRenameOperations', KeptOperations);
+    Log('Cleared ' + IntToStr(RemovedCount) +
+        ' stale Suborno pending restart entries; no restart needed.');
+  end;
+end;
+
+{ Light theme page colors + readable font. Inno Setup cannot do
+  custom chrome/animation; this is the honest limit. }
+procedure InitializeWizard();
+begin
+  WizardForm.Color := $F7FAF7;
+  WizardForm.Font.Name := 'Segoe UI';
+  WizardForm.Font.Size := 9;
+  WizardForm.WelcomeLabel1.Font.Color := $006A4E;
+  WizardForm.WelcomeLabel1.Font.Size := 16;
+  WizardForm.FinishedHeadingLabel.Font.Color := $006A4E;
+  WizardForm.FinishedHeadingLabel.Font.Size := 16;
+  WizardForm.PageNameLabel.Font.Color := $006A4E;
+  WizardForm.NextButton.Caption := 'Next >';
+end;
+
 function InitializeSetup(): Boolean;
 var
   ExistingVer: String;
@@ -222,6 +352,7 @@ begin
     Setup installs no Bengali language pack and does not change the
     display language; Windows may show a Bangla input entry for the
     profile, and uninstall removes it and restores English. }
+  ClearStalePendingOperationsForSuborno();
   Log('No Windows language prerequisite: installing without modifying the user language list or keyboard configuration.');
 
   { Prevent silent downgrades over a newer existing version }
@@ -330,8 +461,8 @@ begin
   begin
     { Install/upgrade preflight always uses the helper embedded in THIS
       Setup, never the previously installed copy: an older installed
-      helper may not understand current flags (e.g. --graceful-only) and
-      must not be the binary elevated Setup trusts to close applications
+      helper may not understand current flags (e.g. --rename-for-upgrade) and
+      must not be the binary elevated Setup trusts to rename binaries
       or delete DLLs during an upgrade. The current helper is copied
       into the application folder before setup completes; the uninstaller
       (AllowBootstrap=False) always runs that installed copy and never
@@ -357,65 +488,60 @@ begin
   Log('ERROR: Installed native TSF cleanup helper is missing during uninstall: ' + CleanupExecutable);
 end;
 
-function DeleteInstalledTsfDlls(AllowBootstrap: Boolean): Boolean;
+{ Ask only Suborno's own tray host to quit before an upgrade replaces
+  Suborno.exe. Best-effort and never blocking: if the host does not
+  quit, the rename-aside step below still frees the original exe name
+  (a running image can be renamed); the old host then keeps running
+  until it exits or the user signs in again, and the single-instance
+  mutex prevents two hosts. User applications are never closed or
+  even asked. }
+procedure RequestInstalledHostQuitForUpgrade();
 var
   ResultCode: Integer;
-  CleanupExecutable: String;
-  CleanupArguments: String;
+  AppExecutable: String;
 begin
-  Result := False;
-  if not ResolveCleanupExecutable(AllowBootstrap, CleanupExecutable) then
+  AppExecutable := ExpandConstant('{app}\{#MyAppExeName}');
+  if not FileExists(AppExecutable) then
     Exit;
-  CleanupArguments := '"' + ExpandConstant('{app}') + '" --delete-dlls';
-
-  if not Exec(CleanupExecutable, CleanupArguments, '', SW_HIDE,
-              ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
-  begin
-    Log('ERROR: Native helper could not immediately remove every Suborno TSF DLL. Exit code: ' + IntToStr(ResultCode));
-    Exit;
-  end;
-
-  Log('Removed Suborno TSF DLL immediately; native helper verified that no Suborno TSF DLL remains.');
-  Result := True;
+  if ExecForOriginalUserContext(AppExecutable, '--quit', '', SW_HIDE,
+              ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+    Log('Suborno tray host quit cleanly before upgrade.')
+  else
+    Log('Suborno tray host did not confirm quit before upgrade; ' +
+        'continuing with rename-aside (no application will be closed).');
 end;
 
-function CloseSubornoTsfUsers(var ErrorMessage: String; Silent: Boolean;
-  AllowBootstrap: Boolean): Boolean;
+{ Rename the previous DLL/host/cleanup binaries aside to unique
+  *.delete-<random> names so the new files can be installed under the
+  original names even while the old DLL is still mapped in Explorer
+  or a text application. Only the unique renamed names may be queued
+  for deletion at the next restart, so a later install can never lose
+  its new DLL to a stale pending-delete entry. }
+function RenameInstalledBinariesForUpgrade(var ErrorMessage: String): Boolean;
 var
   ResultCode: Integer;
   CleanupExecutable: String;
-  CleanupArguments: String;
 begin
   Result := False;
-  if not ResolveCleanupExecutable(AllowBootstrap, CleanupExecutable) then
+  if not ResolveCleanupExecutable(True, CleanupExecutable) then
   begin
-    ErrorMessage := 'Suborno native cleanup helper is missing. Repair or reinstall Suborno, then retry.';
+    ErrorMessage := 'Suborno update could not start. Your settings and ' +
+      'learned words are safe; please run Setup again.';
     Exit;
   end;
-  CleanupArguments := '"' + ExpandConstant('{app}') + '"';
-  if Silent then
-    CleanupArguments := CleanupArguments + ' --silent'
-  else
-    { Interactive upgrade: graceful close only. Without this flag the
-      helper, after a graceful RmShutdown timeout, prompts to FORCE-close
-      every remaining application that has the TSF DLL mapped, which can
-      discard unsaved work in unrelated text applications. With
-      --graceful-only it fails closed instead; nothing has been
-      unregistered or deleted yet at this point, so the user can save,
-      close those applications manually and retry with the old install
-      intact. }
-    CleanupArguments := CleanupArguments + ' --graceful-only';
-
-  if not Exec(CleanupExecutable, CleanupArguments, '', SW_HIDE,
-              ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+  if not Exec(CleanupExecutable,
+              '"' + ExpandConstant('{app}') + '" --rename-for-upgrade',
+              '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or
+     (ResultCode <> 0) then
   begin
-    Log('Restart Manager could not release every Suborno TSF DLL. Exit code: ' + IntToStr(ResultCode));
-    ErrorMessage :=
-      'Suborno is still being used by one or more applications. Save your work and close those applications, then retry. ' +
-      'No Suborno files or registrations have been removed.';
+    Log('Native helper could not rename previous binaries aside for ' +
+        'upgrade. Exit code: ' + IntToStr(ResultCode));
+    ErrorMessage := 'Suborno update could not finish preparing. Your ' +
+      'settings and learned words are safe; please run Setup again.';
     Exit;
   end;
-
+  Log('Previous Suborno binaries renamed aside; original names are ' +
+      'free for the new files without closing any application.');
   Result := True;
 end;
 
@@ -527,7 +653,7 @@ end;
   with no previous DLL, where there is nothing to restore. This is
   deliberately NOT called from the uninstall path: uninstall must
   never re-register what it just removed. It also does not make the
-  upgrade transactional once DLL deletion below has succeeded; see
+  upgrade transactional once the rename-aside below has succeeded; see
   docs/TRANSACTIONAL_UPGRADE_DESIGN.md for the remaining window and
   the full backup/journal design. }
 function RestorePreviousTsfRegistration(var Attempted: Boolean): Boolean;
@@ -571,7 +697,7 @@ begin
 end;
 
 function PrepareExistingSubornoInstallation(var ErrorMessage: String;
-  Silent: Boolean; AllowBootstrap: Boolean): Boolean;
+  AllowBootstrap: Boolean): Boolean;
 var
   CleanupExecutable: String;
   RestoreAttempted: Boolean;
@@ -582,11 +708,10 @@ begin
   begin
     { Preflight BEFORE anything destructive: prove both embedded
       bootstraps can be extracted while the old installation is still
-      fully intact. Previously applications were closed first and the
-      bootstrap DLL was only extracted afterwards, so an extraction
-      failure left the user with closed applications for nothing. This
+      fully intact, before the host is asked to quit or anything is
+      unregistered or renamed. This
       does not make the upgrade transactional: once unregistration and
-      DLL deletion below succeed, a later failure/cancel has no rollback
+      the rename-aside below succeed, a later failure/cancel has no rollback
       to the old version (recovery is re-running this Setup, which
       reinstalls over the partial state). The narrower window where
       unregistration succeeded but a Prepare step then fails IS rolled
@@ -595,27 +720,24 @@ begin
       docs/TRANSACTIONAL_UPGRADE_DESIGN.md. }
     if not ResolveCleanupExecutable(True, CleanupExecutable) then
     begin
-      ErrorMessage := 'The embedded Suborno cleanup bootstrap could not be extracted. No files or registrations have been changed.';
+      ErrorMessage := 'Suborno update could not start. Your settings and learned words are safe; please run Setup again.';
       Log(ErrorMessage);
       Exit;
     end;
     ExtractTemporaryFile('SubornoIMEBootstrap.dll');
     if not FileExists(ExpandConstant('{tmp}\SubornoIMEBootstrap.dll')) then
     begin
-      ErrorMessage := 'The embedded Suborno TSF migration bootstrap could not be extracted. No files or registrations have been changed.';
+      ErrorMessage := 'Suborno update could not start. Your settings and learned words are safe; please run Setup again.';
       Log(ErrorMessage);
       Exit;
     end;
   end;
 
-  { Restart Manager covers Suborno.exe and all SubornoIME.dll /
-    legacy SubornoTSF*.dll files. Silent
-    mode never sends shutdown messages and fails closed if a target is in use. }
-  if not CloseSubornoTsfUsers(ErrorMessage, Silent, AllowBootstrap) then
-  begin
-    Log(ErrorMessage);
-    Exit;
-  end;
+  { No Restart Manager shutdown of user applications: the old TSF DLL
+    staying mapped in Explorer/text apps must not block the update.
+    Only our own tray host is asked to quit (best-effort). }
+  if AllowBootstrap then
+    RequestInstalledHostQuitForUpgrade();
 
   if not UnregisterInstalledTsfServer(ErrorMessage, AllowBootstrap) then
   begin
@@ -637,15 +759,14 @@ begin
     Exit;
   end;
 
-  { In-place upgrades fail closed when the old TSF DLL is still mapped. The
-    rename-then-delete policy applies to explicit uninstall only; an upgrade
-    must not continue while an old COM server binary remains loaded. }
-  if not DeleteInstalledTsfDlls(AllowBootstrap) then
+  { Rename the previous binaries aside instead of deleting the mapped
+    DLL in place: open applications keep the old DLL in memory until
+    they restart, new files take the original names now. }
+  if not RenameInstalledBinariesForUpgrade(ErrorMessage) then
   begin
-    ErrorMessage := 'Windows could not immediately delete every Suborno TSF DLL. Close text applications and retry.';
     Log(ErrorMessage);
     { The previous DLL is unregistered at this point; without this
-      restore a failed delete would leave the old version installed
+      restore a failed rename would leave the old version installed
       but unable to type until Setup is re-run. }
     if AllowBootstrap then
     begin
@@ -664,73 +785,6 @@ begin
   Result := True;
 end;
 
-{ Defense layer for installs made by older versions (BUG-028): an old
-  uninstall could queue the original DLL name itself in
-  PendingFileRenameOperations. If that entry still exists, installing now
-  would place a new registered DLL at the queued path and Windows would
-  delete it at the next restart. Fail closed (detail in log only); new
-  uninstalls rename to a unique name first, so they never create this entry.
-  Only an exact path match with an empty destination (delete) blocks setup;
-  every other pending entry is ignored. }
-function HasPendingDeleteForTsfDll(): Boolean;
-var
-  PendingOperations, Remaining, SourcePath, DestinationPath: String;
-  SeparatorPosition: Integer;
-  TargetPath: String;
-begin
-  Result := False;
-  TargetPath := Lowercase(ExpandConstant('{app}\{#MyTsfDllName}'));
-  if not RegQueryMultiStringValue(
-    HKLM64,
-    'SYSTEM\CurrentControlSet\Control\Session Manager',
-    'PendingFileRenameOperations',
-    PendingOperations) then
-    Exit;
-
-  Remaining := PendingOperations;
-  while Remaining <> '' do
-  begin
-    SeparatorPosition := Pos(#0, Remaining);
-    if SeparatorPosition > 0 then
-    begin
-      SourcePath := Copy(Remaining, 1, SeparatorPosition - 1);
-      Delete(Remaining, 1, SeparatorPosition);
-    end
-    else
-    begin
-      SourcePath := Remaining;
-      Remaining := '';
-    end;
-
-    DestinationPath := '';
-    if Remaining <> '' then
-    begin
-      SeparatorPosition := Pos(#0, Remaining);
-      if SeparatorPosition > 0 then
-      begin
-        DestinationPath := Copy(Remaining, 1, SeparatorPosition - 1);
-        Delete(Remaining, 1, SeparatorPosition);
-      end
-      else
-      begin
-        DestinationPath := Remaining;
-        Remaining := '';
-      end;
-    end;
-
-    { Strip the NT path prefix (\??\) Session Manager stores. }
-    if Copy(SourcePath, 1, 4) = '\??\' then
-      Delete(SourcePath, 1, 4);
-
-    if (DestinationPath = '') and
-       (CompareText(SourcePath, TargetPath) = 0) then
-    begin
-      Result := True;
-      Exit;
-    end;
-  end;
-end;
-
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ErrorMessage: String;
@@ -738,23 +792,9 @@ begin
   Result := '';
   NeedsRestart := False;
 
-  if HasPendingDeleteForTsfDll() then
-  begin
-    { Detail goes to the log only; the user sees a plain retry message with
-      no restart wording (product UX requirement). }
-    Log('A previous Suborno uninstall left a Windows restart-delete entry for ' +
-      '{#MyTsfDllName} (from an older version). Installation is blocked until ' +
-      'that pending entry clears so the new DLL is not deleted later. ' +
-      'No files or registrations have been changed.');
-    Result :=
-      'A previous Suborno removal is still finishing. Please try installing ' +
-      'again later. No files or registrations have been changed.';
-    Exit;
-  end;
-
   { Setup may need the embedded bootstrap when upgrading an older version that
     predates the installed helper. }
-  if not PrepareExistingSubornoInstallation(ErrorMessage, WizardSilent(), True) then
+  if not PrepareExistingSubornoInstallation(ErrorMessage, True) then
   begin
     Result := ErrorMessage;
   end;
@@ -1195,9 +1235,8 @@ begin
   begin
     Log('ERROR: Native helper could not rename every Suborno TSF DLL for uninstall. Exit code: ' + IntToStr(ResultCode));
     ErrorMessage :=
-      'Windows could not rename the Suborno TSF DLL for removal. Close text ' +
-      'applications and retry uninstall. The TSF registration has already ' +
-      'been removed; no program files were deleted yet.';
+      'Suborno removal could not finish. Your settings and learned ' +
+      'words are safe; please run the uninstaller again.';
     Exit;
   end;
 

@@ -185,6 +185,45 @@ jobs:
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_installer_en_us_prerequisite.ps1" -InstallerPath "dist\installer\Suborno-Setup-x64.exe"
           if ($LASTEXITCODE -ne 0) { throw "Installer English (US) prerequisite negative tests failed." }
 
+      - name: Screenshot installer welcome page (theme proof artifact)
+        shell: pwsh
+        run: |
+          # Visual proof of the themed wizard (banner, logo, calm text).
+          # Screenshot only; Setup is closed without installing.
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName System.Windows.Forms
+          $setup = Start-Process -FilePath "dist\installer\Suborno-Setup-x64.exe" -PassThru
+          try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            do {
+              Start-Sleep -Milliseconds 500
+              $setup.Refresh()
+            } while ($setup.MainWindowHandle -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
+            if ($setup.MainWindowHandle -eq [IntPtr]::Zero) { throw "Installer wizard window did not appear for screenshot." }
+            Start-Sleep -Seconds 2
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $shot = Join-Path $env:RUNNER_TEMP "suborno-installer-welcome.png"
+            $bitmap.Save($shot, [System.Drawing.Imaging.ImageFormat]::Png)
+            $graphics.Dispose(); $bitmap.Dispose()
+            Write-Host "Installer welcome screenshot: $shot"
+          } finally {
+            if (-not $setup.HasExited) {
+              [void]$setup.CloseMainWindow()
+              if (-not $setup.WaitForExit(10000)) { Stop-Process -Id $setup.Id -Force -ErrorAction SilentlyContinue }
+            }
+          }
+
+      - name: Upload installer welcome screenshot
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: suborno-installer-welcome-screenshot
+          path: ${{ runner.temp }}/suborno-installer-welcome.png
+          if-no-files-found: warn
+
       - name: Upload x64 staged binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -403,6 +442,17 @@ jobs:
           $state = Join-Path $env:RUNNER_TEMP "suborno-indicator-state.json"
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_indicator_state.ps1" -Phase AssertHidden -PhaseLabel "fresh-install" -StatePath $state
           if ($LASTEXITCODE -ne 0) { throw "Indicator fresh-install readback failed." }
+
+      - name: Verify upgrade over existing install does not block while TSF DLL is mapped
+        shell: pwsh
+        run: |
+          # Regression (PC screenshot 2026-12-25): upgrade blocked with
+          # "still being used... Setup cannot continue" while the DLL
+          # stayed mapped in other apps. The installer must rename the
+          # old binaries aside and finish without closing anything.
+          $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_installer_upgrade_locked_dll.ps1" -InstallDir $installDir -InstallerPath "dist\installer\Suborno-Setup-x64.exe" -LockHolderPath "dist\staging-x64\SubornoTsfDllLockHolder.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Locked-DLL upgrade test failed." }
 
       - name: Verify all five layouts type under the single Bangla (Bangladesh) TSF profile
         shell: pwsh

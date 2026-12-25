@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Suborno IME Authors
 // Native Restart Manager helper used for in-place Suborno upgrades/replacements.
-// It fails closed when an active process still maps a Suborno TSF DLL. During
+// An upgrade (--rename-for-upgrade) never closes user applications: the old
+// TSF DLL/host/cleanup binaries are renamed aside to unique names (a mapped
+// image can be renamed on the same volume), new files take the original
+// names, and only the unique names may be queued for restart deletion.
+// During
 // explicit uninstall (--rename-dlls-for-uninstall) it moves each already
 // unregistered TSF DLL out of the install directory to a unique
 // *.dll.delete-<random> name (in %TEMP% when on the same volume, otherwise
@@ -380,10 +384,13 @@ void SweepRenamedLeftovers(const std::filesystem::path &directory) {
     if (entry.is_regular_file(error) && !error) {
       const std::wstring filename = entry.path().filename().wstring();
       if ((_wcsnicmp(filename.c_str(), L"SubornoIME", 10) == 0 ||
-           _wcsnicmp(filename.c_str(), L"SubornoTSF", 10) == 0) &&
-          filename.find(L".dll.delete-") != std::wstring::npos) {
+           _wcsnicmp(filename.c_str(), L"SubornoTSF", 10) == 0 ||
+           _wcsnicmp(filename.c_str(), L"Suborno.exe.delete-", 19) == 0 ||
+           _wcsnicmp(filename.c_str(), L"SubornoTsfCleanup.exe.delete-", 29) == 0) &&
+          (filename.find(L".dll.delete-") != std::wstring::npos ||
+           filename.find(L".exe.delete-") != std::wstring::npos)) {
         if (DeleteFileW(entry.path().c_str())) {
-          std::wcout << L"Removed renamed TSF DLL leftover: " << entry.path().native() << L"\n";
+          std::wcout << L"Removed renamed binary leftover: " << entry.path().native() << L"\n";
         }
       }
     }
@@ -395,41 +402,85 @@ void SweepRenamedLeftovers(const std::filesystem::path &directory) {
   }
 }
 
-// Uninstall path (BUG-020/028): the TSF server is already unregistered, so no
-// new process can map these DLLs. A mapped DLL cannot be deleted but can be
-// renamed on the same volume. Moving it out of the install directory (to
-// %TEMP%, or beside the install directory when %TEMP% is on another volume)
-// leaves the install directory empty; renaming in place is the last
-// fallback. After the move the original name is free immediately, which is
-// what makes reinstall without a restart safe.
-DWORD RenameDllsForUninstall(const std::filesystem::path &directory) {
+// Rename-aside (uninstall BUG-020/028, upgrade 2026-12-25): the TSF
+// server is already unregistered, so no new process can map these
+// DLLs. A mapped DLL cannot be deleted but can be renamed on the same
+// volume, freeing the original name immediately.
+//
+// Two phases, so a failure cannot strand a half-renamed install:
+// phase 1 renames every file aside (nothing deleted or queued yet);
+// any rename failure renames everything back and returns, leaving the
+// previous install intact for the installer's registration restore.
+// Phase 2 deletes each renamed file now, or queues only its unique
+// name for restart deletion.
+//
+// Upgrade also renames the host/cleanup executables and every asset
+// file (dictionaries/lexicon are memory-mapped by typing processes
+// without write sharing, so Inno could not overwrite them either),
+// and renames in place first: still-running old processes resolve
+// assets relative to their module directory, which must stay valid.
+// Uninstall keeps %TEMP% first so the install directory ends empty.
+DWORD RenameInstalledBinaries(const std::filesystem::path &directory, bool forUpgrade) {
   std::vector<std::wstring> filePaths;
   DWORD status = FindSubornoTsfDlls(directory, filePaths);
   if (status != ERROR_SUCCESS) {
     return status;
+  }
+  if (forUpgrade) {
+    std::error_code error;
+    std::filesystem::recursive_directory_iterator iterator(directory, error);
+    if (error && error != std::errc::no_such_file_or_directory) {
+      return error.value() > 0 ? static_cast<DWORD>(error.value()) : ERROR_ACCESS_DENIED;
+    }
+    const std::filesystem::recursive_directory_iterator end;
+    while (!error && iterator != end) {
+      const std::filesystem::directory_entry &entry = *iterator;
+      if (entry.is_regular_file(error) && !error) {
+        const std::wstring filename = entry.path().filename().wstring();
+        const bool isUninstallerFile = _wcsnicmp(filename.c_str(), L"unins", 5) == 0;
+        const bool isRenamedLeftover = filename.find(L".delete-") != std::wstring::npos;
+        if (!isUninstallerFile && !isRenamedLeftover &&
+            std::find(filePaths.begin(), filePaths.end(), entry.path().native()) ==
+                filePaths.end()) {
+          filePaths.push_back(entry.path().native());
+        }
+      }
+      error.clear();
+      iterator.increment(error);
+    }
+    std::sort(filePaths.begin(), filePaths.end());
   }
 
   SweepRenamedLeftovers(directory);
   SweepRenamedLeftovers(TempDirectory());
   SweepRenamedLeftovers(directory.parent_path());
 
-  bool queuedInPlaceForRestart = false;
+  struct RenamedFile {
+    std::filesystem::path original;
+    std::filesystem::path renamed;
+  };
+  std::vector<RenamedFile> renamedFiles;
   unsigned int counter = 0;
+
+  // Phase 1: rename everything aside. On any failure, rename back.
   for (const std::wstring &filePath : filePaths) {
     const std::filesystem::path original(filePath);
-    // Candidate destinations, best first: %TEMP% keeps the leftover out of
-    // sight, the install directory's parent is guaranteed to be on the same
-    // volume (a mapped image can only be renamed within one volume), and
-    // renaming in place always works as the last resort.
     std::vector<std::filesystem::path> destinations;
-    const std::filesystem::path tempDirectory = TempDirectory();
-    if (!tempDirectory.empty()) {
-      destinations.push_back(tempDirectory);
+    if (forUpgrade) {
+      // In place first: module-relative asset paths of still-running
+      // old processes stay valid, and the unique name cannot collide
+      // with the new file installed under the original name.
+      destinations.push_back(original.parent_path());
+    } else {
+      const std::filesystem::path tempDirectory = TempDirectory();
+      if (!tempDirectory.empty()) {
+        destinations.push_back(tempDirectory);
+      }
+      if (!directory.parent_path().empty()) {
+        destinations.push_back(directory.parent_path());
+      }
+      destinations.push_back(directory);
     }
-    if (!directory.parent_path().empty()) {
-      destinations.push_back(directory.parent_path());
-    }
-    destinations.push_back(directory);
 
     std::filesystem::path renamed;
     bool renamedOk = false;
@@ -458,73 +509,64 @@ DWORD RenameDllsForUninstall(const std::filesystem::path &directory) {
       }
     }
     if (!renamedOk) {
-      std::wcerr << L"Could not rename TSF DLL for uninstall: " << filePath << L" (" << renameError
-                 << L")\n";
+      std::wcerr << L"Could not rename installed file aside: " << filePath << L" (" << renameError
+                 << L"); renaming everything back.\n";
+      for (const RenamedFile &done : renamedFiles) {
+        if (!MoveFileExW(done.renamed.c_str(), done.original.c_str(), 0)) {
+          std::wcerr << L"Could not rename back: " << done.original.native() << L"\n";
+        }
+      }
       return renameError == ERROR_SUCCESS ? ERROR_ACCESS_DENIED : renameError;
     }
-    std::wcout << L"Renamed unregistered TSF DLL for removal: " << filePath << L" -> "
-               << renamed.native() << L"\n";
+    std::wcout << L"Renamed installed file aside: " << filePath << L" -> " << renamed.native()
+               << L"\n";
+    renamedFiles.push_back({original, renamed});
+  }
 
-    // The DLL was just unregistered and the application host has quit, so a
-    // mapping process often releases its handle within moments. Retry
-    // briefly before queueing: when the handle frees up, the renamed file
-    // is deleted now and no leftover (or pending entry) remains at all.
+  // Phase 2: delete now when possible, else queue the unique name.
+  for (const RenamedFile &file : renamedFiles) {
     bool removedImmediately = false;
-    for (unsigned int attempt = 0; attempt < 20 && !removedImmediately; ++attempt) {
-      removedImmediately = DeleteFileW(renamed.c_str()) != FALSE;
+    const unsigned int deleteAttempts = forUpgrade ? 3U : 20U;
+    for (unsigned int attempt = 0; attempt < deleteAttempts && !removedImmediately; ++attempt) {
+      removedImmediately = DeleteFileW(file.renamed.c_str()) != FALSE;
       if (!removedImmediately) {
         Sleep(100);
       }
     }
     if (removedImmediately) {
-      std::wcout << L"Removed TSF DLL immediately: " << renamed.native() << L"\n";
+      std::wcout << L"Removed renamed file immediately: " << file.renamed.native() << L"\n";
       continue;
     }
-    // Still mapped by a running process: queue only the unique name. The
-    // original name stays free, so a same-version reinstall before restart
-    // writes a new DLL that no pending entry can ever target.
-    if (!MoveFileExW(renamed.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT)) {
+    // Still mapped by a running process. Queue only the unique name,
+    // and only outside the install directory: a pending entry inside
+    // {app} makes the next Inno Setup demand a restart ("previous
+    // program removal was not completed", PC screenshot 2026-12-25).
+    // In-place leftovers are swept by the next upgrade/uninstall
+    // instead -- no restart is ever required to update or reinstall.
+    if (file.renamed.parent_path() == directory ||
+        file.renamed.parent_path().parent_path() == directory) {
+      std::wcout << L"Renamed file left for later sweep, no restart queued: "
+                 << file.renamed.native() << L"\n";
+      continue;
+    }
+    if (!MoveFileExW(file.renamed.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT)) {
       const DWORD error = GetLastError();
-      std::wcerr << L"Could not queue renamed TSF DLL for restart deletion: " << renamed.native()
+      std::wcerr << L"Could not queue renamed file for restart deletion: " << file.renamed.native()
                  << L" (" << error << L")\n";
-      // Restore the original name so the uninstaller can fail closed and be
-      // retried instead of leaving an untracked orphan.
-      if (!MoveFileExW(renamed.c_str(), original.c_str(), 0)) {
-        std::wcerr << L"Could not restore TSF DLL name after queue failure: " << filePath << L"\n";
-      }
       return error == ERROR_SUCCESS ? ERROR_ACCESS_DENIED : error;
     }
-    if (renamed.parent_path() == directory) {
-      queuedInPlaceForRestart = true;
-    }
-    std::wcout << L"Queued renamed TSF DLL for deletion at next restart: " << renamed.native()
+    std::wcout << L"Queued renamed file for deletion at next restart: " << file.renamed.native()
                << L"\n";
   }
 
-  if (queuedInPlaceForRestart) {
-    // Queue the install directory itself after the renamed files (pending
-    // operations run in order at boot). If Suborno is reinstalled into the
-    // same directory before the restart, the directory is non-empty and
-    // Windows simply leaves it in place.
-    if (MoveFileExW(directory.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT)) {
-      std::wcout << L"Queued install directory for removal at next restart if empty: "
-                 << directory.native() << L"\n";
-    } else {
-      std::wcerr << L"Could not queue install directory for restart removal: " << directory.native()
-                 << L" (" << GetLastError() << L")\n";
+  // Verify the contract: nothing remains under an original name.
+  for (const RenamedFile &file : renamedFiles) {
+    std::error_code error;
+    if (std::filesystem::exists(file.original, error) && !error) {
+      std::wcerr << L"Installed file remains under original name after rename: "
+                 << file.original.native() << L"\n";
+      return ERROR_BUSY;
     }
-  }
-
-  // Verify the contract: no DLL remains under an original (reinstallable)
-  // name. Renamed leftovers are tracked by their unique pending entries.
-  std::vector<std::wstring> remainingFiles;
-  status = FindSubornoTsfDlls(directory, remainingFiles);
-  if (status != ERROR_SUCCESS) {
-    return status;
-  }
-  if (!remainingFiles.empty()) {
-    std::wcerr << L"Suborno TSF DLLs remain under original names after rename.\n";
-    return ERROR_BUSY;
   }
   return ERROR_SUCCESS;
 }
@@ -1711,7 +1753,8 @@ int wmain(int argc, wchar_t *argv[]) {
   if (argc < 2 || argv[1] == nullptr || argv[1][0] == L'\0') {
     std::wcerr << L"Usage: SubornoTsfCleanup.exe <install-directory> "
                   L"[--silent|--graceful-only|--delete-dlls|"
-                  L"--rename-dlls-for-uninstall|--restore-default-input|"
+                  L"--rename-dlls-for-uninstall|--rename-for-upgrade|"
+                  L"--restore-default-input|"
                   L"--remove-autostart|--restore-indicator|--delete-user-data|"
                   L"--claim-sbd-association-if-unclaimed|"
                   L"--remove-sbd-association-if-ours]\n";
@@ -1722,6 +1765,7 @@ int wmain(int argc, wchar_t *argv[]) {
   const bool deleteDlls = argc >= 3 && _wcsicmp(argv[2], L"--delete-dlls") == 0;
   const bool renameDllsForUninstall =
       argc >= 3 && _wcsicmp(argv[2], L"--rename-dlls-for-uninstall") == 0;
+  const bool renameForUpgrade = argc >= 3 && _wcsicmp(argv[2], L"--rename-for-upgrade") == 0;
   const bool silent = argc >= 3 && _wcsicmp(argv[2], L"--silent") == 0;
   const bool gracefulOnly = argc >= 3 && _wcsicmp(argv[2], L"--graceful-only") == 0;
   const bool restoreDefaultInput = argc >= 3 && _wcsicmp(argv[2], L"--restore-default-input") == 0;
@@ -1733,9 +1777,9 @@ int wmain(int argc, wchar_t *argv[]) {
   const bool removeSbdAssociation =
       argc >= 3 && _wcsicmp(argv[2], L"--remove-sbd-association-if-ours") == 0;
   if (argc > 3 ||
-      (argc >= 3 && !deleteDlls && !renameDllsForUninstall && !silent && !gracefulOnly &&
-       !restoreDefaultInput && !removeAutoStart && !restoreIndicator && !deleteUserData &&
-       !claimSbdAssociation && !removeSbdAssociation) ||
+      (argc >= 3 && !deleteDlls && !renameDllsForUninstall && !renameForUpgrade && !silent &&
+       !gracefulOnly && !restoreDefaultInput && !removeAutoStart && !restoreIndicator &&
+       !deleteUserData && !claimSbdAssociation && !removeSbdAssociation) ||
       (silent && gracefulOnly)) {
     return ERROR_INVALID_PARAMETER;
   }
@@ -1747,7 +1791,10 @@ int wmain(int argc, wchar_t *argv[]) {
       return static_cast<int>(RestoreDefaultInputMethod());
     }
     if (renameDllsForUninstall) {
-      return static_cast<int>(RenameDllsForUninstall(installDirectory));
+      return static_cast<int>(RenameInstalledBinaries(installDirectory, false));
+    }
+    if (renameForUpgrade) {
+      return static_cast<int>(RenameInstalledBinaries(installDirectory, true));
     }
     if (removeAutoStart) {
       return static_cast<int>(RemoveAutoStartEntry(installDirectory));
