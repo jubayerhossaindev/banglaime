@@ -3,7 +3,7 @@
 add_executable(
   Suborno WIN32
   main.cpp
-  AccessibilityProvider.cpp
+  "${CMAKE_SOURCE_DIR}/src/platform/windows/AccessibilityProvider.cpp"
   "${CMAKE_SOURCE_DIR}/src/platform/windows/tsf/Globals.cpp"
   "${CMAKE_SOURCE_DIR}/src/platform/windows/tsf/SettingsStore.cpp"
   "${CMAKE_SOURCE_DIR}/src/platform/windows/registry/RegKey.cpp"

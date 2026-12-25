@@ -8,6 +8,7 @@
 
 #include "CandidateAnimation.h"
 
+#include "../../AccessibilityProvider.h"
 #include "../../Theme.h"
 #include "DllWindowClass.h"
 #include "Globals.h"
@@ -1225,11 +1226,41 @@ LRESULT CandidateWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, L
       return 0;
     }
     return DefWindowProcW(hwnd, message, wParam, lParam);
-  case WM_GETOBJECT:
+  case WM_GETOBJECT: {
+    // Native UIA first (CI run 51795685246: the MSAA simple-children
+    // provider alone bridged to 0 UIA ListItems on the runner).
+    // Entries are selectable ListItems with live names/bounds from
+    // the same entryRects_ the paint path uses; selection state
+    // mirrors selection_. MSAA below stays for OBJID_CLIENT clients.
+    auto buildElements = [hwnd, this]() -> std::vector<suborno::app::AccessibilityElement> {
+      if (!IsWindow(hwnd) || window_ != hwnd) {
+        return {};
+      }
+      std::vector<suborno::app::AccessibilityElement> elements;
+      elements.reserve(entries_.size());
+      for (size_t i = 0; i < entries_.size(); ++i) {
+        suborno::app::AccessibilityElement element;
+        element.id = static_cast<int>(i + 1);
+        element.name = LabelFor(i, entries_[i]);
+        element.bounds = i < entryRects_.size() ? entryRects_[i] : RECT{};
+        element.controlType = UIA_ListItemControlTypeId;
+        element.invoke = false;
+        element.selectable = true;
+        element.isSelected = static_cast<int>(i) == selection_;
+        elements.push_back(std::move(element));
+      }
+      return elements;
+    };
+    LRESULT result = 0;
+    if (suborno::app::HandleAccessibilityGetObject(hwnd, wParam, lParam, kBaseTitle, buildElements,
+                                                   result)) {
+      return result;
+    }
     if (lParam == OBJID_CLIENT && accessible_ != nullptr) {
       return LresultFromObject(IID_IAccessible, wParam, accessible_);
     }
     return DefWindowProcW(hwnd, message, wParam, lParam);
+  }
   case WM_ERASEBKGND:
     return 1;
   case WM_MOUSEACTIVATE:

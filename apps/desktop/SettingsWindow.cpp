@@ -653,12 +653,6 @@ void SettingsWindow::RefreshTooltips() {
     case Z_DD_OSK_SIZE:
       text = L"পর্দার কীবোর্ড কত বড় হবে";
       break;
-    case Z_CHK_HIDE_INDICATOR:
-      text = L"টিক দিলে taskbar-এর ENG/বাং লুকানোর চেষ্টা হবে; সব ভাষায় প্রভাব পড়বে";
-      break;
-    case Z_BTN_TASKBAR_SETTINGS:
-      text = L"Windows Taskbar settings খুলুন — Input Indicator বন্ধ করার নিরাপদ পথ";
-      break;
     case Z_DD_THEME:
       text = L"রঙের থিম বেছে নিন";
       break;
@@ -1606,7 +1600,7 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       drawDdItem(Z_DD_START_AS, startAsTxt.c_str());
 
       const std::wstring swTxt =
-          L"সব জায়গায় একই লেআউট: " + BanglaSwitchingModeLabel(draft_.switchingMode);
+          std::wstring(L"সব জায়গায় একই লেআউট: ") + BanglaSwitchingModeLabel(draft_.switchingMode);
       drawLabel(col1, s(204), s(420), swTxt.c_str());
 
       drawCheckItem(Z_CHK_HIDE_INDICATOR, L"Taskbar indicator লুকান (ENG/বাং)",

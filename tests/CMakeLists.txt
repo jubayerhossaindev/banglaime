@@ -240,6 +240,10 @@ add_test(NAME press_capture_contract
          COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/architecture/press_capture_contract.cmake")
 
+add_test(NAME candidate_uia_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/candidate_uia_contract.cmake")
+
 add_test(NAME osk_reference_contract
          COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/architecture/osk_reference_contract.cmake")

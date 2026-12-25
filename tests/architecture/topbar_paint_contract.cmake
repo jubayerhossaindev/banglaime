@@ -135,3 +135,14 @@ require_contains("${menu_text}" "draw::DrawCheckmark(hdc, tRc, pal.accent)"
 #     header and the menu stays open (CI run 51789764194).
 require_contains("${desktop_e2e_text}" "$rowOffset = 49 + (30 * $rowIndex)"
                  "desktop E2E layout click must skip the menu header row")
+
+# 14. Green repaint race (CI run 51794994294): registry Theme=10 but
+#     the bar painted Dark RGB(16,22,19). SetTheme saves, then the
+#     synchronous self-notify reloads settings; the loader cap
+#     dw <= 9U rejected Green (10) and reverted memory to Dark.
+#     The cap must derive from the enum (kMaxStoredThemeValue).
+file(READ "${SOURCE_ROOT}/src/platform/windows/tsf/SettingsStore.cpp" store_text)
+require_contains("${store_text}" "dw <= kMaxStoredThemeValue"
+                 "theme loader must accept Green via the derived cap")
+require_absent("${store_text}" "\"Theme\", dw) == ERROR_SUCCESS && dw <= 9U"
+               "stale theme cap rejects Green and repaints Dark")

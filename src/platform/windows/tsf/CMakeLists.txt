@@ -50,6 +50,7 @@ set(_tsf_sources
     "${CMAKE_CURRENT_BINARY_DIR}/SubornoTSF.rc"
     SubornoTSF.def
     "${CMAKE_SOURCE_DIR}/src/platform/windows/registry/RegKey.cpp"
+    "${CMAKE_SOURCE_DIR}/src/platform/windows/AccessibilityProvider.cpp"
     display/CandidateWindow.cpp
     display/DisplayAttribute.cpp
     languagebar/LanguageBar.cpp)
@@ -61,6 +62,7 @@ set(_tsf_link_libraries
     ole32
     oleaut32
     oleacc
+    uiautomationcore
     user32
     gdi32
     shell32
