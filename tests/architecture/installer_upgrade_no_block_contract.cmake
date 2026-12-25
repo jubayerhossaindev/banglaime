@@ -111,6 +111,12 @@ require_contains("${installer_text}" "WizardImageFile=assets\\wizard-large.bmp"
                  "welcome banner image must be wired")
 require_contains("${installer_text}" "WizardSmallImageFile=assets\\wizard-small.bmp"
                  "small logo image must be wired")
+require_contains("${installer_text}" "amar  →  আমার"
+                 "finished page must show the amar to Bangla example")
+require_contains("${installer_text}" "কেন সুবর্ণ বেছে নেবেন"
+                 "features screen must exist")
+require_contains("${installer_text}" "পুনরায় চালু করার প্রয়োজন নেই"
+                 "update screen must say no restart is needed")
 require_contains("${installer_text}" "WelcomeLabel1="
                  "calm themed welcome text must be set")
 foreach(asset wizard-large.bmp wizard-small.bmp)

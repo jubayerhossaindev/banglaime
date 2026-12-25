@@ -59,8 +59,8 @@ WizardStyle=modern
 WizardImageFile=assets\wizard-large.bmp,assets\wizard-large-2x.bmp
 WizardSmallImageFile=assets\wizard-small.bmp,assets\wizard-small-2x.bmp
 WizardImageStretch=no
-WizardImageBackColor=$006A4E
-WizardSmallImageBackColor=$006A4E
+WizardImageBackColor=$F7FAF7
+WizardSmallImageBackColor=$F7FAF7
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
@@ -97,9 +97,17 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 WelcomeLabel1=সুবর্ণ-এ স্বাগতম%nWelcome to Suborno
 WelcomeLabel2=ভাষা আমার অধিকার, লেখা আমার শক্তি%n%nNext চাপলেই install/update হয়ে যাবে। কোনো app বন্ধ করতে হবে না, computer restart-ও লাগবে না। আপনার settings আর শেখা শব্দ থেকে যাবে।%n%nJust press Next. No need to close any app or restart your computer. Your settings and learned words stay safe.
 FinishedHeadingLabel=হয়ে গেছে! Suborno is ready
-FinishedLabelNoIcons=সুবর্ণ install/update শেষ। এখন বাংলা লিখতে পারবেন।%n%nSuborno is installed and ready. You can type Bangla now.
-FinishedLabel=সুবর্ণ install/update শেষ। এখন বাংলা লিখতে পারবেন।%n%nSuborno is installed and ready. You can type Bangla now.
-ClickFinish=Finish চাপুন।%nClick Finish to close Setup.
+FinishedLabelNoIcons=ইনস্টল সম্পন্ন হয়েছে! সুবর্ণ বাংলা কীবোর্ড এখন প্রস্তুত।%n%nটাইপ করুন: amar  →  আমার%nইংরেজিতে লিখুন, বাংলায় পান — এত সহজ!%n%nSuborno is ready. Type amar and get আমার.
+FinishedLabel=ইনস্টল সম্পন্ন হয়েছে! সুবর্ণ বাংলা কীবোর্ড এখন প্রস্তুত।%n%nটাইপ করুন: amar  →  আমার%nইংরেজিতে লিখুন, বাংলায় পান — এত সহজ!%n%nSuborno is ready. Type amar and get আমার.
+ClickFinish=বাংলা লেখা শুরু করুন।%nClick Finish to start typing Bangla.
+ButtonNext=পরবর্তী >
+ButtonBack=< পূর্ববর্তী
+ButtonCancel=বাতিল করুন
+ButtonFinish=বাংলা লেখা শুরু করুন
+ButtonInstall=শুরু করুন
+StatusExtractFiles=ইনস্টল হচ্ছে... ফাইল কপি হচ্ছে
+WizardInstalling=ইনস্টল হচ্ছে
+InstallingLabel=অনুগ্রহ করে একটু অপেক্ষা করুন। কয়েক মুহূর্ত লাগতে পারে।%nPlease wait a moment.
 PreparingDesc=সুবর্ণ প্রস্তুত হচ্ছে, এক মুহূর্ত...%nSuborno is getting ready, one moment...
 PreviousInstallNotCompleted=সুবর্ণ update প্রস্তুত হচ্ছে। আপনার settings আর শেখা শব্দ নিরাপদ।%n%nSuborno update is getting ready. Your settings and learned words are safe.
 CannotContinue=আবার Setup চালালেই হবে।%nPlease run Setup again.
@@ -326,7 +334,31 @@ end;
 
 { Light theme page colors + readable font. Inno Setup cannot do
   custom chrome/animation; this is the honest limit. }
+var
+  FeaturesPage: TWizardPage;
+  UpdatePage: TWizardPage;
+
+function MakeInfoLabel(Page: TWizardPage; TopPos: Integer;
+  const Text: String; Bold: Boolean): TNewStaticText;
+begin
+  Result := TNewStaticText.Create(WizardForm);
+  Result.Parent := Page.Surface;
+  Result.Left := ScaleX(8);
+  Result.Top := ScaleY(TopPos);
+  Result.Width := Page.SurfaceWidth - ScaleX(16);
+  Result.AutoSize := False;
+  Result.WordWrap := True;
+  Result.Height := ScaleY(44);
+  Result.Caption := Text;
+  Result.Font.Name := 'Segoe UI';
+  Result.Font.Size := 10;
+  if Bold then
+    Result.Font.Style := [fsBold];
+end;
+
 procedure InitializeWizard();
+var
+  ExistingVer: String;
 begin
   WizardForm.Color := $F7FAF7;
   WizardForm.Font.Name := 'Segoe UI';
@@ -336,7 +368,36 @@ begin
   WizardForm.FinishedHeadingLabel.Font.Color := $006A4E;
   WizardForm.FinishedHeadingLabel.Font.Size := 16;
   WizardForm.PageNameLabel.Font.Color := $006A4E;
-  WizardForm.NextButton.Caption := 'Next >';
+
+  { Screen 2 (reference): why Suborno -- three simple feature rows.
+    Inno custom page with labels; card shadows/rounded corners and
+    pill buttons are beyond Inno's VCL controls (honest limit). }
+  FeaturesPage := CreateCustomPage(wpWelcome,
+    'কেন সুবর্ণ বেছে নেবেন?',
+    'বাংলা লেখাকে করুন আরও সহজ ও আনন্দের।');
+  MakeInfoLabel(FeaturesPage, 8,
+    '✓ সহজ টাইপিং — ইংরেজি অক্ষরে লিখলেই বাংলা শব্দ সঙ্গে সঙ্গে।', True);
+  MakeInfoLabel(FeaturesPage, 58,
+    '✓ স্মার্ট সাজেশন — সঠিক শব্দের সুন্দর সাজেশন ও অটো-কারেকশন।', True);
+  MakeInfoLabel(FeaturesPage, 108,
+    '✓ সব অ্যাপে চলে — Word, Browser, Facebook, সব জায়গায়।', True);
+  MakeInfoLabel(FeaturesPage, 162,
+    '✓ হালকা ও দ্রুত   ✓ ইন্টারনেট ছাড়াই চলে   ✓ সম্পূর্ণ ফ্রি', False);
+
+  { Screen 4 (reference): update page, only when a previous version
+    is installed. No restart, no closing applications. }
+  if GetInstalledVersion(ExistingVer) then
+  begin
+    UpdatePage := CreateCustomPage(FeaturesPage.ID,
+      'আপনার সুবর্ণ হালনাগাদ হবে',
+      'নতুন সংস্করণ বসবে, আপনার সবকিছু থেকে যাবে।');
+    MakeInfoLabel(UpdatePage, 8,
+      '✓ সুবর্ণ বাংলা কীবোর্ড — সংস্করণ ' + ExistingVer + ' থেকে {#MyAppVersion}', True);
+    MakeInfoLabel(UpdatePage, 58,
+      '✓ পুনরায় চালু করার প্রয়োজন নেই — আপনি এখনই লিখতে পারবেন, আপনার কাজে কোনো ব্যাঘাত হবে না।', True);
+    MakeInfoLabel(UpdatePage, 112,
+      '✓ কোনো app বন্ধ করতে হবে না। Settings আর শেখা শব্দ থেকে যাবে।', False);
+  end;
 end;
 
 function InitializeSetup(): Boolean;
@@ -1306,8 +1367,11 @@ begin
   if UninstallSilent then
     Exit;
   Result := MsgBox(
-    'সব data মুছে ফেলো? (Delete all Suborno settings and learned words?)' +
-    Chr(13) + Chr(10) + 'No = settings and learned words are kept for reinstall.',
+    'সুবর্ণ মুছে ফেলবেন?' + Chr(13) + Chr(10) +
+    'আমার সেটিংস ও ব্যক্তিগত শব্দভাণ্ডার মুছে ফেলুন?' + Chr(13) + Chr(10) +
+    'Yes = সেটিংস ও শেখা শব্দও মুছে যাবে।' + Chr(13) + Chr(10) +
+    'No = সেটিংস থেকে যাবে (না চাইলে টিকছাড়া খালি রাখুন)।' + Chr(13) + Chr(10) +
+    'যেকোনো সময় আবার ইনস্টল করতে পারবেন। Restart লাগবে না।',
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
 end;
 
