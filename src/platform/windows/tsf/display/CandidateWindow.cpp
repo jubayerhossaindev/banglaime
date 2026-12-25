@@ -1235,7 +1235,12 @@ LRESULT CandidateWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, L
     }
     return DefWindowProcW(hwnd, message, wParam, lParam);
   case WM_GETOBJECT:
-    if (lParam == OBJID_CLIENT && accessible_ != nullptr) {
+    // Compare as DWORD: MSAA senders zero-extend OBJID_CLIENT into
+    // the 64-bit lParam, so a signed LPARAM comparison never matches
+    // and DefWindowProc answers with the default client object
+    // (childCount 0, role CLIENT) instead of this provider. The
+    // desktop UIA provider casts the same way for UiaRootObjectId.
+    if (static_cast<DWORD>(lParam) == static_cast<DWORD>(OBJID_CLIENT) && accessible_ != nullptr) {
       return LresultFromObject(IID_IAccessible, wParam, accessible_);
     }
     return DefWindowProcW(hwnd, message, wParam, lParam);
