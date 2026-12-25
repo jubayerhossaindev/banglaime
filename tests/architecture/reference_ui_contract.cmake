@@ -74,6 +74,13 @@ require_contains("${installer_text}" "LabelOut.Color := BgColor"
                  "pill label must paint the pill colour")
 require_contains("${installer_text}" "PillNextLabel.Color := PillNext.Color"
                  "pill label colour must follow enabled/disabled sync")
+# TSetupForm has no ModalResult in Inno scripting either (only
+# TButton does; ISCC run 51792947523 line 1598): the uninstall form
+# closes via a confirmed flag + Close, X-button means cancel.
+require_not_contains("${installer_text}" "UninstallForm.ModalResult"
+                     "TSetupForm has no ModalResult property in Inno")
+require_contains("${installer_text}" "UninstallConfirmed := True"
+                 "uninstall OK must set the confirmed flag")
 
 # Settings: both merge sides survive, labels in easy Bangla, no
 # repository link on the help surface.
