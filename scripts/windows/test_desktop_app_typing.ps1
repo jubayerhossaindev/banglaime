@@ -1127,8 +1127,9 @@ function Select-Layout-FromTopbar($p) {
   }
   Write-TopbarProgress "Layout popup opened for $($p.Name)."
 
-  # The Top Bar menu order is Avro, Khipro, National, Probhat,
-  # Encoding, and Keyboard Layout Editor. National and Probhat each open a
+  # The Top Bar menu order is Suborno header (non-selectable), Avro,
+  # Khipro, National, Probhat, English, and Keyboard Layout Editor.
+  # National and Probhat each open a
   # child menu; this test selects their Normal mode through a second physical
   # mouse click instead of bypassing the Top Bar with the TSF activator.
   # Full-sentence clones carry a " full-sentence" suffix on the profile name;
@@ -1144,7 +1145,11 @@ function Select-Layout-FromTopbar($p) {
 
   $menuBounds = [SubornoPhysicalKeyboard]::GetWindowBounds($menu)
   $menuDpi = [SubornoPhysicalKeyboard]::GetDpi($menu)
-  $rowOffset = 19 + (30 * $rowIndex)
+  # Row geometry (ThemedMenu.cpp): padY 4 + 30 DIP rows. Row 0 is the
+  # non-selectable Suborno header (center 19); Avro is row 1 (center
+  # 49). Clicking 19 selects nothing and the menu stays open
+  # (CI run 51789764194 WordPad leg).
+  $rowOffset = 49 + (30 * $rowIndex)
   $menuX = [int](($menuBounds[0] + $menuBounds[2]) / 2)
   $menuY = $menuBounds[1] + [int][Math]::Floor((($rowOffset * $menuDpi) + 48) / 96)
   if($script:TopbarExperiment){ Write-Host "[PROBE-TOPBAR] menuBounds=$($menuBounds -join ',') menuRow=$rowIndex menuClick=($menuX,$menuY) menuDpi=$menuDpi"; Write-TopbarProbe "menu-open-before-row-click" }

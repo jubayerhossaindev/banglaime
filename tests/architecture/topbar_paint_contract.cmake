@@ -28,6 +28,7 @@ endif()
 file(READ "${SOURCE_ROOT}/apps/desktop/TopbarWindow.cpp" topbar_text)
 file(READ "${SOURCE_ROOT}/apps/desktop/ThemeDraw.cpp" themedraw_text)
 file(READ "${SOURCE_ROOT}/apps/desktop/main.cpp" main_text)
+file(READ "${SOURCE_ROOT}/scripts/windows/test_desktop_app_typing.ps1" desktop_e2e_text)
 
 function(require_contains text needle label)
   string(FIND "${text}" "${needle}" found_at)
@@ -127,3 +128,10 @@ require_absent("${topbar_text}" "L\"Encoding\""
                "Encoding row is back in the Top Bar layout menu")
 require_contains("${menu_text}" "draw::DrawCheckmark(hdc, tRc, pal.accent)"
                  "selected-row tick must draw at the right edge (tRc)")
+
+# 13. The desktop typing E2E clicks layout rows by DIP offset; with
+#     the brand header at row 0, Avro's center is 49 (padY 4 + header
+#     30 + half row 15), not 19. Clicking 19 hits the non-selectable
+#     header and the menu stays open (CI run 51789764194).
+require_contains("${desktop_e2e_text}" "$rowOffset = 49 + (30 * $rowIndex)"
+                 "desktop E2E layout click must skip the menu header row")
