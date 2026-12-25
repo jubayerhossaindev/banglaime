@@ -14,6 +14,13 @@
 
 namespace suborno::tsf {
 
+// Suborno design system (owner decision 2026-12-25): one token set for
+// every surface -- Top Bar, layout menu, Settings, candidate, OSK,
+// Welcome, About -- in exactly three themes: Light, Dark, Green. The
+// structure of every window is unchanged; only the skin is modern.
+// Token order is a contract: tests/unit/theme/test_theme_contrast.cpp
+// parses these literals and checks accentText on accent (6th/7th RGB)
+// plus textPrimary on windowBg/cardBg for WCAG AA >= 4.5:1.
 struct ThemePalette {
   COLORREF windowBg = 0;
   COLORREF cardBg = 0;
@@ -31,248 +38,148 @@ struct ThemePalette {
   COLORREF checkTick = 0;
   COLORREF sliderTrack = 0;
   COLORREF sliderThumb = 0;
+  // Legacy name kept for call-site stability; now the gear/settings
+  // icon colour (no more orange wrench).
   COLORREF wrenchColor = 0;
-  // Disabled controls (idle-dimming sliders, offline SyncType copy):
-  // a flatter surface and muted text so the state reads at a glance
-  // without relying on the label alone. Values are derived per theme
-  // (surfaceBg/textSecondary blended toward windowBg).
   COLORREF surfaceDisabled = 0;
   COLORREF textDisabled = 0;
+  // Brand + component tokens.
+  COLORREF brandRed = 0;   // logo red half, English/danger text
+  COLORREF brandGreen = 0; // logo green half
+  COLORREF danger = 0;     // English mode label, destructive text
+  COLORREF keyBg = 0;      // OSK key face
+  COLORREF keyBorder = 0;  // OSK key outline
+  COLORREF keyText = 0;    // OSK main letter
+  COLORREF keySubText = 0; // OSK corner Bangla letter
+  COLORREF selectedBg = 0; // candidate/menu selected row
+  COLORREF selectedText = 0;
+  COLORREF focusRing = 0;
   bool isDark = false;
 };
 
-// Accent contrast (WCAG AA, normal text >= 4.5:1 for accentText on
-// accent): dark themes keep their bright accent and use dark
-// on-accent text (the Glass pattern), light themes use a darker
-// accent with white text. Verified ratios: Default 5.00, Air 6.72,
-// Blue 4.85, Classic 5.94, Cream 5.17, Glass 8.32, Light 5.17,
-// Mist 5.17, Pearl 6.29, Silk 5.98. Guarded by
-// tests/unit/theme/test_theme_contrast.cpp.
+// Spacing / radius / size tokens (96-DPI logical pixels). Every window
+// draws from these instead of inventing its own numbers.
+namespace design {
+inline constexpr int kSpaceXs = 4;
+inline constexpr int kSpaceSm = 8;
+inline constexpr int kSpaceMd = 12;
+inline constexpr int kSpaceLg = 16;
+inline constexpr int kSpaceXl = 24;
+inline constexpr int kRadiusSm = 6;
+inline constexpr int kRadiusMd = 10;
+inline constexpr int kRadiusLg = 14;
+inline constexpr int kRadiusPill = 999;
+inline constexpr int kTopbarHeight = 40;
+inline constexpr int kMenuRowHeight = 30;
+inline constexpr int kCandidateRowHeight = 34;
+inline constexpr int kMinTarget = 32;
+} // namespace design
+
 inline const ThemePalette &GetThemePalette(suborno::engine::ThemeId id) noexcept {
   using suborno::engine::ThemeId;
-  static constexpr ThemePalette kDefault{.windowBg = RGB(32, 32, 32),
-                                         .cardBg = RGB(38, 38, 38),
-                                         .surfaceBg = RGB(46, 46, 46),
-                                         .surfaceHover = RGB(62, 62, 62),
-                                         .surfaceActive = RGB(68, 68, 68),
-                                         .accent = RGB(66, 133, 244),
-                                         .accentText = RGB(16, 24, 36),
-                                         .border = RGB(72, 72, 72),
-                                         .subtleBorder = RGB(52, 52, 52),
-                                         .textPrimary = RGB(244, 244, 245),
-                                         .textSecondary = RGB(168, 168, 174),
-                                         .checkBoxBg = RGB(38, 38, 38),
-                                         .checkBoxBorder = RGB(98, 98, 102),
-                                         .checkTick = RGB(244, 244, 245),
-                                         .sliderTrack = RGB(56, 56, 58),
-                                         .sliderThumb = RGB(248, 248, 250),
-                                         .wrenchColor = RGB(230, 106, 44),
-                                         .surfaceDisabled = RGB(39, 39, 39),
-                                         .textDisabled = RGB(120, 120, 124),
-                                         .isDark = true};
-  static constexpr ThemePalette kAir{.windowBg = RGB(30, 36, 46),
-                                     .cardBg = RGB(37, 45, 58),
-                                     .surfaceBg = RGB(46, 56, 72),
-                                     .surfaceHover = RGB(60, 74, 94),
-                                     .surfaceActive = RGB(68, 84, 106),
-                                     .accent = RGB(79, 163, 247),
-                                     .accentText = RGB(16, 24, 36),
-                                     .border = RGB(76, 92, 114),
-                                     .subtleBorder = RGB(54, 66, 84),
-                                     .textPrimary = RGB(240, 245, 252),
-                                     .textSecondary = RGB(166, 180, 198),
-                                     .checkBoxBg = RGB(38, 46, 60),
-                                     .checkBoxBorder = RGB(96, 114, 140),
-                                     .checkTick = RGB(240, 245, 252),
-                                     .sliderTrack = RGB(62, 76, 96),
-                                     .sliderThumb = RGB(244, 248, 255),
-                                     .wrenchColor = RGB(240, 128, 64),
-                                     .surfaceDisabled = RGB(38, 46, 59),
-                                     .textDisabled = RGB(118, 130, 145),
-                                     .isDark = true};
-  static constexpr ThemePalette kBlue{.windowBg = RGB(20, 30, 50),
-                                      .cardBg = RGB(26, 40, 66),
-                                      .surfaceBg = RGB(34, 52, 86),
-                                      .surfaceHover = RGB(46, 70, 114),
-                                      .surfaceActive = RGB(54, 82, 132),
-                                      .accent = RGB(59, 130, 246),
-                                      .accentText = RGB(16, 24, 36),
-                                      .border = RGB(64, 92, 140),
-                                      .subtleBorder = RGB(44, 66, 104),
-                                      .textPrimary = RGB(240, 246, 255),
-                                      .textSecondary = RGB(164, 184, 214),
-                                      .checkBoxBg = RGB(28, 42, 70),
-                                      .checkBoxBorder = RGB(82, 116, 170),
-                                      .checkTick = RGB(240, 246, 255),
-                                      .sliderTrack = RGB(48, 72, 116),
-                                      .sliderThumb = RGB(245, 249, 255),
-                                      .wrenchColor = RGB(245, 130, 58),
-                                      .surfaceDisabled = RGB(27, 41, 68),
-                                      .textDisabled = RGB(114, 130, 157),
-                                      .isDark = true};
-  static constexpr ThemePalette kClassic{.windowBg = RGB(40, 42, 44),
-                                         .cardBg = RGB(48, 50, 53),
-                                         .surfaceBg = RGB(58, 60, 64),
-                                         .surfaceHover = RGB(74, 76, 82),
-                                         .surfaceActive = RGB(82, 85, 90),
-                                         .accent = RGB(38, 166, 154),
-                                         .accentText = RGB(16, 24, 36),
-                                         .border = RGB(88, 92, 96),
-                                         .subtleBorder = RGB(66, 68, 72),
-                                         .textPrimary = RGB(242, 244, 246),
-                                         .textSecondary = RGB(176, 180, 184),
-                                         .checkBoxBg = RGB(48, 50, 53),
-                                         .checkBoxBorder = RGB(112, 116, 122),
-                                         .checkTick = RGB(242, 244, 246),
-                                         .sliderTrack = RGB(72, 75, 80),
-                                         .sliderThumb = RGB(248, 250, 252),
-                                         .wrenchColor = RGB(235, 114, 52),
-                                         .surfaceDisabled = RGB(49, 51, 54),
-                                         .textDisabled = RGB(128, 132, 135),
-                                         .isDark = true};
-  static constexpr ThemePalette kCream{.windowBg = RGB(246, 241, 231),
-                                       .cardBg = RGB(253, 250, 243),
-                                       .surfaceBg = RGB(241, 234, 220),
-                                       .surfaceHover = RGB(229, 220, 202),
-                                       .surfaceActive = RGB(220, 210, 190),
-                                       .accent = RGB(37, 99, 235),
+  // Light: white Fluent surface, deep-green accent, red brand half.
+  static constexpr ThemePalette kLight{.windowBg = RGB(247, 248, 247),
+                                       .cardBg = RGB(255, 255, 255),
+                                       .surfaceBg = RGB(238, 241, 238),
+                                       .surfaceHover = RGB(226, 232, 226),
+                                       .surfaceActive = RGB(212, 222, 212),
+                                       .accent = RGB(11, 122, 67),
                                        .accentText = RGB(255, 255, 255),
-                                       .border = RGB(206, 196, 176),
-                                       .subtleBorder = RGB(224, 216, 200),
-                                       .textPrimary = RGB(42, 36, 30),
-                                       .textSecondary = RGB(114, 104, 92),
-                                       .checkBoxBg = RGB(255, 253, 249),
-                                       .checkBoxBorder = RGB(172, 160, 140),
-                                       .checkTick = RGB(42, 36, 30),
-                                       .sliderTrack = RGB(212, 202, 184),
-                                       .sliderThumb = RGB(37, 99, 235),
-                                       .wrenchColor = RGB(216, 94, 34),
-                                       .surfaceDisabled = RGB(244, 238, 226),
-                                       .textDisabled = RGB(160, 152, 141),
+                                       .border = RGB(216, 222, 218),
+                                       .subtleBorder = RGB(232, 236, 232),
+                                       .textPrimary = RGB(20, 32, 26),
+                                       .textSecondary = RGB(84, 100, 90),
+                                       .checkBoxBg = RGB(255, 255, 255),
+                                       .checkBoxBorder = RGB(150, 164, 154),
+                                       .checkTick = RGB(11, 90, 58),
+                                       .sliderTrack = RGB(206, 216, 208),
+                                       .sliderThumb = RGB(11, 122, 67),
+                                       .wrenchColor = RGB(84, 100, 90),
+                                       .surfaceDisabled = RGB(242, 244, 242),
+                                       .textDisabled = RGB(148, 158, 150),
+                                       .brandRed = RGB(198, 40, 40),
+                                       .brandGreen = RGB(11, 122, 67),
+                                       .danger = RGB(198, 40, 40),
+                                       .keyBg = RGB(255, 255, 255),
+                                       .keyBorder = RGB(221, 227, 222),
+                                       .keyText = RGB(20, 32, 26),
+                                       .keySubText = RGB(198, 40, 40),
+                                       .selectedBg = RGB(11, 122, 67),
+                                       .selectedText = RGB(255, 255, 255),
+                                       .focusRing = RGB(11, 122, 67),
                                        .isDark = false};
-  static constexpr ThemePalette kGlass{.windowBg = RGB(24, 27, 34),
-                                       .cardBg = RGB(31, 35, 44),
-                                       .surfaceBg = RGB(40, 45, 56),
-                                       .surfaceHover = RGB(54, 61, 76),
-                                       .surfaceActive = RGB(62, 70, 88),
-                                       .accent = RGB(56, 189, 248),
-                                       .accentText = RGB(16, 24, 36),
-                                       .border = RGB(72, 82, 102),
-                                       .subtleBorder = RGB(48, 55, 68),
-                                       .textPrimary = RGB(242, 246, 252),
-                                       .textSecondary = RGB(164, 174, 190),
-                                       .checkBoxBg = RGB(32, 37, 47),
-                                       .checkBoxBorder = RGB(88, 98, 120),
-                                       .checkTick = RGB(242, 246, 252),
-                                       .sliderTrack = RGB(54, 62, 78),
-                                       .sliderThumb = RGB(245, 248, 255),
-                                       .wrenchColor = RGB(240, 120, 56),
-                                       .surfaceDisabled = RGB(32, 36, 45),
-                                       .textDisabled = RGB(115, 123, 135),
+  // Dark: near-black green-tinted surface, bright green accent with
+  // dark on-accent text.
+  static constexpr ThemePalette kDark{.windowBg = RGB(16, 22, 19),
+                                      .cardBg = RGB(24, 33, 28),
+                                      .surfaceBg = RGB(31, 42, 36),
+                                      .surfaceHover = RGB(42, 56, 47),
+                                      .surfaceActive = RGB(52, 70, 58),
+                                      .accent = RGB(47, 191, 113),
+                                      .accentText = RGB(6, 40, 26),
+                                      .border = RGB(51, 65, 58),
+                                      .subtleBorder = RGB(38, 50, 44),
+                                      .textPrimary = RGB(242, 247, 243),
+                                      .textSecondary = RGB(169, 189, 176),
+                                      .checkBoxBg = RGB(24, 33, 28),
+                                      .checkBoxBorder = RGB(96, 116, 104),
+                                      .checkTick = RGB(232, 240, 233),
+                                      .sliderTrack = RGB(52, 70, 58),
+                                      .sliderThumb = RGB(47, 191, 113),
+                                      .wrenchColor = RGB(169, 189, 176),
+                                      .surfaceDisabled = RGB(22, 30, 26),
+                                      .textDisabled = RGB(112, 128, 118),
+                                      .brandRed = RGB(255, 107, 107),
+                                      .brandGreen = RGB(47, 191, 113),
+                                      .danger = RGB(255, 138, 128),
+                                      .keyBg = RGB(34, 43, 38),
+                                      .keyBorder = RGB(51, 65, 58),
+                                      .keyText = RGB(242, 247, 243),
+                                      .keySubText = RGB(255, 194, 187),
+                                      .selectedBg = RGB(47, 191, 113),
+                                      .selectedText = RGB(6, 40, 26),
+                                      .focusRing = RGB(47, 191, 113),
+                                      .isDark = true};
+  // Green: deep Bangladesh green surface, white text, bright accent.
+  static constexpr ThemePalette kGreen{.windowBg = RGB(6, 64, 42),
+                                       .cardBg = RGB(11, 90, 58),
+                                       .surfaceBg = RGB(14, 107, 69),
+                                       .surfaceHover = RGB(18, 128, 85),
+                                       .surfaceActive = RGB(21, 145, 95),
+                                       .accent = RGB(53, 208, 127),
+                                       .accentText = RGB(4, 48, 30),
+                                       .border = RGB(30, 122, 82),
+                                       .subtleBorder = RGB(20, 100, 66),
+                                       .textPrimary = RGB(255, 255, 255),
+                                       .textSecondary = RGB(205, 235, 218),
+                                       .checkBoxBg = RGB(11, 90, 58),
+                                       .checkBoxBorder = RGB(110, 190, 150),
+                                       .checkTick = RGB(255, 255, 255),
+                                       .sliderTrack = RGB(21, 145, 95),
+                                       .sliderThumb = RGB(53, 208, 127),
+                                       .wrenchColor = RGB(205, 235, 218),
+                                       .surfaceDisabled = RGB(9, 76, 50),
+                                       .textDisabled = RGB(150, 200, 172),
+                                       .brandRed = RGB(255, 138, 128),
+                                       .brandGreen = RGB(53, 208, 127),
+                                       .danger = RGB(255, 194, 187),
+                                       .keyBg = RGB(14, 95, 60),
+                                       .keyBorder = RGB(30, 122, 82),
+                                       .keyText = RGB(255, 255, 255),
+                                       .keySubText = RGB(255, 194, 187),
+                                       .selectedBg = RGB(53, 208, 127),
+                                       .selectedText = RGB(4, 48, 30),
+                                       .focusRing = RGB(255, 255, 255),
                                        .isDark = true};
-  static constexpr ThemePalette kLight{.windowBg = RGB(243, 244, 246),
-                                       .cardBg = RGB(255, 255, 255),
-                                       .surfaceBg = RGB(236, 238, 242),
-                                       .surfaceHover = RGB(224, 228, 234),
-                                       .surfaceActive = RGB(214, 220, 228),
-                                       .accent = RGB(37, 99, 235),
-                                       .accentText = RGB(255, 255, 255),
-                                       .border = RGB(208, 212, 220),
-                                       .subtleBorder = RGB(226, 230, 236),
-                                       .textPrimary = RGB(24, 24, 27),
-                                       .textSecondary = RGB(100, 108, 118),
-                                       .checkBoxBg = RGB(255, 255, 255),
-                                       .checkBoxBorder = RGB(168, 174, 184),
-                                       .checkTick = RGB(24, 24, 27),
-                                       .sliderTrack = RGB(212, 216, 224),
-                                       .sliderThumb = RGB(37, 99, 235),
-                                       .wrenchColor = RGB(220, 96, 36),
-                                       .surfaceDisabled = RGB(240, 241, 244),
-                                       .textDisabled = RGB(150, 156, 163),
-                                       .isDark = false};
-  static constexpr ThemePalette kMist{.windowBg = RGB(234, 240, 246),
-                                      .cardBg = RGB(247, 250, 253),
-                                      .surfaceBg = RGB(225, 233, 242),
-                                      .surfaceHover = RGB(210, 222, 234),
-                                      .surfaceActive = RGB(198, 212, 228),
-                                      .accent = RGB(37, 99, 235),
-                                      .accentText = RGB(255, 255, 255),
-                                      .border = RGB(194, 206, 220),
-                                      .subtleBorder = RGB(216, 226, 236),
-                                      .textPrimary = RGB(26, 36, 48),
-                                      .textSecondary = RGB(96, 112, 130),
-                                      .checkBoxBg = RGB(248, 251, 254),
-                                      .checkBoxBorder = RGB(156, 172, 190),
-                                      .checkTick = RGB(26, 36, 48),
-                                      .sliderTrack = RGB(200, 212, 226),
-                                      .sliderThumb = RGB(37, 99, 235),
-                                      .wrenchColor = RGB(220, 98, 38),
-                                      .surfaceDisabled = RGB(230, 236, 244),
-                                      .textDisabled = RGB(144, 157, 171),
-                                      .isDark = false};
-  static constexpr ThemePalette kPearl{.windowBg = RGB(248, 247, 245),
-                                       .cardBg = RGB(255, 255, 255),
-                                       .surfaceBg = RGB(240, 238, 234),
-                                       .surfaceHover = RGB(228, 225, 220),
-                                       .surfaceActive = RGB(218, 214, 208),
-                                       .accent = RGB(79, 70, 229),
-                                       .accentText = RGB(255, 255, 255),
-                                       .border = RGB(214, 210, 204),
-                                       .subtleBorder = RGB(232, 229, 224),
-                                       .textPrimary = RGB(32, 30, 28),
-                                       .textSecondary = RGB(112, 108, 102),
-                                       .checkBoxBg = RGB(255, 255, 255),
-                                       .checkBoxBorder = RGB(178, 174, 168),
-                                       .checkTick = RGB(32, 30, 28),
-                                       .sliderTrack = RGB(218, 214, 208),
-                                       .sliderThumb = RGB(79, 70, 229),
-                                       .wrenchColor = RGB(224, 98, 40),
-                                       .surfaceDisabled = RGB(244, 242, 240),
-                                       .textDisabled = RGB(160, 157, 152),
-                                       .isDark = false};
-  static constexpr ThemePalette kSilk{.windowBg = RGB(36, 33, 44),
-                                      .cardBg = RGB(45, 41, 55),
-                                      .surfaceBg = RGB(56, 51, 68),
-                                      .surfaceHover = RGB(72, 66, 88),
-                                      .surfaceActive = RGB(82, 75, 100),
-                                      .accent = RGB(129, 140, 248),
-                                      .accentText = RGB(16, 24, 36),
-                                      .border = RGB(86, 78, 104),
-                                      .subtleBorder = RGB(64, 58, 78),
-                                      .textPrimary = RGB(244, 242, 250),
-                                      .textSecondary = RGB(178, 172, 196),
-                                      .checkBoxBg = RGB(46, 42, 56),
-                                      .checkBoxBorder = RGB(108, 98, 130),
-                                      .checkTick = RGB(244, 242, 250),
-                                      .sliderTrack = RGB(70, 64, 86),
-                                      .sliderThumb = RGB(248, 246, 255),
-                                      .wrenchColor = RGB(238, 118, 56),
-                                      .surfaceDisabled = RGB(46, 42, 56),
-                                      .textDisabled = RGB(128, 123, 143),
-                                      .isDark = true};
 
-  switch (id) {
-  case ThemeId::Air:
-    return kAir;
-  case ThemeId::Blue:
-    return kBlue;
-  case ThemeId::Classic:
-    return kClassic;
-  case ThemeId::Cream:
-    return kCream;
-  case ThemeId::Glass:
-    return kGlass;
+  switch (suborno::engine::MigrateTheme(id)) {
   case ThemeId::Light:
     return kLight;
-  case ThemeId::Mist:
-    return kMist;
-  case ThemeId::Pearl:
-    return kPearl;
-  case ThemeId::Silk:
-    return kSilk;
+  case ThemeId::Green:
+    return kGreen;
   case ThemeId::Default:
   default:
-    return kDefault;
+    return kDark;
   }
 }
 

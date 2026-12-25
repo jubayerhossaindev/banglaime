@@ -4,6 +4,7 @@
 #include "Types.h"
 #include "test_framework.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -84,26 +85,26 @@ SUBORNO_TEST(SettingsPersistence, InvalidEnumsFallBackToDefaults) {
 SUBORNO_TEST(SettingsPersistence, ValidEnumExtremesSurvive) {
   SettingsState st;
   st.typingStyle = TypingStyle::Traditional;
-  st.theme = ThemeId::Silk;
+  st.theme = ThemeId::Green;
   st.startAs = StartAsMode::Bangla;
   st.orientation = CandidateOrientation::Horizontal;
   st.layoutShortcut = LayoutShortcut::CtrlAltB;
   ClampSettings(st);
   EXPECT_EQ(st.typingStyle, TypingStyle::Traditional);
-  EXPECT_EQ(st.theme, ThemeId::Silk);
+  EXPECT_EQ(st.theme, ThemeId::Green);
   EXPECT_EQ(st.startAs, StartAsMode::Bangla);
   EXPECT_EQ(st.orientation, CandidateOrientation::Horizontal);
   EXPECT_EQ(st.layoutShortcut, LayoutShortcut::CtrlAltB);
 }
 
-SUBORNO_TEST(SettingsPersistence, EmptyOrAllInvalidEnabledLayoutsRestoreBorno) {
+SUBORNO_TEST(SettingsPersistence, EmptyOrAllInvalidEnabledLayoutsRestoreAvro) {
   SettingsState st;
   st.enabledLayouts = {};
   st.currentLayout = LayoutId::Probhat;
   ClampSettings(st);
   EXPECT_EQ(st.enabledLayouts.size(), std::size_t{1});
-  EXPECT_EQ(st.enabledLayouts.front(), LayoutId::BornoPhonetic);
-  EXPECT_EQ(st.currentLayout, LayoutId::BornoPhonetic);
+  EXPECT_EQ(st.enabledLayouts.front(), LayoutId::AvroPhonetic);
+  EXPECT_EQ(st.currentLayout, LayoutId::AvroPhonetic);
 
   st.enabledLayouts = {
       InvalidEnum<LayoutId>(0),
@@ -113,7 +114,7 @@ SUBORNO_TEST(SettingsPersistence, EmptyOrAllInvalidEnabledLayoutsRestoreBorno) {
   st.currentLayout = InvalidEnum<LayoutId>(99);
   ClampSettings(st);
   EXPECT_EQ(st.enabledLayouts.size(), std::size_t{1});
-  EXPECT_EQ(st.currentLayout, LayoutId::BornoPhonetic);
+  EXPECT_EQ(st.currentLayout, LayoutId::AvroPhonetic);
 }
 
 SUBORNO_TEST(SettingsPersistence, EnabledLayoutsDeduplicatedInOrder) {
@@ -149,8 +150,8 @@ SUBORNO_TEST(SettingsPersistence, LegacyPerAppSwitchingModeIsDiscarded) {
 SUBORNO_TEST(SettingsPersistence, ClampIsIdempotentForSaveLoadRoundTrip) {
   SettingsState st;
   st.currentLayout = LayoutId::Khipro;
-  st.enabledLayouts = {LayoutId::Khipro, LayoutId::BornoPhonetic};
-  st.theme = ThemeId::Mist;
+  st.enabledLayouts = {LayoutId::Khipro, LayoutId::AvroPhonetic};
+  st.theme = ThemeId::Light;
   st.idleOpacityPercent = 33;
   st.idleTimeSeconds = 17;
   st.layoutShortcut = LayoutShortcut::CtrlAltB;
@@ -165,6 +166,65 @@ SUBORNO_TEST(SettingsPersistence, ClampIsIdempotentForSaveLoadRoundTrip) {
   EXPECT_EQ(st.idleOpacityPercent, saved.idleOpacityPercent);
   EXPECT_EQ(st.idleTimeSeconds, saved.idleTimeSeconds);
   EXPECT_EQ(st.layoutShortcut, saved.layoutShortcut);
+}
+
+SUBORNO_TEST(SettingsPersistence, BornoIsNotUserFacingAndSavedBornoMigratesToAvro) {
+  // Owner decision 2026-12-25: Borno code stays, but Borno is no longer
+  // offered. Defaults are Avro plus the four offered layouts, no Borno.
+  const SettingsState defaults;
+  EXPECT_EQ(defaults.currentLayout, LayoutId::AvroPhonetic);
+  EXPECT_EQ(defaults.enabledLayouts.size(), std::size_t{4});
+  for (const LayoutId layout : defaults.enabledLayouts) {
+    EXPECT_TRUE(layout != LayoutId::BornoPhonetic);
+  }
+
+  // A saved Borno current/enabled state migrates safely to Avro; the
+  // other offered layouts keep their order.
+  SettingsState st;
+  st.currentLayout = LayoutId::BornoPhonetic;
+  st.enabledLayouts = {
+      LayoutId::BornoPhonetic,
+      LayoutId::Khipro,
+      LayoutId::National,
+      LayoutId::Probhat,
+  };
+  ClampSettings(st);
+  EXPECT_EQ(st.currentLayout, LayoutId::AvroPhonetic);
+  EXPECT_EQ(st.enabledLayouts.size(), std::size_t{4});
+  EXPECT_EQ(st.enabledLayouts.at(0), LayoutId::AvroPhonetic);
+  EXPECT_EQ(st.enabledLayouts.at(1), LayoutId::Khipro);
+  EXPECT_EQ(st.enabledLayouts.at(2), LayoutId::National);
+  EXPECT_EQ(st.enabledLayouts.at(3), LayoutId::Probhat);
+}
+
+SUBORNO_TEST(SettingsPersistence, OnlyLightDarkGreenThemesAndLegacyThemesMigrate) {
+  // Owner decision 2026-12-25: only Light, Dark and Green themes are
+  // offered. Saved legacy themes migrate to the nearest offered theme:
+  // light legacy themes to Light, dark legacy themes to Dark (Default).
+  struct Case {
+    ThemeId saved;
+    ThemeId expected;
+  };
+  constexpr std::array<Case, 10> cases{
+      {
+          {.saved = ThemeId::Default, .expected = ThemeId::Default},
+          {.saved = ThemeId::Light, .expected = ThemeId::Light},
+          {.saved = ThemeId::Air, .expected = ThemeId::Default},
+          {.saved = ThemeId::Blue, .expected = ThemeId::Default},
+          {.saved = ThemeId::Classic, .expected = ThemeId::Default},
+          {.saved = ThemeId::Glass, .expected = ThemeId::Default},
+          {.saved = ThemeId::Silk, .expected = ThemeId::Default},
+          {.saved = ThemeId::Cream, .expected = ThemeId::Light},
+          {.saved = ThemeId::Mist, .expected = ThemeId::Light},
+          {.saved = ThemeId::Pearl, .expected = ThemeId::Light},
+      },
+  };
+  for (const auto &c : cases) {
+    SettingsState st;
+    st.theme = c.saved;
+    ClampSettings(st);
+    EXPECT_EQ(st.theme, c.expected);
+  }
 }
 
 SUBORNO_TEST(SettingsPersistence, StartAsLastStateMeansLastState) {

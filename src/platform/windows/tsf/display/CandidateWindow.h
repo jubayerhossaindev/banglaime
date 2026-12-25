@@ -92,6 +92,16 @@ private:
   int EntryAtPoint(int x, int y) const noexcept;
   void AnnounceSelection() const;
   void Refresh() const;
+  // Show animation (slide+fade). Show() only arms it (animPending_);
+  // MoveToComposition() supplies the real target position right after
+  // SetCandidates() in the same call stack, so the slide starts from
+  // the caret anchor instead of the stale previous position.
+  void StartShowAnimation(int targetX, int targetY);
+  void StepShowAnimation();
+  // Kills the timer and restores full opacity; snap moves the window
+  // to the animation target (already-visible moves/new candidates).
+  void FinishAnimation(bool snapToTarget);
+  void SetAlpha(unsigned char alpha) const;
 
   HWND window_ = nullptr;
   bool classAcquired_ = false;
@@ -113,6 +123,12 @@ private:
   bool osFont_ = true;
   bool followPointer_ = true;
   bool enabled_ = true;
+  bool sliding_ = true;
+  bool animPending_ = false;
+  bool animating_ = false;
+  unsigned long long animStartTick_ = 0;
+  int animTargetX_ = 0;
+  int animTargetY_ = 0;
   SelectCallback pickHandler_;
   const void *pickOwner_ = nullptr;
 };

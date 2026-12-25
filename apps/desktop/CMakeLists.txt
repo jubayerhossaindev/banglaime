@@ -49,7 +49,8 @@ target_link_libraries(
           ole32
           oleaut32
           uiautomationcore
-          ws2_32)
+          ws2_32
+          winhttp)
 suborno_configure_cpp_target(Suborno)
 
 install(TARGETS Suborno RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

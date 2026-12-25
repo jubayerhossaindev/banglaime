@@ -37,6 +37,22 @@ enum class LayoutId : std::uint8_t {
   Probhat = 6,       // Fixed layout
 };
 
+// Layouts offered to the user, in menu/cycle order. Owner decision
+// 2026-12-25: Borno Phonetic code stays in the engine (enum value 1 is
+// reserved forever so old settings still parse), but Borno is no longer
+// offered anywhere user-facing. A saved Borno state migrates to Avro in
+// ClampSettings below.
+inline constexpr std::array<LayoutId, 4> kUserFacingLayouts{
+    LayoutId::AvroPhonetic,
+    LayoutId::Khipro,
+    LayoutId::National,
+    LayoutId::Probhat,
+};
+
+constexpr bool IsUserFacingLayout(LayoutId id) noexcept {
+  return std::ranges::any_of(kUserFacingLayouts, [id](LayoutId layout) { return layout == id; });
+}
+
 // Order in which a pre-base vowel sign (kar) is keyed relative to its
 // consonant in the fixed layouts.
 enum class TypingStyle : std::uint8_t {
@@ -44,19 +60,57 @@ enum class TypingStyle : std::uint8_t {
   Traditional = 1, // Kar keyed before its consonant, as on a typewriter
 };
 
-// Colour scheme for the candidate window and the floating topbar.
+// Colour scheme for every Suborno surface. Only Light, Dark (the
+// historical Default value) and Green are offered (owner decision
+// 2026-12-25); the other values are legacy themes from older builds,
+// kept so saved settings migrate instead of breaking. Enum values
+// never change.
 enum class ThemeId : std::uint8_t {
-  Default = 0,
-  Air = 1,
-  Blue = 2,
-  Classic = 3,
-  Cream = 4,
-  Glass = 5,
+  Default = 0, // Dark
+  Air = 1,     // legacy, migrates to Dark
+  Blue = 2,    // legacy, migrates to Dark
+  Classic = 3, // legacy, migrates to Dark
+  Cream = 4,   // legacy, migrates to Light
+  Glass = 5,   // legacy, migrates to Dark
   Light = 6,
-  Mist = 7,
-  Pearl = 8,
-  Silk = 9,
+  Mist = 7,  // legacy, migrates to Light
+  Pearl = 8, // legacy, migrates to Light
+  Silk = 9,  // legacy, migrates to Dark
+  Green = 10,
 };
+
+// The themes the user can pick, in display order.
+inline constexpr std::array<ThemeId, 3> kUserFacingThemes{
+    ThemeId::Light,
+    ThemeId::Default,
+    ThemeId::Green,
+};
+
+constexpr bool IsUserFacingTheme(ThemeId id) noexcept {
+  return std::ranges::any_of(kUserFacingThemes, [id](ThemeId theme) { return theme == id; });
+}
+
+// Nearest offered theme for any saved value: light legacy themes go to
+// Light, dark legacy themes and unknown values go to Dark.
+constexpr ThemeId MigrateTheme(ThemeId id) noexcept {
+  switch (id) {
+  case ThemeId::Light:
+  case ThemeId::Cream:
+  case ThemeId::Mist:
+  case ThemeId::Pearl:
+    return ThemeId::Light;
+  case ThemeId::Green:
+    return ThemeId::Green;
+  case ThemeId::Default:
+  case ThemeId::Air:
+  case ThemeId::Blue:
+  case ThemeId::Classic:
+  case ThemeId::Glass:
+  case ThemeId::Silk:
+  default:
+    return ThemeId::Default;
+  }
+}
 
 // Input mode the IME starts in when a session begins.
 enum class StartAsMode : std::uint8_t {
@@ -115,14 +169,16 @@ enum class LayoutShortcut : std::uint8_t {
 // the field order is relied on by aggregate initialisation at call sites,
 // so fields are only ever appended within their group.
 struct SettingsState {
-  LayoutId currentLayout = LayoutId::BornoPhonetic;
+  LayoutId currentLayout = LayoutId::AvroPhonetic;
   TypingStyle typingStyle = TypingStyle::Normal;
   bool phoneticAutoCorrect = true;
   bool imeEnabled = true;
   // Layouts offered for cycling, in cycle order.
   std::vector<LayoutId> enabledLayouts = {
-      LayoutId::BornoPhonetic, LayoutId::AvroPhonetic, LayoutId::Khipro,
-      LayoutId::National,      LayoutId::Probhat,
+      LayoutId::AvroPhonetic,
+      LayoutId::Khipro,
+      LayoutId::National,
+      LayoutId::Probhat,
   };
 
   bool rememberLastLayout = true;
@@ -205,32 +261,34 @@ constexpr const char *LabelFor(const std::array<std::pair<Enum, const char *>, C
 
 inline const char *LayoutDisplayName(LayoutId id) noexcept {
   constexpr auto kNames = std::to_array<std::pair<LayoutId, const char *>>({
-      {LayoutId::BornoPhonetic, "Borno Phonetic"},
       {LayoutId::AvroPhonetic, "Avro Phonetic"},
       {LayoutId::Khipro, "Khipro"},
       {LayoutId::National, "National (Jatiyo)"},
       {LayoutId::Probhat, "Probhat"},
   });
-  return detail::LabelFor(kNames, id, "Borno Phonetic");
+  return detail::LabelFor(kNames, id, "Avro Phonetic");
 }
 
 inline const char *LayoutShortName(LayoutId id) noexcept {
   constexpr auto kNames = std::to_array<std::pair<LayoutId, const char *>>({
-      {LayoutId::BornoPhonetic, "Borno"},
       {LayoutId::AvroPhonetic, "Avro"},
       {LayoutId::Khipro, "Khipro"},
       {LayoutId::National, "National"},
       {LayoutId::Probhat, "Probhat"},
   });
-  return detail::LabelFor(kNames, id, "Borno");
+  return detail::LabelFor(kNames, id, "Avro");
 }
 
 inline const char *ThemeDisplayName(ThemeId id) noexcept {
-  constexpr std::array<const char *, 10> kNames{
-      "Suborno",       "Suborno Air",   "Suborno Blue", "Suborno Classic", "Suborno Cream",
-      "Suborno Glass", "Suborno Light", "Suborno Mist", "Suborno Pearl",   "Suborno Silk",
-  };
-  return detail::LabelAt(kNames, id, "Suborno");
+  switch (MigrateTheme(id)) {
+  case ThemeId::Light:
+    return "Light";
+  case ThemeId::Green:
+    return "Green";
+  case ThemeId::Default:
+  default:
+    return "Dark";
+  }
 }
 
 inline const char *StartAsDisplayName(StartAsMode mode) noexcept {
@@ -385,14 +443,23 @@ inline void ClampSettings(SettingsState &st) noexcept {
   kept.reserve(st.enabledLayouts.size());
   for (const LayoutId layout : st.enabledLayouts) {
     const bool alreadyKept = std::ranges::find(kept, layout) != kept.end();
-    if (IsKnownLayout(layout) && !alreadyKept) {
+    if (IsUserFacingLayout(layout) && !alreadyKept) {
       kept.push_back(layout);
     }
   }
   if (kept.empty()) {
-    kept.push_back(LayoutId::BornoPhonetic);
+    kept.push_back(LayoutId::AvroPhonetic);
   }
   st.enabledLayouts = std::move(kept);
+
+  // Saved Borno (enum 1, no longer offered) migrates to Avro, never to a
+  // Roman trap: Avro joins the enabled list if it was not there.
+  if (st.currentLayout == LayoutId::BornoPhonetic) {
+    st.currentLayout = LayoutId::AvroPhonetic;
+    if (std::ranges::find(st.enabledLayouts, LayoutId::AvroPhonetic) == st.enabledLayouts.end()) {
+      st.enabledLayouts.insert(st.enabledLayouts.begin(), LayoutId::AvroPhonetic);
+    }
+  }
 
   const bool currentIsEnabled =
       std::ranges::find(st.enabledLayouts, st.currentLayout) != st.enabledLayouts.end();
@@ -401,7 +468,8 @@ inline void ClampSettings(SettingsState &st) noexcept {
   }
 
   detail::ResetIfBeyond(st.typingStyle, TypingStyle::Traditional, TypingStyle::Normal);
-  detail::ResetIfBeyond(st.theme, ThemeId::Silk, ThemeId::Default);
+  detail::ResetIfBeyond(st.theme, ThemeId::Green, ThemeId::Default);
+  st.theme = MigrateTheme(st.theme);
   detail::ResetIfBeyond(st.startAs, StartAsMode::Bangla, StartAsMode::LastState);
   detail::ResetIfBeyond(st.orientation, CandidateOrientation::Horizontal,
                         CandidateOrientation::Vertical);

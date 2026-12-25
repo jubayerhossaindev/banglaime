@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Suborno IME Authors
-// Windows integration smoke test for all five layouts on the single Suborno
+// Windows integration smoke test for all four offered layouts on the single Suborno
 // TSF profile ({8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}, LANGID 0x0845).
 // Layouts are selected through the CurrentLayout registry value, not
 // through separate per-layout TSF profiles.
@@ -469,11 +469,7 @@ int wmain() {
     return 1;
   }
 
-  const std::array<LayoutTestCase, 5> testCases = {{
-      {.layout = suborno::engine::LayoutId::BornoPhonetic,
-       .name = "Borno Phonetic",
-       .input = "ami ",
-       .expected = L"আমি "},
+  const std::array<LayoutTestCase, 4> testCases = {{
       {.layout = suborno::engine::LayoutId::AvroPhonetic,
        .name = "Avro Phonetic",
        .input = "bangla ",
@@ -506,7 +502,7 @@ int wmain() {
   CoUninitialize();
 
   if (passed) {
-    std::cout << "[PASS] All five layouts typed in Rich Edit 4.1 on the single Suborno TSF "
+    std::cout << "[PASS] All four offered layouts typed in Rich Edit 4.1 on the single Suborno TSF "
                  "profile (layout from registry).\n";
     exitCode = 0;
   }

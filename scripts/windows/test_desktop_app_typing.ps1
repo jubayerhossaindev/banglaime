@@ -592,9 +592,9 @@ Add-Type -TypeDefinition $code -Language CSharp
 Write-TopbarProgress "Native input/window interop compiled."
 
 # Single-profile contract: Suborno registers exactly one TSF profile
-# ({...E501}) under LANGID 0x0845. The five layouts are NOT separate TSF
+# ({...E501}) under LANGID 0x0845. The offered layouts are NOT separate TSF
 # profiles any more; the active layout is the CurrentLayout DWORD under
-# HKCU\Software\Suborno (LayoutId values: Borno=1, Khipro=2, Avro=3,
+# HKCU\Software\Suborno (LayoutId values: Khipro=2, Avro=3,
 # National=5, Probhat=6), selected through the Top Bar / tray menu.
 # The legacy per-layout profile GUIDs (...E502-...E505) must be absent:
 # upgrade and uninstall clean them up.
@@ -607,7 +607,6 @@ $script:LegacyProfileGuids = @(
 )
 $script:SubornoClsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 $profiles = @(
-  @{Name="Borno Phonetic";LayoutId=1;Guid=$script:SubornoProfileGuid;Input="ami ";Expected=([string][char]0x0986 + [char]0x09AE + [char]0x09BF + " ")},
   @{Name="Avro Phonetic";LayoutId=3;Guid=$script:SubornoProfileGuid;Input="bangla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
   @{Name="Khipro";LayoutId=2;Guid=$script:SubornoProfileGuid;Input="baxla ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
   @{Name="National (Jatiyo)";LayoutId=5;Guid=$script:SubornoProfileGuid;Input="hfQVf ";Expected=([string][char]0x09AC + [char]0x09BE + [char]0x0982 + [char]0x09B2 + [char]0x09BE + " ")},
@@ -628,12 +627,12 @@ if($UseTopbar) {
   }
   $SubornoExePath = (Resolve-Path -LiteralPath $SubornoExePath).Path
   $profileVerifier = (Resolve-Path -LiteralPath $ProfileActivator).Path
-  if($profiles.Count -ne 5 -or @($profiles | Where-Object { $_.Guid -cne $script:SubornoProfileGuid }).Count -ne 0) {
-    throw "Top Bar E2E requires all five layouts on the single Suborno TSF profile."
+  if($profiles.Count -ne 4 -or @($profiles | Where-Object { $_.Guid -cne $script:SubornoProfileGuid }).Count -ne 0) {
+    throw "Top Bar E2E requires all four offered layouts on the single Suborno TSF profile."
   }
   $report.Add("Activation path: physical Top Bar mouse clicks; read-only TSF profile verification.")
-  $report.Add("Layouts: Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), Probhat")
-  Write-TopbarProgress "Top Bar mode configured for all five layouts on the single Suborno profile, including National and Probhat Normal submenus."
+  $report.Add("Layouts: Avro Phonetic, Khipro, National (Jatiyo), Probhat")
+  Write-TopbarProgress "Top Bar mode configured for all four offered layouts on the single Suborno profile, including National and Probhat Normal submenus."
 } else {
   if([string]::IsNullOrWhiteSpace($ProfileActivator)) {
     throw "-ProfileActivator is required unless -UseTopbar is specified."
@@ -1109,10 +1108,10 @@ function Select-Layout-FromTopbar($p) {
   $dpi = [SubornoPhysicalKeyboard]::GetDpi($topbar)
   $scale = { param([int]$value) [int][Math]::Floor((($value * $dpi) + 48) / 96) }
 
-  # TopbarWindow::zoneRects_[1] begins after the 44-DIP shield zone and is
-  # 92 DIP wide. Click its center using SendInput mouse-down/mouse-up events.
-  $layoutX = $topbarBounds[0] + (& $scale 44) + (& $scale 46)
-  $layoutY = $topbarBounds[1] + (& $scale 19)
+  # TopbarWindow::zoneRects_[1] begins after the 38-DIP logo zone and is
+  # 82 DIP wide. Click its center using SendInput mouse-down/mouse-up events.
+  $layoutX = $topbarBounds[0] + (& $scale 38) + (& $scale 41)
+  $layoutY = $topbarBounds[1] + (& $scale 20)
   if($script:TopbarExperiment){ Write-Host "[PROBE-TOPBAR] topbarBounds=$($topbarBounds -join ',') layoutClick=($layoutX,$layoutY) dpi=$dpi"; Write-TopbarProbe "before-layout-click" }
   Write-TopbarProgress "Clicking Top Bar layout zone for $($p.Name) at screen ($layoutX,$layoutY), DPI $dpi."
   [SubornoPhysicalKeyboard]::ClickScreen($layoutX,$layoutY)
@@ -1128,7 +1127,7 @@ function Select-Layout-FromTopbar($p) {
   }
   Write-TopbarProgress "Layout popup opened for $($p.Name)."
 
-  # The Top Bar menu order is Borno, Avro, Khipro, National, Probhat,
+  # The Top Bar menu order is Avro, Khipro, National, Probhat,
   # Encoding, and Keyboard Layout Editor. National and Probhat each open a
   # child menu; this test selects their Normal mode through a second physical
   # mouse click instead of bypassing the Top Bar with the TSF activator.
@@ -1136,11 +1135,10 @@ function Select-Layout-FromTopbar($p) {
   # the Top Bar menu row is chosen by the underlying layout name.
   $layoutName = $p.Name -replace ' full-sentence$',''
   $rowIndex = switch($layoutName) {
-    "Borno Phonetic" { 0; break }
-    "Avro Phonetic" { 1; break }
-    "Khipro" { 2; break }
-    "National (Jatiyo)" { 3; break }
-    "Probhat" { 4; break }
+    "Avro Phonetic" { 0; break }
+    "Khipro" { 1; break }
+    "National (Jatiyo)" { 2; break }
+    "Probhat" { 3; break }
     default { throw "Unsupported Top Bar layout in E2E test: $($p.Name)" }
   }
 
@@ -1452,7 +1450,7 @@ function Get-Sha256Hex([string]$File) {
 # text is built from explicit codepoints so it is exactly
 # the full sentence in NFC form (nukta form = U+09AF U+09BC,
 # the last word with o-kar U+09CB), independent of this file's encoding.
-# Engine probe (ConvertString, Avro and Borno): input
+# Engine probe (ConvertString, Avro): input
 # "amar sOnar bangla ami tOmay valObasi" produces exactly this sentence;
 # "valobasi" would give the last word without the o-kar.
 $script:FullSentenceInput = "amar sOnar bangla ami tOmay valObasi "
@@ -1465,15 +1463,15 @@ $script:FullSentenceExpected = -join (@(
   0x09AD,0x09BE,0x09B2,0x09CB,0x09AC,0x09BE,0x09B8,0x09BF,0x0020
 ) | ForEach-Object { [char]$_ })
 
-# Borno long-sentence .txt case: the full sentence plus shikkha/bijNGan/
+# Avro long-sentence .txt case: the full sentence plus shikkha/bijNGan/
 # kkhomota/suborrNo/kotha (conjuncts and reph). Expected text is likewise
 # built from explicit codepoints: this file has no BOM, so Windows
 # PowerShell 5.1 would decode a Bengali literal as ANSI mojibake and the
 # comparison would fail against correct typed text (seen in CI).
-# Engine probe (ConvertString, Borno and Avro) verifies the input below
+# Engine probe (ConvertString, Avro) verifies the input below
 # produces exactly these codepoints (NFC, U+09AF U+09BC for the nukta form).
-$script:BornoLongSentenceInput = "amar sOnar bangla ami tOmay valObasi shikkha bijNGan kkhomota suborrNo kotha "
-$script:BornoLongSentenceExpected = -join (@(
+$script:LongSentenceInput = "amar sOnar bangla ami tOmay valObasi shikkha bijNGan kkhomota suborrNo kotha "
+$script:LongSentenceExpected = -join (@(
   0x0986,0x09AE,0x09BE,0x09B0,0x0020,
   0x09B8,0x09CB,0x09A8,0x09BE,0x09B0,0x0020,
   0x09AC,0x09BE,0x0982,0x09B2,0x09BE,0x0020,
@@ -1488,12 +1486,12 @@ $script:BornoLongSentenceExpected = -join (@(
 ) | ForEach-Object { [char]$_ })
 
 function Get-FullSentenceProfiles([object[]]$SelectedProfiles) {
-  # Clone the Avro/Borno entries with the full-sentence input so every app
+  # Clone the Avro entry with the full-sentence input so every app
   # test that already loops over profiles also types the whole sentence
   # with exact readback, without changing the single-word cases.
   $clones = @()
   foreach ($p in $SelectedProfiles) {
-    if ($p.Name -eq "Avro Phonetic" -or $p.Name -eq "Borno Phonetic") {
+    if ($p.Name -eq "Avro Phonetic") {
       $clones += @{Name="$($p.Name) full-sentence";LayoutId=$p.LayoutId;Guid=$p.Guid;Input=$script:FullSentenceInput;Expected=$script:FullSentenceExpected}
     }
   }
@@ -1732,11 +1730,11 @@ function Test-NotepadAvroFullSentence([switch]$KeepCurrentProfile) {
   # activating another profile would invalidate its activation-count proof;
   # it runs in the main all-layouts Notepad pass of the same CI job.
   if (-not $KeepCurrentProfile) {
-    Test-NotepadTxtRoundTrip -ProfileName "Borno Phonetic" `
-      -InputText $script:BornoLongSentenceInput `
-      -ExpectedText $script:BornoLongSentenceExpected `
-      -FileName "suborno-borno-long-sentence.txt" `
-      -Label "Borno long-sentence"
+    Test-NotepadTxtRoundTrip -ProfileName "Avro Phonetic" `
+      -InputText $script:LongSentenceInput `
+      -ExpectedText $script:LongSentenceExpected `
+      -FileName "suborno-avro-long-sentence.txt" `
+      -Label "Avro long-sentence"
   }
 }
 
@@ -2727,11 +2725,11 @@ function Test-WordPadTopbarExperiment([string]$wordPadExe) {
   # One-variable experiment (CI #1173): activator PASS + session default
   # 0x04090845, yet fresh WordPad opened langId 0x0409, DLL never loaded.
   # No repeated activator, no Win+Space. Sequence: WordPad launch ->
-  # foreground -> Top Bar Borno select ONCE -> recheck target PID/TID
-  # GetKeyboardLayout + DLL ActivateEx/InitKeyEventSink -> type "ami "
+  # foreground -> Top Bar Avro select ONCE -> recheck target PID/TID
+  # GetKeyboardLayout + DLL ActivateEx/InitKeyEventSink -> type "bangla "
   # exact readback. Production code unchanged; harness only.
-  $p = $profiles | Where-Object { $_.Name -eq "Borno Phonetic" } | Select-Object -First 1
-  if(!$p){throw "Borno Phonetic profile missing for Top Bar experiment."}
+  $p = $profiles | Where-Object { $_.Name -eq "Avro Phonetic" } | Select-Object -First 1
+  if(!$p){throw "Avro Phonetic profile missing for Top Bar experiment."}
   if([string]::IsNullOrWhiteSpace($SubornoExePath)){
     $inproc = "Registry::HKEY_CLASSES_ROOT\CLSID\$script:SubornoClsid\InProcServer32"
     $dllPath = (Get-Item -LiteralPath $inproc -ErrorAction Stop).GetValue("")
@@ -2744,14 +2742,14 @@ function Test-WordPadTopbarExperiment([string]$wordPadExe) {
   if (-not (Test-Path -LiteralPath $settingsRegistryPath)) { New-Item -Path $settingsRegistryPath | Out-Null }
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
   New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
-  New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 3 -Force|Out-Null
+  New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 2 -Force|Out-Null
   Set-Variable -Name profileVerifier -Scope Script -Value $activator
   $script:TopbarExperiment = $true
   try {
     Start-SubornoTopbarHost
     Get-Process wordpad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 300
-    $file=Join-Path $env:RUNNER_TEMP "Suborno-WordPad-Borno-Phonetic.rtf"
+    $file=Join-Path $env:RUNNER_TEMP "Suborno-WordPad-Avro-Phonetic.rtf"
     $rtf="{\rtf1\ansi\deff0{\fonttbl{\f0 Nirmala UI;}{\f1 Calibri;}}\f0\fs22 }"
     [IO.File]::WriteAllText($file,$rtf,[Text.Encoding]::ASCII)
     $leaf=[IO.Path]::GetFileName($file)
@@ -2835,7 +2833,7 @@ function Test-WordPadTopbarExperiment([string]$wordPadExe) {
       }
       Assert-ExactTypedText "WordPad $($p.Name)" $p.Expected $actualText
       $report.Add("[PASS] WordPad - $($p.Name) - $($actualText.TrimEnd())")
-      $report.Add("[PASS] WordPad Top Bar post-launch Borno experiment: exact ami readback + target DLL evidence pid=$($window.Id).")
+      $report.Add("[PASS] WordPad Top Bar post-launch Avro experiment: exact bangla readback + target DLL evidence pid=$($window.Id).")
       Write-Host "[PASS] WordPad - $($p.Name) (Top Bar post-launch experiment)"
     } finally {
       Get-Process wordpad -ErrorAction SilentlyContinue |
@@ -2857,7 +2855,7 @@ function Test-WordPad([string]$wordPadExe) {
   $wordPadProfiles = @($profiles) + @(Get-FullSentenceProfiles $profiles)
   if($OnlyWordPad -and -not $UseTopbar){
     Test-WordPadTopbarExperiment $wordPadExe
-    $wordPadProfiles = @($wordPadProfiles | Where-Object { $_.Name -ne "Borno Phonetic" })
+    $wordPadProfiles = @($wordPadProfiles | Where-Object { $_.Name -ne "Avro Phonetic" })
   }
   foreach($p in $wordPadProfiles) {
     # Fresh-process proof: no pre-existing WordPad may survive into this leg,
@@ -3995,15 +3993,15 @@ try {
     if (-not (Test-Path -LiteralPath $settingsRegistryPath)) { New-Item -Path $settingsRegistryPath | Out-Null }
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
-    # Start on Avro (3), then the first physical Top Bar selection is Borno (1).
+    # Start on Khipro (2), then the first physical Top Bar selection is Avro (3).
     # This guarantees a real layout transition while the persisted mode is closed.
-    New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 3 -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 2 -Force|Out-Null
     $disabledSettings=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs,ImeEnabled,CurrentLayout -ErrorAction Stop
     if([int]$disabledSettings.StartAs -ne 1 -or [int]$disabledSettings.ImeEnabled -ne 0 -or
-       [int]$disabledSettings.CurrentLayout -ne 3){
-      throw "Unable to establish the English-startup / IME-disabled / Avro-layout regression precondition."
+       [int]$disabledSettings.CurrentLayout -ne 2){
+      throw "Unable to establish the English-startup / IME-disabled / Khipro-layout regression precondition."
     }
-    $report.Add("[PASS] Regression precondition established: StartAs=English, ImeEnabled=0, active starting layout=Avro.")
+    $report.Add("[PASS] Regression precondition established: StartAs=English, ImeEnabled=0, active starting layout=Khipro.")
     Write-TopbarProgress "Confirmed English startup with IME disabled; selecting a layout must enable Bangla before first key."
     Write-TopbarProgress "Starting the fresh installed Top Bar application host."
     Start-SubornoTopbarHost
@@ -4013,39 +4011,39 @@ try {
   }
   if($UseTopbar) {
     $topbarProfiles = @($profiles)
-    if($topbarProfiles.Count -ne 5 -or @($topbarProfiles | Where-Object { $_.Guid -cne $script:SubornoProfileGuid }).Count -ne 0) {
-      throw "Top Bar E2E requires all five layouts on the single Suborno TSF profile."
+    if($topbarProfiles.Count -ne 4 -or @($topbarProfiles | Where-Object { $_.Guid -cne $script:SubornoProfileGuid }).Count -ne 0) {
+      throw "Top Bar E2E requires all four offered layouts on the single Suborno TSF profile."
     }
 
-    Write-TopbarProgress "App sequence 1/5: Notepad across all five layouts."
+    Write-TopbarProgress "App sequence 1/5: Notepad across all four offered layouts."
     Write-Host "[TOPBAR E2E] 1/5: real Top Bar click -> Notepad typing."
     Test-Notepad -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
-    Write-TopbarProgress "App sequence 2/5: Chrome across all five layouts."
+    Write-TopbarProgress "App sequence 2/5: Chrome across all four offered layouts."
     Write-Host "[TOPBAR E2E] 2/5: real Top Bar click -> Chrome input/textarea typing."
     Test-Browser "chrome" "chrome" (Join-Path $env:CHROMEWEBDRIVER "chromedriver.exe") "goog:chromeOptions" 9525 -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
-    Write-TopbarProgress "App sequence 3/5: Edge across all five layouts."
+    Write-TopbarProgress "App sequence 3/5: Edge across all four offered layouts."
     Write-Host "[TOPBAR E2E] 3/5: real Top Bar click -> Edge input/textarea typing."
     Test-Browser "MicrosoftEdge" "msedge" (Join-Path $env:EDGEWEBDRIVER "msedgedriver.exe") "ms:edgeOptions" 9526 -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
-    Write-TopbarProgress "App sequence 4/5: VS Code across all five layouts."
+    Write-TopbarProgress "App sequence 4/5: VS Code across all four offered layouts."
     Write-Host "[TOPBAR E2E] 4/5: real Top Bar click -> VS Code TXT typing."
     $codeExe = Find-VSCodeExe
     if(-not $codeExe) { throw "VS Code Code.exe is unavailable for Top Bar E2E." }
     Test-VSCode -CodeExe $codeExe -SelectedProfiles $topbarProfiles
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 
-    Write-TopbarProgress "App sequence 5/5: Windows Terminal across all five layouts."
+    Write-TopbarProgress "App sequence 5/5: Windows Terminal across all four offered layouts."
     Write-Host "[TOPBAR E2E] 5/5: real Top Bar click -> Windows Terminal PowerShell input."
     $terminalExe = Find-WindowsTerminalExe
     if(-not $terminalExe) { throw "Windows Terminal wt.exe is unavailable for Top Bar E2E." }
     $terminalStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles $topbarProfiles
     if($terminalStatus -ne "PASS") { throw "Windows Terminal Top Bar typing returned $terminalStatus." }
-    $report.Add("[PASS] Top Bar click-to-real-typing completed through all five layouts in Notepad, Chrome, Edge, VS Code and Windows Terminal.")
+    $report.Add("[PASS] Top Bar click-to-real-typing completed through all four offered layouts in Notepad, Chrome, Edge, VS Code and Windows Terminal.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
     Write-TopbarProgress "Per-app foreground activation regression."
     $perAppStatus = Test-PerAppForegroundActivation -SessionRepair $false
@@ -4064,10 +4062,10 @@ try {
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
     $report.Add("[BLOCKED] Firefox full-sentence - test removed by user decision; Chrome and Edge provide browser typing proof.")
     $report | Set-Content -LiteralPath $ReportPath -Encoding UTF8
-    Write-TopbarProgress "All five applications and all five layouts passed. Stopping Top Bar host."
+    Write-TopbarProgress "All five applications and all four offered layouts passed. Stopping Top Bar host."
     Stop-SubornoTopbarHost
     Write-TopbarProgress "Top Bar host cleanup completed."
-    Write-Host "PASS: physical Top Bar click -> all five layouts on the single Suborno TSF profile -> verified Bengali Unicode typing in all five desktop applications, plus per-app foreground activation."
+    Write-Host "PASS: physical Top Bar click -> all four offered layouts on the single Suborno TSF profile -> verified Bengali Unicode typing in all five desktop applications, plus per-app foreground activation."
     exit 0
   }
 
@@ -4116,17 +4114,17 @@ try {
       $script:SubornoExePathResolved = $candidate
     } else { $script:SubornoExePathResolved = $SubornoExePath }
     Set-Variable -Name profileVerifier -Scope Script -Value $activator
-    # Start English/mode-off on Borno so the single Avro Top Bar select
+    # Start English/mode-off on Khipro so the single Avro Top Bar select
     # is a real transition and the watcher must not activate before it.
     $settingsRegistryPath="HKCU:\Software\Suborno"
     if (-not (Test-Path -LiteralPath $settingsRegistryPath)) { New-Item -Path $settingsRegistryPath | Out-Null }
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name StartAs -PropertyType DWord -Value 1 -Force|Out-Null
     New-ItemProperty -LiteralPath $settingsRegistryPath -Name ImeEnabled -PropertyType DWord -Value 0 -Force|Out-Null
-    New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 1 -Force|Out-Null
+    New-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -PropertyType DWord -Value 2 -Force|Out-Null
     $script:RealHostSession = $true
     Start-SubornoTopbarHost
     Assert-ActivationHostAlive
-    Write-Host "[CI-DIAG] real-host session: hostPid=$($script:SubornoTopbarProcess.Id) exe=$script:SubornoExePathResolved mode=off layout=Borno"
+    Write-Host "[CI-DIAG] real-host session: hostPid=$($script:SubornoTopbarProcess.Id) exe=$script:SubornoExePathResolved mode=off layout=Khipro"
     $sessionActivationCount = $script:ProfileActivationCount
     Test-Notepad -SelectedProfiles @($sessionProfile) -KeepCurrentProfile -SessionFirstActivation
     $sessionProfileGuid = $script:LastActivatedProfileGuid

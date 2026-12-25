@@ -58,7 +58,7 @@ std::vector<LayoutId> ParseEnabledLayouts(const std::wstring &csv) {
     }
   }
   if (out.empty()) {
-    out.push_back(LayoutId::BornoPhonetic);
+    out.push_back(LayoutId::AvroPhonetic);
   }
   return out;
 }
@@ -71,7 +71,7 @@ std::wstring FormatEnabledLayouts(const std::vector<LayoutId> &layouts) {
     out += std::to_wstring(static_cast<uint32_t>(layouts[i]));
   }
   if (out.empty())
-    out = L"1";
+    out = L"3"; // Avro, the offered default
   return out;
 }
 

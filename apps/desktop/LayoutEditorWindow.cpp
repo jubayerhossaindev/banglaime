@@ -30,9 +30,10 @@ constexpr int IDC_LE_TEST_INPUT = 6001;
 constexpr int IDC_LE_RULE_KEY = 6002;
 constexpr int IDC_LE_RULE_VAL = 6003;
 
-const suborno::engine::LayoutId kLayoutIds[5] = {
-    suborno::engine::LayoutId::BornoPhonetic, suborno::engine::LayoutId::AvroPhonetic,
-    suborno::engine::LayoutId::Khipro,        suborno::engine::LayoutId::National,
+const suborno::engine::LayoutId kLayoutIds[4] = {
+    suborno::engine::LayoutId::AvroPhonetic,
+    suborno::engine::LayoutId::Khipro,
+    suborno::engine::LayoutId::National,
     suborno::engine::LayoutId::Probhat,
 };
 
@@ -337,7 +338,7 @@ void LayoutEditorWindow::SetFocusId(int id, bool keyboard) {
 void LayoutEditorWindow::MoveFocus(int direction) {
   // Tab order: layout pills, live-preview input, rule key, rule
   // replacement, Add Rule, Set Active Layout, Close.
-  static constexpr int kOrder[] = {10, 11, 12, 13, 14, 30, 32, 34, 20, 21, 1};
+  static constexpr int kOrder[] = {10, 11, 12, 13, 30, 32, 34, 20, 21, 1};
   constexpr int kCount = static_cast<int>(sizeof(kOrder) / sizeof(kOrder[0]));
   int index = 0;
   for (int i = 0; i < kCount; ++i) {
@@ -354,7 +355,7 @@ RECT LayoutEditorWindow::FocusRect(int id) const {
   if (id == 1) {
     return rcClose_;
   }
-  if (id >= 10 && id <= 14) {
+  if (id >= 10 && id <= 13) {
     return rcLayoutPills_[id - 10];
   }
   if (id == 20) {
@@ -378,7 +379,7 @@ void LayoutEditorWindow::ActivateId(int id) {
     ShowWindow(hwnd_, SW_HIDE);
     return;
   }
-  if (id >= 10 && id <= 14) {
+  if (id >= 10 && id <= 13) {
     settings_.currentLayout = kLayoutIds[id - 10];
     engine_.SetSettings(settings_);
     UpdateLivePreview();
@@ -414,8 +415,8 @@ bool LayoutEditorWindow::OnKeyDown(WPARAM key) {
   }
   // Arrow keys move within the layout-pill radio group and select,
   // matching the Settings sidebar tabs.
-  if (focusId_ >= 10 && focusId_ <= 14 && (key == VK_LEFT || key == VK_RIGHT)) {
-    const int next = std::clamp(focusId_ + (key == VK_RIGHT ? 1 : -1), 10, 14);
+  if (focusId_ >= 10 && focusId_ <= 13 && (key == VK_LEFT || key == VK_RIGHT)) {
+    const int next = std::clamp(focusId_ + (key == VK_RIGHT ? 1 : -1), 10, 13);
     SetFocusId(next, true);
     ActivateId(next);
     return true;
@@ -506,7 +507,7 @@ void LayoutEditorWindow::Show(const suborno::engine::SettingsState &st) {
     int px = s(22);
     const int pillW = s(96);
     const int pillH = s(30);
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 4; ++i) {
       rcLayoutPills_[i] = {.left = px, .top = s(56), .right = px + pillW, .bottom = s(56) + pillH};
       px += pillW + s(8);
     }
@@ -649,7 +650,7 @@ void LayoutEditorWindow::OnPaint(HWND hwnd) {
     draw::DrawCrossIcon(hdc, xr, pal.textSecondary);
 
     SelectObject(hdc, fontUi_);
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 4; ++i) {
       const bool active = (settings_.currentLayout == kLayoutIds[i]);
       const bool hov = (hoverId_ == 10 + i);
       const bool pressed = (pressedId_ == 10 + i);
@@ -808,9 +809,9 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
       };
       // The layout pills are a single-selection radio group, not plain
       // buttons: expose which layout is active through SelectionItem.
-      const wchar_t *pillNames[5] = {L"Borno layout", L"Avro layout", L"Khipro layout",
-                                     L"National layout", L"Probhat layout"};
-      for (int i = 0; i < 5; ++i) {
+      const wchar_t *pillNames[4] = {L"Avro layout", L"Khipro layout", L"National layout",
+                                     L"Probhat layout"};
+      for (int i = 0; i < 4; ++i) {
         AccessibilityElement pill{.id = 10 + i,
                                   .name = pillNames[i],
                                   .bounds = self->rcLayoutPills_[i],
@@ -860,7 +861,7 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
     int px = s(22);
     const int pillW = s(96);
     const int pillH = s(30);
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 4; ++i) {
       self->rcLayoutPills_[i] = {
           .left = px, .top = s(56), .right = px + pillW, .bottom = s(56) + pillH};
       px += pillW + s(8);
@@ -969,7 +970,7 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
     else if (PtInRect(&self->rcUseLayoutBtn_, pt))
       nh = 21;
     else {
-      for (int i = 0; i < 5; ++i) {
+      for (int i = 0; i < 4; ++i) {
         if (PtInRect(&self->rcLayoutPills_[i], pt)) {
           nh = 10 + i;
           break;
@@ -1004,7 +1005,7 @@ LRESULT CALLBACK LayoutEditorWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam,
     } else if (PtInRect(&self->rcUseLayoutBtn_, pt)) {
       hitId = 21;
     } else {
-      for (int i = 0; i < 5; ++i) {
+      for (int i = 0; i < 4; ++i) {
         if (PtInRect(&self->rcLayoutPills_[i], pt)) {
           hitId = 10 + i;
           break;

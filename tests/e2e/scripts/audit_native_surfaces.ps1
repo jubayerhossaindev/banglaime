@@ -347,7 +347,7 @@ function Save-WindowShot($w,[string]$name){
  # Re-read the live window rectangle at capture time. The snapshot taken when
  # the window was first enumerated can be stale if the window moved, resized
  # or was still settling into its final geometry (the Top Bar is only
- # 216x38 DIP, so a stale or clipped rect is a large relative error).
+ # 196x40 DIP, so a stale or clipped rect is a large relative error).
  $fresh=[BanglaAuditNative]::WindowForHandle([long]$w.Hwnd)
  if(-not $fresh.Visible){throw "Window is not visible at screenshot time: $name ($($fresh.Title))."}
  $rect=New-Object System.Drawing.Rectangle([int]$fresh.Left,[int]$fresh.Top,[int]$fresh.Width,[int]$fresh.Height)
@@ -363,7 +363,7 @@ function Save-WindowShot($w,[string]$name){
   }
   if($image.Width -le 0 -or $image.Height -le 0){throw "Screenshot has invalid decoded dimensions: $name"}
   # A correctly sized but blank/solid capture is not evidence the surface
-  # rendered. File size is not a valid proxy (a 216x38 Top Bar PNG is
+  # rendered. File size is not a valid proxy (a 196x40 Top Bar PNG is
   # legitimately tiny), so sample decoded pixels for real content instead.
   $bitmap=[System.Drawing.Bitmap]$image
   $colors=[System.Collections.Generic.HashSet[int]]::new()
@@ -725,7 +725,16 @@ function Start-AppScenario {
  [CmdletBinding(SupportsShouldProcess=$true,ConfirmImpact="Low")]
  param([string]$id,[string]$arg,[string]$title)
  if(-not $PSCmdlet.ShouldProcess($title,"Launch Suborno UI audit scenario")){return}
- $existing=@(Get-Process -Name Suborno -ErrorAction SilentlyContinue);if($existing.Count){throw "Refusing to interact with pre-existing Suborno PID(s): $(@($existing|ForEach-Object Id)-join ', ')"}
+ # A just-exited owned process can remain enumerable briefly after
+ # WaitForExit reports it gone; wait for the process table to clear
+ # (state-based, bounded) and still refuse if anything persists.
+ $clearDeadline=[DateTime]::UtcNow.AddSeconds(8)
+ do{
+  $existing=@(Get-Process -Name Suborno -ErrorAction SilentlyContinue)
+  if(-not $existing.Count){break}
+  Start-Sleep -Milliseconds 100
+ }while([DateTime]::UtcNow -lt $clearDeadline)
+ if($existing.Count){throw "Refusing to interact with pre-existing Suborno PID(s): $(@($existing|ForEach-Object Id)-join ', ')"}
  $script:CurrentScenario=$id;Add-Event "launch" "argument=$arg"
  if([string]::IsNullOrWhiteSpace($arg)){$script:CurrentProcess=Start-Process -FilePath $SubornoExePath -WorkingDirectory (Split-Path $SubornoExePath) -PassThru}
  else{$script:CurrentProcess=Start-Process -FilePath $SubornoExePath -ArgumentList $arg -WorkingDirectory (Split-Path $SubornoExePath) -PassThru}
@@ -854,15 +863,35 @@ function Invoke-SettingsAudit($w){
   Invoke-DipClick $w $p[0] $p[1];Invoke-DipClick $w $p[0] $p[1]
  }
  Add-Result "SETTINGS-INTERFACE-TOGGLES" "Settings Interface reversible toggle hit zones" "PASS" "Seven visible toggles were clicked twice; Cancel discards the draft."
- # Visit all ten themes using actual custom menu row geometry. These are draft-only selections.
- for($i=0;$i -lt 10;$i++){
+ # Design system 2026-12-25: exactly three themes (Light, Dark, Green).
+ # Visit each using actual custom menu row geometry (draft-only), assert
+ # the menu has three rows, and sample the rendered Settings background
+ # pixel so a theme that does not actually recolor fails here.
+ $themeCases=@(
+  @{n="Light";r=247;g=248;b=247},
+  @{n="Dark";r=16;g=22;b=19},
+  @{n="Green";r=6;g=64;b=42}
+ )
+ for($i=0;$i -lt $themeCases.Count;$i++){
   Invoke-DipClick $w 74 114;Invoke-DipClick $w 305 112
   $m=Wait-Menu $script:CurrentProcess.Id;$d=[BanglaAuditNative]::Dpi([long]$m.Hwnd)
+  $menuDipH=[Math]::Round($m.Height*96.0/$d)
+  if($menuDipH -lt 90 -or $menuDipH -gt 110){throw "Theme menu should have exactly 3 rows (~98 DIP high); saw $menuDipH DIP."}
   $mx=[int]($m.Left+[Math]::Floor($m.Width/2));$my=[int]($m.Top+(Convert-DipToPixel (19+30*$i) $d))
-  $shot=Save-WindowShot $m ("settings-theme-menu-"+($i+1).ToString("00")+".png")
+  $shot=Save-WindowShot $m ("settings-theme-menu-"+$themeCases[$i].n.ToLowerInvariant()+".png")
   Invoke-ScreenClick $mx $my;Wait-NoMenu $script:CurrentProcess.Id
-  $render=Save-WindowShot $w ("settings-theme-"+($i+1).ToString("00")+".png")
-  Add-Result ("SETTINGS-THEME-"+($i+1).ToString("00")) ("Settings theme choice "+($i+1)) "PASS" "Theme menu row selected and resulting draft captured." 0 @($shot,$render)
+  Start-Sleep -Milliseconds 200
+  $render=Save-WindowShot $w ("settings-theme-"+$themeCases[$i].n.ToLowerInvariant()+".png")
+  $img=[System.Drawing.Image]::FromFile($render)
+  try{
+   $bmp=[System.Drawing.Bitmap]$img
+   $px=$bmp.GetPixel([int]($bmp.Width*0.02),[int]($bmp.Height*0.02))
+  }finally{$img.Dispose()}
+  $dr=[Math]::Abs($px.R-$themeCases[$i].r);$dg=[Math]::Abs($px.G-$themeCases[$i].g);$db=[Math]::Abs($px.B-$themeCases[$i].b)
+  if($dr -gt 16 -or $dg -gt 16 -or $db -gt 16){
+   throw ("Settings "+$themeCases[$i].n+" theme background pixel was RGB("+$px.R+","+$px.G+","+$px.B+"), expected near RGB("+$themeCases[$i].r+","+$themeCases[$i].g+","+$themeCases[$i].b+").")
+  }
+  Add-Result ("SETTINGS-THEME-"+$themeCases[$i].n.ToUpperInvariant()) ("Settings "+$themeCases[$i].n+" theme") "PASS" ("Theme menu has 3 rows; "+$themeCases[$i].n+" selected by physical click; rendered background pixel RGB("+$px.R+","+$px.G+","+$px.B+") matches the design token.") 0 @($shot,$render)
  }
  foreach($dd in @(@{n="start-as";tx=74;ty=70;x=305;y=190},@{n="orientation";tx=74;ty=114;x=305;y=270},@{n="shortcut";tx=74;ty=202;x=305;y=112})){
   Invoke-DipClick $w $dd.tx $dd.ty;Invoke-DipClick $w $dd.x $dd.y;$null=Wait-Menu $script:CurrentProcess.Id;[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id
@@ -887,8 +916,10 @@ function Invoke-SettingsAudit($w){
  # saved the draft would change the registry snapshot taken above.
  $persistedTheme=0
  if($registryBeforeCancel.ContainsKey("\Theme") -and $registryBeforeCancel["\Theme"] -match '\|(-?\d+)$'){$persistedTheme=[int]$Matches[1]}
- if($persistedTheme -lt 0 -or $persistedTheme -gt 9){$persistedTheme=0}
- $cancelThemeIndex=($persistedTheme+1)%10
+ # Persisted ThemeId -> offered row: Light(6)=0, Dark(0)=1, Green(10)=2;
+ # legacy values migrate the same way the product migrates them.
+ $persistedRow=switch($persistedTheme){6{0}10{2}4{0}7{0}8{0}default{1}}
+ $cancelThemeIndex=($persistedRow+1)%3
  $persistedOpacity=40
  if($registryBeforeCancel.ContainsKey("\IdleOpacityPercent") -and $registryBeforeCancel["\IdleOpacityPercent"] -match '\|(-?\d+)$'){$persistedOpacity=[int]$Matches[1]}
  if($persistedOpacity -lt 10 -or $persistedOpacity -gt 100){$persistedOpacity=40}
@@ -979,27 +1010,27 @@ function Invoke-OskAudit($w){
   $received=[string](Get-Clipboard -Raw -ErrorAction Stop)
   if([string]::IsNullOrWhiteSpace($received) -or $received -notmatch '[\u0980-\u09FF]'){throw "OSK sample key sequence produced no Bengali Unicode. Clipboard='$received'."}
   Add-Result "OSK-REAL-RECEIVER" "OSK Bengali output in Notepad" "PASS" ("Clipboard readback contains Bengali Unicode: "+$received.Trim())
-  # Per-key Bangla-mode output (BUG-014). The layout is pinned to Borno
-  # (CurrentLayout=1, selected by the Top Bar keyboard test) with Bangla mode
+  # Per-key Bangla-mode output (BUG-014). The layout is pinned to Avro
+  # (CurrentLayout=3, selected by the Top Bar keyboard test) with Bangla mode
   # on; the OSK Bangla pill only toggles ImeEnabled, it does not activate a
   # TSF profile, so this precondition is asserted instead of assumed.
-  # Expected values are derived from the Borno single-token rules
-  # (docs/KEYBOARD_LAYOUTS.md and BornoPhonetic maps), not snapshotted:
+  # Expected values are derived from the Avro single-token rules
+  # (docs/KEYBOARD_LAYOUTS.md and AvroPhonetic maps), not snapshotted:
   # digits map to Bengali digits, '.' to danda, unmapped punctuation passes
-  # through, 'x' at word start is the eksho conjunct spelling, and a lone
+  # through, 'x' at word start is the eksho conjunct spelling, 'y' alone
+  # is iya, and a lone
   # backtick converts to empty so the raw candidate itself commits.
   # Each key is committed with the OSK Space key, which appends one space.
   try{
    $banglaMode=Get-SubornoDword "ImeEnabled";$banglaLayout=Get-SubornoDword "CurrentLayout"
-   if($banglaMode -ne 1 -or $banglaLayout -ne 1){
-    throw "OSK Bangla per-key precondition not met: ImeEnabled=$banglaMode CurrentLayout=$banglaLayout (expected 1/1 Borno)."
+   if($banglaMode -ne 1 -or $banglaLayout -ne 3){
+    throw "OSK Bangla per-key precondition not met: ImeEnabled=$banglaMode CurrentLayout=$banglaLayout (expected 1/3 Avro)."
    }
    $banglaEdit=[BanglaAuditNative]::FirstEdit($receiver)
    if($banglaEdit -eq [IntPtr]::Zero){throw "The Notepad receiver edit control was not found for Bangla per-key verification."}
-   $yaNukta=([string][char]0x09AF)+([string][char]0x09BC)
    $banglaRows=@(
     @("``","১","২","৩","৪","৫","৬","৭","৮","৯","০","-","="),
-    @("ক","ও","এ","র","ত",$yaNukta,"উ","ই","অ","প","[","]","\"),
+    @("ক","ও","এ","র","ত","ইয়","উ","ই","অ","প","[","]","\"),
     @("আ","স","দ","ফ","গ","হ","জ","ক","ল",";","'"),
     @("য","এক্স","চ","ভ","ব","ন","ম",",","।","/")
    )
@@ -1024,7 +1055,7 @@ function Invoke-OskAudit($w){
     }
    }
    if($banglaVerified -ne 47){throw "Expected 47 Bangla-mode printable keys; verified $banglaVerified."}
-   Add-Result "OSK-BANGLA-KEY-OUTPUT" "All 47 printable OSK keys produce expected Bangla output" "PASS" "Borno layout pinned by registry; each key clicked individually, committed with OSK Space, and compared with exact Notepad text readback."
+   Add-Result "OSK-BANGLA-KEY-OUTPUT" "All 47 printable OSK keys produce expected Bangla output" "PASS" "Avro layout pinned by registry; each key clicked individually, committed with OSK Space, and compared with exact Notepad text readback."
   }catch{
    Add-Result "OSK-BANGLA-KEY-OUTPUT" "All 47 printable OSK keys produce expected Bangla output" "FAIL" $_.Exception.Message
   }
@@ -1084,7 +1115,7 @@ function Invoke-LayoutEditorAudit($w){
  [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"ami bangla likhchi")|Out-Null
  if([BanglaAuditNative]::GetText($testInputEdit.ToInt64()) -ne "ami bangla likhchi"){throw "Layout Editor test input did not retain text."}
  $s=Save-WindowShot $w "layout-editor-preview-input.png";Add-Result "LAYOUT-EDITOR-LIVE-INPUT" "Layout Editor live test input" "PASS" "Native edit control accepted input and preview screenshot was captured." 0 @($s)
- foreach($p in @(@(70,"borno"),@(174,"avro"),@(278,"khipro"),@(382,"national"),@(486,"probhat"))){Invoke-DipClick $w $p[0] 71;$s=Save-WindowShot $w ("layout-editor-"+$p[1]+".png");Add-Result ("LAYOUT-EDITOR-"+$p[1].ToUpperInvariant()) ("Layout Editor "+$p[1]+" pill") "PASS" "Layout pill clicked and resulting state captured." 0 @($s)}
+ foreach($p in @(@(70,"avro"),@(174,"khipro"),@(278,"national"),@(382,"probhat"))){Invoke-DipClick $w $p[0] 71;$s=Save-WindowShot $w ("layout-editor-"+$p[1]+".png");Add-Result ("LAYOUT-EDITOR-"+$p[1].ToUpperInvariant()) ("Layout Editor "+$p[1]+" pill") "PASS" "Layout pill clicked and resulting state captured." 0 @($s)}
  [BanglaAuditNative]::SetText($key.ToInt64(),"")|Out-Null;[BanglaAuditNative]::SetText($value.ToInt64(),"")|Out-Null
  Invoke-DipClick $w 499 311;$s=Save-WindowShot $w "layout-editor-empty-rule.png";Add-Result "LAYOUT-EDITOR-EMPTY-RULE" "Layout Editor empty rule validation" "PASS" "Add Rule clicked with empty inputs; validation feedback captured." 0 @($s)
  [BanglaAuditNative]::SetText($key.ToInt64(),"audit-only")|Out-Null;Invoke-DipClick $w 499 311;$s=Save-WindowShot $w "layout-editor-partial-rule.png";Add-Result "LAYOUT-EDITOR-PARTIAL-RULE" "Layout Editor partial rule validation" "PASS" "Add Rule clicked with one field missing; validation state captured." 0 @($s)
@@ -1130,7 +1161,7 @@ function Invoke-LayoutEditorAudit($w){
   }
   Add-Result "LAYOUT-EDITOR-RULE-ADD" "Layout Editor persists a valid custom rule" "PASS" "UTF-8 custom rule '$ruleKey' was written once into the per-user sorted .sbd dictionary."
   # Selecting the pill changes only the editor's private preview engine.
-  # Use the actual "Set Active Layout" action so Windows activates Borno and
+  # Use the actual "Set Active Layout" action so Windows activates Avro and
   # the active TSF engine consumes the user dictionary.
   Invoke-DipClick $w 70 71
   Invoke-DipClick $w 462 418
@@ -1140,8 +1171,8 @@ function Invoke-LayoutEditorAudit($w){
   [BanglaAuditNative]::Focus([long]$w.Hwnd)|Out-Null
   $modeState=Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name ImeEnabled -ErrorAction Stop
   $layoutState=Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name CurrentLayout -ErrorAction Stop
-  if([int]$modeState.ImeEnabled -ne 1 -or [int]$layoutState.CurrentLayout -ne 1){
-   throw "Set Active Layout did not activate/persist Borno with Bangla mode enabled."
+  if([int]$modeState.ImeEnabled -ne 1 -or [int]$layoutState.CurrentLayout -ne 3){
+   throw "Set Active Layout did not activate/persist Avro with Bangla mode enabled."
   }
   if(-not [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")){throw "Unable to clear the Layout Editor live test input before the custom-rule runtime check."}
   if([BanglaAuditNative]::GetText($testInputEdit.ToInt64()) -cne ""){throw "Layout Editor live test input was not empty before the custom-rule runtime check."}
@@ -1301,7 +1332,7 @@ function Invoke-WelcomeAudit($w){
  $settingsRegistryPath="HKCU:\Software\Suborno"
  $priorLayout=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout,TypingStyle,ImeEnabled -ErrorAction SilentlyContinue
  Remove-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -ErrorAction SilentlyContinue
- Invoke-DipClick $w 208 337;Start-Sleep -Milliseconds 300
+ Invoke-DipClick $w 102 337;Start-Sleep -Milliseconds 300
  $layoutState=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -ErrorAction Stop
  if([int]$layoutState.CurrentLayout -ne 3){throw "Welcome Avro pill did not persist CurrentLayout=3 (actual=$($layoutState.CurrentLayout))."}
  Add-Result "WELCOME-LAYOUT-SELECT" "Welcome layout pill selection" "PASS" "Avro pill click persisted CurrentLayout=3."
@@ -1373,9 +1404,9 @@ function Invoke-LicenseAudit($w){
 }
 function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
  # BUG-017: submenu hover/switch/selection, outside-click dismissal and
- # keyboard submenu parity. Layout menu rows (TopbarWindow.cpp): 0 Borno,
- # 1 Avro, 2 Khipro, 3 National (submenu), 4 Probhat (submenu),
- # 5 Encoding (submenu), 6 Keyboard Layout Editor. A submenu level is a
+ # keyboard submenu parity. Layout menu rows (TopbarWindow.cpp): 0 Avro,
+ # 1 Khipro, 2 National (submenu), 3 Probhat (submenu),
+ # 4 Encoding (submenu), 5 Keyboard Layout Editor. A submenu level is a
  # second SubornoThemedMenuPopup window; all waits poll that count.
  $processId=$script:CurrentProcess.Id
  $receiverWindow=[BanglaAuditNative]::WindowForHandle($notepadHwnd)
@@ -1383,7 +1414,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
   Invoke-DipClick $w 90 19
   $root=Wait-Menu $processId
   $null=Wait-MenuCount $processId 1
-  $nationalPoint=Get-MenuRowPoint $root 3
+  $nationalPoint=Get-MenuRowPoint $root 2
   [BanglaAuditNative]::Move($nationalPoint.x,$nationalPoint.y)
   $menus=@(Wait-MenuCount $processId 2)
   $submenu=@($menus|Where-Object{$_.Hwnd -ne $root.Hwnd})[0]
@@ -1392,7 +1423,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
    throw "National submenu escaped the virtual screen: $($submenu.Left),$($submenu.Top)-$($submenu.Right),$($submenu.Bottom)."
   }
   $nationalSubmenuTop=[int]$submenu.Top
-  $probhatPoint=Get-MenuRowPoint $root 4
+  $probhatPoint=Get-MenuRowPoint $root 3
   [BanglaAuditNative]::Move($probhatPoint.x,$probhatPoint.y)
   $switchDeadline=[DateTime]::UtcNow.AddSeconds(6);$switched=$false
   do{
@@ -1413,7 +1444,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
  try{
   Invoke-DipClick $w 90 19
   $root=Wait-Menu $processId
-  $nationalPoint=Get-MenuRowPoint $root 3
+  $nationalPoint=Get-MenuRowPoint $root 2
   [BanglaAuditNative]::Move($nationalPoint.x,$nationalPoint.y)
   $menus=@(Wait-MenuCount $processId 2)
   $submenu=@($menus|Where-Object{$_.Hwnd -ne $root.Hwnd})[0]
@@ -1424,27 +1455,27 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
   Wait-SubornoDword "TypingStyle" 0
   Wait-SubornoDword "ImeEnabled" 1
   Wait-ForegroundPid $notepadPid
-  # Restore Borno so later scenarios keep their pinned layout.
+  # Restore Avro so later scenarios keep their pinned layout.
   Invoke-DipClick $w 90 19
   $root=Wait-Menu $processId
-  $bornoPoint=Get-MenuRowPoint $root 0
-  Invoke-ScreenClick $bornoPoint.x $bornoPoint.y
+  $avroPoint=Get-MenuRowPoint $root 0
+  Invoke-ScreenClick $avroPoint.x $avroPoint.y
   Wait-NoMenu $processId
-  Wait-SubornoDword "CurrentLayout" 1
-  Add-Result "TOPBAR-SUBMENU-SELECTION" "Submenu item selection and focus restoration" "PASS" "National Normal selected from the submenu (CurrentLayout=5, TypingStyle=0, ImeEnabled=1), all levels closed, foreground returned to Notepad, and Borno was restored."
+  Wait-SubornoDword "CurrentLayout" 3
+  Add-Result "TOPBAR-SUBMENU-SELECTION" "Submenu item selection and focus restoration" "PASS" "National Normal selected from the submenu (CurrentLayout=5, TypingStyle=0, ImeEnabled=1), all levels closed, foreground returned to Notepad, and Avro was restored."
  }catch{
   Add-Result "TOPBAR-SUBMENU-SELECTION" "Submenu item selection and focus restoration" "FAIL" $_.Exception.Message
  }finally{
   Close-MenusBestEffort $processId
-  if((Get-SubornoDword "CurrentLayout") -ne 1){
+  if((Get-SubornoDword "CurrentLayout") -ne 3){
    try{
     Invoke-DipClick $w 90 19
     $restoreRoot=Wait-Menu $processId
     $restorePoint=Get-MenuRowPoint $restoreRoot 0
     Invoke-ScreenClick $restorePoint.x $restorePoint.y
     Wait-NoMenu $processId
-    Wait-SubornoDword "CurrentLayout" 1
-   }catch{Write-Verbose -Message ("Best-effort Borno restore failed: "+$_.Exception.Message)}
+    Wait-SubornoDword "CurrentLayout" 3
+   }catch{Write-Verbose -Message ("Best-effort Avro restore failed: "+$_.Exception.Message)}
   }
  }
  foreach($outsideCase in @(@{id="TOPBAR-MENU-OUTSIDE-LEFT-CLICK";name="Outside left-click dismisses menu";right=$false},@{id="TOPBAR-MENU-OUTSIDE-RIGHT-CLICK";name="Outside right-click dismisses menu";right=$true})){
@@ -1452,7 +1483,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
    $layoutBefore=Get-SubornoDword "CurrentLayout"
    Invoke-DipClick $w 90 19
    $root=Wait-Menu $processId
-   $nationalPoint=Get-MenuRowPoint $root 3
+   $nationalPoint=Get-MenuRowPoint $root 2
    [BanglaAuditNative]::Move($nationalPoint.x,$nationalPoint.y)
    $null=Wait-MenuCount $processId 2
    $outsidePoint=Get-OutsideMenuPoint $receiverWindow $processId
@@ -1478,7 +1509,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
  try{
   Invoke-DipClick $w 90 19
   $null=Wait-Menu $processId
-  1..4|ForEach-Object{[BanglaAuditNative]::PressKey(0x28)}
+  1..3|ForEach-Object{[BanglaAuditNative]::PressKey(0x28)}
   [BanglaAuditNative]::PressKey(0x27)
   $null=Wait-MenuCount $processId 2
   [BanglaAuditNative]::PressKey(0x25)
@@ -1504,7 +1535,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
 }
 function Invoke-TopbarAudit($w){
  $s=Save-WindowShot $w "topbar-default.png";Add-Result "TOPBAR-DEFAULT" "Top Bar initial state" "PASS" "Visible Top Bar captured." 0 @($s)
- Invoke-DipClick $w 22 19;Invoke-DipClick $w 22 19;Add-Result "TOPBAR-SHIELD" "Top Bar shield toggle" "PASS" "Shield was clicked twice to restore initial state."
+ Invoke-DipClick $w 19 20;Invoke-DipClick $w 19 20;Add-Result "TOPBAR-LOGO" "Top Bar logo toggle" "PASS" "Logo was clicked twice to restore initial state."
  $keyboardNotepad=$null
  try{
   $keyboardNotepad=Start-Process -FilePath (Join-Path $env:SystemRoot "System32\notepad.exe") -PassThru
@@ -1536,9 +1567,9 @@ function Invoke-TopbarAudit($w){
    $keyboardNotepad.Dispose()
   }
  }
- Invoke-DipClick $w 90 19;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-layout-menu-uia.json";$s=Save-WindowShot $m "topbar-layout-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-LAYOUT-MENU" "Top Bar layout menu" "PASS" "Menu opened, screenshot captured and Escape dismissed it." 0 @($s)
- Invoke-DipClick $w 156 19;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-tools-menu-uia.json";$s=Save-WindowShot $m "topbar-tools-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-TOOLS-MENU" "Top Bar tools menu" "PASS" "Tools menu opened, captured and dismissed." 0 @($s)
- Invoke-DipClick $w 196 19;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-close-menu-uia.json";$s=Save-WindowShot $m "topbar-close-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-CLOSE-MENU" "Top Bar close menu" "PASS" "Close menu opened, captured and dismissed." 0 @($s)
+ Invoke-DipClick $w 79 20;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-layout-menu-uia.json";$s=Save-WindowShot $m "topbar-layout-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-LAYOUT-MENU" "Top Bar layout menu" "PASS" "Menu opened, screenshot captured and Escape dismissed it." 0 @($s)
+ Invoke-DipClick $w 139 20;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-tools-menu-uia.json";$s=Save-WindowShot $m "topbar-tools-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-TOOLS-MENU" "Top Bar tools menu" "PASS" "Tools menu opened, captured and dismissed." 0 @($s)
+ Invoke-DipClick $w 176 20;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-close-menu-uia.json";$s=Save-WindowShot $m "topbar-close-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-CLOSE-MENU" "Top Bar close menu" "PASS" "Close menu opened, captured and dismissed." 0 @($s)
 }
 function Invoke-Scenario([string]$id,[string]$arg,[string]$title,[scriptblock]$audit){
  $timer=[Diagnostics.Stopwatch]::StartNew()

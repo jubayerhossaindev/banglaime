@@ -37,8 +37,28 @@ int Scale(int designValue, UINT dpi) noexcept {
   return MulDiv(designValue, static_cast<int>(dpi), 96);
 }
 
+// Accessibility/title label only: painting draws the number badge and
+// the entry text separately, so the number must not be baked into the
+// painted string (that would show it twice).
 std::wstring LabelFor(size_t index, const std::wstring &text) {
   return std::to_wstring(index + 1) + L". " + text;
+}
+
+// Show animation: short slide+fade, only on the hidden->shown edge.
+constexpr UINT_PTR kAnimTimerId = 1;
+constexpr DWORD kAnimDurationMs = 140;
+constexpr UINT kAnimFrameMs = 15;
+constexpr int kAnimSlidePx = 8; // 96-DPI logical px below target
+constexpr unsigned char kAnimStartAlpha = 180;
+
+// Respect the Windows "animate controls/elements" setting
+// (reduced-motion users get an instant show).
+bool ClientAreaAnimationEnabled() noexcept {
+  BOOL enabled = TRUE;
+  if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) == FALSE) {
+    return true;
+  }
+  return enabled != FALSE;
 }
 
 // Minimal RAII owners so every GDI object is released on all paths.
@@ -234,6 +254,10 @@ void CandidateWindow::ApplySettings(const suborno::engine::SettingsState &settin
   osFont_ = settings.useOsDefaultBanglaFont;
   followPointer_ = settings.followMousePointer;
   enabled_ = settings.showCandidateWindow;
+  sliding_ = settings.enableSlidingEffect;
+  if (!sliding_ && (animating_ || animPending_)) {
+    FinishAnimation(true);
+  }
 
   if (window_ == nullptr) {
     return;
@@ -261,14 +285,18 @@ BOOL CandidateWindow::Create(HWND parent) {
   }
   classAcquired_ = true;
 
-  window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, className,
-                            kBaseTitle, WS_POPUP, 0, 0, popupWidth_, popupHeight_, parent, nullptr,
-                            g_dllInstance, this);
+  // WS_EX_LAYERED only for the show fade (uniform alpha via
+  // SetLayeredWindowAttributes, no per-pixel alpha); painting stays
+  // ordinary GDI. CS_DROPSHADOW above keeps the card shadow.
+  window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
+                            className, kBaseTitle, WS_POPUP, 0, 0, popupWidth_, popupHeight_,
+                            parent, nullptr, g_dllInstance, this);
   if (window_ == nullptr) {
     CandidateClass().Release();
     classAcquired_ = false;
     return FALSE;
   }
+  SetAlpha(255);
   const UINT dpi = GetDpiForWindow(window_);
   dpi_ = dpi == 0 ? 96 : dpi;
   RebuildFont();
@@ -277,6 +305,9 @@ BOOL CandidateWindow::Create(HWND parent) {
 
 void CandidateWindow::Destroy() {
   if (window_ != nullptr) {
+    KillTimer(window_, kAnimTimerId);
+    animating_ = false;
+    animPending_ = false;
     DestroyWindow(window_);
     window_ = nullptr;
   }
@@ -347,6 +378,9 @@ void CandidateWindow::AdoptDpi(UINT dpi, const RECT *suggested) {
   } else if (!haveSuggested) {
     return;
   }
+  if (animating_ || animPending_) {
+    FinishAnimation(true);
+  }
   if (shown_) {
     LayoutEntries(haveSuggested ? suggested : nullptr);
     Refresh();
@@ -365,6 +399,65 @@ void CandidateWindow::AnnounceSelection() const {
   }
 }
 
+void CandidateWindow::SetAlpha(unsigned char alpha) const {
+  if (window_ != nullptr) {
+    SetLayeredWindowAttributes(window_, 0, alpha, LWA_ALPHA);
+  }
+}
+
+void CandidateWindow::StartShowAnimation(int targetX, int targetY) {
+  animPending_ = false;
+  animating_ = true;
+  animTargetX_ = targetX;
+  animTargetY_ = targetY;
+  animStartTick_ = GetTickCount64();
+  SetAlpha(kAnimStartAlpha);
+  SetWindowPos(window_, HWND_TOPMOST, targetX, targetY + Scale(kAnimSlidePx, dpi_), 0, 0,
+               SWP_NOSIZE | SWP_NOACTIVATE);
+  if (SetTimer(window_, kAnimTimerId, kAnimFrameMs, nullptr) == 0) {
+    FinishAnimation(true);
+  }
+}
+
+void CandidateWindow::StepShowAnimation() {
+  if (!animating_) {
+    // Fallback timer from Show(): MoveToComposition never supplied a
+    // target, so just become fully opaque where we are.
+    FinishAnimation(false);
+    return;
+  }
+  const unsigned long long elapsed = GetTickCount64() - animStartTick_;
+  if (elapsed >= kAnimDurationMs) {
+    FinishAnimation(true);
+    return;
+  }
+  const double t = static_cast<double>(elapsed) / static_cast<double>(kAnimDurationMs);
+  const double eased = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t); // ease-out cubic
+  const int offset = static_cast<int>(Scale(kAnimSlidePx, dpi_) * (1.0 - eased) + 0.5);
+  const auto alpha =
+      static_cast<unsigned char>(kAnimStartAlpha + (255 - kAnimStartAlpha) * eased + 0.5);
+  SetAlpha(alpha);
+  SetWindowPos(window_, HWND_TOPMOST, animTargetX_, animTargetY_ + offset, 0, 0,
+               SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+void CandidateWindow::FinishAnimation(bool snapToTarget) {
+  if (window_ == nullptr) {
+    animating_ = false;
+    animPending_ = false;
+    return;
+  }
+  KillTimer(window_, kAnimTimerId);
+  const bool wasAnimating = animating_;
+  animating_ = false;
+  animPending_ = false;
+  SetAlpha(255);
+  if (snapToTarget && wasAnimating && shown_) {
+    SetWindowPos(window_, HWND_TOPMOST, animTargetX_, animTargetY_, 0, 0,
+                 SWP_NOSIZE | SWP_NOACTIVATE);
+  }
+}
+
 void CandidateWindow::Show() {
   if (!enabled_ || entries_.empty()) {
     Hide();
@@ -373,8 +466,23 @@ void CandidateWindow::Show() {
   if (window_ == nullptr && !Create()) {
     return;
   }
+  const bool wasShown = shown_;
   AdoptDpi(GetDpiForWindow(window_));
   LayoutEntries();
+  if (!wasShown && sliding_ && ClientAreaAnimationEnabled()) {
+    // Arm only: the caller anchors us via MoveToComposition() in the
+    // same call stack, which starts the slide at the real target.
+    // The one-shot fallback timer guarantees full opacity even if no
+    // move ever arrives. Never delays typing: no wait, no focus.
+    animPending_ = true;
+    SetAlpha(kAnimStartAlpha);
+    if (SetTimer(window_, kAnimTimerId, kAnimDurationMs, nullptr) == 0) {
+      animPending_ = false;
+      SetAlpha(255);
+    }
+  } else if (!wasShown) {
+    SetAlpha(255);
+  }
   ShowWindow(window_, SW_SHOWNOACTIVATE);
   SetWindowPos(window_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   Refresh();
@@ -386,6 +494,9 @@ void CandidateWindow::Show() {
 
 void CandidateWindow::Hide() {
   hover_ = -1;
+  if (animating_ || animPending_) {
+    FinishAnimation(false);
+  }
   if (window_ != nullptr && shown_) {
     ShowWindow(window_, SW_HIDE);
     shown_ = false;
@@ -417,6 +528,10 @@ void CandidateWindow::SetCandidates(const std::vector<std::wstring> &candidates)
       }
     }
     SetWindowTextW(window_, title.c_str());
+  }
+  if (wasShown && (animating_ || animPending_)) {
+    // New candidates while visible: snap, never re-animate per key.
+    FinishAnimation(true);
   }
   Show();
   if (wasShown && window_ != nullptr) {
@@ -531,6 +646,14 @@ void CandidateWindow::MoveToComposition(TfEditCookie ec, ITfContext *pContext,
   }
   x = std::max(static_cast<int>(work.left), x);
   y = std::max(static_cast<int>(work.top), y);
+  if (animPending_) {
+    StartShowAnimation(x, y);
+    return;
+  }
+  if (animating_) {
+    // Caret moved mid-animation: cancel and snap to the new anchor.
+    FinishAnimation(false);
+  }
   SetWindowPos(window_, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
@@ -542,18 +665,20 @@ void CandidateWindow::LayoutEntries(const RECT *anchor) {
   if (measureDc == nullptr) {
     return;
   }
-  const int rowHeight = Scale(28, dpi_);
-  const int margin = Scale(5, dpi_);
-  const int textPad = Scale(10, dpi_);
+  const int rowHeight = Scale(design::kCandidateRowHeight, dpi_);
+  const int margin = Scale(design::kSpaceXs, dpi_);
+  const int textPad = Scale(design::kSpaceSm, dpi_);
+  // Number badge column + gap, then the entry text (painted apart).
+  const int numberCol = Scale(20, dpi_) + Scale(design::kSpaceSm, dpi_);
   const size_t count = std::min(entries_.size(), kMaxEntries);
 
   std::vector<int> labelWidths(count, 0);
   {
     const ScopedSelect fontGuard(measureDc, font_);
     for (size_t i = 0; i < count; ++i) {
-      const std::wstring label = LabelFor(i, entries_[i]);
       SIZE extent{};
-      GetTextExtentPoint32W(measureDc, label.c_str(), static_cast<int>(label.size()), &extent);
+      GetTextExtentPoint32W(measureDc, entries_[i].c_str(), static_cast<int>(entries_[i].size()),
+                            &extent);
       labelWidths[i] = static_cast<int>(extent.cx);
     }
   }
@@ -564,7 +689,7 @@ void CandidateWindow::LayoutEntries(const RECT *anchor) {
     const int gap = Scale(4, dpi_);
     int x = margin;
     for (size_t i = 0; i < count; ++i) {
-      const int itemWidth = labelWidths[i] + textPad * 2;
+      const int itemWidth = labelWidths[i] + numberCol + textPad * 2;
       entryRects_[i] = {
           .left = x, .top = margin, .right = x + itemWidth, .bottom = margin + rowHeight};
       x += itemWidth + gap;
@@ -573,11 +698,11 @@ void CandidateWindow::LayoutEntries(const RECT *anchor) {
     popupHeight_ = rowHeight + margin * 2;
   } else {
     const int minWidth = Scale(168, dpi_);
-    int widest = minWidth - textPad * 2 - margin * 2;
+    int widest = minWidth - numberCol - textPad * 2 - margin * 2;
     for (const int width : labelWidths) {
       widest = std::max(widest, width);
     }
-    popupWidth_ = std::max(minWidth, widest + textPad * 2 + margin * 2);
+    popupWidth_ = std::max(minWidth, widest + numberCol + textPad * 2 + margin * 2);
     const int rows = fixedHeight_ ? std::max(static_cast<int>(count), 4) : static_cast<int>(count);
     popupHeight_ = rows * rowHeight + margin * 2;
     for (size_t i = 0; i < count; ++i) {
@@ -623,7 +748,7 @@ void CandidateWindow::LayoutEntries(const RECT *anchor) {
     SetWindowPos(window_, HWND_TOPMOST, 0, 0, popupWidth_, popupHeight_,
                  SWP_NOMOVE | SWP_NOACTIVATE);
   }
-  const int corner = Scale(8, dpi_);
+  const int corner = Scale(design::kRadiusMd, dpi_) * 2; // ellipse diameter
   if (HRGN region = CreateRoundRectRgn(0, 0, popupWidth_ + 1, popupHeight_ + 1, corner, corner)) {
     if (!SetWindowRgn(window_, region, TRUE)) {
       DeleteObject(region); // ownership passes only on success
@@ -660,13 +785,13 @@ void CandidateWindow::Paint(HWND hwnd) {
   const ScopedSelect bitmapGuard(bufferDc.get(), bitmap.get());
 
   const ThemePalette &palette = GetThemePalette(theme_);
-  if (const GdiPtr background{CreateSolidBrush(palette.windowBg)}) {
+  if (const GdiPtr background{CreateSolidBrush(palette.cardBg)}) {
     FillRect(bufferDc.get(), &client, static_cast<HBRUSH>(background.get()));
   } else {
     FillRect(bufferDc.get(), &client, GetSysColorBrush(COLOR_WINDOW));
   }
 
-  const int outerCorner = Scale(8, dpi_);
+  const int outerCorner = Scale(design::kRadiusMd, dpi_) * 2; // ellipse diameter
   if (const GdiPtr borderPen{CreatePen(PS_SOLID, 1, palette.border)}) {
     const ScopedSelect penGuard(bufferDc.get(), borderPen.get());
     const ScopedSelect brushGuard(bufferDc.get(), GetStockObject(NULL_BRUSH));
@@ -674,8 +799,11 @@ void CandidateWindow::Paint(HWND hwnd) {
               outerCorner);
   }
 
-  const int textPad = Scale(10, dpi_);
-  const int itemCorner = Scale(6, dpi_);
+  const int textPad = Scale(design::kSpaceSm, dpi_);
+  const int itemCorner = Scale(design::kRadiusSm, dpi_) * 2;
+  const int badgeWidth = Scale(20, dpi_);
+  const int badgeHeight = Scale(20, dpi_);
+  const int numberGap = Scale(design::kSpaceSm, dpi_);
   SetBkMode(bufferDc.get(), TRANSPARENT);
   const ScopedSelect fontGuard(bufferDc.get(), font_);
 
@@ -685,21 +813,43 @@ void CandidateWindow::Paint(HWND hwnd) {
     const bool selected = static_cast<int>(i) == selection_;
     const bool hovered = static_cast<int>(i) == hover_;
     if (selected || hovered) {
-      const COLORREF fill = selected ? palette.accent : palette.surfaceHover;
+      const COLORREF fill = selected ? palette.selectedBg : palette.surfaceHover;
       if (const GdiPtr highlight{CreateSolidBrush(fill)}) {
-        const ScopedSelect penGuard(bufferDc.get(), GetStockObject(NULL_PEN));
+        const GdiPtr ringPen{selected ? CreatePen(PS_SOLID, 1, palette.focusRing) : nullptr};
+        const ScopedSelect penGuard(bufferDc.get(),
+                                    ringPen ? ringPen.get() : GetStockObject(NULL_PEN));
         const ScopedSelect brushGuard(bufferDc.get(), highlight.get());
         RoundRect(bufferDc.get(), item.left, item.top, item.right + 1, item.bottom + 1, itemCorner,
                   itemCorner);
       }
     }
-    SetTextColor(bufferDc.get(), selected ? palette.accentText : palette.textPrimary);
-    RECT textRect{.left = item.left + textPad,
+    // Number badge at the left (muted chip; on the selected row the
+    // chip disappears and the number takes the selected text colour).
+    const int badgeTop = item.top + (static_cast<int>(item.bottom - item.top) - badgeHeight) / 2;
+    RECT badge{.left = item.left + textPad,
+               .top = badgeTop,
+               .right = item.left + textPad + badgeWidth,
+               .bottom = badgeTop + badgeHeight};
+    if (!selected) {
+      if (const GdiPtr chip{
+              CreateSolidBrush(hovered ? palette.surfaceActive : palette.surfaceBg)}) {
+        const ScopedSelect penGuard(bufferDc.get(), GetStockObject(NULL_PEN));
+        const ScopedSelect brushGuard(bufferDc.get(), chip.get());
+        const int chipCorner = Scale(design::kRadiusSm, dpi_) * 2;
+        RoundRect(bufferDc.get(), badge.left, badge.top, badge.right + 1, badge.bottom + 1,
+                  chipCorner, chipCorner);
+      }
+    }
+    SetTextColor(bufferDc.get(), selected ? palette.selectedText : palette.textSecondary);
+    const std::wstring number = std::to_wstring(i + 1);
+    DrawTextW(bufferDc.get(), number.c_str(), -1, &badge,
+              DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    SetTextColor(bufferDc.get(), selected ? palette.selectedText : palette.textPrimary);
+    RECT textRect{.left = badge.right + numberGap,
                   .top = item.top,
                   .right = item.right - textPad,
                   .bottom = item.bottom};
-    const std::wstring label = LabelFor(i, entries_[i]);
-    DrawTextW(bufferDc.get(), label.c_str(), -1, &textRect,
+    DrawTextW(bufferDc.get(), entries_[i].c_str(), -1, &textRect,
               DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
   }
 
@@ -712,6 +862,12 @@ LRESULT CandidateWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, L
   case WM_PAINT:
     Paint(hwnd);
     return 0;
+  case WM_TIMER:
+    if (wParam == kAnimTimerId) {
+      StepShowAnimation();
+      return 0;
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
   case WM_ERASEBKGND:
     return 1;
   case WM_MOUSEACTIVATE:

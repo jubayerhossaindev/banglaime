@@ -26,16 +26,12 @@ using suborno::engine::TypingStyle;
 // menu and the icon can never drift apart.
 struct LayoutEntry {
   UINT menuId = 0;
-  LayoutId layout = LayoutId::BornoPhonetic;
+  LayoutId layout = LayoutId::AvroPhonetic;
   const wchar_t *label = nullptr;
   UINT iconResource = 0;
 };
 
-constexpr std::array<LayoutEntry, 5> kLayouts{{
-    {.menuId = MENU_ITEM_LAYOUT_BORNO,
-     .layout = LayoutId::BornoPhonetic,
-     .label = L"Borno Phonetic",
-     .iconResource = IDI_ICON_BORNO},
+constexpr std::array<LayoutEntry, 4> kLayouts{{
     {.menuId = MENU_ITEM_LAYOUT_AVRO,
      .layout = LayoutId::AvroPhonetic,
      .label = L"Avro Phonetic",

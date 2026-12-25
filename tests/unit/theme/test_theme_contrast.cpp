@@ -102,14 +102,33 @@ std::vector<std::vector<Rgb>> ParsePalettes(const std::string &text) {
 
 } // namespace
 
-SUBORNO_TEST(ThemeContrast, AccentTextMeetsWcagAaInEveryTheme) {
+SUBORNO_TEST(ThemeContrast, EveryThemeMeetsWcagAa) {
+  // Design system 2026-12-25: exactly three themes (Light, Dark,
+  // Green). Every text/background pair a user reads must meet WCAG AA
+  // for normal text (>= 4.5:1), not only the accent pair.
   const auto palettes = ParsePalettes(ReadThemeHeader());
-  EXPECT_EQ(palettes.size(), std::size_t{10});
+  EXPECT_EQ(palettes.size(), std::size_t{3});
   for (const auto &palette : palettes) {
-    // 17 original tokens + surfaceDisabled + textDisabled.
-    EXPECT_EQ(palette.size(), std::size_t{19});
+    EXPECT_EQ(palette.size(), std::size_t{29});
+    const Rgb &windowBg = palette[0];
+    const Rgb &cardBg = palette[1];
     const Rgb &accent = palette[5];
     const Rgb &accentText = palette[6];
+    const Rgb &textPrimary = palette[9];
+    const Rgb &textSecondary = palette[10];
+    const Rgb &danger = palette[21];
+    const Rgb &keyBg = palette[22];
+    const Rgb &keyText = palette[24];
+    const Rgb &keySubText = palette[25];
+    const Rgb &selectedBg = palette[26];
+    const Rgb &selectedText = palette[27];
     EXPECT_TRUE(ContrastRatio(accent, accentText) >= 4.5);
+    EXPECT_TRUE(ContrastRatio(textPrimary, windowBg) >= 4.5);
+    EXPECT_TRUE(ContrastRatio(textPrimary, cardBg) >= 4.5);
+    EXPECT_TRUE(ContrastRatio(textSecondary, cardBg) >= 4.5);
+    EXPECT_TRUE(ContrastRatio(danger, cardBg) >= 4.5);
+    EXPECT_TRUE(ContrastRatio(keyText, keyBg) >= 4.5);
+    EXPECT_TRUE(ContrastRatio(keySubText, keyBg) >= 4.5);
+    EXPECT_TRUE(ContrastRatio(selectedText, selectedBg) >= 4.5);
   }
 }

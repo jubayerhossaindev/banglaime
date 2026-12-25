@@ -468,9 +468,9 @@ void AboutWindow::OnPaint(HWND hwnd) {
     InflateRect(&xr, -s(10), -s(10));
     draw::DrawCrossIcon(hdc, xr, pal.textSecondary);
 
-    // Shield emblem + Title & Version block matching Screenshot 19
-    RECT shieldRc{.left = s(40), .top = s(74), .right = s(100), .bottom = s(142)};
-    draw::DrawShieldBornoBadge(hdc, shieldRc, pal.accent, true);
+    // Suborno logo (red/green স circle) + Title & Version block
+    RECT logoRc{.left = s(40), .top = s(74), .right = s(100), .bottom = s(142)};
+    draw::DrawSubornoLogo(hdc, logoRc, true, pal);
 
     SelectObject(hdc, fontBig_);
     SetTextColor(hdc, pal.textPrimary);

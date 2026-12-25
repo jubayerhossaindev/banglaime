@@ -716,24 +716,20 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
       HDC hdc = bp.Dc();
       const auto &pal = st.pal;
 
-      HBRUSH bgBr = CreateSolidBrush(pal.windowBg);
-      FillRect(hdc, &rc, bgBr);
-      DeleteObject(bgBr);
-
-      HPEN borderPen = CreatePen(PS_SOLID, 1, pal.border);
-      HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, borderPen));
-      HBRUSH oldBr = static_cast<HBRUSH>(SelectObject(hdc, GetStockObject(NULL_BRUSH)));
-      Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
-      SelectObject(hdc, oldPen);
-      SelectObject(hdc, oldBr);
-      DeleteObject(borderPen);
+      // Design system: card surface with a rounded outline drawn on
+      // the square window (no window region, as before), same menu
+      // structure as before.
+      SetDCBrushColor(hdc, pal.cardBg);
+      FillRect(hdc, &rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+      draw::FillRoundRect(hdc, rc, draw::DpiScale(suborno::tsf::design::kRadiusMd, st.dpi),
+                          pal.cardBg, pal.border, 1);
 
       SetBkMode(hdc, TRANSPARENT);
       HFONT oldF = static_cast<HFONT>(SelectObject(hdc, st.font));
 
       const int gutterW = draw::DpiScale(28, st.dpi);
       const int arrowW = draw::DpiScale(20, st.dpi);
-      const int rItem = draw::DpiScale(4, st.dpi);
+      const int rItem = draw::DpiScale(suborno::tsf::design::kRadiusSm, st.dpi);
 
       for (size_t i = 0; i < lvl->items->size(); ++i) {
         const auto &item = (*lvl->items)[i];
@@ -753,12 +749,17 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         }
 
         const bool hovered = (static_cast<int>(i) == lvl->hoveredIdx);
+        if ((item.checked || item.radio) && !hovered) {
+          // Selected layout/theme row: soft surface tint, green tick.
+          draw::FillRoundRect(hdc, ir, rItem, pal.surfaceBg, pal.surfaceBg, 0);
+        }
         if (hovered) {
           draw::FillRoundRect(hdc, ir, rItem, pal.surfaceHover, pal.surfaceHover, 0);
           // Keyboard focus ring (BUG-008): accent outline so the focused
           // row is distinguishable from a merely hovered one.
           if (st.keyboardNav && !st.levels.empty() && st.levels.back().get() == lvl) {
-            HPEN ringPen = CreatePen(PS_SOLID, std::max(1, draw::DpiScale(2, st.dpi)), pal.accent);
+            HPEN ringPen =
+                CreatePen(PS_SOLID, std::max(1, draw::DpiScale(2, st.dpi)), pal.focusRing);
             HPEN oldRingPen = static_cast<HPEN>(SelectObject(hdc, ringPen));
             HBRUSH oldRingBr = static_cast<HBRUSH>(SelectObject(hdc, GetStockObject(NULL_BRUSH)));
             RoundRect(hdc, ir.left, ir.top, ir.right, ir.bottom, rItem * 2, rItem * 2);
@@ -780,7 +781,7 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             const int cx = (gRc.left + gRc.right) / 2;
             const int cy = (gRc.top + gRc.bottom) / 2;
             const int rad = std::max(3, draw::DpiScale(3, st.dpi));
-            HBRUSH dotBr = CreateSolidBrush(pal.textPrimary);
+            HBRUSH dotBr = CreateSolidBrush(pal.accent);
             HBRUSH oBr = static_cast<HBRUSH>(SelectObject(hdc, dotBr));
             HPEN oPn = static_cast<HPEN>(SelectObject(hdc, GetStockObject(NULL_PEN)));
             Ellipse(hdc, cx - rad, cy - rad, cx + rad + 1, cy + rad + 1);
@@ -788,7 +789,7 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             SelectObject(hdc, oPn);
             DeleteObject(dotBr);
           } else {
-            draw::DrawCheckmark(hdc, gRc, pal.textPrimary);
+            draw::DrawCheckmark(hdc, gRc, pal.accent);
           }
         }
 

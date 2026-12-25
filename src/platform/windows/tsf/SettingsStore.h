@@ -136,8 +136,16 @@ constexpr bool ExternalLayoutModeMatchesMemory(bool layoutExists, std::uint32_t 
                                                suborno::engine::LayoutId memoryLayout,
                                                bool memoryImeEnabled) noexcept {
   const suborno::engine::SettingsState defaults{};
-  const bool layoutMatches = layoutExists ? layoutValue == static_cast<std::uint32_t>(memoryLayout)
-                                          : memoryLayout == defaults.currentLayout;
+  // A saved Borno value (1, no longer offered) migrates to Avro in
+  // ClampSettings; treat the raw value as matching migrated Avro memory
+  // so the per-keystroke fast path does not fall back to a full Load
+  // until some other field change rewrites the registry value.
+  const bool layoutMatches =
+      layoutExists
+          ? (layoutValue == static_cast<std::uint32_t>(memoryLayout) ||
+             (layoutValue == static_cast<std::uint32_t>(suborno::engine::LayoutId::BornoPhonetic) &&
+              memoryLayout == suborno::engine::LayoutId::AvroPhonetic))
+          : memoryLayout == defaults.currentLayout;
   const bool modeMatches =
       modeExists ? (modeValue != 0U) == memoryImeEnabled : memoryImeEnabled == defaults.imeEnabled;
   return layoutMatches && modeMatches;
