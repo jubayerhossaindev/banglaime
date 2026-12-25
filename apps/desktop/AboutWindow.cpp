@@ -475,12 +475,17 @@ void AboutWindow::OnPaint(HWND hwnd) {
     SelectObject(hdc, fontBig_);
     SetTextColor(hdc, pal.textPrimary);
     RECT nameRc{.left = s(124), .top = s(72), .right = width_ - s(24), .bottom = s(110)};
-    DrawTextW(hdc, L"Suborno", -1, &nameRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, L"\u09b8\u09c1\u09ac\u09b0\u09cd\u09a3", -1, &nameRc,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdc, fontBody_);
     RECT infoRc{.left = s(124), .top = s(114), .right = width_ - s(24), .bottom = s(184)};
-    DrawTextW(hdc, L"A FREE Bangla IME\nVersion " SUBORNO_VERSION_SHORT L"\nFREE (GNU GPL v3.0+)",
-              -1, &infoRc, DT_LEFT | DT_NOPREFIX);
+    DrawTextW(
+        hdc,
+        L"\u09ad\u09be\u09b7\u09be \u0986\u09ae\u09be\u09b0 \u0985\u09a7\u09bf\u0995\u09be\u09b0, "
+        L"\u09b2\u09c7\u0996\u09be \u0986\u09ae\u09be\u09b0 "
+        L"\u09b6\u0995\u09cd\u09a4\u09bf\nVersion " SUBORNO_VERSION_SHORT L"\nFREE (GNU GPL v3.0+)",
+        -1, &infoRc, DT_LEFT | DT_NOPREFIX);
 
     // Clean infinity emblem + Open-source attribution matching Screenshot 19
     const int midY = s(228);
@@ -505,8 +510,7 @@ void AboutWindow::OnPaint(HWND hwnd) {
     RECT copyRc{.left = s(20), .top = s(262), .right = width_ - s(20), .bottom = s(310)};
     if (checkedUpdates_) {
       SetTextColor(hdc, pal.accent);
-      DrawTextW(hdc, L"Up to date — Suborno IME v" SUBORNO_VERSION_SHORT L" (Offline local build)",
-                -1, &copyRc, DT_CENTER | DT_SINGLELINE);
+      DrawTextW(hdc, L"Update check Settings theke korun", -1, &copyRc, DT_CENTER | DT_SINGLELINE);
     } else {
       DrawTextW(hdc,
                 L"GNU GPL v3.0 or later  •  Open Source Software\nDerived from BornoTSF, "
@@ -517,11 +521,11 @@ void AboutWindow::OnPaint(HWND hwnd) {
     // Bottom buttons: License (GPLv3) and Open Source Licenses
     SelectObject(hdc, fontBody_);
     SetTextColor(hdc, pal.textPrimary);
-    draw::FillRoundRect(hdc, rcLicenseBtn_, s(6),
+    draw::FillRoundRect(hdc, rcLicenseBtn_, s(18),
                         (hoverId_ == 3) ? pal.surfaceHover : pal.surfaceBg, pal.border, 1);
     DrawTextW(hdc, L"License (GPLv3)", -1, &rcLicenseBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-    draw::FillRoundRect(hdc, rcOssBtn_, s(6), (hoverId_ == 4) ? pal.surfaceHover : pal.surfaceBg,
+    draw::FillRoundRect(hdc, rcOssBtn_, s(18), (hoverId_ == 4) ? pal.surfaceHover : pal.surfaceBg,
                         pal.border, 1);
     DrawTextW(hdc, L"Open Source Licenses", -1, &rcOssBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 

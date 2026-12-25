@@ -209,6 +209,8 @@ MenuLevel *CreateMenuLevel(MenuState &st, const std::vector<ThemedMenuItem> &ite
                               lvl->height, nullptr, nullptr, st.hInst, lvl.get());
   if (!lvl->hwnd)
     return nullptr;
+  draw::ApplyRoundedWindowRegion(lvl->hwnd,
+                                 draw::DpiScale(suborno::tsf::design::kRadiusMd, st.dpi));
 
   ShowWindow(lvl->hwnd, lvl->depth == 0 ? SW_SHOW : SW_SHOWNOACTIVATE);
   UpdateWindow(lvl->hwnd);
@@ -434,7 +436,7 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
           element.toggleable = item.checkable && !item.radio;
           element.toggleState = item.checked;
           element.selectable = item.radio;
-          element.isSelected = item.radio && item.checked;
+          element.isSelected = item.radio;
           element.expandable = !item.children.empty();
           // A submenu is expanded only while the next menu level actually
           // shows this item's children (same identity check as
@@ -716,9 +718,8 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
       HDC hdc = bp.Dc();
       const auto &pal = st.pal;
 
-      // Design system: card surface with a rounded outline drawn on
-      // the square window (no window region, as before), same menu
-      // structure as before.
+      // Design system: card surface, rounded window region applied at
+      // creation, same menu structure as before.
       SetDCBrushColor(hdc, pal.cardBg);
       FillRect(hdc, &rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
       draw::FillRoundRect(hdc, rc, draw::DpiScale(suborno::tsf::design::kRadiusMd, st.dpi),
@@ -777,18 +778,7 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
           if (!hovered) {
             draw::FillRoundRect(hdc, gRc, rItem, pal.surfaceBg, pal.surfaceBg, 0);
           }
-          if (item.radio) {
-            const int cx = (gRc.left + gRc.right) / 2;
-            const int cy = (gRc.top + gRc.bottom) / 2;
-            const int rad = std::max(3, draw::DpiScale(3, st.dpi));
-            HBRUSH dotBr = CreateSolidBrush(pal.accent);
-            HBRUSH oBr = static_cast<HBRUSH>(SelectObject(hdc, dotBr));
-            HPEN oPn = static_cast<HPEN>(SelectObject(hdc, GetStockObject(NULL_PEN)));
-            Ellipse(hdc, cx - rad, cy - rad, cx + rad + 1, cy + rad + 1);
-            SelectObject(hdc, oBr);
-            SelectObject(hdc, oPn);
-            DeleteObject(dotBr);
-          } else {
+          {
             draw::DrawCheckmark(hdc, gRc, pal.accent);
           }
         }

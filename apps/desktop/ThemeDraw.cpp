@@ -66,7 +66,7 @@ void ApplyRoundedWindowRegion(HWND hwnd, int radiusPx) {
   const int h = rc.bottom - rc.top;
   if (w <= 0 || h <= 0)
     return;
-  HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radiusPx, radiusPx);
+  HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radiusPx * 2, radiusPx * 2);
   SetWindowRgn(hwnd, rgn, TRUE);
 }
 
@@ -268,7 +268,7 @@ void FillRoundRect(HDC hdc, const RECT &rc, int radiusPx, COLORREF fillCol, COLO
   HPEN pen = (borderWidth > 0) ? CreatePen(PS_SOLID, borderWidth, borderCol)
                                : static_cast<HPEN>(GetStockObject(NULL_PEN));
   HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, pen));
-  RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, radiusPx, radiusPx);
+  RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, radiusPx * 2, radiusPx * 2);
   SelectObject(hdc, oldBr);
   SelectObject(hdc, oldPen);
   DeleteObject(br);
@@ -310,7 +310,7 @@ void DrawSubornoLogo(HDC hdc, const RECT &rc, bool active, const suborno::tsf::T
   // Small sizes: one solid green circle. Larger: red left half,
   // green right half, split by clipping the ellipse to each half so
   // the seam is exactly vertical.
-  if (h <= 28) {
+  if (h <= 16) {
     HBRUSH br = CreateSolidBrush(green);
     HBRUSH oldBr = static_cast<HBRUSH>(SelectObject(hdc, br));
     HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, GetStockObject(NULL_PEN)));

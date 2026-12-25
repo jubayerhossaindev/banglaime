@@ -1246,7 +1246,7 @@ void SettingsWindow::OnPaint(HWND hwnd) {
                               ? pal.focusRing
                           : primary ? pal.accent
                                     : pal.border;
-      draw::FillRoundRect(hdc, it->rc, s(8), bg, bd, 1);
+      draw::FillRoundRect(hdc, it->rc, s(18), bg, bd, 1);
       SetTextColor(hdc, primary ? pal.accentText : pal.textPrimary);
       RECT tr = it->rc;
       DrawTextW(hdc, label, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
