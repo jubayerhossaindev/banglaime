@@ -440,7 +440,7 @@ SettingsState ReadSettingsState(const RegKey &key) {
   }
 
   // Interface tab
-  if (key.QueryDword(L"Theme", dw) == ERROR_SUCCESS && dw <= 9U) {
+  if (key.QueryDword(L"Theme", dw) == ERROR_SUCCESS && dw <= 10U) {
     st.theme = static_cast<ThemeId>(dw);
   }
   readBool(L"ShowCandidateWindow", st.showCandidateWindow);
@@ -472,6 +472,28 @@ SettingsState ReadSettingsState(const RegKey &key) {
   readBool(L"ChangeLocaleToBnBD", st.changeLocaleToBnBD);
   readBool(L"IgnoreCapsLock", st.ignoreCapsLock);
   readBool(L"SelectCandidateWithNumbers", st.selectCandidateWithNumbers);
+  if (key.QueryDword(L"DefaultLayout", dw) == ERROR_SUCCESS) {
+    switch (dw) {
+    case 2:
+      st.defaultLayout = LayoutId::Khipro;
+      break;
+    case 3:
+      st.defaultLayout = LayoutId::AvroPhonetic;
+      break;
+    case 5:
+      st.defaultLayout = LayoutId::National;
+      break;
+    case 6:
+      st.defaultLayout = LayoutId::Probhat;
+      break;
+    default:
+      break;
+    }
+  }
+  readInt(L"CandidateCount", st.candidateCount);
+  readInt(L"OskSizePercent", st.oskSizePercent);
+  readBool(L"LargeText", st.largeText);
+  readBool(L"ReduceAnimation", st.reduceAnimation);
 
   ClampSettings(st);
   return st;
@@ -742,6 +764,11 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
       {.name = L"ChangeLocaleToBnBD", .value = state.changeLocaleToBnBD ? 1u : 0u},
       {.name = L"IgnoreCapsLock", .value = state.ignoreCapsLock ? 1u : 0u},
       {.name = L"SelectCandidateWithNumbers", .value = state.selectCandidateWithNumbers ? 1u : 0u},
+      {.name = L"DefaultLayout", .value = static_cast<DWORD>(state.defaultLayout)},
+      {.name = L"CandidateCount", .value = static_cast<DWORD>(state.candidateCount)},
+      {.name = L"OskSizePercent", .value = static_cast<DWORD>(state.oskSizePercent)},
+      {.name = L"LargeText", .value = state.largeText ? 1u : 0u},
+      {.name = L"ReduceAnimation", .value = state.reduceAnimation ? 1u : 0u},
   };
 
   bool oddRevisionPublished = false;

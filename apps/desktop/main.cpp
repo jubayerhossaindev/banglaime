@@ -218,6 +218,9 @@ public:
         suborno::engine::ResolveStartAsImeEnabled(settings_.startAs, settings_.imeEnabled);
     const bool startModeChanged = settings_.imeEnabled != startBangla;
     settings_.imeEnabled = startBangla;
+    if (!settings_.rememberLastLayout) {
+      settings_.currentLayout = settings_.defaultLayout;
+    }
     // Seed/repair SettingsRevision on every normal startup, not only on
     // the installer's --provision-input path or when the mode changed:
     // a missing revision (fresh/legacy) or an odd one (crashed writer)
@@ -625,6 +628,10 @@ public:
   void ClearCandidateChoices() override {
     SettingsStore::ClearCandidateChoices();
     SettingsStore::NotifySettingsChanged();
+  }
+
+  void ShowWelcomeAgain() override {
+    ShowWelcome();
   }
 
   void ShowSettings() override {

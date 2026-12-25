@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
 
+#include "SettingsTransfer.h"
 #include "Types.h"
 #include "test_framework.h"
 
@@ -240,4 +241,51 @@ SUBORNO_TEST(SettingsPersistence, StartAsLastStateMeansLastState) {
   // Unknown value from a newer build keeps the last state.
   EXPECT_FALSE(ResolveStartAsImeEnabled(InvalidEnum<StartAsMode>(99), false));
   EXPECT_TRUE(ResolveStartAsImeEnabled(InvalidEnum<StartAsMode>(99), true));
+}
+
+SUBORNO_TEST(SettingsPersistence, MvpSettingsClampToOfferedValues) {
+  SettingsState st;
+  st.defaultLayout = LayoutId::BornoPhonetic;
+  st.candidateCount = 7;
+  st.oskSizePercent = 500;
+  ClampSettings(st);
+  EXPECT_EQ(st.defaultLayout, LayoutId::AvroPhonetic);
+  EXPECT_EQ(st.candidateCount, 6);
+  EXPECT_EQ(st.oskSizePercent, 150);
+
+  st.defaultLayout = LayoutId::Probhat;
+  st.candidateCount = 9;
+  st.oskSizePercent = 40;
+  ClampSettings(st);
+  EXPECT_EQ(st.defaultLayout, LayoutId::Probhat);
+  EXPECT_EQ(st.candidateCount, 9);
+  EXPECT_EQ(st.oskSizePercent, 75);
+}
+
+SUBORNO_TEST(SettingsPersistence, ExportImportRoundTripAndRejectsBadFiles) {
+  SettingsState st;
+  st.currentLayout = LayoutId::Khipro;
+  st.defaultLayout = LayoutId::Probhat;
+  st.theme = ThemeId::Green;
+  st.candidateCount = 9;
+  st.oskSizePercent = 125;
+  st.largeText = true;
+  st.reduceAnimation = true;
+  st.suggestionCandidates = false;
+  st.phoneticAutoCorrect = false;
+  const auto importedOpt = ImportSettingsText(ExportSettingsText(st));
+  EXPECT_TRUE(importedOpt.has_value());
+  const SettingsState imported = importedOpt.value_or(SettingsState{});
+  EXPECT_EQ(imported.currentLayout, LayoutId::Khipro);
+  EXPECT_EQ(imported.defaultLayout, LayoutId::Probhat);
+  EXPECT_EQ(imported.theme, ThemeId::Green);
+  EXPECT_EQ(imported.candidateCount, 9);
+  EXPECT_EQ(imported.oskSizePercent, 125);
+  EXPECT_TRUE(imported.largeText);
+  EXPECT_TRUE(imported.reduceAnimation);
+  EXPECT_FALSE(imported.suggestionCandidates);
+  EXPECT_FALSE(imported.phoneticAutoCorrect);
+  EXPECT_FALSE(ImportSettingsText("not a settings file").has_value());
+  EXPECT_FALSE(ImportSettingsText("suborno-settings\t1\ntheme=999\n").has_value());
+  EXPECT_FALSE(ImportSettingsText("suborno-settings\t1\ncurrentLayout=4\n").has_value());
 }

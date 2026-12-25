@@ -28,9 +28,10 @@ namespace suborno::engine {
 
 class ImeEngine {
 public:
-  // Hard cap on the candidate list. Number keys 1-6 select from it, so
-  // every shown candidate stays reachable from the keyboard.
-  static constexpr size_t kMaxCandidates = 6;
+  // Hard cap on the candidate list. The user chooses 6 or 9 in
+  // Settings; number keys 1-9 select, so every shown candidate stays
+  // reachable from the keyboard.
+  static constexpr size_t kMaxCandidates = 9;
 
   ImeEngine();
   ~ImeEngine();

@@ -684,7 +684,7 @@ SUBORNO_TEST(ImeEngine, DictionaryPrefixCandidatesRankingCapAndRawLast) {
   }
   const auto cands = ime.BuildCandidates();
   // Exact conversion first, dictionary prefix completions next, raw last.
-  EXPECT_EQ(cands.size(), ImeEngine::kMaxCandidates);
+  EXPECT_EQ(cands.size(), std::size_t{6}); // default candidateCount
   EXPECT_EQ(cands[0], ime.ConvertString("wi", true));
   // Own-authored list (docs/AUTOCORRECT_WORDLIST.md): "wi" completions
   // are win/wifi/windows/wikipedia, shortest first.
@@ -719,7 +719,7 @@ SUBORNO_TEST(ImeEngine, LearntChoiceOutranksPrefixCandidates) {
     ime.ProcessChar(c);
   }
   const auto cands = ime.BuildCandidates();
-  EXPECT_EQ(cands.size(), ImeEngine::kMaxCandidates);
+  EXPECT_EQ(cands.size(), std::size_t{6}); // default candidateCount
   EXPECT_EQ(cands[0], "শেখা-পছন্দ");
   EXPECT_EQ(cands.back(), "wi");
 }

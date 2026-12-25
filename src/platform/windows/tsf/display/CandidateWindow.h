@@ -124,6 +124,7 @@ private:
   bool followPointer_ = true;
   bool enabled_ = true;
   bool sliding_ = true;
+  bool largeText_ = false;
   bool animPending_ = false;
   bool animating_ = false;
   unsigned long long animStartTick_ = 0;

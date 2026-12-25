@@ -25,6 +25,8 @@ All notable changes to **Suborno IME** are documented in this file.
 
 ### Added
 
+- MVP Settings: Help tab with Bug Report (copyable report, no typed text, no repository link), Contact, Help/keymap, Privacy and About; Suggestion and Autocorrect toggles; candidate count 6 or 9; learnt words view/clear in Settings; settings reset and plain-text export/import; default layout; Top Bar show/hide; on-screen keyboard size 75-150%; Large Text and Reduce Animation; Welcome again.
+
 - Added pinned upstream differential tests for Avro Phonetic and Khipro, including a broad Khipro one-, two- and three-key input space.
 - Added native Windows verification for all five TSF profile GUIDs under the existing English (US) language identity (LANGID 0x0409).
 - Added physical Top Bar click-to-typing coverage for Borno, Avro, Khipro, National and Probhat across the desktop application matrix.

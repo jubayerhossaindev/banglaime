@@ -21,7 +21,7 @@ namespace suborno::tsf {
 namespace {
 
 // Number keys 1..6 pick an entry, so the list never shows more.
-constexpr size_t kMaxEntries = 6;
+constexpr size_t kMaxEntries = 9;
 constexpr wchar_t kClassBaseName[] = L"SubornoIMECandidateWindow";
 
 // Versioned, refcounted registration: a fixed name would survive a DLL
@@ -247,14 +247,16 @@ CandidateWindow &CandidateWindow::GetInstance() {
 }
 
 void CandidateWindow::ApplySettings(const suborno::engine::SettingsState &settings) {
-  const bool fontChoiceChanged = osFont_ != settings.useOsDefaultBanglaFont;
+  const bool fontChoiceChanged =
+      osFont_ != settings.useOsDefaultBanglaFont || largeText_ != settings.largeText;
   theme_ = settings.theme;
   orientation_ = settings.orientation;
   fixedHeight_ = settings.fixedHeight;
   osFont_ = settings.useOsDefaultBanglaFont;
   followPointer_ = settings.followMousePointer;
   enabled_ = settings.showCandidateWindow;
-  sliding_ = settings.enableSlidingEffect;
+  sliding_ = settings.enableSlidingEffect && !settings.reduceAnimation;
+  largeText_ = settings.largeText;
   if (!sliding_ && (animating_ || animPending_)) {
     FinishAnimation(true);
   }
@@ -357,8 +359,8 @@ void CandidateWindow::RebuildFont() {
     DeleteObject(font_);
     font_ = nullptr;
   }
-  // 11 pt at the current DPI.
-  const int height = -MulDiv(11, static_cast<int>(dpi_), 72);
+  // 11 pt at the current DPI; Large Text raises it to 14 pt.
+  const int height = -MulDiv(largeText_ ? 14 : 11, static_cast<int>(dpi_), 72);
   font_ = CreateFontW(height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                       DEFAULT_PITCH | FF_DONTCARE, osFont_ ? BanglaCandidateFace() : L"Segoe UI");

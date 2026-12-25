@@ -20,7 +20,7 @@
 
 namespace suborno::tsf {
 
-// Settings persist as 31 separate registry values, so a plain sequential
+// Settings persist as 36 separate registry values, so a plain sequential
 // Load/Save pair has two cross-process hazards:
 //
 //  1. Torn read: a Load running while another process Saves can observe a
@@ -78,7 +78,9 @@ inline constexpr auto kSettingsStateFields = std::make_tuple(
     &SettingsState::idleTimeSeconds, &SettingsState::layoutShortcut,
     &SettingsState::disableEncodingShortcut, &SettingsState::mapNumpadToBanglaNumbers,
     &SettingsState::changeLocaleToBnBD, &SettingsState::ignoreCapsLock,
-    &SettingsState::selectCandidateWithNumbers);
+    &SettingsState::selectCandidateWithNumbers, &SettingsState::defaultLayout,
+    &SettingsState::candidateCount, &SettingsState::oskSizePercent, &SettingsState::largeText,
+    &SettingsState::reduceAnimation);
 
 using SettingsRevision = std::uint32_t;
 

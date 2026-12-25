@@ -484,6 +484,7 @@ RECT OskWindow::FittedRect(const RECT &workArea, int x, int y) {
 
 void OskWindow::Show() {
   settings_ = suborno::tsf::SettingsStore::Load();
+  desiredScalePercent_ = settings_.oskSizePercent;
   const std::wstring dictPath =
       suborno::tsf::ResolveAssetPath(hInst_, L"dictionaries\\autocorrect.sbd");
   if (!dictPath.empty()) {
@@ -596,8 +597,14 @@ void OskWindow::Destroy() {
 
 void OskWindow::UpdateFromSettings(const suborno::engine::SettingsState &st) {
   settings_ = st;
+  desiredScalePercent_ = st.oskSizePercent;
   previewEngine_.SetSettings(st);
   if (hwnd_ && IsWindowVisible(hwnd_)) {
+    RECT current{};
+    GetWindowRect(hwnd_, &current);
+    const RECT rc = FittedRect(draw::MonitorWorkAreaForRect(current), current.left, current.top);
+    SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
+    draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(8, dpi_));
     InvalidateRect(hwnd_, nullptr, FALSE);
   }
 }
@@ -787,10 +794,18 @@ void OskWindow::RestorePreviousFocus() {
 bool OskWindow::ActivateId(int id, bool fromKeyboard) {
   switch (id) {
   case 1:
-    desiredScalePercent_ = std::max(85, desiredScalePercent_ - 15);
+    desiredScalePercent_ = desiredScalePercent_ > 130   ? 130
+                           : desiredScalePercent_ > 115 ? 115
+                           : desiredScalePercent_ > 100 ? 100
+                           : desiredScalePercent_ > 90  ? 90
+                                                        : 75;
     break;
   case 2:
-    desiredScalePercent_ = std::min(130, desiredScalePercent_ + 15);
+    desiredScalePercent_ = desiredScalePercent_ < 90    ? 90
+                           : desiredScalePercent_ < 100 ? 100
+                           : desiredScalePercent_ < 115 ? 115
+                           : desiredScalePercent_ < 130 ? 130
+                                                        : 150;
     break;
   case 3:
     if (fromKeyboard && GetFocus() == hwnd_) {
@@ -812,6 +827,12 @@ bool OskWindow::ActivateId(int id, bool fromKeyboard) {
     break;
   }
   if (id == 1 || id == 2) {
+    settings_.oskSizePercent = desiredScalePercent_;
+    auto persisted = suborno::tsf::SettingsStore::Load();
+    persisted.oskSizePercent = desiredScalePercent_;
+    if (suborno::tsf::SettingsStore::Save(persisted)) {
+      suborno::tsf::SettingsStore::NotifySettingsChanged();
+    }
     scalePercent_ = desiredScalePercent_;
     RebuildFonts();
     RebuildLayout();
