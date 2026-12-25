@@ -39,6 +39,7 @@ public static class CandidateProbeNative {
   [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint key, out byte alpha, out uint flags);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint flags);
+  [DllImport("oleacc.dll")] public static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint objectId, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object accessible);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 }
 '@
@@ -161,6 +162,23 @@ function Assert-CandidateShape([IntPtr]$Candidate, [string]$Where) {
       [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
       [System.Windows.Automation.ControlType]::ListItem))
   Write-Host "[$Where] UIA list items: $($items.Count)"
+  $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+    [System.Windows.Automation.Condition]::TrueCondition)
+  Write-Host "[$Where] UIA descendants: $($all.Count) root='$($root.Current.Name)' type=$($root.Current.ControlType.ProgrammaticName)"
+  for ($i = 0; $i -lt [Math]::Min($all.Count, 20); $i++) {
+    Write-Host "[$Where] UIA node $($i + 1): '$($all[$i].Current.Name)' $($all[$i].Current.ControlType.ProgrammaticName)"
+  }
+  $iid = [Guid]'618736E0-3C3D-11CF-810C-00AA00389B71'
+  $msaa = $null
+  $hr = [CandidateProbeNative]::AccessibleObjectFromWindow($Candidate, 0xFFFFFFFC, [ref]$iid, [ref]$msaa)
+  if ($hr -eq 0 -and $null -ne $msaa) {
+    Write-Host "[$Where] MSAA childCount=$($msaa.accChildCount) name='$($msaa.accName(0))' role=$($msaa.accRole(0))"
+    for ($i = 1; $i -le $msaa.accChildCount; $i++) {
+      Write-Host "[$Where] MSAA child ${i}: '$($msaa.accName($i))' role=$($msaa.accRole($i)) state=$($msaa.accState($i))"
+    }
+  } else {
+    Write-Host "[$Where] MSAA AccessibleObjectFromWindow hr=$hr"
+  }
   if ($items.Count -lt 2) { throw "[$Where] UIA exposes $($items.Count) candidate items, need >= 2 for vertical check." }
   $selected = 0
   $previousTop = $null; $firstLeft = $null

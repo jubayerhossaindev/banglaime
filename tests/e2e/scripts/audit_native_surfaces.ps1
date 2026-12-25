@@ -1038,6 +1038,11 @@ function Invoke-SettingsAudit($w){
  $s=Save-WindowShot $w "settings-general-mvp.png";Save-UIA $w "settings-general-mvp-uia.json"
  Assert-UIANames "settings-general-mvp-uia.json" @("Show Welcome Again","Reset Settings","Export Settings","Import Settings")
  Add-Result "SETTINGS-DATA-CONTROLS" "Settings welcome reset export import controls" "PASS" "Welcome/Reset/Export/Import controls exposed in UIA tree (actions themselves are covered by unit/contract tests)." 0 @($s)
+ # Retake the snapshot here: the learnt-words clear above is an
+ # intentional product action that bumps LearntChoicesRevision in the
+ # registry, so the audit-start snapshot would blame Cancel for it.
+ # Cancel must leave the key exactly as it is from this point.
+ $registryBeforeCancel=Get-SubornoRegistrySnapshot
  # Leave a provably non-reversible draft before Cancel: flip one toggle once,
  # pick a theme different from the persisted one and move the opacity slider
  # to the endpoint furthest from the persisted value. A Cancel that wrongly
