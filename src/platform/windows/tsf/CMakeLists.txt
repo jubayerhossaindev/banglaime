@@ -60,6 +60,7 @@ set(_tsf_link_libraries
     suborno_engine
     ole32
     oleaut32
+    oleacc
     user32
     gdi32
     shell32
