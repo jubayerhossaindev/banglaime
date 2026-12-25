@@ -964,7 +964,7 @@ private:
       T_NAT_TRAD,
       T_PROB_NORM,
       T_PROB_TRAD,
-      T_ENC_UNI,
+      T_ENGLISH,
       T_LAYOUT_EDITOR,
       T_SUGG_BAR,
       T_NEXT_WORD,
@@ -1006,11 +1006,8 @@ private:
                                                              isProb && isTrad),
                     }),
             }),
-        suborno::app::ThemedMenuItem::Submenu(
-            L"Encoding",
-            {
-                suborno::app::ThemedMenuItem::Action(T_ENC_UNI, L"Unicode", false, true),
-            }),
+        suborno::app::ThemedMenuItem::Action(T_ENGLISH, L"English", false, !settings_.imeEnabled,
+                                             suborno::app::ThemedMenuIcon::English),
         suborno::app::ThemedMenuItem::Action(T_LAYOUT_EDITOR, L"Keyboard Layout Editor"),
         suborno::app::ThemedMenuItem::Separator(),
         suborno::app::ThemedMenuItem::Submenu(
@@ -1058,6 +1055,11 @@ private:
       break;
     case T_PROB_TRAD:
       SetLayoutAndStyle(LayoutId::Probhat, TypingStyle::Traditional);
+      break;
+    case T_ENGLISH:
+      if (settings_.imeEnabled) {
+        ToggleImeEnabled();
+      }
       break;
     case T_LAYOUT_EDITOR:
       ShowLayoutEditor();

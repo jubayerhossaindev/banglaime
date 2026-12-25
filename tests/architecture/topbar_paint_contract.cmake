@@ -74,3 +74,56 @@ require_contains("${main_text}" "self->ShowTopbarNow();\n        self->PersistAn
                  "existing-host double-click/tray must paint before PersistAndSync")
 
 message(STATUS "Top Bar paint contract holds")
+
+# --- Top Bar + menu UI polish (2026-12-25, reference pill audit) ---
+file(READ "${SOURCE_ROOT}/apps/desktop/ThemedMenu.cpp" menu_text)
+
+# 6. The layout/tools/close menu had the same white-flash root cause
+#    as (1): WM_ERASEBKGND returned 1 without painting and the class
+#    has no brush, so the popup surface stayed default white until
+#    WM_PAINT. Erase must fill the theme card surface.
+require_contains("${menu_text}" "SetDCBrushColor(eraseDc, st.pal.cardBg)"
+                 "menu WM_ERASEBKGND must paint the theme cardBg, not return 1 blank")
+
+# 7. Menu rows need a pressed state (surfaceActive), not only hover:
+#    a click that only changes on button-up reads as unresponsive.
+require_contains("${menu_text}" "pressedIdx"
+                 "menu must track and paint a pressed row")
+require_contains("${menu_text}" "pal.surfaceActive"
+                 "menu pressed row must use the surfaceActive token")
+
+# 8. The close (X) menu must anchor to the close zone, right-aligned
+#    to the bar edge -- it previously anchored to zoneRects_[0] (the
+#    logo), so the exit menu opened under the wrong end of the bar.
+require_contains("${topbar_text}" "RECT r = zoneRects_[3];"
+                 "close menu must anchor to the close zone")
+
+# 9. RoundRect takes ellipse width/height, so the focus-ring radius
+#    must be doubled like FillRoundRect does; undoubled it drew a
+#    ring half as round as the hover fill it outlines.
+require_contains("${topbar_text}" "ringRadius * 2, ringRadius * 2"
+                 "Top Bar focus ring radius must be doubled for RoundRect")
+
+# 10. Zone insets are logical pixels and must DPI-scale, or the
+#     hover/focus spacing collapses at 150-200% scaling.
+require_contains("${topbar_text}" "const int inset = draw::DpiScale(2, dpi_);"
+                 "Top Bar zone inset must DPI-scale")
+
+# 11. Menu tick / chevron / close-cross strokes were fixed 1-2 px, so
+#     at 200% DPI they rendered hair-thin inside doubled rects.
+require_contains("${themedraw_text}" "CreatePen(PS_SOLID, std::max(2, s / 9), col)"
+                 "menu checkmark stroke must scale with its rect")
+
+# 12. Screenshot audit 2026-12-25: layout menu must match the
+#     reference -- brand header, keyboard icon per layout, English
+#     row, selected tick at the right edge, and no Encoding row.
+require_contains("${topbar_text}" "ThemedMenuItem::Header(L\"Suborno\")"
+                 "layout menu must start with the Suborno brand header")
+require_contains("${topbar_text}" "ThemedMenuIcon::Keyboard"
+                 "layout rows must carry the keyboard icon")
+require_contains("${topbar_text}" "CMD_ENGLISH, L\"English\""
+                 "layout menu must have an English row")
+require_absent("${topbar_text}" "L\"Encoding\""
+               "Encoding row is back in the Top Bar layout menu")
+require_contains("${menu_text}" "draw::DrawCheckmark(hdc, tRc, pal.accent)"
+                 "selected-row tick must draw at the right edge (tRc)")

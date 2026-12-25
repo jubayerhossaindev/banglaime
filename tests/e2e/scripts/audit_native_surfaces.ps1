@@ -1404,9 +1404,10 @@ function Invoke-LicenseAudit($w){
 }
 function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
  # BUG-017: submenu hover/switch/selection, outside-click dismissal and
- # keyboard submenu parity. Layout menu rows (TopbarWindow.cpp): 0 Avro,
- # 1 Khipro, 2 National (submenu), 3 Probhat (submenu),
- # 4 Encoding (submenu), 5 Keyboard Layout Editor. A submenu level is a
+ # keyboard submenu parity. Layout menu rows (TopbarWindow.cpp):
+ # 0 Suborno header (non-selectable), 1 Avro, 2 Khipro,
+ # 3 National (submenu), 4 Probhat (submenu), 5 English,
+ # 6 Keyboard Layout Editor. A submenu level is a
  # second SubornoThemedMenuPopup window; all waits poll that count.
  $processId=$script:CurrentProcess.Id
  $receiverWindow=[BanglaAuditNative]::WindowForHandle($notepadHwnd)
@@ -1414,7 +1415,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
   Invoke-DipClick $w 90 19
   $root=Wait-Menu $processId
   $null=Wait-MenuCount $processId 1
-  $nationalPoint=Get-MenuRowPoint $root 2
+  $nationalPoint=Get-MenuRowPoint $root 3
   [BanglaAuditNative]::Move($nationalPoint.x,$nationalPoint.y)
   $menus=@(Wait-MenuCount $processId 2)
   $submenu=@($menus|Where-Object{$_.Hwnd -ne $root.Hwnd})[0]
@@ -1423,7 +1424,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
    throw "National submenu escaped the virtual screen: $($submenu.Left),$($submenu.Top)-$($submenu.Right),$($submenu.Bottom)."
   }
   $nationalSubmenuTop=[int]$submenu.Top
-  $probhatPoint=Get-MenuRowPoint $root 3
+  $probhatPoint=Get-MenuRowPoint $root 4
   [BanglaAuditNative]::Move($probhatPoint.x,$probhatPoint.y)
   $switchDeadline=[DateTime]::UtcNow.AddSeconds(6);$switched=$false
   do{
@@ -1444,7 +1445,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
  try{
   Invoke-DipClick $w 90 19
   $root=Wait-Menu $processId
-  $nationalPoint=Get-MenuRowPoint $root 2
+  $nationalPoint=Get-MenuRowPoint $root 3
   [BanglaAuditNative]::Move($nationalPoint.x,$nationalPoint.y)
   $menus=@(Wait-MenuCount $processId 2)
   $submenu=@($menus|Where-Object{$_.Hwnd -ne $root.Hwnd})[0]
@@ -1458,7 +1459,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
   # Restore Avro so later scenarios keep their pinned layout.
   Invoke-DipClick $w 90 19
   $root=Wait-Menu $processId
-  $avroPoint=Get-MenuRowPoint $root 0
+  $avroPoint=Get-MenuRowPoint $root 1
   Invoke-ScreenClick $avroPoint.x $avroPoint.y
   Wait-NoMenu $processId
   Wait-SubornoDword "CurrentLayout" 3
@@ -1471,7 +1472,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
    try{
     Invoke-DipClick $w 90 19
     $restoreRoot=Wait-Menu $processId
-    $restorePoint=Get-MenuRowPoint $restoreRoot 0
+    $restorePoint=Get-MenuRowPoint $restoreRoot 1
     Invoke-ScreenClick $restorePoint.x $restorePoint.y
     Wait-NoMenu $processId
     Wait-SubornoDword "CurrentLayout" 3
@@ -1483,7 +1484,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
    $layoutBefore=Get-SubornoDword "CurrentLayout"
    Invoke-DipClick $w 90 19
    $root=Wait-Menu $processId
-   $nationalPoint=Get-MenuRowPoint $root 2
+   $nationalPoint=Get-MenuRowPoint $root 3
    [BanglaAuditNative]::Move($nationalPoint.x,$nationalPoint.y)
    $null=Wait-MenuCount $processId 2
    $outsidePoint=Get-OutsideMenuPoint $receiverWindow $processId
@@ -1570,6 +1571,39 @@ function Invoke-TopbarAudit($w){
  Invoke-DipClick $w 79 20;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-layout-menu-uia.json";$s=Save-WindowShot $m "topbar-layout-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-LAYOUT-MENU" "Top Bar layout menu" "PASS" "Menu opened, screenshot captured and Escape dismissed it." 0 @($s)
  Invoke-DipClick $w 139 20;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-tools-menu-uia.json";$s=Save-WindowShot $m "topbar-tools-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-TOOLS-MENU" "Top Bar tools menu" "PASS" "Tools menu opened, captured and dismissed." 0 @($s)
  Invoke-DipClick $w 176 20;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-close-menu-uia.json";$s=Save-WindowShot $m "topbar-close-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-CLOSE-MENU" "Top Bar close menu" "PASS" "Close menu opened, captured and dismissed." 0 @($s)
+ # Screenshot-audit proof (2026-12-25): Top Bar + layout menu in Light
+ # and Green (only Dark existed), logo red/green halves by pixel scan,
+ # and the English state. Theme is switched through the real Tools >
+ # Quick Theme submenu (rows Light/Dark/Green) and restored to Dark.
+ foreach($tc in @(@{n="Light";row=0;r=247;g=248;b=247},@{n="Green";row=2;r=6;g=64;b=42},@{n="Dark";row=1;r=16;g=22;b=19})){
+  Invoke-DipClick $w 139 20;$tools=Wait-Menu $script:CurrentProcess.Id
+  $qt=Get-MenuRowPoint $tools 2;Invoke-ScreenClick $qt.x $qt.y
+  $menus=@(Wait-MenuCount $script:CurrentProcess.Id 2)
+  $sub=@($menus|Where-Object{$_.Hwnd -ne $tools.Hwnd})[0]
+  $tp=Get-MenuRowPoint $sub $tc.row;Invoke-ScreenClick $tp.x $tp.y
+  Wait-NoMenu $script:CurrentProcess.Id;Start-Sleep -Milliseconds 250
+  $shot=Save-WindowShot $w ("topbar-"+$tc.n.ToLowerInvariant()+".png")
+  $img=[System.Drawing.Image]::FromFile($shot)
+  try{
+   $bmp=[System.Drawing.Bitmap]$img;$scale=$bmp.Width/196.0
+   $bg=$bmp.GetPixel([int](60*$scale),[int](6*$scale))
+   if([Math]::Abs($bg.R-$tc.r)-gt 16 -or [Math]::Abs($bg.G-$tc.g)-gt 16 -or [Math]::Abs($bg.B-$tc.b)-gt 16){throw ("Top Bar "+$tc.n+" background pixel RGB("+$bg.R+","+$bg.G+","+$bg.B+") does not match the theme token.")}
+   $redPx=0;$greenPx=0
+   for($y=[int](10*$scale);$y -lt [int](30*$scale);$y++){for($x=[int](9*$scale);$x -lt [int](18*$scale);$x++){$p=$bmp.GetPixel($x,$y);if($p.R -gt $p.G+40){$redPx++}};for($x=[int](20*$scale);$x -lt [int](29*$scale);$x++){$p=$bmp.GetPixel($x,$y);if($p.G -gt $p.R+30){$greenPx++}}}
+   if($redPx -lt 5 -or $greenPx -lt 5){throw ("Top Bar "+$tc.n+" logo halves not found by pixel scan (redPx=$redPx greenPx=$greenPx); logo must be red left / green right.")}
+  }finally{$img.Dispose()}
+  Invoke-DipClick $w 79 20;$m=Wait-Menu $script:CurrentProcess.Id
+  $menuShot=Save-WindowShot $m ("topbar-layout-menu-"+$tc.n.ToLowerInvariant()+".png")
+  [BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id
+  Add-Result ("TOPBAR-THEME-"+$tc.n.ToUpperInvariant()) ("Top Bar and layout menu "+$tc.n+" theme") "PASS" ("Quick Theme selected "+$tc.n+"; Top Bar background pixel matches the token and the logo pixel scan found red left / green right halves.") 0 @($shot,$menuShot)
+ }
+ Invoke-DipClick $w 19 20;Wait-SubornoDword "ImeEnabled" 0;Start-Sleep -Milliseconds 250
+ $engShot=Save-WindowShot $w "topbar-english.png"
+ Invoke-DipClick $w 79 20;$m=Wait-Menu $script:CurrentProcess.Id
+ $engMenuShot=Save-WindowShot $m "topbar-layout-menu-english.png"
+ [BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id
+ Invoke-DipClick $w 19 20;Wait-SubornoDword "ImeEnabled" 1
+ Add-Result "TOPBAR-ENGLISH" "Top Bar English state" "PASS" "Logo toggle turned Bangla off (ImeEnabled=0) for the English Top Bar and layout-menu captures, then restored Bangla (ImeEnabled=1)." 0 @($engShot,$engMenuShot)
 }
 function Invoke-Scenario([string]$id,[string]$arg,[string]$title,[scriptblock]$audit){
  $timer=[Diagnostics.Stopwatch]::StartNew()

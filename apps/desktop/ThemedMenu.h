@@ -18,9 +18,16 @@
 
 namespace suborno::app {
 
+enum class ThemedMenuIcon { None, Keyboard, English };
+
 struct ThemedMenuItem {
   UINT id = 0;
   std::wstring text;
+  ThemedMenuIcon icon = ThemedMenuIcon::None;
+  // Non-selectable brand header row (logo + name). separator stays
+  // true so every existing navigation/hit-test/UIA skip path treats
+  // it as non-interactive; only sizing and painting special-case it.
+  bool header = false;
   bool checked = false;
   // Checkable describes the item kind, not its current state: a toggle item
   // must set it whether checked or not, otherwise the UIA Toggle pattern
@@ -31,15 +38,24 @@ struct ThemedMenuItem {
   bool separator = false;
   std::vector<ThemedMenuItem> children;
 
+  static ThemedMenuItem Header(std::wstring label) {
+    ThemedMenuItem it;
+    it.text = std::move(label);
+    it.header = true;
+    it.separator = true;
+    return it;
+  }
   static ThemedMenuItem Separator() {
     ThemedMenuItem it;
     it.separator = true;
     return it;
   }
-  static ThemedMenuItem Action(UINT idVal, std::wstring label, bool chk = false, bool rad = false) {
+  static ThemedMenuItem Action(UINT idVal, std::wstring label, bool chk = false, bool rad = false,
+                               ThemedMenuIcon iconVal = ThemedMenuIcon::None) {
     ThemedMenuItem it;
     it.id = idVal;
     it.text = std::move(label);
+    it.icon = iconVal;
     it.checked = chk;
     it.radio = rad;
     return it;
@@ -54,9 +70,11 @@ struct ThemedMenuItem {
     it.checkable = true;
     return it;
   }
-  static ThemedMenuItem Submenu(std::wstring label, std::vector<ThemedMenuItem> sub) {
+  static ThemedMenuItem Submenu(std::wstring label, std::vector<ThemedMenuItem> sub,
+                                ThemedMenuIcon iconVal = ThemedMenuIcon::None) {
     ThemedMenuItem it;
     it.text = std::move(label);
+    it.icon = iconVal;
     it.children = std::move(sub);
     return it;
   }
