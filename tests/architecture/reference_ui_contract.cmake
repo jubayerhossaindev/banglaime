@@ -143,7 +143,7 @@ foreach(needle IN ITEMS
     "সুবর্ণ নিজে ENG/বাং লুকাতে পারে না"
     "Turn system icons on"
     "Input Indicator বন্ধ করুন"
-    "পুরোনো ভাষা-বার লুকান")
+    "Taskbar indicator লুকান (ENG/বাং)")
   require_contains("${settings_text}" "${needle}"
                    "taskbar indicator guidance must keep ${needle}")
 endforeach()
@@ -177,8 +177,8 @@ require_not_contains("${dll_text}" "ApplyExperimentalTaskbarHide"
 require_not_contains("${store_text}" "ApplyExperimentalTaskbarHide"
                      "experimental apply must not be in the shared store")
 
-require_not_contains("${settings_text}" "Taskbar-এ ENG লেখা লুকান"
-                     "legacy toggle must not claim to hide taskbar ENG")
+require_not_contains("${settings_text}" "পুরোনো ভাষা-বার লুকান"
+                     "opt-in toggle must not use the legacy-bar label")
 
 foreach(needle IN ITEMS
     "হালকা (Light)"

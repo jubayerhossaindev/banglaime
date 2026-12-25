@@ -4,19 +4,19 @@
 # Regression contract for the indicator CI proof leg (Slice AL):
 #   1. The installer E2E job seeds a visible pre-install indicator
 #      state (ShowStatus=4 docked + legacy desktop bar ON) and then
-#      asserts hidden-by-default readback after fresh install, after
-#      explicit Top Bar selects, and after a startup relaunch, plus
-#      exact restore after uninstall. Without the seed the assertions
+#      asserts the indicator is UNCHANGED after fresh install (optional,
+#      default off), hidden only after explicit opt-in, plus exact
+#      restore after uninstall. Without the seed the assertions
 #      would pass vacuously on an already-hidden runner.
 #   2. The readback script is read-only in its assert phases (no
 #      SPI_SET probe that masks product state), asserts
-#      HideLanguageIndicator=1 and the exact saved Previous* values,
+#      HideLanguageIndicatorOptIn and the exact saved Previous* values,
 #      bn-BD exact TIP and single 0x0845 profile, and prints the
 #      taskbar Input Indicator as [BLOCKED] instead of claiming it
 #      hidden: no documented API reports that surface.
-#   3. --provision-input persists the loaded settings so
-#      HideLanguageIndicator is actually written on fresh install,
-#      and the typing E2E asserts it instead of only logging it.
+#   3. --provision-input persists the loaded settings so the opt-in
+#      choice (default off) is written on fresh install, and the
+#      typing E2E asserts the unchanged/opt-out state.
 #
 # Source contract, not runtime proof: the Windows CI run and a real-PC
 # visual check of the taskbar are the runtime proof. Wired into
@@ -35,6 +35,8 @@ file(READ "${SOURCE_ROOT}/src/platform/windows/tsf/SettingsStore.cpp" settings_t
 file(READ "${SOURCE_ROOT}/src/platform/windows/tsf/Globals.cpp" globals_text)
 file(READ "${SOURCE_ROOT}/src/platform/windows/tsf/SubornoTSF.cpp" tsf_text)
 file(READ "${SOURCE_ROOT}/src/installer/SubornoTsfCleanup.cpp" cleanup_text)
+file(READ "${SOURCE_ROOT}/src/core/common/Types.h" types_text)
+file(READ "${SOURCE_ROOT}/apps/desktop/SettingsWindow.cpp" settings_window_text)
 
 set(contract_failures "")
 
@@ -57,11 +59,11 @@ function(require_absent text needle label)
 endfunction()
 
 # 1: workflow legs, in the installer E2E job.
-foreach(phase SeedPreInstall AssertHidden AssertRestored)
+foreach(phase SeedPreInstall AssertUnchanged AssertOptInHidden AssertRestored)
   require_contains("${workflow_text}" "-Phase ${phase}"
                    "workflow must run the indicator ${phase} leg")
 endforeach()
-foreach(label fresh-install explicit-select startup-relaunch uninstall-restore)
+foreach(label fresh-install explicit-select startup-relaunch opt-in uninstall-restore)
   require_contains("${workflow_text}" "-PhaseLabel \"${label}\""
                    "workflow must label the indicator ${label} readback")
 endforeach()
@@ -71,8 +73,8 @@ require_contains("${indicator_text}" "$script:SeededShowStatus = 4"
                  "pre-install seed must be the visible docked state")
 require_contains("${indicator_text}" "PreviousLangBarShowStatusExisted"
                  "saved-state marker must be asserted, not only logged")
-require_contains("${indicator_text}" "HideLanguageIndicator=$(Format-Value"
-                 "HideLanguageIndicator must be asserted by value")
+require_contains("${indicator_text}" "HideLanguageIndicatorOptIn=$(Format-Value"
+                 "opt-in choice must be asserted by value")
 require_contains("${indicator_text}" "[BLOCKED] Taskbar Input Indicator"
                  "taskbar indicator must stay an explicit BLOCKED surface")
 require_contains("${indicator_text}" "bn-BD" "bn-BD entry must be read back exactly")
@@ -88,11 +90,11 @@ endif()
 require_absent("${indicator_text}" "Save-WindowShot"
                "log-only decision: no screenshot proof may be claimed or required")
 
-# 3: provision persists HideLanguageIndicator; typing E2E asserts it.
+# 3: provision persists the opt-in choice; typing E2E asserts it.
 require_contains("${main_text}" "SettingsStore::Save(provisionSettings)"
-                 "--provision-input must persist settings so HideLanguageIndicator is written")
-require_contains("${typing_text}" "HideLanguageIndicator is not persisted as 1"
-                 "typing E2E must assert HideLanguageIndicator, not only log it")
+                 "--provision-input must persist settings so the opt-in choice is written")
+require_contains("${typing_text}" "HideLanguageIndicatorOptIn is not persisted as 0"
+                 "typing E2E must assert default-off opt-in, not only log it")
 require_contains("${typing_text}" "[BLOCKED] Taskbar Input Indicator"
                  "typing E2E must keep the taskbar surface BLOCKED, not PASS")
 
@@ -126,6 +128,29 @@ require_contains("${cleanup_text}" "0409:00000409"
                  "uninstall layout szId parser must accept the langid:klid form")
 require_contains("${cleanup_text}" "listReplacementSafe"
                  "uninstall restore must skip only list replacement, not TIP removal")
+
+
+# 6: Optional indicator (user decision): default OFF, explicit opt-in
+# only. The old HideLanguageIndicator=1 was persisted as a default, not
+# consent, so the opt-in lives under a new registry name and the old
+# value is never honoured. Opt-in applies legacy bar ON + ShowStatus
+# Hidden (research combination, PC proof still required); capture-once
+# Previous* and uninstall restore stay. Settings carries the easy
+# Bangla all-languages warning and the Taskbar settings button.
+require_contains("${types_text}" "bool hideLanguageIndicator = false;"
+                 "indicator hide must default off")
+require_contains("${settings_text}" "HideLanguageIndicatorOptIn"
+                 "opt-in must use the new consent registry name")
+require_contains("${settings_text}" "SetLegacyLanguageBarEnabled(true)"
+                 "opt-in must enable the legacy bar (Hidden combination)")
+require_absent("${settings_text}" "SetLegacyLanguageBarEnabled(false)"
+               "hide path must not force the legacy bar off anymore")
+require_contains("${settings_window_text}" "ms-settings:taskbar"
+                 "Settings must offer the Windows Taskbar settings button")
+require_contains("${settings_window_text}" "সব ভাষা"
+                 "Settings must warn in easy Bangla that all languages are affected")
+require_contains("${cleanup_text}" "HideLanguageIndicatorOptIn"
+                 "uninstall restore must clear the opt-in choice")
 
 if(NOT contract_failures STREQUAL "")
   message(FATAL_ERROR "Indicator CI proof contract broken:${contract_failures}")

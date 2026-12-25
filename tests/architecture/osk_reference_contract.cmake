@@ -79,7 +79,7 @@ require_contains("${audit_text}" "Convert-DipToPixel 40 $dpi"
 
 # Green is ThemeId 10; the registry loader must accept it or the
 # Green OSK can never render after a restart (only Dark/Light did).
-require_contains("${settings_text}" "dw <= 10U"
+require_contains("${settings_text}" "dw <= kMaxStoredThemeValue"
                  "Theme loader must accept Green (10)")
 
 # Screenshot proof must exist for both mode highlights and all

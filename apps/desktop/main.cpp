@@ -1887,20 +1887,18 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     const DWORD provisionHr = static_cast<DWORD>(provisionResult);
     RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"ProvisionInputLastHr", REG_DWORD,
                     &provisionHr, sizeof(provisionHr));
-    // Indicator last, in the original user's context: the elevated
-    // installer's ApplyHiddenLanguageIndicator lands on the admin
-    // account, and the InstallLayoutOrTip / language change above can
-    // switch this user's session back to the legacy desktop bar
-    // (CI run 51570116421: SPI_GETSYSTEMLANGUAGEBAR=True after
-    // install). Re-assert the hidden state after provisioning.
-    // Persist the loaded settings first: on a fresh install no
-    // SettingsRevision exists yet, so Save writes every field,
-    // including HideLanguageIndicator=1 (the hidden-by-default
-    // choice). Apply alone left that value absent from the registry,
-    // so the installed state could not be read back or distinguished
-    // from "never configured". Save(Load()) is a write-skip when a
-    // stable revision already matches (upgrade with a saved choice),
-    // and the force apply below still re-asserts the live state.
+    // Indicator last, in the original user's context (the elevated
+    // installer must not write this user's HKCU). Optional and
+    // default off: a fresh install leaves the Windows indicator
+    // exactly as it was. Persist the loaded settings first: on a
+    // fresh install no SettingsRevision exists yet, so Save writes
+    // every field, including HideLanguageIndicatorOptIn=0, so the
+    // installed choice can be read back. On upgrade from the old
+    // hidden-by-default builds the opt-in name is absent, Load reads
+    // opted-out, and Save's apply restores the saved pre-Suborno
+    // indicator state once. Save(Load()) is a write-skip when a
+    // stable revision already matches, and the force apply below
+    // still re-asserts the live state.
     const SettingsState provisionSettings = SettingsStore::Load();
     if (!SettingsStore::Save(provisionSettings)) {
       OutputDebugStringW(L"Suborno: could not persist settings at --provision-input.\n");

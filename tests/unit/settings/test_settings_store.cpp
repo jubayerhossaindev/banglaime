@@ -151,6 +151,9 @@ SUBORNO_TEST(SettingsStore, LoadNoPersistedSettingsReturnsDefaults) {
 
   EXPECT_EQ(reads, 1);
   EXPECT_TRUE(SettingsStatesEqual(result.state, SettingsState{}));
+  // Indicator hiding is optional and default off: a fresh install
+  // must never touch the Windows indicator without explicit opt-in.
+  EXPECT_FALSE(result.state.hideLanguageIndicator);
   EXPECT_FALSE(result.consistentRevision.has_value());
 }
 
@@ -234,7 +237,7 @@ SUBORNO_TEST(SettingsStore, DiffCountCoversEveryPersistedField) {
   all.imeEnabled = false;
   all.enabledLayouts = {LayoutId::Khipro};
   all.rememberLastLayout = false;
-  all.hideLanguageIndicator = false;
+  all.hideLanguageIndicator = true; // default is false (opt-in)
   all.startAs = suborno::engine::StartAsMode::English;
   all.switchingMode = suborno::engine::SwitchingMode::PerApp;
   all.theme = ThemeId::Blue;

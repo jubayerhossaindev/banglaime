@@ -615,7 +615,7 @@ void SettingsWindow::RefreshTooltips() {
       text = L"Windows-এর Taskbar সেটিংস খুলুন — ENG/বাং লুকানো ওখান থেকে";
       break;
     case Z_CHK_HIDE_INDICATOR:
-      text = L"উপরের পুরোনো ভাষা-বার লুকান (Taskbar-এর ENG/বাং নয়)";
+      text = L"Taskbar indicator লুকানোর চেষ্টা — সব ভাষার indicator-এ প্রভাব পড়বে";
       break;
     case Z_CHK_TASKBAR_EXPERIMENTAL:
       text = L"পরীক্ষামূলক: কাজ নাও করতে পারে, সব ভাষার indicator-এ প্রভাব ফেলতে পারে";
@@ -652,6 +652,12 @@ void SettingsWindow::RefreshTooltips() {
       break;
     case Z_DD_OSK_SIZE:
       text = L"পর্দার কীবোর্ড কত বড় হবে";
+      break;
+    case Z_CHK_HIDE_INDICATOR:
+      text = L"টিক দিলে taskbar-এর ENG/বাং লুকানোর চেষ্টা হবে; সব ভাষায় প্রভাব পড়বে";
+      break;
+    case Z_BTN_TASKBAR_SETTINGS:
+      text = L"Windows Taskbar settings খুলুন — Input Indicator বন্ধ করার নিরাপদ পথ";
       break;
     case Z_DD_THEME:
       text = L"রঙের থিম বেছে নিন";
@@ -1603,7 +1609,8 @@ void SettingsWindow::OnPaint(HWND hwnd) {
           L"সব জায়গায় একই লেআউট: " + BanglaSwitchingModeLabel(draft_.switchingMode);
       drawLabel(col1, s(204), s(420), swTxt.c_str());
 
-      drawCheckItem(Z_CHK_HIDE_INDICATOR, L"পুরোনো ভাষা-বার লুকান", draft_.hideLanguageIndicator);
+      drawCheckItem(Z_CHK_HIDE_INDICATOR, L"Taskbar indicator লুকান (ENG/বাং)",
+                    draft_.hideLanguageIndicator);
       drawActionBtn(Z_BTN_TASKBAR_SETTINGS, L"Taskbar সেটিংস খুলুন");
       drawCheckItem(Z_CHK_TASKBAR_EXPERIMENTAL, L"Taskbar-এর ENG/বাং লুকানোর চেষ্টা (পরীক্ষামূলক)",
                     draft_.hideTaskbarIndicatorExperimental);
@@ -1892,7 +1899,7 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
           type = UIA_CheckBoxControlTypeId;
           break;
         case Z_CHK_HIDE_INDICATOR:
-          name = L"Hide legacy desktop language bar";
+          name = L"Hide taskbar language indicator (ENG/Bangla), affects all languages";
           type = UIA_CheckBoxControlTypeId;
           break;
         case Z_DD_THEME:

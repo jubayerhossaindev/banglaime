@@ -60,7 +60,7 @@ Use actual physical keyboard input into a real text control. For each layout, ve
 | Windows Terminal PowerShell input | Borno, Avro, Khipro, National, Probhat |
 | WordPad rich-text editor | Borno, Avro, Khipro, National, Probhat |
 
-A separate Top Bar E2E must click the actual Top Bar layout zone, choose each layout (including National/Probhat Normal submenus), verify the active single TSF profile and registry `CurrentLayout`, and then type Bengali text into the application matrix. Do not use a test-only profile activation call as a substitute for verifying the Top Bar selection path. It must also verify the Hidden-by-default language bar indicator (`ShowStatus=3`, previous value saved and restored on uninstall) and per-app foreground activation (other app foreground, then fresh Notepad types Bengali with Windows per-app input enabled and no layout re-selection).
+A separate Top Bar E2E must click the actual Top Bar layout zone, choose each layout (including National/Probhat Normal submenus), verify the active single TSF profile and registry `CurrentLayout`, and then type Bengali text into the application matrix. Do not use a test-only profile activation call as a substitute for verifying the Top Bar selection path. It must also verify the optional/default-off language indicator (unchanged after install; opt-in applies legacy+`ShowStatus=3` Hidden with previous values saved and restored on uninstall) and per-app foreground activation (other app foreground, then fresh Notepad types Bengali with Windows per-app input enabled and no layout re-selection).
 
 Microsoft Word Desktop is included only when the runner has a licensed/installed Word executable. When unavailable, report BLOCKED and retain the missing-environment evidence. Do not mark it PASS.
 
@@ -68,7 +68,7 @@ Microsoft Word Desktop is included only when the runner has a licensed/installed
 
 On supported Windows 10 and Windows 11 x64 installations, manually verify:
 
-- Top Bar and tray menu layout selection; language bar indicator Hidden by default, and re-enabling it in Suborno Settings or Windows Settings.
+- Top Bar and tray menu layout selection; language bar indicator optional/default-off, opt-in in Suborno Settings, and the Windows Taskbar settings path.
 - Session-wide selected-layout persistence when switching applications, including with Windows per-app input enabled (foreground app gets the single Suborno profile).
 - Toggle shortcut Ctrl + Alt + B and English passthrough.
 - Mixed-DPI positioning, high-DPI scaling and window focus.

@@ -411,7 +411,9 @@ jobs:
         run: |
           # Discriminating precondition: docked language bar
           # (ShowStatus=4) + legacy desktop language bar ON. Fresh
-          # install must hide both and save these exact values;
+          # install must leave both UNCHANGED (optional, default off);
+          # the opt-in leg must apply legacy+Hidden saving these
+          # exact values;
           # uninstall must restore both. Without the seed, an
           # already-hidden runner would pass vacuously.
           $state = Join-Path $env:RUNNER_TEMP "suborno-indicator-state.json"
@@ -486,11 +488,11 @@ jobs:
 
           Write-Host "PASS: fresh installed; EXE/DLL versions, COM registration and single 0x0845 profile verified."
 
-      - name: Verify indicator hidden after fresh install by registry and SPI readback
+      - name: Verify indicator unchanged after fresh install by registry and SPI readback
         shell: pwsh
         run: |
           $state = Join-Path $env:RUNNER_TEMP "suborno-indicator-state.json"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_indicator_state.ps1" -Phase AssertHidden -PhaseLabel "fresh-install" -StatePath $state
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_indicator_state.ps1" -Phase AssertUnchanged -PhaseLabel "fresh-install" -StatePath $state
           if ($LASTEXITCODE -ne 0) { throw "Indicator fresh-install readback failed." }
 
       - name: Verify upgrade over existing install does not block while TSF DLL is mapped
@@ -664,14 +666,14 @@ jobs:
           }
           Write-Host "PASS: physical Top Bar mouse click -> all four offered TSF layouts -> verified Bengali Unicode typing in all five desktop applications."
 
-      - name: Verify indicator still hidden after explicit select and startup relaunch
+      - name: Verify indicator unchanged after explicit select and startup relaunch, then hidden after opt-in
         shell: pwsh
         run: |
           $state = Join-Path $env:RUNNER_TEMP "suborno-indicator-state.json"
           # Explicit-select leg: the physical Top Bar clicks above are
-          # the explicit user selections; the hidden state and the
-          # saved pre-install values must survive them unchanged.
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_indicator_state.ps1" -Phase AssertHidden -PhaseLabel "explicit-select" -StatePath $state
+          # the explicit user selections; without the Settings opt-in
+          # the seeded indicator state must survive them unchanged.
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_indicator_state.ps1" -Phase AssertUnchanged -PhaseLabel "explicit-select" -StatePath $state
           if ($LASTEXITCODE -ne 0) { throw "Indicator explicit-select readback failed." }
           # Startup leg: relaunch through the same --tray command the
           # HKCU Run entry uses and read back while the host is alive.
@@ -682,13 +684,31 @@ jobs:
             Start-Sleep -Seconds 2
             $tray.Refresh()
             if ($tray.HasExited) { throw "Suborno tray host exited during indicator startup leg." }
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_indicator_state.ps1" -Phase AssertHidden -PhaseLabel "startup-relaunch" -StatePath $state
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_indicator_state.ps1" -Phase AssertUnchanged -PhaseLabel "startup-relaunch" -StatePath $state
             if ($LASTEXITCODE -ne 0) { throw "Indicator startup-relaunch readback failed." }
           } finally {
             $quit = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
             if ($quit.ExitCode -ne 0) { throw "Suborno --quit failed after indicator startup leg." }
           }
-          Write-Host "PASS: indicator hidden state survived explicit Top Bar selects and a startup relaunch (registry/SPI readback; taskbar indicator not proven)."
+          Write-Host "PASS: indicator state unchanged through explicit Top Bar selects and a startup relaunch (optional, default off)."
+          # Opt-in leg: write the exact choice the Settings checkbox
+          # persists (Set-ItemProperty on the existing key; never
+          # New-Item -Force, which wipes sibling values), relaunch
+          # the host so its startup apply runs, and read back
+          # legacy+Hidden with the seeded previous state saved.
+          Set-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name "HideLanguageIndicatorOptIn" -Value 1
+          $tray = Start-Process -FilePath $installedExe -ArgumentList "--tray" -PassThru
+          try {
+            Start-Sleep -Seconds 2
+            $tray.Refresh()
+            if ($tray.HasExited) { throw "Suborno tray host exited during indicator opt-in leg." }
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_indicator_state.ps1" -Phase AssertOptInHidden -PhaseLabel "opt-in" -StatePath $state
+            if ($LASTEXITCODE -ne 0) { throw "Indicator opt-in readback failed." }
+          } finally {
+            $quit = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
+            if ($quit.ExitCode -ne 0) { throw "Suborno --quit failed after indicator opt-in leg." }
+          }
+          Write-Host "PASS: opt-in applied legacy+Hidden with seeded previous state saved (registry/SPI readback; taskbar indicator not proven)."
 
       - name: Run native UI audit for every desktop surface
         id: native_ui_audit
@@ -731,7 +751,7 @@ jobs:
         run: |
           $installDir = Join-Path $env:RUNNER_TEMP "Suborno Installer Test"
           $installedExe = [IO.Path]::GetFullPath((Join-Path $installDir "Suborno.exe"))
-          Write-Host "[DIAG] diagnose-start PreviousLangBar=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name PreviousLangBarShowStatus -ErrorAction SilentlyContinue).PreviousLangBarShowStatus) Hide=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name HideLanguageIndicator -ErrorAction SilentlyContinue).HideLanguageIndicator) AutoStart=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name AutoStartConfigured -ErrorAction SilentlyContinue).AutoStartConfigured)"
+          Write-Host "[DIAG] diagnose-start PreviousLangBar=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name PreviousLangBarShowStatus -ErrorAction SilentlyContinue).PreviousLangBarShowStatus) Hide=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name HideLanguageIndicatorOptIn -ErrorAction SilentlyContinue).HideLanguageIndicatorOptIn) AutoStart=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name AutoStartConfigured -ErrorAction SilentlyContinue).AutoStartConfigured)"
           # A timed-out UI audit can be terminated by the Actions runner while
           # its test-owned Suborno window is still alive. Close only processes
           # launched from this job's isolated installation directory.
@@ -826,7 +846,7 @@ jobs:
           $autoStartConfigured = (Get-ItemProperty -Path "HKCU:\Software\Suborno" -Name "AutoStartConfigured").AutoStartConfigured
           if ($autoStartConfigured -ne 1) { throw "First-run auto-start preference marker was not persisted." }
           Write-Host "PASS: first launch created the per-user Run entry for Suborno.exe --tray."
-          Write-Host "[DIAG] after-autostart-check PreviousLangBar=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name PreviousLangBarShowStatus -ErrorAction SilentlyContinue).PreviousLangBarShowStatus) Hide=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name HideLanguageIndicator -ErrorAction SilentlyContinue).HideLanguageIndicator) AutoStart=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name AutoStartConfigured -ErrorAction SilentlyContinue).AutoStartConfigured)"
+          Write-Host "[DIAG] after-autostart-check PreviousLangBar=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name PreviousLangBarShowStatus -ErrorAction SilentlyContinue).PreviousLangBarShowStatus) Hide=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name HideLanguageIndicatorOptIn -ErrorAction SilentlyContinue).HideLanguageIndicatorOptIn) AutoStart=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name AutoStartConfigured -ErrorAction SilentlyContinue).AutoStartConfigured)"
           $quit = Start-Process -FilePath $installedExe -ArgumentList "--quit" -Wait -PassThru
           if ($quit.ExitCode -ne 0) { throw "Suborno --quit failed before uninstall." }
           Start-Sleep -Milliseconds 500
@@ -844,7 +864,7 @@ jobs:
           $restartedTray.Refresh()
           if (-not $restartedTray.HasExited) { throw "Suborno did not exit after startup-command replay." }
           Write-Host "PASS: startup Run command relaunched the tray host after a clean process exit."
-          Write-Host "[DIAG] after-replay-quit PreviousLangBar=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name PreviousLangBarShowStatus -ErrorAction SilentlyContinue).PreviousLangBarShowStatus) Hide=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name HideLanguageIndicator -ErrorAction SilentlyContinue).HideLanguageIndicator) AutoStart=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name AutoStartConfigured -ErrorAction SilentlyContinue).AutoStartConfigured)"
+          Write-Host "[DIAG] after-replay-quit PreviousLangBar=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name PreviousLangBarShowStatus -ErrorAction SilentlyContinue).PreviousLangBarShowStatus) Hide=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name HideLanguageIndicatorOptIn -ErrorAction SilentlyContinue).HideLanguageIndicatorOptIn) AutoStart=$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Suborno' -Name AutoStartConfigured -ErrorAction SilentlyContinue).AutoStartConfigured)"
 
           # Seed preservation sentinels immediately before the uninstaller runs.
           # Desktop/TSF E2E is allowed to change application preferences as part
@@ -864,7 +884,7 @@ jobs:
 
           $preUninstall = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -ErrorAction SilentlyContinue
           Write-Host "[DIAG] pre-uninstall SubornoValueNames=$(($preUninstall.PSObject.Properties.Name | Sort-Object) -join ',')"
-          foreach ($diagName in @("HideLanguageIndicator","PreviousLangBarShowStatus","PreviousLangBarShowStatusExisted","PreviousLegacyLanguageBarEnabled","PreviousInputConfiguration","PreviousDefaultInputMethod","CaptureDiag","DefaultTipLastResult","DefaultTipConfigured")) { $diagProp = $preUninstall.PSObject.Properties[$diagName]; Write-Host "[DIAG] pre-uninstall $diagName=$(if ($null -eq $diagProp) { '<absent>' } else { $diagProp.Value -join ';' })" }
+          foreach ($diagName in @("HideLanguageIndicatorOptIn","PreviousLangBarShowStatus","PreviousLangBarShowStatusExisted","PreviousLegacyLanguageBarEnabled","PreviousInputConfiguration","PreviousDefaultInputMethod","CaptureDiag","DefaultTipLastResult","DefaultTipConfigured")) { $diagProp = $preUninstall.PSObject.Properties[$diagName]; Write-Host "[DIAG] pre-uninstall $diagName=$(if ($null -eq $diagProp) { '<absent>' } else { $diagProp.Value -join ';' })" }
           $uninstaller = Join-Path $installDir "unins000.exe"
           $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"
           $pendingOperationsKey = "Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager"
