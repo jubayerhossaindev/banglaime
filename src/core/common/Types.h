@@ -79,6 +79,11 @@ enum class ThemeId : std::uint8_t {
   Green = 10,
 };
 
+// Largest Theme DWORD SettingsStore may accept. Derived from the
+// enum so a newly added theme can never be silently dropped on load
+// (Green = 10 was rejected by a hard-coded <= 9 bound).
+inline constexpr std::uint32_t kMaxStoredThemeValue = static_cast<std::uint32_t>(ThemeId::Green);
+
 // The themes the user can pick, in display order.
 inline constexpr std::array<ThemeId, 3> kUserFacingThemes{
     ThemeId::Light,
