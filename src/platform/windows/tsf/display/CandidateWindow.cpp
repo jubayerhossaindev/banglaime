@@ -305,8 +305,17 @@ struct CandidateAccessible final : IAccessible {
     if (parent == nullptr) {
       return E_POINTER;
     }
-    *parent = nullptr; // top-level popup; UIA roots it at the HWND
-    return S_FALSE;
+    *parent = nullptr;
+    // The client object's parent is the window object. Returning
+    // S_FALSE/null here left the MSAA-to-UIA proxy with no tree to
+    // bridge: UIA saw a bare Pane with zero descendants in CI
+    // 51803064260 even though the popup and title were correct.
+    const HWND hwnd = owner_->WindowHandle();
+    if (hwnd == nullptr) {
+      return S_FALSE;
+    }
+    return AccessibleObjectFromWindow(hwnd, OBJID_WINDOW, IID_IAccessible,
+                                      reinterpret_cast<void **>(parent));
   }
   HRESULT STDMETHODCALLTYPE get_accChildCount(long *count) override {
     if (count == nullptr) {

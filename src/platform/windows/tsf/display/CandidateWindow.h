@@ -75,6 +75,9 @@ public:
   // bounds and the same pick path a mouse click takes.
   bool EntryScreenRect(size_t index, RECT &out) const noexcept;
   void PickEntry(size_t index);
+  HWND WindowHandle() const noexcept {
+    return window_;
+  }
 
   // Anchor the popup next to the composition (or caret) rectangle.
   void MoveToComposition(TfEditCookie ec, ITfContext *pContext, ITfComposition *pComposition);

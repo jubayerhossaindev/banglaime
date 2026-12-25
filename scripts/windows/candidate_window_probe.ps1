@@ -170,7 +170,7 @@ function Assert-CandidateShape([IntPtr]$Candidate, [string]$Where) {
   }
   $iid = [Guid]'618736E0-3C3D-11CF-810C-00AA00389B71'
   $msaa = $null
-  $hr = [CandidateProbeNative]::AccessibleObjectFromWindow($Candidate, 0xFFFFFFFC, [ref]$iid, [ref]$msaa)
+  $hr = [CandidateProbeNative]::AccessibleObjectFromWindow($Candidate, [uint32]4294967292, [ref]$iid, [ref]$msaa)
   if ($hr -eq 0 -and $null -ne $msaa) {
     Write-Host "[$Where] MSAA childCount=$($msaa.accChildCount) name='$($msaa.accName(0))' role=$($msaa.accRole(0))"
     for ($i = 1; $i -le $msaa.accChildCount; $i++) {
