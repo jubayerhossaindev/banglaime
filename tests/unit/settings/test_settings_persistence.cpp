@@ -96,14 +96,14 @@ SUBORNO_TEST(SettingsPersistence, ValidEnumExtremesSurvive) {
   EXPECT_EQ(st.layoutShortcut, LayoutShortcut::CtrlAltB);
 }
 
-SUBORNO_TEST(SettingsPersistence, EmptyOrAllInvalidEnabledLayoutsRestoreBorno) {
+SUBORNO_TEST(SettingsPersistence, EmptyOrAllInvalidEnabledLayoutsRestoreAvro) {
   SettingsState st;
   st.enabledLayouts = {};
   st.currentLayout = LayoutId::Probhat;
   ClampSettings(st);
   EXPECT_EQ(st.enabledLayouts.size(), std::size_t{1});
-  EXPECT_EQ(st.enabledLayouts.front(), LayoutId::BornoPhonetic);
-  EXPECT_EQ(st.currentLayout, LayoutId::BornoPhonetic);
+  EXPECT_EQ(st.enabledLayouts.front(), LayoutId::AvroPhonetic);
+  EXPECT_EQ(st.currentLayout, LayoutId::AvroPhonetic);
 
   st.enabledLayouts = {
       InvalidEnum<LayoutId>(0),
@@ -113,7 +113,7 @@ SUBORNO_TEST(SettingsPersistence, EmptyOrAllInvalidEnabledLayoutsRestoreBorno) {
   st.currentLayout = InvalidEnum<LayoutId>(99);
   ClampSettings(st);
   EXPECT_EQ(st.enabledLayouts.size(), std::size_t{1});
-  EXPECT_EQ(st.currentLayout, LayoutId::BornoPhonetic);
+  EXPECT_EQ(st.currentLayout, LayoutId::AvroPhonetic);
 }
 
 SUBORNO_TEST(SettingsPersistence, EnabledLayoutsDeduplicatedInOrder) {
@@ -149,7 +149,7 @@ SUBORNO_TEST(SettingsPersistence, LegacyPerAppSwitchingModeIsDiscarded) {
 SUBORNO_TEST(SettingsPersistence, ClampIsIdempotentForSaveLoadRoundTrip) {
   SettingsState st;
   st.currentLayout = LayoutId::Khipro;
-  st.enabledLayouts = {LayoutId::Khipro, LayoutId::BornoPhonetic};
+  st.enabledLayouts = {LayoutId::Khipro, LayoutId::AvroPhonetic};
   st.theme = ThemeId::Mist;
   st.idleOpacityPercent = 33;
   st.idleTimeSeconds = 17;
@@ -165,6 +165,35 @@ SUBORNO_TEST(SettingsPersistence, ClampIsIdempotentForSaveLoadRoundTrip) {
   EXPECT_EQ(st.idleOpacityPercent, saved.idleOpacityPercent);
   EXPECT_EQ(st.idleTimeSeconds, saved.idleTimeSeconds);
   EXPECT_EQ(st.layoutShortcut, saved.layoutShortcut);
+}
+
+SUBORNO_TEST(SettingsPersistence, BornoIsNotUserFacingAndSavedBornoMigratesToAvro) {
+  // Owner decision 2026-12-25: Borno code stays, but Borno is no longer
+  // offered. Defaults are Avro plus the four offered layouts, no Borno.
+  const SettingsState defaults;
+  EXPECT_EQ(defaults.currentLayout, LayoutId::AvroPhonetic);
+  EXPECT_EQ(defaults.enabledLayouts.size(), std::size_t{4});
+  for (const LayoutId layout : defaults.enabledLayouts) {
+    EXPECT_TRUE(layout != LayoutId::BornoPhonetic);
+  }
+
+  // A saved Borno current/enabled state migrates safely to Avro; the
+  // other offered layouts keep their order.
+  SettingsState st;
+  st.currentLayout = LayoutId::BornoPhonetic;
+  st.enabledLayouts = {
+      LayoutId::BornoPhonetic,
+      LayoutId::Khipro,
+      LayoutId::National,
+      LayoutId::Probhat,
+  };
+  ClampSettings(st);
+  EXPECT_EQ(st.currentLayout, LayoutId::AvroPhonetic);
+  EXPECT_EQ(st.enabledLayouts.size(), std::size_t{4});
+  EXPECT_EQ(st.enabledLayouts.at(0), LayoutId::AvroPhonetic);
+  EXPECT_EQ(st.enabledLayouts.at(1), LayoutId::Khipro);
+  EXPECT_EQ(st.enabledLayouts.at(2), LayoutId::National);
+  EXPECT_EQ(st.enabledLayouts.at(3), LayoutId::Probhat);
 }
 
 SUBORNO_TEST(SettingsPersistence, StartAsLastStateMeansLastState) {

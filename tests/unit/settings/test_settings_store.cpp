@@ -228,7 +228,7 @@ SUBORNO_TEST(SettingsStore, DiffCountCoversEveryPersistedField) {
   // must count all 31, so a field added to SettingsState + registry code
   // but forgotten here fails this test instead of silently escaping merge.
   SettingsState all;
-  all.currentLayout = LayoutId::AvroPhonetic;
+  all.currentLayout = LayoutId::Khipro;
   all.typingStyle = suborno::engine::TypingStyle::Traditional;
   all.phoneticAutoCorrect = false;
   all.imeEnabled = false;
@@ -494,11 +494,15 @@ SUBORNO_TEST(SettingsStore, ExternalLayoutModeWriteBreaksRevisionFastPath) {
   // Direct mode-off write against mode-on memory must not fast-path.
   EXPECT_FALSE(ExternalLayoutModeMatchesMemory(true, 1, true, 0, LayoutId::BornoPhonetic, true));
   EXPECT_TRUE(ExternalLayoutModeMatchesMemory(true, 1, true, 0, LayoutId::BornoPhonetic, false));
-  // Absent DWORDs mean Load returns defaults (Borno, mode on): they
+  // Absent DWORDs mean Load returns defaults (Avro, mode on): they
   // match only memory already holding those defaults.
-  EXPECT_TRUE(ExternalLayoutModeMatchesMemory(false, 0, false, 0, LayoutId::BornoPhonetic, true));
+  EXPECT_TRUE(ExternalLayoutModeMatchesMemory(false, 0, false, 0, LayoutId::AvroPhonetic, true));
   EXPECT_FALSE(ExternalLayoutModeMatchesMemory(false, 0, false, 0, LayoutId::Khipro, true));
-  EXPECT_FALSE(ExternalLayoutModeMatchesMemory(false, 0, false, 0, LayoutId::BornoPhonetic, false));
+  EXPECT_FALSE(ExternalLayoutModeMatchesMemory(false, 0, false, 0, LayoutId::AvroPhonetic, false));
+  // Saved Borno (1) migrates to Avro: raw 1 matches Avro memory so the
+  // fast path survives until a later Save rewrites the value.
+  EXPECT_TRUE(ExternalLayoutModeMatchesMemory(true, 1, true, 1, LayoutId::AvroPhonetic, true));
+  EXPECT_FALSE(ExternalLayoutModeMatchesMemory(true, 1, true, 1, LayoutId::Khipro, true));
   // Unknown layout value never matches; full Load sanitizes it.
   EXPECT_FALSE(ExternalLayoutModeMatchesMemory(true, 99, true, 1, LayoutId::BornoPhonetic, true));
 }

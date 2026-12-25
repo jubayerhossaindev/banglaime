@@ -249,7 +249,7 @@ jobs:
           Write-Host "WordPad executable: $wordPad"
           Write-Host "PASS: Suborno installed and WordPad is available."
 
-      - name: Verify real Bengali typing in WordPad with all five layouts
+      - name: Verify real Bengali typing in WordPad with all four offered layouts
         shell: pwsh
         run: |
           $activator = (Resolve-Path "dist\staging-x64\SubornoTsfProfileActivate.exe").Path
@@ -259,12 +259,12 @@ jobs:
           if (-not (Test-Path $report)) { throw "WordPad typing report was not generated." }
           Get-Content $report
           $output = Get-Content -Raw $report
-          foreach ($layout in @("Borno Phonetic","Avro Phonetic","Khipro","National (Jatiyo)","Probhat")) {
+          foreach ($layout in @("Avro Phonetic","Khipro","National (Jatiyo)","Probhat")) {
             if ($output -notmatch [regex]::Escape("[PASS] WordPad - $layout")) {
               throw "WordPad did not report PASS for layout: $layout"
             }
           }
-          Write-Host "PASS: WordPad typed and returned Bengali Unicode output for all five layouts."
+          Write-Host "PASS: WordPad typed and returned Bengali Unicode output for all four offered layouts."
 
       - name: Upload WordPad typing diagnostics
         if: always()
@@ -404,7 +404,7 @@ jobs:
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\test_indicator_state.ps1" -Phase AssertHidden -PhaseLabel "fresh-install" -StatePath $state
           if ($LASTEXITCODE -ne 0) { throw "Indicator fresh-install readback failed." }
 
-      - name: Verify all five layouts type under the single Bangla (Bangladesh) TSF profile
+      - name: Verify all four offered layouts type under the single Bangla (Bangladesh) TSF profile
         shell: pwsh
         run: |
           $inputTest = (Resolve-Path "build\windows-msvc-release\suborno_tsf_input_smoke.exe").Path
@@ -424,12 +424,12 @@ jobs:
             throw "TSF Rich Edit typing test failed with exit code $($process.ExitCode)"
           }
           $output = Get-Content -Raw $inputStdout
-          foreach ($layout in @("Borno Phonetic","Avro Phonetic","Khipro","National (Jatiyo)","Probhat")) {
+          foreach ($layout in @("Avro Phonetic","Khipro","National (Jatiyo)","Probhat")) {
             if ($output -notmatch [regex]::Escape("[PASS] $layout")) {
               throw "The single-profile TSF smoke test did not report PASS for $layout."
             }
           }
-          Write-Host "PASS: all five keyboard layouts produced real Bengali text under the single TSF profile attached to the Bangla (Bangladesh) language."
+          Write-Host "PASS: all four offered keyboard layouts produced real Bengali text under the single TSF profile attached to the Bangla (Bangladesh) language."
 
       - name: Cache Visual Studio Code installation
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -494,7 +494,7 @@ jobs:
           $stderr = Join-Path $env:RUNNER_TEMP "suborno-topbar-click-typing.stderr.log"
           Remove-Item -LiteralPath @($report,$progress,$stdout,$stderr) -Force -ErrorAction SilentlyContinue
 
-          Write-Host "TOPBAR E2E: starting all-five-layout physical-click test (14-minute process limit)."
+          Write-Host "TOPBAR E2E: starting all-four-offered-layout physical-click test (14-minute process limit)."
           $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $testScript + '" -UseTopbar -SubornoExePath "' + $subornoExe + '" -ProfileActivator "' + $profileVerifier + '" -ReportPath "' + $report + '" -ProgressLogPath "' + $progress + '"'
           $child = Start-Process -FilePath "powershell.exe" -ArgumentList $argumentLine -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           $deadline = [DateTime]::UtcNow.AddMinutes(14)
@@ -545,7 +545,7 @@ jobs:
           if (-not (Test-Path $report)) { throw "Top Bar click-to-typing report was not generated." }
 
           $output = Get-Content -Raw -LiteralPath $report
-          $layouts = @("Borno Phonetic", "Avro Phonetic", "Khipro", "National (Jatiyo)", "Probhat")
+          $layouts = @("Avro Phonetic", "Khipro", "National (Jatiyo)", "Probhat")
           $requiredResults = [System.Collections.Generic.List[string]]::new()
           foreach ($layout in $layouts) {
             $requiredResults.Add("[PASS] TSF read-only query confirmed active profile: $layout.")
@@ -558,11 +558,11 @@ jobs:
             $requiredResults.Add("[PASS] VS Code .txt - $layout")
             $requiredResults.Add("[PASS] Windows Terminal PowerShell input - $layout")
           }
-          $requiredResults.Add("[PASS] Top Bar click-to-real-typing completed through all five layouts in Notepad, Chrome, Edge, VS Code and Windows Terminal.")
+          $requiredResults.Add("[PASS] Top Bar click-to-real-typing completed through all four offered layouts in Notepad, Chrome, Edge, VS Code and Windows Terminal.")
           foreach ($result in $requiredResults) {
             if ($output -notmatch [regex]::Escape($result)) { throw "Required physical Top Bar E2E result is missing: $result" }
           }
-          Write-Host "PASS: physical Top Bar mouse click -> all five TSF layouts -> verified Bengali Unicode typing in all five desktop applications."
+          Write-Host "PASS: physical Top Bar mouse click -> all four offered TSF layouts -> verified Bengali Unicode typing in all five desktop applications."
 
       - name: Verify indicator still hidden after explicit select and startup relaunch
         shell: pwsh

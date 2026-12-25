@@ -77,10 +77,10 @@ private:
   std::wstring statusText_;
 
   RECT rcClose_{};
-  RECT rcLayoutPills_[5]{};
+  RECT rcLayoutPills_[4]{};
   RECT rcAddRuleBtn_{};
   RECT rcUseLayoutBtn_{};
-  int hoverId_ = 0; // 1 close, 10..14 pills, 20 add rule, 21 set active
+  int hoverId_ = 0; // 1 close, 10..13 pills, 20 add rule, 21 set active
   int pressedId_ = 0;
   int focusId_ = 30; // accessibility id of the focused control
   bool focusRingVisible_ = false;

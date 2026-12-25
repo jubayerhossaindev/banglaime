@@ -21,7 +21,7 @@ No files are copied to `System32` or `SysWOW64`. The MSVC runtime is statically 
 
 ## Select a keyboard layout and type
 
-Suborno provides five layouts: **Borno Phonetic**, **Avro Phonetic**, **Khipro**, **National (Jatiyo)**, and **Probhat**.
+Suborno provides four layouts: **Avro Phonetic**, **Khipro**, **National (Jatiyo)**, and **Probhat**.
 
 - Select the layout directly from the Suborno **Top Bar**.
 - If the Top Bar is hidden, right-click the Suborno tray icon and use **Keyboard Layout**.

@@ -979,27 +979,27 @@ function Invoke-OskAudit($w){
   $received=[string](Get-Clipboard -Raw -ErrorAction Stop)
   if([string]::IsNullOrWhiteSpace($received) -or $received -notmatch '[\u0980-\u09FF]'){throw "OSK sample key sequence produced no Bengali Unicode. Clipboard='$received'."}
   Add-Result "OSK-REAL-RECEIVER" "OSK Bengali output in Notepad" "PASS" ("Clipboard readback contains Bengali Unicode: "+$received.Trim())
-  # Per-key Bangla-mode output (BUG-014). The layout is pinned to Borno
-  # (CurrentLayout=1, selected by the Top Bar keyboard test) with Bangla mode
+  # Per-key Bangla-mode output (BUG-014). The layout is pinned to Avro
+  # (CurrentLayout=3, selected by the Top Bar keyboard test) with Bangla mode
   # on; the OSK Bangla pill only toggles ImeEnabled, it does not activate a
   # TSF profile, so this precondition is asserted instead of assumed.
-  # Expected values are derived from the Borno single-token rules
-  # (docs/KEYBOARD_LAYOUTS.md and BornoPhonetic maps), not snapshotted:
+  # Expected values are derived from the Avro single-token rules
+  # (docs/KEYBOARD_LAYOUTS.md and AvroPhonetic maps), not snapshotted:
   # digits map to Bengali digits, '.' to danda, unmapped punctuation passes
-  # through, 'x' at word start is the eksho conjunct spelling, and a lone
+  # through, 'x' at word start is the eksho conjunct spelling, 'y' alone
+  # is iya, and a lone
   # backtick converts to empty so the raw candidate itself commits.
   # Each key is committed with the OSK Space key, which appends one space.
   try{
    $banglaMode=Get-SubornoDword "ImeEnabled";$banglaLayout=Get-SubornoDword "CurrentLayout"
-   if($banglaMode -ne 1 -or $banglaLayout -ne 1){
-    throw "OSK Bangla per-key precondition not met: ImeEnabled=$banglaMode CurrentLayout=$banglaLayout (expected 1/1 Borno)."
+   if($banglaMode -ne 1 -or $banglaLayout -ne 3){
+    throw "OSK Bangla per-key precondition not met: ImeEnabled=$banglaMode CurrentLayout=$banglaLayout (expected 1/3 Avro)."
    }
    $banglaEdit=[BanglaAuditNative]::FirstEdit($receiver)
    if($banglaEdit -eq [IntPtr]::Zero){throw "The Notepad receiver edit control was not found for Bangla per-key verification."}
-   $yaNukta=([string][char]0x09AF)+([string][char]0x09BC)
    $banglaRows=@(
     @("``","১","২","৩","৪","৫","৬","৭","৮","৯","০","-","="),
-    @("ক","ও","এ","র","ত",$yaNukta,"উ","ই","অ","প","[","]","\"),
+    @("ক","ও","এ","র","ত","ইয়","উ","ই","অ","প","[","]","\"),
     @("আ","স","দ","ফ","গ","হ","জ","ক","ল",";","'"),
     @("য","এক্স","চ","ভ","ব","ন","ম",",","।","/")
    )
@@ -1024,7 +1024,7 @@ function Invoke-OskAudit($w){
     }
    }
    if($banglaVerified -ne 47){throw "Expected 47 Bangla-mode printable keys; verified $banglaVerified."}
-   Add-Result "OSK-BANGLA-KEY-OUTPUT" "All 47 printable OSK keys produce expected Bangla output" "PASS" "Borno layout pinned by registry; each key clicked individually, committed with OSK Space, and compared with exact Notepad text readback."
+   Add-Result "OSK-BANGLA-KEY-OUTPUT" "All 47 printable OSK keys produce expected Bangla output" "PASS" "Avro layout pinned by registry; each key clicked individually, committed with OSK Space, and compared with exact Notepad text readback."
   }catch{
    Add-Result "OSK-BANGLA-KEY-OUTPUT" "All 47 printable OSK keys produce expected Bangla output" "FAIL" $_.Exception.Message
   }
@@ -1084,7 +1084,7 @@ function Invoke-LayoutEditorAudit($w){
  [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"ami bangla likhchi")|Out-Null
  if([BanglaAuditNative]::GetText($testInputEdit.ToInt64()) -ne "ami bangla likhchi"){throw "Layout Editor test input did not retain text."}
  $s=Save-WindowShot $w "layout-editor-preview-input.png";Add-Result "LAYOUT-EDITOR-LIVE-INPUT" "Layout Editor live test input" "PASS" "Native edit control accepted input and preview screenshot was captured." 0 @($s)
- foreach($p in @(@(70,"borno"),@(174,"avro"),@(278,"khipro"),@(382,"national"),@(486,"probhat"))){Invoke-DipClick $w $p[0] 71;$s=Save-WindowShot $w ("layout-editor-"+$p[1]+".png");Add-Result ("LAYOUT-EDITOR-"+$p[1].ToUpperInvariant()) ("Layout Editor "+$p[1]+" pill") "PASS" "Layout pill clicked and resulting state captured." 0 @($s)}
+ foreach($p in @(@(70,"avro"),@(174,"khipro"),@(278,"national"),@(382,"probhat"))){Invoke-DipClick $w $p[0] 71;$s=Save-WindowShot $w ("layout-editor-"+$p[1]+".png");Add-Result ("LAYOUT-EDITOR-"+$p[1].ToUpperInvariant()) ("Layout Editor "+$p[1]+" pill") "PASS" "Layout pill clicked and resulting state captured." 0 @($s)}
  [BanglaAuditNative]::SetText($key.ToInt64(),"")|Out-Null;[BanglaAuditNative]::SetText($value.ToInt64(),"")|Out-Null
  Invoke-DipClick $w 499 311;$s=Save-WindowShot $w "layout-editor-empty-rule.png";Add-Result "LAYOUT-EDITOR-EMPTY-RULE" "Layout Editor empty rule validation" "PASS" "Add Rule clicked with empty inputs; validation feedback captured." 0 @($s)
  [BanglaAuditNative]::SetText($key.ToInt64(),"audit-only")|Out-Null;Invoke-DipClick $w 499 311;$s=Save-WindowShot $w "layout-editor-partial-rule.png";Add-Result "LAYOUT-EDITOR-PARTIAL-RULE" "Layout Editor partial rule validation" "PASS" "Add Rule clicked with one field missing; validation state captured." 0 @($s)
@@ -1130,7 +1130,7 @@ function Invoke-LayoutEditorAudit($w){
   }
   Add-Result "LAYOUT-EDITOR-RULE-ADD" "Layout Editor persists a valid custom rule" "PASS" "UTF-8 custom rule '$ruleKey' was written once into the per-user sorted .sbd dictionary."
   # Selecting the pill changes only the editor's private preview engine.
-  # Use the actual "Set Active Layout" action so Windows activates Borno and
+  # Use the actual "Set Active Layout" action so Windows activates Avro and
   # the active TSF engine consumes the user dictionary.
   Invoke-DipClick $w 70 71
   Invoke-DipClick $w 462 418
@@ -1140,8 +1140,8 @@ function Invoke-LayoutEditorAudit($w){
   [BanglaAuditNative]::Focus([long]$w.Hwnd)|Out-Null
   $modeState=Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name ImeEnabled -ErrorAction Stop
   $layoutState=Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name CurrentLayout -ErrorAction Stop
-  if([int]$modeState.ImeEnabled -ne 1 -or [int]$layoutState.CurrentLayout -ne 1){
-   throw "Set Active Layout did not activate/persist Borno with Bangla mode enabled."
+  if([int]$modeState.ImeEnabled -ne 1 -or [int]$layoutState.CurrentLayout -ne 3){
+   throw "Set Active Layout did not activate/persist Avro with Bangla mode enabled."
   }
   if(-not [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")){throw "Unable to clear the Layout Editor live test input before the custom-rule runtime check."}
   if([BanglaAuditNative]::GetText($testInputEdit.ToInt64()) -cne ""){throw "Layout Editor live test input was not empty before the custom-rule runtime check."}
@@ -1301,7 +1301,7 @@ function Invoke-WelcomeAudit($w){
  $settingsRegistryPath="HKCU:\Software\Suborno"
  $priorLayout=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout,TypingStyle,ImeEnabled -ErrorAction SilentlyContinue
  Remove-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -ErrorAction SilentlyContinue
- Invoke-DipClick $w 208 337;Start-Sleep -Milliseconds 300
+ Invoke-DipClick $w 102 337;Start-Sleep -Milliseconds 300
  $layoutState=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -ErrorAction Stop
  if([int]$layoutState.CurrentLayout -ne 3){throw "Welcome Avro pill did not persist CurrentLayout=3 (actual=$($layoutState.CurrentLayout))."}
  Add-Result "WELCOME-LAYOUT-SELECT" "Welcome layout pill selection" "PASS" "Avro pill click persisted CurrentLayout=3."
@@ -1373,9 +1373,9 @@ function Invoke-LicenseAudit($w){
 }
 function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
  # BUG-017: submenu hover/switch/selection, outside-click dismissal and
- # keyboard submenu parity. Layout menu rows (TopbarWindow.cpp): 0 Borno,
- # 1 Avro, 2 Khipro, 3 National (submenu), 4 Probhat (submenu),
- # 5 Encoding (submenu), 6 Keyboard Layout Editor. A submenu level is a
+ # keyboard submenu parity. Layout menu rows (TopbarWindow.cpp): 0 Avro,
+ # 1 Khipro, 2 National (submenu), 3 Probhat (submenu),
+ # 4 Encoding (submenu), 5 Keyboard Layout Editor. A submenu level is a
  # second SubornoThemedMenuPopup window; all waits poll that count.
  $processId=$script:CurrentProcess.Id
  $receiverWindow=[BanglaAuditNative]::WindowForHandle($notepadHwnd)
@@ -1383,7 +1383,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
   Invoke-DipClick $w 90 19
   $root=Wait-Menu $processId
   $null=Wait-MenuCount $processId 1
-  $nationalPoint=Get-MenuRowPoint $root 3
+  $nationalPoint=Get-MenuRowPoint $root 2
   [BanglaAuditNative]::Move($nationalPoint.x,$nationalPoint.y)
   $menus=@(Wait-MenuCount $processId 2)
   $submenu=@($menus|Where-Object{$_.Hwnd -ne $root.Hwnd})[0]
@@ -1392,7 +1392,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
    throw "National submenu escaped the virtual screen: $($submenu.Left),$($submenu.Top)-$($submenu.Right),$($submenu.Bottom)."
   }
   $nationalSubmenuTop=[int]$submenu.Top
-  $probhatPoint=Get-MenuRowPoint $root 4
+  $probhatPoint=Get-MenuRowPoint $root 3
   [BanglaAuditNative]::Move($probhatPoint.x,$probhatPoint.y)
   $switchDeadline=[DateTime]::UtcNow.AddSeconds(6);$switched=$false
   do{
@@ -1413,7 +1413,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
  try{
   Invoke-DipClick $w 90 19
   $root=Wait-Menu $processId
-  $nationalPoint=Get-MenuRowPoint $root 3
+  $nationalPoint=Get-MenuRowPoint $root 2
   [BanglaAuditNative]::Move($nationalPoint.x,$nationalPoint.y)
   $menus=@(Wait-MenuCount $processId 2)
   $submenu=@($menus|Where-Object{$_.Hwnd -ne $root.Hwnd})[0]
@@ -1424,27 +1424,27 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
   Wait-SubornoDword "TypingStyle" 0
   Wait-SubornoDword "ImeEnabled" 1
   Wait-ForegroundPid $notepadPid
-  # Restore Borno so later scenarios keep their pinned layout.
+  # Restore Avro so later scenarios keep their pinned layout.
   Invoke-DipClick $w 90 19
   $root=Wait-Menu $processId
-  $bornoPoint=Get-MenuRowPoint $root 0
-  Invoke-ScreenClick $bornoPoint.x $bornoPoint.y
+  $avroPoint=Get-MenuRowPoint $root 0
+  Invoke-ScreenClick $avroPoint.x $avroPoint.y
   Wait-NoMenu $processId
-  Wait-SubornoDword "CurrentLayout" 1
-  Add-Result "TOPBAR-SUBMENU-SELECTION" "Submenu item selection and focus restoration" "PASS" "National Normal selected from the submenu (CurrentLayout=5, TypingStyle=0, ImeEnabled=1), all levels closed, foreground returned to Notepad, and Borno was restored."
+  Wait-SubornoDword "CurrentLayout" 3
+  Add-Result "TOPBAR-SUBMENU-SELECTION" "Submenu item selection and focus restoration" "PASS" "National Normal selected from the submenu (CurrentLayout=5, TypingStyle=0, ImeEnabled=1), all levels closed, foreground returned to Notepad, and Avro was restored."
  }catch{
   Add-Result "TOPBAR-SUBMENU-SELECTION" "Submenu item selection and focus restoration" "FAIL" $_.Exception.Message
  }finally{
   Close-MenusBestEffort $processId
-  if((Get-SubornoDword "CurrentLayout") -ne 1){
+  if((Get-SubornoDword "CurrentLayout") -ne 3){
    try{
     Invoke-DipClick $w 90 19
     $restoreRoot=Wait-Menu $processId
     $restorePoint=Get-MenuRowPoint $restoreRoot 0
     Invoke-ScreenClick $restorePoint.x $restorePoint.y
     Wait-NoMenu $processId
-    Wait-SubornoDword "CurrentLayout" 1
-   }catch{Write-Verbose -Message ("Best-effort Borno restore failed: "+$_.Exception.Message)}
+    Wait-SubornoDword "CurrentLayout" 3
+   }catch{Write-Verbose -Message ("Best-effort Avro restore failed: "+$_.Exception.Message)}
   }
  }
  foreach($outsideCase in @(@{id="TOPBAR-MENU-OUTSIDE-LEFT-CLICK";name="Outside left-click dismisses menu";right=$false},@{id="TOPBAR-MENU-OUTSIDE-RIGHT-CLICK";name="Outside right-click dismisses menu";right=$true})){
@@ -1452,7 +1452,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
    $layoutBefore=Get-SubornoDword "CurrentLayout"
    Invoke-DipClick $w 90 19
    $root=Wait-Menu $processId
-   $nationalPoint=Get-MenuRowPoint $root 3
+   $nationalPoint=Get-MenuRowPoint $root 2
    [BanglaAuditNative]::Move($nationalPoint.x,$nationalPoint.y)
    $null=Wait-MenuCount $processId 2
    $outsidePoint=Get-OutsideMenuPoint $receiverWindow $processId
@@ -1478,7 +1478,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
  try{
   Invoke-DipClick $w 90 19
   $null=Wait-Menu $processId
-  1..4|ForEach-Object{[BanglaAuditNative]::PressKey(0x28)}
+  1..3|ForEach-Object{[BanglaAuditNative]::PressKey(0x28)}
   [BanglaAuditNative]::PressKey(0x27)
   $null=Wait-MenuCount $processId 2
   [BanglaAuditNative]::PressKey(0x25)

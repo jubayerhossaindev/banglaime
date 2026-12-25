@@ -14,6 +14,8 @@ All notable changes to **Suborno IME** are documented in this file.
 
 ### Changed
 
+- Borno Phonetic is no longer offered in the Top Bar, tray, language bar, Welcome, or Layout Editor (owner decision 2026-12-25). Its engine code and reserved LayoutId value 1 stay in the repository; a saved Borno layout migrates to Avro. Avro, Khipro, National, and Probhat remain.
+
 - Uninstall keeps settings and learned words by default; the "সব data মুছে ফেলো" opt-in (or /DELETEALLDATA=1) deletes them. DLL, program files and TSF profile are always removed and English is restored.
 - Installed TSF DLL renamed from SubornoTSF-1.0.8.dll to SubornoIME.dll (no version in the filename and distinct from BornoTSF, owner decision 2026-12-23); upgrades remove the old DLL and re-register the COM path.
 - Consolidated the native application around the C++23 modular-monolith source tree: portable engine, application services, infrastructure, Windows presentation, native Windows integration, desktop host and diagnostics app.

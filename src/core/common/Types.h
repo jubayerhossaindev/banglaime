@@ -37,6 +37,22 @@ enum class LayoutId : std::uint8_t {
   Probhat = 6,       // Fixed layout
 };
 
+// Layouts offered to the user, in menu/cycle order. Owner decision
+// 2026-12-25: Borno Phonetic code stays in the engine (enum value 1 is
+// reserved forever so old settings still parse), but Borno is no longer
+// offered anywhere user-facing. A saved Borno state migrates to Avro in
+// ClampSettings below.
+inline constexpr std::array<LayoutId, 4> kUserFacingLayouts{
+    LayoutId::AvroPhonetic,
+    LayoutId::Khipro,
+    LayoutId::National,
+    LayoutId::Probhat,
+};
+
+constexpr bool IsUserFacingLayout(LayoutId id) noexcept {
+  return std::ranges::any_of(kUserFacingLayouts, [id](LayoutId layout) { return layout == id; });
+}
+
 // Order in which a pre-base vowel sign (kar) is keyed relative to its
 // consonant in the fixed layouts.
 enum class TypingStyle : std::uint8_t {
@@ -115,14 +131,16 @@ enum class LayoutShortcut : std::uint8_t {
 // the field order is relied on by aggregate initialisation at call sites,
 // so fields are only ever appended within their group.
 struct SettingsState {
-  LayoutId currentLayout = LayoutId::BornoPhonetic;
+  LayoutId currentLayout = LayoutId::AvroPhonetic;
   TypingStyle typingStyle = TypingStyle::Normal;
   bool phoneticAutoCorrect = true;
   bool imeEnabled = true;
   // Layouts offered for cycling, in cycle order.
   std::vector<LayoutId> enabledLayouts = {
-      LayoutId::BornoPhonetic, LayoutId::AvroPhonetic, LayoutId::Khipro,
-      LayoutId::National,      LayoutId::Probhat,
+      LayoutId::AvroPhonetic,
+      LayoutId::Khipro,
+      LayoutId::National,
+      LayoutId::Probhat,
   };
 
   bool rememberLastLayout = true;
@@ -205,24 +223,22 @@ constexpr const char *LabelFor(const std::array<std::pair<Enum, const char *>, C
 
 inline const char *LayoutDisplayName(LayoutId id) noexcept {
   constexpr auto kNames = std::to_array<std::pair<LayoutId, const char *>>({
-      {LayoutId::BornoPhonetic, "Borno Phonetic"},
       {LayoutId::AvroPhonetic, "Avro Phonetic"},
       {LayoutId::Khipro, "Khipro"},
       {LayoutId::National, "National (Jatiyo)"},
       {LayoutId::Probhat, "Probhat"},
   });
-  return detail::LabelFor(kNames, id, "Borno Phonetic");
+  return detail::LabelFor(kNames, id, "Avro Phonetic");
 }
 
 inline const char *LayoutShortName(LayoutId id) noexcept {
   constexpr auto kNames = std::to_array<std::pair<LayoutId, const char *>>({
-      {LayoutId::BornoPhonetic, "Borno"},
       {LayoutId::AvroPhonetic, "Avro"},
       {LayoutId::Khipro, "Khipro"},
       {LayoutId::National, "National"},
       {LayoutId::Probhat, "Probhat"},
   });
-  return detail::LabelFor(kNames, id, "Borno");
+  return detail::LabelFor(kNames, id, "Avro");
 }
 
 inline const char *ThemeDisplayName(ThemeId id) noexcept {
@@ -385,14 +401,23 @@ inline void ClampSettings(SettingsState &st) noexcept {
   kept.reserve(st.enabledLayouts.size());
   for (const LayoutId layout : st.enabledLayouts) {
     const bool alreadyKept = std::ranges::find(kept, layout) != kept.end();
-    if (IsKnownLayout(layout) && !alreadyKept) {
+    if (IsUserFacingLayout(layout) && !alreadyKept) {
       kept.push_back(layout);
     }
   }
   if (kept.empty()) {
-    kept.push_back(LayoutId::BornoPhonetic);
+    kept.push_back(LayoutId::AvroPhonetic);
   }
   st.enabledLayouts = std::move(kept);
+
+  // Saved Borno (enum 1, no longer offered) migrates to Avro, never to a
+  // Roman trap: Avro joins the enabled list if it was not there.
+  if (st.currentLayout == LayoutId::BornoPhonetic) {
+    st.currentLayout = LayoutId::AvroPhonetic;
+    if (std::ranges::find(st.enabledLayouts, LayoutId::AvroPhonetic) == st.enabledLayouts.end()) {
+      st.enabledLayouts.insert(st.enabledLayouts.begin(), LayoutId::AvroPhonetic);
+    }
+  }
 
   const bool currentIsEnabled =
       std::ranges::find(st.enabledLayouts, st.currentLayout) != st.enabledLayouts.end();

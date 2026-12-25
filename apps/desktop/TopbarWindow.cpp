@@ -349,8 +349,6 @@ void TopbarWindow::HandleZoneClick(Zone z) {
     const bool isTrad = (settings_.typingStyle == TypingStyle::Traditional);
 
     std::vector<ThemedMenuItem> items{
-        ThemedMenuItem::Action(CMD_LAYOUT_BORNO, L"Borno", false,
-                               settings_.currentLayout == LayoutId::BornoPhonetic),
         ThemedMenuItem::Action(CMD_LAYOUT_AVRO, L"Avro", false,
                                settings_.currentLayout == LayoutId::AvroPhonetic),
         ThemedMenuItem::Action(CMD_LAYOUT_KHIPRO, L"Khipro", false,
@@ -383,9 +381,6 @@ void TopbarWindow::HandleZoneClick(Zone z) {
     ResetIdleTimer();
 
     switch (cmd) {
-    case CMD_LAYOUT_BORNO:
-      controller_->SetLayoutAndStyle(LayoutId::BornoPhonetic, TypingStyle::Normal);
-      break;
     case CMD_LAYOUT_AVRO:
       controller_->SetLayoutAndStyle(LayoutId::AvroPhonetic, TypingStyle::Normal);
       break;

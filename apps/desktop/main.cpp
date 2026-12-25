@@ -864,8 +864,6 @@ private:
             L"Keyboard Layout",
             {
                 suborno::app::ThemedMenuItem::Action(
-                    T_BORNO, L"Borno", false, settings_.currentLayout == LayoutId::BornoPhonetic),
-                suborno::app::ThemedMenuItem::Action(
                     T_AVRO, L"Avro", false, settings_.currentLayout == LayoutId::AvroPhonetic),
                 suborno::app::ThemedMenuItem::Action(T_KHIPRO, L"Khipro", false,
                                                      settings_.currentLayout == LayoutId::Khipro),
@@ -920,9 +918,6 @@ private:
       break;
     case T_SYNCTYPE:
       ShowSyncType();
-      break;
-    case T_BORNO:
-      SetLayoutAndStyle(LayoutId::BornoPhonetic, TypingStyle::Normal);
       break;
     case T_AVRO:
       SetLayoutAndStyle(LayoutId::AvroPhonetic, TypingStyle::Normal);

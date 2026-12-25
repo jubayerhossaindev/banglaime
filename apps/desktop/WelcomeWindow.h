@@ -67,13 +67,13 @@ private:
   HFONT fontEdit_ = nullptr;
 
   suborno::engine::ThemeId theme_ = suborno::engine::ThemeId::Default;
-  suborno::engine::LayoutId layout_ = suborno::engine::LayoutId::BornoPhonetic;
+  suborno::engine::LayoutId layout_ = suborno::engine::LayoutId::AvroPhonetic;
   suborno::engine::TypingStyle style_ = suborno::engine::TypingStyle::Normal;
   std::function<void()> onFinished_;
   bool finished_ = true;
 
   RECT rcClose_{};
-  RECT rcPills_[5]{};
+  RECT rcPills_[4]{};
   RECT rcEdit_{};
   RECT rcStart_{};
   RECT rcLater_{};

@@ -28,7 +28,7 @@ UINT g_wmSettingsChanged = 0;
 std::atomic<bool> g_isImeEnabled{true};
 std::atomic<bool> g_phoneticCorrection{true};
 std::atomic<DWORD> g_typingStyle{0};
-std::atomic<DWORD> g_currentLayout{static_cast<DWORD>(suborno::engine::LayoutId::BornoPhonetic)};
+std::atomic<DWORD> g_currentLayout{static_cast<DWORD>(suborno::engine::LayoutId::AvroPhonetic)};
 
 namespace {
 

@@ -54,7 +54,7 @@ Write-Host "Inventory: $($inventory.Count) tracked files; $(@($inventory|Where-O
 # E2E steps. The raw reports are kept as evidence; no profile activation log alone
 # is interpreted as proof of text insertion.
 $typingEvidence=[System.Collections.Generic.List[object]]::new()
-$layouts=@("Borno Phonetic","Avro Phonetic","Khipro","National (Jatiyo)","Probhat")
+$layouts=@("Avro Phonetic","Khipro","National (Jatiyo)","Probhat")
 $required=@(
   @{suffix="NOTEPAD";label="Notepad";prefix="Notepad .txt - "},
   @{suffix="CHROME-INPUT";label="Chrome input";prefix="chrome input - "},

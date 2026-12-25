@@ -31,18 +31,18 @@ bool IsLegacyProfileGuid(REFGUID guid) {
 }
 
 // The active layout is registry state (HKCU\Software\Suborno CurrentLayout),
-// not a TSF profile choice. Unknown/missing values fall back to Borno, the
-// product default.
+// not a TSF profile choice. Unknown/missing values and saved Borno (1,
+// no longer offered) fall back to Avro, the product default.
 suborno::engine::LayoutId ReadLayoutFromRegistry() {
   DWORD value = 0;
   DWORD bytes = sizeof(value);
   if (RegGetValueW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, L"CurrentLayout", RRF_RT_REG_DWORD, nullptr,
                    &value, &bytes) != ERROR_SUCCESS) {
-    return suborno::engine::LayoutId::BornoPhonetic;
+    return suborno::engine::LayoutId::AvroPhonetic;
   }
   switch (value) {
   case 1:
-    return suborno::engine::LayoutId::BornoPhonetic;
+    return suborno::engine::LayoutId::AvroPhonetic;
   case 2:
     return suborno::engine::LayoutId::Khipro;
   case 3:
@@ -52,7 +52,7 @@ suborno::engine::LayoutId ReadLayoutFromRegistry() {
   case 6:
     return suborno::engine::LayoutId::Probhat;
   default:
-    return suborno::engine::LayoutId::BornoPhonetic;
+    return suborno::engine::LayoutId::AvroPhonetic;
   }
 }
 

@@ -23,7 +23,7 @@ constexpr int kBaseWidth = 660;
 constexpr int kBaseHeight = 560;
 constexpr int kHeroHeight = 196;
 
-// Control ids: 1 close, 10..14 layout pills, 20 typing edit, 30 start,
+// Control ids: 1 close, 10..13 layout pills, 20 typing edit, 30 start,
 // 31 later. Tab order: Start, Later, layout pills, typing edit, Close.
 constexpr int kIdClose = 1;
 constexpr int kIdPillFirst = 10;
@@ -31,11 +31,10 @@ constexpr int kIdEdit = 20;
 constexpr int kIdStart = 30;
 constexpr int kIdLater = 31;
 
-constexpr suborno::engine::LayoutId kLayouts[5] = {
-    suborno::engine::LayoutId::BornoPhonetic, suborno::engine::LayoutId::AvroPhonetic,
-    suborno::engine::LayoutId::Khipro, suborno::engine::LayoutId::National,
-    suborno::engine::LayoutId::Probhat};
-constexpr const wchar_t *kLayoutNames[5] = {L"Borno", L"Avro", L"Khipro", L"National", L"Probhat"};
+constexpr suborno::engine::LayoutId kLayouts[4] = {
+    suborno::engine::LayoutId::AvroPhonetic, suborno::engine::LayoutId::Khipro,
+    suborno::engine::LayoutId::National, suborno::engine::LayoutId::Probhat};
+constexpr const wchar_t *kLayoutNames[4] = {L"Avro", L"Khipro", L"National", L"Probhat"};
 
 constexpr COLORREF kMagenta = RGB(226, 19, 110);
 constexpr COLORREF kSunRed = RGB(200, 16, 46);
@@ -106,8 +105,8 @@ void WelcomeWindow::LayoutControls() {
   const int pillY = s(318);
   const int pillH = s(38);
   const int pillGap = s(10);
-  const int pillW = (width_ - s(64) - pillGap * 4) / 5;
-  for (int i = 0; i < 5; ++i) {
+  const int pillW = (width_ - s(64) - pillGap * 3) / 4;
+  for (int i = 0; i < 4; ++i) {
     const int x = s(32) + i * (pillW + pillGap);
     rcPills_[i] = {.left = x, .top = pillY, .right = x + pillW, .bottom = pillY + pillH};
   }
@@ -216,7 +215,7 @@ void WelcomeWindow::Finish() {
 }
 
 void WelcomeWindow::SelectLayout(int index, bool notifyController) {
-  if (index < 0 || index >= 5)
+  if (index < 0 || index >= 4)
     return;
   layout_ = kLayouts[index];
   if (notifyController && controller_) {
@@ -227,7 +226,7 @@ void WelcomeWindow::SelectLayout(int index, bool notifyController) {
 }
 
 void WelcomeWindow::Activate(int id) {
-  if (id >= kIdPillFirst && id < kIdPillFirst + 5) {
+  if (id >= kIdPillFirst && id < kIdPillFirst + 4) {
     SelectLayout(id - kIdPillFirst, true);
     return;
   }
@@ -238,7 +237,7 @@ void WelcomeWindow::Activate(int id) {
     break;
   case kIdStart: {
     int index = 0;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 4; ++i) {
       if (kLayouts[i] == layout_)
         index = i;
     }
@@ -264,10 +263,9 @@ void WelcomeWindow::SetFocusId(int id, bool keyboard) {
 }
 
 bool WelcomeWindow::OnKeyDown(WPARAM key) {
-  const int order[] = {kIdStart,         kIdLater,         kIdPillFirst,
-                       kIdPillFirst + 1, kIdPillFirst + 2, kIdPillFirst + 3,
-                       kIdPillFirst + 4, kIdEdit,          kIdClose};
-  constexpr int kOrderCount = 9;
+  const int order[] = {kIdStart,         kIdLater,         kIdPillFirst, kIdPillFirst + 1,
+                       kIdPillFirst + 2, kIdPillFirst + 3, kIdEdit,      kIdClose};
+  constexpr int kOrderCount = 8;
   if (key == VK_TAB) {
     const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
     int index = 0;
@@ -283,10 +281,10 @@ bool WelcomeWindow::OnKeyDown(WPARAM key) {
     Finish();
     return true;
   }
-  if (focusId_ >= kIdPillFirst && focusId_ < kIdPillFirst + 5 &&
+  if (focusId_ >= kIdPillFirst && focusId_ < kIdPillFirst + 4 &&
       (key == VK_LEFT || key == VK_RIGHT)) {
-    int index = focusId_ - kIdPillFirst + (key == VK_RIGHT ? 1 : 4);
-    index %= 5;
+    int index = focusId_ - kIdPillFirst + (key == VK_RIGHT ? 1 : 3);
+    index %= 4;
     SetFocusId(kIdPillFirst + index, true);
     SelectLayout(index, true);
     return true;
@@ -403,9 +401,9 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     HBRUSH pillarBrush = CreateSolidBrush(kCream);
     oldBrush = SelectObject(hdc, pillarBrush);
     oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
-    const double heights[5] = {0.52, 0.78, 1.0, 0.78, 0.52};
-    for (int i = 0; i < 5; ++i) {
-      const int cx = sunCx + s((i - 2) * 34);
+    const double heights[4] = {0.65, 1.0, 1.0, 0.65};
+    for (int i = 0; i < 4; ++i) {
+      const int cx = sunCx + s((i * 2 - 3) * 17);
       const int h = static_cast<int>(s(92) * heights[i]);
       const int w = s(9);
       POINT pts[4] = {{.x = cx - w, .y = heroH},
@@ -468,7 +466,7 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     DrawTextW(hdc, L"কীবোর্ড লেআউট বেছে নিন", -1, &layoutLabel,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     SelectObject(hdc, fontBody_);
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 4; ++i) {
       const bool selected = kLayouts[i] == layout_;
       const COLORREF fill =
           selected ? kMagenta : (hoverId_ == kIdPillFirst + i ? pal.surfaceHover : pal.surfaceBg);
@@ -501,7 +499,7 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
       RECT ring{};
       if (focusId_ == kIdClose)
         ring = rcClose_;
-      else if (focusId_ >= kIdPillFirst && focusId_ < kIdPillFirst + 5)
+      else if (focusId_ >= kIdPillFirst && focusId_ < kIdPillFirst + 4)
         ring = rcPills_[focusId_ - kIdPillFirst];
       else if (focusId_ == kIdEdit)
         ring = rcEdit_;
@@ -557,7 +555,7 @@ LRESULT CALLBACK WelcomeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         elements.push_back(el);
       };
       add(kIdClose, L"বন্ধ করুন", self->rcClose_, UIA_ButtonControlTypeId, true);
-      for (int i = 0; i < 5; ++i) {
+      for (int i = 0; i < 4; ++i) {
         add(kIdPillFirst + i, kLayoutNames[i], self->rcPills_[i], UIA_RadioButtonControlTypeId,
             true);
         elements.back().selectable = true;
@@ -618,7 +616,7 @@ LRESULT CALLBACK WelcomeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     else if (PtInRect(&self->rcLater_, pt))
       hover = kIdLater;
     else {
-      for (int i = 0; i < 5; ++i) {
+      for (int i = 0; i < 4; ++i) {
         if (PtInRect(&self->rcPills_[i], pt))
           hover = kIdPillFirst + i;
       }
@@ -668,7 +666,7 @@ LRESULT CALLBACK WelcomeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     } else if (PtInRect(&self->rcLater_, pt)) {
       hitId = kIdLater;
     } else {
-      for (int i = 0; i < 5; ++i) {
+      for (int i = 0; i < 4; ++i) {
         if (PtInRect(&self->rcPills_[i], pt)) {
           hitId = kIdPillFirst + i;
           break;

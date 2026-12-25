@@ -24,7 +24,6 @@
       "interactions": [
         "shield-toggle",
         "layout-menu-open-close",
-        "Borno-select",
         "Avro-select",
         "Khipro-select",
         "National-normal-select",
@@ -408,7 +407,7 @@
         "window launch and screenshot",
         "shield toggle reversible click",
         "layout/tools/close popup open and Escape dismissal",
-        "existing physical Top Bar click-to-typing report ingested for five layouts and five desktop targets",
+        "existing physical Top Bar click-to-typing report ingested for four offered layouts and five desktop targets",
         "keyboard Down+Enter selection with prior foreground restoration and no key leakage into Notepad"
       ],
       "settings": [
@@ -430,17 +429,17 @@
         "source-derived hover sweep across all visible key hit targets",
         "representative Bangla key sequence in test-owned Notepad with Unicode clipboard readback",
         "all 47 printable keys clicked individually in ENG mode with exact Notepad text readback, plus Backspace and Space separately verified",
-        "all 47 printable keys clicked individually in Bangla mode with Borno layout pinned by registry, Space commit and exact Notepad text readback",
+        "all 47 printable keys clicked individually in Bangla mode with Avro layout pinned by registry, Space commit and exact Notepad text readback",
         "Shift/Caps/Ctrl paired modifier clicks",
         "close dismissal"
       ],
       "layout-editor": [
         "standard edit controls located by resource ID and cross-process set/readback",
         "live test input set/readback and screenshot",
-        "five layout pills clicked and captured",
+        "four layout pills clicked and captured",
         "empty/partial auto-correct rule validation views",
         "valid custom rule persisted and JSON read back",
-        "activate Borno and verify new custom rule in live TSF",
+        "activate Avro and verify new custom rule in live TSF",
         "update existing custom rule without duplicate JSON keys",
         "verify updated custom rule is reloaded live without restarting client",
         "Escape dismissal"
@@ -468,7 +467,7 @@
         "Top Bar layout/tools/close menu open, capture and Escape dismissal",
         "root keyboard Down+Enter selection, focus acquisition and restoration to previous input window",
         "submenu hover-open inside virtual screen and hover switching between National and Probhat submenus",
-        "submenu item selection with registry readback, all-level dismissal, focus restoration and Borno restore",
+        "submenu item selection with registry readback, all-level dismissal, focus restoration and Avro restore",
         "outside left-click and right-click dismissal with open submenu, no command execution and click delivery to receiver pinned",
         "keyboard Right/Enter submenu open, Left return to root, and Escape all-level dismissal pinned as current behaviour"
       ]
