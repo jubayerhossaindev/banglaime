@@ -386,7 +386,7 @@ void drawWelcome(App &app, ID2D1RenderTarget *rt) {
            L"সহজে, দ্রুত ও নির্ভুলভাবে বাংলায় লিখুন —\n"
            L"যেকোনো অ্যাপে, যেকোনো সময়।",
            D2D1::RectF(64, 330, 520, 440), 20, kMuted);
-  const D2D1_RECT_F pill = D2D1::RectF(64, 452, 392, 496);
+  const D2D1_RECT_F pill = D2D1::RectF(64, 452, 452, 496);
   fillRounded(rt, pill, 22, kGreenSoft);
   drawText(app, rt, std::wstring{L"✓  সংস্করণ "} + kVersion + L"  •  Windows 10 / 11",
            D2D1::RectF(pill.left + 18, pill.top + 9, pill.right, pill.bottom), 18, kGreen, true);
@@ -413,7 +413,7 @@ void drawFeatures(App &app, ID2D1RenderTarget *rt) {
         L"Word, Browser,\nFacebook, সব\nজায়গায় ব্যবহারযোগ্য।"}}};
   for (std::size_t i = 0; i < cards.size(); ++i) {
     const float x = 84.0F + static_cast<float>(i) * 248.0F;
-    const D2D1_RECT_F card = D2D1::RectF(x, 262, x + 224, 468);
+    const D2D1_RECT_F card = D2D1::RectF(x, 258, x + 224, 474);
     fillRounded(rt, card, 18, kCard);
     strokeRounded(rt, card, 18, kBorder);
     fillEllipse(rt, x + 112, 322, 40, 40, cards[i].tint);
@@ -421,7 +421,7 @@ void drawFeatures(App &app, ID2D1RenderTarget *rt) {
              DWRITE_TEXT_ALIGNMENT_CENTER);
     drawText(app, rt, cards[i].title, D2D1::RectF(x + 12, 376, x + 212, 412), 23, kInk, true,
              DWRITE_TEXT_ALIGNMENT_CENTER);
-    drawText(app, rt, cards[i].body, D2D1::RectF(x + 12, 412, x + 212, 468), 17, kMuted, false,
+    drawText(app, rt, cards[i].body, D2D1::RectF(x + 12, 408, x + 212, 474), 16, kMuted, false,
              DWRITE_TEXT_ALIGNMENT_CENTER);
   }
   drawText(app, rt,
