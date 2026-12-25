@@ -2034,6 +2034,13 @@ int RunUninstall(const Options &options, const ProgressCallback &progress, std::
     logger.Log(error);
     return 1;
   }
+  // Restore the user's previous default input BEFORE the machine phase
+  // unregisters the TSF profile: InstallLayoutOrTip(ILOT_UNINSTALL)
+  // cannot remove the TIP from the language list once its profile
+  // registration is gone (CI 51855466311: TIP still listed after
+  // uninstall). This matches the proven legacy order.
+  logger.Progress(20, L"আগের কীবোর্ড সেটিং ফেরানো হচ্ছে...");
+  RunHelperMode(helper, installDir, L"--restore-default-input", logger, true);
   Options machineOptions = options;
   machineOptions.installDir = installDir.wstring();
   const int machineResult = RunElevatedMachinePhase(machineOptions, logger, progress);
@@ -2045,7 +2052,6 @@ int RunUninstall(const Options &options, const ProgressCallback &progress, std::
   }
 
   logger.Progress(92, L"আপনার সেটিংস যাচাই হচ্ছে...");
-  RunHelperMode(helper, installDir, L"--restore-default-input", logger, true);
   DeleteRegistryValue(HKEY_CURRENT_USER, L"Software\\Suborno", L"DefaultTipConfigured", 0);
   RunHelperMode(helper, installDir, L"--remove-autostart", logger, true);
   RunHelperMode(helper, installDir, L"--restore-indicator", logger, true);
