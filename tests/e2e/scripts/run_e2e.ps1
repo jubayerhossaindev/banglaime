@@ -129,4 +129,8 @@ $summary|ConvertTo-Json -Depth 10|Set-Content -LiteralPath (Join-Path $ArtifactD
 Write-Host "Primary E2E entrypoint completed: $($uiReport.assessment)"
 Write-Host "UI runner results: PASS=$($uiReport.counts.PASS); FAIL=$($uiReport.counts.FAIL); BLOCKED=$($uiReport.counts.BLOCKED); NOT RUN=$($uiReport.counts.'NOT RUN')"
 if($uiReport.counts.FAIL -gt 0){throw "Native UI runtime assertions failed. Review report.md and screenshots."}
+# BLOCKED is not a pass: a UIA snapshot that never ran must not let CI
+# report green (PARTIALLY VERIFIED used to exit 0). NOT RUN rows are the
+# explicitly declared human/DPI/multi-monitor gaps and stay non-gating.
+if($uiReport.counts.BLOCKED -gt 0){throw "Native UI audit has BLOCKED assertions; blocked evidence is not a pass. Review report.md."}
 Write-Host "Artifacts: $ArtifactDirectory"

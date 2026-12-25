@@ -453,13 +453,12 @@ void AboutWindow::OnPaint(HWND hwnd) {
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, fontTitle_));
     SetTextColor(hdc, pal.textPrimary);
     RECT titleRc{.left = s(20), .top = s(8), .right = s(200), .bottom = s(38)};
-    DrawTextW(hdc, L"About Suborno", -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, L"সুবর্ণ সম্পর্কে", -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdc, fontSmall_);
     draw::FillRoundRect(hdc, rcCheckUpdate_, s(14),
                         (hoverId_ == 2) ? pal.surfaceHover : pal.surfaceBg, pal.border, 1);
-    DrawTextW(hdc, L"Check for Updates", -1, &rcCheckUpdate_,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, L"হালনাগাদ দেখুন", -1, &rcCheckUpdate_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     if (hoverId_ == 1) {
       draw::FillRoundRect(hdc, rcClose_, s(6), pal.surfaceHover, pal.surfaceHover, 0);
@@ -475,17 +474,14 @@ void AboutWindow::OnPaint(HWND hwnd) {
     SelectObject(hdc, fontBig_);
     SetTextColor(hdc, pal.textPrimary);
     RECT nameRc{.left = s(124), .top = s(72), .right = width_ - s(24), .bottom = s(110)};
-    DrawTextW(hdc, L"\u09b8\u09c1\u09ac\u09b0\u09cd\u09a3", -1, &nameRc,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, L"সুবর্ণ", -1, &nameRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdc, fontBody_);
     RECT infoRc{.left = s(124), .top = s(114), .right = width_ - s(24), .bottom = s(184)};
-    DrawTextW(
-        hdc,
-        L"\u09ad\u09be\u09b7\u09be \u0986\u09ae\u09be\u09b0 \u0985\u09a7\u09bf\u0995\u09be\u09b0, "
-        L"\u09b2\u09c7\u0996\u09be \u0986\u09ae\u09be\u09b0 "
-        L"\u09b6\u0995\u09cd\u09a4\u09bf\nVersion " SUBORNO_VERSION_SHORT L"\nFREE (GNU GPL v3.0+)",
-        -1, &infoRc, DT_LEFT | DT_NOPREFIX);
+    DrawTextW(hdc,
+              L"ভাষা আমার অধিকার, লেখা আমার "
+              L"শক্তি\nসংস্করণ " SUBORNO_VERSION_SHORT L"\nমুক্ত সফটওয়্যার (GNU GPL v3.0+)",
+              -1, &infoRc, DT_LEFT | DT_NOPREFIX);
 
     // Clean infinity emblem + Open-source attribution matching Screenshot 19
     const int midY = s(228);
@@ -507,12 +503,13 @@ void AboutWindow::OnPaint(HWND hwnd) {
 
     SelectObject(hdc, fontSmall_);
     SetTextColor(hdc, pal.textSecondary);
-    RECT copyRc{.left = s(20), .top = s(262), .right = width_ - s(20), .bottom = s(310)};
+    RECT copyRc{.left = s(20), .top = s(254), .right = width_ - s(20), .bottom = s(322)};
     if (checkedUpdates_) {
       SetTextColor(hdc, pal.accent);
-      DrawTextW(hdc, L"Update check Settings theke korun", -1, &copyRc, DT_CENTER | DT_SINGLELINE);
+      DrawTextW(hdc, L"হালনাগাদ সেটিংস থেকে দেখুন", -1, &copyRc, DT_CENTER | DT_SINGLELINE);
     } else {
       DrawTextW(hdc,
+                L"Avro · Khipro · National · Probhat — একবার বাছলেই সব অ্যাপে বাংলা\n"
                 L"GNU GPL v3.0 or later  •  Open Source Software\nDerived from BornoTSF, "
                 L"cppAvroPhonetic & Khipro",
                 -1, &copyRc, DT_CENTER | DT_NOPREFIX);
@@ -523,11 +520,12 @@ void AboutWindow::OnPaint(HWND hwnd) {
     SetTextColor(hdc, pal.textPrimary);
     draw::FillRoundRect(hdc, rcLicenseBtn_, s(18),
                         (hoverId_ == 3) ? pal.surfaceHover : pal.surfaceBg, pal.border, 1);
-    DrawTextW(hdc, L"License (GPLv3)", -1, &rcLicenseBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, L"লাইসেন্স (GPLv3)", -1, &rcLicenseBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     draw::FillRoundRect(hdc, rcOssBtn_, s(18), (hoverId_ == 4) ? pal.surfaceHover : pal.surfaceBg,
                         pal.border, 1);
-    DrawTextW(hdc, L"Open Source Licenses", -1, &rcOssBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, L"মুক্ত সফটওয়্যারের লাইসেন্স", -1, &rcOssBtn_,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     // Keyboard focus ring (BUG-008): accent outline around the focused
     // virtual button, shown only for keyboard navigation.

@@ -1154,6 +1154,27 @@ bool WriteLearntChoicesLocked(const std::wstring &dir, const settings_detail::Le
 
 } // namespace
 
+namespace {
+
+// Caller must hold LearntChoicesLock: the bump is part of the same
+// serialized write as the file change it announces, so a reader that
+// sees the new revision can load the new store. Best-effort: if the
+// registry write fails, the file change still stands and the next
+// activation loads it; only the live in-memory refresh is lost.
+void BumpLearntRevision(const wchar_t *valueName) {
+  RegKey key;
+  if (key.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
+    return;
+  }
+  DWORD current = 0;
+  if (key.QueryDword(valueName, current) != ERROR_SUCCESS) {
+    current = 0;
+  }
+  key.SetDword(valueName, current + 1U);
+}
+
+} // namespace
+
 std::unordered_map<std::string, std::string> SettingsStore::LoadLearntChoices() {
   const std::wstring dir = GetUserSubornoDir();
   if (dir.empty()) {
@@ -1199,6 +1220,7 @@ void SettingsStore::SaveLearntChoice(const std::string &storageKeyUtf8,
   const std::string canonicalKey = LearntChoiceStorageKey(parts->layout, parts->rawKeys);
   map[canonicalKey] = chosenUtf8;
   WriteLearntChoicesLocked(dir, map, canonicalKey);
+  BumpLearntRevision(kLearntChoicesRevisionValue.data());
 }
 
 void SettingsStore::SaveLearntChoices(
@@ -1246,6 +1268,7 @@ void SettingsStore::SaveLearntChoices(
     merged[key] = chosenUtf8;
   }
   WriteLearntChoicesLocked(dir, merged);
+  BumpLearntRevision(kLearntChoicesRevisionValue.data());
 }
 
 void SettingsStore::RemoveLearntChoice(const std::string &storageKeyUtf8) {
@@ -1272,32 +1295,48 @@ void SettingsStore::RemoveLearntChoice(const std::string &storageKeyUtf8) {
     return;
   }
   WriteLearntChoicesLocked(dir, map);
+  BumpLearntRevision(kLearntChoicesRevisionValue.data());
 }
 
-void SettingsStore::ClearLearntWords() {
+bool SettingsStore::ClearLearntWords() {
   const std::wstring dir = GetUserSubornoDir();
   if (dir.empty()) {
-    return;
+    return false;
   }
   const LearntChoicesLock lock;
-  if (!lock.TimedOut()) {
-    DeleteFileW((dir + L"\\learnt_words.tsv").c_str());
+  if (lock.TimedOut()) {
+    return false;
   }
+  const std::wstring path = dir + L"\\learnt_words.tsv";
+  if (DeleteFileW(path.c_str()) == FALSE && GetLastError() != ERROR_FILE_NOT_FOUND) {
+    return false;
+  }
+  // Next-word learning lives only in each engine's memory (the file is
+  // legacy), so the revision bump + settings notification are what
+  // actually clear it in already-open apps.
+  BumpLearntRevision(kLearntWordsClearRevisionValue.data());
+  return true;
 }
 
-void SettingsStore::ClearCandidateChoices() {
+bool SettingsStore::ClearCandidateChoices() {
   const std::wstring dir = GetUserSubornoDir();
   if (dir.empty()) {
-    return;
+    return false;
   }
   // Delete-all under the same lock as Save/Remove, so a clear cannot
   // interleave with a peer's read-modify-write and resurrect cleared
   // rows (or be undone by one). Default-keep on uninstall is the
   // installer's policy and is untouched here.
   const LearntChoicesLock lock;
-  if (!lock.TimedOut()) {
-    DeleteFileW(LearntChoicesPath(dir).c_str());
+  if (lock.TimedOut()) {
+    return false;
   }
+  if (DeleteFileW(LearntChoicesPath(dir).c_str()) == FALSE &&
+      GetLastError() != ERROR_FILE_NOT_FOUND) {
+    return false;
+  }
+  BumpLearntRevision(kLearntChoicesRevisionValue.data());
+  return true;
 }
 
 } // namespace suborno::tsf

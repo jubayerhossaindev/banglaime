@@ -25,6 +25,11 @@ file(READ "${SOURCE_ROOT}/src/installer/SubornoTsfCleanup.cpp" cleanup_text)
 file(READ "${SOURCE_ROOT}/src/core/common/Types.h" types_text)
 file(READ "${SOURCE_ROOT}/src/platform/windows/tsf/SettingsStore.cpp" store_text)
 file(READ "${SOURCE_ROOT}/src/platform/windows/tsf/SubornoTSF.cpp" dll_text)
+file(READ "${SOURCE_ROOT}/apps/desktop/AboutWindow.cpp" about_text)
+file(READ "${SOURCE_ROOT}/src/platform/windows/tsf/SettingsStore.cpp" store_text)
+file(READ "${SOURCE_ROOT}/src/platform/windows/tsf/SubornoTSF.cpp" tsf_text)
+file(READ "${SOURCE_ROOT}/tests/e2e/scripts/audit_native_surfaces.ps1" audit_text)
+file(READ "${SOURCE_ROOT}/tests/e2e/scripts/run_e2e.ps1" run_e2e_text)
 
 set(contract_failures "")
 
@@ -162,8 +167,62 @@ require_not_contains("${store_text}" "ApplyExperimentalTaskbarHide"
 require_not_contains("${settings_text}" "Taskbar-এ ENG লেখা লুকান"
                      "legacy toggle must not claim to hide taskbar ENG")
 
+foreach(needle IN ITEMS
+    "হালকা (Light)"
+    "গাঢ় (Dark)"
+    "সবুজ (Green)"
+    "শেষ অবস্থা"
+    "লম্বালম্বি"
+    "আড়াআড়ি"
+    "সব জায়গায় একই"
+    "টি পরামর্শ")
+  require_contains("${settings_text}" "${needle}"
+                   "settings dropdown values must stay Bangla: ${needle}")
+endforeach()
+require_not_contains("${settings_text}" " candidates"
+                     "settings candidate count must not be English")
 require_not_contains("${settings_text}" "github.com"
                      "settings help must not link to GitHub")
+
+# Settings P0 (screenshot audit 2026-12-25): the suggestion/autocorrect
+# toggle row must end above the orientation/candidates labels, the
+# report copy/email actions belong only to the Bug Report and Contact
+# help pages (never Privacy/Help/About), and About carries the slogan
+# with Bangla labels. Geometry lives in named constants so this check
+# parses numbers, not paint order.
+foreach(const_name IN ITEMS
+    kInterfaceSuggestionRowTop
+    kInterfaceOrientationLabelTop
+    kInterfaceRowHeight)
+  string(REGEX MATCH "${const_name} = ([0-9]+)" _match "${settings_text}")
+  if(NOT CMAKE_MATCH_1)
+    set(contract_failures
+        "${contract_failures}\n  - settings geometry constant missing: ${const_name}")
+  else()
+    set(${const_name}_value "${CMAKE_MATCH_1}")
+  endif()
+endforeach()
+if(DEFINED kInterfaceSuggestionRowTop_value
+   AND DEFINED kInterfaceOrientationLabelTop_value
+   AND DEFINED kInterfaceRowHeight_value)
+  math(EXPR suggestion_row_bottom
+       "${kInterfaceSuggestionRowTop_value} + ${kInterfaceRowHeight_value}")
+  if(suggestion_row_bottom GREATER kInterfaceOrientationLabelTop_value)
+    set(contract_failures
+        "${contract_failures}\n  - suggestion row bottom ${suggestion_row_bottom} overlaps orientation label top ${kInterfaceOrientationLabelTop_value}")
+  endif()
+endif()
+require_contains("${settings_text}" "HelpPageHasReportActions(helpPage_)"
+                 "help copy/email actions must be gated per help page")
+foreach(needle IN ITEMS
+    "ভাষা আমার অধিকার"
+    "সুবর্ণ সম্পর্কে"
+    "হালনাগাদ দেখুন")
+  require_contains("${about_text}" "${needle}"
+                   "about must keep Bangla slogan/label: ${needle}")
+endforeach()
+require_not_contains("${about_text}" "theke korun"
+                     "about must not use Roman Bangla")
 
 # Welcome: falling Bangla letters, reduced-motion gate, timer killed
 # on finish/destroy.
@@ -185,6 +244,31 @@ foreach(needle IN ITEMS "Borno" "Ctrl+Alt+B" [=[L"IME"]=])
   require_not_contains("${welcome_text}" "${needle}"
                        "welcome must not show ${needle}")
 endforeach()
+
+# Settings MVP P0 batch (2026-12-25): contact address, effective learnt
+# clear, and an audit script that cannot PASS on clicks alone.
+require_contains("${settings_text}" "jubayerhossainbook@gmail.com"
+                 "contact page must show the public contact email")
+require_contains("${settings_text}" "kContactEmail"
+                 "contact email must be one named constant")
+require_not_contains("${settings_text}" "mailto:?"
+                     "mailto must carry the contact address, never be empty")
+require_contains("${store_text}" "BumpLearntRevision(kLearntChoicesRevisionValue.data())"
+                 "learnt clear/save must bump the revision open apps watch")
+require_contains("${store_text}" "BumpLearntRevision(kLearntWordsClearRevisionValue.data())"
+                 "next-word clear must bump its revision")
+require_contains("${tsf_text}" "ReloadLearntStateIfChanged"
+                 "TSF must drop in-memory learnt state on external clear")
+require_contains("${audit_text}" "Invoke-ToggleGroupAudit"
+                 "audit toggles must prove UIA state flip, not clicks")
+require_contains("${audit_text}" "toggle_state"
+                 "audit UIA snapshots must record toggle state")
+require_not_contains("${audit_text}" "clicked twice"
+                     "audit must not PASS on click-only evidence")
+require_not_contains("${audit_text}" "buttons rendered"
+                     "audit must not PASS on rendered-only evidence")
+require_contains("${run_e2e_text}" "counts.BLOCKED -gt 0"
+                 "BLOCKED audit evidence must fail the gate, not pass")
 
 if(contract_failures)
   message(FATAL_ERROR "reference UI contract failed:${contract_failures}")
