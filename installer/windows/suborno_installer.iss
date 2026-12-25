@@ -453,8 +453,8 @@ begin
   end
   else
   begin
-    PillNext.Color := $B8C4BA;
-    PillNextLabel.Color := $B8C4BA;
+    PillNext.Color := $BAC4B8;
+    PillNextLabel.Color := $BAC4B8;
   end;
   CaptionText := WizardForm.BackButton.Caption;
   StringChangeEx(CaptionText, '&', '', True);
@@ -524,7 +524,7 @@ begin
   Result.Top := TopPos;
   Result.Width := WidthPos;
   Result.Height := HeightPos;
-  Result.Color := $ECF6E9;
+  Result.Color := $E9F6EC;
   Result.BevelOuter := bvNone;
   Result.Caption := '';
   ApplyRoundedCorners(Result, ScaleY(18));
@@ -545,7 +545,7 @@ begin
   Result.Caption := Text;
   Result.Font.Name := 'Segoe UI';
   Result.Font.Size := FontSize;
-  Result.Font.Color := $20301C;
+  Result.Font.Color := $1C3020;
   if Bold then
     Result.Font.Style := [fsBold];
 end;
@@ -586,6 +586,26 @@ begin
   GlyphLabel.Font.Style := [fsBold];
 end;
 
+{ One confetti piece on the finished screen (reference): a small
+  rounded panel, dot or streamer. Static drawing only -- Inno has
+  no animation timer inside Setup, and none is faked with threads. }
+procedure MakeConfettiPiece(ParentControl: TWinControl;
+  LeftPos, TopPos, WidthPos, HeightPos: Integer; PieceColor: TColor);
+var
+  Piece: TPanel;
+begin
+  Piece := TPanel.Create(ParentControl);
+  Piece.Parent := ParentControl;
+  Piece.Left := LeftPos;
+  Piece.Top := TopPos;
+  Piece.Width := WidthPos;
+  Piece.Height := HeightPos;
+  Piece.Color := PieceColor;
+  Piece.BevelOuter := bvNone;
+  Piece.Caption := '';
+  ApplyRoundedCorners(Piece, HeightPos);
+end;
+
 { Soft card shadow: a grey rounded panel offset behind the card.
   Inno/VCL has no shadow property; this is the documented-safe
   approximation (plain panel, no subclassing, no external DLL). }
@@ -624,7 +644,7 @@ begin
   Lbl.Caption := Text;
   Lbl.Font.Name := 'Segoe UI';
   Lbl.Font.Size := FontSize;
-  Lbl.Font.Color := $20301C;
+  Lbl.Font.Color := $1C3020;
   if Bold then
     Lbl.Font.Style := [fsBold];
 end;
@@ -666,14 +686,22 @@ var
   AmarBox: TPanel;
   AmarBnBox: TPanel;
 begin
+  { Inno TColor literals are $BBGGRR, not #RRGGBB (official Inno
+    docs: color values are "$bbggrr"). Palette used below, CSS ->
+    Inno: #006A4E->$4E6A00, #C62828->$2828C6, #0B7A43->$437A0B,
+    #1B9E4B->$4B9E1B, #ECF6E9->$E9F6EC, #DFF2E2->$E2F2DF,
+    #FBE3E3->$E3E3FB, #20301C->$1C3020, #E8EDE6->$E6EDE8,
+    #E4EAE2->$E2EAE4, #B8C4BA->$BAC4B8. Writing the CSS order
+    renders olive headings, a blue sparkle icon and a blue-tinted
+    pink card; the contract test forbids the CSS-order literals. }
   WizardForm.Color := $F7FAF7;
   WizardForm.Font.Name := 'Segoe UI';
   WizardForm.Font.Size := 9;
-  WizardForm.WelcomeLabel1.Font.Color := $006A4E;
+  WizardForm.WelcomeLabel1.Font.Color := $4E6A00;
   WizardForm.WelcomeLabel1.Font.Size := 16;
-  WizardForm.FinishedHeadingLabel.Font.Color := $006A4E;
+  WizardForm.FinishedHeadingLabel.Font.Color := $4E6A00;
   WizardForm.FinishedHeadingLabel.Font.Size := 16;
-  WizardForm.PageNameLabel.Font.Color := $006A4E;
+  WizardForm.PageNameLabel.Font.Color := $4E6A00;
 
   { Screen 1 (reference): version pill under the welcome text. }
   VersionPill := TPanel.Create(WizardForm);
@@ -683,7 +711,7 @@ begin
     WizardForm.WelcomeLabel2.Height + ScaleY(10);
   VersionPill.Width := ScaleX(230);
   VersionPill.Height := ScaleY(28);
-  VersionPill.Color := $ECF6E9;
+  VersionPill.Color := $E9F6EC;
   VersionPill.BevelOuter := bvNone;
   VersionPill.Caption := '';
   ApplyRoundedCorners(VersionPill, ScaleY(28));
@@ -695,12 +723,12 @@ begin
   VersionPillLabel.Height := ScaleY(18);
   VersionPillLabel.AutoSize := False;
   VersionPillLabel.Alignment := taCenter;
-  VersionPillLabel.Color := $ECF6E9;
+  VersionPillLabel.Color := $E9F6EC;
   VersionPillLabel.Caption :=
     '✓  সংস্করণ {#MyAppVersion}  •  Windows 10 / 11';
   VersionPillLabel.Font.Name := 'Segoe UI';
   VersionPillLabel.Font.Size := 9;
-  VersionPillLabel.Font.Color := $006A4E;
+  VersionPillLabel.Font.Color := $4E6A00;
 
   { Screen 2 (reference): why Suborno -- three rounded cards. }
   FeaturesPage := CreateCustomPage(wpWelcome,
@@ -713,21 +741,21 @@ begin
   Card1 := MakeCard(FeaturesPage, ScaleX(8), ScaleY(8), CardW, ScaleY(140));
   Card1.Color := $FFFFFF;
   MakeIconCircle(Card1, CardW div 2, ScaleY(10), ScaleY(44),
-    $DFF2E2, $006A4E, '⌨', 16);
+    $E2F2DF, $4E6A00, '⌨', 16);
   MakeCardLabelCentered(Card1, 62, 24, 'সহজ টাইপিং', True, 11 );
   MakeCardLabelCentered(Card1, 88, 48,
     'ইংরেজি অক্ষরে লিখলেই বাংলা শব্দ সঙ্গে সঙ্গে।', False, 9 );
   Card2 := MakeCard(FeaturesPage, ScaleX(16) + CardW, ScaleY(8), CardW, ScaleY(140));
   Card2.Color := $FFFFFF;
   MakeIconCircle(Card2, CardW div 2, ScaleY(10), ScaleY(44),
-    $FBE3E3, $C62828, '✨', 15);
+    $E3E3FB, $2828C6, '✨', 15);
   MakeCardLabelCentered(Card2, 62, 24, 'স্মার্ট সাজেশন', True, 11 );
   MakeCardLabelCentered(Card2, 88, 48,
     'সঠিক শব্দের সুন্দর সাজেশন ও অটো-কারেকশন।', False, 9 );
   Card3 := MakeCard(FeaturesPage, ScaleX(24) + CardW * 2, ScaleY(8), CardW, ScaleY(140));
   Card3.Color := $FFFFFF;
   MakeIconCircle(Card3, CardW div 2, ScaleY(10), ScaleY(44),
-    $DFF2E2, $006A4E, '▣', 16);
+    $E2F2DF, $4E6A00, '▣', 16);
   MakeCardLabelCentered(Card3, 62, 24, 'সব অ্যাপে চলে', True, 11 );
   MakeCardLabelCentered(Card3, 88, 48,
     'Word, Browser, Facebook, সব জায়গায় ব্যবহারযোগ্য।', False, 9 );
@@ -753,7 +781,7 @@ begin
       'আপনি সর্বশেষ সংস্করণ ব্যবহার করছেন। নতুন কোনো আপডেট নেই।');
     MakeIconCircle(UpdatePage.Surface,
       UpdatePage.SurfaceWidth div 2, ScaleY(0), ScaleY(40),
-      $006A4E, $FFFFFF, 'স', 16);
+      $4E6A00, $FFFFFF, 'স', 16);
     Card1 := MakeCard(UpdatePage, ScaleX(8), ScaleY(48),
       UpdatePage.SurfaceWidth - ScaleX(16), ScaleY(64));
     MakeCardLabel(Card1, 10, 26,
@@ -782,7 +810,7 @@ begin
     the reference layout is not duplicated underneath. }
   MakeIconCircle(WizardForm.InstallingPage,
     WizardForm.InstallingPage.Width div 2, ScaleY(2), ScaleY(40),
-    $006A4E, $FFFFFF, 'স', 16);
+    $4E6A00, $FFFFFF, 'স', 16);
   WizardForm.StatusLabel.Visible := False;
   WizardForm.FilenameLabel.Visible := False;
   WizardForm.ProgressGauge.Left := ScaleX(8);
@@ -792,7 +820,7 @@ begin
   WizardForm.ProgressGauge.Height := ScaleY(14);
   ApplyRoundedCorners(WizardForm.ProgressGauge, ScaleY(14));
   SendMessageW(WizardForm.ProgressGauge.Handle, 1033, 0, $437A0B);
-  SendMessageW(WizardForm.ProgressGauge.Handle, 8193, 0, $E4EAE2);
+  SendMessageW(WizardForm.ProgressGauge.Handle, 8193, 0, $E2EAE4);
   InstallPercentLabel := TLabel.Create(WizardForm);
   InstallPercentLabel.Parent := WizardForm.InstallingPage;
   InstallPercentLabel.Left := ScaleX(8);
@@ -823,7 +851,7 @@ begin
   InstallCard.Top := ScaleY(150);
   InstallCard.Width := WizardForm.InstallingPage.Width - ScaleX(16);
   InstallCard.Height := ScaleY(96);
-  InstallCard.Color := $ECF6E9;
+  InstallCard.Color := $E9F6EC;
   InstallCard.BevelOuter := bvNone;
   InstallCard.Caption := '';
   ApplyRoundedCorners(InstallCard, ScaleY(18));
@@ -840,7 +868,7 @@ begin
   InstallTitleLabel.Font.Name := 'Segoe UI';
   InstallTitleLabel.Font.Size := 15;
   InstallTitleLabel.Font.Style := [fsBold];
-  InstallTitleLabel.Font.Color := $20301C;
+  InstallTitleLabel.Font.Color := $1C3020;
   InstallStep1Label := MakeCardLabel(InstallCard, 12, 20,
     '○  প্রোগ্রাম ফাইল কপি হচ্ছে', False, 10);
   InstallStep2Label := MakeCardLabel(InstallCard, 38, 20,
@@ -853,7 +881,35 @@ begin
     the post-install RunList checkboxes stay visible below. }
   MakeIconCircle(WizardForm.FinishedPage,
     WizardForm.FinishedPage.Width div 2, ScaleY(2), ScaleY(48),
-    $1B9E4B, $FFFFFF, '✓', 20);
+    $4B9E1B, $FFFFFF, '✓', 20);
+  { Reference confetti around the check circle: brand red/green plus
+    yellow, pink, teal and orange pieces, all $BBGGRR (see palette
+    note below). Positions are page-width fractions so they stay
+    clear of the centred circle at any DPI. }
+  MakeConfettiPiece(WizardForm.FinishedPage,
+    (WizardForm.FinishedPage.Width * 6) div 100, ScaleY(10),
+    ScaleX(9), ScaleY(9), $2828C6);
+  MakeConfettiPiece(WizardForm.FinishedPage,
+    (WizardForm.FinishedPage.Width * 14) div 100, ScaleY(34),
+    ScaleX(16), ScaleY(5), $4CC9F2);
+  MakeConfettiPiece(WizardForm.FinishedPage,
+    (WizardForm.FinishedPage.Width * 24) div 100, ScaleY(8),
+    ScaleX(8), ScaleY(8), $437A0B);
+  MakeConfettiPiece(WizardForm.FinishedPage,
+    (WizardForm.FinishedPage.Width * 33) div 100, ScaleY(30),
+    ScaleX(7), ScaleY(7), $C299F2);
+  MakeConfettiPiece(WizardForm.FinishedPage,
+    (WizardForm.FinishedPage.Width * 64) div 100, ScaleY(26),
+    ScaleX(8), ScaleY(8), $CAB72A);
+  MakeConfettiPiece(WizardForm.FinishedPage,
+    (WizardForm.FinishedPage.Width * 73) div 100, ScaleY(6),
+    ScaleX(16), ScaleY(5), $2828C6);
+  MakeConfettiPiece(WizardForm.FinishedPage,
+    (WizardForm.FinishedPage.Width * 83) div 100, ScaleY(32),
+    ScaleX(9), ScaleY(9), $437A0B);
+  MakeConfettiPiece(WizardForm.FinishedPage,
+    (WizardForm.FinishedPage.Width * 92) div 100, ScaleY(12),
+    ScaleX(7), ScaleY(7), $4A99F2);
   WizardForm.FinishedLabel.Visible := False;
   WizardForm.FinishedHeadingLabel.Top := ScaleY(58);
   WizardForm.RunList.Top := ScaleY(232);
@@ -863,7 +919,7 @@ begin
   FinishedCard.Top := ScaleY(118);
   FinishedCard.Width := WizardForm.FinishedPage.Width - ScaleX(16);
   FinishedCard.Height := ScaleY(104);
-  FinishedCard.Color := $ECF6E9;
+  FinishedCard.Color := $E9F6EC;
   FinishedCard.BevelOuter := bvNone;
   FinishedCard.Caption := '';
   ApplyRoundedCorners(FinishedCard, ScaleY(18));
@@ -886,7 +942,7 @@ begin
   AmarBnBox.Top := ScaleY(34);
   AmarBnBox.Width := ScaleX(150);
   AmarBnBox.Height := ScaleY(38);
-  AmarBnBox.Color := $DFF2E2;
+  AmarBnBox.Color := $E2F2DF;
   AmarBnBox.BevelOuter := bvNone;
   AmarBnBox.Caption := '';
   ApplyRoundedCorners(AmarBnBox, ScaleY(12));
@@ -901,11 +957,11 @@ begin
     PillCancel := MakePill(WizardForm, WizardForm.CancelButton.Left - ScaleX(12),
       WizardForm.CancelButton.Top - ScaleY(4),
       WizardForm.CancelButton.Width + ScaleX(12), 'বাতিল করুন',
-      $F7FAF7, $20301C, @PillCancelClick, PillCancelLabel);
+      $F7FAF7, $1C3020, @PillCancelClick, PillCancelLabel);
     PillBack := MakePill(WizardForm, WizardForm.BackButton.Left - ScaleX(12),
       WizardForm.BackButton.Top - ScaleY(4),
       WizardForm.BackButton.Width + ScaleX(12), 'পূর্ববর্তী',
-      $E8EDE6, $20301C, @PillBackClick, PillBackLabel);
+      $E6EDE8, $1C3020, @PillBackClick, PillBackLabel);
     PillNext := MakePill(WizardForm, WizardForm.NextButton.Left - ScaleX(20),
       WizardForm.NextButton.Top - ScaleY(4),
       WizardForm.NextButton.Width + ScaleX(20), 'পরবর্তী',
@@ -1906,7 +1962,7 @@ begin
     UninstallForm.Font.Name := 'Segoe UI';
     UninstallForm.Font.Size := 10;
     MakeIconCircle(UninstallForm, ScaleX(220), ScaleY(10), ScaleY(40),
-      $006A4E, $FFFFFF, 'স', 16);
+      $4E6A00, $FFFFFF, 'স', 16);
     with TLabel.Create(UninstallForm) do
     begin
       Parent := UninstallForm;
@@ -1919,7 +1975,7 @@ begin
       Caption := 'সুবর্ণ মুছে ফেলবেন?';
       Font.Size := 15;
       Font.Style := [fsBold];
-      Font.Color := $006A4E;
+      Font.Color := $4E6A00;
     end;
     with TLabel.Create(UninstallForm) do
     begin
@@ -1937,12 +1993,12 @@ begin
     CardPanel := TPanel.Create(UninstallForm);
     CardPanel.Parent := UninstallForm;
     MakeIconCircle(UninstallForm, ScaleX(220), ScaleY(140), ScaleY(44),
-      $DFF2E2, $006A4E, '🗑', 16);
+      $E2F2DF, $4E6A00, '🗑', 16);
     CardPanel.Left := ScaleX(24);
     CardPanel.Top := ScaleY(192);
     CardPanel.Width := ScaleX(392);
     CardPanel.Height := ScaleY(96);
-    CardPanel.Color := $ECF6E9;
+    CardPanel.Color := $E9F6EC;
     CardPanel.BevelOuter := bvNone;
     CardPanel.Caption := '';
     ApplyRoundedCorners(CardPanel, ScaleY(18));
@@ -1965,10 +2021,10 @@ begin
       Height := ScaleY(24);
       AutoSize := False;
       Caption := '♥  যেকোনো সময় আবার ইনস্টল করতে পারবেন।';
-      Font.Color := $006A4E;
+      Font.Color := $4E6A00;
     end;
     MakePill(UninstallForm, ScaleX(24), ScaleY(300), ScaleX(150),
-      'বাতিল করুন', $E8EDE6, $20301C, @UninstallCancelClick,
+      'বাতিল করুন', $E6EDE8, $1C3020, @UninstallCancelClick,
       PillCancelLabel);
     MakePill(UninstallForm, ScaleX(266), ScaleY(300), ScaleX(150),
       'আনইনস্টল করুন', $437A0B, $FFFFFF, @UninstallOkClick,

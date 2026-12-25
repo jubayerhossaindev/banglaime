@@ -60,8 +60,20 @@ settings/learned words kept, uninstall restore, correct-UAC user).
 
 - Standard Windows title bar and Inno header band remain; reference
   shows a borderless-feeling window with centred titles only.
-- Welcome hero flowers/keyboard photo is the fixed wizard bitmap,
-  not full-bleed; no falling-letter animation inside Setup.
+- Welcome hero is the fixed wizard bitmap (স logo, slogan, Bangla
+  keyboard rows, falling letters), not full-bleed; the reference
+  flower is baked into both banner scales on the right side
+  (`scripts/draw_installer_flower.py`, deterministic/idempotent).
+  Two falling letters still overlap the সুবর্ণ wordmark. No
+  falling-letter animation inside Setup.
+- Inno `TColor` literals are `$BBGGRR`, not CSS `#RRGGBB` (official
+  Inno docs: color values are `$bbggrr`): brand green `#006A4E` is
+  `$4E6A00`, brand red `#C62828` is `$2828C6`, pale pink `#FBE3E3`
+  is `$E3E3FB`, and every other asymmetric palette literal was
+  converted the same way. The CSS-order literals rendered olive
+  headings, a blue sparkle icon and a blue-tinted pink card; fixed
+  and pinned by the contract test, which now forbids every
+  CSS-order palette literal.
 - Card shadows are flat offset panels, not blurred shadows.
 - Icon glyphs (⌨ ✨ ▣ 🗑) depend on Segoe UI Symbol on the target PC;
   CI screenshots are the evidence, a real-PC look is still required.
@@ -70,7 +82,10 @@ settings/learned words kept, uninstall restore, correct-UAC user).
 - Installing screen cannot show the reference's centred disabled
   cancel pill; Inno's cancel stays in the button row (cancel during
   install must keep Inno's confirmation semantics).
-- Confetti on the finished screen is not drawn.
+- Confetti on the finished screen is drawn as static rounded
+  panels around the check circle (brand red/green, yellow, pink,
+  teal, orange); it does not fall/animate -- Inno has no animation
+  timer inside Setup and none is faked with threads.
 
 ## Evidence gates
 

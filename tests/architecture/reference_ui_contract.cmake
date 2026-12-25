@@ -68,7 +68,11 @@ foreach(needle IN ITEMS
     "LicenseAccepted=আমি শর্ত মেনে নিচ্ছি"
     "InstallPercentLabel"
     "আমার  ✓"
-    "সংস্করণ {#MyAppVersion}")
+    "সংস্করণ {#MyAppVersion}"
+    "$4E6A00"
+    "$2828C6"
+    "MakeConfettiPiece"
+    "$E3E3FB")
   require_contains("${installer_text}" "${needle}"
                    "installer reference UI must keep ${needle}")
 endforeach()
@@ -100,6 +104,16 @@ foreach(needle IN ITEMS
     "বাতিল")
   require_contains("${settings_text}" "${needle}"
                    "settings must keep ${needle}")
+endforeach()
+# Inno TColor is $BBGGRR: the CSS-order literals render olive/blue.
+# Every asymmetric palette color is pinned, not just the brand pair:
+# pale pink #FBE3E3 in CSS order rendered pale blue, and the pale
+# greens/dark text were all slightly wrong hues.
+foreach(css_literal IN ITEMS
+    "$006A4E" "$C62828" "$ECF6E9" "$DFF2E2" "$FBE3E3" "$20301C"
+    "$E8EDE6" "$E4EAE2" "$B8C4BA" "$1B9E4B" "$0B7A43")
+  require_not_contains("${installer_text}" "${css_literal}"
+                       "${css_literal} is CSS #RRGGBB order; Inno wants $BBGGRR")
 endforeach()
 require_not_contains("${installer_text}" ".Transparent"
                      "TNewStaticText has no Transparent property in Inno Setup")
