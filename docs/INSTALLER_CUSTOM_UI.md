@@ -74,6 +74,11 @@ settings/learned words kept, uninstall restore, correct-UAC user).
   headings, a blue sparkle icon and a blue-tinted pink card; fixed
   and pinned by the contract test, which now forbids every
   CSS-order palette literal.
+- Colored panels need `ParentBackground := False`: without it Inno
+  themes make `TPanel` transparent and its `Color` never shows (CI
+  screenshot 51793496362: the green Next pill rendered white with
+  white text). Pill order follows the reference: Cancel left,
+  Back middle, Next/Start rightmost.
 - Card shadows are flat offset panels, not blurred shadows.
 - Icon glyphs (⌨ ✨ ▣ 🗑) depend on Segoe UI Symbol on the target PC;
   CI screenshots are the evidence, a real-PC look is still required.

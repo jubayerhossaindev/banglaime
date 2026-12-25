@@ -391,6 +391,7 @@ begin
   Result.Width := WidthPos;
   Result.Height := ScaleY(32);
   Result.Color := BgColor;
+  Result.ParentBackground := False;
   Result.BevelOuter := bvNone;
   Result.Caption := '';
   Result.Cursor := crHand;
@@ -525,6 +526,7 @@ begin
   Result.Width := WidthPos;
   Result.Height := HeightPos;
   Result.Color := $E9F6EC;
+  Result.ParentBackground := False;
   Result.BevelOuter := bvNone;
   Result.Caption := '';
   ApplyRoundedCorners(Result, ScaleY(18));
@@ -542,6 +544,7 @@ begin
   Result.AutoSize := False;
   Result.WordWrap := True;
   Result.Color := Card.Color;
+  Result.ParentBackground := False;
   Result.Caption := Text;
   Result.Font.Name := 'Segoe UI';
   Result.Font.Size := FontSize;
@@ -567,6 +570,7 @@ begin
   Result.Width := Diameter;
   Result.Height := Diameter;
   Result.Color := BgColor;
+  Result.ParentBackground := False;
   Result.BevelOuter := bvNone;
   Result.Caption := '';
   ApplyRoundedCorners(Result, Diameter);
@@ -601,6 +605,7 @@ begin
   Piece.Width := WidthPos;
   Piece.Height := HeightPos;
   Piece.Color := PieceColor;
+  Piece.ParentBackground := False;
   Piece.BevelOuter := bvNone;
   Piece.Caption := '';
   ApplyRoundedCorners(Piece, HeightPos);
@@ -621,6 +626,7 @@ begin
   Shadow.Width := WidthPos;
   Shadow.Height := HeightPos;
   Shadow.Color := $DCE5DC;
+  Shadow.ParentBackground := False;
   Shadow.BevelOuter := bvNone;
   Shadow.Caption := '';
   ApplyRoundedCorners(Shadow, ScaleY(18));
@@ -715,6 +721,7 @@ begin
   VersionPill.Width := ScaleX(230);
   VersionPill.Height := ScaleY(28);
   VersionPill.Color := $E9F6EC;
+  VersionPill.ParentBackground := False;
   VersionPill.BevelOuter := bvNone;
   VersionPill.Caption := '';
   ApplyRoundedCorners(VersionPill, ScaleY(28));
@@ -743,6 +750,7 @@ begin
   MakeCardShadow(FeaturesPage, ScaleX(24) + CardW * 2, ScaleY(8), CardW, ScaleY(140));
   Card1 := MakeCard(FeaturesPage, ScaleX(8), ScaleY(8), CardW, ScaleY(140));
   Card1.Color := $FFFFFF;
+  Card1.ParentBackground := False;
   MakeIconCircle(Card1, CardW div 2, ScaleY(10), ScaleY(44),
     $E2F2DF, $4E6A00, '⌨', 16);
   MakeCardLabelCentered(Card1, 62, 24, 'সহজ টাইপিং', True, 11 );
@@ -750,6 +758,7 @@ begin
     'ইংরেজি অক্ষরে লিখলেই বাংলা শব্দ সঙ্গে সঙ্গে।', False, 9 );
   Card2 := MakeCard(FeaturesPage, ScaleX(16) + CardW, ScaleY(8), CardW, ScaleY(140));
   Card2.Color := $FFFFFF;
+  Card2.ParentBackground := False;
   MakeIconCircle(Card2, CardW div 2, ScaleY(10), ScaleY(44),
     $E3E3FB, $2828C6, '✨', 15);
   MakeCardLabelCentered(Card2, 62, 24, 'স্মার্ট সাজেশন', True, 11 );
@@ -757,6 +766,7 @@ begin
     'সঠিক শব্দের সুন্দর সাজেশন ও অটো-কারেকশন।', False, 9 );
   Card3 := MakeCard(FeaturesPage, ScaleX(24) + CardW * 2, ScaleY(8), CardW, ScaleY(140));
   Card3.Color := $FFFFFF;
+  Card3.ParentBackground := False;
   MakeIconCircle(Card3, CardW div 2, ScaleY(10), ScaleY(44),
     $E2F2DF, $4E6A00, '▣', 16);
   MakeCardLabelCentered(Card3, 62, 24, 'সব অ্যাপে চলে', True, 11 );
@@ -855,6 +865,7 @@ begin
   InstallCard.Width := WizardForm.InstallingPage.Width - ScaleX(16);
   InstallCard.Height := ScaleY(96);
   InstallCard.Color := $E9F6EC;
+  InstallCard.ParentBackground := False;
   InstallCard.BevelOuter := bvNone;
   InstallCard.Caption := '';
   ApplyRoundedCorners(InstallCard, ScaleY(18));
@@ -923,6 +934,7 @@ begin
   FinishedCard.Width := WizardForm.FinishedPage.Width - ScaleX(16);
   FinishedCard.Height := ScaleY(104);
   FinishedCard.Color := $E9F6EC;
+  FinishedCard.ParentBackground := False;
   FinishedCard.BevelOuter := bvNone;
   FinishedCard.Caption := '';
   ApplyRoundedCorners(FinishedCard, ScaleY(18));
@@ -934,6 +946,7 @@ begin
   AmarBox.Width := ScaleX(130);
   AmarBox.Height := ScaleY(38);
   AmarBox.Color := $FFFFFF;
+  AmarBox.ParentBackground := False;
   AmarBox.BevelOuter := bvNone;
   AmarBox.Caption := '';
   ApplyRoundedCorners(AmarBox, ScaleY(12));
@@ -946,6 +959,7 @@ begin
   AmarBnBox.Width := ScaleX(150);
   AmarBnBox.Height := ScaleY(38);
   AmarBnBox.Color := $E2F2DF;
+  AmarBnBox.ParentBackground := False;
   AmarBnBox.BevelOuter := bvNone;
   AmarBnBox.Caption := '';
   ApplyRoundedCorners(AmarBnBox, ScaleY(12));
@@ -957,15 +971,15 @@ begin
     Silent installs never show the wizard; skip the drawing there. }
   if not WizardSilent() then
   begin
-    PillCancel := MakePill(WizardForm, WizardForm.CancelButton.Left - ScaleX(12),
+    PillCancel := MakePill(WizardForm, WizardForm.BackButton.Left - ScaleX(12),
       WizardForm.CancelButton.Top - ScaleY(4),
       WizardForm.CancelButton.Width + ScaleX(12), 'বাতিল করুন',
       $F7FAF7, $1C3020, @PillCancelClick, PillCancelLabel);
-    PillBack := MakePill(WizardForm, WizardForm.BackButton.Left - ScaleX(12),
+    PillBack := MakePill(WizardForm, WizardForm.NextButton.Left - ScaleX(12),
       WizardForm.BackButton.Top - ScaleY(4),
       WizardForm.BackButton.Width + ScaleX(12), 'পূর্ববর্তী',
       $E6EDE8, $1C3020, @PillBackClick, PillBackLabel);
-    PillNext := MakePill(WizardForm, WizardForm.NextButton.Left - ScaleX(20),
+    PillNext := MakePill(WizardForm, WizardForm.CancelButton.Left - ScaleX(20),
       WizardForm.NextButton.Top - ScaleY(4),
       WizardForm.NextButton.Width + ScaleX(20), 'পরবর্তী',
       $437A0B, $FFFFFF, @PillNextClick, PillNextLabel);
@@ -2009,6 +2023,7 @@ begin
     CardPanel.Width := ScaleX(392);
     CardPanel.Height := ScaleY(96);
     CardPanel.Color := $E9F6EC;
+    CardPanel.ParentBackground := False;
     CardPanel.BevelOuter := bvNone;
     CardPanel.Caption := '';
     ApplyRoundedCorners(CardPanel, ScaleY(18));

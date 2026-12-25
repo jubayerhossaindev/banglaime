@@ -72,6 +72,7 @@ foreach(needle IN ITEMS
     "$4E6A00"
     "$2828C6"
     "MakeConfettiPiece"
+    "ParentBackground := False"
     "$E3E3FB")
   require_contains("${installer_text}" "${needle}"
                    "installer reference UI must keep ${needle}")
