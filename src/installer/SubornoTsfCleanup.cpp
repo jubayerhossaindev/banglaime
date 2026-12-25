@@ -1504,19 +1504,6 @@ DWORD RestoreLanguageIndicator() {
   const RegistryDwordValue existed =
       ReadRegistryDwordValue(kSubornoKey, L"PreviousLangBarShowStatusExisted");
   if (existed.status == RegistryDwordValue::Status::Absent) {
-    // No saved previous state: Windows itself is left exactly as it
-    // is, but the persisted hide choices must still be cleared so a
-    // reinstall (settings are kept by policy) cannot re-apply the
-    // standard or experimental hide from a stale opt-in.
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kSubornoKey, 0, KEY_WRITE, &key) == ERROR_SUCCESS) {
-      const DWORD showIndicator = 0;
-      RegSetValueExW(key, L"HideLanguageIndicator", 0, REG_DWORD,
-                     reinterpret_cast<const BYTE *>(&showIndicator), sizeof(showIndicator));
-      RegSetValueExW(key, L"HideTaskbarIndicatorExperimental", 0, REG_DWORD,
-                     reinterpret_cast<const BYTE *>(&showIndicator), sizeof(showIndicator));
-      RegCloseKey(key);
-    }
     std::wcout << L"No saved Windows language bar state; nothing to restore.\n";
     return ERROR_SUCCESS;
   }
@@ -1638,11 +1625,6 @@ DWORD RestoreLanguageIndicator() {
     // while a truly fresh install still defaults to hidden.
     const DWORD showIndicator = 0;
     RegSetValueExW(key, L"HideLanguageIndicator", 0, REG_DWORD,
-                   reinterpret_cast<const BYTE *>(&showIndicator), sizeof(showIndicator));
-    // The experimental taskbar-hide opt-in must not survive uninstall
-    // either: a reinstall starts from the restored Windows state, not
-    // from legacy-bar-ON + Hidden.
-    RegSetValueExW(key, L"HideTaskbarIndicatorExperimental", 0, REG_DWORD,
                    reinterpret_cast<const BYTE *>(&showIndicator), sizeof(showIndicator));
     RegCloseKey(key);
   }

@@ -74,7 +74,6 @@ inline std::string ExportSettingsText(const SettingsState &input) {
   num("oskSizePercent", st.oskSizePercent);
   boolean("largeText", st.largeText);
   boolean("reduceAnimation", st.reduceAnimation);
-  boolean("hideTaskbarIndicatorExperimental", st.hideTaskbarIndicatorExperimental);
   return out;
 }
 
@@ -191,7 +190,6 @@ inline std::optional<SettingsState> ImportSettingsText(std::string_view text) {
         "oskSizePercent",
         "largeText",
         "reduceAnimation",
-        "hideTaskbarIndicatorExperimental",
     });
     const bool known =
         std::ranges::any_of(kKnown, [key](std::string_view candidate) { return candidate == key; });
@@ -292,8 +290,6 @@ inline std::optional<SettingsState> ImportSettingsText(std::string_view text) {
       setBool(st.largeText);
     } else if (key == "reduceAnimation") {
       setBool(st.reduceAnimation);
-    } else if (key == "hideTaskbarIndicatorExperimental") {
-      setBool(st.hideTaskbarIndicatorExperimental);
     }
     // Unknown keys are ignored for forward compatibility.
   }

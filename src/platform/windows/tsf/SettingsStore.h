@@ -80,7 +80,7 @@ inline constexpr auto kSettingsStateFields = std::make_tuple(
     &SettingsState::changeLocaleToBnBD, &SettingsState::ignoreCapsLock,
     &SettingsState::selectCandidateWithNumbers, &SettingsState::defaultLayout,
     &SettingsState::candidateCount, &SettingsState::oskSizePercent, &SettingsState::largeText,
-    &SettingsState::reduceAnimation, &SettingsState::hideTaskbarIndicatorExperimental);
+    &SettingsState::reduceAnimation);
 
 using SettingsRevision = std::uint32_t;
 

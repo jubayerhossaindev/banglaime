@@ -146,20 +146,9 @@ require_absent("${cleanup_text}" "NotifyLangBarVisibility(TF_SFT_DESKBAND)"
                "uninstall indicator restore notify flips the restored state back to hidden")
 require_contains("${settings_text}" "NotifyLangBarVisibility(TF_SFT_DESKBAND)"
                  "Settings show path must live-refresh the docked language bar")
-# Startup/provision go through ApplyIndicatorForSettings so the
-# experimental taskbar-hide opt-in and the standard hide can never
-# fight; the standard path inside it must still force the live
-# refresh, and the experimental apply must stay host-only.
 require_contains(
-  "${main_text}" "ApplyIndicatorForSettings(settings_)"
+  "${main_text}" "ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator, true)"
   "host startup must force the indicator live refresh after activation")
-require_contains(
-  "${main_text}" "ApplyIndicatorForSettings(provisionSettings)"
-  "provisioning must force the indicator live refresh")
-require_contains(
-  "${main_text}"
-  "ApplyLanguageIndicatorSetting(settings.hideLanguageIndicator, true)"
-  "standard indicator path must force the live refresh")
 
 if(NOT contract_failures STREQUAL "")
   message(FATAL_ERROR "SBD/provision contract broken:${contract_failures}")
