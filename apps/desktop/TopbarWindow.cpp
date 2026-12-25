@@ -27,7 +27,7 @@ enum TopbarMenuCmd : UINT {
   CMD_LAYOUT_NAT_TRAD,
   CMD_LAYOUT_PROB_NORMAL,
   CMD_LAYOUT_PROB_TRAD,
-  CMD_ENC_UNICODE,
+  CMD_ENGLISH,
   CMD_LAYOUT_EDITOR,
 
   CMD_TOOLS_SETTINGS = 5101,
@@ -211,10 +211,12 @@ void TopbarWindow::RecalcLayout() {
   width_ = z0W + z1W + z2W + z3W;
   height_ = h;
 
-  zoneRects_[0] = {.left = 2, .top = 2, .right = z0W, .bottom = h - 2};
-  zoneRects_[1] = {.left = z0W, .top = 2, .right = z0W + z1W, .bottom = h - 2};
-  zoneRects_[2] = {.left = z0W + z1W, .top = 2, .right = z0W + z1W + z2W, .bottom = h - 2};
-  zoneRects_[3] = {.left = z0W + z1W + z2W, .top = 2, .right = width_ - 2, .bottom = h - 2};
+  const int inset = draw::DpiScale(2, dpi_);
+  zoneRects_[0] = {.left = inset, .top = inset, .right = z0W, .bottom = h - inset};
+  zoneRects_[1] = {.left = z0W, .top = inset, .right = z0W + z1W, .bottom = h - inset};
+  zoneRects_[2] = {.left = z0W + z1W, .top = inset, .right = z0W + z1W + z2W, .bottom = h - inset};
+  zoneRects_[3] = {
+      .left = z0W + z1W + z2W, .top = inset, .right = width_ - inset, .bottom = h - inset};
   RefreshTooltips();
 }
 
@@ -350,30 +352,40 @@ void TopbarWindow::HandleZoneClick(Zone z) {
     const bool isProb = (settings_.currentLayout == LayoutId::Probhat);
     const bool isTrad = (settings_.typingStyle == TypingStyle::Traditional);
 
+    // Reference menu: brand header, keyboard icon per layout, green
+    // tick on the selected row, an English row (global English), and
+    // the Layout Editor. No Encoding row (screenshot audit
+    // 2026-12-25: it was an extra row the reference does not have;
+    // Unicode is the only encoding). A layout is only "selected"
+    // while Bangla mode is on; in English mode the English row is.
+    const bool banglaOn = settings_.imeEnabled;
     std::vector<ThemedMenuItem> items{
+        ThemedMenuItem::Header(L"Suborno"),
         ThemedMenuItem::Action(CMD_LAYOUT_AVRO, L"Avro", false,
-                               settings_.currentLayout == LayoutId::AvroPhonetic),
+                               banglaOn && settings_.currentLayout == LayoutId::AvroPhonetic,
+                               ThemedMenuIcon::Keyboard),
         ThemedMenuItem::Action(CMD_LAYOUT_KHIPRO, L"Khipro", false,
-                               settings_.currentLayout == LayoutId::Khipro),
-        ThemedMenuItem::Submenu(
-            L"National",
-            {
-                ThemedMenuItem::Action(CMD_LAYOUT_NAT_NORMAL, L"Normal", false, isNat && !isTrad),
-                ThemedMenuItem::Action(CMD_LAYOUT_NAT_TRAD, L"Traditional", false, isNat && isTrad),
-            }),
-        ThemedMenuItem::Submenu(
-            L"Probhat",
-            {
-                ThemedMenuItem::Action(CMD_LAYOUT_PROB_NORMAL, L"Normal", false, isProb && !isTrad),
-                ThemedMenuItem::Action(CMD_LAYOUT_PROB_TRAD, L"Traditional", false,
-                                       isProb && isTrad),
-            }),
-        ThemedMenuItem::Submenu(
-            L"Encoding",
-            {
-                ThemedMenuItem::Action(CMD_ENC_UNICODE, L"Unicode", false, true),
-            }),
-        ThemedMenuItem::Action(CMD_LAYOUT_EDITOR, L"Keyboard Layout Editor"),
+                               banglaOn && settings_.currentLayout == LayoutId::Khipro,
+                               ThemedMenuIcon::Keyboard),
+        ThemedMenuItem::Submenu(L"National",
+                                {
+                                    ThemedMenuItem::Action(CMD_LAYOUT_NAT_NORMAL, L"Normal", false,
+                                                           banglaOn && isNat && !isTrad),
+                                    ThemedMenuItem::Action(CMD_LAYOUT_NAT_TRAD, L"Traditional",
+                                                           false, banglaOn && isNat && isTrad),
+                                },
+                                ThemedMenuIcon::Keyboard),
+        ThemedMenuItem::Submenu(L"Probhat",
+                                {
+                                    ThemedMenuItem::Action(CMD_LAYOUT_PROB_NORMAL, L"Normal", false,
+                                                           banglaOn && isProb && !isTrad),
+                                    ThemedMenuItem::Action(CMD_LAYOUT_PROB_TRAD, L"Traditional",
+                                                           false, banglaOn && isProb && isTrad),
+                                },
+                                ThemedMenuIcon::Keyboard),
+        ThemedMenuItem::Action(CMD_ENGLISH, L"English", false, !banglaOn, ThemedMenuIcon::English),
+        ThemedMenuItem::Action(CMD_LAYOUT_EDITOR, L"Keyboard Layout Editor", false, false,
+                               ThemedMenuIcon::Keyboard),
     };
 
     menuOpen_ = true;
@@ -401,6 +413,14 @@ void TopbarWindow::HandleZoneClick(Zone z) {
     case CMD_LAYOUT_PROB_TRAD:
       controller_->SetLayoutAndStyle(LayoutId::Probhat, TypingStyle::Traditional);
       break;
+    case CMD_ENGLISH:
+      // Global English: same toggle the logo zone uses, only when
+      // Bangla is currently on (selecting English while already in
+      // English must not toggle back to Bangla).
+      if (settings_.imeEnabled) {
+        controller_->ToggleImeEnabled();
+      }
+      break;
     case CMD_LAYOUT_EDITOR:
       controller_->ShowLayoutEditor();
       break;
@@ -413,7 +433,12 @@ void TopbarWindow::HandleZoneClick(Zone z) {
   if (z == Zone::Wrench) {
     RECT r = zoneRects_[2];
     MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT *>(&r), 2);
-    POINT anchor{.x = r.left - draw::DpiScale(4, dpi_), .y = r.bottom + draw::DpiScale(4, dpi_)};
+    RECT barRc{};
+    GetWindowRect(hwnd_, &barRc);
+    // Right-align the flyout to the bar edge: anchoring at the gear
+    // zone left pushed the wider menu well past the bar's right end.
+    POINT anchor{.x = barRc.right - draw::DpiScale(195, dpi_),
+                 .y = r.bottom + draw::DpiScale(4, dpi_)};
 
     std::vector<ThemedMenuItem> themeItems;
     for (const auto tid : suborno::engine::kUserFacingThemes) {
@@ -496,9 +521,12 @@ void TopbarWindow::HandleZoneClick(Zone z) {
   }
 
   if (z == Zone::Close) {
-    RECT r = zoneRects_[0];
+    RECT r = zoneRects_[3];
     MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT *>(&r), 2);
-    POINT anchor{.x = r.left, .y = r.bottom + draw::DpiScale(4, dpi_)};
+    RECT barRc{};
+    GetWindowRect(hwnd_, &barRc);
+    POINT anchor{.x = barRc.right - draw::DpiScale(175, dpi_),
+                 .y = r.bottom + draw::DpiScale(4, dpi_)};
 
     std::vector<ThemedMenuItem> items{
         ThemedMenuItem::Action(CMD_CLOSE_TRAY, L"Switch to Tray"),
@@ -602,8 +630,11 @@ void TopbarWindow::OnPaint(HWND hwnd) {
     if (pressedZone != Zone::None || hoverZone_ != Zone::None) {
       const Zone shown = pressedZone != Zone::None ? pressedZone : hoverZone_;
       const RECT &hr = zoneRects_[static_cast<int>(shown)];
-      RECT inner{
-          .left = hr.left + 2, .top = hr.top + 2, .right = hr.right - 2, .bottom = hr.bottom - 2};
+      const int hoverInset = draw::DpiScale(2, dpi_);
+      RECT inner{.left = hr.left + hoverInset,
+                 .top = hr.top + hoverInset,
+                 .right = hr.right - hoverInset,
+                 .bottom = hr.bottom - hoverInset};
       const COLORREF bg = pressedZone != Zone::None ? pal.surfaceActive : pal.surfaceHover;
       draw::FillRoundRect(hdc, inner, draw::DpiScale(suborno::tsf::design::kRadiusMd, dpi_), bg, bg,
                           0);
@@ -614,12 +645,13 @@ void TopbarWindow::OnPaint(HWND hwnd) {
     // focus.
     if (focusRingVisible_ && GetFocus() == hwnd) {
       RECT ring = zoneRects_[static_cast<int>(focusZone_)];
-      InflateRect(&ring, -1, -1);
+      const int ringInset = std::max(1, draw::DpiScale(1, dpi_));
+      InflateRect(&ring, -ringInset, -ringInset);
       HPEN pen = CreatePen(PS_SOLID, std::max(1, draw::DpiScale(2, dpi_)), pal.focusRing);
       HGDIOBJ oldPen = SelectObject(hdc, pen);
       HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
       const int ringRadius = draw::DpiScale(suborno::tsf::design::kRadiusMd, dpi_);
-      RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, ringRadius, ringRadius);
+      RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, ringRadius * 2, ringRadius * 2);
       SelectObject(hdc, oldBrush);
       SelectObject(hdc, oldPen);
       DeleteObject(pen);

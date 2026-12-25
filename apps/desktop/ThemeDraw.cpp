@@ -422,8 +422,9 @@ void DrawWrenchIcon(HDC hdc, const RECT &rc, COLORREF col) {
 void DrawCrossIcon(HDC hdc, const RECT &rc, COLORREF col) {
   const int cx = (rc.left + rc.right) / 2;
   const int cy = (rc.top + rc.bottom) / 2;
-  const int r = std::max(4, static_cast<int>(std::min(rc.right - rc.left, rc.bottom - rc.top) / 4));
-  HPEN pen = CreatePen(PS_SOLID, 1, col);
+  const int s = static_cast<int>(std::min(rc.right - rc.left, rc.bottom - rc.top));
+  const int r = std::max(4, s / 4);
+  HPEN pen = CreatePen(PS_SOLID, std::max(1, s / 11), col);
   HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, pen));
   MoveToEx(hdc, cx - r, cy - r, nullptr);
   LineTo(hdc, cx + r + 1, cy + r + 1);
@@ -474,11 +475,13 @@ void DrawChevronDown(HDC hdc, const RECT &rc, COLORREF col) {
 void DrawChevronRight(HDC hdc, const RECT &rc, COLORREF col) {
   const int cx = (rc.left + rc.right) / 2;
   const int cy = (rc.top + rc.bottom) / 2;
-  HPEN pen = CreatePen(PS_SOLID, 1, col);
+  const int s = static_cast<int>(std::min(rc.right - rc.left, rc.bottom - rc.top));
+  const int u = std::max(1, s / 8);
+  HPEN pen = CreatePen(PS_SOLID, std::max(1, s / 14), col);
   HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, pen));
-  MoveToEx(hdc, cx - 2, cy - 4, nullptr);
-  LineTo(hdc, cx + 2, cy);
-  LineTo(hdc, cx - 3, cy + 5);
+  MoveToEx(hdc, cx - u, cy - 2 * u, nullptr);
+  LineTo(hdc, cx + u, cy);
+  LineTo(hdc, cx - u, cy + 2 * u);
   SelectObject(hdc, oldPen);
   DeleteObject(pen);
 }
@@ -486,11 +489,13 @@ void DrawChevronRight(HDC hdc, const RECT &rc, COLORREF col) {
 void DrawCheckmark(HDC hdc, const RECT &rc, COLORREF col) {
   const int cx = (rc.left + rc.right) / 2;
   const int cy = (rc.top + rc.bottom) / 2;
-  HPEN pen = CreatePen(PS_SOLID, 2, col);
+  const int s = static_cast<int>(std::min(rc.right - rc.left, rc.bottom - rc.top));
+  const int u = std::max(1, s / 7);
+  HPEN pen = CreatePen(PS_SOLID, std::max(2, s / 9), col);
   HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, pen));
-  MoveToEx(hdc, cx - 4, cy, nullptr);
-  LineTo(hdc, cx - 1, cy + 3);
-  LineTo(hdc, cx + 5, cy - 4);
+  MoveToEx(hdc, cx - 2 * u, cy, nullptr);
+  LineTo(hdc, cx - u / 2, cy + (3 * u) / 2);
+  LineTo(hdc, cx + (5 * u) / 2, cy - 2 * u);
   SelectObject(hdc, oldPen);
   DeleteObject(pen);
 }

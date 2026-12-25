@@ -29,6 +29,7 @@ struct MenuLevel {
   // rows being unreachable off-screen.
   std::vector<RECT> itemRects;
   int hoveredIdx = -1;
+  int pressedIdx = -1;
   int width = 180;
   int height = 60;
   int contentHeight = 60;
@@ -150,7 +151,7 @@ MenuLevel *CreateMenuLevel(MenuState &st, const std::vector<ThemedMenuItem> &ite
   int totalH = padY * 2;
 
   for (const auto &it : items) {
-    if (it.separator) {
+    if (it.separator && !it.header) {
       totalH += sepH;
       continue;
     }
@@ -185,7 +186,7 @@ MenuLevel *CreateMenuLevel(MenuState &st, const std::vector<ThemedMenuItem> &ite
   int y = padY;
   lvl->itemRects.reserve(items.size());
   for (const auto &it : items) {
-    const int h = it.separator ? sepH : rowH;
+    const int h = (it.separator && !it.header) ? sepH : rowH;
     lvl->itemRects.push_back({.left = padX, .top = y, .right = lvl->width - padX, .bottom = y + h});
     y += h;
   }
@@ -509,8 +510,19 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     }
     return 0;
   }
-  case WM_ERASEBKGND:
-    return 1;
+  case WM_ERASEBKGND: {
+    // Paint the theme card surface, like the Top Bar erase: returning
+    // 1 without painting (the old code) left the popup default white
+    // until WM_PAINT, the same white-flash root cause as the Top Bar.
+    const HDC eraseDc = reinterpret_cast<HDC>(wParam);
+    if (!eraseDc) {
+      return 0;
+    }
+    RECT eraseRc{};
+    GetClientRect(hwnd, &eraseRc);
+    SetDCBrushColor(eraseDc, st.pal.cardBg);
+    return FillRect(eraseDc, &eraseRc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH))) != 0 ? 1 : 0;
+  }
   case WM_MOUSEWHEEL: {
     // Wheel messages go to the focused level, which may not be the one
     // under the cursor (submenus are NOACTIVATE); scroll the level the
@@ -629,14 +641,17 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     // in WM_LBUTTONUP reports no new capture window (lParam null);
     // hover then still names the row under the mouse (e.g. the
     // submenu parent just opened), so it must survive that re-entry.
-    if (lParam != 0 && reinterpret_cast<HWND>(lParam) != hwnd && lvl->hoveredIdx != -1) {
+    if (lParam != 0 && reinterpret_cast<HWND>(lParam) != hwnd &&
+        (lvl->hoveredIdx != -1 || lvl->pressedIdx != -1)) {
       lvl->hoveredIdx = -1;
+      lvl->pressedIdx = -1;
       InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;
   case WM_CANCELMODE:
-    if (lvl->hoveredIdx != -1) {
+    if (lvl->hoveredIdx != -1 || lvl->pressedIdx != -1) {
       lvl->hoveredIdx = -1;
+      lvl->pressedIdx = -1;
       InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;
@@ -648,6 +663,22 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     // neither activates this level nor moves keyboard focus, so the
     // root/submenu NOACTIVATE semantics are untouched.
     SetCapture(hwnd);
+    // Pressed row paints surfaceActive until button-up, so the click
+    // registers visually at press time, not only on release.
+    {
+      POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
+      pt.y += lvl->scrollOffset;
+      lvl->pressedIdx = -1;
+      for (size_t i = 0; i < lvl->itemRects.size(); ++i) {
+        if (!(*lvl->items)[i].separator && PtInRect(&lvl->itemRects[i], pt)) {
+          lvl->pressedIdx = static_cast<int>(i);
+          break;
+        }
+      }
+      if (lvl->pressedIdx >= 0) {
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
+    }
     return 0;
   case WM_LBUTTONUP: {
     POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
@@ -695,6 +726,14 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     if (GetCapture() == hwnd) {
       ReleaseCapture();
     }
+    for (const auto &level : st.levels) {
+      if (level && level->pressedIdx != -1) {
+        level->pressedIdx = -1;
+        if (level->hwnd) {
+          InvalidateRect(level->hwnd, nullptr, FALSE);
+        }
+      }
+    }
     if (target != nullptr && hitIdx >= 0) {
       if (hitHasChildren) {
         OpenSubmenuIfNeeded(target, hitIdx);
@@ -738,6 +777,28 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         if (ir.bottom <= 0 || ir.top >= lvl->height) {
           continue;
         }
+        if (item.header) {
+          // Brand header: red/green logo + name, divider underneath.
+          RECT logoRc{.left = ir.left + draw::DpiScale(4, st.dpi),
+                      .top = ir.top + draw::DpiScale(4, st.dpi),
+                      .right = ir.left + draw::DpiScale(26, st.dpi),
+                      .bottom = ir.bottom - draw::DpiScale(4, st.dpi)};
+          draw::DrawSubornoLogo(hdc, logoRc, true, pal);
+          SetTextColor(hdc, pal.textPrimary);
+          RECT headRc{.left = ir.left + draw::DpiScale(32, st.dpi),
+                      .top = ir.top,
+                      .right = ir.right,
+                      .bottom = ir.bottom};
+          DrawTextW(hdc, item.text.c_str(), -1, &headRc,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+          HPEN hp = CreatePen(PS_SOLID, 1, pal.subtleBorder);
+          HPEN hop = static_cast<HPEN>(SelectObject(hdc, hp));
+          MoveToEx(hdc, ir.left + draw::DpiScale(4, st.dpi), ir.bottom - 1, nullptr);
+          LineTo(hdc, ir.right - draw::DpiScale(4, st.dpi), ir.bottom - 1);
+          SelectObject(hdc, hop);
+          DeleteObject(hp);
+          continue;
+        }
         if (item.separator) {
           const int midY = (ir.top + ir.bottom) / 2;
           HPEN sp = CreatePen(PS_SOLID, 1, pal.subtleBorder);
@@ -750,11 +811,15 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         }
 
         const bool hovered = (static_cast<int>(i) == lvl->hoveredIdx);
+        const bool pressed = (static_cast<int>(i) == lvl->pressedIdx);
+        if (pressed) {
+          draw::FillRoundRect(hdc, ir, rItem, pal.surfaceActive, pal.surfaceActive, 0);
+        }
         if ((item.checked || item.radio) && !hovered) {
           // Selected layout/theme row: soft surface tint, green tick.
           draw::FillRoundRect(hdc, ir, rItem, pal.surfaceBg, pal.surfaceBg, 0);
         }
-        if (hovered) {
+        if (hovered && !pressed) {
           draw::FillRoundRect(hdc, ir, rItem, pal.surfaceHover, pal.surfaceHover, 0);
           // Keyboard focus ring (BUG-008): accent outline so the focused
           // row is distinguishable from a merely hovered one.
@@ -770,23 +835,45 @@ LRESULT CALLBACK MenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
           }
         }
 
+        // Row icon in the left gutter (keyboard for layouts, "A" for
+        // English); the selected-row check mark sits at the right
+        // edge, matching the reference menu.
+        if (item.icon == ThemedMenuIcon::Keyboard) {
+          RECT kRc{.left = ir.left + draw::DpiScale(5, st.dpi),
+                   .top = ir.top + draw::DpiScale(8, st.dpi),
+                   .right = ir.left + gutterW - draw::DpiScale(3, st.dpi),
+                   .bottom = ir.bottom - draw::DpiScale(8, st.dpi)};
+          draw::FillRoundRect(hdc, kRc, draw::DpiScale(3, st.dpi), pal.surfaceBg, pal.textSecondary,
+                              1);
+          const int dot = std::max(2, draw::DpiScale(2, st.dpi));
+          SetDCBrushColor(hdc, pal.textSecondary);
+          for (int row = 0; row < 2; ++row) {
+            for (int col = 0; col < 4; ++col) {
+              const int dx = kRc.left + draw::DpiScale(3 + col * 4, st.dpi);
+              const int dy = kRc.top + draw::DpiScale(3 + row * 5, st.dpi);
+              RECT dotRc{.left = dx, .top = dy, .right = dx + dot, .bottom = dy + dot};
+              FillRect(hdc, &dotRc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            }
+          }
+        } else if (item.icon == ThemedMenuIcon::English) {
+          SetTextColor(hdc, pal.danger);
+          RECT aRc{.left = ir.left, .top = ir.top, .right = ir.left + gutterW, .bottom = ir.bottom};
+          DrawTextW(hdc, L"A", 1, &aRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
         if (item.checked || item.radio) {
-          RECT gRc{.left = ir.left + draw::DpiScale(2, st.dpi),
-                   .top = ir.top + draw::DpiScale(2, st.dpi),
-                   .right = ir.left + gutterW - draw::DpiScale(2, st.dpi),
-                   .bottom = ir.bottom - draw::DpiScale(2, st.dpi)};
-          if (!hovered) {
-            draw::FillRoundRect(hdc, gRc, rItem, pal.surfaceBg, pal.surfaceBg, 0);
-          }
-          {
-            draw::DrawCheckmark(hdc, gRc, pal.accent);
-          }
+          const int tickW = draw::DpiScale(22, st.dpi);
+          RECT tRc{.left = ir.right - arrowW - tickW,
+                   .top = ir.top + draw::DpiScale(3, st.dpi),
+                   .right = ir.right - arrowW,
+                   .bottom = ir.bottom - draw::DpiScale(3, st.dpi)};
+          draw::DrawCheckmark(hdc, tRc, pal.accent);
         }
 
         SetTextColor(hdc, pal.textPrimary);
         RECT textRc{.left = ir.left + gutterW + draw::DpiScale(4, st.dpi),
                     .top = ir.top,
-                    .right = ir.right - arrowW,
+                    .right = ir.right - arrowW -
+                             ((item.checked || item.radio) ? draw::DpiScale(22, st.dpi) : 0),
                     .bottom = ir.bottom};
         DrawTextW(hdc, item.text.c_str(), -1, &textRc,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
