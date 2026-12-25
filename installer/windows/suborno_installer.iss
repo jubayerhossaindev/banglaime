@@ -334,11 +334,187 @@ begin
   end;
 end;
 
-{ Light theme page colors + readable font. Inno Setup cannot do
-  custom chrome/animation; this is the honest limit. }
+{ Reference-look custom drawing inside Inno: rounded light-green
+  cards and pill buttons are owner-drawn panels (Win32 window regions),
+  not Inno's rectangular VCL controls. The standard wizard buttons
+  stay alive underneath (hidden) so every page transition, cancel
+  confirmation and silent-mode path keeps Inno's own behaviour; the
+  pills only forward clicks to them. }
+function CreateRoundRectRgn(X1, Y1, X2, Y2, Width, Height: Integer): THandle;
+  external 'CreateRoundRectRgn@gdi32.dll stdcall';
+function SetWindowRgn(Handle: THandle; Region: THandle; Redraw: Boolean): Integer;
+  external 'SetWindowRgn@user32.dll stdcall';
+
+procedure ApplyRoundedCorners(Control: TWinControl; Radius: Integer);
+begin
+  SetWindowRgn(Control.Handle,
+    CreateRoundRectRgn(0, 0, Control.Width, Control.Height, Radius, Radius), True);
+end;
+
 var
   FeaturesPage: TWizardPage;
   UpdatePage: TWizardPage;
+  PillNext: TPanel;
+  PillBack: TPanel;
+  PillCancel: TPanel;
+  PillNextLabel: TNewStaticText;
+  PillBackLabel: TNewStaticText;
+  PillCancelLabel: TNewStaticText;
+  InstallTitleLabel: TNewStaticText;
+  InstallStep1Label: TNewStaticText;
+  InstallStep2Label: TNewStaticText;
+  InstallStep3Label: TNewStaticText;
+
+{ One pill button: rounded panel + centred label, both clickable. }
+function MakePill(ParentControl: TWinControl; LeftPos, TopPos, WidthPos: Integer;
+  const CaptionText: String; BgColor, FgColor: TColor; ClickHandler: TNotifyEvent;
+  var LabelOut: TNewStaticText): TPanel;
+begin
+  Result := TPanel.Create(ParentControl);
+  Result.Parent := ParentControl;
+  Result.Left := LeftPos;
+  Result.Top := TopPos;
+  Result.Width := WidthPos;
+  Result.Height := ScaleY(32);
+  Result.Color := BgColor;
+  Result.BevelOuter := bvNone;
+  Result.Caption := '';
+  Result.OnClick := ClickHandler;
+  ApplyRoundedCorners(Result, ScaleY(32));
+  LabelOut := TNewStaticText.Create(Result);
+  LabelOut.Parent := Result;
+  LabelOut.Left := 0;
+  LabelOut.Top := ScaleY(6);
+  LabelOut.Width := WidthPos;
+  LabelOut.Height := ScaleY(20);
+  LabelOut.AutoSize := False;
+  LabelOut.Alignment := taCenter;
+  LabelOut.Transparent := True;
+  LabelOut.Caption := CaptionText;
+  LabelOut.Font.Name := 'Segoe UI';
+  LabelOut.Font.Size := 10;
+  LabelOut.Font.Color := FgColor;
+  LabelOut.OnClick := ClickHandler;
+end;
+
+procedure PillNextClick(Sender: TObject);
+begin
+  if WizardForm.NextButton.Enabled then
+    WizardForm.NextButton.OnClick(WizardForm.NextButton);
+end;
+
+procedure PillBackClick(Sender: TObject);
+begin
+  if WizardForm.BackButton.Enabled then
+    WizardForm.BackButton.OnClick(WizardForm.BackButton);
+end;
+
+procedure PillCancelClick(Sender: TObject);
+begin
+  if WizardForm.CancelButton.Enabled then
+    WizardForm.CancelButton.OnClick(WizardForm.CancelButton);
+end;
+
+{ Mirror Inno's own button state onto the pills, then hide the
+  rectangular originals. Called once at startup and from
+  CurPageChanged, after Inno has updated the standard buttons. }
+procedure SyncPillButtons();
+var
+  CaptionText: String;
+begin
+  if not Assigned(PillNext) then
+    Exit;
+  CaptionText := WizardForm.NextButton.Caption;
+  StringChangeEx(CaptionText, '&', '', True);
+  StringChangeEx(CaptionText, '>', '→', True);
+  StringChangeEx(CaptionText, '<', '←', True);
+  PillNextLabel.Caption := CaptionText;
+  PillNext.Visible := WizardForm.NextButton.Visible;
+  if WizardForm.NextButton.Enabled then
+    PillNext.Color := $437A0B
+  else
+    PillNext.Color := $B8C4BA;
+  CaptionText := WizardForm.BackButton.Caption;
+  StringChangeEx(CaptionText, '&', '', True);
+  StringChangeEx(CaptionText, '>', '→', True);
+  StringChangeEx(CaptionText, '<', '←', True);
+  PillBackLabel.Caption := CaptionText;
+  PillBack.Visible := WizardForm.BackButton.Visible;
+  CaptionText := WizardForm.CancelButton.Caption;
+  StringChangeEx(CaptionText, '&', '', True);
+  StringChangeEx(CaptionText, '>', '→', True);
+  StringChangeEx(CaptionText, '<', '←', True);
+  PillCancelLabel.Caption := CaptionText;
+  PillCancel.Visible := WizardForm.CancelButton.Visible;
+  WizardForm.NextButton.Visible := False;
+  WizardForm.BackButton.Visible := False;
+  WizardForm.CancelButton.Visible := False;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  SyncPillButtons();
+end;
+
+{ Installing screen: reference checklist + live percent. }
+procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
+var
+  Percent: Integer;
+begin
+  if not Assigned(InstallTitleLabel) then
+    Exit;
+  Percent := 0;
+  if MaxProgress > 0 then
+    Percent := (CurProgress * 100) div MaxProgress;
+  InstallTitleLabel.Caption := 'ইনস্টল হচ্ছে...  ' + IntToStr(Percent) + '%';
+  if Percent >= 15 then
+    InstallStep1Label.Caption := '✓  প্রোগ্রাম ফাইল কপি হচ্ছে'
+  else
+    InstallStep1Label.Caption := '○  প্রোগ্রাম ফাইল কপি হচ্ছে';
+  if Percent >= 55 then
+    InstallStep2Label.Caption := '✓  বাংলা অভিধান যোগ হচ্ছে'
+  else
+    InstallStep2Label.Caption := '○  বাংলা অভিধান যোগ হচ্ছে';
+  if Percent >= 90 then
+    InstallStep3Label.Caption := '✓  কীবোর্ড সেটআপ হচ্ছে...'
+  else
+    InstallStep3Label.Caption := '○  কীবোর্ড সেটআপ হচ্ছে...';
+end;
+
+{ Rounded light-green card on a custom page surface. }
+function MakeCard(Page: TWizardPage; LeftPos, TopPos, WidthPos, HeightPos: Integer): TPanel;
+begin
+  Result := TPanel.Create(WizardForm);
+  Result.Parent := Page.Surface;
+  Result.Left := LeftPos;
+  Result.Top := TopPos;
+  Result.Width := WidthPos;
+  Result.Height := HeightPos;
+  Result.Color := $ECF6E9;
+  Result.BevelOuter := bvNone;
+  Result.Caption := '';
+  ApplyRoundedCorners(Result, ScaleY(18));
+end;
+
+function MakeCardLabel(Card: TPanel; TopPos, HeightPos: Integer;
+  const Text: String; Bold: Boolean; FontSize: Integer): TNewStaticText;
+begin
+  Result := TNewStaticText.Create(WizardForm);
+  Result.Parent := Card;
+  Result.Left := ScaleX(12);
+  Result.Top := ScaleY(TopPos);
+  Result.Width := Card.Width - ScaleX(24);
+  Result.Height := ScaleY(HeightPos);
+  Result.AutoSize := False;
+  Result.WordWrap := True;
+  Result.Transparent := True;
+  Result.Caption := Text;
+  Result.Font.Name := 'Segoe UI';
+  Result.Font.Size := FontSize;
+  Result.Font.Color := $20301C;
+  if Bold then
+    Result.Font.Style := [fsBold];
+end;
 
 function MakeInfoLabel(Page: TWizardPage; TopPos: Integer;
   const Text: String; Bold: Boolean): TNewStaticText;
@@ -361,6 +537,11 @@ end;
 procedure InitializeWizard();
 var
   ExistingVer: String;
+  CardW: Integer;
+  Card1: TPanel;
+  Card2: TPanel;
+  Card3: TPanel;
+  InstallCard: TPanel;
 begin
   WizardForm.Color := $F7FAF7;
   WizardForm.Font.Name := 'Segoe UI';
@@ -371,20 +552,25 @@ begin
   WizardForm.FinishedHeadingLabel.Font.Size := 16;
   WizardForm.PageNameLabel.Font.Color := $006A4E;
 
-  { Screen 2 (reference): why Suborno -- three simple feature rows.
-    Inno custom page with labels; card shadows/rounded corners and
-    pill buttons are beyond Inno's VCL controls (honest limit). }
+  { Screen 2 (reference): why Suborno -- three rounded cards. }
   FeaturesPage := CreateCustomPage(wpWelcome,
     'কেন সুবর্ণ বেছে নেবেন?',
     'বাংলা লেখাকে করুন আরও সহজ ও আনন্দের।');
-  MakeInfoLabel(FeaturesPage, 8,
-    '✓ সহজ টাইপিং — ইংরেজি অক্ষরে লিখলেই বাংলা শব্দ সঙ্গে সঙ্গে।', True);
-  MakeInfoLabel(FeaturesPage, 58,
-    '✓ স্মার্ট সাজেশন — সঠিক শব্দের সুন্দর সাজেশন ও অটো-কারেকশন।', True);
-  MakeInfoLabel(FeaturesPage, 108,
-    '✓ সব অ্যাপে চলে — Word, Browser, Facebook, সব জায়গায়।', True);
-  MakeInfoLabel(FeaturesPage, 162,
-    '✓ হালকা ও দ্রুত   ✓ ইন্টারনেট ছাড়াই চলে   ✓ সম্পূর্ণ ফ্রি', False);
+  CardW := (FeaturesPage.SurfaceWidth - ScaleX(32)) div 3;
+  Card1 := MakeCard(FeaturesPage, ScaleX(8), ScaleY(8), CardW, ScaleY(128));
+  MakeCardLabel(Card1, 12, 30, '✓  সহজ টাইপিং', True, 11);
+  MakeCardLabel(Card1, 48, 72,
+    'ইংরেজি অক্ষরে লিখলেই বাংলা শব্দ সঙ্গে সঙ্গে।', False, 10);
+  Card2 := MakeCard(FeaturesPage, ScaleX(16) + CardW, ScaleY(8), CardW, ScaleY(128));
+  MakeCardLabel(Card2, 12, 30, '✓  স্মার্ট সাজেশন', True, 11);
+  MakeCardLabel(Card2, 48, 72,
+    'সঠিক শব্দের সুন্দর সাজেশন ও অটো-কারেকশন।', False, 10);
+  Card3 := MakeCard(FeaturesPage, ScaleX(24) + CardW * 2, ScaleY(8), CardW, ScaleY(128));
+  MakeCardLabel(Card3, 12, 30, '✓  সব অ্যাপে চলে', True, 11);
+  MakeCardLabel(Card3, 48, 72,
+    'Word, Browser, Facebook, সব জায়গায় ব্যবহারযোগ্য।', False, 10);
+  MakeInfoLabel(FeaturesPage, 152,
+    '✓ হালকা ও দ্রুত      ✓ ইন্টারনেট ছাড়াই চলে      ✓ সম্পূর্ণ ফ্রি', False);
 
   { Screen 4 (reference): update page, only when a previous version
     is installed. No restart, no closing applications. }
@@ -393,12 +579,61 @@ begin
     UpdatePage := CreateCustomPage(FeaturesPage.ID,
       'আপনার সুবর্ণ হালনাগাদ হবে',
       'নতুন সংস্করণ বসবে, আপনার সবকিছু থেকে যাবে।');
-    MakeInfoLabel(UpdatePage, 8,
-      '✓ সুবর্ণ বাংলা কীবোর্ড — সংস্করণ ' + ExistingVer + ' থেকে {#MyAppVersion}', True);
-    MakeInfoLabel(UpdatePage, 58,
-      '✓ পুনরায় চালু করার প্রয়োজন নেই — আপনি এখনই লিখতে পারবেন, আপনার কাজে কোনো ব্যাঘাত হবে না।', True);
-    MakeInfoLabel(UpdatePage, 112,
-      '✓ কোনো app বন্ধ করতে হবে না। Settings আর শেখা শব্দ থেকে যাবে।', False);
+    Card1 := MakeCard(UpdatePage, ScaleX(8), ScaleY(8),
+      UpdatePage.SurfaceWidth - ScaleX(16), ScaleY(64));
+    MakeCardLabel(Card1, 10, 26,
+      '✓  সুবর্ণ বাংলা কীবোর্ড', True, 11);
+    MakeCardLabel(Card1, 36, 24,
+      'সংস্করণ ' + ExistingVer + ' থেকে {#MyAppVersion} হচ্ছে', False, 10);
+    Card2 := MakeCard(UpdatePage, ScaleX(8), ScaleY(84),
+      UpdatePage.SurfaceWidth - ScaleX(16), ScaleY(76));
+    MakeCardLabel(Card2, 10, 26,
+      '✓  পুনরায় চালু করার প্রয়োজন নেই', True, 11);
+    MakeCardLabel(Card2, 36, 36,
+      'আপনি এখনই লিখতে পারবেন, আপনার কাজে কোনো ব্যাঘাত হবে না। ' +
+      'কোনো app বন্ধ করতে হবে না। Settings আর শেখা শব্দ থেকে যাবে।',
+      False, 10);
+  end;
+
+  { Screen 3 (reference): installing checklist card with percent,
+    under Inno's own progress gauge. }
+  InstallCard := TPanel.Create(WizardForm);
+  InstallCard.Parent := WizardForm.InstallingPage;
+  InstallCard.Left := ScaleX(8);
+  InstallCard.Top := ScaleY(118);
+  InstallCard.Width := WizardForm.InstallingPage.Width - ScaleX(16);
+  InstallCard.Height := ScaleY(104);
+  InstallCard.Color := $ECF6E9;
+  InstallCard.BevelOuter := bvNone;
+  InstallCard.Caption := '';
+  ApplyRoundedCorners(InstallCard, ScaleY(18));
+  InstallTitleLabel := MakeCardLabel(InstallCard, 8, 24,
+    'ইনস্টল হচ্ছে...  0%', True, 11);
+  InstallStep1Label := MakeCardLabel(InstallCard, 36, 20,
+    '○  প্রোগ্রাম ফাইল কপি হচ্ছে', False, 10);
+  InstallStep2Label := MakeCardLabel(InstallCard, 58, 20,
+    '○  বাংলা অভিধান যোগ হচ্ছে', False, 10);
+  InstallStep3Label := MakeCardLabel(InstallCard, 80, 20,
+    '○  কীবোর্ড সেটআপ হচ্ছে...', False, 10);
+
+  { Pill Next / Back / Cancel over the standard button row.
+    Silent installs never show the wizard; skip the drawing there. }
+  if not WizardSilent() then
+  begin
+    PillCancel := MakePill(WizardForm, WizardForm.CancelButton.Left - ScaleX(12),
+      WizardForm.CancelButton.Top - ScaleY(4),
+      WizardForm.CancelButton.Width + ScaleX(12), 'বাতিল করুন',
+      $F7FAF7, $20301C, @PillCancelClick, PillCancelLabel);
+    PillBack := MakePill(WizardForm, WizardForm.BackButton.Left - ScaleX(12),
+      WizardForm.BackButton.Top - ScaleY(4),
+      WizardForm.BackButton.Width + ScaleX(12), 'পূর্ববর্তী',
+      $E8EDE6, $20301C, @PillBackClick, PillBackLabel);
+    PillNext := MakePill(WizardForm, WizardForm.NextButton.Left - ScaleX(20),
+      WizardForm.NextButton.Top - ScaleY(4),
+      WizardForm.NextButton.Width + ScaleX(20), 'পরবর্তী',
+      $437A0B, $FFFFFF, @PillNextClick, PillNextLabel);
+    PillNextLabel.Font.Style := [fsBold];
+    SyncPillButtons();
   end;
 end;
 
@@ -1349,6 +1584,19 @@ end;
 
 var
   DeleteAllUserData: Boolean;
+  UninstallCancelledByUser: Boolean;
+  UninstallForm: TSetupForm;
+  UninstallDeleteCheck: TNewCheckBox;
+
+procedure UninstallOkClick(Sender: TObject);
+begin
+  UninstallForm.ModalResult := mrOk;
+end;
+
+procedure UninstallCancelClick(Sender: TObject);
+begin
+  UninstallForm.ModalResult := mrCancel;
+end;
 
 { Owner decision 2026-12-23: uninstall keeps settings and learned words
   by default. Only an explicit opt-in (the "delete all data" prompt, or
@@ -1358,6 +1606,7 @@ var
 function AskDeleteAllUserData(): Boolean;
 var
   I: Integer;
+  CardPanel: TPanel;
 begin
   Result := False;
   for I := 1 to ParamCount do
@@ -1368,13 +1617,87 @@ begin
     end;
   if UninstallSilent then
     Exit;
-  Result := MsgBox(
-    'সুবর্ণ মুছে ফেলবেন?' + Chr(13) + Chr(10) +
-    'আমার সেটিংস ও ব্যক্তিগত শব্দভাণ্ডার মুছে ফেলুন?' + Chr(13) + Chr(10) +
-    'Yes = সেটিংস ও শেখা শব্দও মুছে যাবে।' + Chr(13) + Chr(10) +
-    'No = সেটিংস থেকে যাবে (না চাইলে টিকছাড়া খালি রাখুন)।' + Chr(13) + Chr(10) +
-    'যেকোনো সময় আবার ইনস্টল করতে পারবেন। Restart লাগবে না।',
-    mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+  { Screen 6 (reference): rounded card, delete-all checkbox (left
+    unchecked by default -- settings and learned words stay unless
+    the user ticks it), pill Cancel / Uninstall buttons. Cancel
+    aborts the whole uninstall; nothing is removed. }
+  UninstallForm := CreateCustomForm(ScaleX(440), ScaleY(300), False, False);
+  try
+    UninstallForm.Caption := 'সুবর্ণ আনইনস্টল';
+    UninstallForm.Color := $F7FAF7;
+    UninstallForm.Font.Name := 'Segoe UI';
+    UninstallForm.Font.Size := 10;
+    with TNewStaticText.Create(UninstallForm) do
+    begin
+      Parent := UninstallForm;
+      Left := ScaleX(24);
+      Top := ScaleY(20);
+      Width := ScaleX(392);
+      Height := ScaleY(32);
+      AutoSize := False;
+      Alignment := taCenter;
+      Caption := 'সুবর্ণ মুছে ফেলবেন?';
+      Font.Size := 15;
+      Font.Style := [fsBold];
+      Font.Color := $006A4E;
+    end;
+    with TNewStaticText.Create(UninstallForm) do
+    begin
+      Parent := UninstallForm;
+      Left := ScaleX(24);
+      Top := ScaleY(56);
+      Width := ScaleX(392);
+      Height := ScaleY(44);
+      AutoSize := False;
+      WordWrap := True;
+      Alignment := taCenter;
+      Caption := 'সুবর্ণ বাংলা কীবোর্ড আনইনস্টল করা হবে।' + Chr(13) + Chr(10) +
+        'আপনার লেখা বন্ধ হয়ে যাবে। Restart লাগবে না।';
+    end;
+    CardPanel := TPanel.Create(UninstallForm);
+    CardPanel.Parent := UninstallForm;
+    CardPanel.Left := ScaleX(24);
+    CardPanel.Top := ScaleY(108);
+    CardPanel.Width := ScaleX(392);
+    CardPanel.Height := ScaleY(96);
+    CardPanel.Color := $ECF6E9;
+    CardPanel.BevelOuter := bvNone;
+    CardPanel.Caption := '';
+    ApplyRoundedCorners(CardPanel, ScaleY(18));
+    UninstallDeleteCheck := TNewCheckBox.Create(UninstallForm);
+    UninstallDeleteCheck.Parent := UninstallForm;
+    UninstallDeleteCheck.Left := ScaleX(44);
+    UninstallDeleteCheck.Top := ScaleY(124);
+    UninstallDeleteCheck.Width := ScaleX(352);
+    UninstallDeleteCheck.Height := ScaleY(44);
+    UninstallDeleteCheck.Caption :=
+      'আমার সেটিংস ও ব্যক্তিগত শব্দভাণ্ডার মুছে ফেলুন' + Chr(13) + Chr(10) +
+      '(না চাইলে টিকছাড়া খালি রাখুন)';
+    UninstallDeleteCheck.Checked := False;
+    with TNewStaticText.Create(UninstallForm) do
+    begin
+      Parent := UninstallForm;
+      Left := ScaleX(44);
+      Top := ScaleY(172);
+      Width := ScaleX(352);
+      Height := ScaleY(24);
+      AutoSize := False;
+      Caption := '♥  যেকোনো সময় আবার ইনস্টল করতে পারবেন।';
+      Font.Color := $006A4E;
+    end;
+    MakePill(UninstallForm, ScaleX(24), ScaleY(228), ScaleX(150),
+      'বাতিল করুন', $E8EDE6, $20301C, @UninstallCancelClick,
+      PillCancelLabel);
+    MakePill(UninstallForm, ScaleX(266), ScaleY(228), ScaleX(150),
+      'আনইনস্টল করুন', $437A0B, $FFFFFF, @UninstallOkClick,
+      PillNextLabel);
+    if UninstallForm.ShowModal() = mrOk then
+      Result := UninstallDeleteCheck.Checked
+    else
+      UninstallCancelledByUser := True;
+  finally
+    UninstallForm.Free();
+  end;
 end;
 
 { Delete-all runs in the native helper via ExecAsOriginalUser: the
@@ -1417,6 +1740,8 @@ var
 begin
   Result := False;
   DeleteAllUserData := AskDeleteAllUserData();
+  if UninstallCancelledByUser then
+    Exit;
 
 { Unregister the TSF service before the installer removes files, then let
     the native helper rename the DLL to a unique name and delete/queue that

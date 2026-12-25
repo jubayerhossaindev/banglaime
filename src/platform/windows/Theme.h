@@ -77,9 +77,10 @@ inline constexpr int kMinTarget = 32;
 
 inline const ThemePalette &GetThemePalette(suborno::engine::ThemeId id) noexcept {
   using suborno::engine::ThemeId;
-  // Light: white Fluent surface, deep-green accent, red brand half.
+  // Light: pale-green card on a near-white Fluent surface (reference
+  // installer cards), deep-green accent, red brand half.
   static constexpr ThemePalette kLight{.windowBg = RGB(247, 248, 247),
-                                       .cardBg = RGB(255, 255, 255),
+                                       .cardBg = RGB(233, 246, 236),
                                        .surfaceBg = RGB(238, 241, 238),
                                        .surfaceHover = RGB(226, 232, 226),
                                        .surfaceActive = RGB(212, 222, 212),

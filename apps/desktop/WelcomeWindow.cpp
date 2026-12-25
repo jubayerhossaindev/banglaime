@@ -13,6 +13,7 @@
 #include "AppController.h"
 #include "Theme.h"
 #include "ThemeDraw.h"
+#include "tsf/SettingsStore.h"
 
 namespace suborno::app {
 
@@ -53,6 +54,18 @@ void FillRectColor(HDC hdc, const RECT &rc, COLORREF color) {
   HBRUSH brush = CreateSolidBrush(color);
   FillRect(hdc, &rc, brush);
   DeleteObject(brush);
+}
+
+// Reduced motion: Windows "animate controls" off, or the user's own
+// Reduce Animation setting, means no timer at all -- the falling
+// letters are painted once, still. Light on a 4 GB PC either way.
+bool WelcomeMotionAllowed() {
+  BOOL enabled = TRUE;
+  if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) != FALSE &&
+      enabled == FALSE) {
+    return false;
+  }
+  return !suborno::tsf::SettingsStore::Load().reduceAnimation;
 }
 
 // The typing edit is a real native control so TSF composition works in it.
@@ -188,7 +201,11 @@ void WelcomeWindow::Show(suborno::engine::ThemeId theme, suborno::engine::Layout
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   SetForegroundWindow(hwnd_);
   SetFocus(hwnd_);
-  SetTimer(hwnd_, kAnimTimerId, 50, nullptr);
+  if (WelcomeMotionAllowed()) {
+    SetTimer(hwnd_, kAnimTimerId, 80, nullptr);
+  } else {
+    KillTimer(hwnd_, kAnimTimerId);
+  }
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -357,6 +374,27 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
       DeleteObject(petal);
     }
 
+    // Bangla letters falling like leaves through the hero (reference
+    // welcome background). Deterministic positions from animPhase_;
+    // with reduced motion animPhase_ never advances, so they rest.
+    {
+      static constexpr const wchar_t *kFalling[] = {L"অ", L"আ", L"ক", L"খ", L"গ", L"চ",
+                                                    L"ট", L"ত", L"ন", L"প", L"ম", L"স"};
+      SelectObject(hdc, fontBody_);
+      for (int i = 0; i < 12; ++i) {
+        const int fall = (animPhase_ * (1 + i % 3) + i * 53) % 220;
+        const int lx = s(24 + (i * 137) % 600) +
+                       static_cast<int>(s(6) * std::sin((animPhase_ + i * 20) / 9.0));
+        const int ly = s(fall) - s(24);
+        if (ly < 0 || ly > heroH - s(20)) {
+          continue;
+        }
+        SetTextColor(hdc, (i % 3 == 0) ? RGB(120, 170, 135) : RGB(52, 116, 82));
+        RECT letterRc{.left = lx, .top = ly, .right = lx + s(28), .bottom = ly + s(28)};
+        DrawTextW(hdc, kFalling[i], -1, &letterRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+      }
+    }
+
     // Red sun with a soft pulsing ring and the origami স.
     const int sunCx = width_ - s(128);
     const int sunCy = s(88);
@@ -485,11 +523,11 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
 
     // Start / Later buttons.
     SelectObject(hdc, fontBody_);
-    draw::FillRoundRect(hdc, rcLater_, s(10),
+    draw::FillRoundRect(hdc, rcLater_, s(19),
                         hoverId_ == kIdLater ? pal.surfaceHover : pal.surfaceBg, pal.border, 1);
     SetTextColor(hdc, pal.textPrimary);
     DrawTextW(hdc, L"পরে করব", -1, &rcLater_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    draw::FillRoundRect(hdc, rcStart_, s(10), hoverId_ == kIdStart ? pal.brandGreen : pal.accent,
+    draw::FillRoundRect(hdc, rcStart_, s(19), hoverId_ == kIdStart ? pal.brandGreen : pal.accent,
                         pal.accent, 0);
     SetTextColor(hdc, pal.accentText);
     DrawTextW(hdc, L"শুরু করুন", -1, &rcStart_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);

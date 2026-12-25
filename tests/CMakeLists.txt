@@ -255,6 +255,10 @@ add_test(NAME upgrade_rollback_contract
          COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/architecture/upgrade_rollback_contract.cmake")
 
+add_test(NAME reference_ui_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/reference_ui_contract.cmake")
+
 if(SUBORNO_BUILD_FUZZERS)
   file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/fuzz_corpus/"
        DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/fuzz_corpus")
