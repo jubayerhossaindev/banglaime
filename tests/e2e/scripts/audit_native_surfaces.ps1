@@ -725,7 +725,16 @@ function Start-AppScenario {
  [CmdletBinding(SupportsShouldProcess=$true,ConfirmImpact="Low")]
  param([string]$id,[string]$arg,[string]$title)
  if(-not $PSCmdlet.ShouldProcess($title,"Launch Suborno UI audit scenario")){return}
- $existing=@(Get-Process -Name Suborno -ErrorAction SilentlyContinue);if($existing.Count){throw "Refusing to interact with pre-existing Suborno PID(s): $(@($existing|ForEach-Object Id)-join ', ')"}
+ # A just-exited owned process can remain enumerable briefly after
+ # WaitForExit reports it gone; wait for the process table to clear
+ # (state-based, bounded) and still refuse if anything persists.
+ $clearDeadline=[DateTime]::UtcNow.AddSeconds(8)
+ do{
+  $existing=@(Get-Process -Name Suborno -ErrorAction SilentlyContinue)
+  if(-not $existing.Count){break}
+  Start-Sleep -Milliseconds 100
+ }while([DateTime]::UtcNow -lt $clearDeadline)
+ if($existing.Count){throw "Refusing to interact with pre-existing Suborno PID(s): $(@($existing|ForEach-Object Id)-join ', ')"}
  $script:CurrentScenario=$id;Add-Event "launch" "argument=$arg"
  if([string]::IsNullOrWhiteSpace($arg)){$script:CurrentProcess=Start-Process -FilePath $SubornoExePath -WorkingDirectory (Split-Path $SubornoExePath) -PassThru}
  else{$script:CurrentProcess=Start-Process -FilePath $SubornoExePath -ArgumentList $arg -WorkingDirectory (Split-Path $SubornoExePath) -PassThru}
