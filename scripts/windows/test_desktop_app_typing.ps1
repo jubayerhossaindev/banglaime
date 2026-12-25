@@ -832,8 +832,8 @@ function Assert-LanguageBarOptionalDefault([switch]$AllowAbsent) {
   # returns nothing when any one value is absent, which would hide
   # which value is actually missing.
   $saved = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -ErrorAction SilentlyContinue
-  $optIn = if($null -eq $saved) { $null } else { $saved.PSObject.Properties["HideLanguageIndicatorOptIn"] }
-  if($null -eq $optIn) {
+  $hideChoice = if($null -eq $saved) { $null } else { $saved.PSObject.Properties["HideLanguageIndicatorOptIn"] }
+  if($null -eq $hideChoice) {
     if($AllowAbsent) {
       $report.Add("[BLOCKED] Language indicator opt-in: HideLanguageIndicatorOptIn is absent and no desktop host ran to persist the default-off choice.")
       Write-Warning "BLOCKED: HideLanguageIndicatorOptIn absent in activator-only mode."
@@ -841,14 +841,14 @@ function Assert-LanguageBarOptionalDefault([switch]$AllowAbsent) {
     }
     throw "HideLanguageIndicatorOptIn is not persisted as 0 (found <absent>); the default-off choice was not written at provision/startup."
   }
-  if([int]$optIn.Value -ne 0) {
-    throw "HideLanguageIndicatorOptIn is not persisted as 0 (found $($optIn.Value)); hiding must be opt-in only, never a default."
+  if([int]$hideChoice.Value -ne 0) {
+    throw "HideLanguageIndicatorOptIn is not persisted as 0 (found $($hideChoice.Value)); hiding must be opt-in only, never a default."
   }
   $marker = $saved.PSObject.Properties["PreviousLangBarShowStatusExisted"]
   if($null -ne $marker) {
     throw "PreviousLangBarShowStatusExisted marker exists while the indicator opt-in is off; nothing should have been captured or changed."
   }
-  Write-Host "[DIAG] HideLanguageIndicatorOptIn=$($optIn.Value) PreviousLangBarShowStatusExisted=<absent>"
+  Write-Host "[DIAG] HideLanguageIndicatorOptIn=$($hideChoice.Value) PreviousLangBarShowStatusExisted=<absent>"
   # Honest surface split: ShowStatus + SPI cover only the legacy
   # desktop language bar. No documented API reports whether the
   # taskbar Input Indicator (ENG/Bangla) is rendered, so neither the
