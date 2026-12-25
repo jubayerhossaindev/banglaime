@@ -252,7 +252,7 @@ function Save-Screenshot([object]$Rect, [string]$Name, [int[]]$ExpectedBg) {
     $bitmap.Save($shot, [Drawing.Imaging.ImageFormat]::Png)
     Write-Host "[SCREENSHOT] $shot"
     # Theme proof: some sampled pixel must be near the theme's
-    # windowBg token (Theme.h), so a screenshot of the wrong theme
+    # cardBg token (Theme.h), so a screenshot of the wrong theme
     # (e.g. Green silently falling back to Dark) fails here.
     $matched = $false
     for ($y = 2; $y -lt $height -and -not $matched; $y += 3) {
@@ -281,11 +281,13 @@ Set-SubornoSettings @{
 }
 
 # ThemeId values (Types.h): Light=6, Default/Dark=0, Green=10.
-# Expected windowBg tokens from Theme.h.
+# Expected cardBg tokens from Theme.h (CandidateWindow paints
+# palette.cardBg, not windowBg; distance Light 27 / Dark 28 /
+# Green 47 from windowBg, so windowBg expectations fail Dark/Green).
 $themes = @(
-  @{ Name = 'light'; Id = 6;  Bg = @(247, 248, 247) },
-  @{ Name = 'dark';  Id = 0;  Bg = @(16, 22, 19) },
-  @{ Name = 'green'; Id = 10; Bg = @(6, 64, 42) }
+  @{ Name = 'light'; Id = 6;  Bg = @(233, 246, 236) },
+  @{ Name = 'dark';  Id = 0;  Bg = @(24, 33, 28) },
+  @{ Name = 'green'; Id = 10; Bg = @(11, 90, 58) }
 )
 
 $notepad = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\notepad.exe') -PassThru
