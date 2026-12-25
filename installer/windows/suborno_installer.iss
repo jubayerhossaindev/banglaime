@@ -665,7 +665,7 @@ begin
   Result.Width := Page.SurfaceWidth - ScaleX(16);
   Result.AutoSize := False;
   Result.WordWrap := True;
-  Result.Height := ScaleY(44);
+  Result.Height := ScaleY(20);
   Result.Caption := Text;
   Result.Font.Name := 'Segoe UI';
   Result.Font.Size := 10;
@@ -745,44 +745,44 @@ begin
     'কেন সুবর্ণ বেছে নেবেন?',
     'বাংলা লেখাকে করুন আরও সহজ ও আনন্দের।');
   CardW := (FeaturesPage.SurfaceWidth - ScaleX(32)) div 3;
-  MakeCardShadow(FeaturesPage, ScaleX(8), ScaleY(8), CardW, ScaleY(108));
-  MakeCardShadow(FeaturesPage, ScaleX(16) + CardW, ScaleY(8), CardW, ScaleY(108));
-  MakeCardShadow(FeaturesPage, ScaleX(24) + CardW * 2, ScaleY(8), CardW, ScaleY(108));
-  Card1 := MakeCard(FeaturesPage, ScaleX(8), ScaleY(8), CardW, ScaleY(108));
+  MakeCardShadow(FeaturesPage, ScaleX(8), ScaleY(8), CardW, ScaleY(124));
+  MakeCardShadow(FeaturesPage, ScaleX(16) + CardW, ScaleY(8), CardW, ScaleY(124));
+  MakeCardShadow(FeaturesPage, ScaleX(24) + CardW * 2, ScaleY(8), CardW, ScaleY(124));
+  Card1 := MakeCard(FeaturesPage, ScaleX(8), ScaleY(8), CardW, ScaleY(124));
   Card1.Color := $FFFFFF;
   Card1.ParentBackground := False;
-  MakeIconCircle(Card1, CardW div 2, ScaleY(6), ScaleY(38),
+  MakeIconCircle(Card1, CardW div 2, ScaleY(10), ScaleY(44),
     $E2F2DF, $4E6A00, '⌨', 16);
-  MakeCardLabelCentered(Card1, 46, 22, 'সহজ টাইপিং', True, 11 );
-  MakeCardLabelCentered(Card1, 68, 36,
+  MakeCardLabelCentered(Card1, 56, 24, 'সহজ টাইপিং', True, 11 );
+  MakeCardLabelCentered(Card1, 80, 40,
     'ইংরেজি অক্ষরে লিখলেই বাংলা শব্দ সঙ্গে সঙ্গে।', False, 9 );
-  Card2 := MakeCard(FeaturesPage, ScaleX(16) + CardW, ScaleY(8), CardW, ScaleY(108));
+  Card2 := MakeCard(FeaturesPage, ScaleX(16) + CardW, ScaleY(8), CardW, ScaleY(124));
   Card2.Color := $FFFFFF;
   Card2.ParentBackground := False;
-  MakeIconCircle(Card2, CardW div 2, ScaleY(6), ScaleY(38),
+  MakeIconCircle(Card2, CardW div 2, ScaleY(10), ScaleY(44),
     $E3E3FB, $2828C6, '✨', 15);
-  MakeCardLabelCentered(Card2, 46, 22, 'স্মার্ট সাজেশন', True, 11 );
-  MakeCardLabelCentered(Card2, 68, 36,
+  MakeCardLabelCentered(Card2, 56, 24, 'স্মার্ট সাজেশন', True, 11 );
+  MakeCardLabelCentered(Card2, 80, 40,
     'সঠিক শব্দের সুন্দর সাজেশন ও অটো-কারেকশন।', False, 9 );
-  Card3 := MakeCard(FeaturesPage, ScaleX(24) + CardW * 2, ScaleY(8), CardW, ScaleY(108));
+  Card3 := MakeCard(FeaturesPage, ScaleX(24) + CardW * 2, ScaleY(8), CardW, ScaleY(124));
   Card3.Color := $FFFFFF;
   Card3.ParentBackground := False;
-  MakeIconCircle(Card3, CardW div 2, ScaleY(6), ScaleY(38),
+  MakeIconCircle(Card3, CardW div 2, ScaleY(10), ScaleY(44),
     $E2F2DF, $4E6A00, '▣', 16);
-  MakeCardLabelCentered(Card3, 46, 22, 'সব অ্যাপে চলে', True, 11 );
-  MakeCardLabelCentered(Card3, 68, 36,
+  MakeCardLabelCentered(Card3, 56, 24, 'সব অ্যাপে চলে', True, 11 );
+  MakeCardLabelCentered(Card3, 80, 40,
     'Word, Browser, Facebook, সব জায়গায় ব্যবহারযোগ্য।', False, 9 );
   DesktopIconCheck := TNewCheckBox.Create(WizardForm);
   DesktopIconCheck.Parent := FeaturesPage.Surface;
   DesktopIconCheck.Left := ScaleX(8);
-  DesktopIconCheck.Top := ScaleY(138);
+  DesktopIconCheck.Top := ScaleY(162);
   DesktopIconCheck.Width := FeaturesPage.SurfaceWidth - ScaleX(16);
   DesktopIconCheck.Height := ScaleY(22);
   DesktopIconCheck.Caption := 'ডেস্কটপে সুবর্ণ-এর আইকন রাখুন';
   DesktopIconCheck.Checked := False;
   DesktopIconCheck.Font.Name := 'Segoe UI';
   DesktopIconCheck.Font.Size := 10;
-  MakeInfoLabel(FeaturesPage, 118,
+  MakeInfoLabel(FeaturesPage, 138,
     '✓ হালকা ও দ্রুত      ✓ ইন্টারনেট ছাড়াই চলে      ✓ সম্পূর্ণ ফ্রি', False);
 
   { Screen 4 (reference): update page, only when a previous version
