@@ -194,12 +194,20 @@ jobs:
           Add-Type -AssemblyName System.Windows.Forms
           $setup = Start-Process -FilePath "dist\installer\Suborno-Setup-x64.exe" -PassThru
           try {
+            # Inno Setup's loader spawns the real wizard as a child
+            # process, so search by window title instead of the
+            # loader's MainWindowHandle.
             $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            $wizard = $null
             do {
               Start-Sleep -Milliseconds 500
-              $setup.Refresh()
-            } while ($setup.MainWindowHandle -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
-            if ($setup.MainWindowHandle -eq [IntPtr]::Zero) { throw "Installer wizard window did not appear for screenshot." }
+              $wizard = Get-Process | Where-Object {
+                $_.MainWindowHandle -ne [IntPtr]::Zero -and
+                ($_.MainWindowTitle -like "*Suborno*" -or $_.MainWindowTitle -like "*সুবর্ণ*")
+              } | Select-Object -First 1
+            } while (-not $wizard -and [DateTime]::UtcNow -lt $deadline)
+            if (-not $wizard) { throw "Installer wizard window did not appear for screenshot." }
+            Write-Host "Wizard window: $($wizard.MainWindowTitle) PID $($wizard.Id)"
             Start-Sleep -Seconds 2
             $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
@@ -210,8 +218,11 @@ jobs:
             $graphics.Dispose(); $bitmap.Dispose()
             Write-Host "Installer welcome screenshot: $shot"
           } finally {
+            Get-Process | Where-Object {
+              $_.MainWindowTitle -like "*Suborno*" -or $_.MainWindowTitle -like "*সুবর্ণ*"
+            } | ForEach-Object { [void]$_.CloseMainWindow() }
+            Start-Sleep -Seconds 2
             if (-not $setup.HasExited) {
-              [void]$setup.CloseMainWindow()
               if (-not $setup.WaitForExit(10000)) { Stop-Process -Id $setup.Id -Force -ErrorAction SilentlyContinue }
             }
           }
