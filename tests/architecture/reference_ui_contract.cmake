@@ -310,3 +310,8 @@ if(contract_failures)
   message(FATAL_ERROR "reference UI contract failed:${contract_failures}")
 endif()
 message(STATUS "reference UI contract: all checks passed")
+
+# ISCC property guard (CI run 51799756947): TLabel/TNewStaticText has
+# no ParentBackground in Inno Pascal Script; only panels do.
+require_not_contains("${installer_text}" "LabelOut.ParentBackground"
+                     "label ParentBackground breaks ISCC")

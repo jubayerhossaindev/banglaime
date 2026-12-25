@@ -405,10 +405,11 @@ begin
   LabelOut.Height := ScaleY(20);
   LabelOut.AutoSize := False;
   LabelOut.Alignment := taCenter;
-  { TNewStaticText has no Transparent property in Inno Setup; paint
-    the pill colour so the label blends into the rounded panel. }
+  { TNewStaticText/TLabel has no Transparent or ParentBackground
+    property in Inno Pascal Script (ISCC: Unknown identifier);
+    paint the pill colour so the label blends into the panel.
+    ParentBackground exists only on TPanel/TWinControl. }
   LabelOut.Color := BgColor;
-  LabelOut.ParentBackground := False;
   LabelOut.Caption := CaptionText;
   LabelOut.Font.Name := 'Segoe UI';
   LabelOut.Font.Size := 10;
@@ -547,7 +548,6 @@ begin
   Result.AutoSize := False;
   Result.WordWrap := True;
   Result.Color := Card.Color;
-  Result.ParentBackground := False;
   Result.Caption := Text;
   Result.Font.Name := 'Segoe UI';
   Result.Font.Size := FontSize;
