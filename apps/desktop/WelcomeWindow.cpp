@@ -37,11 +37,8 @@ constexpr suborno::engine::LayoutId kLayouts[4] = {
     suborno::engine::LayoutId::National, suborno::engine::LayoutId::Probhat};
 constexpr const wchar_t *kLayoutNames[4] = {L"Avro", L"Khipro", L"National", L"Probhat"};
 
-constexpr COLORREF kSunRed = RGB(200, 16, 46);
 constexpr COLORREF kHeroGreen = RGB(6, 43, 28);
 constexpr COLORREF kHeroGreenLight = RGB(10, 61, 40);
-constexpr COLORREF kGold = RGB(232, 181, 77);
-constexpr COLORREF kCream = RGB(255, 248, 236);
 
 COLORREF LerpColor(COLORREF a, COLORREF b, double t) {
   const int r = static_cast<int>(GetRValue(a) + (GetRValue(b) - GetRValue(a)) * t);
@@ -68,6 +65,100 @@ bool WelcomeMotionAllowed() {
   return !suborno::tsf::SettingsStore::Load().reduceAnimation;
 }
 
+// One filled petal/leaf: a pointed bezier leaf from (cx, cy) toward
+// angleDeg. Native GDI paths only -- no image asset, no dependency.
+void DrawPetal(HDC hdc, double cx, double cy, double length, double width, double angleDeg,
+               COLORREF color) {
+  const double a = angleDeg * 3.141592653589793 / 180.0;
+  const double dx = std::cos(a);
+  const double dy = std::sin(a);
+  const double px = -dy;
+  const double py = dx;
+  const POINT tip{.x = static_cast<LONG>(cx + dx * length),
+                  .y = static_cast<LONG>(cy + dy * length)};
+  const POINT c1{.x = static_cast<LONG>(cx + dx * length * 0.45 + px * width),
+                 .y = static_cast<LONG>(cy + dy * length * 0.45 + py * width)};
+  const POINT c2{.x = static_cast<LONG>(cx + dx * length * 0.45 - px * width),
+                 .y = static_cast<LONG>(cy + dy * length * 0.45 - py * width)};
+  const POINT base{.x = static_cast<LONG>(cx), .y = static_cast<LONG>(cy)};
+  HBRUSH brush = CreateSolidBrush(color);
+  HGDIOBJ oldBrush = SelectObject(hdc, brush);
+  HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
+  BeginPath(hdc);
+  MoveToEx(hdc, base.x, base.y, nullptr);
+  const POINT curve1[3] = {c1, tip, tip};
+  PolyBezierTo(hdc, curve1, 3);
+  const POINT curve2[3] = {c2, base, base};
+  PolyBezierTo(hdc, curve2, 3);
+  CloseFigure(hdc);
+  EndPath(hdc);
+  FillPath(hdc);
+  SelectObject(hdc, oldPen);
+  SelectObject(hdc, oldBrush);
+  DeleteObject(brush);
+}
+
+// A six-petal lily like the reference welcome artwork (pink and white
+// blooms at the hero's right edge), with stamen dots at the centre.
+void DrawLily(HDC hdc, double cx, double cy, double length, COLORREF outer, COLORREF inner) {
+  for (int i = 0; i < 6; ++i) {
+    DrawPetal(hdc, cx, cy, length, length * 0.30, -90.0 + i * 60.0, outer);
+  }
+  for (int i = 0; i < 6; ++i) {
+    DrawPetal(hdc, cx, cy, length * 0.62, length * 0.20, -60.0 + i * 60.0, inner);
+  }
+  HBRUSH dot = CreateSolidBrush(RGB(214, 144, 32));
+  HGDIOBJ oldBrush = SelectObject(hdc, dot);
+  HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
+  const int r = std::max(2, static_cast<int>(length * 0.07));
+  for (int i = 0; i < 5; ++i) {
+    const double a = i * 72.0 * 3.141592653589793 / 180.0;
+    const int x = static_cast<int>(cx + std::cos(a) * length * 0.22);
+    const int y = static_cast<int>(cy + std::sin(a) * length * 0.22);
+    Ellipse(hdc, x - r, y - r, x + r, y + r);
+  }
+  SelectObject(hdc, oldPen);
+  SelectObject(hdc, oldBrush);
+  DeleteObject(dot);
+}
+
+// Faint keyboard keys fading into the hero's lower-right corner, as in
+// the reference. Rows step left as they descend, suggesting the
+// reference's perspective without a bitmap.
+void DrawKeyboardBackdrop(HDC hdc, int heroW, int heroH, int unit, HFONT font, COLORREF keyFill,
+                          COLORREF keyEdge, COLORREF keyText) {
+  static constexpr const wchar_t *kKeys[3][4] = {
+      {L"অ", L"আ", L"ই", L"ঈ"}, {L"ক", L"খ", L"গ", L"ঘ"}, {L"ট", L"ত", L"ন", L"প"}};
+  const int saved = SaveDC(hdc);
+  IntersectClipRect(hdc, 0, 0, heroW, heroH);
+  SelectObject(hdc, font);
+  SetTextColor(hdc, keyText);
+  const int keyW = unit * 46;
+  const int keyH = unit * 30;
+  const int gap = unit * 6;
+  for (int row = 0; row < 3; ++row) {
+    const int y = heroH - unit * 34 - (2 - row) * (keyH + gap);
+    const int x0 = heroW - unit * 208 - row * unit * 20;
+    for (int col = 0; col < 4; ++col) {
+      RECT key{.left = x0 + col * (keyW + gap),
+               .top = y,
+               .right = x0 + col * (keyW + gap) + keyW,
+               .bottom = y + keyH};
+      HBRUSH brush = CreateSolidBrush(keyFill);
+      HPEN pen = CreatePen(PS_SOLID, 1, keyEdge);
+      HGDIOBJ oldBrush = SelectObject(hdc, brush);
+      HGDIOBJ oldPen = SelectObject(hdc, pen);
+      RoundRect(hdc, key.left, key.top, key.right, key.bottom, unit * 8, unit * 8);
+      SelectObject(hdc, oldPen);
+      SelectObject(hdc, oldBrush);
+      DeleteObject(pen);
+      DeleteObject(brush);
+      DrawTextW(hdc, kKeys[row][col], -1, &key, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+  }
+  RestoreDC(hdc, saved);
+}
+
 // The typing edit is a real native control so TSF composition works in it.
 // Tab/Shift+Tab leave the edit into the window's virtual focus order and
 // Escape defers the welcome, matching the other surfaces (BUG-008).
@@ -76,6 +167,11 @@ LRESULT CALLBACK EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
   auto *self = reinterpret_cast<WelcomeWindow *>(refData);
   if (msg == WM_NCDESTROY) {
     RemoveWindowSubclass(hwnd, EditSubclassProc, 1);
+  }
+  if (self && msg == WM_PAINT) {
+    const LRESULT result = DefSubclassProc(hwnd, msg, wParam, lParam);
+    self->PaintEditPlaceholder(hwnd);
+    return result;
   }
   if (self && msg == WM_KEYDOWN && (wParam == VK_TAB || wParam == VK_ESCAPE)) {
     // Route through the parent window procedure's focus model.
@@ -94,14 +190,16 @@ WelcomeWindow::~WelcomeWindow() {
 }
 
 void WelcomeWindow::RebuildFonts() {
-  HFONT *fonts[] = {&fontTitle_, &fontSlogan_, &fontBody_, &fontSmall_, &fontSun_, &fontEdit_};
+  HFONT *fonts[] = {&fontTitle_, &fontSubtitle_, &fontSlogan_, &fontBody_,
+                    &fontSmall_, &fontSun_,      &fontEdit_};
   for (HFONT *font : fonts) {
     if (*font) {
       DeleteObject(*font);
       *font = nullptr;
     }
   }
-  fontTitle_ = draw::CreateUiFont(dpi_, 20, FW_BOLD, L"Nirmala UI");
+  fontTitle_ = draw::CreateUiFont(dpi_, 34, FW_BOLD, L"Nirmala UI");
+  fontSubtitle_ = draw::CreateUiFont(dpi_, 16, FW_BOLD, L"Nirmala UI");
   fontSlogan_ = draw::CreateUiFont(dpi_, 13, FW_SEMIBOLD, L"Nirmala UI");
   fontBody_ = draw::CreateUiFont(dpi_, 11, FW_SEMIBOLD, L"Nirmala UI");
   fontSmall_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Nirmala UI");
@@ -166,8 +264,9 @@ void WelcomeWindow::Show(suborno::engine::ThemeId theme, suborno::engine::Layout
                         10, 10, hwnd_, nullptr, hInst_, nullptr);
     if (hwndEdit_) {
       SetWindowSubclass(hwndEdit_, EditSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
-      SendMessageW(hwndEdit_, EM_SETCUEBANNER, TRUE,
-                   reinterpret_cast<LPARAM>(L"আমার সোনার বাংলা আমি তোমায় ভালোবাসি"));
+      // No EM_SETCUEBANNER: its system grey placeholder measured
+      // ~3.4:1 in the screenshot audit. PaintEditPlaceholder draws
+      // the same text in textSecondary, which passes WCAG AA.
     }
   }
 
@@ -312,6 +411,26 @@ bool WelcomeWindow::OnKeyDown(WPARAM key) {
   return false;
 }
 
+void WelcomeWindow::PaintEditPlaceholder(HWND edit) {
+  if (GetWindowTextLengthW(edit) != 0) {
+    return;
+  }
+  const auto &pal = suborno::tsf::GetThemePalette(theme_);
+  HDC hdc = GetDC(edit);
+  if (!hdc) {
+    return;
+  }
+  RECT rc{};
+  GetClientRect(edit, &rc);
+  rc.left += draw::DpiScale(2, dpi_);
+  SelectObject(hdc, fontEdit_);
+  SetBkMode(hdc, TRANSPARENT);
+  SetTextColor(hdc, pal.textSecondary);
+  DrawTextW(hdc, L"আমার সোনার বাংলা আমি তোমায় ভালোবাসি", -1, &rc,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+  ReleaseDC(edit, hdc);
+}
+
 void WelcomeWindow::Destroy() {
   if (hwnd_) {
     KillTimer(hwnd_, kAnimTimerId);
@@ -319,7 +438,8 @@ void WelcomeWindow::Destroy() {
     hwnd_ = nullptr;
     hwndEdit_ = nullptr;
   }
-  HFONT *fonts[] = {&fontTitle_, &fontSlogan_, &fontBody_, &fontSmall_, &fontSun_, &fontEdit_};
+  HFONT *fonts[] = {&fontTitle_, &fontSubtitle_, &fontSlogan_, &fontBody_,
+                    &fontSmall_, &fontSun_,      &fontEdit_};
   for (HFONT *font : fonts) {
     if (*font) {
       DeleteObject(*font);
@@ -349,30 +469,51 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     // Body.
     FillRectColor(hdc, rc, pal.windowBg);
 
-    // Hero: deep green field matching resources/welcome/suborno-welcome.svg.
+    // Hero, following the reference welcome artwork: a light field
+    // (deep green in the dark theme), the split red/green স logo at
+    // the left, সুবর্ণ / বাংলা কীবোর্ড, the two-colour slogan, lilies
+    // and a faint keyboard at the right, Bangla letters falling like
+    // leaves. Only "সুবর্ণ" is named -- no IME, no shortcut text.
     const int heroH = s(kHeroHeight);
+    const bool dark = pal.isDark;
+    const COLORREF heroTop = dark ? kHeroGreen : RGB(255, 255, 255);
+    const COLORREF heroBottom = dark ? kHeroGreenLight : RGB(232, 246, 236);
     constexpr int kBands = 32;
     for (int i = 0; i < kBands; ++i) {
       RECT band{.left = 0,
                 .top = heroH * i / kBands,
                 .right = width_,
                 .bottom = heroH * (i + 1) / kBands + 1};
-      FillRectColor(hdc, band, LerpColor(kHeroGreen, kHeroGreenLight, i / double(kBands - 1)));
+      FillRectColor(hdc, band, LerpColor(heroTop, heroBottom, i / double(kBands - 1)));
     }
-
-    // Animated petals drifting up through the hero.
-    for (int i = 0; i < 14; ++i) {
-      const int px = s(40 + (i * 173) % 580);
-      const int py = heroH - s((animPhase_ * 2 + i * 37) % 190);
-      const int r = s(3 + (i % 3));
-      HBRUSH petal = CreateSolidBrush(RGB(27, 92, 62));
-      HGDIOBJ oldBrush = SelectObject(hdc, petal);
+    // Soft mint wash behind the flowers, top-right.
+    {
+      HBRUSH wash = CreateSolidBrush(dark ? RGB(14, 74, 48) : RGB(214, 240, 222));
+      HGDIOBJ oldBrush = SelectObject(hdc, wash);
       HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
-      Ellipse(hdc, px - r, py - r, px + r, py + r);
+      Ellipse(hdc, width_ - s(300), -s(120), width_ + s(80), s(190));
       SelectObject(hdc, oldPen);
       SelectObject(hdc, oldBrush);
-      DeleteObject(petal);
+      DeleteObject(wash);
     }
+
+    DrawKeyboardBackdrop(hdc, width_, heroH, std::max(1, s(1)), fontSmall_,
+                         dark ? RGB(16, 66, 44) : RGB(250, 252, 250),
+                         dark ? RGB(28, 92, 62) : RGB(203, 224, 210),
+                         dark ? RGB(120, 170, 135) : RGB(122, 148, 130));
+
+    // Leaves, then the pink and white lilies.
+    const double unit = dpi_ / 96.0;
+    DrawPetal(hdc, width_ - s(150), s(150), s(96), s(17), -38.0,
+              dark ? RGB(22, 96, 60) : RGB(150, 205, 168));
+    DrawPetal(hdc, width_ - s(96), s(168), s(88), s(15), -72.0,
+              dark ? RGB(18, 82, 52) : RGB(122, 190, 146));
+    DrawPetal(hdc, width_ - s(196), s(128), s(74), s(13), -12.0,
+              dark ? RGB(26, 106, 66) : RGB(176, 220, 188));
+    DrawLily(hdc, width_ - s(92), s(58), 46.0 * unit, RGB(246, 168, 184), RGB(251, 211, 220));
+    DrawLily(hdc, width_ - s(142), s(112), 38.0 * unit,
+             dark ? RGB(232, 238, 232) : RGB(255, 255, 255), RGB(246, 228, 196));
+    DrawLily(hdc, width_ - s(40), s(122), 24.0 * unit, RGB(248, 188, 200), RGB(252, 224, 230));
 
     // Bangla letters falling like leaves through the hero (reference
     // welcome background). Deterministic positions from animPhase_;
@@ -389,112 +530,87 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
         if (ly < 0 || ly > heroH - s(20)) {
           continue;
         }
-        SetTextColor(hdc, (i % 3 == 0) ? RGB(120, 170, 135) : RGB(52, 116, 82));
+        SetTextColor(hdc, (i % 3 == 0) ? RGB(238, 170, 178)
+                                       : (dark ? RGB(96, 150, 112) : RGB(150, 205, 168)));
         RECT letterRc{.left = lx, .top = ly, .right = lx + s(28), .bottom = ly + s(28)};
         DrawTextW(hdc, kFalling[i], -1, &letterRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
       }
     }
 
-    // Red sun with a soft pulsing ring and the origami স.
-    const int sunCx = width_ - s(128);
-    const int sunCy = s(88);
-    const int sunR = s(60);
-    const int pulse = s(4) + static_cast<int>(s(3) * (0.5 + 0.5 * std::sin(animPhase_ / 6.0)));
-    HPEN ringPen = CreatePen(PS_SOLID, std::max(1, s(2)), RGB(120, 30, 45));
-    HGDIOBJ oldPen = SelectObject(hdc, ringPen);
-    HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-    Ellipse(hdc, sunCx - sunR - pulse, sunCy - sunR - pulse, sunCx + sunR + pulse,
-            sunCy + sunR + pulse);
-    SelectObject(hdc, oldBrush);
-    SelectObject(hdc, oldPen);
-    DeleteObject(ringPen);
-
-    HBRUSH sunBrush = CreateSolidBrush(kSunRed);
-    oldBrush = SelectObject(hdc, sunBrush);
-    oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
-    Ellipse(hdc, sunCx - sunR, sunCy - sunR, sunCx + sunR, sunCy + sunR);
-    SelectObject(hdc, oldPen);
-    SelectObject(hdc, oldBrush);
-    DeleteObject(sunBrush);
-
+    // Split logo: green left half, red right half, white দন্ত্য স.
+    const int logoCx = s(88);
+    const int logoCy = s(94);
+    const int logoR = s(56);
+    {
+      HBRUSH shadow = CreateSolidBrush(dark ? RGB(4, 30, 20) : RGB(206, 228, 212));
+      HGDIOBJ oldBrush = SelectObject(hdc, shadow);
+      HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
+      Ellipse(hdc, logoCx - logoR + s(3), logoCy - logoR + s(6), logoCx + logoR + s(3),
+              logoCy + logoR + s(6));
+      HBRUSH green = CreateSolidBrush(RGB(0, 106, 78));
+      SelectObject(hdc, green);
+      Ellipse(hdc, logoCx - logoR, logoCy - logoR, logoCx + logoR, logoCy + logoR);
+      const int saved = SaveDC(hdc);
+      IntersectClipRect(hdc, logoCx, logoCy - logoR, logoCx + logoR, logoCy + logoR);
+      HBRUSH red = CreateSolidBrush(RGB(198, 40, 40));
+      SelectObject(hdc, red);
+      Ellipse(hdc, logoCx - logoR, logoCy - logoR, logoCx + logoR, logoCy + logoR);
+      RestoreDC(hdc, saved);
+      SelectObject(hdc, oldPen);
+      SelectObject(hdc, oldBrush);
+      DeleteObject(red);
+      DeleteObject(green);
+      DeleteObject(shadow);
+    }
     HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, fontSun_));
     SetTextColor(hdc, RGB(255, 255, 255));
-    RECT sunText{
-        .left = sunCx - sunR, .top = sunCy - s(46), .right = sunCx + sunR, .bottom = sunCy + s(46)};
+    RECT sunText{.left = logoCx - logoR,
+                 .top = logoCy - s(46),
+                 .right = logoCx + logoR,
+                 .bottom = logoCy + s(46)};
     DrawTextW(hdc, L"স", -1, &sunText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    // Origami facet cuts across the glyph.
-    HPEN facetPen = CreatePen(PS_SOLID, std::max(1, s(2)), kSunRed);
-    oldPen = SelectObject(hdc, facetPen);
-    MoveToEx(hdc, sunCx - s(44), sunCy - s(30), nullptr);
-    LineTo(hdc, sunCx + s(30), sunCy + s(38));
-    MoveToEx(hdc, sunCx + s(46), sunCy - s(34), nullptr);
-    LineTo(hdc, sunCx - s(24), sunCy + s(42));
-    MoveToEx(hdc, sunCx - s(48), sunCy + s(6), nullptr);
-    LineTo(hdc, sunCx + s(48), sunCy - s(12));
-    SelectObject(hdc, oldPen);
-    DeleteObject(facetPen);
 
-    // Shaheed Minar pillars at the hero's base.
-    HBRUSH pillarBrush = CreateSolidBrush(kCream);
-    oldBrush = SelectObject(hdc, pillarBrush);
-    oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
-    const double heights[4] = {0.65, 1.0, 1.0, 0.65};
-    for (int i = 0; i < 4; ++i) {
-      const int cx = sunCx + s((i * 2 - 3) * 17);
-      const int h = static_cast<int>(s(92) * heights[i]);
-      const int w = s(9);
-      POINT pts[4] = {{.x = cx - w, .y = heroH},
-                      {.x = cx - w / 2 + s(3), .y = heroH - h},
-                      {.x = cx + w / 2 + s(3), .y = heroH - h},
-                      {.x = cx + w, .y = heroH}};
-      Polygon(hdc, pts, 4);
-    }
-    SelectObject(hdc, oldPen);
-    SelectObject(hdc, oldBrush);
-    DeleteObject(pillarBrush);
-
-    // Green hill strip along the hero base.
-    HBRUSH hillBrush = CreateSolidBrush(kHeroGreen);
-    oldBrush = SelectObject(hdc, hillBrush);
-    oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
-    POINT hill[9];
-    for (int i = 0; i < 7; ++i) {
-      const int x = width_ * i / 6;
-      const int y = heroH - s(10) - static_cast<int>(s(8) * std::sin(i * 1.1));
-      hill[i] = {.x = x, .y = y};
-    }
-    hill[7] = {.x = width_, .y = heroH};
-    hill[8] = {.x = 0, .y = heroH};
-    Polygon(hdc, hill, 9);
-    SelectObject(hdc, oldPen);
-    SelectObject(hdc, oldBrush);
-    DeleteObject(hillBrush);
-
-    // Brand badge: only "সুবর্ণ".
-    SelectObject(hdc, fontBody_);
-    RECT dash{.left = s(24), .top = s(35), .right = s(52), .bottom = s(40)};
-    FillRectColor(hdc, dash, kGold);
-    RECT badge{.left = s(60), .top = s(20), .right = s(154), .bottom = s(54)};
-    SetTextColor(hdc, kCream);
-    DrawTextW(hdc, L"সুবর্ণ", -1, &badge, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    // Title, subtitle and the slogan in two colours, as the reference.
+    SelectObject(hdc, fontTitle_);
+    SetTextColor(hdc, dark ? RGB(110, 220, 150) : RGB(10, 122, 62));
+    RECT titleRc{.left = s(162), .top = s(26), .right = width_ - s(190), .bottom = s(84)};
+    DrawTextW(hdc, L"সুবর্ণ", -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(hdc, fontSubtitle_);
+    SetTextColor(hdc, pal.textPrimary);
+    RECT subtitleRc{.left = s(164), .top = s(86), .right = width_ - s(190), .bottom = s(114)};
+    DrawTextW(hdc, L"বাংলা কীবোর্ড", -1, &subtitleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(hdc, fontSlogan_);
+    SetTextColor(hdc, pal.textPrimary);
+    RECT slogan1{.left = s(164), .top = s(120), .right = width_ - s(190), .bottom = s(144)};
+    DrawTextW(hdc, L"ভাষা আমার অধিকার", -1, &slogan1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    SetTextColor(hdc, dark ? RGB(110, 220, 150) : RGB(10, 122, 62));
+    RECT slogan2{.left = s(164), .top = s(144), .right = width_ - s(190), .bottom = s(168)};
+    DrawTextW(hdc, L"লেখা আমার শক্তি", -1, &slogan2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     // Close button over the hero.
     if (hoverId_ == kIdClose)
       draw::FillRoundRect(hdc, rcClose_, s(8), pal.surfaceHover, pal.surfaceHover, 0);
     RECT xr = rcClose_;
     InflateRect(&xr, -s(11), -s(11));
-    draw::DrawCrossIcon(hdc, xr, hoverId_ == kIdClose ? pal.danger : kCream);
+    draw::DrawCrossIcon(hdc, xr, hoverId_ == kIdClose ? pal.danger : pal.textSecondary);
 
-    // Title and slogan.
-    SelectObject(hdc, fontTitle_);
+    // Welcome line and version pill under the hero (reference body).
+    SelectObject(hdc, fontBody_);
     SetTextColor(hdc, pal.textPrimary);
-    RECT titleRc{.left = s(32), .top = s(212), .right = width_ - s(32), .bottom = s(252)};
-    DrawTextW(hdc, L"সুবর্ণতে স্বাগতম", -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    SelectObject(hdc, fontSlogan_);
-    SetTextColor(hdc, pal.accent);
-    RECT sloganRc{.left = s(32), .top = s(252), .right = width_ - s(32), .bottom = s(284)};
-    DrawTextW(hdc, L"ভাষা আমার অধিকার, লেখা আমার শক্তি", -1, &sloganRc,
+    RECT welcomeRc{.left = s(32), .top = s(208), .right = width_ - s(32), .bottom = s(234)};
+    DrawTextW(hdc, L"সুবর্ণ বাংলা কীবোর্ডে স্বাগতম।", -1, &welcomeRc,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(hdc, fontSmall_);
+    SetTextColor(hdc, pal.textSecondary);
+    RECT descRc{.left = s(32), .top = s(234), .right = width_ - s(32), .bottom = s(258)};
+    DrawTextW(hdc, L"সহজে, দ্রুত ও নির্ভুলভাবে বাংলায় লিখুন — যেকোনো অ্যাপে, যেকোনো সময়।", -1, &descRc,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT versionPill{.left = s(32), .top = s(262), .right = s(252), .bottom = s(288)};
+    draw::FillRoundRect(hdc, versionPill, s(13), dark ? pal.surfaceBg : RGB(232, 246, 236),
+                        pal.border, 1);
+    SetTextColor(hdc, dark ? RGB(110, 220, 150) : RGB(10, 122, 62));
+    DrawTextW(hdc, L"সংস্করণ ১.০.৮  •  Windows 10 / 11", -1, &versionPill,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     // Layout pills.
     SelectObject(hdc, fontSmall_);
@@ -523,14 +639,29 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
 
     // Start / Later buttons.
     SelectObject(hdc, fontBody_);
-    draw::FillRoundRect(hdc, rcLater_, s(19),
+    draw::FillRoundRect(hdc, rcLater_, s(22),
                         hoverId_ == kIdLater ? pal.surfaceHover : pal.surfaceBg, pal.border, 1);
     SetTextColor(hdc, pal.textPrimary);
     DrawTextW(hdc, L"পরে করব", -1, &rcLater_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    draw::FillRoundRect(hdc, rcStart_, s(19), hoverId_ == kIdStart ? pal.brandGreen : pal.accent,
+    draw::FillRoundRect(hdc, rcStart_, s(22), hoverId_ == kIdStart ? pal.brandGreen : pal.accent,
                         pal.accent, 0);
     SetTextColor(hdc, pal.accentText);
-    DrawTextW(hdc, L"শুরু করুন", -1, &rcStart_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    RECT startText = rcStart_;
+    startText.right -= s(26);
+    DrawTextW(hdc, L"শুরু করুন", -1, &startText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    {
+      const int ax = rcStart_.right - s(30);
+      const int ay = (rcStart_.top + rcStart_.bottom) / 2;
+      HPEN arrowPen = CreatePen(PS_SOLID, std::max(2, s(2)), pal.accentText);
+      HGDIOBJ prevPen = SelectObject(hdc, arrowPen);
+      MoveToEx(hdc, ax, ay, nullptr);
+      LineTo(hdc, ax + s(14), ay);
+      MoveToEx(hdc, ax + s(8), ay - s(6), nullptr);
+      LineTo(hdc, ax + s(14), ay);
+      LineTo(hdc, ax + s(8), ay + s(6));
+      SelectObject(hdc, prevPen);
+      DeleteObject(arrowPen);
+    }
 
     // Keyboard focus ring.
     if (focusRingVisible_ && (GetFocus() == hwnd || GetFocus() == hwndEdit_)) {
