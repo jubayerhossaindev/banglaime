@@ -1764,7 +1764,33 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       panel.bottom -= s(10);
       SetTextColor(hdc, pal.textPrimary);
       const std::wstring panelText = HelpPanelText();
+      // Guide text must never clip silently (PC video 2026-12-25:
+      // third line under the button; Large Text made it worse).
+      // Measure first and step the font down until it fits.
+      RECT measured = panel;
+      DrawTextW(hdc, panelText.c_str(), -1, &measured,
+                DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+      HFONT guideFont = fontUi_;
+      HFONT shrunkFont = nullptr;
+      if (measured.bottom - measured.top > panel.bottom - panel.top) {
+        guideFont = fontSmall_;
+        SelectObject(hdc, guideFont);
+        measured = panel;
+        DrawTextW(hdc, panelText.c_str(), -1, &measured,
+                  DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+        if (measured.bottom - measured.top > panel.bottom - panel.top) {
+          shrunkFont = draw::CreateUiFont(dpi_, 8, FW_NORMAL, L"Segoe UI");
+          if (shrunkFont != nullptr) {
+            guideFont = shrunkFont;
+            SelectObject(hdc, guideFont);
+          }
+        }
+      }
       DrawTextW(hdc, panelText.c_str(), -1, &panel, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+      if (shrunkFont != nullptr) {
+        SelectObject(hdc, fontUi_);
+        DeleteObject(shrunkFont);
+      }
       if (HelpPageHasReportActions(helpPage_)) {
         drawActionBtn(Z_BTN_HELP_COPY, L"রিপোর্ট কপি করুন");
         drawActionBtn(Z_BTN_HELP_EMAIL, L"ইমেইল অ্যাপ খুলুন");

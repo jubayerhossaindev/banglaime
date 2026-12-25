@@ -130,7 +130,7 @@ private:
   suborno::engine::ThemeId theme_ = suborno::engine::ThemeId::Default;
   suborno::engine::CandidateOrientation orientation_ =
       suborno::engine::CandidateOrientation::Vertical;
-  bool fixedHeight_ = true;
+  bool fixedHeight_ = false;
   bool osFont_ = true;
   bool followPointer_ = true;
   bool enabled_ = true;

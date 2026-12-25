@@ -37,5 +37,6 @@ endif()
 
 if(WIN32)
   add_subdirectory(apps/desktop)
+  add_subdirectory(apps/installer)
 endif()
 add_subdirectory(apps/diagnostics)

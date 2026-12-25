@@ -245,7 +245,7 @@ SUBORNO_TEST(SettingsStore, DiffCountCoversEveryPersistedField) {
   all.nextWordPrediction = false;
   all.suggestionCandidates = false;
   all.orientation = suborno::engine::CandidateOrientation::Horizontal;
-  all.fixedHeight = false;
+  all.fixedHeight = true; // default is false (height follows count)
   all.useOsDefaultBanglaFont = false;
   all.enableSlidingEffect = false;
   all.followMousePointer = false;

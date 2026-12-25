@@ -202,7 +202,9 @@ struct SettingsState {
   // primary conversion (no silent autocorrect).
   bool suggestionCandidates = true;
   CandidateOrientation orientation = CandidateOrientation::Vertical;
-  bool fixedHeight = true;
+  // Default off: candidate height follows the item count, so a
+  // 2-item list never shows a tall empty box (PC video 2026-12-25).
+  bool fixedHeight = false;
   bool useOsDefaultBanglaFont = true;
   bool enableSlidingEffect = true;
   bool followMousePointer = true;

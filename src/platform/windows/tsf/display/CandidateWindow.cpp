@@ -1126,8 +1126,13 @@ void CandidateWindow::StartShowAnimation(int targetX, int targetY) {
   animTargetY_ = targetY;
   animStartTick_ = GetTickCount64();
   SetAlpha(kAnimStartAlpha);
-  SetWindowPos(window_, HWND_TOPMOST, targetX, targetY + Scale(kAnimSlidePx, dpi_), 0, 0,
-               SWP_NOSIZE | SWP_NOACTIVATE);
+  // Slide must not push the popup past the work-area bottom edge
+  // (candidate cut off at the screen edge, PC video 2026-12-25).
+  const RECT work =
+      WorkAreaForRect({targetX, targetY, targetX + popupWidth_, targetY + popupHeight_});
+  const int maxY = static_cast<int>(work.bottom) - popupHeight_;
+  SetWindowPos(window_, HWND_TOPMOST, targetX, std::min(targetY + Scale(kAnimSlidePx, dpi_), maxY),
+               0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
   if (SetTimer(window_, kAnimTimerId, kAnimFrameMs, nullptr) == 0) {
     FinishAnimation(true);
   }
@@ -1147,8 +1152,11 @@ void CandidateWindow::StepShowAnimation() {
     return;
   }
   SetAlpha(frame.alpha);
-  SetWindowPos(window_, HWND_TOPMOST, animTargetX_, animTargetY_ + frame.offsetPx, 0, 0,
-               SWP_NOSIZE | SWP_NOACTIVATE);
+  const RECT work = WorkAreaForRect(
+      {animTargetX_, animTargetY_, animTargetX_ + popupWidth_, animTargetY_ + popupHeight_});
+  const int maxY = static_cast<int>(work.bottom) - popupHeight_;
+  SetWindowPos(window_, HWND_TOPMOST, animTargetX_, std::min(animTargetY_ + frame.offsetPx, maxY),
+               0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
 void CandidateWindow::FinishAnimation(bool snapToTarget) {

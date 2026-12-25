@@ -179,6 +179,12 @@ jobs:
           $hash = (Get-FileHash "dist\installer\Suborno-Setup-x64.exe" -Algorithm SHA256).Hash
           Write-Host "Suborno-Setup-x64.exe SHA256: $hash"
 
+      - name: Native installer six reference screens (visual regression)
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows\installer_visual_probe.ps1" -InstallerPath "build\windows-msvc-release\SubornoSetup.exe" -ArtifactDirectory "$env:RUNNER_TEMP\installer-visual"
+          if ($LASTEXITCODE -ne 0) { throw "Native installer visual probe failed." }
+
       - name: Verify installer blocks missing English (US) prerequisites
         shell: pwsh
         run: |
@@ -276,6 +282,12 @@ jobs:
         with:
           name: suborno-tsf-smoke-tool
           path: build/windows-msvc-release/tests/suborno_tsf_input_smoke.exe
+
+      - name: Upload native installer reference screens
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: suborno-native-installer-screens
+          path: ${{ runner.temp }}/installer-visual/
 
       - name: Upload x64 Windows Installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
