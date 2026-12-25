@@ -124,6 +124,8 @@ if(leading_hash_hex)
   set(contract_failures
       "${contract_failures}\n  - line starting with #hex is an Inno preprocessor directive, even in a comment")
 endif()
+require_not_contains("${installer_text}" ".ModalResult"
+                     "TSetupForm has no ModalResult property in Inno Setup")
 require_not_contains("${installer_text}" ".Transparent"
                      "TNewStaticText has no Transparent property in Inno Setup")
 require_not_contains("${settings_text}" "github.com"

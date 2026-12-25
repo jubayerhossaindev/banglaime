@@ -1924,15 +1924,22 @@ var
   UninstallCancelledByUser: Boolean;
   UninstallForm: TSetupForm;
   UninstallDeleteCheck: TNewCheckBox;
+  UninstallChoiceOk: Boolean;
 
+{ TSetupForm has no ModalResult property in Inno's Pascal Script
+  (CI: Unknown identifier 'MODALRESULT'), so the pill buttons record
+  the choice in a global and close the form; ShowModal then returns
+  and AskDeleteAllUserData reads the global. }
 procedure UninstallOkClick(Sender: TObject);
 begin
-  UninstallForm.ModalResult := mrOk;
+  UninstallChoiceOk := True;
+  UninstallForm.Close();
 end;
 
 procedure UninstallCancelClick(Sender: TObject);
 begin
-  UninstallForm.ModalResult := mrCancel;
+  UninstallChoiceOk := False;
+  UninstallForm.Close();
 end;
 
 { Owner decision 2026-12-23: uninstall keeps settings and learned words
@@ -2032,7 +2039,9 @@ begin
     MakePill(UninstallForm, ScaleX(266), ScaleY(300), ScaleX(150),
       'আনইনস্টল করুন', $437A0B, $FFFFFF, @UninstallOkClick,
       PillNextLabel);
-    if UninstallForm.ShowModal() = mrOk then
+    UninstallChoiceOk := False;
+    UninstallForm.ShowModal();
+    if UninstallChoiceOk then
       Result := UninstallDeleteCheck.Checked
     else
       UninstallCancelledByUser := True;
