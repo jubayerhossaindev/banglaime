@@ -17,6 +17,68 @@ namespace {
 
 constexpr wchar_t kOskClassName[] = L"SubornoOnScreenKeyboard";
 
+// Reference special-key icons, stroke-drawn like the ThemeDraw icons
+// so no symbol font is needed: Backspace tag with an x, Tab arrow
+// into a bar, Caps/Shift up arrow (Caps underlined), Enter return
+// arrow. Ctrl and Space stay text-only, as in the reference.
+bool HasSpecialKeyIcon(WORD vk) {
+  return vk == VK_BACK || vk == VK_TAB || vk == VK_CAPITAL || vk == VK_LSHIFT || vk == VK_RSHIFT ||
+         vk == VK_RETURN;
+}
+
+void DrawSpecialKeyIcon(HDC hdc, const RECT &rc, WORD vk, COLORREF col, int penWidth) {
+  HPEN pen = CreatePen(PS_SOLID, penWidth, col);
+  HGDIOBJ oldPen = SelectObject(hdc, pen);
+  HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+  const int x0 = rc.left;
+  const int x1 = rc.right;
+  const int y0 = rc.top;
+  const int y1 = rc.bottom;
+  const int midY = (y0 + y1) / 2;
+  const int w = x1 - x0;
+  const int h = y1 - y0;
+  auto line = [&](int ax, int ay, int bx, int by) {
+    MoveToEx(hdc, ax, ay, nullptr);
+    LineTo(hdc, bx, by);
+  };
+  if (vk == VK_BACK) {
+    const POINT tag[] = {{x0, midY}, {x0 + w / 3, y0}, {x1, y0}, {x1, y1}, {x0 + w / 3, y1}};
+    Polygon(hdc, tag, 5);
+    const int cx = x0 + (2 * w) / 3;
+    const int r = h / 4;
+    line(cx - r, midY - r, cx + r, midY + r);
+    line(cx - r, midY + r, cx + r, midY - r);
+  } else if (vk == VK_TAB) {
+    line(x0, midY, x1 - w / 4, midY);
+    line(x1 - w / 2, y0 + h / 4, x1 - w / 4, midY);
+    line(x1 - w / 2, y1 - h / 4, x1 - w / 4, midY);
+    line(x1, y0, x1, y1);
+  } else if (vk == VK_RETURN) {
+    line(x1, y0, x1, midY);
+    line(x1, midY, x0 + w / 4, midY);
+    line(x0 + w / 2, midY - h / 4, x0 + w / 4, midY);
+    line(x0 + w / 2, midY + h / 4, x0 + w / 4, midY);
+  } else { // Caps / Shift up arrow
+    const int cx = (x0 + x1) / 2;
+    const int shaft = w / 5;
+    const int arrowBottom = (vk == VK_CAPITAL) ? y1 - h / 4 : y1;
+    const POINT arrow[] = {{cx, y0},
+                           {x1, y0 + h / 2},
+                           {cx + shaft, y0 + h / 2},
+                           {cx + shaft, arrowBottom},
+                           {cx - shaft, arrowBottom},
+                           {cx - shaft, y0 + h / 2},
+                           {x0, y0 + h / 2}};
+    Polygon(hdc, arrow, 7);
+    if (vk == VK_CAPITAL) {
+      line(x0, y1, x1, y1);
+    }
+  }
+  SelectObject(hdc, oldBrush);
+  SelectObject(hdc, oldPen);
+  DeleteObject(pen);
+}
+
 } // namespace
 
 std::vector<std::vector<OskWindow::KeyDef>> OskWindow::BuildKeyRows() {
@@ -104,7 +166,7 @@ std::vector<std::vector<OskWindow::KeyDef>> OskWindow::BuildKeyRows() {
            .lowerChar = 0,
            .upperChar = 0,
            .specialLabel = L"Backspace",
-           .widthUnitsTimes100 = 150,
+           .widthUnitsTimes100 = 200,
            .isModifier = true},
       },
       {
@@ -378,8 +440,6 @@ OskWindow::~OskWindow() {
 }
 
 void OskWindow::RebuildFonts() {
-  if (fontTitle_)
-    DeleteObject(fontTitle_);
   if (fontKey_)
     DeleteObject(fontKey_);
   if (fontBangla_)
@@ -387,44 +447,47 @@ void OskWindow::RebuildFonts() {
   if (fontHint_)
     DeleteObject(fontHint_);
   const UINT effDpi = static_cast<UINT>(MulDiv(static_cast<int>(dpi_), scalePercent_, 100));
-  fontTitle_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
-  fontKey_ = draw::CreateUiFont(effDpi, 10, FW_NORMAL, L"Segoe UI");
-  fontBangla_ = draw::CreateUiFont(effDpi, 11, FW_NORMAL, L"Nirmala UI");
-  fontHint_ = draw::CreateUiFont(effDpi, 8, FW_NORMAL, L"Nirmala UI");
+  fontKey_ = draw::CreateUiFont(effDpi, 12, FW_NORMAL, L"Segoe UI");
+  fontBangla_ = draw::CreateUiFont(effDpi, 12, FW_NORMAL, L"Nirmala UI");
+  fontHint_ = draw::CreateUiFont(effDpi, 9, FW_NORMAL, L"Nirmala UI");
 }
 
 void OskWindow::RebuildLayout() {
   auto s = [this](int px) { return MulDiv(draw::DpiScale(px, dpi_), scalePercent_, 100); };
 
+  // Reference layout: no title bar. The top row inside the card is
+  // the ENG/Bangla pills on the left and the size/close buttons on
+  // the right; the empty part of that row is the drag handle.
+  // audit_native_surfaces.ps1 mirrors these numbers for its clicks.
   const int marginX = s(14);
-  const int titleH = draw::DpiScale(36, dpi_);
-  const int btnSz = draw::DpiScale(32, dpi_);
+  const int topPad = s(12);
+  const int btnSz = s(32);
 
-  const int rowH = s(38);
+  const int rowH = s(40);
   const int rowGap = s(5);
   const int keyGap = s(4);
-  const int unitW = s(44);
+  const int unitW = s(48);
   const int rowsTotalW = MulDiv(1450, unitW, 100) + keyGap * 13;
 
   width_ = marginX * 2 + rowsTotalW;
-  const int pillY = titleH + s(4);
-  const int pillW = s(96);
-  const int pillH = s(28);
-  const int rowsStartY = pillY + pillH + s(8);
-  height_ = rowsStartY + 5 * rowH + 4 * rowGap + s(14);
+  const int pillY = topPad;
+  const int pillW = s(108);
+  const int pillH = s(32);
+  const int rowsStartY = pillY + pillH + s(10);
+  height_ = rowsStartY + 5 * rowH + 4 * rowGap + s(12);
 
-  rcBtnClose_ = {.left = width_ - draw::DpiScale(8, dpi_) - btnSz,
-                 .top = draw::DpiScale(4, dpi_),
-                 .right = width_ - draw::DpiScale(8, dpi_),
-                 .bottom = draw::DpiScale(4, dpi_) + btnSz};
-  rcBtnPlus_ = {.left = rcBtnClose_.left - btnSz - 2,
-                .top = rcBtnClose_.top,
-                .right = rcBtnClose_.left - 2,
-                .bottom = rcBtnClose_.bottom};
-  rcBtnMinus_ = {.left = rcBtnPlus_.left - btnSz - 2,
-                 .top = rcBtnClose_.top,
-                 .right = rcBtnPlus_.left - 2,
-                 .bottom = rcBtnClose_.bottom};
+  rcBtnClose_ = {.left = width_ - marginX - btnSz,
+                 .top = pillY,
+                 .right = width_ - marginX,
+                 .bottom = pillY + pillH};
+  rcBtnPlus_ = {.left = rcBtnClose_.left - s(4) - btnSz,
+                .top = pillY,
+                .right = rcBtnClose_.left - s(4),
+                .bottom = pillY + pillH};
+  rcBtnMinus_ = {.left = rcBtnPlus_.left - s(4) - btnSz,
+                 .top = pillY,
+                 .right = rcBtnPlus_.left - s(4),
+                 .bottom = pillY + pillH};
 
   rcBtnEng_ = {.left = marginX, .top = pillY, .right = marginX + pillW, .bottom = pillY + pillH};
   rcBtnBangla_ = {.left = rcBtnEng_.right + s(6),
@@ -438,11 +501,15 @@ void OskWindow::RebuildLayout() {
     const int y = rowsStartY + r * (rowH + rowGap);
     const int numGaps = static_cast<int>(row.size()) - 1;
     const int availW = rowsTotalW - numGaps * keyGap;
+    int rowUnits = 0;
+    for (const auto &kd : row) {
+      rowUnits += kd.widthUnitsTimes100;
+    }
     int x = marginX;
     for (int c = 0; c < static_cast<int>(row.size()); ++c) {
       const int w = (c + 1 == static_cast<int>(row.size()))
                         ? (marginX + rowsTotalW - x)
-                        : MulDiv(availW, row[static_cast<size_t>(c)].widthUnitsTimes100, 1450);
+                        : MulDiv(availW, row[static_cast<size_t>(c)].widthUnitsTimes100, rowUnits);
       keyBoxes_.push_back(
           {.rc = {.left = x, .top = y, .right = x + w, .bottom = y + rowH}, .row = r, .col = c});
       x += w + keyGap;
@@ -536,7 +603,7 @@ void OskWindow::Show() {
     width_ = rc.right - rc.left;
     height_ = rc.bottom - rc.top;
     SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
-    draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(8, dpi_));
+    draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(14, dpi_));
   } else {
     // Re-fit on every show: the monitor/resolution may have changed
     // while hidden, leaving the keyboard partly off-screen.
@@ -544,7 +611,7 @@ void OskWindow::Show() {
     GetWindowRect(hwnd_, &current);
     const RECT rc = FittedRect(draw::MonitorWorkAreaForRect(current), current.left, current.top);
     SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
-    draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(8, dpi_));
+    draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(14, dpi_));
   }
 
   // Never reopen with a stale pressed/hover look from a press whose
@@ -576,10 +643,6 @@ void OskWindow::Destroy() {
   if (hwnd_) {
     DestroyWindow(hwnd_);
     hwnd_ = nullptr;
-  }
-  if (fontTitle_) {
-    DeleteObject(fontTitle_);
-    fontTitle_ = nullptr;
   }
   if (fontKey_) {
     DeleteObject(fontKey_);
@@ -623,8 +686,18 @@ void OskWindow::OnDpiChanged(UINT newDpi, const RECT *suggested) {
   const RECT anchor = (suggested != nullptr) ? *suggested : current;
   const RECT rc = FittedRect(draw::MonitorWorkAreaForRect(anchor), anchor.left, anchor.top);
   SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
-  draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(8, dpi_));
+  draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(14, dpi_));
   InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+std::wstring OskWindow::ComputeBanglaLegend(const KeyDef &kd) const {
+  const char ch =
+      (shiftSticky_ || (capsActive_ && std::isalpha(static_cast<unsigned char>(kd.lowerChar))))
+          ? kd.upperChar
+          : kd.lowerChar;
+  const std::string utf8 = previewEngine_.ConvertString(std::string(1, ch), false);
+  const std::wstring w = draw::Utf8ToWide(utf8);
+  return w.empty() ? std::wstring(1, static_cast<wchar_t>(ch)) : w;
 }
 
 std::wstring OskWindow::ComputeKeyLegend(const KeyDef &kd) const {
@@ -632,17 +705,11 @@ std::wstring OskWindow::ComputeKeyLegend(const KeyDef &kd) const {
     return kd.specialLabel;
   const bool shifted = shiftSticky_ ^ (capsActive_ && !settings_.ignoreCapsLock &&
                                        std::isalpha(static_cast<unsigned char>(kd.lowerChar)));
-  const char ch =
-      (shiftSticky_ || (capsActive_ && std::isalpha(static_cast<unsigned char>(kd.lowerChar))))
-          ? kd.upperChar
-          : kd.lowerChar;
   const char activeCh = shifted ? kd.upperChar : kd.lowerChar;
   if (!settings_.imeEnabled) {
     return std::wstring(1, static_cast<wchar_t>(activeCh));
   }
-  const std::string utf8 = previewEngine_.ConvertString(std::string(1, ch), false);
-  const std::wstring w = draw::Utf8ToWide(utf8);
-  return w.empty() ? std::wstring(1, static_cast<wchar_t>(ch)) : w;
+  return ComputeBanglaLegend(kd);
 }
 
 void OskWindow::SendVirtualKeyClick(const KeyDef &kd) {
@@ -794,18 +861,13 @@ void OskWindow::RestorePreviousFocus() {
 bool OskWindow::ActivateId(int id, bool fromKeyboard) {
   switch (id) {
   case 1:
-    desiredScalePercent_ = desiredScalePercent_ > 130   ? 130
-                           : desiredScalePercent_ > 115 ? 115
-                           : desiredScalePercent_ > 100 ? 100
-                           : desiredScalePercent_ > 90  ? 90
-                                                        : 75;
+    // Floor matches the FittedRect auto-fit floor (40%): a 75%
+    // floor left small monitors unable to shrink the OSK by hand
+    // (581px wide at 75% vs 314px at 40%, 96 DPI).
+    desiredScalePercent_ = std::max(40, desiredScalePercent_ - 15);
     break;
   case 2:
-    desiredScalePercent_ = desiredScalePercent_ < 90    ? 90
-                           : desiredScalePercent_ < 100 ? 100
-                           : desiredScalePercent_ < 115 ? 115
-                           : desiredScalePercent_ < 130 ? 130
-                                                        : 150;
+    desiredScalePercent_ = std::min(150, desiredScalePercent_ + 15);
     break;
   case 3:
     if (fromKeyboard && GetFocus() == hwnd_) {
@@ -841,7 +903,7 @@ bool OskWindow::ActivateId(int id, bool fromKeyboard) {
     GetWindowRect(hwnd_, &current);
     const RECT rc = FittedRect(draw::MonitorWorkAreaForRect(current), current.left, current.top);
     SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
-    draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(8, dpi_));
+    draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(14, dpi_));
     InvalidateRect(hwnd_, nullptr, FALSE);
     return true;
   }
@@ -931,19 +993,15 @@ void OskWindow::OnPaint(HWND hwnd) {
     HDC hdc = bp.Dc();
     const auto &pal = suborno::tsf::GetThemePalette(settings_.theme);
 
-    draw::FillRoundRect(hdc, rc, draw::DpiScale(8, dpi_), pal.windowBg, pal.border, 1);
+    draw::FillRoundRect(hdc, rc, draw::DpiScale(14, dpi_), pal.windowBg, pal.border, 1);
 
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, pal.textPrimary);
-    HFONT oldF = static_cast<HFONT>(SelectObject(hdc, fontTitle_));
-    RECT titleRc{.left = draw::DpiScale(14, dpi_),
-                 .top = draw::DpiScale(4, dpi_),
-                 .right = rcBtnMinus_.left - 8,
-                 .bottom = draw::DpiScale(36, dpi_)};
-    DrawTextW(hdc, L"Suborno On-Screen Keyboard", -1, &titleRc,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    HFONT oldF = static_cast<HFONT>(SelectObject(hdc, fontKey_));
 
-    // -, +, X buttons
+    // -, +, X buttons in the pill row (no title bar in the
+    // reference); the empty pill-row space between the mode pills
+    // and these buttons is the drag handle.
     auto drawSysBtn = [&](const RECT &br, int id, int kind) {
       // Header ids are positive (1..3); hover ids are negative (-1..-3).
       if (pressedButtonId_ == -id || hoverButtonId_ == id) {
@@ -951,7 +1009,8 @@ void OskWindow::OnPaint(HWND hwnd) {
         draw::FillRoundRect(hdc, br, 4, bg, bg, 0);
       }
       RECT ir = br;
-      InflateRect(&ir, -draw::DpiScale(9, dpi_), -draw::DpiScale(9, dpi_));
+      const int inset = MulDiv(draw::DpiScale(9, dpi_), scalePercent_, 100);
+      InflateRect(&ir, -inset, -inset);
       if (kind == 0)
         draw::DrawMinusIcon(hdc, ir, pal.textPrimary);
       else if (kind == 1)
@@ -1033,7 +1092,7 @@ void OskWindow::OnPaint(HWND hwnd) {
         RECT shadow = kb.rc;
         shadow.top += shadowDy;
         shadow.bottom += shadowDy;
-        draw::FillRoundRect(hdc, shadow, rad, pal.subtleBorder, pal.subtleBorder, 0);
+        draw::FillRoundRect(hdc, shadow, rad, pal.border, pal.border, 0);
       }
       const COLORREF bg = pressed     ? pal.accent
                           : activeMod ? pal.selectedBg
@@ -1057,13 +1116,40 @@ void OskWindow::OnPaint(HWND hwnd) {
       }
       SetTextColor(hdc, fg);
       SelectObject(hdc, fontKey_);
-      RECT tr = face;
-      DrawTextW(hdc, legend.c_str(), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+      if (kd.specialLabel && HasSpecialKeyIcon(kd.vk)) {
+        RECT measure{0, 0, 0, 0};
+        DrawTextW(hdc, legend.c_str(), -1, &measure, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        const int iconW = MulDiv(draw::DpiScale(16, dpi_), scalePercent_, 100);
+        const int iconH = MulDiv(draw::DpiScale(13, dpi_), scalePercent_, 100);
+        const int iconGap = MulDiv(draw::DpiScale(5, dpi_), scalePercent_, 100);
+        const int groupW = iconW + iconGap + (measure.right - measure.left);
+        const int groupX = face.left + ((face.right - face.left) - groupW) / 2;
+        const int midY = (face.top + face.bottom) / 2;
+        DrawSpecialKeyIcon(hdc,
+                           {.left = groupX,
+                            .top = midY - iconH / 2,
+                            .right = groupX + iconW,
+                            .bottom = midY + iconH / 2},
+                           kd.vk, fg,
+                           std::max(1, MulDiv(draw::DpiScale(1, dpi_), scalePercent_, 100) +
+                                           (scalePercent_ >= 125 ? 1 : 0)));
+        RECT tr{.left = groupX + iconW + iconGap,
+                .top = face.top,
+                .right = face.right,
+                .bottom = face.bottom};
+        DrawTextW(hdc, legend.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+      } else {
+        RECT tr = face;
+        DrawTextW(hdc, legend.c_str(), -1, &tr,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+      }
 
       // Corner legend: what this key types in Bangla mode, small and
-      // red in the top-right corner. On a selected/pressed face the
-      // red would vanish, so it follows the face foreground there.
-      if (settings_.imeEnabled && kd.lowerChar != 0 && !kd.specialLabel) {
+      // red in the top-right corner, shown in both modes as a
+      // preview (the reference always shows it). On a
+      // selected/pressed face the red would vanish, so it follows
+      // the face foreground there.
+      if (kd.lowerChar != 0 && !kd.specialLabel) {
         SelectObject(hdc, fontHint_);
         SetTextColor(hdc, (pressed || activeMod) ? fg : pal.keySubText);
         const int inset = std::max(3, MulDiv(draw::DpiScale(5, dpi_), scalePercent_, 100));
@@ -1071,7 +1157,7 @@ void OskWindow::OnPaint(HWND hwnd) {
                  .top = face.top + shadowDy,
                  .right = face.right - inset,
                  .bottom = face.bottom};
-        const std::wstring bangla = ComputeKeyLegend(kd);
+        const std::wstring bangla = ComputeBanglaLegend(kd);
         DrawTextW(hdc, bangla.c_str(), -1, &hrc, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
       }
     }
@@ -1305,7 +1391,7 @@ LRESULT CALLBACK OskWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
       self->ActivateId(hitId, false);
       return 0;
     }
-    if (pt.y <= draw::DpiScale(38, self->dpi_)) {
+    if (pt.y <= self->rcBtnEng_.bottom + draw::DpiScale(6, self->dpi_)) {
       self->dragging_ = true;
       GetCursorPos(&self->dragStartCursor_);
       RECT wr{};
