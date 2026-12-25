@@ -389,7 +389,9 @@ begin
   LabelOut.Height := ScaleY(20);
   LabelOut.AutoSize := False;
   LabelOut.Alignment := taCenter;
-  LabelOut.Transparent := True;
+  { TNewStaticText has no Transparent property in Inno Setup; paint
+    the pill colour so the label blends into the rounded panel. }
+  LabelOut.Color := BgColor;
   LabelOut.Caption := CaptionText;
   LabelOut.Font.Name := 'Segoe UI';
   LabelOut.Font.Size := 10;
@@ -434,6 +436,7 @@ begin
     PillNext.Color := $437A0B
   else
     PillNext.Color := $B8C4BA;
+  PillNextLabel.Color := PillNext.Color;
   CaptionText := WizardForm.BackButton.Caption;
   StringChangeEx(CaptionText, '&', '', True);
   StringChangeEx(CaptionText, '>', '→', True);
@@ -507,7 +510,9 @@ begin
   Result.Height := ScaleY(HeightPos);
   Result.AutoSize := False;
   Result.WordWrap := True;
-  Result.Transparent := True;
+  { No Transparent on TNewStaticText (see MakePill): every card using
+    this label is $ECF6E9, so paint that colour. }
+  Result.Color := $ECF6E9;
   Result.Caption := Text;
   Result.Font.Name := 'Segoe UI';
   Result.Font.Size := FontSize;

@@ -65,6 +65,16 @@ foreach(needle IN ITEMS
                    "installer reference UI must keep ${needle}")
 endforeach()
 
+# Inno's TNewStaticText has no Transparent property (ISCC: Unknown
+# identifier 'TRANSPARENT', CI run 51782225861 line 392); labels on
+# pill/card panels must paint the panel colour instead.
+require_not_contains("${installer_text}" ".Transparent"
+                     "TNewStaticText has no Transparent property in Inno")
+require_contains("${installer_text}" "LabelOut.Color := BgColor"
+                 "pill label must paint the pill colour")
+require_contains("${installer_text}" "PillNextLabel.Color := PillNext.Color"
+                 "pill label colour must follow enabled/disabled sync")
+
 # Settings: both merge sides survive, labels in easy Bangla, no
 # repository link on the help surface.
 foreach(needle IN ITEMS
