@@ -137,33 +137,40 @@ bool RestoreRegistryValue(HKEY key, const SettingsEntry &entry,
                         static_cast<DWORD>(snapshot->bytes.size())) == ERROR_SUCCESS;
 }
 
-// Windows language indicator (the ENG switcher in the taskbar).
+// Windows language indicator (the ENG/বাং switcher in the taskbar).
 //
-// There is no single "hide the indicator" switch. While hiding is
-// active the legacy desktop language bar is forced OFF
-// (SPI_SETSYSTEMLANGUAGEBAR with FALSE, the "Use the desktop language
-// bar when it's available" setting) and
+// Optional and default OFF (user decision): Windows state is touched
+// only after the user ticks the Settings checkbox. There is no single
+// documented "hide the indicator" API. The opt-in applies the
+// researched combination: the legacy desktop language bar is enabled
+// (SPI_SETSYSTEMLANGUAGEBAR with TRUE, the "Use the desktop language
+// bar when it's available" setting) while
 // HKCU\Software\Microsoft\CTF\LangBar\ShowStatus = 3 (0 = floating on
-// desktop, 4 = docked in the taskbar, 3 = hidden). The saved previous
-// legacy-bar value is restored only when hiding is turned off in
-// Settings or on uninstall, never while hiding is active: restoring a
-// saved TRUE here re-enabled the desktop bar on a real PC, where it
-// stayed visible on top of the desktop next to the taskbar indicator.
-// Per Microsoft, SPI_SETSYSTEMLANGUAGEBAR has no effect on the modern
-// Input Switcher, so turning the legacy bar on never removed ENG; it
-// only added the second, desktop surface. These are separate surfaces:
-// ShowStatus and ITfLangBarMgr::ShowFloating(TF_SFT_HIDDEN) govern the
-// legacy/floating language bar, and no Microsoft API guarantees that
-// the Windows 10/11 taskbar Input Indicator (ENG) disappears.
-// Registry/SPI state is therefore not proof by itself; the actual
-// taskbar must be checked in screenshot evidence on real Windows. Both previous values are saved
-// first, under HKCU\Software\Suborno, so the choice can be undone exactly:
+// desktop, 4 = docked in the taskbar, 3 = hidden), so the legacy bar
+// itself stays hidden and the modern taskbar Input Indicator is
+// expected to disappear with it. That last step is an undocumented
+// side effect reported by blogs/forums, not a Microsoft guarantee:
+// registry/SPI readback proves only the legacy surface, and the
+// taskbar must be checked visually on a real PC (UNVERIFIED until
+// then). The setting affects every language, not only Suborno, which
+// the Settings warning says in easy Bangla; the safest alternative
+// (Windows Input Indicator Off) is offered beside it as a button
+// opening ms-settings:taskbar.
+//
+// Consent: the opt-in is persisted as HideLanguageIndicatorOptIn.
+// The pre-decision HideLanguageIndicator value was written as a
+// hidden-by-default default, not as user consent, so it is never
+// honoured on read; an upgraded install therefore starts opted out
+// and the show path below restores the saved pre-Suborno state once.
+//
+// Both previous values are saved first (capture-once, never
+// overwritten while the marker exists), under HKCU\Software\Suborno,
+// so unticking or uninstalling restores exactly what was there:
 //   PreviousLangBarShowStatus          previous ShowStatus value
 //   PreviousLangBarShowStatusExisted   1/0; its presence is the marker
 //                                      that a previous state was saved
 //   PreviousLegacyLanguageBarEnabled   previous SPI_GETSYSTEMLANGUAGEBAR
-// The installer writes the same values when it hides the indicator at
-// install time and reads them back to restore on uninstall.
+// The uninstall helper reads the same values to restore.
 constexpr wchar_t kLangBarRegKey[] = L"Software\\Microsoft\\CTF\\LangBar";
 constexpr DWORD kLangBarShowStatusHidden = 3;
 
@@ -431,7 +438,7 @@ SettingsState ReadSettingsState(const RegKey &key) {
 
   // General tab
   readBool(L"RememberLastLayout", st.rememberLastLayout);
-  readBool(L"HideLanguageIndicator", st.hideLanguageIndicator);
+  readBool(L"HideLanguageIndicatorOptIn", st.hideLanguageIndicator);
   if (key.QueryDword(L"StartAs", dw) == ERROR_SUCCESS && dw <= 2U) {
     st.startAs = static_cast<StartAsMode>(dw);
   }
@@ -711,7 +718,7 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
 
       // General tab
       {.name = L"RememberLastLayout", .value = state.rememberLastLayout ? 1u : 0u},
-      {.name = L"HideLanguageIndicator", .value = state.hideLanguageIndicator ? 1u : 0u},
+      {.name = L"HideLanguageIndicatorOptIn", .value = state.hideLanguageIndicator ? 1u : 0u},
       {.name = L"StartAs", .value = static_cast<DWORD>(state.startAs)},
       {.name = L"SwitchingMode", .value = static_cast<DWORD>(state.switchingMode)},
 
@@ -856,17 +863,18 @@ bool ApplyLanguageIndicatorSettingLocked(bool hide, bool force) {
 
     // Rank-3 guard: never record an already-hidden state as the
     // "previous" state. If the saved-state marker was lost (registry
-    // wipe, partial delete) while Suborno's own hidden state is live,
-    // capturing ShowStatus=3/legacy-off here would make uninstall
-    // "restore" hidden and permanently lose the user's visible
-    // pre-install state (CI 51682865959: Previous 4/1 became 3/0).
-    // When both surfaces are already hidden/off this apply changes
-    // nothing, so there is nothing to undo: leave the marker absent
-    // and let uninstall/show leave Windows exactly as it is, which
-    // also preserves a user who hid the indicator themselves.
+    // wipe, partial delete) while Suborno's own applied state
+    // (ShowStatus=3 + legacy bar ON) is live, capturing it here would
+    // make uninstall "restore" hidden and permanently lose the
+    // user's visible pre-opt-in state (CI 51682865959: Previous 4/1
+    // became 3/0 under the old combination). When the applied state
+    // is already live this apply changes nothing, so there is
+    // nothing to undo: leave the marker absent and let
+    // uninstall/show leave Windows exactly as it is, which also
+    // preserves a user who set legacy+Hidden themselves.
     const bool alreadyHidden = currentShowStatusExisted &&
                                currentShowStatus == kLangBarShowStatusHidden &&
-                               legacyEnabled == FALSE;
+                               legacyEnabled != FALSE;
     if (!hasSavedPrevious && !alreadyHidden) {
       // Save the pre-Suborno Windows state before touching it. The
       // Existed flag is written last: its presence marks a complete
@@ -882,42 +890,36 @@ bool ApplyLanguageIndicatorSettingLocked(bool hide, bool force) {
       }
     }
 
-    // ShowStatus first, then the legacy bar off, so the desktop
-    // language bar never flashes visible while it is being removed.
+    // ShowStatus first, then the legacy bar on, so the desktop
+    // language bar never flashes visible while it is being enabled.
     if (!currentShowStatusExisted || currentShowStatus != kLangBarShowStatusHidden) {
       if (langBarKey.SetDword(L"ShowStatus", kLangBarShowStatusHidden) != ERROR_SUCCESS) {
         return false;
       }
     }
-    // While hiding is active the legacy bar is unconditionally OFF.
-    // The saved previous value must not be restored here: on a real PC
-    // PreviousLegacyLanguageBarEnabled=1 made every startup/layout
-    // save re-enable the desktop bar, which stayed visible on top of
-    // the desktop. It is restored only by the show path below (Settings
-    // hide-off) and by the uninstaller.
-    // Already hidden and the legacy bar already off: skip the
-    // SPIF_SENDCHANGE broadcast + lang-bar notify. Save() runs on every
-    // layout switch, and re-asserting unchanged Windows state there was
+    // While the opt-in is active the legacy bar is unconditionally
+    // ON with ShowStatus Hidden; the saved previous value is restored
+    // only by the show path below (untick) and by the uninstaller.
+    // Already in the applied state: skip the SPIF_SENDCHANGE
+    // broadcast + lang-bar notify. Save() runs on every layout
+    // switch, and re-asserting unchanged Windows state there was
     // pure latency. Startup passes force=true for the shell-lag case.
     if (!force && currentShowStatusExisted && currentShowStatus == kLangBarShowStatusHidden &&
-        legacyEnabled == FALSE) {
+        legacyEnabled != FALSE) {
       return true;
     }
-    // Notify first, SPI off LAST: CI (run 51570116421) proved the live
-    // state ended ON after install + host startup even though both the
-    // installer and this apply set it OFF. ShowFloating(TF_SFT_HIDDEN)
-    // and the profile/language provisioning that follows install can
-    // switch Windows back to the legacy desktop bar, so the final
-    // operation here must be the SPI_SET(FALSE), verified by readback.
+    // Notify first, SPI on LAST, verified by readback: provisioning
+    // and ShowFloating can switch the legacy bar state, so the final
+    // operation here must be the SPI_SET(TRUE).
     NotifyLangBarVisibility(TF_SFT_HIDDEN);
-    if (!SetLegacyLanguageBarEnabled(false)) {
+    if (!SetLegacyLanguageBarEnabled(true)) {
       return false;
     }
     BOOL legacyAfter = FALSE;
     if (SystemParametersInfoW(SPI_GETSYSTEMLANGUAGEBAR, 0, &legacyAfter, 0) != FALSE &&
-        legacyAfter != FALSE) {
-      OutputDebugStringW(L"Suborno: legacy language bar still ON after SPI_SET(FALSE) readback.\n");
-      if (!SetLegacyLanguageBarEnabled(false)) {
+        legacyAfter == FALSE) {
+      OutputDebugStringW(L"Suborno: legacy language bar still OFF after SPI_SET(TRUE) readback.\n");
+      if (!SetLegacyLanguageBarEnabled(true)) {
         return false;
       }
     }

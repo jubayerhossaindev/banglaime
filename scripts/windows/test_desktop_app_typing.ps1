@@ -812,76 +812,51 @@ function Set-SubornoDefaultInputOverride {
   $report.Add("[PASS] Product set default input method override to Suborno 0x0845 (readback proof).")
 }
 
-function Assert-LanguageBarHiddenDefault([switch]$AllowAbsent) {
-  # Indicator contract: the Windows language bar / input indicator is Hidden
-  # by default (HKCU\Software\Microsoft\CTF\LangBar ShowStatus=3; 0=floating,
-  # 4=docked). Changing an existing user choice requires user consent, so in
-  # activator-only mode (no desktop host / consent surface) an absent value
-  # is reported BLOCKED instead of failing; an explicit non-Hidden value
-  # always fails.
+function Assert-LanguageBarOptionalDefault([switch]$AllowAbsent) {
+  # Indicator contract: hiding the Windows language indicator is
+  # optional and default OFF. Install/provision/startup must persist
+  # HideLanguageIndicatorOptIn=0, capture no Previous* state, and
+  # leave the Windows indicator exactly as it was; only the Settings
+  # checkbox opt-in may apply legacy+Hidden. The runner's pre-existing
+  # ShowStatus/SPI values are therefore logged, not asserted to a
+  # fixed value (the seeded discriminating proof lives in
+  # test_indicator_state.ps1). In activator-only mode (no desktop
+  # host ran) an absent opt-in value is BLOCKED, not a failure.
   $langBarPath = "HKCU:\Software\Microsoft\CTF\LangBar"
   $showStatus = Get-ItemProperty -LiteralPath $langBarPath -Name ShowStatus -ErrorAction SilentlyContinue
-  if($null -eq $showStatus) {
-    if($AllowAbsent) {
-      $report.Add("[BLOCKED] Language bar indicator: ShowStatus is absent and no desktop host ran to apply the consented Hidden default; explicit non-Hidden values would still fail.")
-      Write-Warning "BLOCKED: language bar ShowStatus absent in activator-only mode."
-      return
-    }
-    throw "Language bar indicator default was not applied: HKCU\Software\Microsoft\CTF\LangBar ShowStatus is absent, expected 3 (Hidden)."
-  }
-  if([int]$showStatus.ShowStatus -ne 3) {
-    throw "Language bar indicator is not Hidden by default: ShowStatus=$($showStatus.ShowStatus), expected 3."
-  }
-  # While hiding is active the legacy desktop language bar must be OFF,
-  # unconditionally: restoring a saved PreviousLegacyLanguageBarEnabled=1
-  # re-enabled it on a real PC, where it stayed visible on the desktop.
-  # The saved value is restored only on uninstall / Settings hide-off.
-  # The desktop host applies this at startup, which can lag the Top Bar
-  # window becoming visible; poll briefly before judging.
+  $showStatusText = if($null -eq $showStatus) { "<absent>" } else { [string]$showStatus.ShowStatus }
   $legacyEnabled = [SubornoPhysicalKeyboard]::GetLegacyLanguageBarEnabled()
-  $legacyDeadline = [DateTime]::UtcNow.AddSeconds(10)
-  while($legacyEnabled -and [DateTime]::UtcNow -lt $legacyDeadline) {
-    Start-Sleep -Milliseconds 500
-    $legacyEnabled = [SubornoPhysicalKeyboard]::GetLegacyLanguageBarEnabled()
-  }
-  Write-Host "[DIAG] SPI_GETSYSTEMLANGUAGEBAR (legacy desktop language bar) = $legacyEnabled"
+  Write-Host "[DIAG] LangBar ShowStatus=$showStatusText SPI_GETSYSTEMLANGUAGEBAR (legacy desktop language bar) = $legacyEnabled"
   try { Write-Host "[DIAG] Get-WinLanguageBarOption: $(Get-WinLanguageBarOption | Out-String)" } catch { Write-Host "[DIAG] Get-WinLanguageBarOption failed: $($_.Exception.Message)" }
-  # HideLanguageIndicator must be persisted as 1, not merely defaulted
-  # in memory: --provision-input saves the loaded settings on fresh
-  # install, so an absent/0 value here means the hidden-by-default
-  # choice was never written and cannot be read back. The saved
-  # Previous* state must exist too, or uninstall cannot restore the
-  # pre-Suborno indicator exactly.
   # Read the whole key: Get-ItemProperty -Name with several names
   # returns nothing when any one value is absent, which would hide
   # which value is actually missing.
   $saved = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -ErrorAction SilentlyContinue
-  if($null -eq $saved -or [int]$saved.HideLanguageIndicator -ne 1) {
-    $hideValue = if($null -eq $saved) { "<absent>" } else { [string]$saved.HideLanguageIndicator }
-    throw "HideLanguageIndicator is not persisted as 1 (found $hideValue) while ShowStatus=3; the hidden-by-default choice was not written at provision/startup."
+  $optIn = if($null -eq $saved) { $null } else { $saved.PSObject.Properties["HideLanguageIndicatorOptIn"] }
+  if($null -eq $optIn) {
+    if($AllowAbsent) {
+      $report.Add("[BLOCKED] Language indicator opt-in: HideLanguageIndicatorOptIn is absent and no desktop host ran to persist the default-off choice.")
+      Write-Warning "BLOCKED: HideLanguageIndicatorOptIn absent in activator-only mode."
+      return
+    }
+    throw "HideLanguageIndicatorOptIn is not persisted as 0 (found <absent>); the default-off choice was not written at provision/startup."
   }
-  if($null -eq $saved.PreviousLangBarShowStatusExisted) {
-    throw "PreviousLangBarShowStatusExisted marker is absent while the indicator is hidden; uninstall cannot restore the pre-Suborno indicator state exactly."
+  if([int]$optIn.Value -ne 0) {
+    throw "HideLanguageIndicatorOptIn is not persisted as 0 (found $($optIn.Value)); hiding must be opt-in only, never a default."
   }
-  Write-Host "[DIAG] HideLanguageIndicator=$($saved.HideLanguageIndicator) PreviousLegacyLanguageBarEnabled=$($saved.PreviousLegacyLanguageBarEnabled) PreviousLangBarShowStatus=$($saved.PreviousLangBarShowStatus) PreviousLangBarShowStatusExisted=$($saved.PreviousLangBarShowStatusExisted)"
-  # Honest surface split: ShowStatus + SPI prove only the legacy
+  $marker = $saved.PSObject.Properties["PreviousLangBarShowStatusExisted"]
+  if($null -ne $marker) {
+    throw "PreviousLangBarShowStatusExisted marker exists while the indicator opt-in is off; nothing should have been captured or changed."
+  }
+  Write-Host "[DIAG] HideLanguageIndicatorOptIn=$($optIn.Value) PreviousLangBarShowStatusExisted=<absent>"
+  # Honest surface split: ShowStatus + SPI cover only the legacy
   # desktop language bar. No documented API reports whether the
-  # taskbar Input Indicator (ENG/Bangla) is rendered, so this PASS
-  # must never be cited as taskbar-indicator-hidden proof.
+  # taskbar Input Indicator (ENG/Bangla) is rendered, so neither the
+  # default state nor the opt-in may be cited as taskbar proof.
   $report.Add("[BLOCKED] Taskbar Input Indicator (ENG/Bangla): no documented API proves it is hidden; ShowStatus/SPI readback covers only the legacy desktop language bar. Visual proof on a real PC still required.")
   Write-Host "[BLOCKED] Taskbar Input Indicator absence is not proven by ShowStatus/SPI readback; visual PC proof still required."
-  if($legacyEnabled) {
-    # Discriminating probe: does a same-session SPI_SET(0) stick? If yes,
-    # something after install/host re-enabled the bar; if no, the live
-    # state only changes at sign-in on this Windows build.
-    [SubornoPhysicalKeyboard]::SetLegacyLanguageBarEnabled($false)
-    Start-Sleep -Milliseconds 500
-    $afterProbe = [SubornoPhysicalKeyboard]::GetLegacyLanguageBarEnabled()
-    Write-Host "[DIAG] SPI_GETSYSTEMLANGUAGEBAR after script SPI_SET(0) probe = $afterProbe"
-    throw "Legacy desktop language bar is ON while the indicator is hidden (SPI_GETSYSTEMLANGUAGEBAR=True, after script SPI_SET(0) probe=$afterProbe); expected OFF."
-  }
-  $report.Add("[PASS] Language bar indicator registry verified Hidden by default (ShowStatus=3) and legacy desktop language bar OFF (SPI_GETSYSTEMLANGUAGEBAR=False).")
-  Write-Host "[PASS] Language bar indicator Hidden by default (ShowStatus=3, legacy bar OFF)."
+  $report.Add("[PASS] Language indicator optional and default off: HideLanguageIndicatorOptIn=0 persisted, no Previous* state captured, Windows indicator left unchanged.")
+  Write-Host "[PASS] Language indicator optional/default-off (HideLanguageIndicatorOptIn=0, no capture)."
 }
 
 function Set-LayoutRegistry($p) {
@@ -2111,8 +2086,8 @@ function Test-WinSpaceEnglishChoice {
 #   * persisted ImeEnabled asserted across the watcher retry window;
 #   * negative controls first: own-host (Top Bar) foreground and a
 #     fresh-app open/close must not be learned as English.
-# The product hides the language indicator (ShowStatus=3 asserted
-# earlier), so the tray mouse surface may legitimately be absent.
+# The language indicator is optional/default-off, so the tray mouse
+# surface may or may not be present depending on runner state.
 # Absent surface or unidentifiable flyout item = explicit BLOCKED in
 # the report, never PASS, and the indicator is never unhidden and no
 # registry/activator shortcut fakes the choice. Log-only evidence;
@@ -3923,7 +3898,7 @@ public static class SubornoDefaultTipProbe {
       Stop-Process -Force -ErrorAction SilentlyContinue
   }
   $snapItem = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
-  Write-Host "[DIAG] marker-legs-end PreviousLangBarShowStatus=$($snapItem.PreviousLangBarShowStatus) PreviousLegacy=$($snapItem.PreviousLegacyLanguageBarEnabled) Hide=$($snapItem.HideLanguageIndicator)"
+  Write-Host "[DIAG] marker-legs-end PreviousLangBarShowStatus=$($snapItem.PreviousLangBarShowStatus) PreviousLegacy=$($snapItem.PreviousLegacyLanguageBarEnabled) HideOptIn=$($snapItem.HideLanguageIndicatorOptIn)"
   return "PASS"
 }
 
@@ -4006,7 +3981,7 @@ try {
     Write-TopbarProgress "Starting the fresh installed Top Bar application host."
     Start-SubornoTopbarHost
     Assert-ActivationHostAlive
-    Assert-LanguageBarHiddenDefault
+    Assert-LanguageBarOptionalDefault
     Write-TopbarProgress "Top Bar host is alive; beginning five-app physical click sequence."
   }
   if($UseTopbar) {
@@ -4069,7 +4044,7 @@ try {
     exit 0
   }
 
-  Assert-LanguageBarHiddenDefault -AllowAbsent
+  Assert-LanguageBarOptionalDefault -AllowAbsent
   $null = Test-PerAppForegroundActivation -SessionRepair $false
   $null = Test-PerAppForegroundActivation -SessionRepair $true
   if($OnlyWordPad) {

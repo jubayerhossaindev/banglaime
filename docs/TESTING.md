@@ -55,7 +55,7 @@ The interactive Windows E2E script exercises real keyboard input, not calls to t
 - Windows Terminal PowerShell input.
 - WordPad rich-text typing in its dedicated Windows Server job.
 
-A separate Top Bar path physically clicks the Top Bar layout menu, chooses a layout, verifies the active single TSF profile plus the registry `CurrentLayout`, and checks resulting Bengali Unicode text in the desktop-app matrix. National and Probhat are selected through their Normal submenu entries. The same script verifies single-profile registration (legacy GUIDs absent), the Hidden-by-default language bar indicator registry value (`ShowStatus=3`, consent-gated), and a per-app regression: with Windows per-app input enabled (via `SPI_SETTHREADLOCALINPUTSETTINGS`, persisted in `UserPreferencesMask`), another app is foreground first and a fresh Notepad must then type Bengali without layout re-selection.
+A separate Top Bar path physically clicks the Top Bar layout menu, chooses a layout, verifies the active single TSF profile plus the registry `CurrentLayout`, and checks resulting Bengali Unicode text in the desktop-app matrix. National and Probhat are selected through their Normal submenu entries. The same script verifies single-profile registration (legacy GUIDs absent), the optional/default-off language indicator choice (`HideLanguageIndicatorOptIn=0`, no capture; seeded opt-in leg applies legacy+Hidden in the installer job), and a per-app regression: with Windows per-app input enabled (via `SPI_SETTHREADLOCALINPUTSETTINGS`, persisted in `UserPreferencesMask`), another app is foreground first and a fresh Notepad must then type Bengali without layout re-selection.
 
 Microsoft Word Desktop is tested only when Word is installed on the runner. Hosted-runner availability is not assumed. A blocked or unavailable application must be reported as BLOCKED, not silently counted as PASS.
 
@@ -74,7 +74,7 @@ Use the GitHub Actions runs for the exact commit proposed for release. A passing
 | CodeQL | CodeQL workflow passes on the reviewed commit. |
 | Installer | Inno Setup compiles without warnings and the expected x64 installer exists. |
 | No language prerequisite | Setup installs and uninstalls cleanly when en-US/US keyboard are absent from the user language list, without modifying it. |
-| TSF profile | Only `...E501` registers/activates under Bangla (Bangladesh) identity 0x0845; legacy `...E502`-`...E505` absent; five layouts type via registry layout; indicator Hidden by default (consent-gated); per-app foreground activation passes. |
+| TSF profile | Only `...E501` registers/activates under Bangla (Bangladesh) identity 0x0845; legacy `...E502`-`...E505` absent; five layouts type via registry layout; indicator optional/default-off (opt-in leg: legacy+Hidden, restore on uninstall); per-app foreground activation passes. |
 | Real typing | All required interactive E2E tests report verified Bengali Unicode output. |
 | Upgrade/uninstall | Install, upgrade/reinstall, uninstall, COM/TSF cleanup and preservation of user data pass. |
 | Manual desktop acceptance | Windows 10/11 checks cover supported editors, browsers, terminal, DPI and accessibility behavior. |

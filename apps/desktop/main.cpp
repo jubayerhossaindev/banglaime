@@ -200,12 +200,11 @@ public:
 
   bool Create() {
     settings_ = SettingsStore::Load();
-    // Indicator first, before any window exists: hidden from the first
-    // moment is the contract, and applying after topbar_->Create() left
-    // a race where the Top Bar was already visible (and E2E already
-    // asserting) while the legacy desktop bar was still ON. The
-    // installer applies it too, but elevated, so this original-user
-    // apply is the one that must land before anything shows.
+    // Indicator first, before any window exists. Optional and
+    // default off: with no opt-in this only restores a saved
+    // pre-Suborno state once (upgrade from hidden-by-default) and
+    // otherwise leaves Windows untouched; with the opt-in it
+    // re-asserts legacy+Hidden before anything shows.
     SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator, true);
     // StartAs is resolved exactly here, once per host/session start,
     // and nowhere else: LastState means the last persisted mode in both
@@ -329,14 +328,12 @@ public:
         OnForegroundChanged(GetForegroundWindow());
       }
     }
-    // Profile/language activation above can switch Windows back to the
-    // legacy desktop bar (CI: SPI_GETSYSTEMLANGUAGEBAR=True after
-    // install + host startup), and the shell can hold a stale visible
-    // bar even when ShowStatus/SPI state already reads hidden/off
-    // (real PC: bar stayed until sign-out). Force the live refresh
-    // once per host startup: NotifyLangBarVisibility + SPI broadcast
-    // re-assert the hidden state in the live shell instead of the
-    // non-force early return that trusted registry state alone.
+    // Profile/language activation above can switch the legacy bar
+    // state, and the shell can hold a stale surface even when
+    // ShowStatus/SPI state already reads as applied. Force the live
+    // refresh once per host startup so the persisted choice (opt-in
+    // legacy+Hidden, or restored previous state) is the final word
+    // in the live shell.
     SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator, true);
     return true;
   }
@@ -1796,20 +1793,18 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     const DWORD provisionHr = static_cast<DWORD>(provisionResult);
     RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"ProvisionInputLastHr", REG_DWORD,
                     &provisionHr, sizeof(provisionHr));
-    // Indicator last, in the original user's context: the elevated
-    // installer's ApplyHiddenLanguageIndicator lands on the admin
-    // account, and the InstallLayoutOrTip / language change above can
-    // switch this user's session back to the legacy desktop bar
-    // (CI run 51570116421: SPI_GETSYSTEMLANGUAGEBAR=True after
-    // install). Re-assert the hidden state after provisioning.
-    // Persist the loaded settings first: on a fresh install no
-    // SettingsRevision exists yet, so Save writes every field,
-    // including HideLanguageIndicator=1 (the hidden-by-default
-    // choice). Apply alone left that value absent from the registry,
-    // so the installed state could not be read back or distinguished
-    // from "never configured". Save(Load()) is a write-skip when a
-    // stable revision already matches (upgrade with a saved choice),
-    // and the force apply below still re-asserts the live state.
+    // Indicator last, in the original user's context (the elevated
+    // installer must not write this user's HKCU). Optional and
+    // default off: a fresh install leaves the Windows indicator
+    // exactly as it was. Persist the loaded settings first: on a
+    // fresh install no SettingsRevision exists yet, so Save writes
+    // every field, including HideLanguageIndicatorOptIn=0, so the
+    // installed choice can be read back. On upgrade from the old
+    // hidden-by-default builds the opt-in name is absent, Load reads
+    // opted-out, and Save's apply restores the saved pre-Suborno
+    // indicator state once. Save(Load()) is a write-skip when a
+    // stable revision already matches, and the force apply below
+    // still re-asserts the live state.
     const SettingsState provisionSettings = SettingsStore::Load();
     if (!SettingsStore::Save(provisionSettings)) {
       OutputDebugStringW(L"Suborno: could not persist settings at --provision-input.\n");

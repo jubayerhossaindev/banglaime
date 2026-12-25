@@ -9,6 +9,8 @@
 #include "ThemedMenu.h"
 #include "tsf/SettingsStore.h"
 
+#include <shellapi.h>
+
 #include <algorithm>
 #include <cwchar>
 #include <string>
@@ -36,6 +38,7 @@ enum ZoneId : int {
   Z_CHK_START_WITH_WIN = 101,
   Z_DD_START_AS = 102,
   Z_CHK_HIDE_INDICATOR = 103,
+  Z_BTN_TASKBAR_SETTINGS = 104,
   Z_UPDATE_DETAILS = 110,
   Z_UPDATE_LATER = 111,
   Z_UPDATE_NOW = 112,
@@ -332,16 +335,19 @@ void SettingsWindow::BuildHitZones() {
         {.rc = {.left = col1, .top = s(174), .right = col1 + ddW, .bottom = s(174) + ddH},
          .id = Z_DD_START_AS});
     zones_.push_back(
-        {.rc = {.left = col1, .top = s(308), .right = width_ - s(36), .bottom = s(308) + rowH},
+        {.rc = {.left = col1, .top = s(300), .right = col1 + s(292), .bottom = s(300) + rowH},
          .id = Z_CHK_HIDE_INDICATOR});
+    zones_.push_back(
+        {.rc = {.left = col1 + s(300), .top = s(298), .right = width_ - s(36), .bottom = s(326)},
+         .id = Z_BTN_TASKBAR_SETTINGS});
     // Update card buttons (summary first, details on request).
-    zones_.push_back({.rc = {.left = col1, .top = s(404), .right = col1 + s(130), .bottom = s(436)},
+    zones_.push_back({.rc = {.left = col1, .top = s(410), .right = col1 + s(130), .bottom = s(442)},
                       .id = Z_UPDATE_DETAILS});
     zones_.push_back(
-        {.rc = {.left = col1 + s(140), .top = s(404), .right = col1 + s(270), .bottom = s(436)},
+        {.rc = {.left = col1 + s(140), .top = s(410), .right = col1 + s(270), .bottom = s(442)},
          .id = Z_UPDATE_LATER});
     zones_.push_back(
-        {.rc = {.left = col1 + s(280), .top = s(404), .right = width_ - s(36), .bottom = s(436)},
+        {.rc = {.left = col1 + s(280), .top = s(410), .right = width_ - s(36), .bottom = s(442)},
          .id = Z_UPDATE_NOW});
   } else if (activeTab_ == Tab::Interface) {
     zones_.push_back(
@@ -457,6 +463,12 @@ void SettingsWindow::RefreshTooltips() {
       break;
     case Z_DD_START_AS:
       text = L"Start as — শুরুতে কোন mode থাকবে";
+      break;
+    case Z_CHK_HIDE_INDICATOR:
+      text = L"টিক দিলে taskbar-এর ENG/বাং লুকানোর চেষ্টা হবে; সব ভাষায় প্রভাব পড়বে";
+      break;
+    case Z_BTN_TASKBAR_SETTINGS:
+      text = L"Windows Taskbar settings খুলুন — Input Indicator বন্ধ করার নিরাপদ পথ";
       break;
     case Z_DD_THEME:
       text = L"App Theme — রঙের থিম বেছে নিন";
@@ -727,6 +739,11 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
     break;
   case Z_CHK_HIDE_INDICATOR:
     draft_.hideLanguageIndicator = !draft_.hideLanguageIndicator;
+    break;
+  case Z_BTN_TASKBAR_SETTINGS:
+    // Safest path: Windows' own Input Indicator on/off lives in
+    // Taskbar settings. Opening it changes nothing by itself.
+    ShellExecuteW(hwnd_, L"open", L"ms-settings:taskbar", nullptr, nullptr, SW_SHOWNORMAL);
     break;
   case Z_CHK_SHOW_CAND:
     draft_.showCandidateWindow = !draft_.showCandidateWindow;
@@ -1117,21 +1134,48 @@ void SettingsWindow::OnPaint(HWND hwnd) {
           draw::Utf8ToWide(suborno::engine::SwitchingModeDisplayName(draft_.switchingMode));
       drawFixedValue(col1, s(252), ddW, ddH, swTxt.c_str());
 
-      drawCheckItem(Z_CHK_HIDE_INDICATOR, L"Hide Windows language indicator (ENG)",
+      drawCheckItem(Z_CHK_HIDE_INDICATOR, L"Taskbar indicator লুকান (ENG/বাং)",
                     draft_.hideLanguageIndicator);
+      if (const auto it =
+              std::find_if(zones_.begin(), zones_.end(),
+                           [](const ClickZone &z) { return z.id == Z_BTN_TASKBAR_SETTINGS; });
+          it != zones_.end()) {
+        const bool btnHover = hoverZoneId_ == Z_BTN_TASKBAR_SETTINGS;
+        const bool btnPressed = pressedZoneId_ == Z_BTN_TASKBAR_SETTINGS;
+        draw::FillRoundRect(hdc, it->rc, s(8), btnPressed ? pal.surfaceActive : pal.cardBg,
+                            btnHover ? pal.accent : pal.border, 1);
+        SelectObject(hdc, fontSmall_);
+        SetTextColor(hdc, pal.textPrimary);
+        RECT btnRc = it->rc;
+        DrawTextW(hdc, L"Taskbar settings", -1, &btnRc,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(hdc, fontUi_);
+      }
+      {
+        // Easy-Bangla warning, always visible beside the opt-in:
+        // this touches every language's indicator, not only Suborno.
+        SelectObject(hdc, fontSmall_);
+        SetTextColor(hdc, pal.textSecondary);
+        RECT warnRc{.left = col1, .top = s(326), .right = width_ - s(36), .bottom = s(346)};
+        DrawTextW(hdc,
+                  L"সতর্কতা: টিক দিলে সব ভাষার indicator-এ প্রভাব পড়বে, শুধু সুবর্ণে নয়। "
+                  L"sign out/in লাগতে পারে।",
+                  -1, &warnRc, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+        SelectObject(hdc, fontUi_);
+      }
       // Update section: short summary first, full easy-Bangla details
       // only when the user asks. Calm wording, no forced download.
       {
         const auto info =
             controller_ ? controller_->GetUpdateInfo() : suborno::engine::UpdateInfo{};
-        RECT card{.left = col1, .top = s(340), .right = width_ - s(36), .bottom = s(446)};
+        RECT card{.left = col1, .top = s(348), .right = width_ - s(36), .bottom = s(450)};
         draw::FillRoundRect(hdc, card, s(10), pal.surfaceBg, pal.subtleBorder, 1);
         RECT updateLogoRc{
-            .left = col1 + s(10), .top = s(348), .right = col1 + s(34), .bottom = s(372)};
+            .left = col1 + s(10), .top = s(354), .right = col1 + s(34), .bottom = s(378)};
         draw::DrawSubornoLogo(hdc, updateLogoRc, true, pal);
         SelectObject(hdc, fontSmall_);
         SetTextColor(hdc, pal.textPrimary);
-        RECT sumRc{.left = col1 + s(42), .top = s(346), .right = width_ - s(46), .bottom = s(398)};
+        RECT sumRc{.left = col1 + s(42), .top = s(352), .right = width_ - s(46), .bottom = s(404)};
         const std::wstring summary =
             updateStatus_.empty() ? draw::Utf8ToWide(suborno::engine::UpdateSummaryBangla(info))
                                   : updateStatus_;
@@ -1351,8 +1395,11 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
           name = L"Start as";
           type = UIA_ComboBoxControlTypeId;
           break;
+        case Z_BTN_TASKBAR_SETTINGS:
+          name = L"Open Windows Taskbar settings";
+          break;
         case Z_CHK_HIDE_INDICATOR:
-          name = L"Hide Windows language indicator (ENG)";
+          name = L"Hide taskbar language indicator (ENG/Bangla), affects all languages";
           type = UIA_CheckBoxControlTypeId;
           break;
         case Z_DD_THEME:

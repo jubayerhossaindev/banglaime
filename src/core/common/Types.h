@@ -182,9 +182,10 @@ struct SettingsState {
   };
 
   bool rememberLastLayout = true;
-  // Hide the Windows language indicator (ENG) by default; the user can
-  // turn the Windows indicator back on from Settings.
-  bool hideLanguageIndicator = true;
+  // Optional: hide the Windows taskbar language indicator (ENG/বাং).
+  // Default OFF: Windows state is touched only after the user ticks
+  // the Settings checkbox (explicit opt-in).
+  bool hideLanguageIndicator = false;
   StartAsMode startAs = StartAsMode::LastState;
   SwitchingMode switchingMode = SwitchingMode::Global;
 

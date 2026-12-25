@@ -1504,6 +1504,15 @@ DWORD RestoreLanguageIndicator() {
   const RegistryDwordValue existed =
       ReadRegistryDwordValue(kSubornoKey, L"PreviousLangBarShowStatusExisted");
   if (existed.status == RegistryDwordValue::Status::Absent) {
+    // Nothing was captured (never opted in, or the applied state was
+    // already live when the marker was lost): leave Windows exactly
+    // as it is, but still clear the opt-in so a reinstall does not
+    // re-hide without fresh consent.
+    const DWORD showIndicator = 0;
+    RegSetKeyValueW(HKEY_CURRENT_USER, kSubornoKey, L"HideLanguageIndicatorOptIn", REG_DWORD,
+                    &showIndicator, sizeof(showIndicator));
+    RegSetKeyValueW(HKEY_CURRENT_USER, kSubornoKey, L"HideLanguageIndicator", REG_DWORD,
+                    &showIndicator, sizeof(showIndicator));
     std::wcout << L"No saved Windows language bar state; nothing to restore.\n";
     return ERROR_SUCCESS;
   }
@@ -1616,14 +1625,15 @@ DWORD RestoreLanguageIndicator() {
     RegDeleteValueW(key, L"PreviousLangBarShowStatus");
     RegDeleteValueW(key, L"PreviousLegacyLanguageBarEnabled");
     RegDeleteValueW(key, L"PreviousLangBarShowStatusExisted");
-    // Explicit show, not delete: HideLanguageIndicator is also the
-    // persisted setting and its absent default is hide=true, so any
-    // still-mapped TSF DLL settings save after uninstall re-hid the
-    // indicator (CI 51672191838..51676914082). Writing 0 makes every
-    // later save apply the restored shown state; settings are kept
-    // for reinstall by policy, so a reinstall preserves this choice
-    // while a truly fresh install still defaults to hidden.
+    // Explicit opt-out, not delete: HideLanguageIndicatorOptIn is
+    // the persisted consent choice (default off). Writing 0 makes
+    // every later settings save apply the restored shown state and
+    // a reinstall preserves the opt-out instead of re-hiding. The
+    // pre-decision HideLanguageIndicator name is zeroed too so no
+    // stale hidden-by-default value can be misread as consent.
     const DWORD showIndicator = 0;
+    RegSetValueExW(key, L"HideLanguageIndicatorOptIn", 0, REG_DWORD,
+                   reinterpret_cast<const BYTE *>(&showIndicator), sizeof(showIndicator));
     RegSetValueExW(key, L"HideLanguageIndicator", 0, REG_DWORD,
                    reinterpret_cast<const BYTE *>(&showIndicator), sizeof(showIndicator));
     RegCloseKey(key);
