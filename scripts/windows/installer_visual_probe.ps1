@@ -1,15 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
 <#
 .SYNOPSIS
   Visual-regression probe for the custom native installer.
 
 .DESCRIPTION
-  Renders all six reference screens (welcome, features, installing,
-  update, done, uninstall) to PNG through the installer's own
-  --screenshot mode and asserts each file exists, is a real PNG, and
-  has the reference window size. The PNGs are uploaded as CI
-  artifacts and compared against the approved baseline
-  (SSIM >= 0.99, pixel diff <= 1%); this probe never installs
-  anything and never weakens that gate.
+  Renders all seven reference screens (welcome, features, installing,
+  update, done, uninstall, update-notification) to PNG through the installer's own
+  --screenshot mode in Light/Dark/Green and asserts each file
+  exists, is a real PNG, has the reference window size, and is not
+  blank. The PNGs are uploaded as CI artifacts for baseline/SSIM
+  comparison; this probe itself does not claim same-to-same PASS
+  and never installs anything.
 #>
 [CmdletBinding()]
 param(
@@ -26,26 +28,37 @@ if (-not (Test-Path $InstallerPath)) {
 New-Item -ItemType Directory -Force -Path $ArtifactDirectory | Out-Null
 Add-Type -AssemblyName System.Drawing
 
-$screens = @('welcome', 'features', 'installing', 'update', 'done', 'uninstall')
+$screens = @('welcome', 'features', 'installing', 'update', 'done', 'uninstall', 'update-notification')
+$themes = @('light', 'dark', 'green')
+foreach ($theme in $themes) {
 foreach ($screen in $screens) {
-    $png = Join-Path $ArtifactDirectory "installer-$screen.png"
+    $png = Join-Path $ArtifactDirectory "installer-$theme-$screen.png"
     $proc = Start-Process -FilePath $InstallerPath `
-        -ArgumentList "--screen=$screen", "--screenshot=$png" -Wait -PassThru
+        -ArgumentList "--theme=$theme", "--screen=$screen", "--screenshot=$png" -Wait -PassThru
     if ($proc.ExitCode -ne 0) {
         throw "installer screenshot '$screen' exited $($proc.ExitCode)"
     }
     if (-not (Test-Path $png)) {
         throw "installer screenshot '$screen' was not written"
     }
-    $image = [System.Drawing.Image]::FromFile($png)
+    $bitmap = [System.Drawing.Bitmap]::FromFile($png)
     try {
-        Write-Host "[installer-visual] $screen $($image.Width)x$($image.Height)"
-        if ($image.Width -ne 880 -or $image.Height -ne 620) {
-            throw "installer screenshot '$screen' size $($image.Width)x$($image.Height), want 880x620"
+        Write-Host "[installer-visual] $theme/$screen $($bitmap.Width)x$($bitmap.Height)"
+        if ($bitmap.Width -ne 880 -or $bitmap.Height -ne 620) {
+            throw "installer screenshot '$theme/$screen' size $($bitmap.Width)x$($bitmap.Height), want 880x620"
+        }
+        $samples = @(
+            $bitmap.GetPixel(20, 20).ToArgb(),
+            $bitmap.GetPixel(440, 310).ToArgb(),
+            $bitmap.GetPixel(860, 600).ToArgb()
+        ) | Select-Object -Unique
+        if ($samples.Count -lt 2) {
+            throw "installer screenshot '$theme/$screen' appears blank"
         }
     }
     finally {
-        $image.Dispose()
+        $bitmap.Dispose()
     }
 }
-Write-Host "[installer-visual] PASS: 6/6 reference screens rendered"
+}
+Write-Host "[installer-visual] PASS: 21/21 reference screens rendered (3 themes x 7 screens); baseline SSIM is a separate gate"

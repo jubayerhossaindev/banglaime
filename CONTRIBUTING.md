@@ -27,7 +27,7 @@ Thank you for contributing to **Suborno IME**. All contributions must preserve c
 4. **Tests Required**:
    - Any layout rule change, bug fix, or `ImeEngine` edit must include regression tests in `tests/` and pass `bash scripts/run_tests.sh` (and `ctest` on Windows).
 5. **Truthful Verification**:
-   - Never claim a Windows TSF or Inno Setup test passed unless it was actually executed on a Windows x64 environment.
+   - Never claim a Windows TSF or native installer test passed unless it was actually executed on a Windows x64 environment.
 
 ## Workflow
 
@@ -43,7 +43,7 @@ Thank you for contributing to **Suborno IME**. All contributions must preserve c
 
    ```bat
    scripts\build_windows.bat
-   scripts\build_installer.bat
+   powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1
    ```
 
 5. Document user-visible changes in `CHANGELOG.md`.

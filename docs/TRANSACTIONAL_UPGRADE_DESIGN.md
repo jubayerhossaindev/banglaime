@@ -3,8 +3,8 @@
 
 # Transactional upgrade: current residual and full design
 
-Status: **design + one minimal rollback slice implemented; the upgrade is
-not yet transactional.** Nothing in this document is runtime proof. The
+Status: **native transaction implemented in code; runtime proof still
+owed.** Nothing in this document is runtime proof. The
 static contract is `tests/architecture/upgrade_rollback_contract.cmake`;
 Windows CI and real-PC proof are listed at the end and are still owed.
 
@@ -17,11 +17,10 @@ Windows CI and real-PC proof are listed at the end and are still owed.
   2026-12-25 (real-PC screenshot: "still being used... Setup cannot
   continue" scared the user even though the host was not running) the
   old DLL/host/cleanup binaries are renamed aside to unique
-  `*.delete-<random>` names (`--rename-for-upgrade`), new files take
+  `*.delete-<random>` names, new files take
   the original names, and only the unique names may be queued in
   `PendingFileRenameOperations`. Only Suborno's own tray host is
-  asked to quit, best-effort. `CloseApplications=no`, no automatic
-  reboot.
+  asked to quit, best-effort. No application closing and no automatic reboot.
 - `regsvr32` is only ever passed a canonical path derived from `{app}`
   or the bootstrap DLL embedded in Setup, never a registry value.
 - Per-user state (settings, learned words, captured previous input
@@ -30,39 +29,32 @@ Windows CI and real-PC proof are listed at the end and are still owed.
   provisioning exit code, as today. A rollback claim requires the same
   readback for the restored previous version.
 
-## Current sequence and its failure windows
+## Current native sequence and failure windows
 
-`PrepareToInstall` runs external actions Inno Setup does not log:
-extract bootstraps (preflight), ask only Suborno's own tray host to
-quit (best-effort), unregister the TSF server with the embedded
-bootstrap DLL, then rename the old DLL/host/cleanup binaries aside to
-unique names. Only after
-that does Inno copy files, write registry/icons, finalize the
-uninstaller, and run `CurStepChanged(ssPostInstall)` registration and
-per-user provisioning.
+The asInvoker parent verifies the embedded payload, asks only
+Suborno's own host to quit best-effort, and launches the same
+executable's elevated worker. The worker re-verifies payload, path,
+downgrade state and elevation; extracts payload to a protected
+ProgramData transaction directory; clears stale Suborno pending-file
+entries; unregisters with the verified bootstrap DLL; renames old
+payload/shortcut files aside; copies and hash-verifies new files;
+writes font/shortcuts/association/uninstall entry; registers and
+readback-verifies TSF; then commits by deleting renamed backups.
+The original-user parent then provisions input, arms session
+activation and claims `.sbd` if unclaimed.
 
-Inno Setup's own cancel/failure rollback replays inverse operations
-from its uninstall log. Actions performed by Pascal Script or external
-programs are not in that log, overwritten files are not restored to
-their previous contents, and once the uninstaller is finalized the user
-can no longer cancel and later errors do not roll back. Therefore:
-
-| Window | State after failure/cancel today | Recovery |
+| Window | State after failure | Recovery |
 | --- | --- | --- |
-| Bootstrap extraction fails | Old install intact (preflight runs first) | Retry |
-| Host quit not confirmed | Nothing closed; rename-aside still frees the original names | Continue; no user action |
-| Unregister fails (possibly partly) | Old files present, registration state uncertain | **Now:** previous registration restored + readback-verified on the upgrade path (`RestorePreviousTsfRegistration`); if restore fails, message says so |
-| Rename-aside fails after unregister | Old DLL present but unregistered; typing dead until re-run | **Now:** same restore as above |
-| Cancel/fatal error during file copy, after old binaries renamed aside | Old version gone; Inno rollback removes newly logged files but cannot restore the externally renamed DLL, its registration, or overwritten file contents; mixed/partial install possible | Re-run Setup (repair over partial state) |
-| Registration/provisioning fails in `ssPostInstall` | New files remain, partial registration rolled back, failure reported with non-zero exit; old version already renamed aside | Re-run Setup |
-| Setup killed / power loss after `PrepareToInstall` | Same as cancel during copy, plus no code runs at all | Re-run Setup; no journal exists to detect the interrupted transaction |
+| Payload/path/elevation verification fails | Old install intact | Retry with a valid setup |
+| Unregister fails | Old files present; registration restored where possible | Retry/repair |
+| Rename/copy/registry/register fails before commit | New files removed, backups and registry snapshots restored, previous registration re-registered and readback-checked where possible | Retry |
+| Provisioning fails after machine commit | Files/registration remain for repair; exit 10, no success claim | Re-run Setup |
+| Setup killed / power loss | Renamed backups/transaction may remain; no journal recovery is claimed yet | Re-run Setup; sweep/repair |
+| Locked renamed backup at commit | Unique `.delete-*` leftover remains for later sweep; original names are new and usable | Next setup/uninstall sweep |
 
-The implemented slice closes only the unregister/rename-failure window.
-It deliberately does not rename-and-restore the DLL across the copy
-phase: restoring only the DLL while `Suborno.exe`, the cleanup helper,
-dictionaries and registry entries are new or partial would create a
-mixed-version install whose host/DLL compatibility is unproven, and
-claiming "transactional" for that would be false.
+A durable journal for kill/power-loss recovery remains future work;
+the current code must not be described as crash-transactional until
+that journal and its CI fault-injection legs pass.
 
 ## Why graceful close is disruptive, and the options
 
@@ -96,7 +88,7 @@ in increasing risk order:
 
 ## Full transactional design (not yet implemented)
 
-A real transaction needs a journal, because `DeinitializeSetup` cannot
+Crash recovery needs a journal, because rollback code cannot
 run when Setup is killed or power is lost, and a backup of everything
 Setup will overwrite, not only the DLL.
 
@@ -121,17 +113,17 @@ After bootstrap preflight and application close, before unregistering:
   `InProcServer32`, TSF profile keys, `.sbd` ProgId keys, and the
   uninstall entry version. Per-user provisioning state keeps using the
   existing captured-previous-configuration mechanism.
-- Mark the journal state `prepared`. Only then unregister and let Inno
-  copy the new files. The old DLL is renamed, never deleted, in this
+- Mark the journal state `prepared`. Only then unregister and let the native
+  engine copy the new files. The old DLL is renamed, never deleted, in this
   phase; its backup name must not match the `SubornoIME*.dll` pattern
   the cleanup helper enumerates, and must never be queued for
   restart deletion under the original name.
 
 ### Commit point
 
-The transaction commits only after `ssPostInstall` registration
+The transaction commits only after registration
 readback **and** per-user provisioning both succeed. At commit
-(`CurStepChanged(ssDone)` with the provisioning-success flag set):
+(after provisioning success is also proven):
 delete the backup directory and journal. If backup cleanup fails
 because a renamed file is still mapped, queue only that unique backup
 name for restart deletion and log it; the installed name is never
@@ -139,8 +131,8 @@ queued.
 
 ### Rollback paths
 
-- **Failure/cancel after Phase 0:** `DeinitializeSetup` runs even when
-  Setup exits before installing, so it checks: journal present and
+- **Failure/cancel after Phase 0:** setup exit handling checks:
+  journal present and
   commit flag not set means roll back — unregister the new DLL
   (canonical/bootstrap path only), remove new files listed in the
   manifest, rename/copy backups back, re-register the previous DLL,
@@ -148,10 +140,9 @@ queued.
   plus known profile). Delete the journal only after verified
   restore; if rollback itself fails, keep journal and backup, log
   loudly, and tell the user the next Setup run will recover first.
-  The ordering of Inno's own uninstall-log rollback versus
-  `DeinitializeSetup` must be proven with log markers in CI before
+  Rollback ordering must be proven with log markers in CI before
   this ships; the design must not assume it.
-- **`ssPostInstall` provisioning failure:** commit flag stays unset, so
+- **Provisioning failure:** commit flag stays unset, so
   the same rollback restores the previous version instead of leaving
   new files with dead typing. Per-user state partially changed by
   provisioning points at the same CLSID/profile/LANGID, so it remains
@@ -159,7 +150,7 @@ queued.
   through the existing captured values.
 - **Killed Setup / power loss:** no code runs, so the journal is the
   recovery record. The next Setup run checks for a journal before
-  anything destructive (`InitializeSetup`/`PrepareToInstall`):
+  anything destructive:
   validate every manifest path against an allowlist of canonical
   `{app}` destinations (reject absolute escapes, reparse points, and
   unknown filenames), then either complete the rollback to the old
@@ -177,14 +168,12 @@ queued.
   disruption needs option 2 or 3 above, separately proven.
 - A backup inside `{app}` does not survive disk failure or a user
   deleting the install directory mid-transaction.
-- Downgrade protection, signing, and the user-writable `/DIR=`
+- Downgrade protection, signing, and the user-writable custom install-dir
   residual are separate findings, not solved here.
 
 ## CI legs required before claiming transactional
 
-In the existing Windows installer E2E job (ISCC compile is already
-warning-free-gated there; ISCC is unavailable on the Linux dev host, so
-script changes are BLOCKED locally and proven only in CI):
+In the existing Windows installer E2E job:
 
 1. **Upgrade success:** install previous build, seed exact Bangla
    typing readback, upgrade, assert new typing, registration readback,

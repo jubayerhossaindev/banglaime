@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <cwchar>
 #include <memory>
 #include <optional>
@@ -31,6 +32,17 @@ std::atomic<DWORD> g_typingStyle{0};
 std::atomic<DWORD> g_currentLayout{static_cast<DWORD>(suborno::engine::LayoutId::AvroPhonetic)};
 
 namespace {
+
+// GetProcAddress returns FARPROC; converting it to the real function
+// type through memcpy is the portable spelling (a reinterpret_cast
+// between function types is a -Wcast-function-type error under MinGW).
+template <typename Fn> Fn ResolveProc(HMODULE module, const char *name) noexcept {
+  const FARPROC proc = GetProcAddress(module, name);
+  Fn fn = nullptr;
+  static_assert(sizeof(fn) == sizeof(proc));
+  std::memcpy(&fn, &proc, sizeof(fn));
+  return fn;
+}
 
 // All profile/item GUIDs share one family prefix and differ only in the
 // final byte, so they are minted from that byte instead of being spelled
@@ -455,8 +467,7 @@ bool CapturePreviousInputConfiguration(const std::vector<LayoutOrTipProfile> &pr
 
 std::vector<LayoutOrTipProfile> EnabledLayoutOrTipProfiles(HMODULE inputDll) noexcept {
   using EnumEnabledFn = UINT(WINAPI *)(LPCWSTR, LPCWSTR, LPCWSTR, LayoutOrTipProfile *, UINT);
-  const auto enumEnabled =
-      reinterpret_cast<EnumEnabledFn>(GetProcAddress(inputDll, "EnumEnabledLayoutOrTip"));
+  const auto enumEnabled = ResolveProc<EnumEnabledFn>(inputDll, "EnumEnabledLayoutOrTip");
   if (enumEnabled == nullptr) {
     return {};
   }
@@ -943,10 +954,9 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction, bool forceReinstall) noe
       // PreviousInputConfiguration absent, uninstall restore 1627,
       // TIP left in the language list).
       AttemptPreviousCapture(profiles, verified);
-      const auto installLayoutOrTip =
-          reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
+      const auto installLayoutOrTip = ResolveProc<LayoutOrTipFn>(inputDll, "InstallLayoutOrTip");
       const auto setDefaultLayoutOrTip =
-          reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "SetDefaultLayoutOrTip"));
+          ResolveProc<LayoutOrTipFn>(inputDll, "SetDefaultLayoutOrTip");
       std::array<wchar_t, 64> clsidText{};
       std::array<wchar_t, 64> profileText{};
       std::array<wchar_t, 160> tip{};

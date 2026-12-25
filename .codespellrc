@@ -2,5 +2,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [codespell]
 skip = .git,./build,./build-*,./dist,*tests/upstream_reference/*,*.json,*.mim,*.tsv,LICENSES
-ignore-words-list = consonent,begining,teh,nd,fo,ba,ist,unknwn
+ignore-words-list = bu,consonent,begining,teh,nd,fo,ba,ist,unknwn
 check-filenames = true

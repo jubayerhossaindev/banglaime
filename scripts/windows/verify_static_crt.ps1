@@ -9,7 +9,9 @@ param(
     [string] $DumpBinPath,
 
     [Parameter(Mandatory = $true)]
-    [string] $BinaryDirectory
+    [string] $BinaryDirectory,
+
+    [string[]] $BinaryNames = @('Suborno.exe', 'SubornoIME.dll', 'SubornoTsfCleanup.exe')
 )
 
 Set-StrictMode -Version Latest
@@ -25,10 +27,7 @@ if (-not $dumpBinCommand -and -not (Test-Path -LiteralPath $DumpBinPath -PathTyp
 }
 
 $resolvedBinaryDirectory = (Resolve-Path -LiteralPath $BinaryDirectory).Path
-$shippingBinaries = @(
-    'Suborno.exe',
-    'SubornoIME.dll'
-)
+$shippingBinaries = $BinaryNames
 
 # Match release and debug variants, including version-suffixed CRT DLLs.
 $runtimeImportPattern = '(?i)^\s*(?:MSVCP\d+D?(?:_[A-Z0-9]+)*|VCRUNTIME\d+D?(?:_[A-Z0-9]+)*|CONCRT\d+D?|MSVCR\d+D?|UCRTBASE(?:D)?|(?:API|EXT)-MS-WIN-CRT-[A-Z0-9-]+)\.DLL\s*$'
@@ -92,4 +91,4 @@ foreach ($binaryName in $shippingBinaries) {
     Write-Host "[PASS] $binaryName has no dynamic MSVC/UCRT runtime imports."
 }
 
-Write-Host '[PASS] Suborno.exe and SubornoIME.dll are free of dynamic MSVC CRT imports.'
+Write-Host '[PASS] Checked binaries are free of dynamic MSVC CRT imports.'

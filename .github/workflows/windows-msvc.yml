@@ -17,17 +17,13 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: amd64
-      - name: Install Inno Setup 6
+      - name: Build, test, and package the custom native installer
         shell: pwsh
         run: |
-          choco install innosetup -y --no-progress
-          $innoDir = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6'
-          if (-not (Test-Path (Join-Path $innoDir 'ISCC.exe'))) {
-            throw "Inno Setup compiler not found at $innoDir"
-          }
-          Add-Content -Path $env:GITHUB_PATH -Value $innoDir
-      - name: Build, test, and package the Windows installer
-        run: scripts\build_installer.bat
+          & cmd.exe /c "scripts\build_windows.bat"
+          if ($LASTEXITCODE -ne 0) { throw "Windows build/staging failed." }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\build_installer.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "Custom native installer packaging failed." }
       - name: Verify the installer prerequisite guard
         shell: pwsh
         run: |
@@ -40,10 +36,10 @@ jobs:
       - name: Install, activate every TSF profile, and uninstall
         shell: pwsh
         run: |
-          $installDir = Join-Path $env:RUNNER_TEMP 'Suborno production smoke'
+          $installDir = Join-Path $env:ProgramFiles 'Suborno production smoke'
           $installer = Join-Path $PWD 'dist\installer\Suborno-Setup-x64.exe'
           $logPath = Join-Path $env:RUNNER_TEMP 'suborno-install-smoke.log'
-          $arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=`"$installDir`" /LOG=`"$logPath`""
+          $arguments = "--silent --suppress-message-boxes --install-dir=`"$installDir`" --log=`"$logPath`""
           $install = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
           if ($install.ExitCode -ne 0) {
             throw "Silent installation failed with exit code $($install.ExitCode); see $logPath"
@@ -73,12 +69,12 @@ jobs:
           Write-Host "PASS: single TSF profile registered under Bangla (Bangladesh) 0x0845; legacy profiles absent."
           Write-Host "Active-profile switching is exercised by the interactive Top Bar click-to-typing E2E."
 
-          $uninstaller = Join-Path $installDir 'unins000.exe'
+          $uninstaller = Join-Path $installDir 'SubornoUninstall.exe'
           if (-not (Test-Path -LiteralPath $uninstaller)) {
             throw 'Installer did not create its uninstaller.'
           }
           $uninstall = Start-Process -FilePath $uninstaller `
-            -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+            -ArgumentList '--uninstall --silent --suppress-message-boxes' -Wait -PassThru
           if ($uninstall.ExitCode -ne 0) {
             throw "Silent uninstall failed with exit code $($uninstall.ExitCode)"
           }

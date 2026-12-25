@@ -4,7 +4,7 @@
 * text=auto
 
 # Windows scripts/installer must be CRLF in the working tree on every OS
-# (cmd.exe label/goto handling, PowerShell, Inno Setup), while the
+# (cmd.exe label/goto handling, PowerShell), while the
 # repository keeps storing LF. This matches end_of_line = crlf in
 # .editorconfig, so editorconfig-checker sees CRLF after any checkout.
 *.bat text eol=crlf

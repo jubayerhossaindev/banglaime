@@ -7,7 +7,6 @@
 - **Supported Visual Studio Stable Build Tools** with the C++ workload and a C++23-capable MSVC toolset (the legacy `.vcxproj` separately specifies v145).
 - **Windows SDK 10.0.28000** (or another validated supported SDK), providing Windows, TSF and COM headers/libraries.
 - **CMake 3.25+** and **Ninja**.
-- **Inno Setup 6.x** (ISCC.exe) for building Suborno-Setup-x64.exe
 
 ### MSVC Runtime Policy
 
@@ -27,13 +26,13 @@ build_windows.bat automatically locates MSVC (vcvars64.bat via vswhere.exe if ne
 
 The fresh configure removes any stale CMake cache from an earlier /MD build before producing the static /MT binaries.
 
-### Build Inno Setup Installer (Suborno-Setup-x64.exe)
+### Build full custom native installer (Suborno-Setup-x64.exe)
 
 ~~~bat
-scripts\build_installer.bat
+powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 ~~~
 
-This runs build_windows.bat, compiles installer\windows\suborno_installer.iss with ISCC.exe, outputs dist\installer\Suborno-Setup-x64.exe, and prints its SHA-256 checksum via certutil -hashfile.
+After build_windows.bat stages the payload, Suborno's own suborno_payload_pack appends the checksummed payload archive to SubornoSetup.exe, verifies it with --verify-payload, checks static-CRT imports, outputs dist\installer\Suborno-Setup-x64.exe, and prints its SHA-256. No third-party installer compiler is used.
 
 ### CMake Presets
 
@@ -70,4 +69,4 @@ gcovr --root . --filter 'src/core/' --print-summary
 
 ## 3. Environment Status Note
 
-In a Linux-only container without MSVC, Windows SDK, or ISCC.exe, building Suborno.exe, SubornoIME.dll, and Suborno-Setup-x64.exe is **BLOCKED** until executed on a Windows x64 build host or GitHub Actions windows-latest runner.
+In a Linux-only container without MSVC or Windows SDK, building Suborno.exe, SubornoIME.dll, and Suborno-Setup-x64.exe is **BLOCKED** until executed on a Windows x64 build host or GitHub Actions windows-latest runner.

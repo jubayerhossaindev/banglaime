@@ -164,7 +164,7 @@ HRESULT ChangeCurrentLanguageToSuborno() noexcept;
 // Bangla-mode cross-app mechanism.
 HRESULT ActivateSubornoSessionOnceAtInstall(bool banglaModeEnabled) noexcept;
 // First-run self-provision for the account that actually signs in.
-// Setup normally provisions the original user via ExecAsOriginalUser,
+// Setup normally provisions the original user in the original-user setup phase,
 // but Setup started already elevated ("Run as administrator") has no
 // original user to return to, so that provisioning lands on the admin
 // account. On host startup this checks this user's own evidence: the

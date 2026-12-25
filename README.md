@@ -97,7 +97,7 @@ Final blueprint অনুযায়ী hybrid modular কাঠামো: port
 - `apps/diagnostics/` — native diagnostics।
 - `resources/` — dictionary, layout data, font, icon।
 - `tests/` — unit, differential/golden, architecture ও Windows E2E test।
-- `installer/windows/` — Inno Setup x64 installer।
+- `apps/installer/` — full custom native UI + installer engine, embedded payload, no dependency।
 - `docs/` — architecture, building, layouts, installation, testing, licence compliance।
 
 নিয়ম: শুধু C++23; global hook/driver/background service নয়; Bengali language pack বাধ্যতামূলক নয়; push-এর আগে cross-build, format, lint ও test।
@@ -116,11 +116,11 @@ ctest --preset linux-tests-release --output-on-failure
 
 ### Windows x64
 
-প্রয়োজন: Windows 10/11 x64, Visual Studio Build Tools (MSVC C++23 + Windows SDK), CMake 3.25+, Ninja, Inno Setup 6।
+প্রয়োজন: Windows 10/11 x64, Visual Studio Build Tools (MSVC C++23 + Windows SDK), CMake 3.25+, Ninja।
 
 ```bat
 scripts\build_windows.bat
-scripts\build_installer.bat
+powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 ```
 
 ফল: `Suborno.exe`, TSF DLL (`SubornoIME.dll`) ও `dist\installer\Suborno-Setup-x64.exe`। MSVC runtime statically linked — আলাদা runtime install লাগে না।

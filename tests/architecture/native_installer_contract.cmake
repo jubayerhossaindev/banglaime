@@ -1,80 +1,57 @@
-# SPDX-FileCopyrightText: 2026 Jubayer Hossain
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
 # SPDX-License-Identifier: GPL-3.0-or-later
-#
-# Contract: the custom native installer draws the six reference
-# screens with Direct2D/DirectWrite and drives the Inno engine
-# silently with /NORESTART, so the proven upgrade safety
-# (rename-then-delete, no application closing, no block, no restart)
-# is preserved. Regression guard for the 2026-12-25 PC video: the
-# stock Inno wizard could not match the reference design.
-#
-# Source contract, not runtime proof: the CI screenshot probe
-# (scripts/windows/installer_visual_probe.ps1) plus a real-PC install
-# are the runtime evidence.
-
+# Full custom native installer contract: seven Direct2D/DirectWrite
+# screens, own engine, embedded payload, silent CLI, themes/DPI and
+# keyboard/accessibility paths. Screenshot/CI/PC proof remain separate.
 if(NOT DEFINED SOURCE_ROOT)
   set(SOURCE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../..")
 endif()
-
-file(READ "${SOURCE_ROOT}/apps/installer/main.cpp" installer_text)
-file(READ "${SOURCE_ROOT}/installer/windows/suborno_installer.iss" iss_text)
-
 set(contract_failures "")
-
 function(require_contains text needle label)
   string(FIND "${text}" "${needle}" found_at)
   if(found_at EQUAL -1)
-    set(contract_failures
-        "${contract_failures}\n  - ${label} (missing: ${needle})"
-        PARENT_SCOPE)
+    set(contract_failures "${contract_failures}\n  - ${label} (missing: ${needle})" PARENT_SCOPE)
   endif()
 endfunction()
-
 function(require_absent text needle label)
   string(FIND "${text}" "${needle}" found_at)
   if(NOT found_at EQUAL -1)
-    set(contract_failures
-        "${contract_failures}\n  - ${label} (forbidden: ${needle})"
-        PARENT_SCOPE)
+    set(contract_failures "${contract_failures}\n  - ${label} (found: ${needle})" PARENT_SCOPE)
   endif()
 endfunction()
 
-# Six reference screens, drawn natively.
-foreach(screen Welcome Features Installing Update Done Uninstall)
-  require_contains("${installer_text}" "Screen::${screen}"
-                   "reference screen ${screen}")
+file(READ "${SOURCE_ROOT}/apps/installer/main.cpp" ui_text)
+file(READ "${SOURCE_ROOT}/apps/installer/InstallerEngine.cpp" engine_text)
+file(READ "${SOURCE_ROOT}/apps/installer/PayloadArchive.h" payload_text)
+foreach(screen Welcome Features Installing Update Done Uninstall UpdateNotification)
+  require_contains("${ui_text}" "Screen::${screen}" "screen ${screen}")
 endforeach()
-require_contains("${installer_text}" "D2D1CreateFactory" "Direct2D rendering")
-require_contains("${installer_text}" "DWriteCreateFactory"
-                 "DirectWrite Bengali shaping")
-require_contains("${installer_text}" "Nirmala UI"
-                 "Bengali shaping font (Welcome heading garble fix)")
-require_contains("${installer_text}" "--screenshot="
-                 "visual-regression screenshot mode")
-
-# Reference copy, actual version (never the mockup's 2.0).
-require_contains("${installer_text}" "শুরু করুন" "welcome primary button")
-require_contains("${installer_text}" "সহজ টাইপিং" "feature card 1")
-require_contains("${installer_text}" "স্মার্ট সাজেশন" "feature card 2")
-require_contains("${installer_text}" "সব অ্যাপে চলে" "feature card 3")
-require_contains("${installer_text}" "পুনরায় চালু করার প্রয়োজন নেই"
-                 "update no-restart copy")
-require_contains("${installer_text}" "বাংলা লেখা শুরু করুন" "done primary button")
-require_contains("${installer_text}" "আমার সেটিংস ও ব্যক্তিগত শব্দভাণ্ডার মুছে ফেলুন"
-                 "uninstall delete-data checkbox")
-require_absent("${installer_text}" "২.০" "mockup version must not ship")
-require_absent("${installer_text}" "Ctrl+Alt+B" "shortcut not shown to users")
-
-# Engine safety: silent Inno, never restart, calm failure.
-require_contains("${installer_text}" "/VERYSILENT" "silent engine")
-require_contains("${installer_text}" "/NORESTART" "no forced restart")
-require_contains("${installer_text}" "/DELETEALLDATA=1"
-                 "uninstall delete-all only on checkbox")
-require_contains("${iss_text}" "AlwaysRestart=no" "Inno never restarts")
-require_contains("${iss_text}" "RenameInstalledBinariesForUpgrade"
-                 "rename-then-delete upgrade")
-
-if(contract_failures)
-  message(FATAL_ERROR "native installer contract failed:${contract_failures}")
+foreach(needle IN ITEMS
+    "D2D1CreateFactory" "DWriteCreateFactory" "Nirmala UI" "--screenshot="
+    "শুরু করুন" "সহজ টাইপিং" "স্মার্ট সাজেশন" "সব অ্যাপে চলে"
+    "পুনরায় চালু করার প্রয়োজন নেই" "বাংলা লেখা শুরু করুন"
+    "আমার সেটিংস ও ব্যক্তিগত শব্দভাণ্ডার মুছে ফেলুন"
+    "ডেস্কটপে সুবর্ণের আইকন রাখুন" "নতুন আপডেট এসেছে"
+    "--silent" "--install-dir=" "--log=" "--delete-all-data"
+    "--verify-payload" "--elevated-worker" "WM_DPICHANGED"
+    "VK_TAB" "applyTheme" "WM_CLOSE" "desktopIconChanged"
+    "bengaliVersion" "SetDefaultDllDirectories")
+  require_contains("${ui_text}" "${needle}" "native UI/CLI must keep ${needle}")
+endforeach()
+require_absent("${ui_text}" "২.০" "mockup version must not ship")
+require_absent("${ui_text}" "Ctrl+Alt+B" "shortcut not shown to users")
+foreach(needle IN ITEMS
+    "RunElevatedWorker" "MachineInstall" "MachineUninstall"
+    "VerifyTsfRegistration" "WriteUninstallEntry" "RenameAside"
+    "ClearStalePendingOperations" "--provision-input"
+    "--claim-sbd-association-if-unclaimed" "--restore-default-input"
+    "--restore-indicator" "--delete-user-data" "previousRegisteredDll"
+    "Rollback hash verification failed" "Uninstall incomplete")
+  require_contains("${engine_text}" "${needle}" "native engine must keep ${needle}")
+endforeach()
+require_contains("${payload_text}" "SUBORNO-PAYLOAD" "embedded payload format")
+require_contains("${payload_text}" "Sha256" "payload checksum")
+if(NOT contract_failures STREQUAL "")
+  message(FATAL_ERROR "native installer contract broken:${contract_failures}")
 endif()
 message(STATUS "native installer contract: PASS")

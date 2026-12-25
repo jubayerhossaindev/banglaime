@@ -153,10 +153,8 @@ HRESULT ProfileIsRegistered(LANGID languageId, REFGUID profileGuid, bool *isRegi
   }
 
   wchar_t languageIdText[11]{};
-  const int languageIdLength = std::swprintf(languageIdText, std::size(languageIdText), L"0x%08X",
-                                             static_cast<unsigned int>(languageId));
-  if (languageIdLength < 0 ||
-      static_cast<std::size_t>(languageIdLength) >= std::size(languageIdText)) {
+  if (FAILED(StringCchPrintfW(languageIdText, std::size(languageIdText), L"0x%08X",
+                              static_cast<unsigned int>(languageId)))) {
     return E_FAIL;
   }
 

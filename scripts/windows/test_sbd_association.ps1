@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Suborno IME Authors
 #
 # Local logic test for the .sbd file association decision mirrored
-# in installer/windows/suborno_installer.iss
-# (ShouldClaimSbdExtension / RemoveSbdAssociationIfOurs).
+# in apps/installer/InstallerEngine.cpp and the cleanup helper
+# (--claim-sbd-association-if-unclaimed / --remove-sbd-association-if-ours).
 #
 # .sbd is shared with unrelated software (Thunderbird mail folders,
 # DNASTAR SeqBuilder, Superbase, discontinued Microsoft Office
@@ -13,8 +13,8 @@
 # always registered, which only adds an "Open with" choice.
 #
 # Pure decision logic: runs anywhere pwsh runs, no registry access.
-# The installer script itself is also checked for the association
-# entries so the mirror cannot silently drift.
+# The native engine and cleanup helper are also checked for the
+# association entries so the mirror cannot silently drift.
 
 $ErrorActionPreference = 'Stop'
 $script:OurProgId = 'Suborno.BinaryDictionary'
@@ -62,33 +62,33 @@ Assert-Decision 'uninstall-removes-ours' (Get-SbdUninstallDecision $script:OurPr
 Assert-Decision 'uninstall-keeps-other' (Get-SbdUninstallDecision 'Thunderbird.SBD') $false
 Assert-Decision 'uninstall-keeps-unclaimed' (Get-SbdUninstallDecision '') $false
 
-# Installer mirror: the .iss must carry the same contract.
-$issPath = Join-Path $PSScriptRoot '..\..\installer\windows\suborno_installer.iss'
-$iss = Get-Content -LiteralPath $issPath -Raw
+# Native mirror: engine registers the ProgId/OpenWith choice; the
+# original-user cleanup helper owns claim/remove decisions.
+$enginePath = Join-Path $PSScriptRoot '..\..\apps\installer\InstallerEngine.cpp'
+$engine = Get-Content -LiteralPath $enginePath -Raw
 foreach ($required in @(
         'Suborno.BinaryDictionary',
         'Suborno Binary Dictionary',
         'DefaultIcon',
         '--verify-dictionary',
         'OpenWithProgids',
-        'ShouldClaimSbdExtension',
-        'RemoveSbdAssociationIfOurs',
-        'ChangesAssociations=yes')) {
-    if ($iss -notmatch [regex]::Escape($required)) {
+        'SHChangeNotify',
+        '--claim-sbd-association-if-unclaimed',
+        '--remove-sbd-association-if-ours')) {
+    if ($engine -notmatch [regex]::Escape($required)) {
         Write-Host "FAIL installer-missing $required"
         $failures++
     } else {
         Write-Host "PASS installer-has $required"
     }
 }
-# The .sbd default entry must be guarded by the claim check, never
-# written unconditionally.
-if ($iss -match 'Subkey: "\.sbd";[^
-]*Check: ShouldClaimSbdExtension') {
-    Write-Host 'PASS installer-claim-guarded'
-} else {
+# The machine phase must never write the .sbd default directly; only
+# the original-user claim helper may do that after its checks.
+if ($engine -match 'WriteRegistryString\(HKEY_LOCAL_MACHINE,\s*std::wstring\(kClassesRoot\) \+ L"\.sbd"') {
     Write-Host 'FAIL installer-claim-guarded'
     $failures++
+} else {
+    Write-Host 'PASS installer-claim-guarded'
 }
 
 if ($failures -gt 0) {

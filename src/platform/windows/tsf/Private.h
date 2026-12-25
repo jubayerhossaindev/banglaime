@@ -17,6 +17,7 @@
 
 #include <combaseapi.h>
 #include <ctffunc.h>
+#include <ctfutb.h>
 #include <intsafe.h>
 #include <msctf.h>
 #include <ole2.h>

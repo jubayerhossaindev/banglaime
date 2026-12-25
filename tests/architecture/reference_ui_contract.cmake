@@ -17,7 +17,7 @@ if(NOT DEFINED SOURCE_ROOT)
   set(SOURCE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../..")
 endif()
 
-file(READ "${SOURCE_ROOT}/installer/windows/suborno_installer.iss" installer_text)
+file(READ "${SOURCE_ROOT}/apps/installer/main.cpp" installer_text)
 file(READ "${SOURCE_ROOT}/apps/desktop/SettingsWindow.cpp" settings_text)
 file(READ "${SOURCE_ROOT}/apps/desktop/WelcomeWindow.cpp" welcome_text)
 file(READ "${SOURCE_ROOT}/apps/desktop/AboutWindow.cpp" about_text)
@@ -46,59 +46,39 @@ function(require_not_contains text needle label)
   endif()
 endfunction()
 
-# Installer reference drawing: rounded cards, pill buttons forwarding
-# to Inno's own buttons, installing checklist, uninstall checkbox.
+# Installer reference drawing: rounded cards, pill buttons, installing
+# checklist, desktop/delete-all checkboxes and update notification.
 foreach(needle IN ITEMS
-    "CreateRoundRectRgn"
-    "MakePill"
-    "PillNextClick"
-    "WizardForm.NextButton.OnClick"
-    "CurInstallProgressChanged"
+    "fillRounded"
+    "drawButtons"
+    "drawCheck"
+    "drawFlowers"
+    "drawKeyboardBackdrop"
     "প্রোগ্রাম ফাইল কপি হচ্ছে"
     "বাংলা অভিধান যোগ হচ্ছে"
     "কেন সুবর্ণ বেছে নেবেন"
     "সহজ টাইপিং"
     "স্মার্ট সাজেশন"
     "সব অ্যাপে চলে"
-    "UninstallDeleteCheck"
+    "ডেস্কটপে সুবর্ণের আইকন রাখুন"
     "আমার সেটিংস ও ব্যক্তিগত শব্দভাণ্ডার মুছে ফেলুন"
-    "UninstallDeleteCheck.Checked := False"
-    "UninstallCancelledByUser"
-    "AlwaysRestart=no"
-    "CloseApplications=no"
-    "MakeIconCircle"
-    "MakeCardShadow"
-    "DesktopIconWanted"
-    "DisableReadyPage=yes"
-    "LicenseAccepted=আমি শর্ত মেনে নিচ্ছি"
-    "InstallPercentLabel"
-    "আমার  ✓"
-    "সংস্করণ {#MyAppVersion}"
-    "$4E6A00"
-    "$2828C6"
-    "MakeConfettiPiece"
-    "ParentBackground := False"
-    "$E3E3FB")
+    "bool deleteData = false"
+    "bool desktopIcon = false"
+    "নতুন আপডেট এসেছে"
+    "এখন আপডেট করুন"
+    "পুনরায় চালু করার প্রয়োজন নেই"
+    "আমার"
+    "সংস্করণ"
+    "confetti"
+    "applyTheme"
+    "WM_DPICHANGED")
   require_contains("${installer_text}" "${needle}"
                    "installer reference UI must keep ${needle}")
 endforeach()
-
-# Inno's TNewStaticText has no Transparent property (ISCC: Unknown
-# identifier 'TRANSPARENT', CI run 51782225861 line 392); labels on
-# pill/card panels must paint the panel colour instead.
-require_not_contains("${installer_text}" ".Transparent"
-                     "TNewStaticText has no Transparent property in Inno")
-require_contains("${installer_text}" "LabelOut.Color := BgColor"
-                 "pill label must paint the pill colour")
-require_contains("${installer_text}" "PillNextLabel.Color := PillNext.Color"
-                 "pill label colour must follow enabled/disabled sync")
-# TSetupForm has no ModalResult in Inno scripting either (only
-# TButton does; ISCC run 51792947523 line 1598): the uninstall form
-# closes via a confirmed flag + Close, X-button means cancel.
-require_not_contains("${installer_text}" "UninstallForm.ModalResult"
-                     "TSetupForm has no ModalResult property in Inno")
-require_contains("${installer_text}" "UninstallConfirmed := True"
-                 "uninstall OK must set the confirmed flag")
+require_not_contains("${installer_text}" "২.০"
+                     "mockup version must not ship")
+require_not_contains("${installer_text}" "Ctrl+Alt+B"
+                     "shortcut must not be shown in installer")
 
 # Settings: both merge sides survive, labels in easy Bangla, no
 # repository link on the help surface.
@@ -142,29 +122,6 @@ foreach(needle IN ITEMS
 endforeach()
 require_not_contains("${settings_text}" " candidates"
                      "settings candidate count must not be English")
-# Inno TColor is $BBGGRR: the CSS-order literals render olive/blue.
-# Every asymmetric palette color is pinned, not just the brand pair:
-# pale pink #FBE3E3 in CSS order rendered pale blue, and the pale
-# greens/dark text were all slightly wrong hues.
-foreach(css_literal IN ITEMS
-    "$006A4E" "$C62828" "$ECF6E9" "$DFF2E2" "$FBE3E3" "$20301C"
-    "$E8EDE6" "$E4EAE2" "$B8C4BA" "$1B9E4B" "$0B7A43")
-  require_not_contains("${installer_text}" "${css_literal}"
-                       "${css_literal} is CSS #RRGGBB order; Inno wants $BBGGRR")
-endforeach()
-# Inno's preprocessor reads a line starting with #hex as a directive
-# even inside a Pascal comment (CI 51791462676: line 692, "Unknown
-# preprocessor directive"). Palette comments must not lead with #.
-string(REGEX MATCH "\n[ \t]*#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]"
-       leading_hash_hex "${installer_text}")
-if(leading_hash_hex)
-  set(contract_failures
-      "${contract_failures}\n  - line starting with #hex is an Inno preprocessor directive, even in a comment")
-endif()
-require_not_contains("${installer_text}" ".ModalResult"
-                     "TSetupForm has no ModalResult property in Inno Setup")
-require_not_contains("${installer_text}" ".Transparent"
-                     "TNewStaticText has no Transparent property in Inno Setup")
 require_not_contains("${settings_text}" "github.com"
                      "settings help must not link to GitHub")
 

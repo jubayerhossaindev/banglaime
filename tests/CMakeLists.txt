@@ -136,6 +136,8 @@ add_executable(
   unit/theme/test_theme_contrast.cpp
   unit/candidate/test_candidate_animation.cpp
   unit/update/test_update_info.cpp
+  unit/installer/test_payload_archive.cpp
+  "${CMAKE_SOURCE_DIR}/apps/installer/PayloadArchive.cpp"
   unit/com/test_com_ptr.cpp
   unit/com/test_com_boundary.cpp
   unit/phonetic/test_suggestion_engine.cpp
@@ -150,7 +152,8 @@ target_include_directories(
           # Suborno's own test support headers (e.g. the autocorrect stub the
           # remaining reference headers include by bare file name).
           "${CMAKE_CURRENT_SOURCE_DIR}/support"
-          "${CMAKE_SOURCE_DIR}/src/platform/windows")
+          "${CMAKE_SOURCE_DIR}/src/platform/windows"
+          "${CMAKE_SOURCE_DIR}/apps/installer")
 # Reference-oracle headers (tests/upstream_reference/) are pinned upstream
 # copies, not Suborno code: expose them as SYSTEM includes so clang-tidy
 # (SystemHeaders off) and compiler warnings skip them, matching the
@@ -267,6 +270,10 @@ add_test(NAME native_installer_contract
 add_test(NAME reference_ui_contract
          COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/architecture/reference_ui_contract.cmake")
+
+add_test(NAME custom_native_no_dependency_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/custom_native_no_dependency_contract.cmake")
 
 if(SUBORNO_BUILD_FUZZERS)
   file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/fuzz_corpus/"

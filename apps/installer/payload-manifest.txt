@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Jubayer Hossain
+# SPDX-License-Identifier: GPL-3.0-or-later
+# source-relative-to-staging<TAB>destination-relative-to-install-dir
+# Test-only staging helpers are deliberately absent.
+Suborno.exe	Suborno.exe
+SubornoIME.dll	SubornoIME.dll
+SubornoTsfCleanup.exe	SubornoTsfCleanup.exe
+LICENSE	LICENSE
+docs/KEYBOARD_LAYOUTS.md	docs/KEYBOARD_LAYOUTS.md
+docs/LICENSE_COMPLIANCE.md	docs/LICENSE_COMPLIANCE.md
+assets/dictionaries/autocorrect.sbd	assets/dictionaries/autocorrect.sbd
+assets/suggestion/lexicon.pack	assets/suggestion/lexicon.pack
+assets/suggestion/nextword.tsv	assets/suggestion/nextword.tsv
+assets/suggestion/provenance.json	assets/suggestion/provenance.json
+assets/layouts/bn-khipro.mim	assets/layouts/bn-khipro.mim
+assets/fonts/NotoSansBengali.ttf	assets/fonts/NotoSansBengali.ttf
+assets/fonts/OFL.txt	licenses/NotoSansBengali-OFL.txt
+assets/icons/*.ico	assets/icons/

@@ -1,105 +1,60 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-# Installer custom UI — proof, design choice, remaining differences
+# Full custom native installer — UI and engine
 
-Reference: six screens (welcome, features, installing 72%, update,
-finished amar→আমার, uninstall) plus same-style update notification.
-Goal: 100% same-to-same look without breaking installer safety
-(no upgrade block, no restart, no closing apps, rename-then-delete,
-settings/learned words kept, uninstall restore, correct-UAC user).
+Owner decision (2026-12-26): the installer is **full custom native
+with no dependency**. A custom window driving a silent third-party
+engine is not accepted.
 
-## Options considered (evidence first)
+## What ships
 
-| Option | Verdict | Why |
-|---|---|---|
-| A. Full custom native installer replacing Inno | **Rejected** | Must reimplement file copy, registry, uninstall registration, upgrade rename-then-delete, rollback, pending-rename queue, original-user provisioning. Every safety property above would be new unproven code. |
-| B. Custom native front-end driving Inno silently (`/VERYSILENT`) | **Rejected** | Silent Inno gives an external process no progress callback and no cancel confirmation; killing it mid-install loses rollback and can leave a half-registered TSF profile. Double UAC risk (front-end + Setup). Error dialogs become invisible. The reference installing screen (live %, checklist) cannot be truthful this way. |
-| C. Inno engine + custom-drawn controls inside the wizard (chosen) | **Chosen** | Page flow, cancel confirmation, silent mode, upgrade/uninstall logic stay Inno's own proven paths. Drawing uses only documented Pascal Script classes (`TPanel`, `TLabel`, `TNewCheckBox`, `CreateCustomPage`) plus Win32 window regions (`CreateRoundRectRgn`) and documented progress-bar messages (`PBM_SETBARCOLOR`/`PBM_SETBKCOLOR`). Pill buttons forward clicks to Inno's hidden standard buttons. |
+- One `Suborno-Setup-x64.exe`.
+- Custom Win32 + Direct2D + DirectWrite UI in `apps/installer/main.cpp`:
+  Welcome, Features, Installing, Update, Done, Uninstall, and the
+  same-style update-notification screen.
+- Suborno's own C++23 installer engine in
+  `apps/installer/InstallerEngine.cpp`.
+- Embedded payload archive in the same executable, with manifest,
+  sizes and SHA-256 per file plus a whole-archive hash. Corrupt or
+  truncated payloads fail closed.
+- Static MSVC CRT; no VC redistributable and no third-party installer,
+  UI, archive or runtime dependency. Windows system Win32, Direct2D,
+  DirectWrite, COM, registry and shell APIs only.
+- The setup starts `asInvoker` for the custom UI and original-user
+  provisioning/cleanup. Machine work runs in the same executable's
+  elevated worker mode after UAC.
+- Installed uninstaller is the same native program copied as
+  `SubornoUninstall.exe`.
 
-## Proven Inno limits (official docs / changelog)
+## Safety contract
 
-- `TNewStaticText` has `Color` but **no `Transparent`** property
-  (Support Classes Reference). Using it broke CI run 51782225861
-  (`Unknown identifier 'TRANSPARENT'`, line 392). Fixed by setting
-  label `Color` to the parent background; a contract test now
-  forbids `.Transparent` in the script.
-- `TNewStaticText.Alignment` was only added in **Inno Setup 6.7.1**
-  (2026-02-17, official revision history). CI caches its Inno
-  install, so the script must not depend on it: centred labels use
-  `TLabel`, whose `Alignment` is documented in every Inno 6.
-- No custom window chrome, no card shadow property, no animation
-  timer inside Setup: shadows are offset grey panels, the installing
-  spinner cycles on `CurInstallProgressChanged` callbacks, and the
-  standard Windows title bar remains.
-- Wizard images are fixed-size bitmaps (164×314 / 55×55, 2x variants);
-  the welcome hero is that banner plus drawn pill/labels, not a
-  full-bleed photographic hero.
+- Fresh install defaults to 64-bit Program Files. User-writable,
+  UNC/device, reparse-ancestor and non-admin-writable ACL install paths
+  are refused; the shipped binary has no unsafe-path override.
+- Upgrade never closes user applications, blocks on a mapped DLL,
+  shows a scary close-apps message, or demands restart.
+- Old payload files are renamed aside to unique `.delete-*` names;
+  new files are copied and hash-verified; TSF registration is read
+  back before commit. Failure rolls back files, registry snapshots
+  and the previous registration where possible.
+- Settings and learned words survive upgrade and default uninstall.
+  Delete-all is an unchecked checkbox / explicit silent flag.
+- TSF profile is the single `0x0845` profile; stale `0x0409` and
+  legacy per-layout profiles are removed.
+- Original-user provisioning, `.sbd` claim/removal, autostart removal,
+  indicator restore and delete-all run in the original-user parent,
+  not in the elevated worker's account.
+- Progress comes from real engine phases, never a fake timer.
 
-## What now matches the reference
+## UI proof status
 
-1. Welcome: red-green banner, স logo, slogan, version pill
-   (সংস্করণ • Windows 10/11), বাতিল করুন / শুরু করুন pill buttons.
-2. Features: three white rounded cards with soft shadow and coloured
-   icon circles (⌨ সহজ টাইপিং, ✨ স্মার্ট সাজেশন, ▣ সব অ্যাপে চলে),
-   হালকা ও দ্রুত footer, desktop-icon checkbox (replaces the old
-   English additional-tasks page).
-3. Installing: স logo circle, centred ইনস্টল হচ্ছে… title, rounded
-   green progress gauge, percent row (ইনস্টল হচ্ছে • N% / ফাইল কপি
-   হচ্ছে…), checklist card with spinner→✓ steps.
-4. Update: স logo, আপডেটেড card (same-version text when already
-   latest), পুনরায় চালু করার প্রয়োজন নেই card.
-5. Finished: green ✓ circle, amar → আমার card, বাংলা লেখা শুরু করুন
-   pill; post-install checkboxes remain below the card.
-6. Uninstall: স logo, সুবর্ণ মুছে ফেলবেন?, trash icon circle,
-   delete-all checkbox **unchecked by default**, ♥ reinstall line,
-   pill বাতিল করুন / আনইনস্টল করুন; cancel removes nothing.
-7. No Ready page and no additional-tasks page (reference flow).
-   License page labels/radios are Bangla; the GPL legal text itself
-   stays English (it is the licence, not UI copy).
+The seven screens render through `--screen=<name> --screenshot=<path>`
+for visual regression. Light/Dark/Green palettes, Per-Monitor V2 DPI
+scaling, keyboard Tab/Enter/Space, desktop-icon checkbox and
+delete-all checkbox are implemented in the native window.
 
-## Remaining differences (honest list, not 100%)
-
-- Standard Windows title bar and Inno header band remain; reference
-  shows a borderless-feeling window with centred titles only.
-- Welcome hero is the fixed wizard bitmap (স logo, slogan, Bangla
-  keyboard rows, falling letters), not full-bleed; the reference
-  flower is baked into both banner scales on the right side
-  (`scripts/draw_installer_flower.py`, deterministic/idempotent).
-  Two falling letters still overlap the সুবর্ণ wordmark. No
-  falling-letter animation inside Setup.
-- Inno `TColor` literals are `$BBGGRR`, not CSS `#RRGGBB` (official
-  Inno docs: color values are `$bbggrr`): brand green `#006A4E` is
-  `$4E6A00`, brand red `#C62828` is `$2828C6`, pale pink `#FBE3E3`
-  is `$E3E3FB`, and every other asymmetric palette literal was
-  converted the same way. The CSS-order literals rendered olive
-  headings, a blue sparkle icon and a blue-tinted pink card; fixed
-  and pinned by the contract test, which now forbids every
-  CSS-order palette literal.
-- Colored panels need `ParentBackground := False`: without it Inno
-  themes make `TPanel` transparent and its `Color` never shows (CI
-  screenshot 51793496362: the green Next pill rendered white with
-  white text). Pill order follows the reference: Cancel left,
-  Back middle, Next/Start rightmost.
-- Card shadows are flat offset panels, not blurred shadows.
-- Icon glyphs (⌨ ✨ ▣ 🗑) depend on Segoe UI Symbol on the target PC;
-  CI screenshots are the evidence, a real-PC look is still required.
-- Pill buttons are mouse targets forwarding to hidden Inno buttons;
-  they are not separate keyboard-focusable/accessible controls.
-- Installing screen cannot show the reference's centred disabled
-  cancel pill; Inno's cancel stays in the button row (cancel during
-  install must keep Inno's confirmation semantics).
-- Confetti on the finished screen is drawn as static rounded
-  panels around the check circle (brand red/green, yellow, pink,
-  teal, orange); it does not fall/animate -- Inno has no animation
-  timer inside Setup and none is faked with threads.
-
-## Evidence gates
-
-- `reference_ui_contract` CTest: needles above + `.Transparent`
-  forbidden + `CloseApplications=no` / `AlwaysRestart=no` pinned.
-- CI screenshot step captures welcome, features and license pages as
-  artifacts (Setup closed without installing).
-- Locked-DLL upgrade leg (`test_installer_upgrade_locked_dll.ps1`)
-  and the full desktop E2E workflow must pass on the exact head;
-  branch pushes do not trigger the main E2E workflow (push triggers
-  are main/master + PR + manual dispatch), so it is run explicitly
-  with `workflow_dispatch` on the exact head.
+The visual probe renders seven screens in Light/Dark/Green from the
+packed setup and asserts size/non-blank output. That is artifact proof,
+not baseline SSIM proof. Screenshot baseline/diff, CI
+install/upgrade/uninstall, exact typing, and real-PC proof are separate
+gates. Same-to-same is **not** claimed until the approved baseline diff
+and PC evidence pass.

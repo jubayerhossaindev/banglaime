@@ -724,7 +724,7 @@ private:
       }
     }
     const std::wstring path = suborno::tsf::GetModuleDirectory(hInst_) + L"\\update-manifest.txt";
-    std::ifstream in(path);
+    std::ifstream in(path.c_str());
     if (!in)
       return;
     std::ostringstream ss;
@@ -1797,7 +1797,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
   }
 
   if (cmdLine == L"--provision-input") {
-    // Installer provisioning, run by Inno Setup with runasoriginaluser
+    // Installer provisioning, run by the native setup in the original-user context
     // even for silent installs (no skipifsilent/postinstall barrier):
     // in the original user's context, enable the profile, always
     // InstallLayoutOrTip + SetDefaultLayoutOrTip, switch the current

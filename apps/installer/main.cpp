@@ -1,27 +1,25 @@
 // SPDX-FileCopyrightText: 2026 Jubayer Hossain
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Suborno native installer window (Win32 + Direct2D + DirectWrite).
-//
-// Why this exists: the reference installer design (hero flowers and
-// keyboard, feature cards, pill progress with a tick checklist,
-// amar -> আমার finish, confetti) cannot be drawn with Inno Setup's
-// stock VCL wizard controls; the PC video of 2026-12-25 proved the
-// themed wizard still looked like a default installer. This window
-// draws the six reference screens itself and drives the proven Inno
-// engine silently, so the upgrade safety contract stays exactly
-// where it was proven: rename-then-delete of the mapped TSF DLL, no
-// application closing, no block, no restart (AlwaysRestart=no in
-// installer/windows/suborno_installer.iss, locked-DLL upgrade E2E).
+// Suborno full custom native installer window (Win32 + Direct2D +
+// DirectWrite). The same executable contains the embedded payload and
+// the native install/upgrade/uninstall engine in InstallerEngine.cpp;
+// there is no sibling or third-party installer engine.
 //
 // Modes:
-//   (default)            install flow: welcome -> features ->
-//                        installing -> update -> done
-//   --uninstall          uninstall screen, drives unins000.exe
-//   --engine=<path>      Inno engine exe (default: sibling
-//                        Suborno-Setup-engine.exe)
-//   --screen=<name>      open on one screen (visual regression)
-//   --screenshot=<path>  render that screen to PNG and exit
+//   (default)              install flow: welcome -> features ->
+//                          installing -> update -> done
+//   --uninstall            uninstall screen
+//   --silent               no window; documented CI/deployment mode
+//   --install-dir=<path>   custom install directory
+//   --log=<path>           setup log path
+//   --desktop-icon         create the optional desktop shortcut
+//   --delete-all-data      uninstall settings/learned words too
+//   --verify-payload       verify embedded payload and exit
+//   --screen=<name>        open one screen (visual regression)
+//   --screenshot=<path>    render that screen to PNG and exit
+// Legacy silent spellings are accepted by this own parser for CI
+// compatibility; they do not invoke any external installer.
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -31,15 +29,19 @@
 #endif
 #include <windows.h>
 
+#include "InstallerEngine.h"
+
 #include <d2d1.h>
 #include <dwrite.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <wincodec.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <thread>
 #include <utility>
@@ -49,11 +51,21 @@ namespace {
 
 constexpr float kWidth = 880.0F;
 constexpr float kHeight = 620.0F;
-constexpr wchar_t kVersion[] = L"১.০.৮";
+std::wstring bengaliVersion() {
+  std::wstring result;
+  for (const wchar_t ch : std::wstring(suborno::installer::kProductVersion)) {
+    if (ch >= L'0' && ch <= L'9') {
+      result.push_back(static_cast<wchar_t>(0x09E6 + (ch - L'0')));
+    } else {
+      result.push_back(ch);
+    }
+  }
+  return result;
+}
 constexpr UINT kMsgProgress = WM_APP + 1;
 constexpr UINT kMsgFinished = WM_APP + 2;
 
-enum class Screen { Welcome, Features, Installing, Update, Done, Uninstall };
+enum class Screen { Welcome, Features, Installing, Update, Done, Uninstall, UpdateNotification };
 
 struct Color {
   float r;
@@ -71,16 +83,18 @@ constexpr Color rgb(std::uint32_t hex, float alpha = 1.0F) {
           static_cast<float>(hex & 0xFFU) / 255.0F, alpha};
 }
 
-constexpr Color kGreen = rgb(0x0B7A43);
-constexpr Color kGreenBright = rgb(0x16A34A);
-constexpr Color kGreenSoft = rgb(0xE7F6EC);
-constexpr Color kRed = rgb(0xC62828);
-constexpr Color kPink = rgb(0xF8BBD0);
-constexpr Color kInk = rgb(0x1F2937);
-constexpr Color kMuted = rgb(0x5B6B5E);
-constexpr Color kCard = rgb(0xFFFFFF);
-constexpr Color kBorder = rgb(0xD7E8DC);
-constexpr Color kTrack = rgb(0xE3EDE5);
+Color kGreen = rgb(0x0B7A43);
+Color kGreenBright = rgb(0x16A34A);
+Color kGreenSoft = rgb(0xE7F6EC);
+Color kRed = rgb(0xC62828);
+Color kPink = rgb(0xF8BBD0);
+Color kInk = rgb(0x1F2937);
+Color kMuted = rgb(0x5B6B5E);
+Color kCard = rgb(0xFFFFFF);
+Color kBorder = rgb(0xD7E8DC);
+Color kTrack = rgb(0xE3EDE5);
+Color kBackground = rgb(0xF7FBF7);
+Color kOnAccent = rgb(0xFFFFFF);
 
 template <typename T> struct ComPtr {
   T *ptr = nullptr;
@@ -132,11 +146,16 @@ struct App {
   Screen screen = Screen::Welcome;
   bool uninstallMode = false;
   bool deleteData = false;
+  bool desktopIcon = false;
+  bool desktopIconChanged = false;
   bool installing = false;
   bool failed = false;
   int progress = 0; // 0..100, from the engine log, never fake-complete
-  std::wstring enginePath;
+  suborno::installer::Options options;
   std::wstring statusLine;
+  std::wstring errorMessage;
+  float scale = 1.0F;
+  int exitCode = 0;
   std::vector<Button> buttons;
   int hoverId = -1;
   int focusId = -1;
@@ -147,26 +166,38 @@ struct App {
 
 App g_app;
 
-std::wstring exeDirectory() {
-  std::array<wchar_t, MAX_PATH> buffer{};
-  const DWORD length =
-      GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-  std::wstring path(buffer.data(), length);
-  const std::size_t slash = path.find_last_of(L"\\/");
-  return slash == std::wstring::npos ? std::wstring{} : path.substr(0, slash + 1);
+std::wstring installedDirectory() {
+  return suborno::installer::RecordedInstallDirectory();
 }
 
-std::wstring installedDirectory() {
-  // Inno records InstallLocation under its uninstall key.
-  const wchar_t *key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
-                       L"{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1";
-  std::array<wchar_t, MAX_PATH> buffer{};
-  DWORD bytes = static_cast<DWORD>(buffer.size() * sizeof(wchar_t));
-  if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"InstallLocation", RRF_RT_REG_SZ, nullptr,
-                   buffer.data(), &bytes) == ERROR_SUCCESS) {
-    return buffer.data();
+void applyTheme(const std::wstring &theme) {
+  if (theme == L"dark") {
+    kGreen = rgb(0x2FBF71);
+    kGreenBright = rgb(0x2FBF71);
+    kGreenSoft = rgb(0x18211C);
+    kRed = rgb(0xFF6B6B);
+    kPink = rgb(0x5A2A35);
+    kInk = rgb(0xF2F7F3);
+    kMuted = rgb(0xA9BDB0);
+    kCard = rgb(0x18211C);
+    kBorder = rgb(0x334139);
+    kTrack = rgb(0x26332C);
+    kBackground = rgb(0x101613);
+    kOnAccent = rgb(0x06281A);
+  } else if (theme == L"green") {
+    kGreen = rgb(0x35D07F);
+    kGreenBright = rgb(0x35D07F);
+    kGreenSoft = rgb(0x0B5A3A);
+    kRed = rgb(0xFF8A80);
+    kPink = rgb(0x14532D);
+    kInk = rgb(0xFFFFFF);
+    kMuted = rgb(0xCDEBDA);
+    kCard = rgb(0x0B5A3A);
+    kBorder = rgb(0x1E7A52);
+    kTrack = rgb(0x15915F);
+    kBackground = rgb(0x06402A);
+    kOnAccent = rgb(0x04301E);
   }
-  return {};
 }
 
 // ---------------------------------------------------------------- text
@@ -316,7 +347,7 @@ void drawKeyboardBackdrop(App &app, ID2D1RenderTarget *rt, float x, float y, flo
 }
 
 void drawBackground(ID2D1RenderTarget *rt) {
-  rt->Clear(rgb(0xF7FBF7).d2d());
+  rt->Clear(kBackground.d2d());
   // Soft green/pink wash, top-right like the reference hero.
   fillEllipse(rt, kWidth - 60, 30, 420, 240, rgb(0xFCE7F1, 0.55F));
   fillEllipse(rt, kWidth - 190, 150, 330, 210, rgb(0xDCF2E3, 0.65F));
@@ -338,7 +369,7 @@ void addButton(App &app, D2D1_RECT_F rect, std::wstring label, int id, bool prim
 void drawButtons(App &app, ID2D1RenderTarget *rt) {
   for (const Button &button : app.buttons) {
     const float radius = (button.rect.bottom - button.rect.top) / 2.0F;
-    Color fill = button.primary ? kGreenBright : rgb(0xFFFFFF);
+    Color fill = button.primary ? kGreenBright : kCard;
     if (!button.enabled) {
       fill = rgb(0xE5E7EB);
     } else if (app.hoverId == button.id && button.primary) {
@@ -357,7 +388,7 @@ void drawButtons(App &app, ID2D1RenderTarget *rt) {
     drawText(
         app, rt, button.label,
         D2D1::RectF(button.rect.left, button.rect.top + 11, button.rect.right, button.rect.bottom),
-        19, button.primary && button.enabled ? rgb(0xFFFFFF) : kInk, true,
+        19, button.primary && button.enabled ? kOnAccent : kInk, true,
         DWRITE_TEXT_ALIGNMENT_CENTER);
   }
 }
@@ -388,7 +419,7 @@ void drawWelcome(App &app, ID2D1RenderTarget *rt) {
            D2D1::RectF(64, 330, 520, 440), 20, kMuted);
   const D2D1_RECT_F pill = D2D1::RectF(64, 452, 452, 496);
   fillRounded(rt, pill, 22, kGreenSoft);
-  drawText(app, rt, std::wstring{L"✓  সংস্করণ "} + kVersion + L"  •  Windows 10 / 11",
+  drawText(app, rt, std::wstring{L"✓  সংস্করণ "} + bengaliVersion() + L"  •  Windows 10 / 11",
            D2D1::RectF(pill.left + 18, pill.top + 9, pill.right, pill.bottom), 18, kGreen, true);
   addButton(app, D2D1::RectF(64, 528, 240, 580), L"বাতিল করুন", 1, false);
   addButton(app, D2D1::RectF(600, 528, 816, 580), L"শুরু করুন  →", 2, true);
@@ -413,7 +444,7 @@ void drawFeatures(App &app, ID2D1RenderTarget *rt) {
         L"Word, Browser,\nFacebook, সব\nজায়গায় ব্যবহারযোগ্য।"}}};
   for (std::size_t i = 0; i < cards.size(); ++i) {
     const float x = 84.0F + static_cast<float>(i) * 248.0F;
-    const D2D1_RECT_F card = D2D1::RectF(x, 258, x + 224, 474);
+    const D2D1_RECT_F card = D2D1::RectF(x, 252, x + 224, 448);
     fillRounded(rt, card, 18, kCard);
     strokeRounded(rt, card, 18, kBorder);
     fillEllipse(rt, x + 112, 322, 40, 40, cards[i].tint);
@@ -421,26 +452,38 @@ void drawFeatures(App &app, ID2D1RenderTarget *rt) {
              DWRITE_TEXT_ALIGNMENT_CENTER);
     drawText(app, rt, cards[i].title, D2D1::RectF(x + 12, 376, x + 212, 412), 23, kInk, true,
              DWRITE_TEXT_ALIGNMENT_CENTER);
-    drawText(app, rt, cards[i].body, D2D1::RectF(x + 12, 408, x + 212, 474), 16, kMuted, false,
+    drawText(app, rt, cards[i].body, D2D1::RectF(x + 12, 408, x + 212, 448), 16, kMuted, false,
              DWRITE_TEXT_ALIGNMENT_CENTER);
   }
-  drawText(app, rt,
-           L"✓  হালকা ও দ্রুত      •      ✓  ইন্টারনেট ছাড়াই চলে      •      "
-           L"সম্পূর্ণ ফ্রি",
-           D2D1::RectF(84, 486, kWidth - 84, 520), 18, kGreen, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+  const D2D1_RECT_F desktopBox = D2D1::RectF(84, 466, 112, 494);
+  fillRounded(rt, desktopBox, 6, app.desktopIcon ? kGreenBright : kCard);
+  strokeRounded(rt, desktopBox, 6, app.focusId == 9 ? kGreen : kBorder,
+                app.focusId == 9 ? 2.0F : 1.0F);
+  if (app.desktopIcon) {
+    drawText(app, rt, L"✓",
+             D2D1::RectF(desktopBox.left, desktopBox.top - 2, desktopBox.right, desktopBox.bottom),
+             24, kOnAccent, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+  }
+  drawText(app, rt, L"ডেস্কটপে সুবর্ণের আইকন রাখুন", D2D1::RectF(124, 468, 430, 500), 18, kInk, true);
+  drawText(app, rt, L"✓ হালকা ও দ্রুত  •  ✓ ইন্টারনেট ছাড়াই  •  সম্পূর্ণ ফ্রি",
+           D2D1::RectF(430, 468, kWidth - 84, 500), 17, kGreen, true,
+           DWRITE_TEXT_ALIGNMENT_TRAILING);
   addButton(app, D2D1::RectF(64, 528, 252, 580), L"←  পূর্ববর্তী", 3, false);
   addButton(app, D2D1::RectF(612, 528, 816, 580), L"পরবর্তী  →", 4, true);
 }
 
 void drawInstalling(App &app, ID2D1RenderTarget *rt) {
   drawLogo(app, rt, kWidth / 2, 108, 32);
-  drawText(app, rt, app.failed ? L"ইনস্টল শেষ হয়নি" : L"ইনস্টল হচ্ছে...",
-           D2D1::RectF(140, 156, kWidth - 140, 210), 38, kInk, true, DWRITE_TEXT_ALIGNMENT_CENTER);
   drawText(app, rt,
-           app.failed ? L"চিন্তা নেই — আগের সংস্করণ ঠিক আছে। আবার চেষ্টা করুন।"
-                      : L"অনুগ্রহ করে একটু অপেক্ষা করুন।",
-           D2D1::RectF(140, 208, kWidth - 140, 244), 20, kMuted, false,
-           DWRITE_TEXT_ALIGNMENT_CENTER);
+           app.failed ? (app.uninstallMode ? L"আনইনস্টল শেষ হয়নি" : L"ইনস্টল শেষ হয়নি")
+                      : (app.uninstallMode ? L"আনইনস্টল হচ্ছে..." : L"ইনস্টল হচ্ছে..."),
+           D2D1::RectF(140, 156, kWidth - 140, 210), 38, kInk, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+  drawText(
+      app, rt,
+      app.failed ? (app.errorMessage.empty() ? L"চিন্তা নেই — সেটিংস নিরাপদ আছে। আবার চেষ্টা করুন।"
+                                             : app.errorMessage)
+                 : L"অনুগ্রহ করে একটু অপেক্ষা করুন।",
+      D2D1::RectF(140, 208, kWidth - 140, 244), 20, kMuted, false, DWRITE_TEXT_ALIGNMENT_CENTER);
   const D2D1_RECT_F track = D2D1::RectF(84, 272, kWidth - 84, 302);
   fillRounded(rt, track, 15, kTrack);
   const float filled =
@@ -449,7 +492,9 @@ void drawInstalling(App &app, ID2D1RenderTarget *rt) {
     fillRounded(rt, D2D1::RectF(track.left, track.top, track.left + filled, track.bottom), 15,
                 kGreenBright);
   }
-  drawText(app, rt, L"ইনস্টল হচ্ছে  •  " + std::to_wstring(app.progress) + L"%",
+  drawText(app, rt,
+           (app.uninstallMode ? L"আনইনস্টল হচ্ছে  •  " : L"ইনস্টল হচ্ছে  •  ") +
+               std::to_wstring(app.progress) + L"%",
            D2D1::RectF(84, 312, 420, 344), 18, kInk, true);
   drawText(app, rt, app.statusLine.empty() ? L"ফাইল কপি হচ্ছে..." : app.statusLine,
            D2D1::RectF(460, 312, kWidth - 84, 344), 17, kMuted, false,
@@ -466,7 +511,7 @@ void drawInstalling(App &app, ID2D1RenderTarget *rt) {
     drawText(app, rt, steps[i], D2D1::RectF(152, y, kWidth - 120, y + 32), 19, kInk);
   }
   const D2D1_RECT_F pill = D2D1::RectF(318, 508, 562, 546);
-  fillRounded(rt, pill, 19, rgb(0xFFFFFF));
+  fillRounded(rt, pill, 19, kCard);
   strokeRounded(rt, pill, 19, kBorder);
   drawText(app, rt, L"◷  কয়েক মুহূর্ত লাগতে পারে",
            D2D1::RectF(pill.left, pill.top + 6, pill.right, pill.bottom), 17, kMuted, false,
@@ -478,9 +523,9 @@ void drawInstalling(App &app, ID2D1RenderTarget *rt) {
 
 void drawUpdate(App &app, ID2D1RenderTarget *rt) {
   drawLogo(app, rt, kWidth / 2, 104, 30);
-  drawText(app, rt, L"আপনার সুবর্ণ হালনাগাদ আছে", D2D1::RectF(90, 150, kWidth - 90, 206), 37, kInk,
-           true, DWRITE_TEXT_ALIGNMENT_CENTER);
-  drawText(app, rt, L"আপনি সর্বশেষ সংস্করণ ব্যবহার করছেন।\nনতুন কোনো আপডেট নেই।",
+  drawText(app, rt, L"সুবর্ণ প্রস্তুত", D2D1::RectF(90, 150, kWidth - 90, 206), 37, kInk, true,
+           DWRITE_TEXT_ALIGNMENT_CENTER);
+  drawText(app, rt, L"ইনস্টল শেষ হয়েছে।\nপুনরায় চালু করার প্রয়োজন নেই।",
            D2D1::RectF(190, 208, kWidth - 190, 272), 20, kMuted, false,
            DWRITE_TEXT_ALIGNMENT_CENTER);
   const D2D1_RECT_F card = D2D1::RectF(120, 292, kWidth - 120, 392);
@@ -488,11 +533,11 @@ void drawUpdate(App &app, ID2D1RenderTarget *rt) {
   strokeRounded(rt, card, 18, kBorder);
   drawCheck(app, rt, 178, 342, 27, true);
   drawText(app, rt, L"সুবর্ণ বাংলা কীবোর্ড", D2D1::RectF(224, 312, 560, 348), 24, kInk, true);
-  drawText(app, rt, std::wstring{L"সংস্করণ "} + kVersion + L" (সর্বশেষ)",
-           D2D1::RectF(224, 348, 560, 380), 18, kMuted);
+  drawText(app, rt, std::wstring{L"সংস্করণ "} + bengaliVersion(), D2D1::RectF(224, 348, 560, 380),
+           18, kMuted);
   const D2D1_RECT_F badge = D2D1::RectF(592, 322, 732, 362);
   fillRounded(rt, badge, 12, kGreenSoft);
-  drawText(app, rt, L"✓ আপডেটেড", D2D1::RectF(badge.left, badge.top + 7, badge.right, badge.bottom),
+  drawText(app, rt, L"✓ প্রস্তুত", D2D1::RectF(badge.left, badge.top + 7, badge.right, badge.bottom),
            18, kGreen, true, DWRITE_TEXT_ALIGNMENT_CENTER);
   drawText(app, rt, L"↻", D2D1::RectF(140, 418, 200, 478), 42, kGreen, true,
            DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -502,6 +547,25 @@ void drawUpdate(App &app, ID2D1RenderTarget *rt) {
            D2D1::RectF(216, 456, kWidth - 120, 512), 19, kMuted);
   addButton(app, D2D1::RectF(64, 528, 252, 580), L"পূর্ববর্তী", 3, false);
   addButton(app, D2D1::RectF(612, 528, 816, 580), L"পরবর্তী  →", 5, true);
+}
+
+void drawUpdateNotification(App &app, ID2D1RenderTarget *rt) {
+  drawKeyboardBackdrop(app, rt, 500, 330, 0.78F, 0.38F);
+  drawLogo(app, rt, kWidth / 2, 104, 32);
+  drawText(app, rt, L"নতুন আপডেট এসেছে", D2D1::RectF(120, 150, kWidth - 120, 206), 38, kInk, true,
+           DWRITE_TEXT_ALIGNMENT_CENTER);
+  drawText(app, rt, L"সুবর্ণের নতুন সংস্করণ প্রস্তুত।\nআপনার সেটিংস ও শেখা শব্দ ঠিক থাকবে।",
+           D2D1::RectF(170, 210, kWidth - 170, 276), 20, kMuted, false,
+           DWRITE_TEXT_ALIGNMENT_CENTER);
+  const D2D1_RECT_F card = D2D1::RectF(150, 300, kWidth - 150, 430);
+  fillRounded(rt, card, 18, kCard);
+  strokeRounded(rt, card, 18, kBorder);
+  drawCheck(app, rt, 205, 365, 27, true);
+  drawText(app, rt, L"সুবর্ণ বাংলা কীবোর্ড", D2D1::RectF(250, 326, 650, 364), 25, kInk, true);
+  drawText(app, rt, std::wstring{L"সংস্করণ "} + bengaliVersion() + L"  •  পুনরায় চালু লাগবে না",
+           D2D1::RectF(250, 366, 680, 402), 19, kMuted);
+  addButton(app, D2D1::RectF(64, 528, 252, 580), L"পরে", 1, false);
+  addButton(app, D2D1::RectF(540, 528, 816, 580), L"এখন আপডেট করুন  →", 4, true);
 }
 
 void drawDone(App &app, ID2D1RenderTarget *rt) {
@@ -522,7 +586,7 @@ void drawDone(App &app, ID2D1RenderTarget *rt) {
   strokeRounded(rt, card, 18, kBorder);
   drawText(app, rt, L"টাইপ করুন:", D2D1::RectF(152, 312, 360, 344), 19, kInk, true);
   const D2D1_RECT_F input = D2D1::RectF(152, 352, 398, 414);
-  fillRounded(rt, input, 12, rgb(0xFFFFFF));
+  fillRounded(rt, input, 12, kCard);
   strokeRounded(rt, input, 12, kBorder);
   drawText(app, rt, L"amar",
            D2D1::RectF(input.left + 20, input.top + 14, input.right, input.bottom), 26, kInk);
@@ -556,7 +620,7 @@ void drawUninstall(App &app, ID2D1RenderTarget *rt) {
   fillRounded(rt, card, 18, kCard);
   strokeRounded(rt, card, 18, kBorder);
   const D2D1_RECT_F box = D2D1::RectF(152, 402, 182, 432);
-  fillRounded(rt, box, 6, app.deleteData ? kGreenBright : rgb(0xFFFFFF));
+  fillRounded(rt, box, 6, app.deleteData ? kGreenBright : kCard);
   strokeRounded(rt, box, 6, app.deleteData ? kGreenBright : rgb(0x9DB8A4), 2.0F);
   if (app.deleteData) {
     drawText(app, rt, L"✓", D2D1::RectF(box.left, box.top - 2, box.right, box.bottom), 24,
@@ -598,89 +662,99 @@ void paint(App &app, ID2D1RenderTarget *rt) {
   case Screen::Uninstall:
     drawUninstall(app, rt);
     break;
+  case Screen::UpdateNotification:
+    drawUpdateNotification(app, rt);
+    break;
   }
   drawButtons(app, rt);
 }
 
 // ------------------------------------------------------------- engine
-int runEngine(const std::wstring &exe, const std::wstring &args, HWND notify) {
-  std::wstring command = L"\"" + exe + L"\" " + args;
-  STARTUPINFOW startup{};
-  startup.cb = sizeof(startup);
-  PROCESS_INFORMATION process{};
-  if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
-                      &startup, &process)) {
-    return -1;
+struct ProgressMessage {
+  int percent = 0;
+  std::wstring message;
+};
+
+struct FinishedMessage {
+  int code = 1;
+  bool uninstall = false;
+  std::wstring error;
+};
+
+void postProgress(HWND hwnd, int percent, const std::wstring &message) {
+  auto *payload = new ProgressMessage{percent, message};
+  if (!PostMessageW(hwnd, kMsgProgress, 0, reinterpret_cast<LPARAM>(payload))) {
+    delete payload;
   }
-  // Progress from the Inno log: each completed file/registry step is
-  // one line. Capped at 95 until the engine actually exits, so the
-  // bar never claims completion early.
-  const std::wstring logPath = args.substr(args.find(L"/LOG=") + 5);
-  int last = 0;
-  while (WaitForSingleObject(process.hProcess, 150) == WAIT_TIMEOUT) {
-    if (notify != nullptr && logPath.size() > 6) {
-      std::wstring path = logPath.substr(1, logPath.size() - 2);
-      HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-      if (file != INVALID_HANDLE_VALUE) {
-        LARGE_INTEGER size{};
-        GetFileSizeEx(file, &size);
-        CloseHandle(file);
-        const int percent = std::min(95, 8 + static_cast<int>(size.QuadPart / 900));
-        if (percent != last) {
-          last = percent;
-          PostMessageW(notify, kMsgProgress, static_cast<WPARAM>(percent), 0);
-        }
-      }
-    }
-  }
-  DWORD exitCode = 1;
-  GetExitCodeProcess(process.hProcess, &exitCode);
-  CloseHandle(process.hThread);
-  CloseHandle(process.hProcess);
-  return static_cast<int>(exitCode);
 }
 
 void startInstall(App &app) {
+  if (app.installing) {
+    return;
+  }
   app.screen = Screen::Installing;
   app.installing = true;
   app.failed = false;
-  app.progress = 4;
-  InvalidateRect(app.hwnd, nullptr, FALSE);
-  const std::wstring engine = app.enginePath;
+  app.errorMessage.clear();
+  app.progress = 2;
+  app.options.uninstall = false;
+  if (app.desktopIconChanged) {
+    app.options.desktopIcon = app.desktopIcon;
+    app.options.desktopIconSpecified = true;
+  }
+  const suborno::installer::Options options = app.options;
   const HWND hwnd = app.hwnd;
-  std::thread([engine, hwnd] {
-    wchar_t temp[MAX_PATH]{};
-    GetTempPathW(MAX_PATH, temp);
-    const std::wstring log = std::wstring{temp} + L"suborno-setup-engine.log";
-    // Silent Inno engine: rename-then-delete, no closing apps, no
-    // restart. /NORESTART is belt-and-braces on AlwaysRestart=no.
-    const int code =
-        runEngine(engine, L"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=\"" + log + L"\"", hwnd);
-    PostMessageW(hwnd, kMsgFinished, static_cast<WPARAM>(code), 0);
+  InvalidateRect(app.hwnd, nullptr, FALSE);
+  std::thread([options, hwnd] {
+    std::wstring error;
+    const int code = suborno::installer::RunInstall(
+        options,
+        [hwnd](int percent, const std::wstring &message) { postProgress(hwnd, percent, message); },
+        error);
+    auto *payload = new FinishedMessage{code, false, error};
+    if (!PostMessageW(hwnd, kMsgFinished, 0, reinterpret_cast<LPARAM>(payload))) {
+      delete payload;
+    }
   }).detach();
 }
 
 void startUninstall(App &app) {
+  if (app.installing) {
+    return;
+  }
+  app.screen = Screen::Installing;
   app.installing = true;
-  InvalidateRect(app.hwnd, nullptr, FALSE);
-  const std::wstring dir = installedDirectory();
-  const bool deleteData = app.deleteData;
+  app.failed = false;
+  app.errorMessage.clear();
+  app.progress = 2;
+  app.options.uninstall = true;
+  app.options.deleteAllData = app.deleteData;
+  const suborno::installer::Options options = app.options;
   const HWND hwnd = app.hwnd;
-  std::thread([dir, deleteData, hwnd] {
-    const std::wstring exe = dir + L"\\unins000.exe";
-    std::wstring args = L"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART";
-    if (deleteData) {
-      args += L" /DELETEALLDATA=1";
+  InvalidateRect(app.hwnd, nullptr, FALSE);
+  std::thread([options, hwnd] {
+    std::wstring error;
+    const int code = suborno::installer::RunUninstall(
+        options,
+        [hwnd](int percent, const std::wstring &message) { postProgress(hwnd, percent, message); },
+        error);
+    auto *payload = new FinishedMessage{code, true, error};
+    if (!PostMessageW(hwnd, kMsgFinished, 0, reinterpret_cast<LPARAM>(payload))) {
+      delete payload;
     }
-    const int code = runEngine(exe, args, nullptr);
-    PostMessageW(hwnd, kMsgFinished, static_cast<WPARAM>(code), 1);
   }).detach();
 }
 
 void onButton(App &app, int id) {
+  if (app.installing) {
+    return;
+  }
   switch (id) {
   case 1:
+    if (app.screen == Screen::Welcome || app.screen == Screen::Uninstall ||
+        app.screen == Screen::UpdateNotification) {
+      app.exitCode = ERROR_CANCELLED;
+    }
     DestroyWindow(app.hwnd);
     break;
   case 2:
@@ -690,7 +764,11 @@ void onButton(App &app, int id) {
     app.screen = app.screen == Screen::Update ? Screen::Features : Screen::Welcome;
     break;
   case 4:
-    startInstall(app);
+    if (app.failed && app.uninstallMode) {
+      startUninstall(app);
+    } else {
+      startInstall(app);
+    }
     return;
   case 5:
     app.screen = Screen::Done;
@@ -737,6 +815,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
     BeginPaint(hwnd, &paintStruct);
     if (ensureTarget(app)) {
       app.target->BeginDraw();
+      app.target->SetTransform(D2D1::Matrix3x2F::Scale(app.scale, app.scale));
       paint(app, app.target.get());
       if (app.target->EndDraw() == static_cast<HRESULT>(D2DERR_RECREATE_TARGET)) {
         app.target.reset();
@@ -746,8 +825,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
     return 0;
   }
   case WM_MOUSEMOVE: {
-    const float x = static_cast<float>(LOWORD(lParam));
-    const float y = static_cast<float>(HIWORD(lParam));
+    const float x = static_cast<float>(static_cast<short>(LOWORD(lParam))) / app.scale;
+    const float y = static_cast<float>(static_cast<short>(HIWORD(lParam))) / app.scale;
     int hover = -1;
     for (const Button &button : app.buttons) {
       if (x >= button.rect.left && x <= button.rect.right && y >= button.rect.top &&
@@ -763,15 +842,28 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
     return 0;
   }
   case WM_LBUTTONDOWN: {
-    const float x = static_cast<float>(LOWORD(lParam));
-    const float y = static_cast<float>(HIWORD(lParam));
+    const float x = static_cast<float>(static_cast<short>(LOWORD(lParam))) / app.scale;
+    const float y = static_cast<float>(static_cast<short>(HIWORD(lParam))) / app.scale;
+    if (app.screen == Screen::Features && x >= 76 && x <= 440 && y >= 458 && y <= 504) {
+      app.desktopIcon = !app.desktopIcon;
+      app.desktopIconChanged = true;
+      app.focusId = 9;
+      InvalidateRect(hwnd, nullptr, FALSE);
+      return 0;
+    }
     if (app.screen == Screen::Uninstall && x >= 140 && x <= 760 && y >= 392 && y <= 442) {
       app.deleteData = !app.deleteData;
+      app.focusId = 10;
       InvalidateRect(hwnd, nullptr, FALSE);
       return 0;
     }
     if (y < 52 && x > kWidth - 60) {
-      DestroyWindow(hwnd);
+      if (!app.installing) {
+        if (app.screen == Screen::Welcome || app.screen == Screen::Uninstall) {
+          app.exitCode = ERROR_CANCELLED;
+        }
+        DestroyWindow(hwnd);
+      }
       return 0;
     }
     for (const Button &button : app.buttons) {
@@ -787,30 +879,78 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
     }
     return 0;
   }
-  case WM_KEYDOWN:
+  case WM_KEYDOWN: {
     if (wParam == VK_ESCAPE && !app.installing) {
       DestroyWindow(hwnd);
-    } else if (wParam == VK_TAB && !app.buttons.empty()) {
-      app.focusId = app.buttons.front().id;
-      for (std::size_t i = 0; i < app.buttons.size(); ++i) {
-        if (app.buttons[i].id == app.focusId && i + 1 < app.buttons.size()) {
-          app.focusId = app.buttons[i + 1].id;
-          break;
+    } else if (wParam == VK_TAB) {
+      std::vector<int> focusable;
+      if (app.screen == Screen::Features) {
+        focusable.push_back(9);
+      }
+      if (app.screen == Screen::Uninstall) {
+        focusable.push_back(10);
+      }
+      for (const Button &button : app.buttons) {
+        if (button.enabled) {
+          focusable.push_back(button.id);
         }
       }
-      InvalidateRect(hwnd, nullptr, FALSE);
-    } else if (wParam == VK_RETURN && app.focusId >= 0) {
-      onButton(app, app.focusId);
+      if (!focusable.empty()) {
+        const bool backwards = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        std::size_t index = 0;
+        for (std::size_t i = 0; i < focusable.size(); ++i) {
+          if (focusable[i] == app.focusId) {
+            index = backwards ? (i + focusable.size() - 1U) % focusable.size()
+                              : (i + 1U) % focusable.size();
+            break;
+          }
+        }
+        app.focusId = focusable[index];
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
+    } else if ((wParam == VK_RETURN || wParam == VK_SPACE) && app.focusId >= 0) {
+      if (app.focusId == 9) {
+        app.desktopIcon = !app.desktopIcon;
+        app.desktopIconChanged = true;
+        InvalidateRect(hwnd, nullptr, FALSE);
+      } else if (app.focusId == 10) {
+        app.deleteData = !app.deleteData;
+        InvalidateRect(hwnd, nullptr, FALSE);
+      } else {
+        onButton(app, app.focusId);
+      }
     }
     return 0;
-  case kMsgProgress:
-    app.progress = static_cast<int>(wParam);
+  }
+  case WM_DPICHANGED: {
+    app.scale = static_cast<float>(LOWORD(wParam)) / 96.0F;
+    const RECT *suggested = reinterpret_cast<const RECT *>(lParam);
+    if (suggested != nullptr) {
+      SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
+                   suggested->right - suggested->left, suggested->bottom - suggested->top,
+                   SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    app.target.reset();
     InvalidateRect(hwnd, nullptr, FALSE);
     return 0;
+  }
+  case kMsgProgress: {
+    std::unique_ptr<ProgressMessage> payload(reinterpret_cast<ProgressMessage *>(lParam));
+    if (payload) {
+      app.progress = payload->percent;
+      app.statusLine = payload->message;
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  }
   case kMsgFinished: {
+    std::unique_ptr<FinishedMessage> payload(reinterpret_cast<FinishedMessage *>(lParam));
     app.installing = false;
-    const int code = static_cast<int>(wParam);
-    if (lParam == 1) { // uninstall finished
+    const int code = payload ? payload->code : 1;
+    app.exitCode = code;
+    const bool uninstall = payload && payload->uninstall;
+    app.errorMessage = payload ? payload->error : L"";
+    if (uninstall) {
       if (code == 0) {
         DestroyWindow(hwnd);
       } else {
@@ -828,6 +968,11 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
     InvalidateRect(hwnd, nullptr, FALSE);
     return 0;
   }
+  case WM_CLOSE:
+    if (!app.installing) {
+      DestroyWindow(hwnd);
+    }
+    return 0;
   case WM_DESTROY:
     PostQuitMessage(0);
     return 0;
@@ -903,46 +1048,196 @@ Screen screenByName(const std::wstring &name, bool &ok) {
   if (name == L"uninstall") {
     return Screen::Uninstall;
   }
+  if (name == L"update-notification") {
+    return Screen::UpdateNotification;
+  }
   ok = false;
   return Screen::Welcome;
+}
+
+bool valueAfter(const std::wstring &arg, const wchar_t *prefix, std::wstring &value) {
+  const std::wstring key = prefix;
+  if (!arg.starts_with(key)) {
+    return false;
+  }
+  value = arg.substr(key.size());
+  return true;
+}
+
+std::wstring savedThemeName() {
+  DWORD theme = 6;
+  DWORD bytes = sizeof(theme);
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"Theme", RRF_RT_REG_DWORD, nullptr,
+                   &theme, &bytes) != ERROR_SUCCESS) {
+    return L"light";
+  }
+  if (theme == 10) {
+    return L"green";
+  }
+  if (theme == 6 || theme == 4 || theme == 7 || theme == 8) {
+    return L"light";
+  }
+  return L"dark";
 }
 
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
+  SetDllDirectoryW(L"");
+  SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   App &app = g_app;
-  D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, app.d2d.put());
-  DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                      reinterpret_cast<IUnknown **>(app.dwrite.put()));
-  if (!app.d2d || !app.dwrite) {
-    return 2;
-  }
-  app.enginePath = exeDirectory() + L"Suborno-Setup-engine.exe";
-
   std::wstring screenshot;
+  std::wstring theme = savedThemeName();
+  std::wstring statusId;
+  bool elevatedWorker = false;
+  bool verifyPayload = false;
+  bool help = false;
+  std::wstring parseError;
   int argc = 0;
   LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   for (int i = 1; argv != nullptr && i < argc; ++i) {
     const std::wstring arg = argv[i];
-    if (arg == L"--uninstall") {
+    std::wstring value;
+    if (arg == L"--uninstall" || arg == L"/UNINSTALL") {
       app.uninstallMode = true;
+      app.options.uninstall = true;
       app.screen = Screen::Uninstall;
-    } else if (arg.rfind(L"--engine=", 0) == 0) {
-      app.enginePath = arg.substr(9);
-    } else if (arg.rfind(L"--screen=", 0) == 0) {
-      bool ok = false;
-      app.screen = screenByName(arg.substr(9), ok);
-      if (app.screen == Screen::Installing) {
-        app.progress = 72; // reference frame for the baseline shot
+    } else if (arg == L"--silent" || arg == L"--quiet" || arg == L"/SILENT" ||
+               arg == L"/VERYSILENT") {
+      app.options.silent = true;
+      if (arg == L"/VERYSILENT") {
+        app.options.suppressMessageBoxes = true;
       }
-    } else if (arg.rfind(L"--screenshot=", 0) == 0) {
-      screenshot = arg.substr(13);
+    } else if (arg == L"--suppress-message-boxes" || arg == L"/SUPPRESSMSGBOXES") {
+      app.options.suppressMessageBoxes = true;
+    } else if (arg == L"/NORESTART" || arg == L"/SP-") {
+      // Accepted for compatibility. This engine never demands restart.
+    } else if (valueAfter(arg, L"--install-dir=", value) || valueAfter(arg, L"/DIR=", value)) {
+      app.options.installDir = value;
+    } else if (valueAfter(arg, L"--log=", value) || valueAfter(arg, L"/LOG=", value)) {
+      app.options.logPath = value;
+    } else if (arg == L"--desktop-icon" || arg == L"--desktop-icon=1") {
+      app.desktopIcon = true;
+      app.options.desktopIcon = true;
+      app.options.desktopIconSpecified = true;
+    } else if (arg == L"--desktop-icon=0") {
+      app.desktopIcon = false;
+      app.options.desktopIcon = false;
+      app.options.desktopIconSpecified = true;
+    } else if (arg == L"--delete-all-data" || arg == L"/DELETEALLDATA=1" ||
+               arg == L"/DELETEALLDATA") {
+      app.deleteData = true;
+      app.options.deleteAllData = true;
+    } else if (arg == L"--verify-payload") {
+      verifyPayload = true;
+    } else if (arg == L"--elevated-worker") {
+      elevatedWorker = true;
+    } else if (valueAfter(arg, L"--operation=", value)) {
+      app.options.uninstall = value == L"uninstall";
+      app.uninstallMode = app.options.uninstall;
+      if (value != L"install" && value != L"uninstall") {
+        parseError = L"অজানা operation: " + value;
+      }
+    } else if (valueAfter(arg, L"--status-id=", value)) {
+      statusId = value;
+    } else if (valueAfter(arg, L"--theme=", value)) {
+      theme = value;
+    } else if (valueAfter(arg, L"--screen=", value)) {
+      bool ok = false;
+      app.screen = screenByName(value, ok);
+      if (!ok) {
+        parseError = L"অজানা screen: " + value;
+      }
+      if (app.screen == Screen::Installing) {
+        app.progress = 72;
+      }
+      if (app.screen == Screen::Uninstall) {
+        app.uninstallMode = true;
+      }
+    } else if (valueAfter(arg, L"--screenshot=", value)) {
+      screenshot = value;
+    } else if (arg == L"--help" || arg == L"-h" || arg == L"/?") {
+      help = true;
+    } else {
+      parseError = L"অজানা option: " + arg;
     }
   }
   if (argv != nullptr) {
     LocalFree(argv);
+  }
+  if (!parseError.empty()) {
+    if (!app.options.suppressMessageBoxes) {
+      MessageBoxW(nullptr, parseError.c_str(), L"সুবর্ণ সেটআপ", MB_OK | MB_ICONERROR);
+    }
+    CoUninitialize();
+    return 2;
+  }
+  if (help) {
+    if (!app.options.suppressMessageBoxes) {
+      MessageBoxW(nullptr,
+                  L"Suborno-Setup-x64.exe [--uninstall] [--silent] "
+                  L"[--install-dir=<path>] [--log=<path>] [--desktop-icon] "
+                  L"[--delete-all-data] [--verify-payload]",
+                  L"সুবর্ণ সেটআপ", MB_OK | MB_ICONINFORMATION);
+    }
+    CoUninitialize();
+    return 0;
+  }
+  if (elevatedWorker) {
+    const int code = suborno::installer::RunElevatedWorker(app.options, statusId);
+    CoUninitialize();
+    return code;
+  }
+  if (verifyPayload) {
+    std::wstring version;
+    std::wstring error;
+    const bool ok = suborno::installer::VerifyOwnPayload(version, error);
+    if (!ok && !app.options.suppressMessageBoxes) {
+      MessageBoxW(nullptr, error.c_str(), L"সুবর্ণ সেটআপ", MB_OK | MB_ICONERROR);
+    }
+    CoUninitialize();
+    return ok ? 0 : 1;
+  }
+  if (app.options.silent) {
+    std::wstring error;
+    const int code = app.options.uninstall
+                         ? suborno::installer::RunUninstall(app.options, nullptr, error)
+                         : suborno::installer::RunInstall(app.options, nullptr, error);
+    CoUninitialize();
+    return code;
+  }
+  if (!app.uninstallMode &&
+      suborno::installer::IsDowngrade(suborno::installer::RecordedInstalledVersion()) &&
+      screenshot.empty()) {
+    const int answer = MessageBoxW(nullptr,
+                                   L"কম্পিউটারে সুবর্ণের নতুন সংস্করণ আছে। পুরোনো সংস্করণ বসালে "
+                                   L"কিছু সুবিধা কমতে পারে। তবুও চালিয়ে যাবেন?",
+                                   L"সুবর্ণ সেটআপ", MB_YESNO | MB_ICONQUESTION);
+    if (answer != IDYES) {
+      CoUninitialize();
+      return ERROR_CANCELLED;
+    }
+  }
+
+  if (!app.options.desktopIconSpecified) {
+    wchar_t publicDesktop[MAX_PATH]{};
+    if (SHGetFolderPathW(nullptr, CSIDL_COMMON_DESKTOPDIRECTORY, nullptr, SHGFP_TYPE_CURRENT,
+                         publicDesktop) == S_OK) {
+      const std::wstring shortcut = std::wstring(publicDesktop) + L"\\Suborno IME.lnk";
+      app.desktopIcon = GetFileAttributesW(shortcut.c_str()) != INVALID_FILE_ATTRIBUTES;
+    }
+  } else {
+    app.desktopIconChanged = true;
+  }
+  applyTheme(theme);
+  D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, app.d2d.put());
+  DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                      reinterpret_cast<IUnknown **>(app.dwrite.put()));
+  if (!app.d2d || !app.dwrite) {
+    CoUninitialize();
+    return 2;
   }
   if (!screenshot.empty()) {
     const int code = saveScreenshot(app, screenshot);
@@ -955,22 +1250,39 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
   windowClass.hInstance = instance;
   windowClass.lpszClassName = L"SubornoNativeInstaller";
   windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  windowClass.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
   RegisterClassW(&windowClass);
-  const int x = (GetSystemMetrics(SM_CXSCREEN) - static_cast<int>(kWidth)) / 2;
-  const int y = (GetSystemMetrics(SM_CYSCREEN) - static_cast<int>(kHeight)) / 2;
-  app.hwnd = CreateWindowExW(0, windowClass.lpszClassName, L"সুবর্ণ সেটআপ", WS_POPUP, x, y,
-                             static_cast<int>(kWidth), static_cast<int>(kHeight), nullptr, nullptr,
-                             instance, nullptr);
+  app.hwnd = CreateWindowExW(0, windowClass.lpszClassName, L"সুবর্ণ সেটআপ", WS_POPUP, CW_USEDEFAULT,
+                             CW_USEDEFAULT, static_cast<int>(kWidth), static_cast<int>(kHeight),
+                             nullptr, nullptr, instance, nullptr);
   if (app.hwnd == nullptr) {
+    CoUninitialize();
     return 2;
   }
+  app.scale = static_cast<float>(GetDpiForWindow(app.hwnd)) / 96.0F;
+  RECT workArea{};
+  SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
+  const int workWidth = workArea.right - workArea.left;
+  const int workHeight = workArea.bottom - workArea.top;
+  if (workWidth > 0 && workHeight > 0) {
+    const float maxScaleX = static_cast<float>(workWidth) / kWidth;
+    const float maxScaleY = static_cast<float>(workHeight) / kHeight;
+    app.scale = std::min(app.scale, std::min(maxScaleX, maxScaleY));
+  }
+  const int width = static_cast<int>(kWidth * app.scale);
+  const int height = static_cast<int>(kHeight * app.scale);
+  const int x = workArea.left + std::max(0, (workWidth - width) / 2);
+  const int y = workArea.top + std::max(0, (workHeight - height) / 2);
+  SetWindowPos(app.hwnd, nullptr, x, y, width, height, SWP_NOZORDER);
   ShowWindow(app.hwnd, showCommand);
   UpdateWindow(app.hwnd);
+  SetFocus(app.hwnd);
   MSG message{};
   while (GetMessageW(&message, nullptr, 0, 0) > 0) {
     TranslateMessage(&message);
     DispatchMessageW(&message);
   }
+  const int exitCode = app.exitCode;
   CoUninitialize();
-  return static_cast<int>(message.wParam);
+  return exitCode;
 }

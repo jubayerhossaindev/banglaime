@@ -40,7 +40,7 @@ trim_trailing_whitespace = false
 
 # Windows scripts/installer: CRLF in the working tree (enforced on checkout
 # by .gitattributes eol=crlf, stored as LF in the repository). Alignment in
-# PowerShell/Inno Setup is not a multiple of 2.
+# PowerShell is not a multiple of 2.
 [*.{bat,cmd,ps1,iss}]
 end_of_line = crlf
 indent_style = space

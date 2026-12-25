@@ -31,9 +31,10 @@ reimplementation; see the project license audit for details.
 - The bundled Noto Sans Bengali font is redistributed under the SIL Open
   Font License 1.1. The unmodified license text is included at
   `resources/fonts/OFL.txt` and installed at
-  `{app}\licenses\NotoSansBengali-OFL.txt`. Inno Setup registers it as a
-  shared Windows font and deliberately leaves it installed on uninstall
-  (`uninsneveruninstall`) so other programs that use it are not broken.
+  `{app}\licenses\NotoSansBengali-OFL.txt`. The native installer registers it as a
+  shared Windows font only when absent, records whether setup installed
+  it, and removes it on uninstall only when setup owned that install;
+  a pre-existing font is left untouched.
 - The MIT-licensed Khipro MIM specification is compatible with distribution
   as part of this GPL-3.0-or-later work; its copyright and permission
   notice are preserved in `resources/layouts/phonetic/bn-khipro.mim`.
@@ -41,10 +42,9 @@ reimplementation; see the project license audit for details.
   cppAvroPhonetic material are compatible with Suborno's
   GPL-3.0-or-later distribution.
 - The root `LICENSE` file contains the full verbatim text of the GNU
-  General Public License Version 3 (29 June 2007). The Inno Setup
-  installer (`installer/windows/suborno_installer.iss`) sets
-  `LicenseFile` to `LICENSE` and installs `LICENSE` alongside the
-  binaries so every recipient receives the license terms.
+  General Public License Version 3 (29 June 2007). The custom native
+  installer embeds and installs `LICENSE` alongside the binaries so
+  every recipient receives the license terms.
 - REUSE / SPDX metadata: own code, build, script, and config files carry
   SPDX copyright and license tags in their own comment syntax; Markdown,
   JSON, binary, and data files — and third-party files whose notices are
@@ -74,8 +74,8 @@ confirmed against an upstream source). The duplicate copy formerly at
 When distributing binary releases (`Suborno-Setup-x64.exe`, `Suborno.exe`,
 `SubornoIME.dll`):
 
-1. Include the verbatim root `LICENSE` (GNU GPL v3) in the installer
-   wizard and the installed application directory, and the Noto Sans
+1. Include the verbatim root `LICENSE` (GNU GPL v3) in the embedded
+   payload and the installed application directory, and the Noto Sans
    Bengali OFL text in `{app}\licenses\`.
 2. Preserve all copyright notices, modification notices, and the About
    dialog attribution to Suborno IME, Jayed Ahsan Saad (BornoTSF and
@@ -85,7 +85,7 @@ When distributing binary releases (`Suborno-Setup-x64.exe`, `Suborno.exe`,
    SIL OFL 1.1).
 3. Provide the Complete Corresponding Source Code (including
    `CMakeLists.txt`, `src/`, `apps/`, `resources/`, `tests/`, `docs/`,
-   `LICENSES/`, and `installer/windows/suborno_installer.iss`) alongside
+   `LICENSES/`, and `apps/installer/`) alongside
    any binary distribution or via a written/hosted offer compliant with
    GPLv3 Section 6.
 4. Never strip license headers or represent Suborno IME as proprietary

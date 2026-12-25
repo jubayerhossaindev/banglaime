@@ -20,3 +20,13 @@ add_custom_command(
   COMMENT "dictc: autocorrect.tsv -> autocorrect.sbd"
   VERBATIM)
 add_custom_target(suborno_autocorrect_sbd ALL DEPENDS "${SUBORNO_AUTOCORRECT_SBD}")
+
+# Own payload packer for the single-file custom native setup. It appends
+# the checksummed archive implemented in apps/installer/PayloadArchive.cpp;
+# no third-party installer/archive dependency is involved.
+add_executable(suborno_payload_pack payload-pack/main.cpp
+                                    "${CMAKE_SOURCE_DIR}/apps/installer/PayloadArchive.cpp")
+target_include_directories(suborno_payload_pack
+                           PRIVATE "${CMAKE_SOURCE_DIR}/apps/installer")
+suborno_configure_cpp_target(suborno_payload_pack)
+suborno_enable_sanitizers(suborno_payload_pack)

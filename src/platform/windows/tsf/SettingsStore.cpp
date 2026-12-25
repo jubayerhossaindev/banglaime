@@ -26,6 +26,17 @@ using namespace suborno::engine;
 
 namespace {
 
+// GetProcAddress returns FARPROC; converting it to the real function
+// type through memcpy is the portable spelling (a reinterpret_cast
+// between function types is a -Wcast-function-type error under MinGW).
+template <typename Fn> Fn ResolveProc(HMODULE module, const char *name) noexcept {
+  const FARPROC proc = GetProcAddress(module, name);
+  Fn fn = nullptr;
+  static_assert(sizeof(fn) == sizeof(proc));
+  std::memcpy(&fn, &proc, sizeof(fn));
+  return fn;
+}
+
 std::vector<LayoutId> ParseEnabledLayouts(const std::wstring &csv) {
   std::vector<LayoutId> out;
   std::wstringstream ss(csv);
@@ -194,8 +205,7 @@ void NotifyLangBarVisibility(DWORD showFloatingFlags) {
     return;
   }
   using CreateLangBarMgrFn = HRESULT(WINAPI *)(ITfLangBarMgr **);
-  const auto createLangBarMgr =
-      reinterpret_cast<CreateLangBarMgrFn>(GetProcAddress(msctf, "TF_CreateLangBarMgr"));
+  const auto createLangBarMgr = ResolveProc<CreateLangBarMgrFn>(msctf, "TF_CreateLangBarMgr");
   if (createLangBarMgr != nullptr) {
     ITfLangBarMgr *langBarMgr = nullptr;
     if (SUCCEEDED(createLangBarMgr(&langBarMgr)) && langBarMgr != nullptr) {

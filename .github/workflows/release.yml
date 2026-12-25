@@ -75,10 +75,10 @@ jobs:
               $canonical)
             'vcpkg.json version-string' = @(
               (Get-Content -LiteralPath 'vcpkg.json' -Raw | ConvertFrom-Json).'version-string', $canonical)
-            'installer MyAppVersion' = @(
-              (Get-VersionMatch 'installer/windows/suborno_installer.iss' '#define MyAppVersion "([^"]+)"' 'MyAppVersion'), $canonical)
-            'installer MyAppVersionFull' = @(
-              (Get-VersionMatch 'installer/windows/suborno_installer.iss' '#define MyAppVersionFull "([^"]+)"' 'MyAppVersionFull'), $full)
+            'installer engine version' = @(
+              (Get-VersionMatch 'apps/installer/InstallerEngine.h' 'kProductVersion\[\] = L"([^"]+)"' 'kProductVersion'), $canonical)
+            'installer FILEVERSION' = @(
+              (Get-VersionMatch 'apps/installer/SubornoSetup.rc.in' 'FILEVERSION\s+([0-9]+,[0-9]+,[0-9]+,[0-9]+)' 'FILEVERSION'), $commaFull)
             'Define.h SUBORNO_VERSION_SHORT' = @(
               (Get-VersionMatch 'src/platform/windows/tsf/Define.h' '#define SUBORNO_VERSION_SHORT L"([^"]+)"' 'SUBORNO_VERSION_SHORT'), $canonical)
             'Define.h SUBORNO_VERSION_STRING' = @(
@@ -113,40 +113,21 @@ jobs:
           }
           Write-Host "PASS: all version literals agree on $canonical."
 
-      - name: Locate or install Inno Setup 6
-        shell: pwsh
-        run: |
-          $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
-          $innoDir = Join-Path $programFilesX86 'Inno Setup 6'
-          if (-not (Test-Path (Join-Path $innoDir 'ISCC.exe'))) {
-            choco install innosetup -y --no-progress
-          }
-          if (-not (Test-Path (Join-Path $innoDir 'ISCC.exe'))) {
-            throw "Inno Setup 6 ISCC.exe not found at $innoDir"
-          }
-          Add-Content -Path $env:GITHUB_PATH -Value $innoDir
-
       - name: Build x64 Release binaries & run C++23 unit/regression tests
         shell: cmd
         run: scripts\build_windows.bat
 
-      - name: Package warning-free Inno Setup x64 Installer & generate SHA256SUMS.txt
+      - name: Package full custom native x64 installer & generate SHA256SUMS.txt
         shell: pwsh
         run: |
-          $compileOutput = & ISCC.exe /O"dist\installer" installer\windows\suborno_installer.iss 2>&1
-          $compileExitCode = $LASTEXITCODE
-          $compileOutput | ForEach-Object { Write-Host $_ }
-          if ($compileExitCode -ne 0) {
-            throw "Inno Setup compilation failed with exit code $compileExitCode"
-          }
-          $compilerWarnings = @($compileOutput | Where-Object { "$_" -match '(?i)\bWarning:' })
-          if ($compilerWarnings.Count -gt 0) {
-            throw "Inno Setup compiler warnings are not allowed: $($compilerWarnings -join ' | ')"
-          }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\build_installer.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "Custom native installer packaging failed." }
           $installer = "dist\installer\Suborno-Setup-x64.exe"
           if (-not (Test-Path $installer)) {
             throw "Missing installer output: $installer"
           }
+          $verify = Start-Process -FilePath $installer -ArgumentList "--verify-payload --suppress-message-boxes" -Wait -PassThru
+          if ($verify.ExitCode -ne 0) { throw "Embedded payload verification failed." }
           $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
           "$hash  Suborno-Setup-x64.exe" | Out-File -FilePath "dist\installer\SHA256SUMS.txt" -Encoding ascii
           Get-Content "dist\installer\SHA256SUMS.txt"

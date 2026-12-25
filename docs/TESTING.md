@@ -33,12 +33,12 @@ The script uses the canonical root CMake project and a separate clean build dire
 
 ## Windows x64 verification
 
-The Windows MSVC pipeline builds the x64 TSF server, desktop host, native test tools, and Inno Setup installer. Its gates include:
+The Windows MSVC pipeline builds the x64 TSF server, desktop host, native test tools, and full custom native installer. Its gates include:
 
 - MSVC C++23 build with warnings treated as errors and CTest.
 - No-en-US-prerequisite install/uninstall tests.
 - Required COM export checks for the staged TSF DLL.
-- Native TSF activation verification for the single profile GUID under LANGID 0x0845, with all five layouts typed via registry layout selection and legacy GUIDs rejected/absent.
+- Native TSF activation verification for the single profile GUID under LANGID 0x0845, with all four user-facing layouts typed via registry layout selection and legacy GUIDs rejected/absent.
 - Installer compile and package verification.
 - Fresh install and uninstall, including user-data preservation and TSF cleanup checks.
 
@@ -46,7 +46,7 @@ The Windows Clang pipeline independently configures, builds, and runs CTest with
 
 ## Desktop typing acceptance
 
-The interactive Windows E2E script exercises real keyboard input, not calls to the transliteration engine. The current automated matrix targets all five layouts in:
+The interactive Windows E2E script exercises real keyboard input, not calls to the transliteration engine. The current automated matrix targets all four user-facing layouts in:
 
 - Notepad text files.
 - Chrome input and textarea controls.
@@ -72,7 +72,7 @@ Use the GitHub Actions runs for the exact commit proposed for release. A passing
 | Windows Clang | Independent x64 configure, build and CTest pass. |
 | Security | Security workflow passes on the reviewed commit. |
 | CodeQL | CodeQL workflow passes on the reviewed commit. |
-| Installer | Inno Setup compiles without warnings and the expected x64 installer exists. |
+| Installer | Custom native setup packages, embedded payload verifies, and the expected x64 installer exists. |
 | No language prerequisite | Setup installs and uninstalls cleanly when en-US/US keyboard are absent from the user language list, without modifying it. |
 | TSF profile | Only `...E501` registers/activates under Bangla (Bangladesh) identity 0x0845; legacy `...E502`-`...E505` absent; five layouts type via registry layout; indicator optional/default-off (opt-in leg: legacy+Hidden, restore on uninstall); per-app foreground activation passes. |
 | Real typing | All required interactive E2E tests report verified Bengali Unicode output. |

@@ -946,7 +946,7 @@ function Start-SubornoTopbarHost {
   if(-not $UseTopbar -and -not $script:TopbarExperiment -and -not $script:RealHostSession){return}
 
   # This is a clean, freshly installed CI job. The installer is invoked with
-  # /VERYSILENT and its postinstall launch is explicitly skipped, so there is
+  # Silent mode and its postinstall launch is explicitly skipped, so there is
   # no Suborno instance to stop here. Avoid spawning a separate --quit process:
   # RequestApplicationShutdown can wait on an existing UI thread indefinitely.
   $existingUntil = [DateTime]::UtcNow.AddSeconds(10)

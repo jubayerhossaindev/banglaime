@@ -13,7 +13,7 @@ param(
 $ErrorActionPreference = "Stop"
 $installDir = (Resolve-Path -LiteralPath $InstallDir).Path
 $lockHolder = (Resolve-Path -LiteralPath $LockHolderPath).Path
-$uninstaller = Join-Path $installDir "unins000.exe"
+$uninstaller = Join-Path $installDir "SubornoUninstall.exe"
 $dllPath = Join-Path $installDir "SubornoIME.dll"
 $appPath = Join-Path $installDir "Suborno.exe"
 $clsid = "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
@@ -57,7 +57,7 @@ try {
   }
   Write-Host "[INFO] TSF DLL is held by GUI lock-holder PID $($lockProcess.Id)."
 
-  $uninstallArguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
+  $uninstallArguments = '--uninstall --silent --suppress-message-boxes --log="' + $uninstallLog + '"'
   $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArguments -Wait -PassThru
   if (Test-Path -LiteralPath $uninstallLog) {
     Get-Content -LiteralPath $uninstallLog -Tail 120

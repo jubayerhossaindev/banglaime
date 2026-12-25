@@ -1,14 +1,22 @@
 # SPDX-FileCopyrightText: 2026 Jubayer Hossain
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Custom native installer window (Win32 + Direct2D + DirectWrite).
-# Draws the six reference screens and drives the Inno engine silently;
-# upgrade safety (rename-then-delete, no block, no restart) stays in
-# installer/windows/suborno_installer.iss.
-add_executable(SubornoSetup WIN32 main.cpp)
+# Full custom native installer: custom Win32/Direct2D/DirectWrite UI,
+# embedded checksummed payload and Suborno's own install/upgrade/
+# uninstall engine. No third-party installer dependency.
+configure_file(SubornoSetup.rc.in
+               "${CMAKE_CURRENT_BINARY_DIR}/SubornoSetup.rc" @ONLY)
+add_executable(SubornoSetup WIN32 main.cpp InstallerEngine.cpp PayloadArchive.cpp
+                                  "${CMAKE_CURRENT_BINARY_DIR}/SubornoSetup.rc")
 target_compile_definitions(SubornoSetup PRIVATE UNICODE _UNICODE NOMINMAX
                                                 _WIN32_WINNT=0x0A00)
-set_target_properties(SubornoSetup PROPERTIES RUNTIME_OUTPUT_DIRECTORY
-                                              "${CMAKE_BINARY_DIR}")
+set_target_properties(
+  SubornoSetup
+  PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+             OUTPUT_NAME "SubornoSetup")
+set_source_files_properties(
+  "${CMAKE_CURRENT_BINARY_DIR}/SubornoSetup.rc"
+  PROPERTIES OBJECT_DEPENDS "${SUBORNO_ICON_PATH}")
+add_dependencies(SubornoSetup SubornoIcon)
 target_link_libraries(SubornoSetup PRIVATE user32 gdi32 shell32 advapi32 ole32
                                            d2d1 dwrite windowscodecs)
 suborno_configure_cpp_target(SubornoSetup)

@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <cwchar>
 #include <filesystem>
 #include <iostream>
@@ -39,11 +40,24 @@
 #include <utility>
 #include <vector>
 
+#if defined(_MSC_VER)
 #pragma comment(lib, "Rstrtmgr.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
+#endif
 
 namespace {
+
+// GetProcAddress returns FARPROC; converting it to the real function
+// type through memcpy is the portable spelling (a reinterpret_cast
+// between function types is a -Wcast-function-type error under MinGW).
+template <typename Fn> Fn ResolveProc(HMODULE module, const char *name) noexcept {
+  const FARPROC proc = GetProcAddress(module, name);
+  Fn fn = nullptr;
+  static_assert(sizeof(fn) == sizeof(proc));
+  std::memcpy(&fn, &proc, sizeof(fn));
+  return fn;
+}
 
 class RestartManagerSession final {
 public:
@@ -416,7 +430,7 @@ void SweepRenamedLeftovers(const std::filesystem::path &directory) {
 //
 // Upgrade also renames the host/cleanup executables and every asset
 // file (dictionaries/lexicon are memory-mapped by typing processes
-// without write sharing, so Inno could not overwrite them either),
+// without write sharing, so setup could not overwrite them either),
 // and renames in place first: still-running old processes resolve
 // assets relative to their module directory, which must stay valid.
 // Uninstall keeps %TEMP% first so the install directory ends empty.
@@ -539,7 +553,7 @@ DWORD RenameInstalledBinaries(const std::filesystem::path &directory, bool forUp
     }
     // Still mapped by a running process. Queue only the unique name,
     // and only outside the install directory: a pending entry inside
-    // {app} makes the next Inno Setup demand a restart ("previous
+    // {app} makes a later setup demand a restart ("previous
     // program removal was not completed", PC screenshot 2026-12-25).
     // In-place leftovers are swept by the next upgrade/uninstall
     // instead -- no restart is ever required to update or reinstall.
@@ -995,8 +1009,7 @@ struct EnumeratedConfiguration {
 EnumeratedConfiguration EnumerateCurrentInputConfiguration(HMODULE inputDll) {
   EnumeratedConfiguration result;
   using EnumEnabledFn = UINT(WINAPI *)(LPCWSTR, LPCWSTR, LPCWSTR, LayoutOrTipProfile *, UINT);
-  const auto enumEnabled =
-      reinterpret_cast<EnumEnabledFn>(GetProcAddress(inputDll, "EnumEnabledLayoutOrTip"));
+  const auto enumEnabled = ResolveProc<EnumEnabledFn>(inputDll, "EnumEnabledLayoutOrTip");
   if (enumEnabled == nullptr) {
     return result;
   }
@@ -1096,10 +1109,9 @@ DWORD RestoreDefaultInputMethod() {
     return GetLastError();
   }
   using InstallLayoutOrTipFn = BOOL(WINAPI *)(LPCWSTR, DWORD);
-  const auto installLayoutOrTip =
-      reinterpret_cast<InstallLayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
+  const auto installLayoutOrTip = ResolveProc<InstallLayoutOrTipFn>(inputDll, "InstallLayoutOrTip");
   const auto setDefaultLayoutOrTip =
-      reinterpret_cast<InstallLayoutOrTipFn>(GetProcAddress(inputDll, "SetDefaultLayoutOrTip"));
+      ResolveProc<InstallLayoutOrTipFn>(inputDll, "SetDefaultLayoutOrTip");
   DWORD result = ERROR_PROC_NOT_FOUND;
   std::vector<std::wstring> captured = CapturedPreviousInputConfiguration();
   const std::wstring previous = CapturedPreviousDefaultInputMethod();
@@ -1295,7 +1307,7 @@ DWORD RestoreDefaultInputMethod() {
 // over-the-shoulder UAC its HKCU/AppData belong to the admin account
 // that approved the prompt, not to the user who owns the Suborno
 // settings. The installer therefore runs these modes through
-// ExecAsOriginalUser so HKCU and the known folders resolve in the
+// the original-user setup phase so HKCU and the known folders resolve in the
 // original user's context, exactly like --restore-default-input.
 // Every mode verifies its result by readback and returns non-zero on
 // any unproven step; an API success alone is not acceptance.
@@ -1371,7 +1383,7 @@ DWORD RemoveAutoStartEntry(const std::filesystem::path &installDirectory) {
 // its own HKCU: under over-the-shoulder UAC that is the admin
 // account's choice, so claiming (or preserving) based on it could
 // override the real user's foreign association. These modes run via
-// ExecAsOriginalUser; the installer only registers the ProgId and the
+// the original-user setup phase; setup only registers the ProgId and the
 // Open-with choice machine-wide and never claims the .sbd default.
 constexpr wchar_t kSbdProgId[] = L"Suborno.BinaryDictionary";
 constexpr wchar_t kSbdUserChoiceKey[] =
@@ -1694,7 +1706,7 @@ bool DeleteTreeNoFollow(const std::filesystem::path &path) {
 }
 
 // One AppData\Suborno folder, resolved from the original user's own
-// known folder (this mode runs via ExecAsOriginalUser). The target is
+// known folder (this mode runs in the original-user setup phase). The target is
 // accepted only when the canonical base is a real directory, the
 // target is exactly <base>\Suborno, and neither path is a root; a
 // redirected or tampered known folder can therefore not turn

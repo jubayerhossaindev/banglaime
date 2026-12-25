@@ -12,7 +12,7 @@ $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
 $profilePath = "Control Panel\International\User Profile"
 $tipPath = "$profilePath\en-US"
 $tipName = "0409:00000409"
-$uninstallPath = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
+$uninstallPath = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}"
 $clsidPath = "CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 $profileRegistrationPath = "SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 # Single-profile contract: only ...E501 is registered (under 0x0845); the
@@ -57,14 +57,14 @@ function Get-RegistryValueState([string]$path, [string]$name) {
   }
 }
 function Invoke-InstallWithoutPrerequisiteCase([string]$caseName) {
-  $installDir = Join-Path $env:RUNNER_TEMP "Suborno no-prerequisite test $caseName"
+  $installDir = Join-Path $env:ProgramFiles "Suborno no-prerequisite test $caseName"
   $logPath = Join-Path $env:RUNNER_TEMP "suborno-no-prerequisite-$caseName.log"
   $uninstallLogPath = Join-Path $env:RUNNER_TEMP "suborno-no-prerequisite-$caseName-uninstall.log"
   if (Test-Path -LiteralPath $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force }
   if (Test-Path -LiteralPath $logPath) { Remove-Item -LiteralPath $logPath -Force }
   if (Test-Path -LiteralPath $uninstallLogPath) { Remove-Item -LiteralPath $uninstallLogPath -Force }
 
-  $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' +
+  $arguments = '--silent --suppress-message-boxes --install-dir="' +
                $installDir + '" /LOG="' + $logPath + '"'
   $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
   if ($process.ExitCode -ne 0) {
@@ -116,11 +116,11 @@ function Invoke-InstallWithoutPrerequisiteCase([string]$caseName) {
   $languagesAfter = @(Get-WinUserLanguageList | ForEach-Object { [string]$_.LanguageTag })
   Write-Host "[INFO] ${caseName}: user languages after install: $($languagesAfter -join ', ')"
 
-  $uninstaller = Join-Path $installDir "unins000.exe"
+  $uninstaller = Join-Path $installDir "SubornoUninstall.exe"
   if (-not (Test-Path -LiteralPath $uninstaller)) {
     throw "$caseName uninstaller was not created: $uninstaller"
   }
-  $uninstallArguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLogPath + '"'
+  $uninstallArguments = '--uninstall --silent --suppress-message-boxes --log="' + $uninstallLogPath + '"'
   $uninstallProcess = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArguments -Wait -PassThru
   if ($uninstallProcess.ExitCode -ne 0) {
     if (Test-Path -LiteralPath $uninstallLogPath) { Get-Content -LiteralPath $uninstallLogPath }

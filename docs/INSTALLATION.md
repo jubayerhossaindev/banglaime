@@ -13,9 +13,8 @@ Suborno registers exactly one TSF profile, `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E50
    ```
 
 2. Run `Suborno-Setup-x64.exe`. UAC requests administrator privileges so the native 64-bit TSF/COM component can be registered machine-wide.
-3. Accept the **GNU GPL v3.0 or later** license.
-4. Optionally select **Create Desktop shortcut**.
-5. Complete Setup. It installs `Suborno.exe`, the TSF server (`SubornoIME.dll`), the native cleanup helper, required assets, and verifies the single TSF profile under the Bangla (Bangladesh) identity (`0x0845`) and that no legacy per-layout profile GUID remains.
+3. Optionally select the desktop-icon checkbox on the Features screen.
+4. Complete Setup. It installs `Suborno.exe`, the TSF server (`SubornoIME.dll`), the native cleanup helper, required assets, and verifies the single TSF profile under the Bangla (Bangladesh) identity (`0x0845`) and that no legacy per-layout profile GUID remains.
 
 No files are copied to `System32` or `SysWOW64`. The MSVC runtime is statically linked; a separate Visual C++ Redistributable installer is not required.
 
@@ -33,24 +32,25 @@ You do not need to use `Win + Space` to switch layouts (it cycles input methods;
 ## Silent installation
 
 ```bat
-Suborno-Setup-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="C:\Temp\suborno-install.log"
+Suborno-Setup-x64.exe --silent --suppress-message-boxes --log="C:\Temp\suborno-install.log"
 ```
 
-Common Inno Setup switches:
+Documented native switches:
 
-- `/SILENT` — Progress window only, no wizard prompts.
-- `/VERYSILENT` — Completely headless installation.
-- `/TASKS="desktopicon"` — Create the optional desktop shortcut.
-- `/DIR="D:\Apps\Suborno"` — Use a custom installation path.
-- `/LOG="path\to\install.log"` — Write a detailed installation log.
+- `--silent` / `--quiet` — headless install or uninstall.
+- `--suppress-message-boxes` — never show a dialog; failures still exit non-zero.
+- `--desktop-icon` — create the optional desktop shortcut.
+- `--install-dir="D:\Apps\Suborno"` — custom installation path. User-writable paths are refused.
+- `--log="path\to\install.log"` — detailed setup log.
+- `--verify-payload` — verify the embedded payload and exit.
+- Legacy silent spellings (`/VERYSILENT`, `/DIR=`, `/LOG=`) are accepted by Suborno's own parser for compatibility; no external installer is invoked.
 
 ## Upgrade and user-data behavior
 
-- The installer uses a stable AppId for in-place upgrades.
-- The versioned TSF server filename prevents an older, mapped DLL from being overwritten in place.
-- During an in-place upgrade, the native cleanup helper uses Windows Restart Manager and fails closed if a Suborno TSF DLL is still in use; close the text applications and retry. It never force-closes unrelated applications. During uninstall, COM/TSF registrations are removed first; if a Windows TSF host still maps the versioned DLL, the native helper renames it to a unique `*.dll.delete-<random>` name and deletes it immediately or queues only that unique name for deletion at the next restart. The original DLL name is free at once, so Suborno can be reinstalled without restarting Windows. If an older version left a restart-delete entry for the original DLL name, setup detects it and asks for one restart before installing. See [Uninstallation](UNINSTALLATION.md).
-- Setup verifies the registered COM server and the single TSF profile after installation, and removes legacy per-layout profile GUIDs (`...E502`-`...E505`) left by older versions.
-- User preferences in `HKCU\Software\Suborno` and custom files in `%APPDATA%\Suborno` are preserved. On uninstall, the uninstaller removes the `SubornoIME` Run value only when it exactly matches this installation's `Suborno.exe --tray` command; a value for another installation or unrelated startup program is preserved.
-- The installer does not read or modify the current user's language list or keyboard configuration.
+- The native installer uses a stable AppId for in-place upgrades and migrates the previous uninstall registration.
+- The TSF DLL name stays `SubornoIME.dll`. Upgrade unregisters the old profile, renames old payload files aside to unique `.delete-*` names, copies and hash-verifies new files, registers and readback-verifies the single `0x0845` profile, then commits. It never closes user applications, blocks on a mapped DLL, or demands restart.
+- Failure before commit rolls back renamed files, registry snapshots and the previous registration where possible.
+- User preferences in `HKCU\Software\Suborno` and learned words/custom files in `%APPDATA%\Suborno` are preserved.
+- Provisioning and `.sbd` association claim run in the original user's context; elevated machine work runs in the same setup executable's worker mode.
 
 See [Uninstallation](UNINSTALLATION.md) for removal and optional manual cleanup of user data.

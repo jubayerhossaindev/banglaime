@@ -33,13 +33,15 @@
 #                 MinGW headers are lowercase-only (UIAutomation.h
 #                 needs a case-fix symlink on a case-sensitive FS)
 #                 and ctffunc.h is absent from MinGW-w64, so the
-#                 shim supplies its TF_IPPMF_* constants. Known
-#                 limit: MinGW-w64 11 msctf.h also lacks several
-#                 TSF interfaces/constants the MSVC SDK has
-#                 (ITfTextInputProcessorEx, GUID_TFCAT_TIPCAP_*,
-#                 TF_IPP_FLAG_*, TF_SFT_*), so TSF units using them
-#                 FAIL this stage even though clang-cl + SDK pass;
-#                 that is a MinGW header gap, not a code error.
+#                 shim supplies its TF_IPPMF_* constants plus the
+#                 TSF interfaces/constants MinGW-w64 headers lack
+#                 (ITfTextInputProcessorEx, ITfLangBarItemButton,
+#                 GUID_TFCAT_TIPCAP_*, TF_IPP_FLAG_*, TF_SFT_*).
+#                 The shim is compile-check only: declarations with
+#                 SDK signatures, never shipped or linked. Without
+#                 the shim those TSF units FAIL this stage even
+#                 though clang-cl + SDK pass; that is a MinGW header
+#                 gap, not a code error.
 #
 # Environment overrides:
 #   SUBORNO_XWIN_SDK            xwin splat root

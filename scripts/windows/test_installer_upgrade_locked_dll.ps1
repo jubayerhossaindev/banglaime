@@ -67,7 +67,7 @@ try {
   Write-Host "[INFO] TSF DLL is held by GUI lock-holder PID $($lockProcess.Id); running upgrade installer over the existing install."
 
   # Also hold the dictionary file the way a typing process maps it
-  # (read sharing only, no write sharing): Inno overwriting a mapped
+  # (read sharing only, no write sharing): setup overwriting a mapped
   # asset must not block the upgrade either.
   $dictionaryPath = Join-Path $installDir "assets\dictionaries\autocorrect.sbd"
   if (Test-Path -LiteralPath $dictionaryPath) {
@@ -75,7 +75,7 @@ try {
     Write-Host "[INFO] Dictionary asset held with read-only sharing: $dictionaryPath"
   }
 
-  $upgradeArguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $installDir + '" /LOG="' + $upgradeLog + '"'
+  $upgradeArguments = '--silent --suppress-message-boxes --install-dir="' + $installDir + '" /LOG="' + $upgradeLog + '"'
   $upgrade = Start-Process -FilePath $installer -ArgumentList $upgradeArguments -Wait -PassThru
   $logText = ""
   if (Test-Path -LiteralPath $upgradeLog) {
