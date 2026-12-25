@@ -37,6 +37,18 @@ public static class CandidateProbeNative {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
   [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint key, out byte alpha, out uint flags);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  public static bool ForceForeground(IntPtr hwnd) {
+    uint fgPid; uint fgTid = GetWindowThreadProcessId(GetForegroundWindow(), out fgPid);
+    uint selfTid = GetCurrentThreadId();
+    bool attached = fgTid != 0 && fgTid != selfTid && AttachThreadInput(selfTid, fgTid, true);
+    bool ok = SetForegroundWindow(hwnd);
+    BringWindowToTop(hwnd);
+    if (attached) AttachThreadInput(selfTid, fgTid, false);
+    return ok;
+  }
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint flags);
   [DllImport("oleacc.dll")] public static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint objectId, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object accessible);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -287,15 +299,21 @@ try {
     # before typing (a settings broadcast can raise the host Top Bar).
     # The post-show Assert-FocusInNotepad still proves the candidate
     # itself did not steal focus.
-    [void][CandidateProbeNative]::SetForegroundWindow($notepad.MainWindowHandle)
     $fgDeadline = [DateTime]::UtcNow.AddSeconds(5)
     do {
+      # A leftover WordPad from the previous CI step held the
+      # foreground and plain SetForegroundWindow was refused
+      # (foreground lock); attach to its input queue first.
+      [void][CandidateProbeNative]::ForceForeground($notepad.MainWindowHandle)
       $fgPid = [uint32]0
       [void][CandidateProbeNative]::GetWindowThreadProcessId(
         [CandidateProbeNative]::GetForegroundWindow(), [ref]$fgPid)
       if ($fgPid -eq $notepad.Id) { break }
       Start-Sleep -Milliseconds 100
     } while ([DateTime]::UtcNow -lt $fgDeadline)
+    if ($fgPid -ne $notepad.Id) {
+      throw "[$($theme.Name)] Notepad never became foreground before typing (fg pid $fgPid); refusing to type into another app."
+    }
     $shown = Show-Candidate -SampleMs 600
     $fade = @($shown.Samples | Where-Object { $_.Alpha -ge 0 -and $_.Alpha -lt 255 })
     $tops = @($shown.Samples | ForEach-Object { $_.Top } | Select-Object -Unique)
