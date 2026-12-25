@@ -623,6 +623,10 @@ public:
 
   void ClearLearntWords() override {
     SettingsStore::ClearLearntWords();
+    // Without this, Top Bar "Clear Learnt Words" deleted only a legacy
+    // file: no TSF instance was told, so in-memory next-word learning
+    // survived in every open app.
+    SettingsStore::NotifySettingsChanged();
   }
 
   void ClearCandidateChoices() override {

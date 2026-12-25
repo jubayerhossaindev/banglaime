@@ -263,6 +263,15 @@ private:
   bool autoCorrectDictionaryRevisionValid_ = false;
   DWORD settingsRevision_ = 0;
   bool settingsRevisionValid_ = false;
+  // Learnt-store revisions (SettingsStore::kLearnt*RevisionValue):
+  // when another process clears/saves learnt choices, ReloadSettings
+  // must drop this instance's in-memory copy too -- deleting the file
+  // alone left already-open apps promoting cleared words.
+  DWORD learntChoicesRevision_ = 0;
+  bool learntChoicesRevisionValid_ = false;
+  DWORD learntWordsClearRevision_ = 0;
+  bool learntWordsClearRevisionValid_ = false;
+  void ReloadLearntStateIfChanged();
   ULONGLONG autoCorrectDictionaryCheckTick_ = 0;
   LONG refCount_ = 1;
 };

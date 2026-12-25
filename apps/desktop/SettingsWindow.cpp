@@ -25,6 +25,68 @@ namespace suborno::app {
 namespace {
 
 constexpr wchar_t kSettingsClassName[] = L"SubornoModernSettingsWindow";
+// The developer's public contact address (published on the GitHub
+// profile jubayerhossaindev). One constant so Contact text, the
+// mailto target and the architecture contract can never drift apart;
+// the old empty mailto with no address left users with nowhere to send.
+constexpr wchar_t kContactEmail[] = L"jubayerhossainbook@gmail.com";
+// Bangla labels for the values a user actually reads in Settings.
+// The core *DisplayName helpers stay English: Top Bar menus, the bug
+// report and unit tests use them as stable identifiers, so only the
+// Settings surface translates. English stays in parentheses where
+// users know the term from Windows (Light/Dark/Green, English).
+const wchar_t *BanglaThemeLabel(suborno::engine::ThemeId id) noexcept {
+  switch (suborno::engine::MigrateTheme(id)) {
+  case suborno::engine::ThemeId::Light:
+    return L"হালকা (Light)";
+  case suborno::engine::ThemeId::Green:
+    return L"সবুজ (Green)";
+  case suborno::engine::ThemeId::Default:
+  default:
+    return L"গাঢ় (Dark)";
+  }
+}
+
+const wchar_t *BanglaStartAsLabel(suborno::engine::StartAsMode mode) noexcept {
+  switch (mode) {
+  case suborno::engine::StartAsMode::English:
+    return L"English";
+  case suborno::engine::StartAsMode::Bangla:
+    return L"বাংলা";
+  case suborno::engine::StartAsMode::LastState:
+  default:
+    return L"শেষ অবস্থা";
+  }
+}
+
+const wchar_t *BanglaOrientationLabel(suborno::engine::CandidateOrientation ori) noexcept {
+  return ori == suborno::engine::CandidateOrientation::Horizontal ? L"আড়াআড়ি" : L"লম্বালম্বি";
+}
+
+const wchar_t *BanglaSwitchingModeLabel(suborno::engine::SwitchingMode mode) noexcept {
+  return mode == suborno::engine::SwitchingMode::Global ? L"সব জায়গায় একই" : L"প্রতি অ্যাপে আলাদা";
+}
+
+// Interface tab geometry (96-DPI logical px). The suggestion/
+// autocorrect row once sat at 216..240, painting over the
+// orientation/candidates labels at 226..248 in all three themes
+// (screenshot audit P0). Rows now stack with clear gaps; the
+// static_assert and reference_ui_contract.cmake keep it that way.
+constexpr int kInterfaceRowHeight = 24;
+constexpr int kInterfaceShowCandidateRowTop = 164;
+constexpr int kInterfaceSuggestionRowTop = 192;
+constexpr int kInterfaceOrientationLabelTop = 226;
+static_assert(kInterfaceSuggestionRowTop + kInterfaceRowHeight <= kInterfaceOrientationLabelTop,
+              "suggestion row must not overlap orientation label");
+static_assert(kInterfaceShowCandidateRowTop + kInterfaceRowHeight <= kInterfaceSuggestionRowTop,
+              "candidate rows must not overlap");
+
+// Report copy/email actions belong to Bug Report (0) and Contact
+// (1) only; Privacy/Help/About must not show them (audit P0).
+constexpr bool HelpPageHasReportActions(int helpPage) noexcept {
+  return helpPage == 0 || helpPage == 1;
+}
+
 constexpr int kSettingsLogicalWidth = 660;
 constexpr int kSettingsLogicalHeight = 510;
 
@@ -389,13 +451,15 @@ void SettingsWindow::BuildHitZones() {
     zones_.push_back(
         {.rc = {.left = col1, .top = s(96), .right = col1 + ddW, .bottom = s(96) + ddH},
          .id = Z_DD_THEME});
-    zones_.push_back(
-        {.rc = {.left = col1, .top = s(182), .right = col2 - s(16), .bottom = s(182) + rowH},
-         .id = Z_CHK_SHOW_CAND});
+    zones_.push_back({.rc = {.left = col1,
+                             .top = s(kInterfaceShowCandidateRowTop),
+                             .right = col2 - s(16),
+                             .bottom = s(kInterfaceShowCandidateRowTop) + rowH},
+                      .id = Z_CHK_SHOW_CAND});
     zones_.push_back({.rc = {.left = col2 - s(12),
-                             .top = s(182),
+                             .top = s(kInterfaceShowCandidateRowTop),
                              .right = width_ - s(36),
-                             .bottom = s(182) + rowH},
+                             .bottom = s(kInterfaceShowCandidateRowTop) + rowH},
                       .id = Z_CHK_NEXT_WORD});
     zones_.push_back(
         {.rc = {.left = col1, .top = s(254), .right = col1 + ddW, .bottom = s(254) + ddH},
@@ -413,13 +477,15 @@ void SettingsWindow::BuildHitZones() {
     zones_.push_back(
         {.rc = {.left = col1, .top = s(384), .right = col2 + s(40), .bottom = s(384) + rowH},
          .id = Z_CHK_REMEMBER_TOPBAR});
-    zones_.push_back(
-        {.rc = {.left = col1, .top = s(216), .right = col2 - s(16), .bottom = s(216) + rowH},
-         .id = Z_CHK_SUGGESTION});
+    zones_.push_back({.rc = {.left = col1,
+                             .top = s(kInterfaceSuggestionRowTop),
+                             .right = col2 - s(16),
+                             .bottom = s(kInterfaceSuggestionRowTop) + rowH},
+                      .id = Z_CHK_SUGGESTION});
     zones_.push_back({.rc = {.left = col2 - s(12),
-                             .top = s(216),
+                             .top = s(kInterfaceSuggestionRowTop),
                              .right = width_ - s(36),
-                             .bottom = s(216) + rowH},
+                             .bottom = s(kInterfaceSuggestionRowTop) + rowH},
                       .id = Z_CHK_AUTOCORRECT});
     zones_.push_back(
         {.rc = {.left = s(462), .top = s(254), .right = s(624), .bottom = s(254) + ddH},
@@ -478,10 +544,12 @@ void SettingsWindow::BuildHitZones() {
                                .bottom = s(104)},
                         .id = ids[i]});
     }
-    zones_.push_back({.rc = {.left = col1, .top = s(392), .right = s(390), .bottom = s(424)},
-                      .id = Z_BTN_HELP_COPY});
-    zones_.push_back({.rc = {.left = s(402), .top = s(392), .right = s(624), .bottom = s(424)},
-                      .id = Z_BTN_HELP_EMAIL});
+    if (HelpPageHasReportActions(helpPage_)) {
+      zones_.push_back({.rc = {.left = col1, .top = s(392), .right = s(390), .bottom = s(424)},
+                        .id = Z_BTN_HELP_COPY});
+      zones_.push_back({.rc = {.left = s(402), .top = s(392), .right = s(624), .bottom = s(424)},
+                        .id = Z_BTN_HELP_EMAIL});
+    }
   }
   RefreshTooltips();
 }
@@ -665,9 +733,8 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
   if (dropdownId == Z_DD_START_AS) {
     for (int i = 0; i <= 2; ++i) {
       const auto m = static_cast<suborno::engine::StartAsMode>(i);
-      items.push_back(ThemedMenuItem::Action(
-          static_cast<UINT>(100 + i), draw::Utf8ToWide(suborno::engine::StartAsDisplayName(m)),
-          draft_.startAs == m, false));
+      items.push_back(ThemedMenuItem::Action(static_cast<UINT>(100 + i), BanglaStartAsLabel(m),
+                                             draft_.startAs == m, false));
     }
   } else if (dropdownId == Z_DD_THEME) {
     // Only the three user-facing themes (Light/Dark/Green). The
@@ -675,17 +742,15 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
     // the list position, so Light=206, Dark=200, Green=210 stay
     // correct however kUserFacingThemes is ordered.
     for (const auto tid : suborno::engine::kUserFacingThemes) {
-      items.push_back(
-          ThemedMenuItem::Action(static_cast<UINT>(200 + static_cast<int>(tid)),
-                                 draw::Utf8ToWide(suborno::engine::ThemeDisplayName(tid)),
-                                 suborno::engine::MigrateTheme(draft_.theme) == tid, false));
+      items.push_back(ThemedMenuItem::Action(
+          static_cast<UINT>(200 + static_cast<int>(tid)), BanglaThemeLabel(tid),
+          suborno::engine::MigrateTheme(draft_.theme) == tid, false));
     }
   } else if (dropdownId == Z_DD_ORIENTATION) {
     for (int i = 0; i <= 1; ++i) {
       const auto o = static_cast<suborno::engine::CandidateOrientation>(i);
-      items.push_back(ThemedMenuItem::Action(
-          static_cast<UINT>(220 + i), draw::Utf8ToWide(suborno::engine::OrientationDisplayName(o)),
-          draft_.orientation == o, false));
+      items.push_back(ThemedMenuItem::Action(static_cast<UINT>(220 + i), BanglaOrientationLabel(o),
+                                             draft_.orientation == o, false));
     }
   } else if (dropdownId == Z_DD_DEFAULT_LAYOUT) {
     for (const auto layout : suborno::engine::kUserFacingLayouts) {
@@ -697,7 +762,7 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
   } else if (dropdownId == Z_DD_CANDIDATE_COUNT) {
     for (const int count : {6, 9}) {
       items.push_back(ThemedMenuItem::Action(static_cast<UINT>(420 + count),
-                                             std::to_wstring(count) + L" candidates",
+                                             std::to_wstring(count) + L"টি পরামর্শ",
                                              draft_.candidateCount == count, false));
     }
   } else if (dropdownId == Z_DD_OSK_SIZE) {
@@ -756,8 +821,10 @@ std::wstring SettingsWindow::HelpPanelText() const {
   switch (helpPage_) {
   case 1:
     return L"যোগাযোগ (Contact)\n\n"
-           L"সমস্যা বা মতামত জানাতে নিচের Email বোতামে চাপ দিন। আপনার email app খুলবে। "
-           L"Website-এ দেওয়া email address বসান। সেখানে সমস্যাটা সহজ বাংলায় লিখুন: কোন app-এ, কী "
+           L"সমস্যা বা মতামত জানাতে এই ঠিকানায় ইমেইল করুন:\n" +
+           std::wstring(kContactEmail) +
+           L"\n\nনিচের ইমেইল বোতামে চাপ দিলে আপনার ইমেইল অ্যাপে এই ঠিকানাই বসে যাবে। "
+           L"সেখানে সমস্যাটা সহজ বাংলায় লিখুন: কোন অ্যাপে, কী "
            L"লিখতে গিয়ে, কী হলো।\n\n"
            L"উদাহরণ: Notepad-এ amar লিখলে আমার আসে না, Roman থাকে।\n\n"
            L"আপনার লেখা নিজে থেকে পাঠানো হয় না। আপনি Send চাপলেই শুধু যাবে।";
@@ -779,7 +846,13 @@ std::wstring SettingsWindow::HelpPanelText() const {
            L"আপনার লেখা থাকে না। Email আপনি নিজে Send না করলে কিছুই যায় না।";
   case 4:
     return L"সম্পর্কে (About)\n\nসুবর্ণ\nভাষা আমার অধিকার, লেখা আমার শক্তি\n\n"
-           L"নিচের About বোতামে version আর licence দেখুন।";
+           L"সংস্করণ " SUBORNO_VERSION_SHORT L"\n"
+           L"লেআউট: Avro, Khipro, National, Probhat\n"
+           L"একবার লেআউট বাছলেই সব অ্যাপে বাংলা হবে; English চাইলে টপ বার থেকে "
+           L"English বাছুন।\n\n"
+           L"সুবর্ণ মুক্ত সফটওয়্যার (GNU GPL v3.0 বা পরের সংস্করণ)। "
+           L"লাইসেন্স আর কৃতজ্ঞতা দেখতে উপরের ‘সম্পর্কে’ বোতাম আবার চাপুন — "
+           L"About জানালা খুলবে।";
   default:
     return L"সমস্যা জানান (Bug Report)\n\n"
            L"১. নিচের Copy বোতামে report copy করুন। এতে শুধু version, layout, theme থাকে; "
@@ -796,6 +869,9 @@ void SettingsWindow::RunHelpAction(int zoneId) {
     if (zoneId == Z_BTN_HELP_ABOUT && controller_) {
       controller_->ShowAbout();
     }
+    // Report actions exist only on Bug Report/Contact pages, so the
+    // hit zones (and keyboard/UIA order) must rebuild per page.
+    BuildHitZones();
     InvalidateRect(hwnd_, nullptr, FALSE);
     return;
   }
@@ -826,7 +902,15 @@ void SettingsWindow::RunHelpAction(int zoneId) {
         controller_->ClearLearntWords();
         controller_->ClearCandidateChoices();
       }
-      MessageBoxW(hwnd_, L"শেখা শব্দ মুছে দেওয়া হয়েছে।", L"Suborno", MB_OK | MB_ICONINFORMATION);
+      // Verify, never assume: the old code announced success even when
+      // the store could not be cleared (lock timeout, delete failure,
+      // no controller), so users believed words were gone while every
+      // app kept promoting them.
+      const bool cleared =
+          controller_ != nullptr && suborno::tsf::SettingsStore::LoadLearntChoices().empty();
+      MessageBoxW(hwnd_,
+                  cleared ? L"শেখা শব্দ মুছে দেওয়া হয়েছে।" : L"শেখা শব্দ মোছা যায়নি। আবার চেষ্টা করুন।",
+                  L"Suborno", MB_OK | (cleared ? MB_ICONINFORMATION : MB_ICONERROR));
     }
     return;
   }
@@ -855,17 +939,18 @@ void SettingsWindow::RunHelpAction(int zoneId) {
       CloseClipboard();
     }
     MessageBoxW(hwnd_,
-                copied ? L"Report copy হয়েছে। Email-এ paste করুন।"
-                       : L"Report copy করা যায়নি। আবার চেষ্টা করুন।",
+                copied ? L"রিপোর্ট কপি হয়েছে। ইমেইলে পেস্ট করুন।"
+                       : L"রিপোর্ট কপি করা যায়নি। আবার চেষ্টা করুন।",
                 L"Suborno", MB_OK | (copied ? MB_ICONINFORMATION : MB_ICONERROR));
     return;
   }
   if (zoneId == Z_BTN_HELP_EMAIL) {
-    // No repository link and no invented address: the user's own mail
-    // app opens with the subject filled; they add the address they were
-    // given on the website and press Send themselves.
-    ShellExecuteW(hwnd_, L"open", L"mailto:?subject=Suborno%20Bug%20Report", nullptr, nullptr,
-                  SW_SHOWNORMAL);
+    // The user's own mail app opens addressed to the public contact
+    // address with the subject filled; nothing is sent until the user
+    // presses Send themselves.
+    const std::wstring mailto =
+        std::wstring(L"mailto:") + kContactEmail + L"?subject=Suborno%20Bug%20Report";
+    ShellExecuteW(hwnd_, L"open", mailto.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
   }
 }
 
@@ -885,10 +970,10 @@ void SettingsWindow::ExportSettings() {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out << suborno::engine::ExportSettingsText(draft_);
   if (!out) {
-    MessageBoxW(hwnd_, L"Settings export করা যায়নি। অন্য জায়গায় চেষ্টা করুন।", L"Suborno",
+    MessageBoxW(hwnd_, L"সেটিংস ফাইলে রাখা যায়নি। অন্য জায়গায় চেষ্টা করুন।", L"Suborno",
                 MB_OK | MB_ICONERROR);
   } else {
-    MessageBoxW(hwnd_, L"Settings export হয়েছে।", L"Suborno", MB_OK | MB_ICONINFORMATION);
+    MessageBoxW(hwnd_, L"সেটিংস ফাইলে রাখা হয়েছে।", L"Suborno", MB_OK | MB_ICONINFORMATION);
   }
 }
 
@@ -911,14 +996,14 @@ void SettingsWindow::ImportSettings() {
   text.resize(static_cast<std::size_t>(in.gcount()));
   const auto imported = suborno::engine::ImportSettingsText(text);
   if (!imported.has_value()) {
-    MessageBoxW(hwnd_, L"এই file-টা Suborno settings নয়, বা নষ্ট। কিছু বদলানো হয়নি।", L"Suborno",
+    MessageBoxW(hwnd_, L"এই ফাইলটা সুবর্ণের সেটিংস নয়, বা নষ্ট। কিছু বদলানো হয়নি।", L"Suborno",
                 MB_OK | MB_ICONERROR);
     return;
   }
   draft_ = *imported;
   draftDirty_ = true;
   RebuildFonts();
-  MessageBoxW(hwnd_, L"Settings আনা হয়েছে। ঠিক থাকলে Save চাপুন।", L"Suborno",
+  MessageBoxW(hwnd_, L"সেটিংস আনা হয়েছে। ঠিক থাকলে সংরক্ষণ চাপুন।", L"Suborno",
               MB_OK | MB_ICONINFORMATION);
 }
 
@@ -1490,15 +1575,15 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       drawCheckItem(Z_CHK_START_WITH_WIN, L"Windows চালু হলে চালু হোক", draftAutoStart_);
 
       drawLabel(col1, s(146), s(200), L"শুরুতে থাকবে:");
-      const std::wstring startAsTxt =
-          draw::Utf8ToWide(suborno::engine::StartAsDisplayName(draft_.startAs));
+      const std::wstring startAsTxt = BanglaStartAsLabel(draft_.startAs);
       drawDdItem(Z_DD_START_AS, startAsTxt.c_str());
 
       drawLabel(col1, s(224), s(240), L"সব জায়গায় একই লেআউট:");
-      const std::wstring swTxt =
-          draw::Utf8ToWide(suborno::engine::SwitchingModeDisplayName(draft_.switchingMode));
+      const std::wstring swTxt = BanglaSwitchingModeLabel(draft_.switchingMode);
       drawFixedValue(col1, s(252), ddW, ddH, swTxt.c_str());
 
+      // Indicator toggle placement only: Agent 8 owns the indicator
+      // logic (ApplyLanguageIndicatorSetting); do not change it here.
       drawCheckItem(Z_CHK_HIDE_INDICATOR, L"Taskbar-এ ENG লেখা লুকান", draft_.hideLanguageIndicator);
       drawLabel(s(462), s(146), s(162), L"শুরুতে কোন লেআউট:");
       drawDdItem(
@@ -1554,17 +1639,15 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       }
     } else if (activeTab_ == Tab::Interface) {
       drawLabel(col1, s(68), s(200), L"রঙের থিম:");
-      const std::wstring themeTxt =
-          draw::Utf8ToWide(suborno::engine::ThemeDisplayName(draft_.theme));
+      const std::wstring themeTxt = BanglaThemeLabel(draft_.theme);
       drawDdItem(Z_DD_THEME, themeTxt.c_str());
 
-      drawLabel(col1, s(148), s(240), L"পরামর্শ শব্দের জানালা");
+      drawLabel(col1, s(138), s(240), L"পরামর্শ শব্দের জানালা");
       drawCheckItem(Z_CHK_SHOW_CAND, L"পরামর্শ শব্দ দেখান", draft_.showCandidateWindow);
       drawCheckItem(Z_CHK_NEXT_WORD, L"পরের শব্দের পরামর্শ", draft_.nextWordPrediction);
 
-      drawLabel(col1, s(226), s(200), L"পরামর্শের দিক:");
-      const std::wstring oriTxt =
-          draw::Utf8ToWide(suborno::engine::OrientationDisplayName(draft_.orientation));
+      drawLabel(col1, s(kInterfaceOrientationLabelTop), s(200), L"পরামর্শের দিক:");
+      const std::wstring oriTxt = BanglaOrientationLabel(draft_.orientation);
       drawDdItem(Z_DD_ORIENTATION, oriTxt.c_str());
 
       drawCheckItem(Z_CHK_FIXED_HEIGHT, L"উচ্চতা স্থির রাখুন", draft_.fixedHeight);
@@ -1575,7 +1658,7 @@ void SettingsWindow::OnPaint(HWND hwnd) {
                     draft_.rememberTopbarPosition);
       drawCheckItem(Z_CHK_SUGGESTION, L"শব্দের পরামর্শ", draft_.suggestionCandidates);
       drawCheckItem(Z_CHK_AUTOCORRECT, L"ভুল বানান ঠিক করুন", draft_.phoneticAutoCorrect);
-      drawLabel(s(462), s(226), s(162), L"কয়টা পরামর্শ:");
+      drawLabel(s(462), s(kInterfaceOrientationLabelTop), s(162), L"কয়টা পরামর্শ:");
       drawDdItem(Z_DD_CANDIDATE_COUNT,
                  (std::to_wstring(draft_.candidateCount) + L"টি পরামর্শ").c_str());
       drawCheckItem(Z_CHK_LARGE_TEXT, L"বড় লেখা", draft_.largeText);
@@ -1630,7 +1713,10 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       drawActionBtn(Z_BTN_HELP_HELP, L"সাহায্য", helpPage_ == 2);
       drawActionBtn(Z_BTN_HELP_PRIVACY, L"গোপনীয়তা", helpPage_ == 3);
       drawActionBtn(Z_BTN_HELP_ABOUT, L"সম্পর্কে", helpPage_ == 4);
-      RECT panel{.left = col1, .top = s(120), .right = s(624), .bottom = s(380)};
+      RECT panel{.left = col1,
+                 .top = s(120),
+                 .right = s(624),
+                 .bottom = s(HelpPageHasReportActions(helpPage_) ? 380 : 424)};
       draw::FillRoundRect(hdc, panel, s(10), pal.surfaceBg, pal.subtleBorder, 1);
       panel.left += s(14);
       panel.top += s(10);
@@ -1639,8 +1725,10 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       SetTextColor(hdc, pal.textPrimary);
       const std::wstring panelText = HelpPanelText();
       DrawTextW(hdc, panelText.c_str(), -1, &panel, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
-      drawActionBtn(Z_BTN_HELP_COPY, L"রিপোর্ট কপি করুন");
-      drawActionBtn(Z_BTN_HELP_EMAIL, L"ইমেইল অ্যাপ খুলুন");
+      if (HelpPageHasReportActions(helpPage_)) {
+        drawActionBtn(Z_BTN_HELP_COPY, L"রিপোর্ট কপি করুন");
+        drawActionBtn(Z_BTN_HELP_EMAIL, L"ইমেইল অ্যাপ খুলুন");
+      }
     }
 
     // Bottom Save / Cancel buttons
@@ -2029,23 +2117,19 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
           element.expandable = true;
           element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
                                                                  : ExpandCollapseState_Collapsed;
-          element.name +=
-              L": " + draw::Utf8ToWide(suborno::engine::StartAsDisplayName(self->draft_.startAs));
+          element.name += std::wstring(L": ") + BanglaStartAsLabel(self->draft_.startAs);
           break;
         case Z_DD_THEME:
           element.expandable = true;
           element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
                                                                  : ExpandCollapseState_Collapsed;
-          element.name +=
-              L": " + draw::Utf8ToWide(suborno::engine::ThemeDisplayName(self->draft_.theme));
+          element.name += std::wstring(L": ") + BanglaThemeLabel(self->draft_.theme);
           break;
         case Z_DD_ORIENTATION:
           element.expandable = true;
           element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
                                                                  : ExpandCollapseState_Collapsed;
-          element.name +=
-              L": " +
-              draw::Utf8ToWide(suborno::engine::OrientationDisplayName(self->draft_.orientation));
+          element.name += std::wstring(L": ") + BanglaOrientationLabel(self->draft_.orientation);
           break;
         case Z_DD_SHORTCUT:
           element.expandable = true;

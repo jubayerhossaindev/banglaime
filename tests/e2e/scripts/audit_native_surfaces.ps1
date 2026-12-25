@@ -530,6 +530,13 @@ function Save-UIA-Direct($w,[string]$name){
     # Unknown control types fail closed; never accept an unrelated pattern.
     $patternAvailable=$false
    }
+   # State readback: pattern availability alone let click-only checks
+   # PASS on dead hit zones. Record the actual toggle/selection/range
+   # values so assertions can prove a click changed state.
+   $toggleState=$null;$isSelected=$null;$rangeValue=$null
+   try{$toggleState=[string]$element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState}catch{Write-Verbose -Message ("No TogglePattern state: "+$_.Exception.Message)}
+   try{$isSelected=[bool]$element.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected}catch{Write-Verbose -Message ("No SelectionItemPattern state: "+$_.Exception.Message)}
+   try{$rangeValue=[double]$element.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).Current.Value}catch{Write-Verbose -Message ("No RangeValuePattern state: "+$_.Exception.Message)}
    $nodes.Add([pscustomobject]@{
     is_descendant=$true
     depth=$null
@@ -554,6 +561,9 @@ function Save-UIA-Direct($w,[string]$name){
     edit_read_only=$editReadOnly
     value_pattern_required=$valuePatternRequired
     pattern_available=$patternAvailable
+    toggle_state=$toggleState
+    is_selected=$isSelected
+    range_value=$rangeValue
     bounds=@{x=$r.X;y=$r.Y;width=$r.Width;height=$r.Height}
    })|Out-Null
    if(($index+1)%50 -eq 0 -or ($index+1) -eq $captureCount){
@@ -847,6 +857,49 @@ function Compare-SubornoRegistrySnapshot($before,$after){
  }
  return $differences
 }
+
+function Get-UIANodes([string]$name){
+ # Fail closed: a missing snapshot is a failed assertion, never a PASS
+ # (the old Privacy check passed when its UIA file did not exist).
+ $file=Join-Path (Join-Path $ArtifactDirectory "uia") $name
+ if(-not (Test-Path -LiteralPath $file)){throw "UIA snapshot missing: $name (assertion cannot pass without evidence)"}
+ $data=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json
+ return @($data.nodes)
+}
+function Assert-UIANames([string]$snapshot,[string[]]$present,[string[]]$absent=@()){
+ $names=@(Get-UIANodes $snapshot|ForEach-Object{[string]$_.name})
+ foreach($n in $present){if($names -notcontains $n){throw "UIA $snapshot must expose '$n'; saw: $($names -join ', ')"}}
+ foreach($n in $absent){if($names -contains $n){throw "UIA $snapshot must not expose '$n'"}}
+}
+function Get-UIAToggleState([string]$snapshot,[string]$controlName){
+ $node=@(Get-UIANodes $snapshot|Where-Object{$_.name -eq $controlName})|Select-Object -First 1
+ if($null -eq $node){throw "UIA $snapshot has no control '$controlName'"}
+ if($null -eq $node.toggle_state){throw "UIA $snapshot control '$controlName' exposes no toggle state"}
+ return [string]$node.toggle_state
+}
+function Invoke-ToggleGroupAudit($w,[string]$id,[string]$label,$controls){
+ # Prove each hit zone works: UIA toggle state must flip on click and
+ # flip back on the second click. Clicking twice with no readback (the
+ # old check) passes even when every zone is dead.
+ $slug=$id.ToLowerInvariant()
+ Save-UIA $w ($slug+"-before-uia.json")
+ $before=@{};foreach($c in $controls){$before[$c.n]=Get-UIAToggleState ($slug+"-before-uia.json") $c.n}
+ foreach($c in $controls){Invoke-DipClick $w $c.x $c.y}
+ Start-Sleep -Milliseconds 150
+ Save-UIA $w ($slug+"-flipped-uia.json")
+ foreach($c in $controls){
+  $now=Get-UIAToggleState ($slug+"-flipped-uia.json") $c.n
+  if($now -eq $before[$c.n]){throw "$label toggle '$($c.n)' did not flip on click (still $now); hit zone is dead or misplaced"}
+ }
+ foreach($c in $controls){Invoke-DipClick $w $c.x $c.y}
+ Start-Sleep -Milliseconds 150
+ Save-UIA $w ($slug+"-restored-uia.json")
+ foreach($c in $controls){
+  $now=Get-UIAToggleState ($slug+"-restored-uia.json") $c.n
+  if($now -ne $before[$c.n]){throw "$label toggle '$($c.n)' did not restore (was $($before[$c.n]), now $now)"}
+ }
+ Add-Result $id $label "PASS" ("UIA toggle state flipped and restored for: "+(($controls|ForEach-Object{$_.n}) -join ", ")+".")
+}
 function Invoke-SettingsAudit($w){
  # Snapshot before any draft interaction: Cancel must leave the whole
  # HKCU\Software\Suborno key exactly as it was, not merely hide the window.
@@ -856,16 +909,17 @@ function Invoke-SettingsAudit($w){
   Invoke-DipClick $w $t.x $t.y
   Start-Sleep -Milliseconds 180
   $s=Save-WindowShot $w ("settings-"+$t.n.ToLowerInvariant()+".png")
-  Add-Result ("SETTINGS-TAB-"+$t.n.ToUpperInvariant()) ("Settings "+$t.n+" tab") "PASS" "Tab selected by physical click and captured." 0 @($s)
-  if($t.n -ne "General"){
-   Save-UIA $w ("settings-"+$t.n.ToLowerInvariant()+"-uia.json")
-  }
+  Save-UIA $w ("settings-"+$t.n.ToLowerInvariant()+"-uia.json")
+  $tabNode=@(Get-UIANodes ("settings-"+$t.n.ToLowerInvariant()+"-uia.json")|Where-Object{$_.name -eq ($t.n+" tab")})|Select-Object -First 1
+  if($null -eq $tabNode -or $tabNode.is_selected -ne $true){throw "Settings $($t.n) tab click did not select it in UIA state"}
+  Add-Result ("SETTINGS-TAB-"+$t.n.ToUpperInvariant()) ("Settings "+$t.n+" tab") "PASS" "Tab click selected it (UIA is_selected readback) and screenshot captured." 0 @($s)
  }
  Invoke-DipClick $w 74 114
- foreach($p in @(@(250,194),@(500,194),@(220,316),@(450,316),@(260,356),@(440,356),@(250,396))){
-  Invoke-DipClick $w $p[0] $p[1];Invoke-DipClick $w $p[0] $p[1]
- }
- Add-Result "SETTINGS-INTERFACE-TOGGLES" "Settings Interface reversible toggle hit zones" "PASS" "Seven visible toggles were clicked twice; Cancel discards the draft."
+ Invoke-ToggleGroupAudit $w "SETTINGS-INTERFACE-TOGGLES" "Settings Interface reversible toggle hit zones" @(
+  @{n="Show Candidate Window";x=250;y=176},@{n="Enable Next Word Prediction";x=500;y=176},
+  @{n="Fixed Height";x=220;y=316},@{n="Use OS Default Bangla Font";x=450;y=316},
+  @{n="Enable Sliding Effect";x=260;y=356},@{n="Follow Mouse Pointer";x=440;y=356},
+  @{n="Remember Topbar Position";x=250;y=396})
  # Design system 2026-12-25: exactly three themes (Light, Dark, Green).
  # Visit each using actual custom menu row geometry (draft-only), assert
  # the menu has three rows, and sample the rendered Settings background
@@ -907,36 +961,80 @@ function Invoke-SettingsAudit($w){
  if($fixedModeMenu.Count){throw "The fixed Global (All Windows) switching mode unexpectedly opened a menu."}
  $fixedShot=Save-WindowShot $w "settings-switch-mode-fixed.png"
  Add-Result "SETTINGS-SWITCHING-MODE-FIXED" "Settings switching mode fixed read-only value" "PASS" "Only Global (All Windows) is supported by TSF; the value is rendered without a dropdown and remains noninteractive." 0 @($fixedShot)
- Invoke-DipClick $w 74 158;Invoke-DipClick $w 250 116;Invoke-DipClick $w 250 116
+ Invoke-DipClick $w 74 158
+ Invoke-ToggleGroupAudit $w "SETTINGS-TOPBAR-IDLE-TOGGLE" "Settings Topbar idle dimming toggle" @(@{n="Enable Idle Dimming";x=250;y=116})
+ # Sliders are disabled while idle dimming is off, so enable it, prove
+ # both range values move to the clicked endpoints, then restore.
+ Invoke-DipClick $w 250 116
  foreach($x in @(310,414)){Invoke-DipClick $w $x 163;Invoke-DipClick $w $x 205}
- Add-Result "SETTINGS-TOPBAR-SLIDERS" "Settings Topbar slider endpoints" "PASS" "Both slider hit zones received minimum and maximum clicks."
- Invoke-DipClick $w 74 70;foreach($p in @(@(250,114),@(490,114))){Invoke-DipClick $w $p[0] $p[1];Invoke-DipClick $w $p[0] $p[1]}
- Invoke-DipClick $w 74 202;foreach($p in @(@(250,160),@(500,160),@(300,202),@(300,244),@(300,318))){Invoke-DipClick $w $p[0] $p[1];Invoke-DipClick $w $p[0] $p[1]}
- Add-Result "SETTINGS-GENERAL-INPUT-TOGGLES" "Settings General and Input toggle hit zones" "PASS" "Seven checkbox hit zones received reversible paired clicks."
+ Start-Sleep -Milliseconds 150
+ Save-UIA $w "settings-topbar-sliders-uia.json"
+ $sliderNodes=Get-UIANodes "settings-topbar-sliders-uia.json"
+ $opacity=@($sliderNodes|Where-Object{$_.name -eq "Idle Opacity"})|Select-Object -First 1
+ $idleTime=@($sliderNodes|Where-Object{$_.name -eq "Idle Time"})|Select-Object -First 1
+ if($null -eq $opacity -or $null -eq $opacity.range_value -or [double]$opacity.range_value -lt 95){throw "Idle Opacity slider did not reach maximum endpoint (UIA range_value=$($opacity.range_value))"}
+ if($null -eq $idleTime -or $null -eq $idleTime.range_value -or [double]$idleTime.range_value -lt 55){throw "Idle Time slider did not reach maximum endpoint (UIA range_value=$($idleTime.range_value))"}
+ Invoke-DipClick $w 250 116
+ Add-Result "SETTINGS-TOPBAR-SLIDERS" "Settings Topbar slider endpoints" "PASS" "UIA range_value readback: Idle Opacity=$($opacity.range_value), Idle Time=$($idleTime.range_value) at maximum endpoints."
+ Invoke-DipClick $w 74 70
+ Invoke-ToggleGroupAudit $w "SETTINGS-GENERAL-TOGGLES" "Settings General toggle hit zones" @(
+  @{n="Remember Last Input Layout";x=250;y=114},@{n="Start with Windows";x=490;y=114})
+ Invoke-DipClick $w 74 202
+ Invoke-ToggleGroupAudit $w "SETTINGS-INPUT-TOGGLES" "Settings Input toggle hit zones" @(
+  @{n="Disable Encoding Shortcut";x=250;y=160},@{n="Map Numpad to Bangla Numbers";x=500;y=160},
+  @{n="Change locale to bn-BD";x=300;y=202},@{n="Ignore Caps Lock state in Bangla layouts";x=300;y=244},
+  @{n="Select candidate using number keys";x=300;y=318})
  # MVP Settings: Help tab, new toggles/dropdowns, learnt-words and data buttons.
  Invoke-DipClick $w 74 246;Start-Sleep -Milliseconds 180
  $s=Save-WindowShot $w "settings-help.png";Save-UIA $w "settings-help-uia.json"
- Add-Result "SETTINGS-TAB-HELP" "Settings Help tab" "PASS" "Bug Report, Contact, Help, Privacy and About page captured." 0 @($s)
+ Assert-UIANames "settings-help-uia.json" @("Bug Report","Contact","Help","Privacy","About","Copy Bug Report","Open Email App")
+ Add-Result "SETTINGS-TAB-HELP" "Settings Help tab" "PASS" "Bug Report page exposes all five help pages plus Copy/Email actions in UIA tree." 0 @($s)
+ Invoke-DipClick $w 301 88;Start-Sleep -Milliseconds 150
+ $s=Save-WindowShot $w "settings-contact.png";Save-UIA $w "settings-contact-uia.json"
+ Assert-UIANames "settings-contact-uia.json" @("Copy Bug Report","Open Email App")
+ Add-Result "SETTINGS-CONTACT" "Settings Contact page" "PASS" "Contact page exposes Copy/Email actions; the address itself is pinned by the architecture contract." 0 @($s)
  Invoke-DipClick $w 485 88;Start-Sleep -Milliseconds 150
- $s=Save-WindowShot $w "settings-privacy.png"
- Add-Result "SETTINGS-PRIVACY" "Settings Privacy page" "PASS" "Privacy text rendered in Settings." 0 @($s)
+ $s=Save-WindowShot $w "settings-privacy.png";Save-UIA $w "settings-privacy-uia.json"
+ Assert-UIANames "settings-privacy-uia.json" @("Privacy") @("Copy Bug Report","Open Email App")
+ Add-Result "SETTINGS-PRIVACY" "Settings Privacy page" "PASS" "Privacy page UIA tree has no Bug Report copy/email actions (snapshot required, missing snapshot fails)." 0 @($s)
  Invoke-DipClick $w 74 114
- foreach($p in @(@(250,228),@(500,228),@(250,428),@(500,428))){
-  Invoke-DipClick $w $p[0] $p[1];Invoke-DipClick $w $p[0] $p[1]
- }
+ Invoke-ToggleGroupAudit $w "SETTINGS-MVP-TOGGLES" "Settings suggestion autocorrect accessibility toggles" @(
+  @{n="Suggestion Candidates";x=250;y=204},@{n="Autocorrect";x=500;y=204},
+  @{n="Large Text";x=250;y=428},@{n="Reduce Animation";x=500;y=428})
  $s=Save-WindowShot $w "settings-interface-mvp.png"
- Add-Result "SETTINGS-MVP-TOGGLES" "Settings suggestion autocorrect accessibility toggles" "PASS" "Suggestion, Autocorrect, Large Text and Reduce Animation clicked twice." 0 @($s)
  foreach($dd in @(@{n="default-layout";tx=74;ty=70;x=543;y=190},@{n="candidate-count";tx=74;ty=114;x=543;y=270},@{n="osk-size";tx=74;ty=158;x=305;y=322})){
   Invoke-DipClick $w $dd.tx $dd.ty;Invoke-DipClick $w $dd.x $dd.y;$null=Wait-Menu $script:CurrentProcess.Id;[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id
   Add-Result ("SETTINGS-DROPDOWN-"+$dd.n.ToUpperInvariant()) ("Settings "+$dd.n+" popup") "PASS" "Popup opened and Escape dismissed it."
  }
- Invoke-DipClick $w 74 158;Invoke-DipClick $w 250 250;Invoke-DipClick $w 250 250
+ Invoke-DipClick $w 74 158
+ Invoke-ToggleGroupAudit $w "SETTINGS-TOPBAR-VISIBLE-TOGGLE" "Settings Show Top Bar toggle" @(@{n="Show Top Bar";x=250;y=250})
  Invoke-DipClick $w 74 202;Start-Sleep -Milliseconds 150
- $s=Save-WindowShot $w "settings-input-learnt.png"
- Add-Result "SETTINGS-LEARNT-WORDS" "Settings learnt words controls" "PASS" "View and clear learnt words buttons rendered; Top Bar show toggle clicked twice." 0 @($s)
+ $s=Save-WindowShot $w "settings-input-learnt.png";Save-UIA $w "settings-input-learnt-uia.json"
+ Assert-UIANames "settings-input-learnt-uia.json" @("View Learnt Words","Clear Learnt Words")
+ # Functional clear, not rendered buttons: seed a learnt choice, clear
+ # it through the real button + confirmation, and require the store
+ # file gone and the learnt revision bumped (the signal open TSF
+ # instances use to drop in-memory learnt words). Original store is
+ # restored afterwards; this runs only on the disposable runner.
+ $learntDir=Join-Path $env:APPDATA "Suborno";$learntFile=Join-Path $learntDir "learnt_choices.tsv"
+ $learntBackup=$null;if(Test-Path -LiteralPath $learntFile){$learntBackup=Get-Content -LiteralPath $learntFile -Raw}
+ New-Item -ItemType Directory -Force -Path $learntDir|Out-Null
+ Set-Content -LiteralPath $learntFile -Value "layout=3:auditseed`tAUDITSEED" -Encoding UTF8 -NoNewline
+ $revBefore=0;$revProp=Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name LearntChoicesRevision -ErrorAction SilentlyContinue
+ if($null -ne $revProp){$revBefore=[int]$revProp.LearntChoicesRevision}
+ Invoke-DipClick $w 513 364;Start-Sleep -Milliseconds 400
+ [BanglaAuditNative]::PressKey(0x0D);Start-Sleep -Milliseconds 400
+ [BanglaAuditNative]::PressKey(0x0D);Start-Sleep -Milliseconds 300
+ if((Test-Path -LiteralPath $learntFile) -and (Get-Content -LiteralPath $learntFile -Raw) -match "auditseed"){throw "Clear Learnt Words left the seeded choice in learnt_choices.tsv"}
+ $revAfter=0;$revProp=Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name LearntChoicesRevision -ErrorAction SilentlyContinue
+ if($null -ne $revProp){$revAfter=[int]$revProp.LearntChoicesRevision}
+ if($revAfter -le $revBefore){throw "Clear Learnt Words did not bump LearntChoicesRevision ($revBefore -> $revAfter); open apps would keep cleared words in memory"}
+ if($null -ne $learntBackup){Set-Content -LiteralPath $learntFile -Value $learntBackup -Encoding UTF8 -NoNewline}
+ Add-Result "SETTINGS-LEARNT-WORDS" "Settings learnt words controls" "PASS" "Seeded learnt choice cleared through the real button; store row gone and LearntChoicesRevision bumped $revBefore -> $revAfter." 0 @($s)
  Invoke-DipClick $w 74 70;Start-Sleep -Milliseconds 150
- $s=Save-WindowShot $w "settings-general-mvp.png"
- Add-Result "SETTINGS-DATA-CONTROLS" "Settings welcome reset export import controls" "PASS" "Welcome again, Reset, Export and Import buttons rendered." 0 @($s)
+ $s=Save-WindowShot $w "settings-general-mvp.png";Save-UIA $w "settings-general-mvp-uia.json"
+ Assert-UIANames "settings-general-mvp-uia.json" @("Show Welcome Again","Reset Settings","Export Settings","Import Settings")
+ Add-Result "SETTINGS-DATA-CONTROLS" "Settings welcome reset export import controls" "PASS" "Welcome/Reset/Export/Import controls exposed in UIA tree (actions themselves are covered by unit/contract tests)." 0 @($s)
  # Leave a provably non-reversible draft before Cancel: flip one toggle once,
  # pick a theme different from the persisted one and move the opacity slider
  # to the endpoint furthest from the persisted value. A Cancel that wrongly
@@ -1591,7 +1689,13 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
 }
 function Invoke-TopbarAudit($w){
  $s=Save-WindowShot $w "topbar-default.png";Add-Result "TOPBAR-DEFAULT" "Top Bar initial state" "PASS" "Visible Top Bar captured." 0 @($s)
- Invoke-DipClick $w 19 20;Invoke-DipClick $w 19 20;Add-Result "TOPBAR-LOGO" "Top Bar logo toggle" "PASS" "Logo was clicked twice to restore initial state."
+ $logoModeBefore=Get-SubornoDword "ImeEnabled"
+ Invoke-DipClick $w 19 20
+ $logoModeFlipped=if($logoModeBefore -eq 0){1}else{0}
+ Wait-SubornoDword "ImeEnabled" $logoModeFlipped
+ Invoke-DipClick $w 19 20
+ Wait-SubornoDword "ImeEnabled" $logoModeBefore
+ Add-Result "TOPBAR-LOGO" "Top Bar logo toggle" "PASS" "Logo click flipped ImeEnabled $logoModeBefore -> $logoModeFlipped -> $logoModeBefore (registry readback)."
  $keyboardNotepad=$null
  try{
   $keyboardNotepad=Start-Process -FilePath (Join-Path $env:SystemRoot "System32\notepad.exe") -PassThru
