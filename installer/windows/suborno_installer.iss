@@ -775,14 +775,14 @@ begin
   DesktopIconCheck := TNewCheckBox.Create(WizardForm);
   DesktopIconCheck.Parent := FeaturesPage.Surface;
   DesktopIconCheck.Left := ScaleX(8);
-  DesktopIconCheck.Top := ScaleY(196);
+  DesktopIconCheck.Top := ScaleY(180);
   DesktopIconCheck.Width := FeaturesPage.SurfaceWidth - ScaleX(16);
   DesktopIconCheck.Height := ScaleY(22);
   DesktopIconCheck.Caption := 'ডেস্কটপে সুবর্ণ-এর আইকন রাখুন';
   DesktopIconCheck.Checked := False;
   DesktopIconCheck.Font.Name := 'Segoe UI';
   DesktopIconCheck.Font.Size := 10;
-  MakeInfoLabel(FeaturesPage, 164,
+  MakeInfoLabel(FeaturesPage, 154,
     '✓ হালকা ও দ্রুত      ✓ ইন্টারনেট ছাড়াই চলে      ✓ সম্পূর্ণ ফ্রি', False);
 
   { Screen 4 (reference): update page, only when a previous version
