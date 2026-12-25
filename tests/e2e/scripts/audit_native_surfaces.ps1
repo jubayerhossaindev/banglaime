@@ -1575,7 +1575,7 @@ function Invoke-TopbarAudit($w){
  # and Green (only Dark existed), logo red/green halves by pixel scan,
  # and the English state. Theme is switched through the real Tools >
  # Quick Theme submenu (rows Light/Dark/Green) and restored to Dark.
- foreach($tc in @(@{n="Light";row=0;r=247;g=248;b=247},@{n="Green";row=2;r=6;g=64;b=42},@{n="Dark";row=1;r=16;g=22;b=19})){
+ foreach($tc in @(@{n="Light";row=0;theme=6;r=247;g=248;b=247},@{n="Green";row=2;theme=10;r=6;g=64;b=42},@{n="Dark";row=1;theme=0;r=16;g=22;b=19})){
   # Keyboard selection is deterministic: Down x3 to Quick Theme,
   # Right opens the submenu with Light focused, Down to the theme
   # row, Enter. (Physical submenu row clicks landed one row off in
@@ -1584,9 +1584,13 @@ function Invoke-TopbarAudit($w){
   1..3|ForEach-Object{[BanglaAuditNative]::PressKey(0x28)}
   [BanglaAuditNative]::PressKey(0x27)
   $null=Wait-MenuCount $script:CurrentProcess.Id 2
-  for($d=0;$d -lt $tc.row;$d++){[BanglaAuditNative]::PressKey(0x28)}
+  for($d=0;$d -lt $tc.row;$d++){[BanglaAuditNative]::PressKey(0x28);Start-Sleep -Milliseconds 120}
   [BanglaAuditNative]::PressKey(0x0D)
-  Wait-NoMenu $script:CurrentProcess.Id;Start-Sleep -Milliseconds 250
+  Wait-NoMenu $script:CurrentProcess.Id
+  # Registry ThemeId (Light=6, Dark=0, Green=10) separates a missed
+  # menu selection from a Top Bar repaint failure: if the dword is
+  # right but the pixel below is wrong, the bar did not repaint.
+  Wait-SubornoDword "Theme" $tc.theme;Start-Sleep -Milliseconds 250
   $shot=Save-WindowShot $w ("topbar-"+$tc.n.ToLowerInvariant()+".png")
   $img=[System.Drawing.Image]::FromFile($shot)
   try{
