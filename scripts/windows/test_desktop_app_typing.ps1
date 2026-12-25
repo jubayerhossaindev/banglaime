@@ -72,29 +72,34 @@ public static class SubornoPhysicalKeyboard {
   // ITfInputProcessorProfileActivationSink via LanguageProfileNotifier.
   // ActivateProfile(TF_IPPMF_FORSESSION) activates Bangla (0x0845) for all
   // threads in the current desktop, which Windows Terminal picks up.
-  [ComImport]
-  [Guid("9D0F4A00-1392-11D2-84EC-000000000000")]
-  [ClassInterface(ClassInterfaceType.None)]
-  private class TfInputProcessorProfiles {}
-
+  // CLSID_TF_InputProcessorProfiles = {9D0F4A00-1392-11D2-84EC-000000000000}
+  // IID_ITfInputProcessorProfileMgr obtained via CoCreateInstance on that CLSID.
   [ComImport]
   [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  [Guid("9D0F4A01-1392-11D2-84EC-000000000000")]
+  [Guid("436E8B1B-1E5A-4A9C-8F1D-2B3C4D5E6F7A")]
   private interface ITfInputProcessorProfileMgr {
     int ActivateProfile(int dwProfileType, ref Guid rclsid, short langid, ref Guid rguidProfile, int dwFlags);
   }
 
+  private const int CLSCTX_ALL = 0x00000007;
   private const int TF_PROFILETYPE_KEYBOARDLAYOUT = 1;
   private const short LANGID_BANGLA = 0x0845;
   private const int TF_IPPMF_FORSESSION = 0x00000001;
+  private static readonly Guid CLSID_TfInputProcessorProfiles = new Guid("9D0F4A00-1392-11D2-84EC-000000000000");
+
+  [DllImport("ole32.dll")]
+  private static extern int CoCreateInstance(ref Guid rclsid, [MarshalAs(UnmanagedType.IUnknown)] object pUnkOuter, int dwClsContext, ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
 
   public static string ActivateBanglaProfileTsf() {
+    object mgr = null;
     try {
-      object raw = Activator.CreateInstance(typeof(TfInputProcessorProfiles));
-      ITfInputProcessorProfileMgr mgr = (ITfInputProcessorProfileMgr)raw;
+      Guid iid = typeof(ITfInputProcessorProfileMgr).GUID;
+      int hr = CoCreateInstance(ref CLSID_TfInputProcessorProfiles, null, CLSCTX_ALL, ref iid, out mgr);
+      if (hr != 0) return "TSF-UNAVAILABLE hr=0x"+hr.ToString("X8");
+      ITfInputProcessorProfileMgr profileMgr = (ITfInputProcessorProfileMgr)mgr;
       Guid clsid = Guid.Empty;
       Guid profile = Guid.Empty;
-      int hr = mgr.ActivateProfile(TF_PROFILETYPE_KEYBOARDLAYOUT, ref clsid, LANGID_BANGLA, ref profile, TF_IPPMF_FORSESSION);
+      hr = profileMgr.ActivateProfile(TF_PROFILETYPE_KEYBOARDLAYOUT, ref clsid, LANGID_BANGLA, ref profile, TF_IPPMF_FORSESSION);
       if (hr != 0) return "TSF-FAIL hr=0x"+hr.ToString("X8");
       return "TSF-OK ActivateProfile(FORSESSION,0x0845)";
     } catch (Exception ex) {
