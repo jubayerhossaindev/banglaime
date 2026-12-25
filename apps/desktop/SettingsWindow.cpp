@@ -3,10 +3,16 @@
 
 #include "SettingsWindow.h"
 #include "AccessibilityProvider.h"
+#include "SettingsTransfer.h"
 #include "Theme.h"
 #include "ThemeDraw.h"
 #include "ThemedMenu.h"
+#include "tsf/Define.h"
 #include "tsf/SettingsStore.h"
+
+#include <commdlg.h>
+#include <fstream>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <cwchar>
@@ -27,6 +33,7 @@ enum ZoneId : int {
   Z_TAB_INTERFACE = 11,
   Z_TAB_TOPBAR = 12,
   Z_TAB_INPUT = 13,
+  Z_TAB_HELP = 14,
   Z_BTN_SAVE = 20,
   Z_BTN_CANCEL = 21,
 
@@ -35,6 +42,11 @@ enum ZoneId : int {
   Z_CHK_START_WITH_WIN = 101,
   Z_DD_START_AS = 102,
   Z_CHK_HIDE_INDICATOR = 103,
+  Z_DD_DEFAULT_LAYOUT = 104,
+  Z_BTN_WELCOME = 105,
+  Z_BTN_RESET = 106,
+  Z_BTN_EXPORT = 107,
+  Z_BTN_IMPORT = 108,
 
   // Interface tab
   Z_DD_THEME = 200,
@@ -46,11 +58,18 @@ enum ZoneId : int {
   Z_CHK_SLIDING_EFFECT = 206,
   Z_CHK_FOLLOW_MOUSE = 207,
   Z_CHK_REMEMBER_TOPBAR = 208,
+  Z_CHK_SUGGESTION = 209,
+  Z_CHK_AUTOCORRECT = 210,
+  Z_DD_CANDIDATE_COUNT = 211,
+  Z_CHK_LARGE_TEXT = 212,
+  Z_CHK_REDUCE_ANIMATION = 213,
 
   // Topbar tab
   Z_CHK_IDLE_DIM = 300,
   Z_SLIDER_OPACITY = 301,
   Z_SLIDER_TIME = 302,
+  Z_CHK_TOPBAR_VISIBLE = 303,
+  Z_DD_OSK_SIZE = 304,
 
   // Input tab
   Z_DD_SHORTCUT = 400,
@@ -59,6 +78,15 @@ enum ZoneId : int {
   Z_CHK_LOCALE_BNBD = 403,
   Z_CHK_IGNORE_CAPS = 404,
   Z_CHK_NUM_SELECT = 405,
+  Z_BTN_LEARNT_VIEW = 406,
+  Z_BTN_LEARNT_CLEAR = 407,
+  Z_BTN_HELP_BUG = 500,
+  Z_BTN_HELP_CONTACT = 501,
+  Z_BTN_HELP_HELP = 502,
+  Z_BTN_HELP_PRIVACY = 503,
+  Z_BTN_HELP_ABOUT = 504,
+  Z_BTN_HELP_COPY = 505,
+  Z_BTN_HELP_EMAIL = 506,
 };
 
 } // namespace
@@ -77,9 +105,9 @@ void SettingsWindow::RebuildFonts() {
     DeleteObject(fontTitle_);
   if (fontSmall_)
     DeleteObject(fontSmall_);
-  fontUi_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
+  fontUi_ = draw::CreateUiFont(dpi_, draft_.largeText ? 12 : 10, FW_NORMAL, L"Segoe UI");
   fontTitle_ = draw::CreateUiFont(dpi_, 10, FW_SEMIBOLD, L"Segoe UI");
-  fontSmall_ = draw::CreateUiFont(dpi_, 9, FW_NORMAL, L"Segoe UI");
+  fontSmall_ = draw::CreateUiFont(dpi_, draft_.largeText ? 11 : 9, FW_NORMAL, L"Segoe UI");
 }
 
 void SettingsWindow::Show(HWND /*parent*/) {
@@ -90,6 +118,8 @@ void SettingsWindow::Show(HWND /*parent*/) {
     draft_ = suborno::tsf::SettingsStore::Load();
     draftAutoStart_ = controller_ ? controller_->IsAutoStartEnabled() : false;
   }
+  if (hwnd_)
+    RebuildFonts();
   const bool wasVisible = hwnd_ != nullptr && IsWindowVisible(hwnd_) != FALSE;
 
   if (!hwnd_) {
@@ -289,7 +319,7 @@ void SettingsWindow::BuildHitZones() {
   const int tabH = s(36);
   const int tabGap = s(8);
   int ty = s(52);
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < 5; ++i) {
     zones_.push_back({.rc = {.left = sideX, .top = ty, .right = sideX + sideW, .bottom = ty + tabH},
                       .id = Z_TAB_GENERAL + i});
     ty += tabH + tabGap;
@@ -330,6 +360,17 @@ void SettingsWindow::BuildHitZones() {
     zones_.push_back(
         {.rc = {.left = col1, .top = s(308), .right = width_ - s(36), .bottom = s(308) + rowH},
          .id = Z_CHK_HIDE_INDICATOR});
+    zones_.push_back(
+        {.rc = {.left = s(462), .top = s(174), .right = s(624), .bottom = s(174) + ddH},
+         .id = Z_DD_DEFAULT_LAYOUT});
+    zones_.push_back({.rc = {.left = col1, .top = s(348), .right = s(330), .bottom = s(380)},
+                      .id = Z_BTN_WELCOME});
+    zones_.push_back({.rc = {.left = s(342), .top = s(348), .right = s(466), .bottom = s(380)},
+                      .id = Z_BTN_RESET});
+    zones_.push_back({.rc = {.left = s(478), .top = s(348), .right = s(624), .bottom = s(380)},
+                      .id = Z_BTN_EXPORT});
+    zones_.push_back({.rc = {.left = col1, .top = s(392), .right = s(330), .bottom = s(424)},
+                      .id = Z_BTN_IMPORT});
   } else if (activeTab_ == Tab::Interface) {
     zones_.push_back(
         {.rc = {.left = col1, .top = s(96), .right = col1 + ddW, .bottom = s(96) + ddH},
@@ -358,6 +399,22 @@ void SettingsWindow::BuildHitZones() {
     zones_.push_back(
         {.rc = {.left = col1, .top = s(384), .right = col2 + s(40), .bottom = s(384) + rowH},
          .id = Z_CHK_REMEMBER_TOPBAR});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(216), .right = col2 - s(16), .bottom = s(216) + rowH},
+         .id = Z_CHK_SUGGESTION});
+    zones_.push_back({.rc = {.left = col2 - s(12),
+                             .top = s(216),
+                             .right = width_ - s(36),
+                             .bottom = s(216) + rowH},
+                      .id = Z_CHK_AUTOCORRECT});
+    zones_.push_back(
+        {.rc = {.left = s(462), .top = s(254), .right = s(624), .bottom = s(254) + ddH},
+         .id = Z_DD_CANDIDATE_COUNT});
+    zones_.push_back({.rc = {.left = col1, .top = s(416), .right = s(360), .bottom = s(416) + rowH},
+                      .id = Z_CHK_LARGE_TEXT});
+    zones_.push_back(
+        {.rc = {.left = s(372), .top = s(416), .right = width_ - s(36), .bottom = s(416) + rowH},
+         .id = Z_CHK_REDUCE_ANIMATION});
   } else if (activeTab_ == Tab::Topbar) {
     zones_.push_back(
         {.rc = {.left = col1, .top = s(104), .right = col2 + s(60), .bottom = s(104) + rowH},
@@ -366,6 +423,12 @@ void SettingsWindow::BuildHitZones() {
                       .id = Z_SLIDER_OPACITY});
     zones_.push_back({.rc = {.left = s(306), .top = s(194), .right = s(418), .bottom = s(216)},
                       .id = Z_SLIDER_TIME});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(238), .right = width_ - s(36), .bottom = s(238) + rowH},
+         .id = Z_CHK_TOPBAR_VISIBLE});
+    zones_.push_back(
+        {.rc = {.left = col1, .top = s(306), .right = col1 + ddW, .bottom = s(306) + ddH},
+         .id = Z_DD_OSK_SIZE});
   } else if (activeTab_ == Tab::Input) {
     zones_.push_back(
         {.rc = {.left = col1, .top = s(96), .right = col1 + ddW, .bottom = s(96) + ddH},
@@ -387,6 +450,24 @@ void SettingsWindow::BuildHitZones() {
     zones_.push_back(
         {.rc = {.left = col1, .top = s(306), .right = width_ - s(40), .bottom = s(306) + rowH},
          .id = Z_CHK_NUM_SELECT});
+    zones_.push_back({.rc = {.left = col1, .top = s(348), .right = s(390), .bottom = s(380)},
+                      .id = Z_BTN_LEARNT_VIEW});
+    zones_.push_back({.rc = {.left = s(402), .top = s(348), .right = s(624), .bottom = s(380)},
+                      .id = Z_BTN_LEARNT_CLEAR});
+  } else if (activeTab_ == Tab::Help) {
+    const int ids[5] = {Z_BTN_HELP_BUG, Z_BTN_HELP_CONTACT, Z_BTN_HELP_HELP, Z_BTN_HELP_PRIVACY,
+                        Z_BTN_HELP_ABOUT};
+    for (int i = 0; i < 5; ++i) {
+      zones_.push_back({.rc = {.left = col1 + i * s(92),
+                               .top = s(72),
+                               .right = col1 + i * s(92) + s(86),
+                               .bottom = s(104)},
+                        .id = ids[i]});
+    }
+    zones_.push_back({.rc = {.left = col1, .top = s(392), .right = s(390), .bottom = s(424)},
+                      .id = Z_BTN_HELP_COPY});
+    zones_.push_back({.rc = {.left = s(402), .top = s(392), .right = s(624), .bottom = s(424)},
+                      .id = Z_BTN_HELP_EMAIL});
   }
   RefreshTooltips();
 }
@@ -421,6 +502,9 @@ void SettingsWindow::RefreshTooltips() {
     case Z_TAB_INPUT:
       text = L"Input — Shortcut ও layout আচরণ";
       break;
+    case Z_TAB_HELP:
+      text = L"Help — Bug Report, Contact, Privacy, About";
+      break;
     case Z_BTN_SAVE:
       text = L"Save — সেটিংস সংরক্ষণ করুন";
       break;
@@ -435,6 +519,30 @@ void SettingsWindow::RefreshTooltips() {
       break;
     case Z_DD_START_AS:
       text = L"Start as — শুরুতে কোন mode থাকবে";
+      break;
+    case Z_CHK_SUGGESTION:
+      text = L"Suggestion Candidates — পরামর্শ শব্দ দেখান";
+      break;
+    case Z_CHK_AUTOCORRECT:
+      text = L"Autocorrect — ভুল বানান ঠিক করুন";
+      break;
+    case Z_CHK_LARGE_TEXT:
+      text = L"Large Text — বড় লেখা";
+      break;
+    case Z_CHK_REDUCE_ANIMATION:
+      text = L"Reduce Animation — নড়াচড়া কমান";
+      break;
+    case Z_CHK_TOPBAR_VISIBLE:
+      text = L"Show Top Bar — Top Bar দেখান";
+      break;
+    case Z_DD_DEFAULT_LAYOUT:
+      text = L"Default Layout — শুরুতে কোন layout";
+      break;
+    case Z_DD_CANDIDATE_COUNT:
+      text = L"Candidate Count — কয়টা পরামর্শ";
+      break;
+    case Z_DD_OSK_SIZE:
+      text = L"On-Screen Keyboard Size";
       break;
     case Z_DD_THEME:
       text = L"App Theme — রঙের থিম বেছে নিন";
@@ -556,6 +664,25 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
           static_cast<UINT>(220 + i), draw::Utf8ToWide(suborno::engine::OrientationDisplayName(o)),
           draft_.orientation == o, false));
     }
+  } else if (dropdownId == Z_DD_DEFAULT_LAYOUT) {
+    for (const auto layout : suborno::engine::kUserFacingLayouts) {
+      items.push_back(
+          ThemedMenuItem::Action(static_cast<UINT>(400 + static_cast<int>(layout)),
+                                 draw::Utf8ToWide(suborno::engine::LayoutDisplayName(layout)),
+                                 draft_.defaultLayout == layout, false));
+    }
+  } else if (dropdownId == Z_DD_CANDIDATE_COUNT) {
+    for (const int count : {6, 9}) {
+      items.push_back(ThemedMenuItem::Action(static_cast<UINT>(420 + count),
+                                             std::to_wstring(count) + L" candidates",
+                                             draft_.candidateCount == count, false));
+    }
+  } else if (dropdownId == Z_DD_OSK_SIZE) {
+    for (const int size : {75, 90, 100, 115, 130, 150}) {
+      items.push_back(ThemedMenuItem::Action(static_cast<UINT>(440 + size),
+                                             std::to_wstring(size) + L"%",
+                                             draft_.oskSizePercent == size, false));
+    }
   } else if (dropdownId == Z_DD_SHORTCUT) {
     for (int i = 0; i <= static_cast<int>(suborno::engine::LayoutShortcut::CtrlAltB); ++i) {
       const auto sc = static_cast<suborno::engine::LayoutShortcut>(i);
@@ -590,8 +717,186 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
     draft_.orientation = static_cast<suborno::engine::CandidateOrientation>(picked - 220);
   } else if (picked >= 300 && picked <= 309) {
     draft_.layoutShortcut = static_cast<suborno::engine::LayoutShortcut>(picked - 300);
+  } else if (picked >= 402 && picked <= 406 &&
+             suborno::engine::IsUserFacingLayout(
+                 static_cast<suborno::engine::LayoutId>(picked - 400))) {
+    draft_.defaultLayout = static_cast<suborno::engine::LayoutId>(picked - 400);
+  } else if (picked == 426 || picked == 429) {
+    draft_.candidateCount = static_cast<int>(picked - 420);
+  } else if (picked >= 515 && picked <= 590) {
+    draft_.oskSizePercent = static_cast<int>(picked - 440);
   }
   InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+std::wstring SettingsWindow::HelpPanelText() const {
+  switch (helpPage_) {
+  case 1:
+    return L"যোগাযোগ (Contact)\n\n"
+           L"সমস্যা বা মতামত জানাতে নিচের Email বোতামে চাপ দিন। আপনার email app খুলবে। "
+           L"Website-এ দেওয়া email address বসান। সেখানে সমস্যাটা সহজ বাংলায় লিখুন: কোন app-এ, কী "
+           L"লিখতে গিয়ে, কী হলো।\n\n"
+           L"উদাহরণ: Notepad-এ amar লিখলে আমার আসে না, Roman থাকে।\n\n"
+           L"আপনার লেখা নিজে থেকে পাঠানো হয় না। আপনি Send চাপলেই শুধু যাবে।";
+  case 2:
+    return L"সাহায্য (Help) — কীভাবে ব্যবহার করবেন\n\n"
+           L"১. Top Bar থেকে Avro বাছুন। একবার বাছলেই সব app-এ বাংলা হবে।\n"
+           L"২. amar লিখলে আমার, ami লিখলে আমি হবে। Space দিলে শব্দ বসবে।\n"
+           L"৩. পরামর্শ তালিকা থেকে সংখ্যা ১–৯ বা click করে বাছুন।\n"
+           L"৪. English চাইলে Top Bar-এ English বাছুন বা Win+Space চাপুন।\n"
+           L"৫. Layout: Avro, Khipro, National, Probhat।\n\n"
+           L"Keymap: Avro-তে Roman অক্ষরেই বাংলা শব্দের উচ্চারণ লিখুন। "
+           L"Fixed layout-এর key দেখতে Welcome আবার খুলুন (General tab)।\n\n"
+           L"বাংলা না হলে: Top Bar-এ Avro আছে কিনা দেখুন, তারপর আবার Avro বাছুন।";
+  case 3:
+    return L"গোপনীয়তা (Privacy)\n\n"
+           L"আপনি যা লেখেন তা এই computer-এর বাইরে পাঠানো হয় না। "
+           L"শেখা শব্দ শুধু এই computer-এ থাকে, Input tab থেকে দেখা ও মোছা যায়।\n\n"
+           L"Bug Report-এ শুধু version, layout আর theme-এর মতো তথ্য থাকে; "
+           L"আপনার লেখা থাকে না। Email আপনি নিজে Send না করলে কিছুই যায় না।";
+  case 4:
+    return L"সম্পর্কে (About)\n\nসুবর্ণ\nভাষা আমার অধিকার, লেখা আমার শক্তি\n\n"
+           L"নিচের About বোতামে version আর licence দেখুন।";
+  default:
+    return L"সমস্যা জানান (Bug Report)\n\n"
+           L"১. নিচের Copy বোতামে report copy করুন। এতে শুধু version, layout, theme থাকে; "
+           L"আপনার লেখা থাকে না।\n"
+           L"২. Email বোতামে চাপ দিয়ে email app খুলুন, report paste করুন।\n"
+           L"৩. সঙ্গে লিখুন: কোন app, কী লিখেছিলেন, কী আশা করেছিলেন, কী হলো।\n\n"
+           L"উদাহরণ: Chrome-এ amar sOnar লিখলে আমার সোনার হওয়ার কথা, কিন্তু Roman থাকে।";
+  }
+}
+
+void SettingsWindow::RunHelpAction(int zoneId) {
+  if (zoneId >= Z_BTN_HELP_BUG && zoneId <= Z_BTN_HELP_ABOUT) {
+    helpPage_ = zoneId - Z_BTN_HELP_BUG;
+    if (zoneId == Z_BTN_HELP_ABOUT && controller_) {
+      controller_->ShowAbout();
+    }
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    return;
+  }
+  if (zoneId == Z_BTN_LEARNT_VIEW) {
+    const auto choices = suborno::tsf::SettingsStore::LoadLearntChoices();
+    std::wstring text = L"শেখা শব্দ ও পছন্দ: " + std::to_wstring(choices.size()) + L"টি\n\n";
+    std::size_t shown = 0;
+    for (const auto &[key, chosen] : choices) {
+      if (shown >= 30) {
+        text += L"… আরও আছে\n";
+        break;
+      }
+      const auto parts = suborno::engine::ParseLearntChoiceStorageKey(key);
+      const std::string raw = parts ? std::string(parts->rawKeys) : key;
+      text += draw::Utf8ToWide(raw) + L"  →  " + draw::Utf8ToWide(chosen) + L"\n";
+      ++shown;
+    }
+    if (choices.empty()) {
+      text += L"এখনো কিছু শেখা হয়নি। পরামর্শ থেকে শব্দ বাছলে এখানে জমবে।";
+    }
+    MessageBoxW(hwnd_, text.c_str(), L"Suborno — শেখা শব্দ", MB_OK | MB_ICONINFORMATION);
+    return;
+  }
+  if (zoneId == Z_BTN_LEARNT_CLEAR) {
+    if (MessageBoxW(hwnd_, L"শেখা শব্দ ও পছন্দ সব মুছে দেবেন? এটা ফেরত আনা যাবে না।",
+                    L"Suborno — শেখা শব্দ", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+      if (controller_) {
+        controller_->ClearLearntWords();
+        controller_->ClearCandidateChoices();
+      }
+      MessageBoxW(hwnd_, L"শেখা শব্দ মুছে দেওয়া হয়েছে।", L"Suborno", MB_OK | MB_ICONINFORMATION);
+    }
+    return;
+  }
+  if (zoneId == Z_BTN_HELP_COPY) {
+    const std::wstring report =
+        L"Suborno Bug Report\nVersion: " SUBORNO_VERSION_SHORT L"\nLayout: " +
+        draw::Utf8ToWide(suborno::engine::LayoutDisplayName(draft_.currentLayout)) + L"\nTheme: " +
+        draw::Utf8ToWide(suborno::engine::ThemeDisplayName(draft_.theme)) +
+        L"\nসমস্যা: (এখানে লিখুন কোন app-এ কী হলো)\n";
+    bool copied = false;
+    if (OpenClipboard(hwnd_) != FALSE) {
+      EmptyClipboard();
+      const std::size_t bytes = (report.size() + 1) * sizeof(wchar_t);
+      HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+      if (memory != nullptr) {
+        void *locked = GlobalLock(memory);
+        if (locked != nullptr) {
+          memcpy(locked, report.c_str(), bytes);
+          GlobalUnlock(memory);
+          copied = SetClipboardData(CF_UNICODETEXT, memory) != nullptr;
+          if (!copied) {
+            GlobalFree(memory);
+          }
+        }
+      }
+      CloseClipboard();
+    }
+    MessageBoxW(hwnd_,
+                copied ? L"Report copy হয়েছে। Email-এ paste করুন।"
+                       : L"Report copy করা যায়নি। আবার চেষ্টা করুন।",
+                L"Suborno", MB_OK | (copied ? MB_ICONINFORMATION : MB_ICONERROR));
+    return;
+  }
+  if (zoneId == Z_BTN_HELP_EMAIL) {
+    // No repository link and no invented address: the user's own mail
+    // app opens with the subject filled; they add the address they were
+    // given on the website and press Send themselves.
+    ShellExecuteW(hwnd_, L"open", L"mailto:?subject=Suborno%20Bug%20Report", nullptr, nullptr,
+                  SW_SHOWNORMAL);
+  }
+}
+
+void SettingsWindow::ExportSettings() {
+  wchar_t path[MAX_PATH] = L"suborno-settings.txt";
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.hwndOwner = hwnd_;
+  dialog.lpstrFilter = L"Suborno Settings (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
+  dialog.lpstrFile = path;
+  dialog.nMaxFile = MAX_PATH;
+  dialog.lpstrDefExt = L"txt";
+  dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+  if (GetSaveFileNameW(&dialog) == FALSE) {
+    return;
+  }
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out << suborno::engine::ExportSettingsText(draft_);
+  if (!out) {
+    MessageBoxW(hwnd_, L"Settings export করা যায়নি। অন্য জায়গায় চেষ্টা করুন।", L"Suborno",
+                MB_OK | MB_ICONERROR);
+  } else {
+    MessageBoxW(hwnd_, L"Settings export হয়েছে।", L"Suborno", MB_OK | MB_ICONINFORMATION);
+  }
+}
+
+void SettingsWindow::ImportSettings() {
+  wchar_t path[MAX_PATH] = {};
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.hwndOwner = hwnd_;
+  dialog.lpstrFilter = L"Suborno Settings (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
+  dialog.lpstrFile = path;
+  dialog.nMaxFile = MAX_PATH;
+  dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+  if (GetOpenFileNameW(&dialog) == FALSE) {
+    return;
+  }
+  std::ifstream in(path, std::ios::binary);
+  std::string text;
+  text.resize(64 * 1024 + 1);
+  in.read(text.data(), static_cast<std::streamsize>(text.size()));
+  text.resize(static_cast<std::size_t>(in.gcount()));
+  const auto imported = suborno::engine::ImportSettingsText(text);
+  if (!imported.has_value()) {
+    MessageBoxW(hwnd_, L"এই file-টা Suborno settings নয়, বা নষ্ট। কিছু বদলানো হয়নি।", L"Suborno",
+                MB_OK | MB_ICONERROR);
+    return;
+  }
+  draft_ = *imported;
+  draftDirty_ = true;
+  RebuildFonts();
+  MessageBoxW(hwnd_, L"Settings আনা হয়েছে। ঠিক থাকলে Save চাপুন।", L"Suborno",
+              MB_OK | MB_ICONINFORMATION);
 }
 
 void SettingsWindow::OnLButtonDown(POINT pt) {
@@ -645,7 +950,8 @@ void SettingsWindow::OnLButtonDown(POINT pt) {
   // pressed/hover before that loop, this only re-asserts the pressed
   // look cannot stick afterwards.
   if (hitId == Z_DD_START_AS || hitId == Z_DD_THEME || hitId == Z_DD_ORIENTATION ||
-      hitId == Z_DD_SHORTCUT) {
+      hitId == Z_DD_SHORTCUT || hitId == Z_DD_DEFAULT_LAYOUT || hitId == Z_DD_CANDIDATE_COUNT ||
+      hitId == Z_DD_OSK_SIZE) {
     pressedZoneId_ = 0;
     InvalidateRect(hwnd_, nullptr, FALSE);
   }
@@ -658,7 +964,10 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
   // Any control-zone activation edits the draft (tabs are < 100 and
   // Save/Cancel/Close return below); mark it before the switch so no
   // toggle/dropdown path can forget.
-  if (hitId >= 100) {
+  const bool actionOnly = hitId == Z_BTN_WELCOME || hitId == Z_BTN_EXPORT ||
+                          hitId == Z_BTN_LEARNT_VIEW || hitId == Z_BTN_LEARNT_CLEAR ||
+                          (hitId >= Z_BTN_HELP_BUG && hitId <= Z_BTN_HELP_EMAIL);
+  if (hitId >= 100 && !actionOnly) {
     draftDirty_ = true;
   }
   switch (hitId) {
@@ -678,6 +987,7 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
   case Z_TAB_INTERFACE:
   case Z_TAB_TOPBAR:
   case Z_TAB_INPUT:
+  case Z_TAB_HELP:
     activeTab_ = static_cast<Tab>(hitId - Z_TAB_GENERAL);
     BuildHitZones();
     break;
@@ -729,6 +1039,57 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
   case Z_CHK_NUM_SELECT:
     draft_.selectCandidateWithNumbers = !draft_.selectCandidateWithNumbers;
     break;
+  case Z_CHK_SUGGESTION:
+    draft_.suggestionCandidates = !draft_.suggestionCandidates;
+    break;
+  case Z_CHK_AUTOCORRECT:
+    draft_.phoneticAutoCorrect = !draft_.phoneticAutoCorrect;
+    break;
+  case Z_CHK_LARGE_TEXT:
+    draft_.largeText = !draft_.largeText;
+    RebuildFonts();
+    break;
+  case Z_CHK_REDUCE_ANIMATION:
+    draft_.reduceAnimation = !draft_.reduceAnimation;
+    break;
+  case Z_CHK_TOPBAR_VISIBLE:
+    draft_.topbarVisible = !draft_.topbarVisible;
+    break;
+  case Z_BTN_WELCOME:
+    if (controller_)
+      controller_->ShowWelcomeAgain();
+    break;
+  case Z_BTN_RESET:
+    if (MessageBoxW(hwnd_,
+                    L"Settings default করে দেবেন? Theme থাকবে, Windows চালুতে চালু বন্ধ হবে, শেখা শব্দ "
+                    L"মুছবে না। Save চাপলেই কার্যকর।",
+                    L"Suborno Settings", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+      const auto theme = draft_.theme;
+      draft_ = suborno::engine::SettingsState{};
+      draft_.theme = theme;
+      draftAutoStart_ = false;
+    }
+    break;
+  case Z_BTN_EXPORT:
+    ExportSettings();
+    break;
+  case Z_BTN_IMPORT:
+    ImportSettings();
+    break;
+  case Z_BTN_LEARNT_VIEW:
+  case Z_BTN_LEARNT_CLEAR:
+  case Z_BTN_HELP_BUG:
+  case Z_BTN_HELP_CONTACT:
+  case Z_BTN_HELP_HELP:
+  case Z_BTN_HELP_PRIVACY:
+  case Z_BTN_HELP_ABOUT:
+  case Z_BTN_HELP_COPY:
+  case Z_BTN_HELP_EMAIL:
+    RunHelpAction(hitId);
+    break;
+  case Z_DD_DEFAULT_LAYOUT:
+  case Z_DD_CANDIDATE_COUNT:
+  case Z_DD_OSK_SIZE:
   case Z_DD_START_AS:
   case Z_DD_THEME:
   case Z_DD_ORIENTATION:
@@ -752,7 +1113,7 @@ void SettingsWindow::MoveFocus(int direction) {
   // Tab order: sidebar tabs, active-tab controls in layout order, then
   // Save, Cancel, and finally Close.
   std::vector<int> order;
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < 5; ++i) {
     order.push_back(Z_TAB_GENERAL + i);
   }
   for (const auto &zone : zones_) {
@@ -789,10 +1150,10 @@ bool SettingsWindow::OnKeyDown(WPARAM key) {
   const RECT focusRc = zoneIt->rc;
 
   // Arrow keys: move between sidebar tabs, adjust sliders.
-  if (focusZoneId_ >= Z_TAB_GENERAL && focusZoneId_ <= Z_TAB_INPUT &&
+  if (focusZoneId_ >= Z_TAB_GENERAL && focusZoneId_ <= Z_TAB_HELP &&
       (key == VK_UP || key == VK_DOWN)) {
     const int next = std::clamp(focusZoneId_ + (key == VK_DOWN ? 1 : -1),
-                                static_cast<int>(Z_TAB_GENERAL), static_cast<int>(Z_TAB_INPUT));
+                                static_cast<int>(Z_TAB_GENERAL), static_cast<int>(Z_TAB_HELP));
     SetFocusZone(next, true);
     ActivateZone(next, focusRc);
     return true;
@@ -931,8 +1292,8 @@ void SettingsWindow::OnPaint(HWND hwnd) {
 
     // Sidebar Tabs
     SelectObject(hdc, fontUi_);
-    const wchar_t *tabNames[4] = {L"General", L"Interface", L"Topbar", L"Input"};
-    for (int i = 0; i < 4; ++i) {
+    const wchar_t *tabNames[5] = {L"General", L"Interface", L"Topbar", L"Input", L"Help"};
+    for (int i = 0; i < 5; ++i) {
       const int id = Z_TAB_GENERAL + i;
       const auto it = std::find_if(zones_.begin(), zones_.end(),
                                    [id](const ClickZone &z) { return z.id == id; });
@@ -1060,6 +1421,24 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       DrawTextW(hdc, label, -1, &valueRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     };
 
+    auto drawActionBtn = [&](int zoneId, const wchar_t *label, bool selected = false) {
+      const auto it = std::find_if(zones_.begin(), zones_.end(),
+                                   [zoneId](const ClickZone &z) { return z.id == zoneId; });
+      if (it == zones_.end())
+        return;
+      const COLORREF bg = selected                     ? pal.selectedBg
+                          : (pressedZoneId_ == zoneId) ? pal.surfaceActive
+                          : (hoverZoneId_ == zoneId)   ? pal.surfaceHover
+                                                       : pal.surfaceBg;
+      draw::FillRoundRect(hdc, it->rc, s(8), bg, selected ? pal.accent : pal.border, 1);
+      SetTextColor(hdc, selected ? pal.selectedText : pal.textPrimary);
+      RECT tr = it->rc;
+      tr.left += s(4);
+      tr.right -= s(4);
+      DrawTextW(hdc, label, -1, &tr,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    };
+
     const int col1 = s(166);
     const int ddW = s(278);
     const int ddH = s(32);
@@ -1081,6 +1460,14 @@ void SettingsWindow::OnPaint(HWND hwnd) {
 
       drawCheckItem(Z_CHK_HIDE_INDICATOR, L"Hide Windows language indicator (ENG)",
                     draft_.hideLanguageIndicator);
+      drawLabel(s(462), s(146), s(162), L"Default Layout:");
+      drawDdItem(
+          Z_DD_DEFAULT_LAYOUT,
+          draw::Utf8ToWide(suborno::engine::LayoutDisplayName(draft_.defaultLayout)).c_str());
+      drawActionBtn(Z_BTN_WELCOME, L"Welcome আবার দেখুন");
+      drawActionBtn(Z_BTN_RESET, L"Reset Settings");
+      drawActionBtn(Z_BTN_EXPORT, L"Export Settings");
+      drawActionBtn(Z_BTN_IMPORT, L"Import Settings");
     } else if (activeTab_ == Tab::Interface) {
       drawLabel(col1, s(68), s(200), L"App Theme:");
       const std::wstring themeTxt =
@@ -1104,6 +1491,13 @@ void SettingsWindow::OnPaint(HWND hwnd) {
                     draft_.followMousePointer);
       drawCheckItem(Z_CHK_REMEMBER_TOPBAR, L"Remember Topbar Position",
                     draft_.rememberTopbarPosition);
+      drawCheckItem(Z_CHK_SUGGESTION, L"Suggestion Candidates", draft_.suggestionCandidates);
+      drawCheckItem(Z_CHK_AUTOCORRECT, L"Autocorrect", draft_.phoneticAutoCorrect);
+      drawLabel(s(462), s(226), s(162), L"Candidates:");
+      drawDdItem(Z_DD_CANDIDATE_COUNT,
+                 (std::to_wstring(draft_.candidateCount) + L" candidates").c_str());
+      drawCheckItem(Z_CHK_LARGE_TEXT, L"Large Text (বড় লেখা)", draft_.largeText);
+      drawCheckItem(Z_CHK_REDUCE_ANIMATION, L"Reduce Animation", draft_.reduceAnimation);
     } else if (activeTab_ == Tab::Topbar) {
       drawLabel(col1, s(68), s(220), L"Topbar Visibility");
       drawCheckItem(Z_CHK_IDLE_DIM, L"Enable Idle Dimming", draft_.enableIdleDimming);
@@ -1129,6 +1523,9 @@ void SettingsWindow::OnPaint(HWND hwnd) {
         const std::wstring valStr = std::to_wstring(draft_.idleTimeSeconds);
         drawLabel(s(428), s(194), s(40), valStr.c_str(), false, !draft_.enableIdleDimming);
       }
+      drawCheckItem(Z_CHK_TOPBAR_VISIBLE, L"Show Top Bar", draft_.topbarVisible);
+      drawLabel(col1, s(278), s(240), L"On-Screen Keyboard Size:");
+      drawDdItem(Z_DD_OSK_SIZE, (std::to_wstring(draft_.oskSizePercent) + L"%").c_str());
     } else if (activeTab_ == Tab::Input) {
       drawLabel(col1, s(68), s(240), L"Layout Switching Shortcut:");
       const std::wstring scTxt =
@@ -1147,6 +1544,25 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       drawLabel(col1, s(274), s(200), L"Candidate Selection");
       drawCheckItem(Z_CHK_NUM_SELECT, L"Select candidate using number keys",
                     draft_.selectCandidateWithNumbers);
+      drawActionBtn(Z_BTN_LEARNT_VIEW, L"শেখা শব্দ দেখুন");
+      drawActionBtn(Z_BTN_LEARNT_CLEAR, L"শেখা শব্দ মুছুন");
+    } else if (activeTab_ == Tab::Help) {
+      drawActionBtn(Z_BTN_HELP_BUG, L"Bug Report", helpPage_ == 0);
+      drawActionBtn(Z_BTN_HELP_CONTACT, L"Contact", helpPage_ == 1);
+      drawActionBtn(Z_BTN_HELP_HELP, L"Help", helpPage_ == 2);
+      drawActionBtn(Z_BTN_HELP_PRIVACY, L"Privacy", helpPage_ == 3);
+      drawActionBtn(Z_BTN_HELP_ABOUT, L"About", helpPage_ == 4);
+      RECT panel{.left = col1, .top = s(120), .right = s(624), .bottom = s(380)};
+      draw::FillRoundRect(hdc, panel, s(10), pal.surfaceBg, pal.subtleBorder, 1);
+      panel.left += s(14);
+      panel.top += s(10);
+      panel.right -= s(14);
+      panel.bottom -= s(10);
+      SetTextColor(hdc, pal.textPrimary);
+      const std::wstring panelText = HelpPanelText();
+      DrawTextW(hdc, panelText.c_str(), -1, &panel, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+      drawActionBtn(Z_BTN_HELP_COPY, L"Report Copy করুন");
+      drawActionBtn(Z_BTN_HELP_EMAIL, L"Email App খুলুন");
     }
 
     // Bottom Save / Cancel buttons
@@ -1336,6 +1752,81 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
           name = L"Select candidate using number keys";
           type = UIA_CheckBoxControlTypeId;
           break;
+        case Z_TAB_HELP:
+          name = L"Help tab";
+          type = UIA_TabItemControlTypeId;
+          break;
+        case Z_DD_DEFAULT_LAYOUT:
+          name = L"Default Layout";
+          type = UIA_ComboBoxControlTypeId;
+          break;
+        case Z_DD_CANDIDATE_COUNT:
+          name = L"Candidate Count";
+          type = UIA_ComboBoxControlTypeId;
+          break;
+        case Z_DD_OSK_SIZE:
+          name = L"On-Screen Keyboard Size";
+          type = UIA_ComboBoxControlTypeId;
+          break;
+        case Z_CHK_SUGGESTION:
+          name = L"Suggestion Candidates";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_AUTOCORRECT:
+          name = L"Autocorrect";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_LARGE_TEXT:
+          name = L"Large Text";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_REDUCE_ANIMATION:
+          name = L"Reduce Animation";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_CHK_TOPBAR_VISIBLE:
+          name = L"Show Top Bar";
+          type = UIA_CheckBoxControlTypeId;
+          break;
+        case Z_BTN_WELCOME:
+          name = L"Show Welcome Again";
+          break;
+        case Z_BTN_RESET:
+          name = L"Reset Settings";
+          break;
+        case Z_BTN_EXPORT:
+          name = L"Export Settings";
+          break;
+        case Z_BTN_IMPORT:
+          name = L"Import Settings";
+          break;
+        case Z_BTN_LEARNT_VIEW:
+          name = L"View Learnt Words";
+          break;
+        case Z_BTN_LEARNT_CLEAR:
+          name = L"Clear Learnt Words";
+          break;
+        case Z_BTN_HELP_BUG:
+          name = L"Bug Report";
+          break;
+        case Z_BTN_HELP_CONTACT:
+          name = L"Contact";
+          break;
+        case Z_BTN_HELP_HELP:
+          name = L"Help";
+          break;
+        case Z_BTN_HELP_PRIVACY:
+          name = L"Privacy";
+          break;
+        case Z_BTN_HELP_ABOUT:
+          name = L"About";
+          break;
+        case Z_BTN_HELP_COPY:
+          name = L"Copy Bug Report";
+          break;
+        case Z_BTN_HELP_EMAIL:
+          name = L"Open Email App";
+          break;
         default:
           break;
         }
@@ -1352,6 +1843,7 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         case Z_TAB_INTERFACE:
         case Z_TAB_TOPBAR:
         case Z_TAB_INPUT:
+        case Z_TAB_HELP:
           element.selectable = true;
           element.isSelected = static_cast<int>(self->activeTab_) == zone.id - Z_TAB_GENERAL;
           break;
@@ -1418,6 +1910,33 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         case Z_CHK_NUM_SELECT:
           element.toggleable = true;
           element.toggleState = self->draft_.selectCandidateWithNumbers;
+          break;
+        case Z_CHK_SUGGESTION:
+          element.toggleable = true;
+          element.toggleState = self->draft_.suggestionCandidates;
+          break;
+        case Z_CHK_AUTOCORRECT:
+          element.toggleable = true;
+          element.toggleState = self->draft_.phoneticAutoCorrect;
+          break;
+        case Z_CHK_LARGE_TEXT:
+          element.toggleable = true;
+          element.toggleState = self->draft_.largeText;
+          break;
+        case Z_CHK_REDUCE_ANIMATION:
+          element.toggleable = true;
+          element.toggleState = self->draft_.reduceAnimation;
+          break;
+        case Z_CHK_TOPBAR_VISIBLE:
+          element.toggleable = true;
+          element.toggleState = self->draft_.topbarVisible;
+          break;
+        case Z_DD_DEFAULT_LAYOUT:
+        case Z_DD_CANDIDATE_COUNT:
+        case Z_DD_OSK_SIZE:
+          element.expandable = true;
+          element.expandState = self->openDropdownId_ == zone.id ? ExpandCollapseState_Expanded
+                                                                 : ExpandCollapseState_Collapsed;
           break;
         case Z_DD_START_AS:
           element.expandable = true;

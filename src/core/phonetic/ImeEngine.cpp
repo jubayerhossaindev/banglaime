@@ -500,16 +500,17 @@ std::vector<std::string> ImeEngine::BuildCandidates() const {
   if (rawKeys_.empty()) {
     return candidates;
   }
-  candidates.reserve(kMaxCandidates);
   // The composition's snapshot, not a settings_ replaced mid-word.
   const SettingsState &settings = CompositionSettings();
+  const size_t candidateLimit = settings.candidateCount == 9 ? kMaxCandidates : size_t{6};
+  candidates.reserve(candidateLimit);
 
   // ConvertWithSettings output is already normalized; only learnt choices
   // (persisted by older builds in precomposed form) need the pass.
   const auto pushUnique = [&](const std::string &rawItem, bool alreadyNormalized = false) {
     const std::string item =
         alreadyNormalized ? rawItem : unicode::NormalizeNuktaFormsUtf8(rawItem);
-    if (!item.empty() && candidates.size() < kMaxCandidates &&
+    if (!item.empty() && candidates.size() < candidateLimit &&
         std::ranges::find(candidates, item) == candidates.end()) {
       candidates.push_back(item);
     }
@@ -556,8 +557,8 @@ std::vector<std::string> ImeEngine::BuildCandidates() const {
           c = static_cast<char>(c - 'A' + 'a');
         }
       }
-      for (const Suggestion &suggestion : suggestion_->Correct(lowered, kMaxCandidates)) {
-        if (candidates.size() + 1 >= kMaxCandidates) {
+      for (const Suggestion &suggestion : suggestion_->Correct(lowered, candidateLimit)) {
+        if (candidates.size() + 1 >= candidateLimit) {
           break;
         }
         pushUnique(suggestion.text);
@@ -567,15 +568,15 @@ std::vector<std::string> ImeEngine::BuildCandidates() const {
       // publishes a newer one concurrently.
       const auto wfst = WfstSnapshot();
       const std::vector<Suggestion> wfstSuggestions =
-          wfst ? wfst->Decode(lowered, kMaxCandidates) : std::vector<Suggestion>{};
+          wfst ? wfst->Decode(lowered, candidateLimit) : std::vector<Suggestion>{};
       for (const Suggestion &suggestion : wfstSuggestions) {
-        if (candidates.size() + 1 >= kMaxCandidates) {
+        if (candidates.size() + 1 >= candidateLimit) {
           break;
         }
         pushUnique(suggestion.text);
       }
-      for (const Suggestion &suggestion : suggestion_->Complete(lowered, kMaxCandidates)) {
-        if (candidates.size() + 1 >= kMaxCandidates) {
+      for (const Suggestion &suggestion : suggestion_->Complete(lowered, candidateLimit)) {
+        if (candidates.size() + 1 >= candidateLimit) {
           break;
         }
         pushUnique(suggestion.text);
@@ -586,12 +587,12 @@ std::vector<std::string> ImeEngine::BuildCandidates() const {
         rawKeys_.size() >= 2 && std::ranges::all_of(rawKeys_, [](unsigned char c) {
           return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
         });
-    if (settings.phoneticAutoCorrect && plainWordPrefix && candidates.size() + 1 < kMaxCandidates) {
+    if (settings.phoneticAutoCorrect && plainWordPrefix && candidates.size() + 1 < candidateLimit) {
       // Ask for more keys than there are slots: some convert to a
       // candidate already listed and are dropped as duplicates.
       constexpr size_t kPrefixKeysToConsider = 16;
       for (const std::string &key : dict_.FindKeysWithPrefix(rawKeys_, kPrefixKeysToConsider)) {
-        if (candidates.size() + 1 >= kMaxCandidates) {
+        if (candidates.size() + 1 >= candidateLimit) {
           break;
         }
         const bool plainKey = std::ranges::all_of(key, [](unsigned char c) {

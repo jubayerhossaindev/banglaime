@@ -215,6 +215,13 @@ struct SettingsState {
   bool changeLocaleToBnBD = true;
   bool ignoreCapsLock = false;
   bool selectCandidateWithNumbers = true;
+
+  // MVP settings (appended; defaults preserve previous behaviour).
+  LayoutId defaultLayout = LayoutId::AvroPhonetic;
+  int32_t candidateCount = 6;   // offered: 6 or 9
+  int32_t oskSizePercent = 100; // offered: 75..150
+  bool largeText = false;
+  bool reduceAnimation = false;
 };
 
 // Outcome of offering one keystroke to the composition engine. All text is
@@ -481,6 +488,17 @@ inline void ClampSettings(SettingsState &st) noexcept {
 
   st.idleOpacityPercent = std::clamp(st.idleOpacityPercent, 10, 100);
   st.idleTimeSeconds = std::clamp(st.idleTimeSeconds, 1, 60);
+  if (!IsUserFacingLayout(st.defaultLayout)) {
+    st.defaultLayout = LayoutId::AvroPhonetic;
+  }
+  if (std::ranges::find(st.enabledLayouts, st.defaultLayout) == st.enabledLayouts.end()) {
+    // Never silently re-enable a layout the user turned off.
+    st.defaultLayout = st.enabledLayouts.front();
+  }
+  st.candidateCount = st.candidateCount == 9 ? 9 : 6;
+  st.oskSizePercent = std::clamp(st.oskSizePercent, 75, 150);
+  st.topbarX = st.topbarX < 0 ? -1 : std::min(st.topbarX, 10000);
+  st.topbarY = st.topbarY < 0 ? -1 : std::min(st.topbarY, 10000);
 }
 
 } // namespace suborno::engine

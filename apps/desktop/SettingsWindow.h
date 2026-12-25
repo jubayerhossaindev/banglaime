@@ -32,7 +32,7 @@ public:
   }
 
 private:
-  enum class Tab { General = 0, Interface = 1, Topbar = 2, Input = 3 };
+  enum class Tab { General = 0, Interface = 1, Topbar = 2, Input = 3, Help = 4 };
 
   struct ClickZone {
     RECT rc{};
@@ -82,6 +82,10 @@ private:
   void HideDiscardingDraft();
   void UpdateSliderFromPoint(int zoneId, POINT pt);
   void OpenDropdown(int dropdownId, const RECT &boxRc);
+  void RunHelpAction(int zoneId);
+  void ExportSettings();
+  void ImportSettings();
+  std::wstring HelpPanelText() const;
 
   HINSTANCE hInst_ = nullptr;
   IAppController *controller_ = nullptr;
@@ -112,6 +116,7 @@ private:
   POINT dragStartCursor_{};
   POINT dragStartWin_{};
 
+  int helpPage_ = 0; // 0 bug, 1 contact, 2 help, 3 privacy, 4 about
   std::vector<ClickZone> zones_;
 };
 

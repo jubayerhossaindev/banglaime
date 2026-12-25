@@ -46,6 +46,7 @@ target_link_libraries(
           shell32
           advapi32
           comctl32
+          comdlg32
           ole32
           oleaut32
           uiautomationcore

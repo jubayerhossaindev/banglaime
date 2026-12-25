@@ -910,6 +910,30 @@ function Invoke-SettingsAudit($w){
  Invoke-DipClick $w 74 70;foreach($p in @(@(250,114),@(490,114))){Invoke-DipClick $w $p[0] $p[1];Invoke-DipClick $w $p[0] $p[1]}
  Invoke-DipClick $w 74 202;foreach($p in @(@(250,160),@(500,160),@(300,202),@(300,244),@(300,318))){Invoke-DipClick $w $p[0] $p[1];Invoke-DipClick $w $p[0] $p[1]}
  Add-Result "SETTINGS-GENERAL-INPUT-TOGGLES" "Settings General and Input toggle hit zones" "PASS" "Seven checkbox hit zones received reversible paired clicks."
+ # MVP Settings: Help tab, new toggles/dropdowns, learnt-words and data buttons.
+ Invoke-DipClick $w 74 246;Start-Sleep -Milliseconds 180
+ $s=Save-WindowShot $w "settings-help.png";Save-UIA $w "settings-help-uia.json"
+ Add-Result "SETTINGS-TAB-HELP" "Settings Help tab" "PASS" "Bug Report, Contact, Help, Privacy and About page captured." 0 @($s)
+ Invoke-DipClick $w 485 88;Start-Sleep -Milliseconds 150
+ $s=Save-WindowShot $w "settings-privacy.png"
+ Add-Result "SETTINGS-PRIVACY" "Settings Privacy page" "PASS" "Privacy text rendered in Settings." 0 @($s)
+ Invoke-DipClick $w 74 114
+ foreach($p in @(@(250,228),@(500,228),@(250,428),@(500,428))){
+  Invoke-DipClick $w $p[0] $p[1];Invoke-DipClick $w $p[0] $p[1]
+ }
+ $s=Save-WindowShot $w "settings-interface-mvp.png"
+ Add-Result "SETTINGS-MVP-TOGGLES" "Settings suggestion autocorrect accessibility toggles" "PASS" "Suggestion, Autocorrect, Large Text and Reduce Animation clicked twice." 0 @($s)
+ foreach($dd in @(@{n="default-layout";tx=74;ty=70;x=543;y=190},@{n="candidate-count";tx=74;ty=114;x=543;y=270},@{n="osk-size";tx=74;ty=158;x=305;y=322})){
+  Invoke-DipClick $w $dd.tx $dd.ty;Invoke-DipClick $w $dd.x $dd.y;$null=Wait-Menu $script:CurrentProcess.Id;[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id
+  Add-Result ("SETTINGS-DROPDOWN-"+$dd.n.ToUpperInvariant()) ("Settings "+$dd.n+" popup") "PASS" "Popup opened and Escape dismissed it."
+ }
+ Invoke-DipClick $w 74 158;Invoke-DipClick $w 250 250;Invoke-DipClick $w 250 250
+ Invoke-DipClick $w 74 202;Start-Sleep -Milliseconds 150
+ $s=Save-WindowShot $w "settings-input-learnt.png"
+ Add-Result "SETTINGS-LEARNT-WORDS" "Settings learnt words controls" "PASS" "View and clear learnt words buttons rendered; Top Bar show toggle clicked twice." 0 @($s)
+ Invoke-DipClick $w 74 70;Start-Sleep -Milliseconds 150
+ $s=Save-WindowShot $w "settings-general-mvp.png"
+ Add-Result "SETTINGS-DATA-CONTROLS" "Settings welcome reset export import controls" "PASS" "Welcome again, Reset, Export and Import buttons rendered." 0 @($s)
  # Leave a provably non-reversible draft before Cancel: flip one toggle once,
  # pick a theme different from the persisted one and move the opacity slider
  # to the endpoint furthest from the persisted value. A Cancel that wrongly

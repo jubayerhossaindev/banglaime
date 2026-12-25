@@ -534,7 +534,7 @@ void SubornoTSF::InitEngineResources() {
   const auto persistedSettings = SettingsStore::Load();
   const suborno::engine::LayoutId loadLayout = persistedSettings.rememberLastLayout
                                                    ? persistedSettings.currentLayout
-                                                   : suborno::engine::LayoutId::AvroPhonetic;
+                                                   : persistedSettings.defaultLayout;
   const auto storedChoices = SettingsStore::LoadLearntChoices();
   engine_.SetLearntChoices(storedChoices, loadLayout);
   if (engine_.LearntChoices() != storedChoices) {

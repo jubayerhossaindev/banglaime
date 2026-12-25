@@ -24,6 +24,7 @@ public:
   virtual void ClearLearntWords() = 0;
   virtual void ClearCandidateChoices() = 0;
 
+  virtual void ShowWelcomeAgain() = 0;
   virtual void ShowSettings() = 0;
   virtual void ShowOsk() = 0;
   virtual void ShowLayoutEditor() = 0;
