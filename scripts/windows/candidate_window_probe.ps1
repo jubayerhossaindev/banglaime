@@ -34,12 +34,12 @@ public static class CandidateProbeNative {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, StringBuilder text, int max);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
   [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint key, out byte alpha, out uint flags);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint flags);
   [DllImport("oleacc.dll")] public static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint objectId, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object accessible);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 }
 '@
@@ -133,7 +133,13 @@ function Assert-FocusInNotepad($Notepad, [string]$Where) {
   [void][CandidateProbeNative]::GetWindowThreadProcessId(
     [CandidateProbeNative]::GetForegroundWindow(), [ref]$fgPid)
   if ($fgPid -ne $Notepad.Id) {
-    throw "[$Where] Foreground pid $fgPid is not Notepad ($($Notepad.Id)); candidate stole focus."
+    $fgHwnd = [CandidateProbeNative]::GetForegroundWindow()
+    $fgClass = [Text.StringBuilder]::new(256)
+    [void][CandidateProbeNative]::GetClassName($fgHwnd, $fgClass, $fgClass.Capacity)
+    $fgTitle = [Text.StringBuilder]::new(512)
+    [void][CandidateProbeNative]::GetWindowText($fgHwnd, $fgTitle, $fgTitle.Capacity)
+    $fgName = try { (Get-Process -Id $fgPid -ErrorAction Stop).ProcessName } catch { 'unknown' }
+    throw "[$Where] Foreground pid $fgPid ($fgName class=$($fgClass.ToString()) title='$($fgTitle.ToString())') is not Notepad ($($Notepad.Id)); candidate stole focus."
   }
 }
 
@@ -277,6 +283,19 @@ try {
 
   foreach ($theme in $themes) {
     Set-SubornoSettings @{ Theme = $theme.Id }
+    # Deterministic precondition: Notepad must own the foreground
+    # before typing (a settings broadcast can raise the host Top Bar).
+    # The post-show Assert-FocusInNotepad still proves the candidate
+    # itself did not steal focus.
+    [void][CandidateProbeNative]::SetForegroundWindow($notepad.MainWindowHandle)
+    $fgDeadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+      $fgPid = [uint32]0
+      [void][CandidateProbeNative]::GetWindowThreadProcessId(
+        [CandidateProbeNative]::GetForegroundWindow(), [ref]$fgPid)
+      if ($fgPid -eq $notepad.Id) { break }
+      Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $fgDeadline)
     $shown = Show-Candidate -SampleMs 600
     $fade = @($shown.Samples | Where-Object { $_.Alpha -ge 0 -and $_.Alpha -lt 255 })
     $tops = @($shown.Samples | ForEach-Object { $_.Top } | Select-Object -Unique)
