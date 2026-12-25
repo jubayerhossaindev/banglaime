@@ -3,6 +3,7 @@
 # Full custom native installer: custom Win32/Direct2D/DirectWrite UI,
 # embedded checksummed payload and Suborno's own install/upgrade/
 # uninstall engine. No third-party installer dependency.
+include("${CMAKE_SOURCE_DIR}/cmake/SubornoIcon.cmake")
 configure_file(SubornoSetup.rc.in
                "${CMAKE_CURRENT_BINARY_DIR}/SubornoSetup.rc" @ONLY)
 add_executable(SubornoSetup WIN32 main.cpp InstallerEngine.cpp PayloadArchive.cpp

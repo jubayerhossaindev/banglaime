@@ -20,7 +20,7 @@
 #   2. linux      CMake/Ninja Release build with g++ + full CTest.
 #   3. tidy       clang-tidy on portable sources, same selection and
 #                 warning-as-failure rule as CI static-analysis.
-#   4. clang-cl   Windows-target compile of every src+apps .cpp with
+#   4. clang-cl   Windows-target compile of every src+apps+tools .cpp with
 #                 clang-cl (/W4 /WX /permissive-) against the xwin
 #                 MSVC CRT + Windows SDK splat. This is the closest
 #                 local approximation of the MSVC CI job; it is a
@@ -131,7 +131,7 @@ stage_format() {
   clang-format --version | head -n 1
   local -a files=()
   mapfile -d '' files < <(
-    find src apps tests benchmarks \
+    find src apps tests benchmarks tools \
       \( -name '*.cpp' -o -name '*.h' -o -name '*.hpp' \) \
       ! -path 'tests/upstream_reference/*' -print0
   )
@@ -188,7 +188,7 @@ stage_tidy() {
   clang-tidy --version | sed -n '2p'
   local -a roots=() sources=()
   local d
-  for d in src/core src/application src/infrastructure apps/diagnostics tests; do
+  for d in src/core src/application src/infrastructure apps/diagnostics tests tools; do
     [ -d "${d}" ] && roots+=("${d}")
   done
   mapfile -d '' sources < <(
@@ -217,14 +217,14 @@ stage_tidy() {
 # stages compile each translation unit standalone (compile-only).
 collect_win_inputs() {
   mapfile -d '' win_sources < <(
-    find src apps -name '*.cpp' -print0 | sort -z
+    find src apps tools -name '*.cpp' -print0 | sort -z
   )
   # Every directory under src/apps, not only header-bearing ones: some
   # headers use relative includes (Theme.h: "../core/common/Types.h")
   # that only resolve through a parent include dir such as src/core,
   # exactly as the CMake target_include_directories lists provide.
   mapfile -d '' win_include_dirs < <(
-    find src apps -type d -print0 | sort -z
+    find src apps tools -type d -print0 | sort -z
   )
 }
 declare -a win_sources=()

@@ -66,8 +66,9 @@ bool IsX64Pe(const std::vector<std::uint8_t> &data) {
       data[peOffset + 1U] != 'E' || data[peOffset + 2U] != 0U || data[peOffset + 3U] != 0U) {
     return false;
   }
-  const std::uint16_t machine = static_cast<std::uint16_t>(data[peOffset + 4U]) |
-                                (static_cast<std::uint16_t>(data[peOffset + 5U]) << 8U);
+  const auto machine =
+      static_cast<std::uint16_t>(static_cast<std::uint32_t>(data[peOffset + 4U]) |
+                                 (static_cast<std::uint32_t>(data[peOffset + 5U]) << 8U));
   return machine == 0x8664U;
 }
 
@@ -122,16 +123,17 @@ int main(int argc, char *argv[]) {
       const std::string key = prefix;
       return arg.starts_with(key) ? arg.substr(key.size()) : std::string{};
     };
-    if (const std::string value = valueAfter("--setup="); !value.empty()) {
-      setupPath = value;
-    } else if (const std::string value = valueAfter("--output="); !value.empty()) {
-      outputPath = value;
-    } else if (const std::string value = valueAfter("--staging="); !value.empty()) {
-      stagingPath = value;
-    } else if (const std::string value = valueAfter("--manifest="); !value.empty()) {
-      manifestPath = value;
-    } else if (const std::string value = valueAfter("--version="); !value.empty()) {
-      version = value;
+    if (const std::string setupValue = valueAfter("--setup="); !setupValue.empty()) {
+      setupPath = setupValue;
+    } else if (const std::string outputValue = valueAfter("--output="); !outputValue.empty()) {
+      outputPath = outputValue;
+    } else if (const std::string stagingValue = valueAfter("--staging="); !stagingValue.empty()) {
+      stagingPath = stagingValue;
+    } else if (const std::string manifestValue = valueAfter("--manifest=");
+               !manifestValue.empty()) {
+      manifestPath = manifestValue;
+    } else if (const std::string versionValue = valueAfter("--version="); !versionValue.empty()) {
+      version = versionValue;
     } else {
       std::cerr << "unknown argument: " << arg << '\n';
       return 2;
