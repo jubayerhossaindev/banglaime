@@ -299,17 +299,18 @@ std::wstring FormatLayoutOrTipItem(const LayoutOrTipProfile &profile) noexcept {
     // three: rejecting a formattable layout here emptied the verified
     // set on a fresh runner, capture failed (step 6), and the whole
     // Mozc enable/default sequence never ran.
+    // szId forms in the wild: bare KLID ("00000409"), 0x-prefixed KLID,
+    // and full item strings with or without 0x prefixes
+    // ("0x0409:0x00000409", "0409:00000409" -- the form EnumEnabledLayoutOrTip
+    // actually returned on the CI runner, CI 51697109281 CaptureDiag:
+    // rejecting it emptied the verified set and capture never ran at
+    // provision). Any colon separates LANGID from KLID; take the KLID.
     const wchar_t *id = profile.szId;
+    if (const wchar_t *colon = wcschr(id, L':'); colon != nullptr) {
+      id = colon + 1;
+    }
     if (id[0] == L'0' && (id[1] == L'x' || id[1] == L'X')) {
-      const wchar_t *colon = wcschr(id, L':');
-      if (colon != nullptr) {
-        id = colon + 1;
-        if (id[0] == L'0' && (id[1] == L'x' || id[1] == L'X')) {
-          id += 2;
-        }
-      } else {
-        id += 2;
-      }
+      id += 2;
     }
     DWORD layoutId = 0;
     size_t digits = 0;
@@ -620,7 +621,23 @@ void AttemptPreviousCapture(
       verified.has_value() ? *verified : std::vector<LayoutOrTipProfile>{};
   const bool captureConfig = CapturePreviousInputConfiguration(verifiedProfiles);
   const bool captureDefault = CapturePreviousDefaultInputMethod(verifiedProfiles);
-  RecordCaptureDiag(profiles, verified, captureConfig, captureDefault);
+  // Keep the first complete-capture evidence: later attempts return
+  // true from the capture-once check even when that attempt's own
+  // verified set is empty, and overwriting would replace the real
+  // capture diagnosis with a misleading verified=0 (CI 51697109281).
+  bool keepExistingDiag = false;
+  if (captureConfig && captureDefault) {
+    std::array<wchar_t, 512> existing{};
+    DWORD existingBytes = static_cast<DWORD>(existing.size() * sizeof(wchar_t));
+    keepExistingDiag =
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"CaptureDiag", RRF_RT_REG_SZ,
+                     nullptr, existing.data(), &existingBytes) == ERROR_SUCCESS &&
+        std::wstring(existing.data()).find(L"captureConfig=1 captureDefault=1") !=
+            std::wstring::npos;
+  }
+  if (!keepExistingDiag) {
+    RecordCaptureDiag(profiles, verified, captureConfig, captureDefault);
+  }
   if (!captureConfig || !captureDefault) {
     OutputDebugStringW(L"Suborno diagnostic: previous-configuration capture incomplete; "
                        L"see CaptureDiag; continuing with enable/default.\n");

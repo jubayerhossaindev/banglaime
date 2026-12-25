@@ -120,6 +120,10 @@ require_contains("${globals_text}" "CaptureDiag"
                  "previous-configuration capture must persist evidence")
 require_contains("${globals_text}" "PreviousCaptureMissing"
                  "automatic already-default path must retry missing capture")
+require_contains("${globals_text}" "0409:00000409"
+                 "layout szId parser must accept the langid:klid form EnumEnabledLayoutOrTip returns")
+require_contains("${cleanup_text}" "0409:00000409"
+                 "uninstall layout szId parser must accept the langid:klid form")
 require_contains("${cleanup_text}" "listReplacementSafe"
                  "uninstall restore must skip only list replacement, not TIP removal")
 

@@ -899,17 +899,18 @@ std::wstring FormatEnumeratedItem(const LayoutOrTipProfile &profile) {
     written = _snwprintf_s(item.data(), item.size(), _TRUNCATE, L"0x%04X:%s%s", profile.langid,
                            clsidText.data(), profileText.data());
   } else {
+    // szId forms in the wild: bare KLID ("00000409"), 0x-prefixed KLID,
+    // and full item strings with or without 0x prefixes
+    // ("0x0409:0x00000409", "0409:00000409" -- the form EnumEnabledLayoutOrTip
+    // actually returned on the CI runner, CI 51697109281 CaptureDiag:
+    // rejecting it emptied the verified set and capture never ran at
+    // provision). Any colon separates LANGID from KLID; take the KLID.
     const wchar_t *id = profile.szId;
+    if (const wchar_t *colon = wcschr(id, L':'); colon != nullptr) {
+      id = colon + 1;
+    }
     if (id[0] == L'0' && (id[1] == L'x' || id[1] == L'X')) {
-      const wchar_t *colon = wcschr(id, L':');
-      if (colon != nullptr) {
-        id = colon + 1;
-        if (id[0] == L'0' && (id[1] == L'x' || id[1] == L'X')) {
-          id += 2;
-        }
-      } else {
-        id += 2;
-      }
+      id += 2;
     }
     DWORD layoutId = 0;
     size_t digits = 0;

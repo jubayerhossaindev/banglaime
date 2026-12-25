@@ -1208,6 +1208,10 @@ function Invoke-LayoutEditorAudit($w){
   $keyOccurrences=[regex]::Matches($sbdText,[regex]::Escape($ruleKey)).Count
   $updatedOccurrences=[regex]::Matches($sbdText,[regex]::Escape("পরীক্ষা-সংশোধিত")).Count
   if($keyOccurrences -ne 1 -or $updatedOccurrences -ne 1){
+   # Evidence before failure: the editor status line distinguishes a
+   # missed click (inputs still filled, old status) from a failed
+   # dictionary replace (error status with Windows error code).
+   $s=Save-WindowShot $w "layout-editor-rule-update-failed.png"
    throw "Updating an existing custom rule did not replace its value without duplicate exact keys (keyOccurrences=$keyOccurrences updatedOccurrences=$updatedOccurrences)."
   }
   Add-Result "LAYOUT-EDITOR-RULE-UPDATE" "Layout Editor updates an existing custom rule safely" "PASS" "Existing rule value updated in place with exactly one sorted-record key."

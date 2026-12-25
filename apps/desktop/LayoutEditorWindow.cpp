@@ -249,9 +249,37 @@ void LayoutEditorWindow::SaveCustomRule() {
 
   if (!MoveFileExW(temporaryPath.c_str(), outputPath.c_str(),
                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-    DeleteFileW(temporaryPath.c_str());
-    fail(L"Unable to safely replace the custom dictionary. The previous file was preserved.");
-    return;
+    // The TSF runtime memory-maps the per-user dictionary in every
+    // host process (including this editor after the first save), and
+    // replacing a mapped destination can fail even with delete
+    // sharing. Rename the mapped destination aside first (the same
+    // rename-then-delete pattern the installer uses for the TSF DLL),
+    // then move the new image into place; existing mappings keep
+    // reading the old image until their dictionary reload unmaps it.
+    const DWORD replaceError = GetLastError();
+    std::filesystem::path retiredPath = outputPath;
+    retiredPath += L".old." + std::to_wstring(GetCurrentProcessId()) + L"." +
+                   std::to_wstring(GetTickCount64());
+    const bool retired =
+        MoveFileExW(outputPath.c_str(), retiredPath.c_str(), MOVEFILE_WRITE_THROUGH) != FALSE;
+    const bool installed = retired && MoveFileExW(temporaryPath.c_str(), outputPath.c_str(),
+                                                  MOVEFILE_WRITE_THROUGH) != FALSE;
+    if (!installed) {
+      if (retired) {
+        // Roll the previous dictionary back into place.
+        MoveFileExW(retiredPath.c_str(), outputPath.c_str(), MOVEFILE_WRITE_THROUGH);
+      }
+      DeleteFileW(temporaryPath.c_str());
+      const std::wstring message =
+          L"Unable to safely replace the custom dictionary (Windows error " +
+          std::to_wstring(replaceError) + L"). The previous file was preserved.";
+      fail(message.c_str());
+      return;
+    }
+    // Best effort: a still-mapped retired image deletes when the last
+    // mapping closes; a leftover .old file is harmless and the next
+    // save uses a fresh unique name.
+    DeleteFileW(retiredPath.c_str());
   }
 
   // The .sbd copy supersedes any legacy per-user ac.json; removing
