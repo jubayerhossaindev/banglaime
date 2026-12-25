@@ -1490,6 +1490,20 @@ HRESULT ProvisionSubornoForInstall() noexcept {
   return S_OK;
 }
 
+HRESULT DeactivateSubornoProfileForSession() noexcept {
+  const ComApartment com;
+  if (!com.usable()) {
+    return com.result();
+  }
+  ProfileMgrPtr manager;
+  const HRESULT hr = CreateProfileMgr(manager);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  return manager->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
+                                    SubornoTSFCLSID, GuidProfileSuborno, nullptr, kActivateFlags);
+}
+
 HRESULT ActivateSubornoForForegroundApp(bool banglaModeEnabled) noexcept {
   if (!banglaModeEnabled) {
     return S_FALSE;

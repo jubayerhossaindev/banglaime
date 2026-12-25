@@ -1118,6 +1118,11 @@ private:
       if (SettingsStore::Save(settings_)) {
         SettingsStore::NotifySettingsChanged();
       }
+      // The watcher may have reactivated Suborno before this
+      // choice matured; deactivate the profile so Windows is
+      // really on English and Win+Space back is a real
+      // activation (see Globals.h).
+      (void)suborno::tsf::DeactivateSubornoProfileForSession();
       TraceWatcher(L"pending-english-timer-same-pid", foreground, S_FALSE);
       lastForeground_ = nullptr;
       return;
@@ -1282,6 +1287,11 @@ private:
             if (SettingsStore::Save(settings_)) {
               SettingsStore::NotifySettingsChanged();
             }
+            // The watcher may have reactivated Suborno before this
+            // choice matured; deactivate the profile so Windows is
+            // really on English and Win+Space back is a real
+            // activation (see Globals.h).
+            (void)suborno::tsf::DeactivateSubornoProfileForSession();
             TraceWatcher(L"pending-english-same-pid", foreground, S_FALSE);
             lastForeground_ = nullptr;
             return;

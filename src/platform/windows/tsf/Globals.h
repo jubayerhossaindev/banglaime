@@ -129,6 +129,16 @@ HRESULT ProvisionSubornoForInstall() noexcept;
 // steal, no keyboard hook). English/mode-off: S_FALSE and
 // no activation, so the foreground app keeps its current input method.
 HRESULT ActivateSubornoForForegroundApp(bool banglaModeEnabled) noexcept;
+// Deliberate English resolved by the host (pending same-pid): the
+// watcher may already have reactivated Suborno in the foreground app
+// before the pending choice matured, leaving the profile active with
+// internal mode off -- then Win+Space back to Bangla selects an
+// already-active profile, no ActivateEx fires, and mode never turns
+// back on (CI proof 2026-12-25). Deactivate the profile for the
+// session (no DISABLEPROFILE: it stays enabled/default) so Windows
+// returns to the English layout and the next Bangla selection is a
+// real activation again.
+HRESULT DeactivateSubornoProfileForSession() noexcept;
 // Switch the calling thread's current input language to Bangla (0x0845)
 // with ITfInputProcessorProfiles::ChangeCurrentLanguage and log the
 // HRESULT (plus GetCurrentLanguage before/after) via OutputDebugString.
