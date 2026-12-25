@@ -957,7 +957,18 @@ bool IsOwnHostProcess() noexcept {
 // vanish when activation fanned out to a background app first.
 void ClearPendingEnglishChoiceIfOwnProcess() noexcept {
   SettingsStore::PendingEnglishChoice pending;
-  if (SettingsStore::ReadPendingEnglishChoice(pending) &&
+  // A young pending choice must survive this activation: the host
+  // watcher reactivates Bangla within ~100 ms of a Win+Space English
+  // switch (CI log: pending written, ActivateEx 94 ms later), and
+  // clearing the token here erased the choice before the host timer
+  // could resolve it same-pid. Returning to Bangla after English was
+  // already persisted (mode off) still cancels immediately, as does
+  // a matured token the host somehow left behind.
+  const bool youngUnresolved = SettingsStore::ReadPendingEnglishChoice(pending) &&
+                               settings_detail::PendingEnglishAgeMs(
+                                   pending, static_cast<std::uint32_t>(GetTickCount64())) < 1500 &&
+                               SettingsStore::Load().imeEnabled;
+  if (!youngUnresolved && SettingsStore::ReadPendingEnglishChoice(pending) &&
       pending.processId == GetCurrentProcessId()) {
     // Compare-and-swap on the token just read: a newer choice from
     // another process that landed in between is never erased here.
