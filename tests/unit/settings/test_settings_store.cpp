@@ -504,7 +504,11 @@ SUBORNO_TEST(SettingsStore, ExternalLayoutModeWriteBreaksRevisionFastPath) {
 }
 
 SUBORNO_TEST(SettingsStore, PendingChoicePacksOneTokenWithGeneration) {
-  const PendingEnglishChoice choice{.processId = 4242, .tickLow = 100000, .generation = 7};
+  const PendingEnglishChoice choice{
+      .processId = 4242,
+      .tickLow = 100000,
+      .generation = 7,
+  };
   const auto words = PackPendingEnglishChoice(choice);
   const auto unpacked = UnpackPendingEnglishChoice(words);
   EXPECT_TRUE(unpacked == std::optional<PendingEnglishChoice>(choice));
@@ -522,7 +526,11 @@ SUBORNO_TEST(SettingsStore, PendingChoicePacksOneTokenWithGeneration) {
   corrupt[1] ^= 1U;
   EXPECT_FALSE(UnpackPendingEnglishChoice(corrupt).has_value());
   const PendingEnglishChoice zeroPid{.processId = 0, .tickLow = 1, .generation = 1};
-  const PendingEnglishChoice zeroGeneration{.processId = 1, .tickLow = 1, .generation = 0};
+  const PendingEnglishChoice zeroGeneration{
+      .processId = 1,
+      .tickLow = 1,
+      .generation = 0,
+  };
   EXPECT_FALSE(UnpackPendingEnglishChoice(PackPendingEnglishChoice(zeroPid)).has_value());
   EXPECT_FALSE(UnpackPendingEnglishChoice(PackPendingEnglishChoice(zeroGeneration)).has_value());
   EXPECT_FALSE(IsValidPendingEnglishChoice(PendingEnglishChoice{}));
@@ -539,4 +547,59 @@ SUBORNO_TEST(SettingsStore, PendingChoiceGenerationAndAgeWrap) {
   EXPECT_EQ(PendingEnglishAgeMs(choice, 0xFFFFFF00U + 1500U), 1500U);
   EXPECT_EQ(PendingEnglishAgeMs(choice, 1244U), 1500U); // wrapped past 2^32
   EXPECT_EQ(PendingEnglishAgeMs(choice, choice.tickLow), 0U);
+}
+
+SUBORNO_TEST(SettingsStore, TargetReadyTokenPacksPidTidGeneration) {
+  const TargetReadyToken token{
+      .processId = 4242,
+      .threadId = 777,
+      .tickLow = 100000,
+      .generation = 7,
+  };
+  const auto words = PackTargetReadyToken(token);
+  EXPECT_TRUE(UnpackTargetReadyToken(words) == std::optional<TargetReadyToken>(token));
+
+  // Ready means exactly this process AND this thread finished
+  // ActivateEx: same pid on another thread (Chrome-style multi-thread
+  // host) or the same tid recycled by another process is not proof.
+  EXPECT_TRUE(IsTargetReady(token, 4242, 777));
+  EXPECT_FALSE(IsTargetReady(token, 4242, 778));
+  EXPECT_FALSE(IsTargetReady(token, 4243, 777));
+  EXPECT_FALSE(IsTargetReady(token, 0, 0));
+
+  // Corrupt/foreign bytes and reserved-invalid tokens never read as
+  // ready: bad checksum, zero pid, zero tid, zero generation.
+  auto corrupt = words;
+  corrupt[1] ^= 1U;
+  EXPECT_FALSE(UnpackTargetReadyToken(corrupt).has_value());
+  const TargetReadyToken zeroPid{.processId = 0, .threadId = 1, .tickLow = 1, .generation = 1};
+  const TargetReadyToken zeroTid{.processId = 1, .threadId = 0, .tickLow = 1, .generation = 1};
+  const TargetReadyToken zeroGeneration{
+      .processId = 1,
+      .threadId = 1,
+      .tickLow = 1,
+      .generation = 0,
+  };
+  EXPECT_FALSE(UnpackTargetReadyToken(PackTargetReadyToken(zeroPid)).has_value());
+  EXPECT_FALSE(UnpackTargetReadyToken(PackTargetReadyToken(zeroTid)).has_value());
+  EXPECT_FALSE(UnpackTargetReadyToken(PackTargetReadyToken(zeroGeneration)).has_value());
+  EXPECT_FALSE(IsValidTargetReadyToken(TargetReadyToken{}));
+  EXPECT_FALSE(IsTargetReady(TargetReadyToken{}, 4242, 777));
+}
+
+SUBORNO_TEST(SettingsStore, TargetReadyGenerationWrapsPastReservedZero) {
+  EXPECT_EQ(NextTargetReadyGeneration(0), 1U);
+  EXPECT_EQ(NextTargetReadyGeneration(41), 42U);
+  EXPECT_EQ(NextTargetReadyGeneration(0xFFFFFFFFU), 1U);
+  // Successive activations of the same thread are distinct tokens, so
+  // a compare-and-swap clear from an older Deactivate cannot erase
+  // the newer activation's ready proof.
+  const TargetReadyToken first{.processId = 9, .threadId = 9, .tickLow = 500, .generation = 3};
+  const TargetReadyToken second{
+      .processId = 9,
+      .threadId = 9,
+      .tickLow = 500,
+      .generation = NextTargetReadyGeneration(3),
+  };
+  EXPECT_FALSE(first == second);
 }

@@ -785,7 +785,7 @@ void SubornoTSF::StartSettingsWatcher() {
     return;
   }
   const wchar_t *className = SettingsWatcherClass().Acquire(
-      L"SubornoSettingsWatcherWindow", &SubornoTSF::SettingsWatcherWndProc, 0, nullptr);
+      SUBORNO_SETTINGS_WATCHER_CLASS, &SubornoTSF::SettingsWatcherWndProc, 0, nullptr);
   if (className == nullptr) {
     return;
   }
@@ -1288,6 +1288,14 @@ HRESULT SubornoTSF::ActivateExImpl(ITfThreadMgr *pThreadMgr, TfClientId tfClient
   TraceKeyStage("stage1-3 ActivateEx active-profile", nullptr, 0,
                 g_isImeEnabled.load() ? "imeEnabled-true" : "imeEnabled-FALSE");
   SyncKeyboardOpenCloseCompartment();
+  // Ready barrier: publish only now, at the end of a successful
+  // ActivateEx on THIS target thread, with the key sink live and
+  // the compartment synced. The host bounded-waits on this token
+  // instead of blindly re-activating; host-thread GetActiveProfile
+  // success alone never proved this thread was ready. Failure to
+  // publish only loses the proof (host falls back to its bounded
+  // chain), never typing.
+  SettingsStore::PublishTargetReady(GetCurrentProcessId(), GetCurrentThreadId());
   TraceTsfActivation("ActivateEx completed");
   // Evidence must be observable while this thread stays active and
   // focused: the buffer otherwise flushes only at 8 KiB, on focus loss,
@@ -1315,6 +1323,9 @@ HRESULT SubornoTSF::DeactivateImpl() {
   TraceTsfActivation(deactivatePhase);
   FlushTsfDiagnostics();
   StopSettingsWatcher();
+  // This thread is no longer ready: CAS-clear only our own token so
+  // a newer activation's proof (same or another thread) survives.
+  SettingsStore::ClearTargetReadyIfOwnThread(GetCurrentProcessId(), GetCurrentThreadId());
   // CI evidence 2026-12-24 (run 51595934292): Win+Space to English
   // produced exactly one Deactivate in the foreground Notepad thread
   // (foregroundThread=1, winHeld=0, gestureAgeMs=-1) and NO

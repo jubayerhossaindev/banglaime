@@ -56,13 +56,18 @@ constexpr UINT WM_FOREGROUND_CHANGED = WM_APP + 102;
 constexpr UINT_PTR kForegroundRetryTimerId = 0x5B01;
 constexpr UINT_PTR kDeliberateEnglishTimerId = 0x5B02;
 constexpr UINT_PTR kFocusDebounceTimerId = 0x5B03;
-// Bounded retry chain after a foreground change: a fresh app's TSF
+// Bounded wait chain after a foreground change: a fresh app's TSF
 // thread can take longer than one 500 ms retry to exist (CI flake:
 // VS Code Khipro typed Roman after Top Bar select while the same
-// sequence passed in Notepad/Chrome/Edge). Retries stop at the last
-// delay, only while the same window stays foreground, and
-// OnForegroundChanged re-checks persisted Bangla mode on every retry,
-// so an explicit English/mode-off choice is never overridden.
+// sequence passed in Notepad/Chrome/Edge). This is a wait on the
+// target thread's ready token (published at the end of its
+// ActivateEx), not a blind re-activation: the token is checked
+// before arming and before every retry, and the chain stops as
+// soon as the target proves ready. Only a not-yet-ready target is
+// re-activated. The chain stops at the last delay, only while the
+// same window stays foreground, and OnForegroundChanged re-checks
+// persisted Bangla mode on every retry, so an explicit
+// English/mode-off choice is never overridden.
 constexpr UINT kForegroundRetryDelaysMs[] = {500, 1500, 3000};
 // Ctrl+Alt+B is owned by this host process through RegisterHotKey, not by
 // the TSF key sink: a preserved key only reaches the thread where the
@@ -1153,6 +1158,20 @@ private:
     lastForeground_ = nullptr;
   }
 
+  // Target-thread ready proof: the foreground window's own TSF
+  // thread published its token at the end of ActivateEx. Host-side
+  // activation success alone never proved that thread ready.
+  static bool TargetThreadIsReady(HWND foreground) {
+    DWORD processId = 0;
+    const DWORD threadId = GetWindowThreadProcessId(foreground, &processId);
+    if (threadId == 0 || processId == 0) {
+      return false;
+    }
+    SettingsStore::TargetReadyToken token;
+    return SettingsStore::ReadTargetReady(token) &&
+           suborno::tsf::settings_detail::IsTargetReady(token, processId, threadId);
+  }
+
   void OnForegroundChanged(HWND foreground,
                            ActivationReason reason = ActivationReason::Foreground) {
     const bool isRetry = reason == ActivationReason::Retry;
@@ -1338,13 +1357,21 @@ private:
     reactivatingForeground_ = false;
     TraceWatcher(isRetry ? L"retry-result" : (isForeground ? L"result" : L"focus-result"),
                  foreground, activationResult);
-    if (isForeground && hwndHost_) {
+    if (isForeground && hwndHost_ && TargetThreadIsReady(foreground)) {
+      // Target thread already proved ready (its ActivateEx finished
+      // and published the token): no wait chain, no duplicate
+      // session activation against an already-ready thread.
+      TraceWatcher(L"target-ready", foreground, S_OK);
+      retryForeground_ = nullptr;
+      foregroundRetryIndex_ = 0;
+    } else if (isForeground && hwndHost_) {
       // A fresh app's foreground event can fire before its TSF thread
       // manager/input context exists, so the first activation may not
       // reach it and no second foreground event follows (clicking the
-      // already-foreground window changes nothing). A bounded delayed
-      // retry chain while the same window is still foreground covers
-      // that race; it is the same no-language-request activation.
+      // already-foreground window changes nothing). A bounded wait
+      // chain while the same window is still foreground covers that
+      // race: each step re-checks the ready token first and only
+      // re-activates a target that has not proven ready.
       retryForeground_ = foreground;
       foregroundRetryIndex_ = 0;
       SetTimer(hwndHost_, kForegroundRetryTimerId, kForegroundRetryDelaysMs[0], nullptr);
@@ -1461,7 +1488,11 @@ private:
     if (msg == WM_TIMER && wParam == kForegroundRetryTimerId) {
       KillTimer(hwnd, kForegroundRetryTimerId);
       const HWND retry = self->retryForeground_;
-      if (retry && retry == GetForegroundWindow()) {
+      if (retry && retry == GetForegroundWindow() && TargetThreadIsReady(retry)) {
+        // Bounded wait satisfied: target ActivateEx finished and
+        // published its token. Stop without another activation.
+        TraceWatcher(L"target-ready-wait", retry, S_OK);
+      } else if (retry && retry == GetForegroundWindow()) {
         self->OnForegroundChanged(retry, ActivationReason::Retry);
         // Continue the bounded chain only while Bangla mode is still
         // on (OnForegroundChanged reloads persisted mode) and the

@@ -218,6 +218,10 @@ add_test(NAME dontcare_activation_contract
          COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/architecture/dontcare_activation_contract.cmake")
 
+add_test(NAME ready_barrier_contract
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/architecture/ready_barrier_contract.cmake")
+
 add_test(NAME focus_activation_contract
          COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/architecture/focus_activation_contract.cmake")

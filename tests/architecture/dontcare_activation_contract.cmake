@@ -28,18 +28,20 @@
 #   ActivateProfile with TF_IPPMF_FORPROCESS|TF_IPPMF_FORSESSION
 #   only, then GetActiveProfile verification.
 #
-#   Evidence update (CI run 51669814142, missing-en-us installer leg):
-#   removing DONTCARE entirely broke install provision --
-#   ChangeCurrentLanguage(0x0845) returned E_FAIL (current language
-#   stayed 0x0809) and ActivateProfile without DONTCARE then also
-#   returned E_FAIL, exactly the documented mismatch failure. The
-#   pre-removal build 43caeae passed this leg. DONTCARE therefore
-#   returns only as attempt 2, after the immediate attempt has
-#   demonstrably failed, on explicit-Bangla paths only; it is never
-#   added up front from the host LANGID alone, and GetActiveProfile
-#   verification still decides. Explorer rename/search keeps its
-#   EVENT_OBJECT_FOCUS reactivation (WinEvent, out of context,
-#   Explorer/SearchApp only).
+#   Evidence update (CI run 51669814142, missing-en-us installer leg)
+#   first suggested DONTCARE as an attempt-2 fallback after the
+#   immediate attempt failed. That was then FALSIFIED: CI runs
+#   51670264657/51670707871/51671120750 showed DONTCARE /
+#   ENABLEPROFILE / ActivateLanguageProfile fallbacks all failing in
+#   the provision thread, and the actual break was the installer
+#   gating Setup success on the provision exit code. Current
+#   contract (Globals.cpp header, section 1 below): DONTCARE is
+#   never used anywhere; activation is ChangeCurrentLanguage then
+#   ActivateProfile FORPROCESS|FORSESSION with one identical retry,
+#   and ProvisionSubornoForInstall gates on enable+verified default
+#   while recording the deferred session activation. Explorer
+#   rename/search keeps its EVENT_OBJECT_FOCUS reactivation
+#   (WinEvent, out of context, Explorer/SearchApp only).
 #
 # Source contract, not runtime proof: target-PID ActivateEx + exact
 # Unicode readback in Explorer rename/search, VS Code first key and

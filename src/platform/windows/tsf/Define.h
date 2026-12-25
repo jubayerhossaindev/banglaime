@@ -31,6 +31,11 @@
 
 #define SUBORNO_REG_KEY L"Software\\Suborno"
 #define SUBORNO_SYNC_MSG_NAME L"SubornoIME_SettingsChanged"
+// Message-only settings watcher window class (one per TSF thread).
+// HWND_BROADCAST never reaches message-only windows, so
+// SettingsStore::NotifySettingsChanged finds these windows by class
+// with FindWindowExW(HWND_MESSAGE, ...) and PostMessages each one.
+#define SUBORNO_SETTINGS_WATCHER_CLASS L"SubornoSettingsWatcherWindow"
 #define SUBORNO_SINGLE_MUTEX L"Local\\SubornoIME_HostInstance"
 
 #define CLSID_STRLEN 38

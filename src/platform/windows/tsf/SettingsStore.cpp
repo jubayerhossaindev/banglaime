@@ -213,6 +213,12 @@ bool SetLegacyLanguageBarEnabled(bool enabled) {
 constexpr wchar_t kRevisionValueName[] = L"SettingsRevision";
 constexpr wchar_t kPendingChoiceValueName[] = L"PendingEnglishChoice";
 constexpr wchar_t kPendingChoiceMutexName[] = L"Local\\SubornoIME_PendingEnglishChoice";
+// Ready token lives in a subkey: the settings watcher RegNotify on
+// Software\Suborno is non-recursive, so publishing on every
+// ActivateEx never triggers a settings reload storm in other apps.
+constexpr wchar_t kTargetReadyRegKey[] = L"Software\\Suborno\\TargetReady";
+constexpr wchar_t kTargetReadyValueName[] = L"TargetReadyToken";
+constexpr wchar_t kTargetReadyMutexName[] = L"Local\\SubornoIME_TargetReady";
 // Pre-upgrade two-DWORD pending pair. Never honoured on read (it could
 // be torn, and by upgrade time any live choice is long stale); write and
 // clear delete it so it cannot linger as a second source of truth.
@@ -345,6 +351,25 @@ std::optional<settings_detail::PendingEnglishChoice> ReadPendingChoiceRaw(const 
   settings_detail::PendingEnglishChoiceWords words{};
   std::memcpy(words.data(), bytes.data(), bytes.size());
   return settings_detail::UnpackPendingEnglishChoice(words);
+}
+
+std::mutex &TargetReadyProcessMutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
+// One packed ready token from the single REG_BINARY value, or
+// nullopt when absent/corrupt/foreign. A plain read needs no lock
+// because the record is one registry value, never a torn pair.
+std::optional<settings_detail::TargetReadyToken> ReadTargetReadyRaw(const RegKey &key) {
+  std::vector<unsigned char> bytes;
+  if (key.QueryBinary(kTargetReadyValueName, bytes) != ERROR_SUCCESS ||
+      bytes.size() != sizeof(settings_detail::TargetReadyTokenWords)) {
+    return std::nullopt;
+  }
+  settings_detail::TargetReadyTokenWords words{};
+  std::memcpy(words.data(), bytes.data(), bytes.size());
+  return settings_detail::UnpackTargetReadyToken(words);
 }
 
 void DeleteLegacyPendingChoiceValues(const RegKey &key) {
@@ -551,6 +576,70 @@ bool SettingsStore::ClearPendingEnglishChoice(const PendingEnglishChoice &expect
   }
   DeleteLegacyPendingChoiceValues(key);
   return true;
+}
+
+bool SettingsStore::PublishTargetReady(unsigned long processId, unsigned long threadId) {
+  if (processId == 0 || threadId == 0) {
+    return false;
+  }
+  // Generation increment is a read-modify-write: serialize across
+  // processes, fail rather than write unlocked on lock timeout.
+  WriterLock readyLock(kTargetReadyMutexName, TargetReadyProcessMutex());
+  if (readyLock.TimedOut()) {
+    return false;
+  }
+  RegKey key;
+  if (key.Create(HKEY_CURRENT_USER, kTargetReadyRegKey, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
+    return false;
+  }
+  const auto current = ReadTargetReadyRaw(key);
+  const TargetReadyToken token{.processId = static_cast<std::uint32_t>(processId),
+                               .threadId = static_cast<std::uint32_t>(threadId),
+                               .tickLow = static_cast<std::uint32_t>(GetTickCount64()),
+                               .generation = settings_detail::NextTargetReadyGeneration(
+                                   current.has_value() ? current->generation : 0)};
+  const auto words = settings_detail::PackTargetReadyToken(token);
+  std::vector<unsigned char> bytes(sizeof(words));
+  std::memcpy(bytes.data(), words.data(), bytes.size());
+  return key.SetBinary(kTargetReadyValueName, bytes) == ERROR_SUCCESS;
+}
+
+bool SettingsStore::ReadTargetReady(TargetReadyToken &token) {
+  RegKey key;
+  if (key.Open(HKEY_CURRENT_USER, kTargetReadyRegKey, KEY_READ) != ERROR_SUCCESS) {
+    return false;
+  }
+  const auto current = ReadTargetReadyRaw(key);
+  if (!current.has_value()) {
+    return false;
+  }
+  token = *current;
+  return true;
+}
+
+bool SettingsStore::ClearTargetReadyIfOwnThread(unsigned long processId, unsigned long threadId) {
+  if (processId == 0 || threadId == 0) {
+    return false;
+  }
+  // Compare-and-swap under the ready lock: remove the token only if
+  // it still belongs to this pid+tid. A newer activation (this or
+  // another thread) that published after our snapshot survives.
+  WriterLock readyLock(kTargetReadyMutexName, TargetReadyProcessMutex());
+  if (readyLock.TimedOut()) {
+    return false;
+  }
+  RegKey key;
+  if (key.Open(HKEY_CURRENT_USER, kTargetReadyRegKey, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
+    return false;
+  }
+  const auto current = ReadTargetReadyRaw(key);
+  if (!current.has_value() ||
+      !settings_detail::IsTargetReady(*current, static_cast<std::uint32_t>(processId),
+                                      static_cast<std::uint32_t>(threadId))) {
+    return false;
+  }
+  const LONG result = RegDeleteValueW(key.Get(), kTargetReadyValueName);
+  return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND;
 }
 
 bool SettingsStore::EnsureSettingsRevisionSeeded(const SettingsState &state) {
@@ -905,8 +994,30 @@ void SettingsStore::NotifySettingsChanged() {
   // RegisterWindowMessageW is intentionally called outside DllMain/loader lock.
   // Function-local static initialization is thread-safe under C++11 and later.
   static const UINT settingsChangedMessage = RegisterWindowMessageW(SUBORNO_SYNC_MSG_NAME);
-  if (settingsChangedMessage != 0) {
-    SendNotifyMessageW(HWND_BROADCAST, settingsChangedMessage, 0, 0);
+  if (settingsChangedMessage == 0) {
+    return;
+  }
+  // Top-level windows only: the host tray window receives this.
+  // Microsoft documents HWND_BROADCAST as top-level windows, so it
+  // never reaches the TSF settings watcher, which is message-only
+  // (HWND_MESSAGE) in every app hosting the DLL. That gap left the
+  // RegNotify thread as the only delivery path to target threads.
+  SendNotifyMessageW(HWND_BROADCAST, settingsChangedMessage, 0, 0);
+  // Direct delivery to each message-only watcher window, found by
+  // class across processes. PostMessage only: never block on a
+  // foreign thread, and bound the walk so a flood of same-class
+  // windows cannot make a layout click unbounded. The message only
+  // triggers a registry re-read in the receiver, so a foreign
+  // same-class window receiving it is harmless. The RegNotify
+  // thread remains as the independent second path; the revision
+  // cache makes a duplicate reload cheap.
+  HWND watcher = nullptr;
+  for (int posted = 0; posted < 256; ++posted) {
+    watcher = FindWindowExW(HWND_MESSAGE, watcher, SUBORNO_SETTINGS_WATCHER_CLASS, nullptr);
+    if (watcher == nullptr) {
+      break;
+    }
+    PostMessageW(watcher, settingsChangedMessage, 0, 0);
   }
 }
 

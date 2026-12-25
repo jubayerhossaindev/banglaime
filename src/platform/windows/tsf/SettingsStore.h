@@ -375,6 +375,80 @@ UnpackPendingEnglishChoice(const PendingEnglishChoiceWords &words) noexcept {
   return choice;
 }
 
+// --- Target-thread ready barrier token (portable core) ---
+//
+// Host-thread GetActiveProfile success proves only the host thread;
+// it never proves the target app's TSF thread finished ActivateEx
+// with a live key sink. So the target thread itself publishes this
+// token at the END of a successful ActivateEx (after the key sink
+// and keyboard open/close compartment are live), and the host waits
+// on it with a bounded chain instead of blindly re-activating at
+// fixed delays. One token is one registry value (REG_BINARY, five
+// DWORDs: pid, tid, tickLow, generation, checksum) under a subkey,
+// so publishing never fires the settings RegNotify watcher. The
+// generation distinguishes successive activations of the same
+// thread, so Deactivate's compare-and-swap clear of its own token
+// can never erase a newer activation's proof; a deactivated thread
+// therefore never reads as ready. Generation 0 is reserved invalid.
+// The checksum only rejects corrupt/foreign bytes; it is not a
+// security boundary. Single slot: with several TSF threads live,
+// the last publisher wins and a mismatch simply means "not proven
+// ready", never "ready".
+struct TargetReadyToken {
+  std::uint32_t processId = 0;
+  std::uint32_t threadId = 0;
+  std::uint32_t tickLow = 0;
+  std::uint32_t generation = 0;
+  constexpr bool operator==(const TargetReadyToken &) const noexcept = default;
+};
+
+constexpr bool IsValidTargetReadyToken(const TargetReadyToken &token) noexcept {
+  return token.processId != 0 && token.threadId != 0 && token.generation != 0;
+}
+
+// Next generation for a new publish, skipping the reserved 0 on wrap
+// and starting at 1 when no valid token exists yet.
+constexpr std::uint32_t NextTargetReadyGeneration(std::uint32_t generation) noexcept {
+  return generation == 0xFFFFFFFFU ? 1U : generation + 1U;
+}
+
+// Ready is exact: this process AND this thread finished ActivateEx.
+// Same pid on another thread, or a recycled tid in another process,
+// is not proof for the foreground target.
+constexpr bool IsTargetReady(const TargetReadyToken &token, std::uint32_t processId,
+                             std::uint32_t threadId) noexcept {
+  return IsValidTargetReadyToken(token) && processId != 0 && threadId != 0 &&
+         token.processId == processId && token.threadId == threadId;
+}
+
+inline constexpr std::uint32_t kTargetReadyChecksumSalt = 0x52445921U; // "RDY!"
+using TargetReadyTokenWords = std::array<std::uint32_t, 5>;
+
+constexpr TargetReadyTokenWords PackTargetReadyToken(const TargetReadyToken &token) noexcept {
+  return {
+      token.processId,
+      token.threadId,
+      token.tickLow,
+      token.generation,
+      token.processId ^ token.threadId ^ token.tickLow ^ token.generation ^
+          kTargetReadyChecksumSalt,
+  };
+}
+
+constexpr std::optional<TargetReadyToken>
+UnpackTargetReadyToken(const TargetReadyTokenWords &words) noexcept {
+  const TargetReadyToken token{
+      .processId = words[0],
+      .threadId = words[1],
+      .tickLow = words[2],
+      .generation = words[3],
+  };
+  if (!IsValidTargetReadyToken(token) || PackTargetReadyToken(token)[4] != words[4]) {
+    return std::nullopt;
+  }
+  return token;
+}
+
 // --- Learnt-choices TSV bounds / parse / serialize (portable core) ---
 // learnt_choices.tsv is written by every host process that records a
 // candidate choice, so SettingsStore.cpp serializes its
@@ -530,6 +604,19 @@ public:
   static bool WritePendingEnglishChoice(unsigned long processId);
   static bool ReadPendingEnglishChoice(PendingEnglishChoice &choice);
   static bool ClearPendingEnglishChoice(const PendingEnglishChoice &expected);
+
+  // Target-thread ready barrier (see settings_detail above): the
+  // target TSF thread publishes at the end of ActivateEx; the host
+  // reads it to bound its wait instead of blind re-activation.
+  // Publish and clear run under a named mutex so the generation
+  // increment and the compare-and-swap clear are atomic across
+  // processes; a timed-out lock fails instead of writing unlocked.
+  // Clear removes only the exact token read back for this pid+tid:
+  // a newer activation's token survives an older Deactivate.
+  using TargetReadyToken = settings_detail::TargetReadyToken;
+  static bool PublishTargetReady(unsigned long processId, unsigned long threadId);
+  static bool ReadTargetReady(TargetReadyToken &token);
+  static bool ClearTargetReadyIfOwnThread(unsigned long processId, unsigned long threadId);
 
   // Applies the Windows language-indicator visibility choice. Hiding
   // saves the previous Windows state first (once) so turning the choice
