@@ -46,7 +46,7 @@ inline Frame FrameAt(unsigned elapsedMs, int slidePxScaled) noexcept {
   }
   const double t = static_cast<double>(elapsedMs) / static_cast<double>(kDurationMs);
   const double remaining = 1.0 - t;
-  const double eased = 1.0 - remaining * remaining * remaining;
+  const double eased = 1.0 - (remaining * remaining * remaining);
   const int offset = static_cast<int>(std::lround(slidePxScaled * (1.0 - eased)));
   const auto alpha =
       static_cast<unsigned char>(std::lround(kStartAlpha + ((255 - kStartAlpha) * eased)));

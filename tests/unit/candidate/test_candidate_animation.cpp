@@ -4,6 +4,8 @@
 #include "test_framework.h"
 #include "tsf/display/CandidateAnimation.h"
 
+#include <utility>
+
 // Candidate show-animation contract (owner decision 2026-12-25):
 // vertical list under the caret, ~140 ms slide+fade on the
 // hidden->shown edge only, no re-animation per keystroke, and no
@@ -43,7 +45,7 @@ SUBORNO_TEST(CandidateAnimation, FramesEaseOutToRest) {
     const auto frame = anim::FrameAt(elapsed, slide);
     EXPECT_TRUE(!frame.finished);
     EXPECT_TRUE(frame.offsetPx <= previousOffset);
-    EXPECT_TRUE(static_cast<int>(frame.alpha) >= previousAlpha);
+    EXPECT_TRUE(std::cmp_greater_equal(frame.alpha, previousAlpha));
     previousOffset = frame.offsetPx;
     previousAlpha = static_cast<int>(frame.alpha);
   }
