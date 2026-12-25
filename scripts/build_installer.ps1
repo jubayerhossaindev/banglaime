@@ -54,9 +54,9 @@ foreach ($binary in @($SetupExe, $PackExe)) {
   }
 }
 
-$versionText = Get-Content -LiteralPath "cmake\Version.cmake" -Raw
-if ($versionText -notmatch 'set\(SUBORNO_PROJECT_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"\)') {
-  throw "Could not read SUBORNO_PROJECT_VERSION from cmake\Version.cmake"
+$versionText = Get-Content -LiteralPath "src\core\common\SubornoVersion.h" -Raw
+if ($versionText -notmatch 'kString = "([0-9]+\.[0-9]+\.[0-9]+)"') {
+  throw "Could not read version from src\core\common\SubornoVersion.h"
 }
 $version = $Matches[1]
 
