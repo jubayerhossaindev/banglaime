@@ -61,6 +61,7 @@ set(_tsf_link_libraries
     ole32
     oleaut32
     oleacc
+    uiautomationcore
     user32
     gdi32
     shell32

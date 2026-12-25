@@ -13,6 +13,7 @@
 #include "Globals.h"
 #include "com/ComPtr.h"
 
+#include <UIAutomation.h>
 #include <algorithm>
 #include <array>
 #include <memory>
@@ -567,6 +568,383 @@ private:
   }
 
   CandidateWindow *owner_; // process-wide singleton; outlives us
+  volatile LONG refs_ = 1;
+};
+
+// Native UIA provider for the candidate list. The MSAA provider above
+// answers AccessibleObjectFromWindow correctly (CI 51806804710:
+// childCount=2, LIST/LISTITEM roles, selected state), but the
+// MSAA-to-UIA proxy still presented a bare Pane with zero descendants
+// to AutomationElement.FromHandle, so UIA clients (Narrator, Inspect,
+// the CI probe) could not see the entries at all. This provider
+// answers UiaRootObjectId directly: root is a List with the Selection
+// pattern, entries are ListItems with SelectionItem + Invoke, live
+// from the singleton owner on every getter. It never takes focus:
+// HasKeyboardFocus/IsKeyboardFocusable are false and GetFocus is
+// empty, matching the no-activate window.
+struct CandidateUiaProvider final : IRawElementProviderSimple,
+                                    IRawElementProviderFragment,
+                                    IRawElementProviderFragmentRoot,
+                                    ISelectionProvider,
+                                    ISelectionItemProvider,
+                                    IInvokeProvider {
+  CandidateUiaProvider(CandidateWindow *owner, int index) noexcept : owner_(owner), index_(index) {}
+
+  bool IsRoot() const noexcept {
+    return index_ < 0;
+  }
+  bool Valid() const noexcept {
+    return IsRoot() || index_ < static_cast<int>(owner_->GetCandidateCount());
+  }
+
+  // IUnknown
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **object) override {
+    if (object == nullptr) {
+      return E_POINTER;
+    }
+    *object = nullptr;
+    if (riid == __uuidof(IUnknown) || riid == __uuidof(IRawElementProviderSimple)) {
+      *object = static_cast<IRawElementProviderSimple *>(this);
+    } else if (riid == __uuidof(IRawElementProviderFragment)) {
+      *object = static_cast<IRawElementProviderFragment *>(this);
+    } else if (riid == __uuidof(IRawElementProviderFragmentRoot) && IsRoot()) {
+      *object = static_cast<IRawElementProviderFragmentRoot *>(this);
+    } else if (riid == __uuidof(ISelectionProvider) && IsRoot()) {
+      *object = static_cast<ISelectionProvider *>(this);
+    } else if (riid == __uuidof(ISelectionItemProvider) && !IsRoot()) {
+      *object = static_cast<ISelectionItemProvider *>(this);
+    } else if (riid == __uuidof(IInvokeProvider) && !IsRoot()) {
+      *object = static_cast<IInvokeProvider *>(this);
+    } else {
+      return E_NOINTERFACE;
+    }
+    AddRef();
+    return S_OK;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override {
+    return static_cast<ULONG>(InterlockedIncrement(&refs_));
+  }
+  ULONG STDMETHODCALLTYPE Release() override {
+    const LONG refs = InterlockedDecrement(&refs_);
+    if (refs == 0) {
+      delete this;
+    }
+    return static_cast<ULONG>(refs);
+  }
+
+  // IRawElementProviderSimple
+  HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions *value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = ProviderOptions_ServerSideProvider;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID patternId, IUnknown **value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = nullptr;
+    if (IsRoot() && patternId == UIA_SelectionPatternId) {
+      *value = static_cast<ISelectionProvider *>(this);
+    } else if (!IsRoot() && patternId == UIA_SelectionItemPatternId) {
+      *value = static_cast<ISelectionItemProvider *>(this);
+    } else if (!IsRoot() && patternId == UIA_InvokePatternId) {
+      *value = static_cast<IInvokeProvider *>(this);
+    } else {
+      return S_OK;
+    }
+    AddRef();
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID propertyId, VARIANT *value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    VariantInit(value);
+    if (!Valid()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    auto setBool = [value](bool b) {
+      value->vt = VT_BOOL;
+      value->boolVal = b ? VARIANT_TRUE : VARIANT_FALSE;
+    };
+    auto setString = [value](const std::wstring &text) -> HRESULT {
+      value->vt = VT_BSTR;
+      value->bstrVal = SysAllocStringLen(text.data(), static_cast<UINT>(text.size()));
+      if (value->bstrVal == nullptr && !text.empty()) {
+        value->vt = VT_EMPTY;
+        return E_OUTOFMEMORY;
+      }
+      return S_OK;
+    };
+    if (propertyId == UIA_ControlTypePropertyId) {
+      value->vt = VT_I4;
+      value->lVal = IsRoot() ? UIA_ListControlTypeId : UIA_ListItemControlTypeId;
+    } else if (propertyId == UIA_NamePropertyId) {
+      return setString(IsRoot() ? std::wstring(kBaseTitle)
+                                : LabelFor(static_cast<size_t>(index_),
+                                           owner_->GetCandidate(static_cast<size_t>(index_))));
+    } else if (propertyId == UIA_AutomationIdPropertyId) {
+      return setString(IsRoot() ? L"Suborno.CandidateList"
+                                : L"Suborno.Candidate." + std::to_wstring(index_ + 1));
+    } else if (propertyId == UIA_ClassNamePropertyId) {
+      return setString(kClassBaseName);
+    } else if (propertyId == UIA_IsControlElementPropertyId ||
+               propertyId == UIA_IsContentElementPropertyId ||
+               propertyId == UIA_IsEnabledPropertyId) {
+      setBool(true);
+    } else if (propertyId == UIA_IsOffscreenPropertyId) {
+      setBool(!owner_->IsVisible());
+    } else if (propertyId == UIA_IsKeyboardFocusablePropertyId ||
+               propertyId == UIA_HasKeyboardFocusPropertyId ||
+               propertyId == UIA_IsPasswordPropertyId) {
+      setBool(false);
+    } else if (propertyId == UIA_SelectionItemIsSelectedPropertyId && !IsRoot()) {
+      setBool(index_ == owner_->GetSelectedIndex());
+    } else if (propertyId == UIA_SelectionCanSelectMultiplePropertyId && IsRoot()) {
+      setBool(false);
+    } else if (propertyId == UIA_SelectionIsSelectionRequiredPropertyId && IsRoot()) {
+      setBool(true);
+    } else if (propertyId == UIA_SelectionItemSelectionContainerPropertyId && !IsRoot()) {
+      auto *root = new (std::nothrow) CandidateUiaProvider(owner_, -1);
+      if (root == nullptr) {
+        return E_OUTOFMEMORY;
+      }
+      value->vt = VT_UNKNOWN;
+      value->punkVal = static_cast<IRawElementProviderSimple *>(root);
+    }
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE get_HostRawElementProvider(IRawElementProviderSimple **value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = nullptr;
+    if (!IsRoot() || owner_->WindowHandle() == nullptr) {
+      return S_OK;
+    }
+    return UiaHostProviderFromHwnd(owner_->WindowHandle(), value);
+  }
+
+  // IRawElementProviderFragment
+  HRESULT STDMETHODCALLTYPE Navigate(NavigateDirection direction,
+                                     IRawElementProviderFragment **value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = nullptr;
+    const int count = static_cast<int>(owner_->GetCandidateCount());
+    int target = -2;
+    if (IsRoot()) {
+      if (direction == NavigateDirection_FirstChild && count > 0) {
+        target = 0;
+      } else if (direction == NavigateDirection_LastChild && count > 0) {
+        target = count - 1;
+      }
+    } else if (direction == NavigateDirection_Parent) {
+      target = -1;
+    } else if (direction == NavigateDirection_NextSibling && index_ + 1 < count) {
+      target = index_ + 1;
+    } else if (direction == NavigateDirection_PreviousSibling && index_ > 0) {
+      target = index_ - 1;
+    }
+    if (target == -2) {
+      return S_OK;
+    }
+    auto *provider = new (std::nothrow) CandidateUiaProvider(owner_, target);
+    if (provider == nullptr) {
+      return E_OUTOFMEMORY;
+    }
+    *value = static_cast<IRawElementProviderFragment *>(provider);
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE GetRuntimeId(SAFEARRAY **value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = nullptr;
+    if (IsRoot()) {
+      return S_OK; // UIA derives the root runtime ID from the HWND
+    }
+    LONG runtimeId[] = {UiaAppendRuntimeId, index_ + 1};
+    SAFEARRAY *array = SafeArrayCreateVector(VT_I4, 0, 2);
+    if (array == nullptr) {
+      return E_OUTOFMEMORY;
+    }
+    for (LONG i = 0; i < 2; ++i) {
+      if (FAILED(SafeArrayPutElement(array, &i, &runtimeId[i]))) {
+        SafeArrayDestroy(array);
+        return E_FAIL;
+      }
+    }
+    *value = array;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE get_BoundingRectangle(UiaRect *value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    RECT rect{};
+    const size_t at = IsRoot() ? owner_->GetCandidateCount() : static_cast<size_t>(index_);
+    if (!owner_->EntryScreenRect(at, rect)) {
+      *value = {};
+      return S_OK;
+    }
+    value->left = rect.left;
+    value->top = rect.top;
+    value->width = rect.right - rect.left;
+    value->height = rect.bottom - rect.top;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE GetEmbeddedFragmentRoots(SAFEARRAY **value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = nullptr;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE SetFocus() override {
+    return S_OK; // focus stays in the host app by design
+  }
+  HRESULT STDMETHODCALLTYPE get_FragmentRoot(IRawElementProviderFragmentRoot **value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    if (IsRoot()) {
+      *value = static_cast<IRawElementProviderFragmentRoot *>(this);
+      AddRef();
+      return S_OK;
+    }
+    auto *root = new (std::nothrow) CandidateUiaProvider(owner_, -1);
+    if (root == nullptr) {
+      return E_OUTOFMEMORY;
+    }
+    *value = static_cast<IRawElementProviderFragmentRoot *>(root);
+    return S_OK;
+  }
+
+  // IRawElementProviderFragmentRoot
+  HRESULT STDMETHODCALLTYPE ElementProviderFromPoint(double x, double y,
+                                                     IRawElementProviderFragment **value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = nullptr;
+    const POINT point{static_cast<LONG>(x), static_cast<LONG>(y)};
+    for (size_t i = 0; i < owner_->GetCandidateCount(); ++i) {
+      RECT rect{};
+      if (owner_->EntryScreenRect(i, rect) && PtInRect(&rect, point)) {
+        auto *provider = new (std::nothrow) CandidateUiaProvider(owner_, static_cast<int>(i));
+        if (provider == nullptr) {
+          return E_OUTOFMEMORY;
+        }
+        *value = static_cast<IRawElementProviderFragment *>(provider);
+        return S_OK;
+      }
+    }
+    *value = static_cast<IRawElementProviderFragment *>(this);
+    AddRef();
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE GetFocus(IRawElementProviderFragment **value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = nullptr; // focus stays in the host app
+    return S_OK;
+  }
+
+  // ISelectionProvider
+  HRESULT STDMETHODCALLTYPE GetSelection(SAFEARRAY **value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = nullptr;
+    if (owner_->GetCandidateCount() == 0) {
+      return S_OK;
+    }
+    auto *selected = new (std::nothrow) CandidateUiaProvider(owner_, owner_->GetSelectedIndex());
+    if (selected == nullptr) {
+      return E_OUTOFMEMORY;
+    }
+    SAFEARRAYBOUND bound{1, 0};
+    *value = SafeArrayCreate(VT_UNKNOWN, 1, &bound);
+    if (*value == nullptr) {
+      selected->Release();
+      return E_OUTOFMEMORY;
+    }
+    LONG at = 0;
+    IUnknown *unknown = static_cast<IRawElementProviderSimple *>(selected);
+    const HRESULT hr = SafeArrayPutElement(*value, &at, unknown);
+    selected->Release();
+    if (FAILED(hr)) {
+      SafeArrayDestroy(*value);
+      *value = nullptr;
+      return hr;
+    }
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE get_CanSelectMultiple(BOOL *value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = FALSE;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE get_IsSelectionRequired(BOOL *value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = TRUE;
+    return S_OK;
+  }
+
+  // ISelectionItemProvider
+  HRESULT STDMETHODCALLTYPE Select() override {
+    if (!Valid() || IsRoot()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    owner_->SetSelectedIndex(index_);
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE AddToSelection() override {
+    return Select();
+  }
+  HRESULT STDMETHODCALLTYPE RemoveFromSelection() override {
+    return UIA_E_INVALIDOPERATION; // exactly one entry is always selected
+  }
+  HRESULT STDMETHODCALLTYPE get_IsSelected(BOOL *value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = (!IsRoot() && index_ == owner_->GetSelectedIndex()) ? TRUE : FALSE;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE get_SelectionContainer(IRawElementProviderSimple **value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    auto *root = new (std::nothrow) CandidateUiaProvider(owner_, -1);
+    if (root == nullptr) {
+      return E_OUTOFMEMORY;
+    }
+    *value = static_cast<IRawElementProviderSimple *>(root);
+    return S_OK;
+  }
+
+  // IInvokeProvider
+  HRESULT STDMETHODCALLTYPE Invoke() override {
+    if (!Valid() || IsRoot()) {
+      return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    owner_->PickEntry(static_cast<size_t>(index_));
+    return S_OK;
+  }
+
+private:
+  CandidateWindow *owner_; // process-wide singleton; outlives us
+  int index_;              // -1 = root list, otherwise entry index
   volatile LONG refs_ = 1;
 };
 
@@ -1242,6 +1620,15 @@ LRESULT CandidateWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, L
     // desktop UIA provider casts the same way for UiaRootObjectId.
     if (static_cast<DWORD>(lParam) == static_cast<DWORD>(OBJID_CLIENT) && accessible_ != nullptr) {
       return LresultFromObject(IID_IAccessible, wParam, accessible_);
+    }
+    if (static_cast<DWORD>(lParam) == static_cast<DWORD>(UiaRootObjectId)) {
+      auto *provider = new (std::nothrow) CandidateUiaProvider(this, -1);
+      if (provider == nullptr) {
+        return 0;
+      }
+      const LRESULT result = UiaReturnRawElementProvider(hwnd, wParam, lParam, provider);
+      provider->Release();
+      return result;
     }
     return DefWindowProcW(hwnd, message, wParam, lParam);
   case WM_ERASEBKGND:
