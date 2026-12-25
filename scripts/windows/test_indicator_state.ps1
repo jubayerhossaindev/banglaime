@@ -174,7 +174,7 @@ function Write-RestoreEvidenceDiag {
   $wow = Get-ItemProperty -LiteralPath "HKCU:\Software\WOW6432Node\Suborno" -ErrorAction SilentlyContinue
   $wowNames = if ($null -eq $wow) { "<no key>" } else { ($wow.PSObject.Properties.Name | Sort-Object) -join ',' }
   Write-Host "[DIAG] indicator $Label Wow6432SubornoValueNames=$wowNames"
-  Write-Host "[DIAG] indicator $Label RestoreDefaultEvidence=$(& $get 'RestoreDefaultEvidence') DefaultTipLastResult=$(& $get 'DefaultTipLastResult') DefaultTipConfigured=$(& $get 'DefaultTipConfigured') PreviousInputConfiguration=$((& $get 'PreviousInputConfiguration') -join ';') PreviousDefaultInputMethod=$(& $get 'PreviousDefaultInputMethod') HideLanguageIndicator=$(& $get 'HideLanguageIndicator') PreviousLangBarShowStatusExisted=$(& $get 'PreviousLangBarShowStatusExisted')"
+  Write-Host "[DIAG] indicator $Label RestoreDefaultEvidence=$(& $get 'RestoreDefaultEvidence') DefaultTipLastResult=$(& $get 'DefaultTipLastResult') DefaultTipConfigured=$(& $get 'DefaultTipConfigured') PreviousInputConfiguration=$((& $get 'PreviousInputConfiguration') -join ';') PreviousDefaultInputMethod=$(& $get 'PreviousDefaultInputMethod') CaptureDiag=$(& $get 'CaptureDiag') HideLanguageIndicator=$(& $get 'HideLanguageIndicator') PreviousLangBarShowStatusExisted=$(& $get 'PreviousLangBarShowStatusExisted')"
 }
 
 function Write-LanguageDiag {

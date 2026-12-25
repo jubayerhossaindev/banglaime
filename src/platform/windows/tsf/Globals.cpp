@@ -539,6 +539,94 @@ bool CapturePreviousDefaultInputMethod(const std::vector<LayoutOrTipProfile> &pr
   return saved;
 }
 
+// Capture evidence: capture failure used to leave only an
+// OutputDebugString, so CI 51693205779 could show
+// PreviousInputConfiguration absent at fresh install and at uninstall
+// with no way to tell whether enumeration was empty, verification
+// failed, or the write failed. Persist the discriminating facts beside
+// the capture itself; uninstall/CI diag reads CaptureDiag verbatim.
+bool PreviousCaptureMissing() noexcept {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Suborno", 0, KEY_READ, &key) != ERROR_SUCCESS) {
+    return true;
+  }
+  DWORD type = 0;
+  DWORD bytes = 0;
+  const bool configPresent = RegQueryValueExW(key, kPreviousInputConfiguration, nullptr, &type,
+                                              nullptr, &bytes) == ERROR_SUCCESS &&
+                             type == REG_MULTI_SZ && bytes > sizeof(wchar_t);
+  type = 0;
+  bytes = 0;
+  const bool defaultPresent = RegQueryValueExW(key, kPreviousDefaultInputMethod, nullptr, &type,
+                                               nullptr, &bytes) == ERROR_SUCCESS &&
+                              type == REG_SZ && bytes > sizeof(wchar_t);
+  RegCloseKey(key);
+  return !configPresent || !defaultPresent;
+}
+
+void RecordCaptureDiag(const std::vector<LayoutOrTipProfile> &profiles,
+                       const std::optional<std::vector<LayoutOrTipProfile>> &verified,
+                       bool captureConfig, bool captureDefault) noexcept {
+  std::wstring diag =
+      L"profiles=" + std::to_wstring(profiles.size()) + L" verified=" +
+      (verified.has_value() ? std::to_wstring(verified->size()) : std::wstring(L"nullopt")) +
+      L" captureConfig=" + (captureConfig ? L"1" : L"0") + L" captureDefault=" +
+      (captureDefault ? L"1" : L"0") + L" entries=";
+  const GUID nullGuid{};
+  bool first = true;
+  for (const LayoutOrTipProfile &profile : profiles) {
+    if (!first) {
+      diag.push_back(L';');
+    }
+    first = false;
+    std::array<wchar_t, 64> head{};
+    _snwprintf_s(head.data(), head.size(), _TRUNCATE, L"t%lu:%04X:f%lu:", profile.dwProfileType,
+                 static_cast<unsigned int>(profile.langid), profile.dwFlags);
+    diag += head.data();
+    if (IsSubornoProfile(profile)) {
+      diag += L"suborno";
+    } else if (!IsEqualGUID(profile.clsid, nullGuid) &&
+               !IsEqualGUID(profile.guidProfile, nullGuid)) {
+      diag += L"tip";
+    } else {
+      // Layout entry: szId is the KLID evidence capture formatting
+      // depends on; record it sanitized (no separators/whitespace).
+      for (const wchar_t *p = profile.szId; *p != L'\0' && p < profile.szId + MAX_PATH; ++p) {
+        diag.push_back((*p == L';' || *p == L' ' || *p == L'\t') ? L'_' : *p);
+      }
+      if (profile.szId[0] == L'\0') {
+        diag += L"<empty-szId>";
+      }
+    }
+    if (diag.size() > 1024) {
+      diag.resize(1024);
+      break;
+    }
+  }
+  RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"CaptureDiag", REG_SZ, diag.c_str(),
+                  static_cast<DWORD>((diag.size() + 1) * sizeof(wchar_t)));
+}
+
+// One capture attempt with evidence. Capture-once inside each capture
+// function keeps the first previous configuration; this wrapper only
+// adds the persisted diagnosis and is shared by the explicit/install
+// path and the automatic already-default fast path (which previously
+// returned without ever attempting capture, so a failed provision
+// capture was never retried before uninstall).
+void AttemptPreviousCapture(
+    const std::vector<LayoutOrTipProfile> &profiles,
+    const std::optional<std::vector<LayoutOrTipProfile>> &verified) noexcept {
+  const std::vector<LayoutOrTipProfile> verifiedProfiles =
+      verified.has_value() ? *verified : std::vector<LayoutOrTipProfile>{};
+  const bool captureConfig = CapturePreviousInputConfiguration(verifiedProfiles);
+  const bool captureDefault = CapturePreviousDefaultInputMethod(verifiedProfiles);
+  RecordCaptureDiag(profiles, verified, captureConfig, captureDefault);
+  if (!captureConfig || !captureDefault) {
+    OutputDebugStringW(L"Suborno diagnostic: previous-configuration capture incomplete; "
+                       L"see CaptureDiag; continuing with enable/default.\n");
+  }
+}
+
 } // namespace
 
 constexpr wchar_t kPreviousDefaultOverride[] = L"PreviousDefaultInputMethodOverride";
@@ -773,6 +861,14 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction, bool forceReinstall) noe
   // keep the state-aware no-op above (no rewrite on focus changes, and
   // a deliberate later user default is respected via the marker).
   if (isDefault && !explicitUserAction && !forceReinstall) {
+    // A failed/absent provision capture must be retried here: this
+    // automatic path is what runs on every host startup/foreground
+    // change, and returning without capture left uninstall with no
+    // previous configuration to restore (CI 51693205779). Capture is
+    // capture-once, so a present capture costs one registry query.
+    if (PreviousCaptureMissing()) {
+      AttemptPreviousCapture(profiles, VerifiedEnabledProfiles(profiles));
+    }
     // Fast path (layout switch): enumeration already proves Suborno is
     // the default TIP, so reinstalling it and polling the asynchronous
     // readback only adds latency. Record the verified state exactly as
@@ -829,14 +925,7 @@ bool EnsureSubornoIsDefaultTip(bool explicitUserAction, bool forceReinstall) noe
       // was never captured on a fresh install (CI 51689214262:
       // PreviousInputConfiguration absent, uninstall restore 1627,
       // TIP left in the language list).
-      if (!CapturePreviousInputConfiguration(verifiedProfiles)) {
-        OutputDebugStringW(L"Suborno diagnostic: previous-configuration capture failed; "
-                           L"continuing with enable/default (step 6 is not fatal).\n");
-      }
-      if (!CapturePreviousDefaultInputMethod(verifiedProfiles)) {
-        OutputDebugStringW(L"Suborno diagnostic: previous-default capture failed; "
-                           L"continuing with enable/default (step 7 is not fatal).\n");
-      }
+      AttemptPreviousCapture(profiles, verified);
       const auto installLayoutOrTip =
           reinterpret_cast<LayoutOrTipFn>(GetProcAddress(inputDll, "InstallLayoutOrTip"));
       const auto setDefaultLayoutOrTip =

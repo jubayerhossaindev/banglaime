@@ -644,10 +644,31 @@ void SubornoTSF::ReloadSettings() {
   const bool hasRevisionBefore = readRevision(revisionBefore);
   // Fast path only on a stable (even) revision: an odd revision means a
   // writer is mid-Save (or crashed there), so it proves nothing about
-  // the fields this instance holds.
+  // the fields this instance holds. The revision match alone is also
+  // not proof against a writer that bypasses SettingsStore::Save and
+  // writes CurrentLayout/ImeEnabled directly (no revision bump): the
+  // registry watcher fires, this reload no-ops, and an already-open
+  // app keeps typing the stale layout (CI 51693205779 Chrome Khipro
+  // typed বাক্সলা under stale Borno). Two DWORD reads keep the fast
+  // path honest for the typing-critical fields.
   if (hasRevisionBefore && settings_detail::IsStableSettingsRevision(revisionBefore) &&
       settingsRevisionValid_ && revisionBefore == settingsRevision_) {
-    return;
+    const auto readDword = [](const wchar_t *name, DWORD &value) {
+      DWORD bytes = sizeof(value);
+      return RegGetValueW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, name, RRF_RT_REG_DWORD, nullptr,
+                          &value, &bytes) == ERROR_SUCCESS;
+    };
+    DWORD layoutValue = 0;
+    DWORD modeValue = 0;
+    const bool layoutExists = readDword(L"CurrentLayout", layoutValue);
+    const bool modeExists = readDword(L"ImeEnabled", modeValue);
+    const auto &memory = engine_.GetSettings();
+    if (settings_detail::ExternalLayoutModeMatchesMemory(layoutExists, layoutValue, modeExists,
+                                                         modeValue, memory.currentLayout,
+                                                         memory.imeEnabled)) {
+      return;
+    }
+    TraceTsfActivation("ReloadSettings external layout/mode write bypassed revision");
   }
   const bool previousImeEnabled = engine_.GetSettings().imeEnabled;
   // Persisted settings are the mode/layout truth in every thread.

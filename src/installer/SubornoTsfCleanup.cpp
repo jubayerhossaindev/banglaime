@@ -1070,23 +1070,26 @@ DWORD RestoreDefaultInputMethod() {
     return item.find(L"{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}") != std::wstring::npos;
   };
   captured.erase(std::remove_if(captured.begin(), captured.end(), isSubornoItem), captured.end());
-  bool preserveOk = true;
+  bool listReplacementSafe = true;
   if (captured.empty()) {
     // Empty capture: a list built from nothing but the previous/US item
     // would replace the user's whole input configuration. Preserve the
-    // currently enumerated configuration instead; if enumeration cannot
+    // currently enumerated configuration instead. If enumeration cannot
     // be trusted (or shows neither Suborno nor any other item, which
-    // cannot be the real configuration), fail without calling
-    // InstallLayoutOrTip and keep the capture for a retry. The one
-    // safe empty case is a configuration containing only Suborno:
-    // nothing else exists to lose.
+    // cannot be the real configuration), list replacement is unsafe --
+    // but aborting the whole restore there left the Suborno TIP in the
+    // language list after uninstall with no evidence written
+    // (CI 51693205779, exit 1627). Skipping only the list replacement
+    // destroys nothing: the user's other items stay installed, the
+    // default is pointed at the previous/US item, and the Suborno TIP
+    // is still disabled below. The one safe empty case is a
+    // configuration containing only Suborno: nothing else exists to lose.
     const EnumeratedConfiguration current = EnumerateCurrentInputConfiguration(inputDll);
     if (!current.enumerated || (current.items.empty() && !current.subornoEnumerated)) {
-      preserveOk = false;
-      result = ERROR_FUNCTION_FAILED;
-      std::wcerr << L"Error: captured input configuration is empty and the current "
+      listReplacementSafe = false;
+      std::wcerr << L"Warning: captured input configuration is empty and the current "
                     L"configuration could not be enumerated for preservation; "
-                    L"InstallLayoutOrTip was not called and the capture was kept.\n";
+                    L"skipping list replacement, still disabling the Suborno TIP.\n";
     } else {
       captured = current.items;
       captured.erase(std::remove_if(captured.begin(), captured.end(), isSubornoItem),
@@ -1095,7 +1098,7 @@ DWORD RestoreDefaultInputMethod() {
                  << L" currently enumerated item(s) in the restore list.\n";
     }
   }
-  if (installLayoutOrTip != nullptr && setDefaultLayoutOrTip != nullptr && preserveOk) {
+  if (installLayoutOrTip != nullptr && setDefaultLayoutOrTip != nullptr) {
     const auto joinItems = [](const std::vector<std::wstring> &items, const std::wstring &extra) {
       std::wstring list;
       for (const std::wstring &item : items) {
@@ -1112,6 +1115,11 @@ DWORD RestoreDefaultInputMethod() {
       }
       return list;
     };
+    // With no captured/enumerated items the list call is skipped
+    // entirely (it would replace the whole configuration with one
+    // item); pointing the default at an already-installed item and
+    // disabling Suborno below is the non-destructive remainder.
+    const bool installList = !captured.empty();
     BOOL restored = FALSE;
     if (!previous.empty()) {
       // Complete intended configuration in one call, then pinpoint the
@@ -1119,7 +1127,7 @@ DWORD RestoreDefaultInputMethod() {
       // uninstaller has no TSF thread context for GetActiveProfile; the
       // next sign-in/app start is the runtime verification.
       const std::wstring classicList = joinItems(captured, previous);
-      restored = installLayoutOrTip(classicList.c_str(), 0) != FALSE &&
+      restored = (!installList || installLayoutOrTip(classicList.c_str(), 0) != FALSE) &&
                          setDefaultLayoutOrTip(previous.c_str(), 0) != FALSE
                      ? TRUE
                      : FALSE;
@@ -1132,7 +1140,7 @@ DWORD RestoreDefaultInputMethod() {
       std::wcerr << L"Warning: no captured previous default input method; exceptional "
                     L"recovery to the US layout (not a configuration restore).\n";
       const std::wstring classicList = joinItems(captured, kUsLayout);
-      restored = installLayoutOrTip(classicList.c_str(), 0) != FALSE &&
+      restored = (!installList || installLayoutOrTip(classicList.c_str(), 0) != FALSE) &&
                          setDefaultLayoutOrTip(kUsLayout, 0) != FALSE
                      ? TRUE
                      : FALSE;
@@ -1201,7 +1209,8 @@ DWORD RestoreDefaultInputMethod() {
                                     L" restored=" + std::to_wstring(restored != FALSE ? 1 : 0) +
                                     L" overrideRestored=" +
                                     std::to_wstring(overrideRestored ? 1 : 0) + L" captured=" +
-                                    std::to_wstring(captured.size()) + L" previous=" +
+                                    std::to_wstring(captured.size()) + L" listSafe=" +
+                                    std::to_wstring(listReplacementSafe ? 1 : 0) + L" previous=" +
                                     (previous.empty() ? std::wstring(L"<none>") : previous);
       RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"RestoreDefaultEvidence", REG_SZ,
                       evidence.c_str(),
@@ -1213,11 +1222,26 @@ DWORD RestoreDefaultInputMethod() {
                << (previous.empty() ? L"<none>" : previous) << L"\n";
     // Also disable any stale 0x0409 item from older builds.
     installLayoutOrTip(kStaleSubornoTip, kIlotUninstall);
-    result = (disabled != FALSE && restored != FALSE && overrideRestored) ? ERROR_SUCCESS
-                                                                          : ERROR_FUNCTION_FAILED;
+    // Success is the uninstall contract: TIP disabled and override no
+    // longer pointing at it. A failed default restore on the safe path
+    // keeps the capture for retry; on the unsafe-enumeration path the
+    // disabled TIP plus removed override already return the user to a
+    // remaining installed item, and restored=0 in the evidence says
+    // plainly that no configuration restore happened.
+    result = (disabled != FALSE && overrideRestored && (restored != FALSE || !listReplacementSafe))
+                 ? ERROR_SUCCESS
+                 : ERROR_FUNCTION_FAILED;
     if (result == ERROR_SUCCESS) {
       ClearCapturedPreviousDefaultInputMethod();
     }
+  } else {
+    // Evidence on every exit path: an absent RestoreDefaultEvidence
+    // after a failed restore (CI 51693205779) hid which step failed.
+    const std::wstring evidence = L"disabled=0 restored=0 overrideRestored=0 captured=" +
+                                  std::to_wstring(captured.size()) + L" listSafe=" +
+                                  std::to_wstring(listReplacementSafe ? 1 : 0) + L" procMissing=1";
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Suborno", L"RestoreDefaultEvidence", REG_SZ,
+                    evidence.c_str(), static_cast<DWORD>((evidence.size() + 1) * sizeof(wchar_t)));
   }
   FreeLibrary(inputDll);
   return result;

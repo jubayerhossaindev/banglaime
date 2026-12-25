@@ -764,7 +764,7 @@ jobs:
 
           $preUninstall = Get-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -ErrorAction SilentlyContinue
           Write-Host "[DIAG] pre-uninstall SubornoValueNames=$(($preUninstall.PSObject.Properties.Name | Sort-Object) -join ',')"
-          foreach ($diagName in @("HideLanguageIndicator","PreviousLangBarShowStatus","PreviousLangBarShowStatusExisted","PreviousLegacyLanguageBarEnabled","PreviousInputConfiguration","PreviousDefaultInputMethod","DefaultTipLastResult","DefaultTipConfigured")) { $diagProp = $preUninstall.PSObject.Properties[$diagName]; Write-Host "[DIAG] pre-uninstall $diagName=$(if ($null -eq $diagProp) { '<absent>' } else { $diagProp.Value -join ';' })" }
+          foreach ($diagName in @("HideLanguageIndicator","PreviousLangBarShowStatus","PreviousLangBarShowStatusExisted","PreviousLegacyLanguageBarEnabled","PreviousInputConfiguration","PreviousDefaultInputMethod","CaptureDiag","DefaultTipLastResult","DefaultTipConfigured")) { $diagProp = $preUninstall.PSObject.Properties[$diagName]; Write-Host "[DIAG] pre-uninstall $diagName=$(if ($null -eq $diagProp) { '<absent>' } else { $diagProp.Value -join ';' })" }
           $uninstaller = Join-Path $installDir "unins000.exe"
           $uninstallLog = Join-Path $env:RUNNER_TEMP "suborno-uninstall.log"
           $pendingOperationsKey = "Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager"

@@ -483,6 +483,26 @@ SUBORNO_TEST(SettingsStore, RevisionCacheOnlySoundForStableUnchangedPublished) {
   EXPECT_FALSE(SettingsRevisionCacheIsSound(true, 8, false, 0));
 }
 
+SUBORNO_TEST(SettingsStore, ExternalLayoutModeWriteBreaksRevisionFastPath) {
+  // CI 51693205779: CurrentLayout written directly (no revision bump)
+  // while Chrome held Borno in memory; the revision match alone kept
+  // the stale layout. Matching DWORDs may keep the fast path...
+  EXPECT_TRUE(ExternalLayoutModeMatchesMemory(true, 1, true, 1, LayoutId::BornoPhonetic, true));
+  // ...a directly-written Khipro (2) against Borno memory must not.
+  EXPECT_FALSE(ExternalLayoutModeMatchesMemory(true, 2, true, 1, LayoutId::BornoPhonetic, true));
+  EXPECT_FALSE(ExternalLayoutModeMatchesMemory(true, 3, true, 1, LayoutId::Khipro, true));
+  // Direct mode-off write against mode-on memory must not fast-path.
+  EXPECT_FALSE(ExternalLayoutModeMatchesMemory(true, 1, true, 0, LayoutId::BornoPhonetic, true));
+  EXPECT_TRUE(ExternalLayoutModeMatchesMemory(true, 1, true, 0, LayoutId::BornoPhonetic, false));
+  // Absent DWORDs mean Load returns defaults (Borno, mode on): they
+  // match only memory already holding those defaults.
+  EXPECT_TRUE(ExternalLayoutModeMatchesMemory(false, 0, false, 0, LayoutId::BornoPhonetic, true));
+  EXPECT_FALSE(ExternalLayoutModeMatchesMemory(false, 0, false, 0, LayoutId::Khipro, true));
+  EXPECT_FALSE(ExternalLayoutModeMatchesMemory(false, 0, false, 0, LayoutId::BornoPhonetic, false));
+  // Unknown layout value never matches; full Load sanitizes it.
+  EXPECT_FALSE(ExternalLayoutModeMatchesMemory(true, 99, true, 1, LayoutId::BornoPhonetic, true));
+}
+
 SUBORNO_TEST(SettingsStore, PendingChoicePacksOneTokenWithGeneration) {
   const PendingEnglishChoice choice{.processId = 4242, .tickLow = 100000, .generation = 7};
   const auto words = PackPendingEnglishChoice(choice);

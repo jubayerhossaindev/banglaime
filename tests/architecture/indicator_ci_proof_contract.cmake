@@ -32,6 +32,9 @@ file(READ "${SOURCE_ROOT}/scripts/windows/test_indicator_state.ps1" indicator_te
 file(READ "${SOURCE_ROOT}/scripts/windows/test_desktop_app_typing.ps1" typing_text)
 file(READ "${SOURCE_ROOT}/apps/desktop/main.cpp" main_text)
 file(READ "${SOURCE_ROOT}/src/platform/windows/tsf/SettingsStore.cpp" settings_text)
+file(READ "${SOURCE_ROOT}/src/platform/windows/tsf/Globals.cpp" globals_text)
+file(READ "${SOURCE_ROOT}/src/platform/windows/tsf/SubornoTSF.cpp" tsf_text)
+file(READ "${SOURCE_ROOT}/src/installer/SubornoTsfCleanup.cpp" cleanup_text)
 
 set(contract_failures "")
 
@@ -105,6 +108,20 @@ require_absent("${typing_text}" "New-Item -Path $settingsRegistryPath -Force"
                "typing E2E must not wipe HKCU Suborno values")
 require_absent("${indicator_text}" "New-Item -Path $script:LangBarKey -Force"
                "indicator seed must not wipe LangBar values")
+
+# 5: CI 51693205779 regressions. External CurrentLayout writes must
+# break the revision fast path (Chrome stale layout), capture must
+# persist CaptureDiag evidence and be retried on the automatic path,
+# and uninstall restore must not abort TIP removal when preservation
+# enumeration is untrustworthy.
+require_contains("${tsf_text}" "ExternalLayoutModeMatchesMemory"
+                 "ReloadSettings fast path must compare layout/mode DWORDs")
+require_contains("${globals_text}" "CaptureDiag"
+                 "previous-configuration capture must persist evidence")
+require_contains("${globals_text}" "PreviousCaptureMissing"
+                 "automatic already-default path must retry missing capture")
+require_contains("${cleanup_text}" "listReplacementSafe"
+                 "uninstall restore must skip only list replacement, not TIP removal")
 
 if(NOT contract_failures STREQUAL "")
   message(FATAL_ERROR "Indicator CI proof contract broken:${contract_failures}")

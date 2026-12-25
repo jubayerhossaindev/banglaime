@@ -171,13 +171,19 @@ require_contains("${cleanup_text}" "DeleteTreeNoFollow"
 require_contains("${cleanup_text}" "RegDeleteTreeW(HKEY_CURRENT_USER, L\"Software\\\\Suborno\")"
                  "delete-all must remove only the Suborno settings key")
 
-# 3: empty-capture preservation, fail without InstallLayoutOrTip.
+# 3: empty-capture preservation. Untrusted enumeration must skip only
+# the list replacement (which would destroy the user's configuration);
+# aborting the whole restore there left the Suborno TIP in the
+# language list after uninstall (CI 51693205779), so TIP disable and
+# override restore must still run and evidence must always be written.
 require_contains("${cleanup_text}" "EnumerateCurrentInputConfiguration"
                  "empty capture must preserve the current enumerated configuration")
-require_contains("${cleanup_text}" "InstallLayoutOrTip was not called and the capture was kept"
-                 "untrusted enumeration must fail without InstallLayoutOrTip and keep the capture")
-require_contains("${cleanup_text}" "preserveOk"
+require_contains("${cleanup_text}" "skipping list replacement, still disabling the Suborno TIP"
+                 "untrusted enumeration must skip list replacement but still disable the TIP")
+require_contains("${cleanup_text}" "listReplacementSafe"
                  "the restore list call must be gated on successful preservation")
+require_contains("${cleanup_text}" "procMissing=1"
+                 "restore evidence must be written on every exit path")
 
 if(NOT contract_failures STREQUAL "")
   message(FATAL_ERROR "Uninstall per-user contract broken:${contract_failures}")

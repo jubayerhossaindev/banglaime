@@ -119,6 +119,30 @@ constexpr bool SettingsRevisionCacheIsSound(bool existsBefore, SettingsRevision 
   return existsBefore && existsAfter && SettingsRevisionReadIsConsistent(before, after);
 }
 
+// The revision fast path proves nothing about a writer that bypasses
+// SettingsStore::Save and writes the typing-critical DWORDs directly
+// (older host, external tool, test harness): CurrentLayout/ImeEnabled
+// change while SettingsRevision stands still, the registry watcher
+// fires, ReloadSettings no-ops on the revision match, and an
+// already-open app keeps typing the stale layout (CI 51693205779:
+// Chrome stayed on Borno layout=1 through Avro and Khipro selections;
+// `baxla ` typed বাক্সলা instead of বাংলা). The fast path therefore
+// also compares those two DWORDs against memory. An absent DWORD means
+// Load would return the SettingsState default, so it matches only when
+// memory already holds that default; a present-but-unknown layout value
+// never matches, forcing a full Load that sanitizes it.
+constexpr bool ExternalLayoutModeMatchesMemory(bool layoutExists, std::uint32_t layoutValue,
+                                               bool modeExists, std::uint32_t modeValue,
+                                               suborno::engine::LayoutId memoryLayout,
+                                               bool memoryImeEnabled) noexcept {
+  const suborno::engine::SettingsState defaults{};
+  const bool layoutMatches = layoutExists ? layoutValue == static_cast<std::uint32_t>(memoryLayout)
+                                          : memoryLayout == defaults.currentLayout;
+  const bool modeMatches =
+      modeExists ? (modeValue != 0U) == memoryImeEnabled : memoryImeEnabled == defaults.imeEnabled;
+  return layoutMatches && modeMatches;
+}
+
 inline int SettingsFieldDiffCount(const SettingsState &a, const SettingsState &b) {
   int diff = 0;
   std::apply([&](const auto... field) { ((diff += (a.*field == b.*field) ? 0 : 1), ...); },
