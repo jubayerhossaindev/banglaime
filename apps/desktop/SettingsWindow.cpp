@@ -1084,8 +1084,7 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
   // toggle/dropdown path can forget.
   const bool actionOnly = hitId == Z_BTN_WELCOME || hitId == Z_BTN_RESET || hitId == Z_BTN_EXPORT ||
                           hitId == Z_BTN_IMPORT || hitId == Z_BTN_TASKBAR_SETTINGS ||
-                          hitId == Z_BTN_LEARNT_VIEW ||
-                          hitId == Z_BTN_LEARNT_CLEAR ||
+                          hitId == Z_BTN_LEARNT_VIEW || hitId == Z_BTN_LEARNT_CLEAR ||
                           (hitId >= Z_UPDATE_DETAILS && hitId <= Z_UPDATE_NOW) ||
                           (hitId >= Z_BTN_HELP_BUG && hitId <= Z_BTN_HELP_EMAIL);
   if (hitId >= 100 && !actionOnly) {
@@ -1629,8 +1628,7 @@ void SettingsWindow::OnPaint(HWND hwnd) {
         SelectObject(hdc, fontSmall_);
         SetTextColor(hdc, pal.textSecondary);
         RECT warnRc{.left = col1, .top = s(324), .right = width_ - s(36), .bottom = s(340)};
-        DrawTextW(hdc,
-                  L"সতর্কতা: টিক দিলে সব ভাষার indicator-এ প্রভাব পড়বে, sign out/in লাগতে পারে।",
+        DrawTextW(hdc, L"সতর্কতা: টিক দিলে সব ভাষার indicator-এ প্রভাব পড়বে, sign out/in লাগতে পারে।",
                   -1, &warnRc,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         SelectObject(hdc, fontUi_);
