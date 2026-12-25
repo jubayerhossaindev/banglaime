@@ -70,11 +70,26 @@ struct ThemedMenuItem {
     it.checkable = true;
     return it;
   }
+  // True when any descendant row carries the selected tick. A submenu
+  // parent (National, Probhat, Keyboard Layout, Quick Theme) hides
+  // its selected child until opened, so the parent row must show the
+  // tick itself; deriving it here means no call site can forget.
+  // checked (not radio) keeps the parent out of the UIA
+  // SelectionItem pattern: it is expandable, not selectable.
+  static bool HasCheckedDescendant(const std::vector<ThemedMenuItem> &items) {
+    for (const auto &child : items) {
+      if (child.checked || child.radio || HasCheckedDescendant(child.children)) {
+        return true;
+      }
+    }
+    return false;
+  }
   static ThemedMenuItem Submenu(std::wstring label, std::vector<ThemedMenuItem> sub,
                                 ThemedMenuIcon iconVal = ThemedMenuIcon::None) {
     ThemedMenuItem it;
     it.text = std::move(label);
     it.icon = iconVal;
+    it.checked = HasCheckedDescendant(sub);
     it.children = std::move(sub);
     return it;
   }

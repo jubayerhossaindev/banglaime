@@ -984,6 +984,10 @@ private:
     const bool isNat = (settings_.currentLayout == LayoutId::National);
     const bool isProb = (settings_.currentLayout == LayoutId::Probhat);
     const bool isTrad = (settings_.typingStyle == TypingStyle::Traditional);
+    // A layout is only "selected" while Bangla mode is on; ungated,
+    // English mode ticked both the saved layout and the English row
+    // (tray double tick). Matches the Top Bar layout menu.
+    const bool banglaOn = settings_.imeEnabled;
 
     std::vector<suborno::app::ThemedMenuItem> items{
         suborno::app::ThemedMenuItem::Toggle(T_SHOW_TOPBAR, L"Show Topbar",
@@ -992,25 +996,27 @@ private:
         suborno::app::ThemedMenuItem::Submenu(
             L"Keyboard Layout",
             {
-                suborno::app::ThemedMenuItem::Action(
-                    T_AVRO, L"Avro", false, settings_.currentLayout == LayoutId::AvroPhonetic),
+                suborno::app::ThemedMenuItem::Action(T_AVRO, L"Avro", false,
+                                                     banglaOn && settings_.currentLayout ==
+                                                                     LayoutId::AvroPhonetic),
                 suborno::app::ThemedMenuItem::Action(T_KHIPRO, L"Khipro", false,
-                                                     settings_.currentLayout == LayoutId::Khipro),
+                                                     banglaOn && settings_.currentLayout ==
+                                                                     LayoutId::Khipro),
                 suborno::app::ThemedMenuItem::Submenu(
                     L"National",
                     {
                         suborno::app::ThemedMenuItem::Action(T_NAT_NORM, L"Normal", false,
-                                                             isNat && !isTrad),
+                                                             banglaOn && isNat && !isTrad),
                         suborno::app::ThemedMenuItem::Action(T_NAT_TRAD, L"Traditional", false,
-                                                             isNat && isTrad),
+                                                             banglaOn && isNat && isTrad),
                     }),
                 suborno::app::ThemedMenuItem::Submenu(
                     L"Probhat",
                     {
                         suborno::app::ThemedMenuItem::Action(T_PROB_NORM, L"Normal", false,
-                                                             isProb && !isTrad),
+                                                             banglaOn && isProb && !isTrad),
                         suborno::app::ThemedMenuItem::Action(T_PROB_TRAD, L"Traditional", false,
-                                                             isProb && isTrad),
+                                                             banglaOn && isProb && isTrad),
                     }),
             }),
         suborno::app::ThemedMenuItem::Action(T_ENGLISH, L"English", false, !settings_.imeEnabled,

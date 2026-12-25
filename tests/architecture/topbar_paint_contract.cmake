@@ -135,3 +135,25 @@ require_contains("${menu_text}" "draw::DrawCheckmark(hdc, tRc, pal.accent)"
 #     header and the menu stays open (CI run 51789764194).
 require_contains("${desktop_e2e_text}" "$rowOffset = 49 + (30 * $rowIndex)"
                  "desktop E2E layout click must skip the menu header row")
+
+# 14. National/Probhat are submenu parents: the selected Normal/
+#     Traditional child is hidden until the submenu opens, so the
+#     parent row itself must carry the tick. Submenu() had no
+#     checked/radio parameter at all, so no call site could ever
+#     tick a parent (PC screenshot audit 2026-12-25). The factory
+#     derives the parent tick from any checked/radio descendant,
+#     which also ticks tray "Keyboard Layout" and "Quick Theme".
+file(READ "${SOURCE_ROOT}/apps/desktop/ThemedMenu.h" menu_header_text)
+require_contains("${menu_header_text}" "it.checked = HasCheckedDescendant(sub);"
+                 "submenu parent must derive its tick from a checked descendant")
+
+# 15. Tray double tick: the tray layout radios were not gated on
+#     Bangla mode, so in English mode the saved layout AND the
+#     English row both showed a tick. The Top Bar menu already
+#     gates with banglaOn; the tray must match.
+require_contains("${main_text}" "banglaOn && settings_.currentLayout =="
+                 "tray Avro radio must be gated on Bangla mode")
+require_contains("${main_text}" "banglaOn && isNat && !isTrad"
+                 "tray National Normal radio must be gated on Bangla mode")
+require_contains("${main_text}" "banglaOn && isProb && isTrad"
+                 "tray Probhat Traditional radio must be gated on Bangla mode")
