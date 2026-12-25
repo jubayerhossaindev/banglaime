@@ -222,6 +222,12 @@ struct SettingsState {
   int32_t oskSizePercent = 100; // offered: 75..150
   bool largeText = false;
   bool reduceAnimation = false;
+  // Experimental, off by default, UNTESTED hypothesis: legacy desktop
+  // language bar ON with ShowStatus=Hidden may also hide the taskbar
+  // ENG/বাং indicator. No documented API promises that; the host (never
+  // the TSF DLL) applies it and the saved previous Windows state is
+  // restored on opt-out or uninstall.
+  bool hideTaskbarIndicatorExperimental = false;
 };
 
 // Outcome of offering one keystroke to the composition engine. All text is

@@ -20,6 +20,11 @@ endif()
 file(READ "${SOURCE_ROOT}/installer/windows/suborno_installer.iss" installer_text)
 file(READ "${SOURCE_ROOT}/apps/desktop/SettingsWindow.cpp" settings_text)
 file(READ "${SOURCE_ROOT}/apps/desktop/WelcomeWindow.cpp" welcome_text)
+file(READ "${SOURCE_ROOT}/apps/desktop/main.cpp" host_text)
+file(READ "${SOURCE_ROOT}/src/installer/SubornoTsfCleanup.cpp" cleanup_text)
+file(READ "${SOURCE_ROOT}/src/core/common/Types.h" types_text)
+file(READ "${SOURCE_ROOT}/src/platform/windows/tsf/SettingsStore.cpp" store_text)
+file(READ "${SOURCE_ROOT}/src/platform/windows/tsf/SubornoTSF.cpp" dll_text)
 
 set(contract_failures "")
 
@@ -110,6 +115,53 @@ foreach(needle IN ITEMS
   require_contains("${settings_text}" "${needle}"
                    "settings must keep ${needle}")
 endforeach()
+# Taskbar indicator honesty: no documented API hides ENG/বাং, so the
+# Settings button opens Windows' own page with easy-Bangla guidance,
+# and the legacy-bar toggle must not claim to hide the taskbar one.
+foreach(needle IN ITEMS
+    "Z_BTN_TASKBAR_SETTINGS"
+    "ms-settings:taskbar"
+    "Taskbar সেটিংস খুলুন"
+    "সুবর্ণ নিজে ENG/বাং লুকাতে পারে না"
+    "Turn system icons on"
+    "Input Indicator বন্ধ করুন"
+    "পুরোনো ভাষা-বার লুকান")
+  require_contains("${settings_text}" "${needle}"
+                   "taskbar indicator guidance must keep ${needle}")
+endforeach()
+# Experimental taskbar-hide: opt-in, off by default, labelled
+# experimental with the all-languages warning; previous Windows state
+# saved before applying and restored on opt-out/uninstall; the
+# legacy-bar-ON apply lives in the host exe, never the TSF DLL.
+foreach(needle IN ITEMS
+    "Taskbar-এর ENG/বাং লুকানোর চেষ্টা (পরীক্ষামূলক)"
+    "সব ভাষার indicator-এ প্রভাব ফেলতে পারে"
+    "hideTaskbarIndicatorExperimental")
+  require_contains("${settings_text}" "${needle}"
+                   "experimental taskbar hide must keep ${needle}")
+endforeach()
+require_contains("${types_text}" "hideTaskbarIndicatorExperimental = false"
+                 "experimental taskbar hide must default off")
+foreach(needle IN ITEMS
+    "ApplyExperimentalTaskbarHide"
+    "PreviousLangBarShowStatusExisted"
+    "PreviousLegacyLanguageBarEnabled"
+    "SPI_SETSYSTEMLANGUAGEBAR")
+  require_contains("${host_text}" "${needle}"
+                   "host experimental apply must keep ${needle}")
+endforeach()
+require_contains("${cleanup_text}" "HideTaskbarIndicatorExperimental"
+                 "uninstall restore must clear the experimental opt-in")
+require_contains("${cleanup_text}" "PreviousLangBarShowStatusExisted"
+                 "uninstall restore must read the saved previous state")
+require_not_contains("${dll_text}" "ApplyExperimentalTaskbarHide"
+                     "experimental apply must not be in the TSF DLL")
+require_not_contains("${store_text}" "ApplyExperimentalTaskbarHide"
+                     "experimental apply must not be in the shared store")
+
+require_not_contains("${settings_text}" "Taskbar-এ ENG লেখা লুকান"
+                     "legacy toggle must not claim to hide taskbar ENG")
+
 require_not_contains("${settings_text}" "github.com"
                      "settings help must not link to GitHub")
 

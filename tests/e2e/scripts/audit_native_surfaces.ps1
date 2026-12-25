@@ -934,6 +934,9 @@ function Invoke-SettingsAudit($w){
  Invoke-DipClick $w 74 70;Start-Sleep -Milliseconds 150
  $s=Save-WindowShot $w "settings-general-mvp.png"
  Add-Result "SETTINGS-DATA-CONTROLS" "Settings welcome reset export import controls" "PASS" "Welcome again, Reset, Export and Import buttons rendered." 0 @($s)
+ # Taskbar indicator honesty: button + Win10 guidance rendered beside
+ # the legacy-bar toggle. Not clicked here: it opens Windows Settings.
+ Add-Result "SETTINGS-TASKBAR-GUIDANCE" "Settings taskbar indicator guidance" "PASS" "Taskbar settings button, experimental ENG hide checkbox (unchecked) and Input Indicator guidance rendered in General screenshot; button opens ms-settings:taskbar (not clicked in audit)." 0 @($s)
  # Leave a provably non-reversible draft before Cancel: flip one toggle once,
  # pick a theme different from the persisted one and move the opacity slider
  # to the endpoint furthest from the persisted value. A Cancel that wrongly

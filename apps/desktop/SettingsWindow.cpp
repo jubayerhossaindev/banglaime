@@ -51,6 +51,8 @@ enum ZoneId : int {
   Z_UPDATE_DETAILS = 110,
   Z_UPDATE_LATER = 111,
   Z_UPDATE_NOW = 112,
+  Z_BTN_TASKBAR_SETTINGS = 113,
+  Z_CHK_TASKBAR_EXPERIMENTAL = 114,
 
   // Interface tab
   Z_DD_THEME = 200,
@@ -359,31 +361,38 @@ void SettingsWindow::BuildHitZones() {
         {.rc = {.left = col2, .top = s(102), .right = width_ - s(36), .bottom = s(102) + rowH},
          .id = Z_CHK_START_WITH_WIN});
     zones_.push_back(
-        {.rc = {.left = col1, .top = s(174), .right = col1 + ddW, .bottom = s(174) + ddH},
+        {.rc = {.left = col1, .top = s(162), .right = col1 + ddW, .bottom = s(162) + ddH},
          .id = Z_DD_START_AS});
+    // Legacy desktop bar toggle (left) beside the honest Taskbar
+    // button (right): no documented API hides the taskbar ENG/বাং
+    // indicator, so the button opens Windows' own Taskbar settings.
+    zones_.push_back({.rc = {.left = col1, .top = s(236), .right = s(390), .bottom = s(236) + rowH},
+                      .id = Z_CHK_HIDE_INDICATOR});
+    zones_.push_back({.rc = {.left = s(402), .top = s(232), .right = s(624), .bottom = s(264)},
+                      .id = Z_BTN_TASKBAR_SETTINGS});
     zones_.push_back(
-        {.rc = {.left = col1, .top = s(308), .right = width_ - s(36), .bottom = s(308) + rowH},
-         .id = Z_CHK_HIDE_INDICATOR});
+        {.rc = {.left = col1, .top = s(266), .right = width_ - s(36), .bottom = s(266) + rowH},
+         .id = Z_CHK_TASKBAR_EXPERIMENTAL});
     zones_.push_back(
-        {.rc = {.left = s(462), .top = s(174), .right = s(624), .bottom = s(174) + ddH},
+        {.rc = {.left = s(462), .top = s(162), .right = s(624), .bottom = s(162) + ddH},
          .id = Z_DD_DEFAULT_LAYOUT});
     // Welcome / reset / export / import in one row so the update card
     // below keeps its own space: no feature from either side is lost.
-    zones_.push_back({.rc = {.left = col1, .top = s(340), .right = s(274), .bottom = s(372)},
+    zones_.push_back({.rc = {.left = col1, .top = s(332), .right = s(274), .bottom = s(364)},
                       .id = Z_BTN_WELCOME});
-    zones_.push_back({.rc = {.left = s(282), .top = s(340), .right = s(390), .bottom = s(372)},
+    zones_.push_back({.rc = {.left = s(282), .top = s(332), .right = s(390), .bottom = s(364)},
                       .id = Z_BTN_RESET});
-    zones_.push_back({.rc = {.left = s(398), .top = s(340), .right = s(506), .bottom = s(372)},
+    zones_.push_back({.rc = {.left = s(398), .top = s(332), .right = s(506), .bottom = s(364)},
                       .id = Z_BTN_EXPORT});
-    zones_.push_back({.rc = {.left = s(514), .top = s(340), .right = s(624), .bottom = s(372)},
+    zones_.push_back({.rc = {.left = s(514), .top = s(332), .right = s(624), .bottom = s(364)},
                       .id = Z_BTN_IMPORT});
     // Update card buttons (summary first, details on request).
-    zones_.push_back({.rc = {.left = col1, .top = s(422), .right = s(296), .bottom = s(452)},
+    zones_.push_back({.rc = {.left = col1, .top = s(414), .right = s(296), .bottom = s(444)},
                       .id = Z_UPDATE_DETAILS});
-    zones_.push_back({.rc = {.left = s(306), .top = s(422), .right = s(436), .bottom = s(452)},
+    zones_.push_back({.rc = {.left = s(306), .top = s(414), .right = s(436), .bottom = s(444)},
                       .id = Z_UPDATE_LATER});
     zones_.push_back(
-        {.rc = {.left = s(446), .top = s(422), .right = width_ - s(36), .bottom = s(452)},
+        {.rc = {.left = s(446), .top = s(414), .right = width_ - s(36), .bottom = s(444)},
          .id = Z_UPDATE_NOW});
   } else if (activeTab_ == Tab::Interface) {
     zones_.push_back(
@@ -533,6 +542,15 @@ void SettingsWindow::RefreshTooltips() {
       break;
     case Z_UPDATE_NOW:
       text = L"আপনি চাইলেই update শুরু হবে";
+      break;
+    case Z_BTN_TASKBAR_SETTINGS:
+      text = L"Windows-এর Taskbar সেটিংস খুলুন — ENG/বাং লুকানো ওখান থেকে";
+      break;
+    case Z_CHK_HIDE_INDICATOR:
+      text = L"উপরের পুরোনো ভাষা-বার লুকান (Taskbar-এর ENG/বাং নয়)";
+      break;
+    case Z_CHK_TASKBAR_EXPERIMENTAL:
+      text = L"পরীক্ষামূলক: কাজ নাও করতে পারে, সব ভাষার indicator-এ প্রভাব ফেলতে পারে";
       break;
     case Z_CHK_REMEMBER_LAYOUT:
       text = L"শেষ ব্যবহৃত layout মনে রাখুন";
@@ -990,7 +1008,7 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
   const bool actionOnly = hitId == Z_BTN_WELCOME || hitId == Z_BTN_RESET || hitId == Z_BTN_EXPORT ||
                           hitId == Z_BTN_IMPORT || hitId == Z_BTN_LEARNT_VIEW ||
                           hitId == Z_BTN_LEARNT_CLEAR ||
-                          (hitId >= Z_UPDATE_DETAILS && hitId <= Z_UPDATE_NOW) ||
+                          (hitId >= Z_UPDATE_DETAILS && hitId <= Z_BTN_TASKBAR_SETTINGS) ||
                           (hitId >= Z_BTN_HELP_BUG && hitId <= Z_BTN_HELP_EMAIL);
   if (hitId >= 100 && !actionOnly) {
     draftDirty_ = true;
@@ -1040,6 +1058,9 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
     break;
   case Z_CHK_HIDE_INDICATOR:
     draft_.hideLanguageIndicator = !draft_.hideLanguageIndicator;
+    break;
+  case Z_CHK_TASKBAR_EXPERIMENTAL:
+    draft_.hideTaskbarIndicatorExperimental = !draft_.hideTaskbarIndicatorExperimental;
     break;
   case Z_CHK_SHOW_CAND:
     draft_.showCandidateWindow = !draft_.showCandidateWindow;
@@ -1095,6 +1116,16 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
     break;
   case Z_CHK_TOPBAR_VISIBLE:
     draft_.topbarVisible = !draft_.topbarVisible;
+    break;
+  case Z_BTN_TASKBAR_SETTINGS:
+    // Host-side only (never the TSF DLL): open Windows' own Taskbar
+    // settings page. Hiding the taskbar ENG/বাং indicator has no
+    // documented API (SPI_SETSYSTEMLANGUAGEBAR is the legacy desktop
+    // bar only, ShowFloating the floating bar, GUID_LBI_INPUTMODE the
+    // mode icon), and registry hacks are not used -- the user turns
+    // Input Indicator off in Windows Settings, guided by the text
+    // under this button.
+    ShellExecuteW(hwnd_, L"open", L"ms-settings:taskbar", nullptr, nullptr, SW_SHOWNORMAL);
     break;
   case Z_BTN_WELCOME:
     if (controller_)
@@ -1454,14 +1485,6 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       draw::DrawDropdown(hdc, it->rc, label, hoverZoneId_ == zoneId, openDropdownId_ == zoneId,
                          fontUi_, dpi_, pal, pressedZoneId_ == zoneId, IsZoneDisabled(zoneId));
     };
-    auto drawFixedValue = [&](int x, int y, int width, int height, const wchar_t *label) {
-      RECT valueRc{.left = x, .top = y, .right = x + width, .bottom = y + height};
-      draw::FillRoundRect(hdc, valueRc, s(6), pal.surfaceBg, pal.border, 1);
-      valueRc.left += s(10);
-      valueRc.right -= s(10);
-      SetTextColor(hdc, pal.textSecondary);
-      DrawTextW(hdc, label, -1, &valueRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    };
 
     auto drawActionBtn = [&](int zoneId, const wchar_t *label, bool selected = false) {
       const auto it = std::find_if(zones_.begin(), zones_.end(),
@@ -1482,25 +1505,39 @@ void SettingsWindow::OnPaint(HWND hwnd) {
     };
 
     const int col1 = s(166);
-    const int ddW = s(278);
-    const int ddH = s(32);
     if (activeTab_ == Tab::General) {
       drawLabel(col1, s(66), s(200), L"আচরণ");
       drawCheckItem(Z_CHK_REMEMBER_LAYOUT, L"শেষ লেআউট মনে রাখুন", draft_.rememberLastLayout);
       drawCheckItem(Z_CHK_START_WITH_WIN, L"Windows চালু হলে চালু হোক", draftAutoStart_);
 
-      drawLabel(col1, s(146), s(200), L"শুরুতে থাকবে:");
+      drawLabel(col1, s(138), s(200), L"শুরুতে থাকবে:");
       const std::wstring startAsTxt =
           draw::Utf8ToWide(suborno::engine::StartAsDisplayName(draft_.startAs));
       drawDdItem(Z_DD_START_AS, startAsTxt.c_str());
 
-      drawLabel(col1, s(224), s(240), L"সব জায়গায় একই লেআউট:");
       const std::wstring swTxt =
+          L"সব জায়গায় একই লেআউট: " +
           draw::Utf8ToWide(suborno::engine::SwitchingModeDisplayName(draft_.switchingMode));
-      drawFixedValue(col1, s(252), ddW, ddH, swTxt.c_str());
+      drawLabel(col1, s(204), s(420), swTxt.c_str());
 
-      drawCheckItem(Z_CHK_HIDE_INDICATOR, L"Taskbar-এ ENG লেখা লুকান", draft_.hideLanguageIndicator);
-      drawLabel(s(462), s(146), s(162), L"শুরুতে কোন লেআউট:");
+      drawCheckItem(Z_CHK_HIDE_INDICATOR, L"পুরোনো ভাষা-বার লুকান", draft_.hideLanguageIndicator);
+      drawActionBtn(Z_BTN_TASKBAR_SETTINGS, L"Taskbar সেটিংস খুলুন");
+      drawCheckItem(Z_CHK_TASKBAR_EXPERIMENTAL, L"Taskbar-এর ENG/বাং লুকানোর চেষ্টা (পরীক্ষামূলক)",
+                    draft_.hideTaskbarIndicatorExperimental);
+      {
+        // Honest wording: Suborno cannot hide the taskbar ENG/বাং
+        // indicator itself; that is a Windows setting.
+        SelectObject(hdc, fontSmall_);
+        SetTextColor(hdc, pal.textSecondary);
+        RECT guideRc{.left = col1, .top = s(292), .right = width_ - s(36), .bottom = s(330)};
+        DrawTextW(hdc,
+                  L"সুবর্ণ নিজে ENG/বাং লুকাতে পারে না; পরীক্ষামূলক চেষ্টা কাজ নাও করতে পারে, "
+                  L"সব ভাষার indicator-এ প্রভাব ফেলতে পারে। বন্ধ/uninstall-এ আগের অবস্থা "
+                  L"ফিরবে। নিশ্চিত পথ: Turn system icons on or off → Input Indicator বন্ধ করুন।",
+                  -1, &guideRc, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+        SelectObject(hdc, fontUi_);
+      }
+      drawLabel(s(462), s(138), s(162), L"শুরুতে কোন লেআউট:");
       drawDdItem(
           Z_DD_DEFAULT_LAYOUT,
           draw::Utf8ToWide(suborno::engine::LayoutDisplayName(draft_.defaultLayout)).c_str());
@@ -1513,14 +1550,14 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       {
         const auto info =
             controller_ ? controller_->GetUpdateInfo() : suborno::engine::UpdateInfo{};
-        RECT card{.left = col1, .top = s(380), .right = width_ - s(36), .bottom = s(460)};
+        RECT card{.left = col1, .top = s(372), .right = width_ - s(36), .bottom = s(452)};
         draw::FillRoundRect(hdc, card, s(10), pal.surfaceBg, pal.subtleBorder, 1);
         RECT updateLogoRc{
-            .left = col1 + s(10), .top = s(386), .right = col1 + s(34), .bottom = s(410)};
+            .left = col1 + s(10), .top = s(378), .right = col1 + s(34), .bottom = s(402)};
         draw::DrawSubornoLogo(hdc, updateLogoRc, true, pal);
         SelectObject(hdc, fontSmall_);
         SetTextColor(hdc, pal.textPrimary);
-        RECT sumRc{.left = col1 + s(42), .top = s(384), .right = width_ - s(46), .bottom = s(418)};
+        RECT sumRc{.left = col1 + s(42), .top = s(376), .right = width_ - s(46), .bottom = s(410)};
         const std::wstring summary =
             updateStatus_.empty() ? draw::Utf8ToWide(suborno::engine::UpdateSummaryBangla(info))
                                   : updateStatus_;
@@ -1763,8 +1800,15 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
           name = L"Start as";
           type = UIA_ComboBoxControlTypeId;
           break;
+        case Z_BTN_TASKBAR_SETTINGS:
+          name = L"Open Windows Taskbar settings to hide ENG indicator";
+          break;
+        case Z_CHK_TASKBAR_EXPERIMENTAL:
+          name = L"Try to hide taskbar ENG indicator (experimental, untested)";
+          type = UIA_CheckBoxControlTypeId;
+          break;
         case Z_CHK_HIDE_INDICATOR:
-          name = L"Hide Windows language indicator (ENG)";
+          name = L"Hide legacy desktop language bar";
           type = UIA_CheckBoxControlTypeId;
           break;
         case Z_DD_THEME:
@@ -1945,6 +1989,10 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         case Z_CHK_HIDE_INDICATOR:
           element.toggleable = true;
           element.toggleState = self->draft_.hideLanguageIndicator;
+          break;
+        case Z_CHK_TASKBAR_EXPERIMENTAL:
+          element.toggleable = true;
+          element.toggleState = self->draft_.hideTaskbarIndicatorExperimental;
           break;
         case Z_CHK_SHOW_CAND:
           element.toggleable = true;

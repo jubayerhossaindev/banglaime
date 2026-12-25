@@ -271,6 +271,7 @@ SUBORNO_TEST(SettingsPersistence, ExportImportRoundTripAndRejectsBadFiles) {
   st.oskSizePercent = 125;
   st.largeText = true;
   st.reduceAnimation = true;
+  st.hideTaskbarIndicatorExperimental = true;
   st.suggestionCandidates = false;
   st.phoneticAutoCorrect = false;
   const auto importedOpt = ImportSettingsText(ExportSettingsText(st));
@@ -283,6 +284,7 @@ SUBORNO_TEST(SettingsPersistence, ExportImportRoundTripAndRejectsBadFiles) {
   EXPECT_EQ(imported.oskSizePercent, 125);
   EXPECT_TRUE(imported.largeText);
   EXPECT_TRUE(imported.reduceAnimation);
+  EXPECT_TRUE(imported.hideTaskbarIndicatorExperimental);
   EXPECT_FALSE(imported.suggestionCandidates);
   EXPECT_FALSE(imported.phoneticAutoCorrect);
   EXPECT_FALSE(ImportSettingsText("not a settings file").has_value());

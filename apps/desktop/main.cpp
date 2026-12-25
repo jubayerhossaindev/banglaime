@@ -194,6 +194,81 @@ void TraceWatcher(const wchar_t *decision, HWND foreground, HRESULT hr) noexcept
   CloseHandle(file);
 }
 
+// Experimental taskbar ENG/বাং hide (UNTESTED hypothesis, opt-in only):
+// legacy desktop language bar ON with LangBar ShowStatus=Hidden may
+// replace the modern taskbar switcher with a hidden legacy bar, so
+// nothing shows. No Microsoft documentation promises this and it may
+// affect every language's indicator; Settings says so in easy Bangla
+// and keeps the ms-settings:taskbar button as the documented path.
+// Host-only by design: this code lives in Suborno.exe, never in the
+// TSF DLL. The previous Windows state is saved first under the same
+// PreviousLangBar* values the standard hide uses, so opting out or
+// uninstalling restores exactly what was there before.
+bool ApplyExperimentalTaskbarHide() {
+  RegKey subornoKey;
+  if (subornoKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) !=
+      ERROR_SUCCESS) {
+    return false;
+  }
+  RegKey langBarKey;
+  if (langBarKey.Create(HKEY_CURRENT_USER, L"Software\\Microsoft\\CTF\\LangBar",
+                        KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
+    return false;
+  }
+  DWORD currentShowStatus = 0;
+  const bool showStatusExisted =
+      langBarKey.QueryDword(L"ShowStatus", currentShowStatus) == ERROR_SUCCESS;
+  BOOL legacyEnabled = FALSE;
+  if (SystemParametersInfoW(SPI_GETSYSTEMLANGUAGEBAR, 0, &legacyEnabled, 0) == FALSE) {
+    return false;
+  }
+  constexpr DWORD kShowStatusHidden = 3;
+  if (showStatusExisted && currentShowStatus == kShowStatusHidden && legacyEnabled != FALSE) {
+    return true; // Already in the experimental state; no broadcast.
+  }
+  DWORD marker = 0;
+  const bool hasSavedPrevious =
+      subornoKey.QueryDword(L"PreviousLangBarShowStatusExisted", marker) == ERROR_SUCCESS;
+  if (!hasSavedPrevious) {
+    // Save the pre-experiment state before touching it; the Existed
+    // flag goes last as the completeness marker, mirroring
+    // SettingsStore, and is never overwritten afterwards.
+    if (subornoKey.SetDword(L"PreviousLangBarShowStatus",
+                            showStatusExisted ? currentShowStatus : 0) != ERROR_SUCCESS ||
+        subornoKey.SetDword(L"PreviousLegacyLanguageBarEnabled", legacyEnabled ? 1u : 0u) !=
+            ERROR_SUCCESS ||
+        subornoKey.SetDword(L"PreviousLangBarShowStatusExisted", showStatusExisted ? 1u : 0u) !=
+            ERROR_SUCCESS) {
+      return false;
+    }
+  }
+  if (!showStatusExisted || currentShowStatus != kShowStatusHidden) {
+    if (langBarKey.SetDword(L"ShowStatus", kShowStatusHidden) != ERROR_SUCCESS) {
+      return false;
+    }
+  }
+  // BOOL by value cast to PVOID, not a pointer (see SettingsStore).
+  if (SystemParametersInfoW(SPI_SETSYSTEMLANGUAGEBAR, 0,
+                            reinterpret_cast<PVOID>(static_cast<uintptr_t>(TRUE)),
+                            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) == FALSE) {
+    return false;
+  }
+  BOOL legacyAfter = FALSE;
+  return SystemParametersInfoW(SPI_GETSYSTEMLANGUAGEBAR, 0, &legacyAfter, 0) != FALSE &&
+         legacyAfter != FALSE;
+}
+
+// One entry point so startup, provisioning and Settings save can never
+// fight: experimental opt-in owns the legacy bar ON state, otherwise
+// the standard hide/show apply owns it.
+void ApplyIndicatorForSettings(const SettingsState &settings) {
+  if (settings.hideTaskbarIndicatorExperimental) {
+    ApplyExperimentalTaskbarHide();
+  } else {
+    SettingsStore::ApplyLanguageIndicatorSetting(settings.hideLanguageIndicator, true);
+  }
+}
+
 class AppHost final : public suborno::app::IAppController {
 public:
   explicit AppHost(HINSTANCE hInst) : hInst_(hInst) {}
@@ -206,7 +281,7 @@ public:
     // asserting) while the legacy desktop bar was still ON. The
     // installer applies it too, but elevated, so this original-user
     // apply is the one that must land before anything shows.
-    SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator, true);
+    ApplyIndicatorForSettings(settings_);
     // StartAs is resolved exactly here, once per host/session start,
     // and nowhere else: LastState means the last persisted mode in both
     // directions (it used to force Bangla on, reviving Bangla after a
@@ -340,7 +415,7 @@ public:
     // once per host startup: NotifyLangBarVisibility + SPI broadcast
     // re-assert the hidden state in the live shell instead of the
     // non-force early return that trusted registry state alone.
-    SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator, true);
+    ApplyIndicatorForSettings(settings_);
     return true;
   }
 
@@ -468,6 +543,9 @@ public:
 
     settings_ = candidate;
     lastPersistedSettings_ = settings_;
+    if (settings_.hideTaskbarIndicatorExperimental) {
+      ApplyExperimentalTaskbarHide();
+    }
     if (updateAutoStart && !SetAutoStartEnabled(autoStartEnabled)) {
       MessageBoxW(hwndHost_,
                   L"Your other preferences were saved, but Windows could not "
@@ -1821,7 +1899,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     if (!SettingsStore::Save(provisionSettings)) {
       OutputDebugStringW(L"Suborno: could not persist settings at --provision-input.\n");
     }
-    SettingsStore::ApplyLanguageIndicatorSetting(provisionSettings.hideLanguageIndicator, true);
+    ApplyIndicatorForSettings(provisionSettings);
     std::array<wchar_t, 192> message{};
     _snwprintf_s(message.data(), message.size(), _TRUNCATE,
                  L"Suborno P0DIAG --provision-input hr=0x%08lX pid=%lu tid=%lu\n",

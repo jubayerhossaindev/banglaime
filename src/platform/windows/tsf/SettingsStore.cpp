@@ -494,13 +494,14 @@ SettingsState ReadSettingsState(const RegKey &key) {
   readInt(L"OskSizePercent", st.oskSizePercent);
   readBool(L"LargeText", st.largeText);
   readBool(L"ReduceAnimation", st.reduceAnimation);
+  readBool(L"HideTaskbarIndicatorExperimental", st.hideTaskbarIndicatorExperimental);
 
   ClampSettings(st);
   return st;
 }
 
 // Defined below, after Save; the caller must already hold the writer lock.
-bool ApplyLanguageIndicatorSettingLocked(bool hide, bool force);
+bool ApplyLanguageIndicatorSettingLocked(bool hide, bool experimental, bool force);
 
 } // namespace
 
@@ -703,7 +704,8 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
     // churn, but still apply the indicator choice: the persisted choice is
     // `merged`, and Windows state may have drifted since it was saved.
     RememberSnapshot(merged, revision, true);
-    return ApplyLanguageIndicatorSettingLocked(merged.hideLanguageIndicator, false);
+    return ApplyLanguageIndicatorSettingLocked(merged.hideLanguageIndicator,
+                                               merged.hideTaskbarIndicatorExperimental, false);
   }
 
   // Save order is the torn-read contract: the odd begin revision is the
@@ -769,6 +771,8 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
       {.name = L"OskSizePercent", .value = static_cast<DWORD>(state.oskSizePercent)},
       {.name = L"LargeText", .value = state.largeText ? 1u : 0u},
       {.name = L"ReduceAnimation", .value = state.reduceAnimation ? 1u : 0u},
+      {.name = L"HideTaskbarIndicatorExperimental",
+       .value = state.hideTaskbarIndicatorExperimental ? 1u : 0u},
   };
 
   bool oddRevisionPublished = false;
@@ -841,7 +845,8 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
   // failure lets callers roll back to the previous settings, which
   // re-applies the previous indicator state. Still under the writer lock
   // so concurrent Saves cannot apply indicator choices out of order.
-  return ApplyLanguageIndicatorSettingLocked(merged.hideLanguageIndicator, false);
+  return ApplyLanguageIndicatorSettingLocked(merged.hideLanguageIndicator,
+                                             merged.hideTaskbarIndicatorExperimental, false);
 }
 
 bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide, bool force) {
@@ -852,12 +857,12 @@ bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide, bool force) {
   if (writerLock.TimedOut()) {
     return false;
   }
-  return ApplyLanguageIndicatorSettingLocked(hide, force);
+  return ApplyLanguageIndicatorSettingLocked(hide, false, force);
 }
 
 namespace {
 
-bool ApplyLanguageIndicatorSettingLocked(bool hide, bool force) {
+bool ApplyLanguageIndicatorSettingLocked(bool hide, bool experimental, bool force) {
   RegKey subornoKey;
   if (subornoKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) !=
       ERROR_SUCCESS) {
@@ -867,7 +872,7 @@ bool ApplyLanguageIndicatorSettingLocked(bool hide, bool force) {
   const bool hasSavedPrevious = subornoKey.QueryDword(L"PreviousLangBarShowStatusExisted",
                                                       previousShowStatusExisted) == ERROR_SUCCESS;
 
-  if (hide) {
+  if (hide || experimental) {
     RegKey langBarKey;
     if (langBarKey.Create(HKEY_CURRENT_USER, kLangBarRegKey, KEY_READ | KEY_WRITE) !=
         ERROR_SUCCESS) {
@@ -894,7 +899,7 @@ bool ApplyLanguageIndicatorSettingLocked(bool hide, bool force) {
     const bool alreadyHidden = currentShowStatusExisted &&
                                currentShowStatus == kLangBarShowStatusHidden &&
                                legacyEnabled == FALSE;
-    if (!hasSavedPrevious && !alreadyHidden) {
+    if (!hasSavedPrevious && (!alreadyHidden || experimental)) {
       // Save the pre-Suborno Windows state before touching it. The
       // Existed flag is written last: its presence marks a complete
       // saved state, and it is never overwritten afterwards, so repeat
@@ -915,6 +920,16 @@ bool ApplyLanguageIndicatorSettingLocked(bool hide, bool force) {
       if (langBarKey.SetDword(L"ShowStatus", kLangBarShowStatusHidden) != ERROR_SUCCESS) {
         return false;
       }
+    }
+    if (experimental) {
+      // Experimental taskbar-hide hypothesis (untested): the host --
+      // never this shared store, which the TSF DLL also links -- turns
+      // the legacy desktop bar ON with ShowStatus=Hidden. Here we only
+      // save the previous state (above) and keep ShowStatus hidden, so
+      // a DLL-side Save can never fight the host's legacy-ON state.
+      // Turning the experiment off re-enters below (hide on: legacy
+      // OFF again; hide off: exact previous state restored).
+      return true;
     }
     // While hiding is active the legacy bar is unconditionally OFF.
     // The saved previous value must not be restored here: on a real PC
