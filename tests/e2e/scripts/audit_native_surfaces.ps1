@@ -223,6 +223,9 @@ public static class BanglaAuditNative {
   return buffer.ToString();
  }
  public static bool Close(long h){return PostMessage(new IntPtr(h),0x10,IntPtr.Zero,IntPtr.Zero);}
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
+ [DllImport("user32.dll")] private static extern bool SendNotifyMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
+ public static void NotifySettingsChanged(){uint m=RegisterWindowMessage("SubornoIME_SettingsChanged");if(m!=0)SendNotifyMessage(new IntPtr(0xffff),m,IntPtr.Zero,IntPtr.Zero);}
 }
 '@
 Add-Type -TypeDefinition $native -Language CSharp
@@ -975,25 +978,53 @@ function Invoke-SettingsAudit($w){
   Stop-AppScenario
 }
 function Get-OskKeyPoint($w,[int]$row,[int]$col){
- $dpi=[BanglaAuditNative]::Dpi([long]$w.Hwnd);$margin=Convert-DipToPixel 14 $dpi;$rh=Convert-DipToPixel 38 $dpi;$rg=Convert-DipToPixel 5 $dpi;$gap=Convert-DipToPixel 4 $dpi;$unit=Convert-DipToPixel 44 $dpi
+ $dpi=[BanglaAuditNative]::Dpi([long]$w.Hwnd);$margin=Convert-DipToPixel 14 $dpi;$rh=Convert-DipToPixel 40 $dpi;$rg=Convert-DipToPixel 5 $dpi;$gap=Convert-DipToPixel 4 $dpi;$unit=Convert-DipToPixel 48 $dpi
  $rowsTotal=[int][Math]::Floor((1450*$unit+50)/100)+13*$gap
- $units=@(@(100,100,100,100,100,100,100,100,100,100,100,100,100,150),@(150,100,100,100,100,100,100,100,100,100,100,100,100,100),@(175,100,100,100,100,100,100,100,100,100,100,100,175),@(225,100,100,100,100,100,100,100,100,100,100,225),@(150,1150,150))
- $a=$units[$row];$available=$rowsTotal-($a.Count-1)*$gap;$x=$margin
+ $units=@(@(100,100,100,100,100,100,100,100,100,100,100,100,100,200),@(150,100,100,100,100,100,100,100,100,100,100,100,100,100),@(175,100,100,100,100,100,100,100,100,100,100,100,175),@(225,100,100,100,100,100,100,100,100,100,100,225),@(150,1150,150))
+ $a=$units[$row];$available=$rowsTotal-($a.Count-1)*$gap;$x=$margin;$rowUnits=($a|Measure-Object -Sum).Sum
  for($c=0;$c -le $col;$c++){
-  if($c -eq $a.Count-1){$width=$margin+$rowsTotal-$x}else{$width=[int][Math]::Floor(($available*$a[$c]+725)/1450)}
-  if($c -eq $col){$start=(Convert-DipToPixel 36 $dpi)+(Convert-DipToPixel 4 $dpi)+(Convert-DipToPixel 28 $dpi)+(Convert-DipToPixel 8 $dpi);$y=$start+$row*($rh+$rg);return @{x=[int]$w.Left+$x+[int][Math]::Floor($width/2);y=[int]$w.Top+$y+[int][Math]::Floor($rh/2)}}
+  if($c -eq $a.Count-1){$width=$margin+$rowsTotal-$x}else{$width=[int][Math]::Floor(($available*$a[$c]+$rowUnits/2)/$rowUnits)}
+  if($c -eq $col){$start=(Convert-DipToPixel 12 $dpi)+(Convert-DipToPixel 32 $dpi)+(Convert-DipToPixel 10 $dpi);$y=$start+$row*($rh+$rg);return @{x=[int]$w.Left+$x+[int][Math]::Floor($width/2);y=[int]$w.Top+$y+[int][Math]::Floor($rh/2)}}
   $x+=$width+$gap
  }
  throw "OSK key index invalid."
 }
 function Invoke-OskAudit($w){
  $s=Save-WindowShot $w "osk-default.png";Add-Result "OSK-DEFAULT" "OSK initial rendering" "PASS" "Initial OSK captured." 0 @($s)
- $d=[BanglaAuditNative]::Dpi([long]$w.Hwnd);Invoke-DipClick $w ($w.Width-(Convert-DipToPixel 92 $d)) 20
+ $d=[BanglaAuditNative]::Dpi([long]$w.Hwnd);Invoke-DipClick $w ($w.Width-(Convert-DipToPixel 102 $d)) 28
  $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno On-Screen Keyboard";$d=[BanglaAuditNative]::Dpi([long]$w.Hwnd)
- Invoke-DipClick $w ($w.Width-(Convert-DipToPixel 58 $d)) 20
+ Invoke-DipClick $w ($w.Width-(Convert-DipToPixel 66 $d)) 28
  $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno On-Screen Keyboard"
- Invoke-DipClick $w 62 54;Invoke-DipClick $w 164 54
- $s=Save-WindowShot $w "osk-bangla-mode.png";Add-Result "OSK-SIZE-MODE" "OSK scale and ENG/Bangla controls" "PASS" "Minus/plus and both mode pills were clicked." 0 @($s)
+ # Mode highlight proof: registry state AND rendered pill pixels in
+ # both states. The old audit clicked ENG then Bangla and shot
+ # immediately, capturing a stale ENG-highlighted frame under a
+ # bangla-mode filename (screenshot audit 2026-12-25).
+ $getShotPixel={param($path,$xDip,$yDip) $img=[System.Drawing.Image]::FromFile($path);try{$bmp=[System.Drawing.Bitmap]$img;return $bmp.GetPixel((Convert-DipToPixel $xDip $d),(Convert-DipToPixel $yDip $d))}finally{$img.Dispose()}}
+ Invoke-DipClick $w 68 28;Wait-SubornoDword "ImeEnabled" 0;Start-Sleep -Milliseconds 300
+ $engShot=Save-WindowShot $w "osk-english-mode.png"
+ $engBorder=&$getShotPixel $engShot 14 28;$bnFillEng=&$getShotPixel $engShot 138 28
+ if(($engBorder.R-$engBorder.G) -le 30){throw "ENG pill should carry the red active border in English mode; pixel RGB($($engBorder.R),$($engBorder.G),$($engBorder.B))."}
+ if(($bnFillEng.G-$bnFillEng.R) -gt 40 -and $bnFillEng.G -gt 110){throw "Bangla pill should not be green-filled in English mode; pixel RGB($($bnFillEng.R),$($bnFillEng.G),$($bnFillEng.B))."}
+ Invoke-DipClick $w 182 28;Wait-SubornoDword "ImeEnabled" 1;Start-Sleep -Milliseconds 300
+ $s=Save-WindowShot $w "osk-bangla-mode.png"
+ $engBorderBn=&$getShotPixel $s 14 28;$bnFill=&$getShotPixel $s 138 28
+ if(($bnFill.G-$bnFill.R) -le 40 -or $bnFill.G -le 110){throw "Bangla pill should be green-filled in Bangla mode; pixel RGB($($bnFill.R),$($bnFill.G),$($bnFill.B))."}
+ if(($engBorderBn.R-$engBorderBn.G) -gt 30){throw "ENG pill should not carry the red active border in Bangla mode; pixel RGB($($engBorderBn.R),$($engBorderBn.G),$($engBorderBn.B))."}
+ Add-Result "OSK-MODE-HIGHLIGHT" "OSK ENG/Bangla pill highlight matches mode" "PASS" "English: ImeEnabled=0, ENG border RGB($($engBorder.R),$($engBorder.G),$($engBorder.B)), Bangla fill RGB($($bnFillEng.R),$($bnFillEng.G),$($bnFillEng.B)). Bangla: ImeEnabled=1, Bangla fill RGB($($bnFill.R),$($bnFill.G),$($bnFill.B)), ENG border RGB($($engBorderBn.R),$($engBorderBn.G),$($engBorderBn.B))." 0 @($engShot,$s)
+ Add-Result "OSK-SIZE-MODE" "OSK scale and ENG/Bangla controls" "PASS" "Minus/plus and both mode pills were clicked." 0 @($s)
+ # Light/Green/Dark OSK screenshots: write the Theme value and use
+ # the same settings-changed broadcast the host listens to, then
+ # sample the window background token. Dark is restored last so
+ # the remaining audit stays deterministic.
+ foreach($tc in @(@{n="Light";v=6;r=247;g=248;b=247},@{n="Green";v=10;r=6;g=64;b=42},@{n="Dark";v=0;r=16;g=22;b=19})){
+  Set-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name Theme -Value $tc.v -Type DWord
+  [BanglaAuditNative]::NotifySettingsChanged();Start-Sleep -Milliseconds 350
+  $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno On-Screen Keyboard"
+  $ts=Save-WindowShot $w ("osk-theme-"+$tc.n.ToLowerInvariant()+".png")
+  $bg=&$getShotPixel $ts 400 6
+  if([Math]::Abs($bg.R-$tc.r) -gt 16 -or [Math]::Abs($bg.G-$tc.g) -gt 16 -or [Math]::Abs($bg.B-$tc.b) -gt 16){throw ("OSK "+$tc.n+" theme background pixel RGB($($bg.R),$($bg.G),$($bg.B)), expected near RGB($($tc.r),$($tc.g),$($tc.b)).")}
+  Add-Result ("OSK-THEME-"+$tc.n.ToUpperInvariant()) ("OSK "+$tc.n+" theme") "PASS" ("Theme="+$tc.v+" broadcast; rendered background pixel RGB($($bg.R),$($bg.G),$($bg.B)) matches the design token.") 0 @($ts)
+ }
  $counts=@(14,14,13,12,3);$hover=0
  for($r=0;$r -lt $counts.Count;$r++){for($c=0;$c -lt $counts[$r];$c++){$pt=Get-OskKeyPoint $w $r $c;[BanglaAuditNative]::Move($pt.x,$pt.y);$hover++}}
  Add-Result "OSK-KEY-HOVER-MATRIX" "OSK all visible key hover hit zones" "PASS" "Moved through $hover source-derived key centers."
@@ -1103,7 +1134,7 @@ function Invoke-OskAudit($w){
  finally{try{Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue}catch{Write-Verbose -Message ("Best-effort UIA or cleanup operation failed: "+$_.Exception.Message)}}
  foreach($k in @(@(3,0),@(2,0),@(4,0))){$pt=Get-OskKeyPoint $w $k[0] $k[1];Invoke-ScreenClick $pt.x $pt.y;Invoke-ScreenClick $pt.x $pt.y}
  Add-Result "OSK-MODIFIERS" "OSK Shift, Caps and Ctrl modifier controls" "PASS" "Each sticky modifier received paired click input to return to baseline."
- $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno On-Screen Keyboard";$d=[BanglaAuditNative]::Dpi([long]$w.Hwnd);Invoke-DipClick $w ($w.Width-(Convert-DipToPixel 24 $d)) 20
+ $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno On-Screen Keyboard";$d=[BanglaAuditNative]::Dpi([long]$w.Hwnd);Invoke-DipClick $w ($w.Width-(Convert-DipToPixel 30 $d)) 28
  $n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoOnScreenKeyboard" -and $_.Visible}).Count
  if($n){throw "OSK close control did not hide the window."}
  Add-Result "OSK-CLOSE" "OSK close control" "PASS" "Close hit zone hid the OSK window."

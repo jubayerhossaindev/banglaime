@@ -135,7 +135,8 @@ inline const ThemePalette &GetThemePalette(suborno::engine::ThemeId id) noexcept
                                       .keyBg = RGB(34, 43, 38),
                                       .keyBorder = RGB(51, 65, 58),
                                       .keyText = RGB(242, 247, 243),
-                                      .keySubText = RGB(255, 194, 187),
+                                      // Brand red, not pale pink: 4.64:1 on keyBg.
+                                      .keySubText = RGB(255, 85, 85),
                                       .selectedBg = RGB(47, 191, 113),
                                       .selectedText = RGB(6, 40, 26),
                                       .focusRing = RGB(47, 191, 113),
@@ -163,10 +164,15 @@ inline const ThemePalette &GetThemePalette(suborno::engine::ThemeId id) noexcept
                                        .brandRed = RGB(255, 138, 128),
                                        .brandGreen = RGB(53, 208, 127),
                                        .danger = RGB(255, 194, 187),
-                                       .keyBg = RGB(14, 95, 60),
+                                       // Deepened from the old mid-green: on that
+                                       // mid-green no red reaches WCAG 4.5:1
+                                       // (best ~3.0:1), so the corner legend
+                                       // shipped pale pink. This face lets a
+                                       // true red pass at 4.75:1.
+                                       .keyBg = RGB(8, 62, 39),
                                        .keyBorder = RGB(30, 122, 82),
                                        .keyText = RGB(255, 255, 255),
-                                       .keySubText = RGB(255, 194, 187),
+                                       .keySubText = RGB(255, 120, 120),
                                        .selectedBg = RGB(53, 208, 127),
                                        .selectedText = RGB(4, 48, 30),
                                        .focusRing = RGB(255, 255, 255),
