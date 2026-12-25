@@ -273,11 +273,13 @@ Set-SubornoSettings @{
 }
 
 # ThemeId values (Types.h): Light=6, Default/Dark=0, Green=10.
-# Expected windowBg tokens from Theme.h.
+# Expected cardBg tokens from Theme.h: the candidate popup paints
+# cardBg, not windowBg (CI 51812440572 screenshot: dark card
+# RGB(24,33,28), distance 28 from windowBg RGB(16,22,19)).
 $themes = @(
-  @{ Name = 'light'; Id = 6;  Bg = @(247, 248, 247) },
-  @{ Name = 'dark';  Id = 0;  Bg = @(16, 22, 19) },
-  @{ Name = 'green'; Id = 10; Bg = @(6, 64, 42) }
+  @{ Name = 'light'; Id = 6;  Bg = @(233, 246, 236) },
+  @{ Name = 'dark';  Id = 0;  Bg = @(24, 33, 28) },
+  @{ Name = 'green'; Id = 10; Bg = @(11, 90, 58) }
 )
 
 $notepad = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\notepad.exe') -PassThru
