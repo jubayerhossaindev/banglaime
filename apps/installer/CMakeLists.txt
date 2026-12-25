@@ -21,3 +21,8 @@ add_dependencies(SubornoSetup SubornoIcon)
 target_link_libraries(SubornoSetup PRIVATE user32 gdi32 shell32 advapi32 ole32
                                            d2d1 dwrite windowscodecs)
 suborno_configure_cpp_target(SubornoSetup)
+if(MSVC)
+  # The manifest is embedded via the .rc (type 24); the linker's own
+  # manifest generation would duplicate it (CVT1100/LNK1123).
+  target_link_options(SubornoSetup PRIVATE /MANIFEST:NO)
+endif()
