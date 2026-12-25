@@ -37,7 +37,7 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 path = [
   ".ccls",
   "apps/desktop/Suborno.exe.manifest",
-  "docs/assets/suborno-readme-hero.svg",
+  "docs/assets/suborno-welcome-banner.png",
   "resources/icons/suborno.svg",
   "resources/welcome/suborno-welcome.svg",
   "tests/fuzz_corpus/phonetic-input.txt",

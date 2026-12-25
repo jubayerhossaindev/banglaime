@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/suborno-readme-hero.svg" alt="সুবর্ণ — ভাষা আমার অধিকার, লেখা আমার শক্তি" width="100%" />
+  <img src="docs/assets/suborno-welcome-banner.png" alt="সুবর্ণ — ভাষা আমার অধিকার, লেখা আমার শক্তি" width="100%" />
 </p>
 
 <h1 align="center">সুবর্ণ</h1>
@@ -60,12 +60,6 @@ Layout বদলানো যায় Top Bar থেকে, tray menu থেক
 ## Theme ও UI/UX
 
 সুবর্ণের চেহারা একটাই design system থেকে আসে — সব window-তে একই রঙ, একই spacing, একই গোল corner, লাল-সবুজ স logo সব জায়গায়।
-
-<p align="center">
-  <img src="docs/assets/suborno-ui-design-concept.jpg" alt="সুবর্ণ UI design concept — Light, Dark ও Green theme-এ compact Top Bar ও on-screen keyboard" width="720" />
-</p>
-
-<p align="center"><em>Design concept: Light, Dark ও Green theme-এ Top Bar ও on-screen keyboard। এটি নকশার ছবি, আসল app-এর screenshot নয়।</em></p>
 
 ### তিনটি theme
 
