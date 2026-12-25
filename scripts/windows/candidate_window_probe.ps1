@@ -58,6 +58,12 @@ public static class CandidateProbeNative {
     finally { if (attached) AttachThreadInput(current, target, false); }
   }
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint flags);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessage(string name);
+  [DllImport("user32.dll")] public static extern bool SendNotifyMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static void NotifySettingsChanged() {
+    uint m = RegisterWindowMessage("SubornoIME_SettingsChanged");
+    if (m != 0) SendNotifyMessage(new IntPtr(0xffff), m, IntPtr.Zero, IntPtr.Zero);
+  }
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 }
 '@
@@ -103,6 +109,12 @@ function Set-SubornoSettings([hashtable]$Values) {
   $next = $revision - ($revision % 2) + 2
   New-ItemProperty -LiteralPath $script:SettingsPath -Name 'SettingsRevision' `
     -PropertyType DWord -Value $next -Force | Out-Null
+  # Same broadcast the host sends on Save; without it the TSF
+  # instance in Notepad only learns via the async RegNotify thread
+  # and the first candidate frame can paint the previous theme
+  # (CI run 51806528127: Dark screenshot still Light).
+  [CandidateProbeNative]::NotifySettingsChanged()
+  Start-Sleep -Milliseconds 350
 }
 
 function Get-CandidateAlpha([IntPtr]$Hwnd) {
