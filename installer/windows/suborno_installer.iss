@@ -42,6 +42,7 @@ DefaultGroupName={#MyAppName}
 ; temp install dir), and a previous install already in a user-writable
 ; directory is reused as-is; code below always derives paths from {app}.
 DisableDirPage=yes
+DisableReadyPage=yes
 DisableProgramGroupPage=yes
 LicenseFile=..\..\LICENSE
 OutputDir={#OutputDir}
@@ -110,10 +111,17 @@ WizardInstalling=ইনস্টল হচ্ছে
 InstallingLabel=অনুগ্রহ করে একটু অপেক্ষা করুন। কয়েক মুহূর্ত লাগতে পারে।%nPlease wait a moment.
 PreparingDesc=সুবর্ণ প্রস্তুত হচ্ছে, এক মুহূর্ত...%nSuborno is getting ready, one moment...
 PreviousInstallNotCompleted=সুবর্ণ update প্রস্তুত হচ্ছে। আপনার settings আর শেখা শব্দ নিরাপদ।%n%nSuborno update is getting ready. Your settings and learned words are safe.
+WizardLicense=লাইসেন্স
+LicenseLabel=এগিয়ে যাওয়ার আগে নিচের গুরুত্বপূর্ণ তথ্যটি পড়ুন।
+LicenseLabel3=সুবর্ণ বিনামূল্যের মুক্ত সফটওয়্যার (GPL-3.0-or-later)। নিচে পুরো লাইসেন্সের আইনি ইংরেজি পাঠ্য আছে; ইনস্টল করতে হলে শর্ত মেনে নিতে হবে।
+LicenseAccepted=আমি শর্ত মেনে নিচ্ছি
+LicenseNotAccepted=আমি শর্ত মানছি না
 CannotContinue=আবার Setup চালালেই হবে।%nPlease run Setup again.
 
-[Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+; No [Tasks] page: the reference flow has no additional-tasks screen.
+; The desktop-icon choice lives as a checkbox on the Features page
+; (DesktopIconCheck, unchecked by default as before) and gates the
+; desktop shortcut through the DesktopIconWanted check function.
 
 [Files]
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
@@ -142,7 +150,7 @@ Name: "{group}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{
 Name: "{group}\Suborno Settings"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--settings"; IconFilename: "{app}\{#MyAppExeName}"
 Name: "{group}\Suborno On-Screen Keyboard"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--osk"; IconFilename: "{app}\{#MyAppExeName}"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; IconFilename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; Check: DesktopIconWanted; IconFilename: "{app}\{#MyAppExeName}"
 
 
 [Run]
@@ -344,6 +352,8 @@ function CreateRoundRectRgn(X1, Y1, X2, Y2, Width, Height: Integer): THandle;
   external 'CreateRoundRectRgn@gdi32.dll stdcall';
 function SetWindowRgn(Handle: THandle; Region: THandle; Redraw: Boolean): Integer;
   external 'SetWindowRgn@user32.dll stdcall';
+function SendMessageW(Handle: THandle; Msg, WParam, LParam: Integer): Integer;
+  external 'SendMessageW@user32.dll stdcall';
 
 procedure ApplyRoundedCorners(Control: TWinControl; Radius: Integer);
 begin
@@ -357,18 +367,22 @@ var
   PillNext: TPanel;
   PillBack: TPanel;
   PillCancel: TPanel;
-  PillNextLabel: TNewStaticText;
-  PillBackLabel: TNewStaticText;
-  PillCancelLabel: TNewStaticText;
-  InstallTitleLabel: TNewStaticText;
+  PillNextLabel: TLabel;
+  PillBackLabel: TLabel;
+  PillCancelLabel: TLabel;
+  InstallTitleLabel: TLabel;
   InstallStep1Label: TNewStaticText;
   InstallStep2Label: TNewStaticText;
   InstallStep3Label: TNewStaticText;
+  InstallPercentLabel: TLabel;
+  InstallFileLabel: TLabel;
+  DesktopIconCheck: TNewCheckBox;
+  InstallSpinStep: Integer;
 
 { One pill button: rounded panel + centred label, both clickable. }
 function MakePill(ParentControl: TWinControl; LeftPos, TopPos, WidthPos: Integer;
   const CaptionText: String; BgColor, FgColor: TColor; ClickHandler: TNotifyEvent;
-  var LabelOut: TNewStaticText): TPanel;
+  var LabelOut: TLabel): TPanel;
 begin
   Result := TPanel.Create(ParentControl);
   Result.Parent := ParentControl;
@@ -379,9 +393,10 @@ begin
   Result.Color := BgColor;
   Result.BevelOuter := bvNone;
   Result.Caption := '';
+  Result.Cursor := crHand;
   Result.OnClick := ClickHandler;
   ApplyRoundedCorners(Result, ScaleY(32));
-  LabelOut := TNewStaticText.Create(Result);
+  LabelOut := TLabel.Create(Result);
   LabelOut.Parent := Result;
   LabelOut.Left := 0;
   LabelOut.Top := ScaleY(6);
@@ -389,11 +404,12 @@ begin
   LabelOut.Height := ScaleY(20);
   LabelOut.AutoSize := False;
   LabelOut.Alignment := taCenter;
-  LabelOut.Transparent := True;
+  LabelOut.Color := BgColor;
   LabelOut.Caption := CaptionText;
   LabelOut.Font.Name := 'Segoe UI';
   LabelOut.Font.Size := 10;
   LabelOut.Font.Color := FgColor;
+  LabelOut.Cursor := crHand;
   LabelOut.OnClick := ClickHandler;
 end;
 
@@ -431,9 +447,15 @@ begin
   PillNextLabel.Caption := CaptionText;
   PillNext.Visible := WizardForm.NextButton.Visible;
   if WizardForm.NextButton.Enabled then
-    PillNext.Color := $437A0B
+  begin
+    PillNext.Color := $437A0B;
+    PillNextLabel.Color := $437A0B;
+  end
   else
+  begin
     PillNext.Color := $B8C4BA;
+    PillNextLabel.Color := $B8C4BA;
+  end;
   CaptionText := WizardForm.BackButton.Caption;
   StringChangeEx(CaptionText, '&', '', True);
   StringChangeEx(CaptionText, '>', '→', True);
@@ -466,11 +488,23 @@ begin
   Percent := 0;
   if MaxProgress > 0 then
     Percent := (CurProgress * 100) div MaxProgress;
-  InstallTitleLabel.Caption := 'ইনস্টল হচ্ছে...  ' + IntToStr(Percent) + '%';
+  InstallTitleLabel.Caption := 'ইনস্টল হচ্ছে...';
+  if Assigned(InstallPercentLabel) then
+    InstallPercentLabel.Caption :=
+      'ইনস্টল হচ্ছে  •  ' + IntToStr(Percent) + '%';
+  { Active-step spinner cycles on every progress callback; no timer
+    thread, no message pump of our own inside Setup. }
+  InstallSpinStep := (InstallSpinStep + 1) mod 4;
   if Percent >= 15 then
     InstallStep1Label.Caption := '✓  প্রোগ্রাম ফাইল কপি হচ্ছে'
+  else if InstallSpinStep = 0 then
+    InstallStep1Label.Caption := '◐  প্রোগ্রাম ফাইল কপি হচ্ছে'
+  else if InstallSpinStep = 1 then
+    InstallStep1Label.Caption := '◓  প্রোগ্রাম ফাইল কপি হচ্ছে'
+  else if InstallSpinStep = 2 then
+    InstallStep1Label.Caption := '◑  প্রোগ্রাম ফাইল কপি হচ্ছে'
   else
-    InstallStep1Label.Caption := '○  প্রোগ্রাম ফাইল কপি হচ্ছে';
+    InstallStep1Label.Caption := '◒  প্রোগ্রাম ফাইল কপি হচ্ছে';
   if Percent >= 55 then
     InstallStep2Label.Caption := '✓  বাংলা অভিধান যোগ হচ্ছে'
   else
@@ -507,13 +541,92 @@ begin
   Result.Height := ScaleY(HeightPos);
   Result.AutoSize := False;
   Result.WordWrap := True;
-  Result.Transparent := True;
+  Result.Color := Card.Color;
   Result.Caption := Text;
   Result.Font.Name := 'Segoe UI';
   Result.Font.Size := FontSize;
   Result.Font.Color := $20301C;
   if Bold then
     Result.Font.Style := [fsBold];
+end;
+
+{ Circular icon badge (reference feature/update/finished screens):
+  a fully rounded panel with one centred glyph. Segoe UI Symbol
+  carries the keyboard/sparkle/trash glyphs; the dental-স logo and
+  the check mark render in Segoe UI itself. }
+function MakeIconCircle(ParentControl: TWinControl; CenterX, TopPos,
+  Diameter: Integer; BgColor, FgColor: TColor; const Glyph: String;
+  GlyphSize: Integer): TPanel;
+var
+  GlyphLabel: TLabel;
+begin
+  Result := TPanel.Create(ParentControl);
+  Result.Parent := ParentControl;
+  Result.Left := CenterX - Diameter div 2;
+  Result.Top := TopPos;
+  Result.Width := Diameter;
+  Result.Height := Diameter;
+  Result.Color := BgColor;
+  Result.BevelOuter := bvNone;
+  Result.Caption := '';
+  ApplyRoundedCorners(Result, Diameter);
+  GlyphLabel := TLabel.Create(Result);
+  GlyphLabel.Parent := Result;
+  GlyphLabel.Left := 0;
+  GlyphLabel.Top := (Diameter - ScaleY(GlyphSize + 8)) div 2;
+  GlyphLabel.Width := Diameter;
+  GlyphLabel.Height := ScaleY(GlyphSize + 8);
+  GlyphLabel.AutoSize := False;
+  GlyphLabel.Alignment := taCenter;
+  GlyphLabel.Color := BgColor;
+  GlyphLabel.Caption := Glyph;
+  GlyphLabel.Font.Name := 'Segoe UI Symbol';
+  GlyphLabel.Font.Size := GlyphSize;
+  GlyphLabel.Font.Color := FgColor;
+  GlyphLabel.Font.Style := [fsBold];
+end;
+
+{ Soft card shadow: a grey rounded panel offset behind the card.
+  Inno/VCL has no shadow property; this is the documented-safe
+  approximation (plain panel, no subclassing, no external DLL). }
+procedure MakeCardShadow(Page: TWizardPage; LeftPos, TopPos, WidthPos,
+  HeightPos: Integer);
+var
+  Shadow: TPanel;
+begin
+  Shadow := TPanel.Create(WizardForm);
+  Shadow.Parent := Page.Surface;
+  Shadow.Left := LeftPos;
+  Shadow.Top := TopPos + ScaleY(3);
+  Shadow.Width := WidthPos;
+  Shadow.Height := HeightPos;
+  Shadow.Color := $DCE5DC;
+  Shadow.BevelOuter := bvNone;
+  Shadow.Caption := '';
+  ApplyRoundedCorners(Shadow, ScaleY(18));
+end;
+
+procedure MakeCardLabelCentered(Card: TPanel; TopPos, HeightPos: Integer;
+  const Text: String; Bold: Boolean; FontSize: Integer);
+var
+  Lbl: TLabel;
+begin
+  Lbl := TLabel.Create(WizardForm);
+  Lbl.Parent := Card;
+  Lbl.Left := ScaleX(12);
+  Lbl.Top := ScaleY(TopPos);
+  Lbl.Width := Card.Width - ScaleX(24);
+  Lbl.Height := ScaleY(HeightPos);
+  Lbl.AutoSize := False;
+  Lbl.WordWrap := True;
+  Lbl.Alignment := taCenter;
+  Lbl.Color := Card.Color;
+  Lbl.Caption := Text;
+  Lbl.Font.Name := 'Segoe UI';
+  Lbl.Font.Size := FontSize;
+  Lbl.Font.Color := $20301C;
+  if Bold then
+    Lbl.Font.Style := [fsBold];
 end;
 
 function MakeInfoLabel(Page: TWizardPage; TopPos: Integer;
@@ -534,6 +647,11 @@ begin
     Result.Font.Style := [fsBold];
 end;
 
+function DesktopIconWanted(): Boolean;
+begin
+  Result := Assigned(DesktopIconCheck) and DesktopIconCheck.Checked;
+end;
+
 procedure InitializeWizard();
 var
   ExistingVer: String;
@@ -542,6 +660,11 @@ var
   Card2: TPanel;
   Card3: TPanel;
   InstallCard: TPanel;
+  VersionPill: TPanel;
+  VersionPillLabel: TLabel;
+  FinishedCard: TPanel;
+  AmarBox: TPanel;
+  AmarBnBox: TPanel;
 begin
   WizardForm.Color := $F7FAF7;
   WizardForm.Font.Name := 'Segoe UI';
@@ -552,24 +675,73 @@ begin
   WizardForm.FinishedHeadingLabel.Font.Size := 16;
   WizardForm.PageNameLabel.Font.Color := $006A4E;
 
+  { Screen 1 (reference): version pill under the welcome text. }
+  VersionPill := TPanel.Create(WizardForm);
+  VersionPill.Parent := WizardForm.WelcomePage;
+  VersionPill.Left := WizardForm.WelcomeLabel2.Left;
+  VersionPill.Top := WizardForm.WelcomeLabel2.Top +
+    WizardForm.WelcomeLabel2.Height + ScaleY(10);
+  VersionPill.Width := ScaleX(230);
+  VersionPill.Height := ScaleY(28);
+  VersionPill.Color := $ECF6E9;
+  VersionPill.BevelOuter := bvNone;
+  VersionPill.Caption := '';
+  ApplyRoundedCorners(VersionPill, ScaleY(28));
+  VersionPillLabel := TLabel.Create(VersionPill);
+  VersionPillLabel.Parent := VersionPill;
+  VersionPillLabel.Left := 0;
+  VersionPillLabel.Top := ScaleY(5);
+  VersionPillLabel.Width := VersionPill.Width;
+  VersionPillLabel.Height := ScaleY(18);
+  VersionPillLabel.AutoSize := False;
+  VersionPillLabel.Alignment := taCenter;
+  VersionPillLabel.Color := $ECF6E9;
+  VersionPillLabel.Caption :=
+    '✓  সংস্করণ {#MyAppVersion}  •  Windows 10 / 11';
+  VersionPillLabel.Font.Name := 'Segoe UI';
+  VersionPillLabel.Font.Size := 9;
+  VersionPillLabel.Font.Color := $006A4E;
+
   { Screen 2 (reference): why Suborno -- three rounded cards. }
   FeaturesPage := CreateCustomPage(wpWelcome,
     'কেন সুবর্ণ বেছে নেবেন?',
     'বাংলা লেখাকে করুন আরও সহজ ও আনন্দের।');
   CardW := (FeaturesPage.SurfaceWidth - ScaleX(32)) div 3;
-  Card1 := MakeCard(FeaturesPage, ScaleX(8), ScaleY(8), CardW, ScaleY(128));
-  MakeCardLabel(Card1, 12, 30, '✓  সহজ টাইপিং', True, 11);
-  MakeCardLabel(Card1, 48, 72,
-    'ইংরেজি অক্ষরে লিখলেই বাংলা শব্দ সঙ্গে সঙ্গে।', False, 10);
-  Card2 := MakeCard(FeaturesPage, ScaleX(16) + CardW, ScaleY(8), CardW, ScaleY(128));
-  MakeCardLabel(Card2, 12, 30, '✓  স্মার্ট সাজেশন', True, 11);
-  MakeCardLabel(Card2, 48, 72,
-    'সঠিক শব্দের সুন্দর সাজেশন ও অটো-কারেকশন।', False, 10);
-  Card3 := MakeCard(FeaturesPage, ScaleX(24) + CardW * 2, ScaleY(8), CardW, ScaleY(128));
-  MakeCardLabel(Card3, 12, 30, '✓  সব অ্যাপে চলে', True, 11);
-  MakeCardLabel(Card3, 48, 72,
-    'Word, Browser, Facebook, সব জায়গায় ব্যবহারযোগ্য।', False, 10);
-  MakeInfoLabel(FeaturesPage, 152,
+  MakeCardShadow(FeaturesPage, ScaleX(8), ScaleY(8), CardW, ScaleY(140));
+  MakeCardShadow(FeaturesPage, ScaleX(16) + CardW, ScaleY(8), CardW, ScaleY(140));
+  MakeCardShadow(FeaturesPage, ScaleX(24) + CardW * 2, ScaleY(8), CardW, ScaleY(140));
+  Card1 := MakeCard(FeaturesPage, ScaleX(8), ScaleY(8), CardW, ScaleY(140));
+  Card1.Color := $FFFFFF;
+  MakeIconCircle(Card1, CardW div 2, ScaleY(10), ScaleY(44),
+    $DFF2E2, $006A4E, '⌨', 16);
+  MakeCardLabelCentered(Card1, 62, 24, 'সহজ টাইপিং', True, 11 );
+  MakeCardLabelCentered(Card1, 88, 48,
+    'ইংরেজি অক্ষরে লিখলেই বাংলা শব্দ সঙ্গে সঙ্গে।', False, 9 );
+  Card2 := MakeCard(FeaturesPage, ScaleX(16) + CardW, ScaleY(8), CardW, ScaleY(140));
+  Card2.Color := $FFFFFF;
+  MakeIconCircle(Card2, CardW div 2, ScaleY(10), ScaleY(44),
+    $FBE3E3, $C62828, '✨', 15);
+  MakeCardLabelCentered(Card2, 62, 24, 'স্মার্ট সাজেশন', True, 11 );
+  MakeCardLabelCentered(Card2, 88, 48,
+    'সঠিক শব্দের সুন্দর সাজেশন ও অটো-কারেকশন।', False, 9 );
+  Card3 := MakeCard(FeaturesPage, ScaleX(24) + CardW * 2, ScaleY(8), CardW, ScaleY(140));
+  Card3.Color := $FFFFFF;
+  MakeIconCircle(Card3, CardW div 2, ScaleY(10), ScaleY(44),
+    $DFF2E2, $006A4E, '▣', 16);
+  MakeCardLabelCentered(Card3, 62, 24, 'সব অ্যাপে চলে', True, 11 );
+  MakeCardLabelCentered(Card3, 88, 48,
+    'Word, Browser, Facebook, সব জায়গায় ব্যবহারযোগ্য।', False, 9 );
+  DesktopIconCheck := TNewCheckBox.Create(WizardForm);
+  DesktopIconCheck.Parent := FeaturesPage.Surface;
+  DesktopIconCheck.Left := ScaleX(8);
+  DesktopIconCheck.Top := ScaleY(196);
+  DesktopIconCheck.Width := FeaturesPage.SurfaceWidth - ScaleX(16);
+  DesktopIconCheck.Height := ScaleY(22);
+  DesktopIconCheck.Caption := 'ডেস্কটপে সুবর্ণ-এর আইকন রাখুন';
+  DesktopIconCheck.Checked := False;
+  DesktopIconCheck.Font.Name := 'Segoe UI';
+  DesktopIconCheck.Font.Size := 10;
+  MakeInfoLabel(FeaturesPage, 164,
     '✓ হালকা ও দ্রুত      ✓ ইন্টারনেট ছাড়াই চলে      ✓ সম্পূর্ণ ফ্রি', False);
 
   { Screen 4 (reference): update page, only when a previous version
@@ -577,15 +749,22 @@ begin
   if GetInstalledVersion(ExistingVer) then
   begin
     UpdatePage := CreateCustomPage(FeaturesPage.ID,
-      'আপনার সুবর্ণ হালনাগাদ হবে',
-      'নতুন সংস্করণ বসবে, আপনার সবকিছু থেকে যাবে।');
-    Card1 := MakeCard(UpdatePage, ScaleX(8), ScaleY(8),
+      'আপনার সুবর্ণ হালনাগাদ আছে',
+      'আপনি সর্বশেষ সংস্করণ ব্যবহার করছেন। নতুন কোনো আপডেট নেই।');
+    MakeIconCircle(UpdatePage.Surface,
+      UpdatePage.SurfaceWidth div 2, ScaleY(0), ScaleY(40),
+      $006A4E, $FFFFFF, 'স', 16);
+    Card1 := MakeCard(UpdatePage, ScaleX(8), ScaleY(48),
       UpdatePage.SurfaceWidth - ScaleX(16), ScaleY(64));
     MakeCardLabel(Card1, 10, 26,
       '✓  সুবর্ণ বাংলা কীবোর্ড', True, 11);
-    MakeCardLabel(Card1, 36, 24,
-      'সংস্করণ ' + ExistingVer + ' থেকে {#MyAppVersion} হচ্ছে', False, 10);
-    Card2 := MakeCard(UpdatePage, ScaleX(8), ScaleY(84),
+    if CompareVersions(ExistingVer, '{#MyAppVersion}') >= 0 then
+      MakeCardLabel(Card1, 36, 24,
+        'সংস্করণ ' + ExistingVer + ' (সর্বশেষ)  ✓ আপডেটেড', False, 10)
+    else
+      MakeCardLabel(Card1, 36, 24,
+        'সংস্করণ ' + ExistingVer + ' থেকে {#MyAppVersion} হচ্ছে', False, 10);
+    Card2 := MakeCard(UpdatePage, ScaleX(8), ScaleY(124),
       UpdatePage.SurfaceWidth - ScaleX(16), ScaleY(76));
     MakeCardLabel(Card2, 10, 26,
       '✓  পুনরায় চালু করার প্রয়োজন নেই', True, 11);
@@ -595,26 +774,125 @@ begin
       False, 10);
   end;
 
-  { Screen 3 (reference): installing checklist card with percent,
-    under Inno's own progress gauge. }
+  { Screen 3 (reference): logo, centred title, rounded green gauge,
+    percent row, checklist card. Inno's own ProgressGauge stays the
+    real progress source; only its colours/shape/position change
+    (PBM_SETBARCOLOR=1033, PBM_SETBKCOLOR=8193, documented Win32
+    progress-bar messages). Status/Filename labels are hidden so
+    the reference layout is not duplicated underneath. }
+  MakeIconCircle(WizardForm.InstallingPage,
+    WizardForm.InstallingPage.Width div 2, ScaleY(2), ScaleY(40),
+    $006A4E, $FFFFFF, 'স', 16);
+  WizardForm.StatusLabel.Visible := False;
+  WizardForm.FilenameLabel.Visible := False;
+  WizardForm.ProgressGauge.Left := ScaleX(8);
+  WizardForm.ProgressGauge.Width :=
+    WizardForm.InstallingPage.Width - ScaleX(16);
+  WizardForm.ProgressGauge.Top := ScaleY(104);
+  WizardForm.ProgressGauge.Height := ScaleY(14);
+  ApplyRoundedCorners(WizardForm.ProgressGauge, ScaleY(14));
+  SendMessageW(WizardForm.ProgressGauge.Handle, 1033, 0, $437A0B);
+  SendMessageW(WizardForm.ProgressGauge.Handle, 8193, 0, $E4EAE2);
+  InstallPercentLabel := TLabel.Create(WizardForm);
+  InstallPercentLabel.Parent := WizardForm.InstallingPage;
+  InstallPercentLabel.Left := ScaleX(8);
+  InstallPercentLabel.Top := ScaleY(124);
+  InstallPercentLabel.Width := ScaleX(220);
+  InstallPercentLabel.Height := ScaleY(18);
+  InstallPercentLabel.AutoSize := False;
+  InstallPercentLabel.Color := $F7FAF7;
+  InstallPercentLabel.Caption := 'ইনস্টল হচ্ছে  •  0%';
+  InstallPercentLabel.Font.Name := 'Segoe UI';
+  InstallPercentLabel.Font.Size := 9;
+  InstallFileLabel := TLabel.Create(WizardForm);
+  InstallFileLabel.Parent := WizardForm.InstallingPage;
+  InstallFileLabel.Left := WizardForm.InstallingPage.Width - ScaleX(188);
+  InstallFileLabel.Top := ScaleY(124);
+  InstallFileLabel.Width := ScaleX(180);
+  InstallFileLabel.Height := ScaleY(18);
+  InstallFileLabel.AutoSize := False;
+  InstallFileLabel.Alignment := taRightJustify;
+  InstallFileLabel.Color := $F7FAF7;
+  InstallFileLabel.Caption := 'ফাইল কপি হচ্ছে...';
+  InstallFileLabel.Font.Name := 'Segoe UI';
+  InstallFileLabel.Font.Size := 9;
+  InstallFileLabel.Font.Color := $6B7A6B;
   InstallCard := TPanel.Create(WizardForm);
   InstallCard.Parent := WizardForm.InstallingPage;
   InstallCard.Left := ScaleX(8);
-  InstallCard.Top := ScaleY(118);
+  InstallCard.Top := ScaleY(150);
   InstallCard.Width := WizardForm.InstallingPage.Width - ScaleX(16);
-  InstallCard.Height := ScaleY(104);
+  InstallCard.Height := ScaleY(96);
   InstallCard.Color := $ECF6E9;
   InstallCard.BevelOuter := bvNone;
   InstallCard.Caption := '';
   ApplyRoundedCorners(InstallCard, ScaleY(18));
-  InstallTitleLabel := MakeCardLabel(InstallCard, 8, 24,
-    'ইনস্টল হচ্ছে...  0%', True, 11);
-  InstallStep1Label := MakeCardLabel(InstallCard, 36, 20,
+  InstallTitleLabel := TLabel.Create(WizardForm);
+  InstallTitleLabel.Parent := WizardForm.InstallingPage;
+  InstallTitleLabel.Left := ScaleX(8);
+  InstallTitleLabel.Top := ScaleY(48);
+  InstallTitleLabel.Width := WizardForm.InstallingPage.Width - ScaleX(16);
+  InstallTitleLabel.Height := ScaleY(28);
+  InstallTitleLabel.AutoSize := False;
+  InstallTitleLabel.Alignment := taCenter;
+  InstallTitleLabel.Color := $F7FAF7;
+  InstallTitleLabel.Caption := 'ইনস্টল হচ্ছে...';
+  InstallTitleLabel.Font.Name := 'Segoe UI';
+  InstallTitleLabel.Font.Size := 15;
+  InstallTitleLabel.Font.Style := [fsBold];
+  InstallTitleLabel.Font.Color := $20301C;
+  InstallStep1Label := MakeCardLabel(InstallCard, 12, 20,
     '○  প্রোগ্রাম ফাইল কপি হচ্ছে', False, 10);
-  InstallStep2Label := MakeCardLabel(InstallCard, 58, 20,
+  InstallStep2Label := MakeCardLabel(InstallCard, 38, 20,
     '○  বাংলা অভিধান যোগ হচ্ছে', False, 10);
-  InstallStep3Label := MakeCardLabel(InstallCard, 80, 20,
+  InstallStep3Label := MakeCardLabel(InstallCard, 64, 20,
     '○  কীবোর্ড সেটআপ হচ্ছে...', False, 10);
+
+  { Screen 5 (reference): green check circle + amar -> আমার card.
+    Inno's FinishedLabel is hidden (its text lives in the card);
+    the post-install RunList checkboxes stay visible below. }
+  MakeIconCircle(WizardForm.FinishedPage,
+    WizardForm.FinishedPage.Width div 2, ScaleY(2), ScaleY(48),
+    $1B9E4B, $FFFFFF, '✓', 20);
+  WizardForm.FinishedLabel.Visible := False;
+  WizardForm.FinishedHeadingLabel.Top := ScaleY(58);
+  WizardForm.RunList.Top := ScaleY(232);
+  FinishedCard := TPanel.Create(WizardForm);
+  FinishedCard.Parent := WizardForm.FinishedPage;
+  FinishedCard.Left := ScaleX(8);
+  FinishedCard.Top := ScaleY(118);
+  FinishedCard.Width := WizardForm.FinishedPage.Width - ScaleX(16);
+  FinishedCard.Height := ScaleY(104);
+  FinishedCard.Color := $ECF6E9;
+  FinishedCard.BevelOuter := bvNone;
+  FinishedCard.Caption := '';
+  ApplyRoundedCorners(FinishedCard, ScaleY(18));
+  MakeCardLabel(FinishedCard, 8, 20, 'টাইপ করুন:', True, 10);
+  AmarBox := TPanel.Create(WizardForm);
+  AmarBox.Parent := FinishedCard;
+  AmarBox.Left := ScaleX(16);
+  AmarBox.Top := ScaleY(34);
+  AmarBox.Width := ScaleX(130);
+  AmarBox.Height := ScaleY(38);
+  AmarBox.Color := $FFFFFF;
+  AmarBox.BevelOuter := bvNone;
+  AmarBox.Caption := '';
+  ApplyRoundedCorners(AmarBox, ScaleY(12));
+  MakeCardLabel(AmarBox, 7, 24, 'amar', False, 13);
+  MakeCardLabelCentered(FinishedCard, 40, 24, '→', True, 14);
+  AmarBnBox := TPanel.Create(WizardForm);
+  AmarBnBox.Parent := FinishedCard;
+  AmarBnBox.Left := FinishedCard.Width - ScaleX(166);
+  AmarBnBox.Top := ScaleY(34);
+  AmarBnBox.Width := ScaleX(150);
+  AmarBnBox.Height := ScaleY(38);
+  AmarBnBox.Color := $DFF2E2;
+  AmarBnBox.BevelOuter := bvNone;
+  AmarBnBox.Caption := '';
+  ApplyRoundedCorners(AmarBnBox, ScaleY(12));
+  MakeCardLabel(AmarBnBox, 4, 30, 'আমার  ✓', True, 16);
+  MakeCardLabel(FinishedCard, 78, 20,
+    'ইংরেজিতে লিখুন, বাংলায় পান — এত সহজ!', False, 10);
 
   { Pill Next / Back / Cancel over the standard button row.
     Silent installs never show the wizard; skip the drawing there. }
@@ -1621,17 +1899,19 @@ begin
     unchecked by default -- settings and learned words stay unless
     the user ticks it), pill Cancel / Uninstall buttons. Cancel
     aborts the whole uninstall; nothing is removed. }
-  UninstallForm := CreateCustomForm(ScaleX(440), ScaleY(300), False, False);
+  UninstallForm := CreateCustomForm(ScaleX(440), ScaleY(356), False, False);
   try
     UninstallForm.Caption := 'সুবর্ণ আনইনস্টল';
     UninstallForm.Color := $F7FAF7;
     UninstallForm.Font.Name := 'Segoe UI';
     UninstallForm.Font.Size := 10;
-    with TNewStaticText.Create(UninstallForm) do
+    MakeIconCircle(UninstallForm, ScaleX(220), ScaleY(10), ScaleY(40),
+      $006A4E, $FFFFFF, 'স', 16);
+    with TLabel.Create(UninstallForm) do
     begin
       Parent := UninstallForm;
       Left := ScaleX(24);
-      Top := ScaleY(20);
+      Top := ScaleY(58);
       Width := ScaleX(392);
       Height := ScaleY(32);
       AutoSize := False;
@@ -1641,11 +1921,11 @@ begin
       Font.Style := [fsBold];
       Font.Color := $006A4E;
     end;
-    with TNewStaticText.Create(UninstallForm) do
+    with TLabel.Create(UninstallForm) do
     begin
       Parent := UninstallForm;
       Left := ScaleX(24);
-      Top := ScaleY(56);
+      Top := ScaleY(94);
       Width := ScaleX(392);
       Height := ScaleY(44);
       AutoSize := False;
@@ -1656,8 +1936,10 @@ begin
     end;
     CardPanel := TPanel.Create(UninstallForm);
     CardPanel.Parent := UninstallForm;
+    MakeIconCircle(UninstallForm, ScaleX(220), ScaleY(140), ScaleY(44),
+      $DFF2E2, $006A4E, '🗑', 16);
     CardPanel.Left := ScaleX(24);
-    CardPanel.Top := ScaleY(108);
+    CardPanel.Top := ScaleY(192);
     CardPanel.Width := ScaleX(392);
     CardPanel.Height := ScaleY(96);
     CardPanel.Color := $ECF6E9;
@@ -1667,28 +1949,28 @@ begin
     UninstallDeleteCheck := TNewCheckBox.Create(UninstallForm);
     UninstallDeleteCheck.Parent := UninstallForm;
     UninstallDeleteCheck.Left := ScaleX(44);
-    UninstallDeleteCheck.Top := ScaleY(124);
+    UninstallDeleteCheck.Top := ScaleY(208);
     UninstallDeleteCheck.Width := ScaleX(352);
     UninstallDeleteCheck.Height := ScaleY(44);
     UninstallDeleteCheck.Caption :=
       'আমার সেটিংস ও ব্যক্তিগত শব্দভাণ্ডার মুছে ফেলুন' + Chr(13) + Chr(10) +
       '(না চাইলে টিকছাড়া খালি রাখুন)';
     UninstallDeleteCheck.Checked := False;
-    with TNewStaticText.Create(UninstallForm) do
+    with TLabel.Create(UninstallForm) do
     begin
       Parent := UninstallForm;
       Left := ScaleX(44);
-      Top := ScaleY(172);
+      Top := ScaleY(256);
       Width := ScaleX(352);
       Height := ScaleY(24);
       AutoSize := False;
       Caption := '♥  যেকোনো সময় আবার ইনস্টল করতে পারবেন।';
       Font.Color := $006A4E;
     end;
-    MakePill(UninstallForm, ScaleX(24), ScaleY(228), ScaleX(150),
+    MakePill(UninstallForm, ScaleX(24), ScaleY(300), ScaleX(150),
       'বাতিল করুন', $E8EDE6, $20301C, @UninstallCancelClick,
       PillCancelLabel);
-    MakePill(UninstallForm, ScaleX(266), ScaleY(228), ScaleX(150),
+    MakePill(UninstallForm, ScaleX(266), ScaleY(300), ScaleX(150),
       'আনইনস্টল করুন', $437A0B, $FFFFFF, @UninstallOkClick,
       PillNextLabel);
     if UninstallForm.ShowModal() = mrOk then

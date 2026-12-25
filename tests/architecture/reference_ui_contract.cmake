@@ -60,7 +60,15 @@ foreach(needle IN ITEMS
     "UninstallDeleteCheck.Checked := False"
     "UninstallCancelledByUser"
     "AlwaysRestart=no"
-    "CloseApplications=no")
+    "CloseApplications=no"
+    "MakeIconCircle"
+    "MakeCardShadow"
+    "DesktopIconWanted"
+    "DisableReadyPage=yes"
+    "LicenseAccepted=আমি শর্ত মেনে নিচ্ছি"
+    "InstallPercentLabel"
+    "আমার  ✓"
+    "সংস্করণ {#MyAppVersion}")
   require_contains("${installer_text}" "${needle}"
                    "installer reference UI must keep ${needle}")
 endforeach()
@@ -93,6 +101,8 @@ foreach(needle IN ITEMS
   require_contains("${settings_text}" "${needle}"
                    "settings must keep ${needle}")
 endforeach()
+require_not_contains("${installer_text}" ".Transparent"
+                     "TNewStaticText has no Transparent property in Inno Setup")
 require_not_contains("${settings_text}" "github.com"
                      "settings help must not link to GitHub")
 
