@@ -110,6 +110,7 @@ enum ZoneId : int {
   Z_BTN_RESET = 106,
   Z_BTN_EXPORT = 107,
   Z_BTN_IMPORT = 108,
+  Z_BTN_TASKBAR_SETTINGS = 109,
   Z_UPDATE_DETAILS = 110,
   Z_UPDATE_LATER = 111,
   Z_UPDATE_NOW = 112,
@@ -424,8 +425,11 @@ void SettingsWindow::BuildHitZones() {
         {.rc = {.left = col1, .top = s(174), .right = col1 + ddW, .bottom = s(174) + ddH},
          .id = Z_DD_START_AS});
     zones_.push_back(
-        {.rc = {.left = col1, .top = s(308), .right = width_ - s(36), .bottom = s(308) + rowH},
+        {.rc = {.left = col1, .top = s(300), .right = col1 + s(292), .bottom = s(300) + rowH},
          .id = Z_CHK_HIDE_INDICATOR});
+    zones_.push_back(
+        {.rc = {.left = col1 + s(300), .top = s(298), .right = width_ - s(36), .bottom = s(326)},
+         .id = Z_BTN_TASKBAR_SETTINGS});
     zones_.push_back(
         {.rc = {.left = s(462), .top = s(174), .right = s(624), .bottom = s(174) + ddH},
          .id = Z_DD_DEFAULT_LAYOUT});
@@ -634,6 +638,12 @@ void SettingsWindow::RefreshTooltips() {
       break;
     case Z_DD_OSK_SIZE:
       text = L"পর্দার কীবোর্ড কত বড় হবে";
+      break;
+    case Z_CHK_HIDE_INDICATOR:
+      text = L"টিক দিলে taskbar-এর ENG/বাং লুকানোর চেষ্টা হবে; সব ভাষায় প্রভাব পড়বে";
+      break;
+    case Z_BTN_TASKBAR_SETTINGS:
+      text = L"Windows Taskbar settings খুলুন — Input Indicator বন্ধ করার নিরাপদ পথ";
       break;
     case Z_DD_THEME:
       text = L"রঙের থিম বেছে নিন";
@@ -1073,7 +1083,8 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
   // Save/Cancel/Close return below); mark it before the switch so no
   // toggle/dropdown path can forget.
   const bool actionOnly = hitId == Z_BTN_WELCOME || hitId == Z_BTN_RESET || hitId == Z_BTN_EXPORT ||
-                          hitId == Z_BTN_IMPORT || hitId == Z_BTN_LEARNT_VIEW ||
+                          hitId == Z_BTN_IMPORT || hitId == Z_BTN_TASKBAR_SETTINGS ||
+                          hitId == Z_BTN_LEARNT_VIEW ||
                           hitId == Z_BTN_LEARNT_CLEAR ||
                           (hitId >= Z_UPDATE_DETAILS && hitId <= Z_UPDATE_NOW) ||
                           (hitId >= Z_BTN_HELP_BUG && hitId <= Z_BTN_HELP_EMAIL);
@@ -1125,6 +1136,11 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
     break;
   case Z_CHK_HIDE_INDICATOR:
     draft_.hideLanguageIndicator = !draft_.hideLanguageIndicator;
+    break;
+  case Z_BTN_TASKBAR_SETTINGS:
+    // Safest path: Windows' own Input Indicator on/off lives in
+    // Taskbar settings. Opening it changes nothing by itself.
+    ShellExecuteW(hwnd_, L"open", L"ms-settings:taskbar", nullptr, nullptr, SW_SHOWNORMAL);
     break;
   case Z_CHK_SHOW_CAND:
     draft_.showCandidateWindow = !draft_.showCandidateWindow;
@@ -1582,9 +1598,8 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       const std::wstring swTxt = BanglaSwitchingModeLabel(draft_.switchingMode);
       drawFixedValue(col1, s(252), ddW, ddH, swTxt.c_str());
 
-      // Indicator toggle placement only: Agent 8 owns the indicator
-      // logic (ApplyLanguageIndicatorSetting); do not change it here.
-      drawCheckItem(Z_CHK_HIDE_INDICATOR, L"Taskbar-এ ENG লেখা লুকান", draft_.hideLanguageIndicator);
+      drawCheckItem(Z_CHK_HIDE_INDICATOR, L"Taskbar indicator লুকান (ENG/বাং)",
+                    draft_.hideLanguageIndicator);
       drawLabel(s(462), s(146), s(162), L"শুরুতে কোন লেআউট:");
       drawDdItem(
           Z_DD_DEFAULT_LAYOUT,
@@ -1593,6 +1608,33 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       drawActionBtn(Z_BTN_RESET, L"সব রিসেট");
       drawActionBtn(Z_BTN_EXPORT, L"ফাইলে রাখুন");
       drawActionBtn(Z_BTN_IMPORT, L"ফাইল থেকে নিন");
+      if (const auto it =
+              std::find_if(zones_.begin(), zones_.end(),
+                           [](const ClickZone &z) { return z.id == Z_BTN_TASKBAR_SETTINGS; });
+          it != zones_.end()) {
+        const bool btnHover = hoverZoneId_ == Z_BTN_TASKBAR_SETTINGS;
+        const bool btnPressed = pressedZoneId_ == Z_BTN_TASKBAR_SETTINGS;
+        draw::FillRoundRect(hdc, it->rc, s(8), btnPressed ? pal.surfaceActive : pal.cardBg,
+                            btnHover ? pal.accent : pal.border, 1);
+        SelectObject(hdc, fontSmall_);
+        SetTextColor(hdc, pal.textPrimary);
+        RECT btnRc = it->rc;
+        DrawTextW(hdc, L"Taskbar settings", -1, &btnRc,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(hdc, fontUi_);
+      }
+      {
+        // Easy-Bangla warning, always visible beside the opt-in:
+        // this touches every language's indicator, not only Suborno.
+        SelectObject(hdc, fontSmall_);
+        SetTextColor(hdc, pal.textSecondary);
+        RECT warnRc{.left = col1, .top = s(324), .right = width_ - s(36), .bottom = s(340)};
+        DrawTextW(hdc,
+                  L"সতর্কতা: টিক দিলে সব ভাষার indicator-এ প্রভাব পড়বে, sign out/in লাগতে পারে।",
+                  -1, &warnRc,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SelectObject(hdc, fontUi_);
+      }
       // Update section: short summary first, full easy-Bangla details
       // only when the user asks. Calm wording, no forced download.
       {
@@ -1851,8 +1893,11 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
           name = L"Start as";
           type = UIA_ComboBoxControlTypeId;
           break;
+        case Z_BTN_TASKBAR_SETTINGS:
+          name = L"Open Windows Taskbar settings";
+          break;
         case Z_CHK_HIDE_INDICATOR:
-          name = L"Hide Windows language indicator (ENG)";
+          name = L"Hide taskbar language indicator (ENG/Bangla), affects all languages";
           type = UIA_CheckBoxControlTypeId;
           break;
         case Z_DD_THEME:

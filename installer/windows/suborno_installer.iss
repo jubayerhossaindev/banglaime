@@ -1136,24 +1136,27 @@ begin
         'auto-start Run entry. Exit code: ' + IntToStr(ResultCode));
 end;
 
-{ Windows language indicator (ENG): hidden by default from install.
-  While hiding is active the legacy desktop language bar is forced OFF
-  (SPI_SETSYSTEMLANGUAGEBAR with 0; per Microsoft this API has no effect
-  on the modern Input Switcher, so enabling it never removed ENG, it
-  only added a visible desktop bar on a real PC) and ShowStatus is
-  Hidden (HKCU\Software\Microsoft\CTF\LangBar ShowStatus
-  = 3; 0 = floating, 4 = docked). The previous values are saved once
-  under HKCU\Software\Suborno (PreviousLangBarShowStatus,
-  PreviousLangBarShowStatusExisted as the saved-state marker, and
-  PreviousLegacyLanguageBarEnabled) so uninstall, or turning the Settings
-  checkbox off, restores exactly what was there before. SettingsStore
-  reads and writes the same values. }
-{ Hiding the indicator at install time is deliberately NOT done here:
-  this script runs elevated, so its HKCU writes would land on the admin
-  account under over-the-shoulder UAC. --provision-input (run as the
-  original user from CurStepChanged) applies the hidden state in the
-  correct user context via SettingsStore, which saves the previous
-  values under HKCU\Software\Suborno for the restore below. }
+{ Windows language indicator (ENG/বাং): optional, default OFF.
+  Install never hides it. Only when the user ticks the Settings
+  checkbox does the host apply the researched combination: legacy
+  desktop language bar ON (SPI_SETSYSTEMLANGUAGEBAR with 1) while
+  ShowStatus is Hidden (HKCU\Software\Microsoft\CTF\LangBar
+  ShowStatus = 3; 0 = floating, 4 = docked), saving the previous
+  values once under HKCU\Software\Suborno
+  (PreviousLangBarShowStatus, PreviousLangBarShowStatusExisted as
+  the saved-state marker, and PreviousLegacyLanguageBarEnabled) so
+  unticking, or uninstall below, restores exactly what was there
+  before. Whether the taskbar indicator itself disappears is an
+  undocumented side effect, not a guarantee (PC proof required).
+  SettingsStore reads and writes the same values; the opt-in choice
+  is HideLanguageIndicatorOptIn. }
+{ Hiding at install time is deliberately NOT done here or in
+  --provision-input: this script runs elevated, so its HKCU writes
+  would land on the admin account under over-the-shoulder UAC, and
+  the choice is the user's opt-in, not an install default.
+  --provision-input (original user) only persists the default-off
+  choice and, on upgrade from hidden-by-default builds, restores
+  the saved pre-Suborno state once. }
 
 { The indicator restore and the delete-all opt-in run at
   usPostUninstall, after Inno has removed the installed helper from
@@ -1962,7 +1965,7 @@ begin
     Exit;
 
   { Only after a completed uninstall: an aborted uninstall leaves
-    Suborno installed with the indicator still hidden. }
+    Suborno installed with the indicator choice still applied. }
   RestoreLanguageIndicator();
   RemoveSbdAssociationForOriginalUser();
   if DeleteAllUserData then
@@ -2018,8 +2021,9 @@ end;
   lands in that user's HKCU/input configuration, never the elevated
   admin account under over-the-shoulder UAC. --provision-input enables
   the profile, InstallLayoutOrTip/SetDefaultLayoutOrTip, switches the
-  current language to 0x0845, ActivateProfile-verifies, re-applies the
-  hidden language indicator in the user context, then exits non-zero
+  current language to 0x0845, ActivateProfile-verifies, persists the
+  optional indicator choice (default off; upgrade restores the saved
+  pre-Suborno state once) in the user context, then exits non-zero
   on any failure; that exit code is checked here because [Run] entries
   ignore exit codes. If Setup itself was started already elevated
   ("Run as administrator") there is no original user to return to and

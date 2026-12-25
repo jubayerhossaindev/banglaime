@@ -4,32 +4,39 @@
 # Indicator CI proof leg (log-only; no screenshot/video by user decision).
 #
 # What this proves, by registry/SPI readback only:
-#   SeedPreInstall : records the runner's original state, then seeds a
-#                    deliberately VISIBLE pre-install state (LangBar
-#                    ShowStatus=4 docked + legacy desktop language bar
-#                    SPI TRUE) so the later hidden/restored assertions
-#                    are discriminating instead of vacuously passing on
-#                    an already-hidden runner.
-#   AssertHidden   : after fresh install / explicit Top Bar select /
-#                    startup relaunch, ShowStatus=3 (Hidden), legacy
-#                    desktop bar SPI FALSE, HideLanguageIndicator=1,
-#                    the seeded previous values are saved exactly
-#                    (PreviousLangBarShowStatus=4, ...Existed=1,
-#                    PreviousLegacyLanguageBarEnabled=1), bn-BD carries
-#                    exactly the single Suborno TIP, and the TSF profile
-#                    is registered only under 0x0845 (E501, no E502-E505).
-#   AssertRestored : after uninstall, ShowStatus and the legacy SPI are
-#                    back to the seeded pre-install values, the saved
-#                    Previous* markers removed, HideLanguageIndicator=0,
-#                    gone, and no language entry still carries a Suborno
-#                    TIP.
+#   SeedPreInstall   : records the runner's original state, then seeds
+#                      a deliberately VISIBLE pre-install state (LangBar
+#                      ShowStatus=4 docked + legacy desktop language
+#                      bar SPI TRUE) so the later assertions are
+#                      discriminating instead of vacuously passing.
+#   AssertUnchanged  : after fresh install / explicit Top Bar select /
+#                      startup relaunch, the seeded state is UNCHANGED
+#                      (ShowStatus=4, legacy SPI TRUE),
+#                      HideLanguageIndicatorOptIn=0 and no Previous*
+#                      marker exists: hiding is optional, default off,
+#                      and install never touches the indicator. bn-BD
+#                      carries exactly the single Suborno TIP and the
+#                      TSF profile is registered only under 0x0845.
+#   AssertOptInHidden: after the workflow writes the opt-in choice
+#                      (the Settings checkbox value) and relaunches the
+#                      host, ShowStatus=3 (Hidden), legacy bar SPI
+#                      TRUE (legacy+Hidden combination),
+#                      HideLanguageIndicatorOptIn=1, and the seeded
+#                      previous values are saved exactly
+#                      (PreviousLangBarShowStatus=4, ...Existed=1,
+#                      PreviousLegacyLanguageBarEnabled=1).
+#   AssertRestored   : after uninstall, ShowStatus and the legacy SPI
+#                      are back to the seeded pre-install values, the
+#                      saved Previous* markers removed,
+#                      HideLanguageIndicatorOptIn=0, and no language
+#                      entry still carries a Suborno TIP.
 #
 # What this does NOT prove: the Windows taskbar Input Indicator
 # (ENG / Bangla text next to the clock) is a separate surface from the
 # legacy desktop language bar and from LangBar ShowStatus. No
 # documented Microsoft API reports whether that taskbar indicator is
-# rendered, so registry/SPI readback can never prove it is hidden.
-# Every AssertHidden run prints that as an explicit [BLOCKED] line;
+# rendered, so registry/SPI readback can never prove the opt-in hid
+# it. Every assert run prints that as an explicit [BLOCKED] line;
 # taskbar-indicator absence still needs visual proof on a real PC.
 # This script must never be cited as "indicator hidden" proof for the
 # taskbar surface.
@@ -40,7 +47,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet("SeedPreInstall", "AssertHidden", "AssertRestored")]
+  [ValidateSet("SeedPreInstall", "AssertUnchanged", "AssertOptInHidden", "AssertRestored")]
   [string]$Phase,
 
   [Parameter(Mandatory = $true)]
@@ -129,7 +136,7 @@ function Get-IndicatorSnapshot {
   return [ordered]@{
     ShowStatus                        = Get-RegistryDword $script:LangBarKey "ShowStatus"
     LegacyLanguageBarEnabled          = [SubornoIndicatorNative]::GetLegacyLanguageBarEnabled()
-    HideLanguageIndicator             = Get-RegistryDword $script:SubornoKey "HideLanguageIndicator"
+    HideLanguageIndicatorOptIn        = Get-RegistryDword $script:SubornoKey "HideLanguageIndicatorOptIn"
     PreviousLangBarShowStatus         = Get-RegistryDword $script:SubornoKey "PreviousLangBarShowStatus"
     PreviousLangBarShowStatusExisted  = Get-RegistryDword $script:SubornoKey "PreviousLangBarShowStatusExisted"
     PreviousLegacyLanguageBarEnabled  = Get-RegistryDword $script:SubornoKey "PreviousLegacyLanguageBarEnabled"
@@ -174,7 +181,7 @@ function Write-RestoreEvidenceDiag {
   $wow = Get-ItemProperty -LiteralPath "HKCU:\Software\WOW6432Node\Suborno" -ErrorAction SilentlyContinue
   $wowNames = if ($null -eq $wow) { "<no key>" } else { ($wow.PSObject.Properties.Name | Sort-Object) -join ',' }
   Write-Host "[DIAG] indicator $Label Wow6432SubornoValueNames=$wowNames"
-  Write-Host "[DIAG] indicator $Label RestoreDefaultEvidence=$(& $get 'RestoreDefaultEvidence') DefaultTipLastResult=$(& $get 'DefaultTipLastResult') DefaultTipConfigured=$(& $get 'DefaultTipConfigured') PreviousInputConfiguration=$((& $get 'PreviousInputConfiguration') -join ';') PreviousDefaultInputMethod=$(& $get 'PreviousDefaultInputMethod') CaptureDiag=$(& $get 'CaptureDiag') HideLanguageIndicator=$(& $get 'HideLanguageIndicator') PreviousLangBarShowStatusExisted=$(& $get 'PreviousLangBarShowStatusExisted')"
+  Write-Host "[DIAG] indicator $Label RestoreDefaultEvidence=$(& $get 'RestoreDefaultEvidence') DefaultTipLastResult=$(& $get 'DefaultTipLastResult') DefaultTipConfigured=$(& $get 'DefaultTipConfigured') PreviousInputConfiguration=$((& $get 'PreviousInputConfiguration') -join ';') PreviousDefaultInputMethod=$(& $get 'PreviousDefaultInputMethod') CaptureDiag=$(& $get 'CaptureDiag') HideLanguageIndicatorOptIn=$(& $get 'HideLanguageIndicatorOptIn') PreviousLangBarShowStatusExisted=$(& $get 'PreviousLangBarShowStatusExisted')"
 }
 
 function Write-LanguageDiag {
@@ -199,28 +206,8 @@ function Write-TaskbarBlockedLine {
   Write-Host "[BLOCKED] Taskbar Input Indicator (ENG/Bangla next to the clock): no documented API reports whether it is rendered; ShowStatus/SPI readback covers only the legacy desktop language bar surface. Taskbar absence is NOT proven here and still needs visual proof on a real PC."
 }
 
-function Test-HiddenState {
+function Test-ProfileState {
   $mismatches = @()
-  $snapshot = Get-IndicatorSnapshot
-  if ($snapshot.ShowStatus -ne $script:HiddenShowStatus) {
-    $mismatches += "ShowStatus=$(Format-Value $snapshot.ShowStatus), expected 3 (Hidden)"
-  }
-  if ($snapshot.LegacyLanguageBarEnabled) {
-    $mismatches += "SPI_GETSYSTEMLANGUAGEBAR=True, expected False (legacy desktop language bar OFF)"
-  }
-  if ($snapshot.HideLanguageIndicator -ne 1) {
-    $mismatches += "HideLanguageIndicator=$(Format-Value $snapshot.HideLanguageIndicator), expected 1"
-  }
-  if ($snapshot.PreviousLangBarShowStatus -ne $script:SeededShowStatus) {
-    $mismatches += "PreviousLangBarShowStatus=$(Format-Value $snapshot.PreviousLangBarShowStatus), expected seeded $($script:SeededShowStatus)"
-  }
-  if ($snapshot.PreviousLangBarShowStatusExisted -ne 1) {
-    $mismatches += "PreviousLangBarShowStatusExisted=$(Format-Value $snapshot.PreviousLangBarShowStatusExisted), expected 1"
-  }
-  if ($snapshot.PreviousLegacyLanguageBarEnabled -ne 1) {
-    $mismatches += "PreviousLegacyLanguageBarEnabled=$(Format-Value $snapshot.PreviousLegacyLanguageBarEnabled), expected 1 (seeded legacy bar was ON)"
-  }
-
   $entries = Get-LanguageEntryList
   $bangla = @($entries | Where-Object { $_.LanguageTag -ieq "bn-BD" })
   if ($bangla.Count -ne 1) {
@@ -260,6 +247,54 @@ function Test-HiddenState {
     }
   }
 
+  return $mismatches
+}
+
+function Test-UnchangedState {
+  $mismatches = @()
+  $snapshot = Get-IndicatorSnapshot
+  if ($snapshot.ShowStatus -ne $script:SeededShowStatus) {
+    $mismatches += "ShowStatus=$(Format-Value $snapshot.ShowStatus), expected unchanged seeded $($script:SeededShowStatus) (install must not hide the indicator by default)"
+  }
+  if (-not $snapshot.LegacyLanguageBarEnabled) {
+    $mismatches += "SPI_GETSYSTEMLANGUAGEBAR=False, expected True (seeded legacy bar unchanged)"
+  }
+  if ($snapshot.HideLanguageIndicatorOptIn -ne 0) {
+    $mismatches += "HideLanguageIndicatorOptIn=$(Format-Value $snapshot.HideLanguageIndicatorOptIn), expected 0 (optional, default off)"
+  }
+  foreach ($name in @("PreviousLangBarShowStatus",
+                      "PreviousLangBarShowStatusExisted",
+                      "PreviousLegacyLanguageBarEnabled")) {
+    if ($null -ne $snapshot[$name]) {
+      $mismatches += "$name=$(Format-Value $snapshot[$name]), expected absent before opt-in (nothing captured, nothing to restore)"
+    }
+  }
+  $mismatches += Test-ProfileState
+  return [pscustomobject]@{ Snapshot = $snapshot; Mismatches = $mismatches }
+}
+
+function Test-OptInHiddenState {
+  $mismatches = @()
+  $snapshot = Get-IndicatorSnapshot
+  if ($snapshot.ShowStatus -ne $script:HiddenShowStatus) {
+    $mismatches += "ShowStatus=$(Format-Value $snapshot.ShowStatus), expected 3 (Hidden) after opt-in"
+  }
+  if (-not $snapshot.LegacyLanguageBarEnabled) {
+    $mismatches += "SPI_GETSYSTEMLANGUAGEBAR=False, expected True (legacy bar ON with Hidden after opt-in)"
+  }
+  if ($snapshot.HideLanguageIndicatorOptIn -ne 1) {
+    $mismatches += "HideLanguageIndicatorOptIn=$(Format-Value $snapshot.HideLanguageIndicatorOptIn), expected 1"
+  }
+  if ($snapshot.PreviousLangBarShowStatus -ne $script:SeededShowStatus) {
+    $mismatches += "PreviousLangBarShowStatus=$(Format-Value $snapshot.PreviousLangBarShowStatus), expected seeded $($script:SeededShowStatus)"
+  }
+  if ($snapshot.PreviousLangBarShowStatusExisted -ne 1) {
+    $mismatches += "PreviousLangBarShowStatusExisted=$(Format-Value $snapshot.PreviousLangBarShowStatusExisted), expected 1"
+  }
+  if ($snapshot.PreviousLegacyLanguageBarEnabled -ne 1) {
+    $mismatches += "PreviousLegacyLanguageBarEnabled=$(Format-Value $snapshot.PreviousLegacyLanguageBarEnabled), expected 1 (seeded legacy bar was ON)"
+  }
+  $mismatches += Test-ProfileState
   return [pscustomobject]@{ Snapshot = $snapshot; Mismatches = $mismatches }
 }
 
@@ -272,8 +307,8 @@ function Test-RestoredState {
   if (-not $snapshot.LegacyLanguageBarEnabled) {
     $mismatches += "SPI_GETSYSTEMLANGUAGEBAR=False, expected True (seeded legacy desktop language bar restored ON)"
   }
-  if ($snapshot.HideLanguageIndicator -ne 0) {
-    $mismatches += "HideLanguageIndicator=$(Format-Value $snapshot.HideLanguageIndicator), expected explicit 0 after uninstall restore (absent defaults to hide and re-hides on any later settings save)"
+  if ($snapshot.HideLanguageIndicatorOptIn -ne 0) {
+    $mismatches += "HideLanguageIndicatorOptIn=$(Format-Value $snapshot.HideLanguageIndicatorOptIn), expected explicit 0 after uninstall restore (opt-in cleared, reinstall must not re-hide)"
   }
   foreach ($name in @("PreviousLangBarShowStatus",
                       "PreviousLangBarShowStatusExisted",
@@ -320,7 +355,7 @@ if ($Phase -eq "SeedPreInstall") {
     originalLegacyEnabled  = $original.LegacyLanguageBarEnabled
   }
   $state | ConvertTo-Json | Set-Content -LiteralPath $StatePath -Encoding UTF8
-  Write-Host "[PASS] Indicator pre-install state seeded and read back: ShowStatus=$($script:SeededShowStatus) (docked), legacy desktop language bar ON. Fresh install must hide both; uninstall must restore both."
+  Write-Host "[PASS] Indicator pre-install state seeded and read back: ShowStatus=$($script:SeededShowStatus) (docked), legacy desktop language bar ON. Fresh install must leave both unchanged; opt-in must apply legacy+Hidden; uninstall must restore both."
   exit 0
 }
 
@@ -336,7 +371,8 @@ if ([int]$state.seededShowStatus -ne $script:SeededShowStatus -or
 $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
 $result = $null
 do {
-  if ($Phase -eq "AssertHidden") { $result = Test-HiddenState }
+  if ($Phase -eq "AssertUnchanged") { $result = Test-UnchangedState }
+  elseif ($Phase -eq "AssertOptInHidden") { $result = Test-OptInHiddenState }
   else { $result = Test-RestoredState }
   if ($result.Mismatches.Count -eq 0) { break }
   Write-Snapshot "$label poll" $result.Snapshot
@@ -352,13 +388,15 @@ if ($result.Mismatches.Count -ne 0) {
   throw "Indicator $label readback failed: $($result.Mismatches -join '; ')"
 }
 
-if ($Phase -eq "AssertHidden") {
-  Write-Host "[PASS] Indicator $label`: ShowStatus=3 (Hidden), legacy desktop language bar OFF (SPI_GETSYSTEMLANGUAGEBAR=False), HideLanguageIndicator=1, seeded previous state saved exactly (ShowStatus=$($script:SeededShowStatus), legacy=1), bn-BD carries the exact single Suborno TIP, profile registered only under 0x0845. Taskbar indicator absence NOT proven (see BLOCKED line)."
+if ($Phase -eq "AssertUnchanged") {
+  Write-Host "[PASS] Indicator $label`: seeded state unchanged (ShowStatus=$($script:SeededShowStatus), legacy bar ON), HideLanguageIndicatorOptIn=0, no Previous* marker, bn-BD carries the exact single Suborno TIP, profile registered only under 0x0845."
+} elseif ($Phase -eq "AssertOptInHidden") {
+  Write-Host "[PASS] Indicator $label`: ShowStatus=3 (Hidden), legacy desktop language bar ON (SPI_GETSYSTEMLANGUAGEBAR=True), HideLanguageIndicatorOptIn=1, seeded previous state saved exactly (ShowStatus=$($script:SeededShowStatus), legacy=1). Taskbar indicator absence NOT proven (see BLOCKED line)."
 } else {
   $bangla = @(Get-LanguageEntryList | Where-Object { $_.LanguageTag -ieq "bn-BD" })
   if ($bangla.Count -gt 0) {
     Write-Host "[BLOCKED] bn-BD language entry remains after uninstall without a Suborno TIP (tips: $($bangla[0].InputMethodTips -join ',')); entry removal is not proven by this leg."
   }
-  Write-Host "[PASS] Indicator $label`: ShowStatus restored to seeded $($script:SeededShowStatus), legacy desktop language bar restored ON (SPI_GETSYSTEMLANGUAGEBAR=True), Previous* markers removed and HideLanguageIndicator=0, no Suborno TIP remains in the language list."
+  Write-Host "[PASS] Indicator $label`: ShowStatus restored to seeded $($script:SeededShowStatus), legacy desktop language bar restored ON (SPI_GETSYSTEMLANGUAGEBAR=True), Previous* markers removed and HideLanguageIndicatorOptIn=0, no Suborno TIP remains in the language list."
 }
 exit 0
