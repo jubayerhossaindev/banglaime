@@ -673,8 +673,19 @@ public:
   // unscoped row for the same raw keys, so a pruned choice cannot be
   // resurrected from a legacy row on the next load.
   static void RemoveLearntChoice(const std::string &storageKeyUtf8);
-  static void ClearLearntWords();
-  static void ClearCandidateChoices();
+  // Returns false when the store could not be cleared (lock timeout or
+  // delete failure) so callers must not announce a clear that never
+  // happened. A successful clear also bumps the revision values below:
+  // every TSF instance watches them in ReloadSettings and drops its
+  // in-memory learnt state, otherwise deleting the file alone left
+  // already-open apps promoting cleared words until restart.
+  static bool ClearLearntWords();
+  static bool ClearCandidateChoices();
+  // Registry DWORDs under HKCU\Software\Suborno, bumped under the
+  // learnt-choices lock on every learnt-store write (choices) and on
+  // every next-word clear (words). Readers compare, never interpret.
+  static constexpr wchar_t kLearntChoicesRevisionValue[] = L"LearntChoicesRevision";
+  static constexpr wchar_t kLearntWordsClearRevisionValue[] = L"LearntWordsClearRevision";
 };
 
 } // namespace suborno::tsf

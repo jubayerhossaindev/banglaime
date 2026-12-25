@@ -540,6 +540,10 @@ void SubornoTSF::InitEngineResources() {
   if (engine_.LearntChoices() != storedChoices) {
     SettingsStore::SaveLearntChoices(engine_.LearntChoices());
   }
+  // Re-baseline the learnt revisions on the next ReloadSettings: this
+  // load (and any migration rewrite above) is the current truth.
+  learntChoicesRevisionValid_ = false;
+  learntWordsClearRevisionValid_ = false;
 }
 
 void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
@@ -628,8 +632,50 @@ void SubornoTSF::ReloadAutoCorrectDictionaryIfChanged() {
                      hasRevision ? dictionaryRevision : 0);
 }
 
+void SubornoTSF::ReloadLearntStateIfChanged() {
+  const auto readRevision = [](const wchar_t *name, DWORD &revision) {
+    DWORD bytes = sizeof(revision);
+    return RegGetValueW(HKEY_CURRENT_USER, SUBORNO_REG_KEY, name, RRF_RT_REG_DWORD, nullptr,
+                        &revision, &bytes) == ERROR_SUCCESS;
+  };
+  // An absent value is revision 0, not "unknown": the first clear ever
+  // creates it at 1, and that change must clear memory too -- treating
+  // first sight as baseline would swallow exactly that first clear.
+  DWORD choicesRevision = 0;
+  readRevision(SettingsStore::kLearntChoicesRevisionValue, choicesRevision);
+  {
+    if (!learntChoicesRevisionValid_) {
+      // First sight is the baseline InitEngineResources loaded from;
+      // only a later change means another process rewrote the store.
+      learntChoicesRevision_ = choicesRevision;
+      learntChoicesRevisionValid_ = true;
+    } else if (choicesRevision != learntChoicesRevision_) {
+      learntChoicesRevision_ = choicesRevision;
+      engine_.SetLearntChoices(SettingsStore::LoadLearntChoices(),
+                               engine_.GetSettings().currentLayout);
+      TraceTsfActivation("Reloaded learnt choices after external clear/save");
+    }
+  }
+  DWORD wordsRevision = 0;
+  readRevision(SettingsStore::kLearntWordsClearRevisionValue, wordsRevision);
+  {
+    if (!learntWordsClearRevisionValid_) {
+      learntWordsClearRevision_ = wordsRevision;
+      learntWordsClearRevisionValid_ = true;
+    } else if (wordsRevision != learntWordsClearRevision_) {
+      learntWordsClearRevision_ = wordsRevision;
+      engine_.ClearLearntWords();
+      TraceTsfActivation("Cleared in-memory learnt words after external clear");
+    }
+  }
+}
+
 void SubornoTSF::ReloadSettings() {
   ReloadAutoCorrectDictionaryIfChanged();
+  // Before the settings-revision fast path below: a learnt clear does
+  // not change any SettingsState field, so the fast path would return
+  // with cleared words still promoted from memory.
+  ReloadLearntStateIfChanged();
   // Per-keystroke fast path: OnTestKeyDown + OnKeyDown both reload, and
   // a full Load() is ~35 registry reads. SettingsStore::Save bumps
   // SettingsRevision on every write, so one DWORD read proves nothing
