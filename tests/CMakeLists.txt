@@ -134,6 +134,7 @@ add_executable(
   unit/layouts/test_layout_editor_rules.cpp
   unit/layouts/test_us_qwerty_key.cpp
   unit/theme/test_theme_contrast.cpp
+  unit/update/test_update_info.cpp
   unit/com/test_com_ptr.cpp
   unit/com/test_com_boundary.cpp
   unit/phonetic/test_suggestion_engine.cpp

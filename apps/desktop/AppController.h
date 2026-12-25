@@ -4,6 +4,7 @@
 #pragma once
 
 #include "../../src/core/common/Types.h"
+#include "../../src/core/common/UpdateInfo.h"
 
 namespace suborno::app {
 
@@ -33,6 +34,12 @@ public:
   virtual void OpenDocumentation() = 0;
   virtual void SwitchToTray() = 0;
   virtual void ExitApp() = 0;
+  // Update notification (host-owned; no network in the TSF DLL).
+  virtual suborno::engine::UpdateInfo GetUpdateInfo() const {
+    return {};
+  }
+  virtual void SnoozeUpdate() {}
+  virtual void StartUpdate() {}
 };
 
 } // namespace suborno::app

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suborno IME Authors
 
 #include "TopbarWindow.h"
+#include "../../src/core/common/UpdateInfo.h"
 #include "AccessibilityProvider.h"
 #include "Theme.h"
 #include "ThemeDraw.h"
@@ -647,6 +648,24 @@ void TopbarWindow::OnPaint(HWND hwnd) {
     RECT gearRc = zoneRects_[2];
     InflateRect(&gearRc, -draw::DpiScale(9, dpi_), -draw::DpiScale(9, dpi_));
     draw::DrawGearIcon(hdc, gearRc, pal.wrenchColor);
+    // Small calm update badge on the gear: only when a newer version
+    // is actually known, never as a scare tactic.
+    if (controller_ && suborno::engine::IsUpdateAvailable(controller_->GetUpdateInfo())) {
+      const int d = draw::DpiScale(9, dpi_);
+      RECT badge{.left = zoneRects_[2].right - d - draw::DpiScale(3, dpi_),
+                 .top = zoneRects_[2].top + draw::DpiScale(3, dpi_),
+                 .right = zoneRects_[2].right - draw::DpiScale(3, dpi_),
+                 .bottom = zoneRects_[2].top + draw::DpiScale(3, dpi_) + d};
+      HBRUSH b = CreateSolidBrush(pal.brandRed);
+      HPEN pen = CreatePen(PS_SOLID, 1, pal.windowBg);
+      HGDIOBJ ob = SelectObject(hdc, b);
+      HGDIOBJ op = SelectObject(hdc, pen);
+      Ellipse(hdc, badge.left, badge.top, badge.right, badge.bottom);
+      SelectObject(hdc, op);
+      SelectObject(hdc, ob);
+      DeleteObject(pen);
+      DeleteObject(b);
+    }
 
     // Zone 3: Close cross
     RECT crossRc = zoneRects_[3];

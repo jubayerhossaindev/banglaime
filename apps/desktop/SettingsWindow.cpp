@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suborno IME Authors
 
 #include "SettingsWindow.h"
+#include "../../src/core/common/UpdateInfo.h"
 #include "AccessibilityProvider.h"
 #include "Theme.h"
 #include "ThemeDraw.h"
@@ -35,6 +36,9 @@ enum ZoneId : int {
   Z_CHK_START_WITH_WIN = 101,
   Z_DD_START_AS = 102,
   Z_CHK_HIDE_INDICATOR = 103,
+  Z_UPDATE_DETAILS = 110,
+  Z_UPDATE_LATER = 111,
+  Z_UPDATE_NOW = 112,
 
   // Interface tab
   Z_DD_THEME = 200,
@@ -330,6 +334,15 @@ void SettingsWindow::BuildHitZones() {
     zones_.push_back(
         {.rc = {.left = col1, .top = s(308), .right = width_ - s(36), .bottom = s(308) + rowH},
          .id = Z_CHK_HIDE_INDICATOR});
+    // Update card buttons (summary first, details on request).
+    zones_.push_back({.rc = {.left = col1, .top = s(404), .right = col1 + s(130), .bottom = s(436)},
+                      .id = Z_UPDATE_DETAILS});
+    zones_.push_back(
+        {.rc = {.left = col1 + s(140), .top = s(404), .right = col1 + s(270), .bottom = s(436)},
+         .id = Z_UPDATE_LATER});
+    zones_.push_back(
+        {.rc = {.left = col1 + s(280), .top = s(404), .right = width_ - s(36), .bottom = s(436)},
+         .id = Z_UPDATE_NOW});
   } else if (activeTab_ == Tab::Interface) {
     zones_.push_back(
         {.rc = {.left = col1, .top = s(96), .right = col1 + ddW, .bottom = s(96) + ddH},
@@ -426,6 +439,15 @@ void SettingsWindow::RefreshTooltips() {
       break;
     case Z_BTN_CANCEL:
       text = L"Cancel — পরিবর্তন বাতিল করুন";
+      break;
+    case Z_UPDATE_DETAILS:
+      text = L"নতুন সংস্করণের বিস্তারিত সহজ বাংলায় দেখুন";
+      break;
+    case Z_UPDATE_LATER:
+      text = L"পরে মনে করিয়ে দেব, এখনকারটাই চলবে";
+      break;
+    case Z_UPDATE_NOW:
+      text = L"আপনি চাইলেই update শুরু হবে";
       break;
     case Z_CHK_REMEMBER_LAYOUT:
       text = L"শেষ ব্যবহৃত layout মনে রাখুন";
@@ -658,7 +680,7 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
   // Any control-zone activation edits the draft (tabs are < 100 and
   // Save/Cancel/Close return below); mark it before the switch so no
   // toggle/dropdown path can forget.
-  if (hitId >= 100) {
+  if (hitId >= 100 && hitId < 110) {
     draftDirty_ = true;
   }
   switch (hitId) {
@@ -680,6 +702,22 @@ void SettingsWindow::ActivateZone(int hitId, const RECT &hitRc) {
   case Z_TAB_INPUT:
     activeTab_ = static_cast<Tab>(hitId - Z_TAB_GENERAL);
     BuildHitZones();
+    break;
+  case Z_UPDATE_DETAILS:
+    updateDetailsOpen_ = !updateDetailsOpen_;
+    break;
+  case Z_UPDATE_LATER:
+    if (controller_)
+      controller_->SnoozeUpdate();
+    updateStatus_ = L"ঠিক আছে, পরে মনে করিয়ে দেব। এখনকারটাই চলবে।";
+    break;
+  case Z_UPDATE_NOW:
+    if (controller_ && suborno::engine::IsUpdateAvailable(controller_->GetUpdateInfo())) {
+      controller_->StartUpdate();
+      updateStatus_ = L"আপনার অনুমতিতেই শুরু হবে। settings থাকবে, restart লাগবে না।";
+    } else {
+      updateStatus_ = L"এখন নতুন সংস্করণ নেই। আপনার সুবর্ণ হালনাগাদ আছে।";
+    }
     break;
   case Z_CHK_REMEMBER_LAYOUT:
     draft_.rememberLastLayout = !draft_.rememberLastLayout;
@@ -1081,6 +1119,49 @@ void SettingsWindow::OnPaint(HWND hwnd) {
 
       drawCheckItem(Z_CHK_HIDE_INDICATOR, L"Hide Windows language indicator (ENG)",
                     draft_.hideLanguageIndicator);
+      // Update section: short summary first, full easy-Bangla details
+      // only when the user asks. Calm wording, no forced download.
+      {
+        const auto info =
+            controller_ ? controller_->GetUpdateInfo() : suborno::engine::UpdateInfo{};
+        RECT card{.left = col1, .top = s(340), .right = width_ - s(36), .bottom = s(446)};
+        draw::FillRoundRect(hdc, card, s(10), pal.surfaceBg, pal.subtleBorder, 1);
+        RECT logoRc{.left = col1 + s(10), .top = s(348), .right = col1 + s(34), .bottom = s(372)};
+        draw::DrawSubornoLogo(hdc, logoRc, true, pal);
+        SelectObject(hdc, fontSmall_);
+        SetTextColor(hdc, pal.textPrimary);
+        RECT sumRc{.left = col1 + s(42), .top = s(346), .right = width_ - s(46), .bottom = s(398)};
+        const std::wstring summary =
+            updateStatus_.empty() ? draw::Utf8ToWide(suborno::engine::UpdateSummaryBangla(info))
+                                  : updateStatus_;
+        DrawTextW(hdc, summary.c_str(), -1, &sumRc, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+        auto updBtn = [&](int zoneId, const wchar_t *label, bool primary) {
+          const auto it = std::find_if(zones_.begin(), zones_.end(),
+                                       [zoneId](const ClickZone &z) { return z.id == zoneId; });
+          if (it == zones_.end())
+            return;
+          const COLORREF bg = primary ? pal.accent : pal.cardBg;
+          draw::FillRoundRect(hdc, it->rc, s(8), bg, primary ? pal.accent : pal.border, 1);
+          SetTextColor(hdc, primary ? pal.accentText : pal.textPrimary);
+          RECT tr = it->rc;
+          DrawTextW(hdc, label, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        };
+        updBtn(Z_UPDATE_DETAILS, updateDetailsOpen_ ? L"বিস্তারিত বন্ধ" : L"বিস্তারিত দেখুন", false);
+        updBtn(Z_UPDATE_LATER, L"পরে মনে করাও", false);
+        updBtn(Z_UPDATE_NOW, L"এখন update", true);
+        SelectObject(hdc, fontUi_);
+        if (updateDetailsOpen_) {
+          RECT det{.left = s(156), .top = s(58), .right = width_ - s(34), .bottom = s(442)};
+          draw::FillRoundRect(hdc, det, s(12), pal.cardBg, pal.border, 1);
+          RECT tr = det;
+          InflateRect(&tr, -s(16), -s(12));
+          SelectObject(hdc, fontSmall_);
+          SetTextColor(hdc, pal.textPrimary);
+          const std::wstring details = draw::Utf8ToWide(suborno::engine::UpdateDetailsBangla(info));
+          DrawTextW(hdc, details.c_str(), -1, &tr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+          SelectObject(hdc, fontUi_);
+        }
+      }
     } else if (activeTab_ == Tab::Interface) {
       drawLabel(col1, s(68), s(200), L"App Theme:");
       const std::wstring themeTxt =
@@ -1247,6 +1328,15 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
           break;
         case Z_BTN_CANCEL:
           name = L"Cancel settings";
+          break;
+        case Z_UPDATE_DETAILS:
+          name = L"Update details in easy Bangla";
+          break;
+        case Z_UPDATE_LATER:
+          name = L"Remind me later";
+          break;
+        case Z_UPDATE_NOW:
+          name = L"Update now";
           break;
         case Z_CHK_REMEMBER_LAYOUT:
           name = L"Remember Last Input Layout";

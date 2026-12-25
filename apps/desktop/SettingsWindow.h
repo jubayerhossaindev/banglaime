@@ -101,6 +101,8 @@ private:
   // reload persisted settings over the unsaved edits; only an explicit
   // Save (apply) or Close/Cancel/Escape (discard) clears it.
   bool draftDirty_ = false;
+  bool updateDetailsOpen_ = false;
+  std::wstring updateStatus_;
   int hoverZoneId_ = 0;
   int pressedZoneId_ = 0;
   draw::HoverTooltip tooltip_;

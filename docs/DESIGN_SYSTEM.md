@@ -73,3 +73,12 @@ are recorded in the redesign report; the test is the gate.
 
 Native only: no new dependency or runtime, no hook, no injection.
 Painting stays GDI with buffered paint so a 4 GB PC stays light.
+
+## Update notification
+
+- Top Bar gear-এ ছোট লাল badge, শুধু নতুন version সত্যিই জানা থাকলে।
+- Tray notification শান্ত বাংলায়, ভয়ের লেখা নয়।
+- Settings General-এ update card: প্রথমে ছোট সারাংশ, "বিস্তারিত দেখুন" চাপলে পুরো details সহজ বাংলায় — কোন version থেকে কোন version, কী কী নতুন, কী ঠিক হয়েছে, size কত, restart লাগবে না, settings আর শেখা শব্দ থাকবে, পরে করলে কী হবে, উদাহরণসহ। Technical শব্দ নয়।
+- "পরে মনে করাও" ৭ দিন চুপ, "এখন update" শুধু user চাপলেই। জোর করে download/install নয়। Offline হলে চুপ।
+- আসল update server এখনো নেই: host পাশে `update-manifest.txt` থাকলে তবেই UI দেখায়, না থাকলে কোনো মিথ্যা দাবি নয়। Network DLL-তে কখনো নয়, host-এ সীমিত।
+- Internet থাকলে host নিজে version check করে (শুরুতে + ৬ ঘণ্টা পরপর, GitHub Releases), নতুন থাকলে শান্ত notification auto show, বারবার বিরক্ত নয়, "পরে মনে করাও" মানা হয়, offline হলে চুপ। Privacy: শুধু version check, লেখা বা user তথ্য পাঠানো নয়।

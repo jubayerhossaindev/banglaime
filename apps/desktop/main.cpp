@@ -13,17 +13,23 @@
 #include <msctf.h>    // NOLINT(build/include_order)
 #include <objbase.h>  // NOLINT(build/include_order)
 #include <shellapi.h> // NOLINT(build/include_order)
+#include <winhttp.h>  // NOLINT(build/include_order)
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <ctime>
 #include <cwchar>
+#include <fstream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "../../src/core/common/Types.h"
+#include "../../src/core/common/UpdateInfo.h"
 #include "../../src/core/phonetic/Dictionary.h"
 #include "AboutWindow.h"
 #include "AppController.h"
@@ -53,9 +59,11 @@ using suborno::tsf::SettingsStore;
 
 constexpr UINT WM_TRAY_ICON = WM_APP + 101;
 constexpr UINT WM_FOREGROUND_CHANGED = WM_APP + 102;
+constexpr UINT WM_UPDATE_CHECKED = WM_APP + 103;
 constexpr UINT_PTR kForegroundRetryTimerId = 0x5B01;
 constexpr UINT_PTR kDeliberateEnglishTimerId = 0x5B02;
 constexpr UINT_PTR kFocusDebounceTimerId = 0x5B03;
+constexpr UINT_PTR kUpdateCheckTimerId = 0x5B04;
 // Bounded wait chain after a foreground change: a fresh app's TSF
 // thread can take longer than one 500 ms retry to exist (CI flake:
 // VS Code Khipro typed Roman after Top Bar select while the same
@@ -257,7 +265,11 @@ public:
     nid_.uCallbackMessage = WM_TRAY_ICON;
     nid_.hIcon = LoadIconW(hInst_, MAKEINTRESOURCEW(IDI_APP_ICON));
     Shell_NotifyIconW(NIM_ADD, &nid_);
+    LoadUpdateManifest();
     UpdateTrayTooltip();
+    MaybeShowUpdateBalloon();
+    StartUpdateCheckAsync();
+    SetTimer(hwndHost_, kUpdateCheckTimerId, 6 * 60 * 60 * 1000, nullptr);
 
     topbar_ = std::make_unique<suborno::app::TopbarWindow>(hInst_, this);
     settingsWin_ = std::make_unique<suborno::app::SettingsWindow>(hInst_, this);
@@ -660,6 +672,25 @@ public:
     ShowLicenseViewer();
   }
 
+  suborno::engine::UpdateInfo GetUpdateInfo() const override {
+    return updateInfo_;
+  }
+  void SnoozeUpdate() override {
+    updateSnoozedUntil_ = static_cast<std::int64_t>(std::time(nullptr)) + 7 * 24 * 3600;
+    RegKey key;
+    if (key.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) == ERROR_SUCCESS) {
+      key.SetString(L"UpdateSnoozedUntil", std::to_wstring(updateSnoozedUntil_));
+    }
+  }
+  void StartUpdate() override {
+    // Only on the user's explicit click, and only to a known address.
+    // No silent download or install, ever.
+    if (!updateInfo_.downloadUrl.empty()) {
+      ShellExecuteW(nullptr, L"open",
+                    suborno::app::draw::Utf8ToWide(updateInfo_.downloadUrl).c_str(), nullptr,
+                    nullptr, SW_SHOWNORMAL);
+    }
+  }
   void SwitchToTray() override {
     settings_.topbarVisible = false;
     PersistAndSync();
@@ -670,6 +701,95 @@ public:
   }
 
 private:
+  // Local manifest framework: a future update server can drop
+  // update-manifest.txt beside the exe (host-only, never the DLL).
+  // Until then no file means no update claim and complete silence.
+  void LoadUpdateManifest() {
+    RegKey key;
+    if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) == ERROR_SUCCESS) {
+      std::wstring v;
+      if (key.QueryString(L"UpdateSnoozedUntil", v) == ERROR_SUCCESS) {
+        try {
+          updateSnoozedUntil_ = std::stoll(v);
+        } catch (...) {
+        }
+      }
+    }
+    const std::wstring path = suborno::tsf::GetModuleDirectory(hInst_) + L"\\update-manifest.txt";
+    std::ifstream in(path);
+    if (!in)
+      return;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    if (auto parsed = suborno::engine::ParseUpdateManifest(ss.str())) {
+      parsed->currentVersion = updateInfo_.currentVersion;
+      updateInfo_ = *parsed;
+    }
+  }
+  void MaybeShowUpdateBalloon() {
+    const auto now = static_cast<std::int64_t>(std::time(nullptr));
+    // Offline/unknown network state: stay quiet unless a manifest is
+    // already present locally; ShouldNotifyUpdate enforces snooze.
+    if (!suborno::engine::ShouldNotifyUpdate(updateInfo_, true, now, updateSnoozedUntil_))
+      return;
+    nid_.uFlags |= NIF_INFO;
+    nid_.dwInfoFlags = NIIF_INFO;
+    wcsncpy_s(nid_.szInfoTitle, L"সুবর্ণের নতুন সংস্করণ এসেছে", _TRUNCATE);
+    const std::wstring body =
+        suborno::app::draw::Utf8ToWide(suborno::engine::UpdateSummaryBangla(updateInfo_));
+    wcsncpy_s(nid_.szInfo, body.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &nid_);
+    nid_.uFlags &= ~NIF_INFO;
+  }
+  // Auto check when internet is there: host-only background thread,
+  // version check only, no typing/user data sent, offline = silence,
+  // at most startup + every 6 hours, snooze honoured on show.
+  void StartUpdateCheckAsync() {
+    HWND host = hwndHost_;
+    std::thread([host]() {
+      std::string body;
+      HINTERNET session = WinHttpOpen(L"SubornoIME-UpdateCheck", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+      if (!session)
+        return;
+      WinHttpSetTimeouts(session, 3000, 3000, 5000, 5000);
+      HINTERNET connect =
+          WinHttpConnect(session, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+      HINTERNET request =
+          connect ? WinHttpOpenRequest(connect, L"GET",
+                                       L"/repos/jubayerhossaindev/banglaime/releases/latest",
+                                       nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                       WINHTTP_FLAG_SECURE)
+                  : nullptr;
+      if (request &&
+          WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0,
+                             0, 0) &&
+          WinHttpReceiveResponse(request, nullptr)) {
+        char buf[4096];
+        DWORD read = 0;
+        while (body.size() < 262144 && WinHttpReadData(request, buf, sizeof(buf), &read) &&
+               read > 0) {
+          body.append(buf, read);
+        }
+      }
+      if (request)
+        WinHttpCloseHandle(request);
+      if (connect)
+        WinHttpCloseHandle(connect);
+      WinHttpCloseHandle(session);
+      if (body.empty())
+        return; // offline: stay quiet
+      auto *parsed = new suborno::engine::UpdateInfo();
+      if (auto info = suborno::engine::ParseGitHubReleaseJson(body)) {
+        *parsed = *info;
+        if (!PostMessageW(host, WM_UPDATE_CHECKED, 0, reinterpret_cast<LPARAM>(parsed))) {
+          delete parsed;
+        }
+      } else {
+        delete parsed;
+      }
+    }).detach();
+  }
   bool WriteAutoStartRegistration(bool enable) {
     RegKey runKey;
     if (runKey.Create(HKEY_CURRENT_USER, kRunRegPath, KEY_READ | KEY_WRITE) != ERROR_SUCCESS)
@@ -1461,6 +1581,21 @@ private:
       self->OnForegroundChanged(target);
       return 0;
     }
+    if (msg == WM_UPDATE_CHECKED) {
+      auto *info = reinterpret_cast<suborno::engine::UpdateInfo *>(lParam);
+      if (info) {
+        info->currentVersion = self->updateInfo_.currentVersion;
+        self->updateInfo_ = *info;
+        delete info;
+        self->MaybeShowUpdateBalloon();
+        self->BroadcastRefreshToWindows();
+      }
+      return 0;
+    }
+    if (msg == WM_TIMER && wParam == kUpdateCheckTimerId) {
+      self->StartUpdateCheckAsync();
+      return 0;
+    }
     if (msg == WM_TIMER && wParam == kDeliberateEnglishTimerId) {
       self->CheckDeliberateEnglishChoice();
       return 0;
@@ -1515,7 +1650,9 @@ private:
       }
       return 0;
     case WM_TRAY_ICON:
-      if (lParam == WM_LBUTTONUP) {
+      if (lParam == NIN_BALLOONUSERCLICK) {
+        self->ShowSettings();
+      } else if (lParam == WM_LBUTTONUP) {
         self->ShowTopbarNow();
         self->PersistAndSync();
       } else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
@@ -1575,6 +1712,8 @@ private:
   UINT wmSettingsChanged_ = 0;
   SettingsState settings_;
   SettingsState lastPersistedSettings_;
+  suborno::engine::UpdateInfo updateInfo_;
+  std::int64_t updateSnoozedUntil_ = 0;
 
   std::unique_ptr<suborno::app::TopbarWindow> topbar_;
   std::unique_ptr<suborno::app::SettingsWindow> settingsWin_;
