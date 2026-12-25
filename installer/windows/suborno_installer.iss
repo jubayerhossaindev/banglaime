@@ -753,24 +753,24 @@ begin
   Card1.ParentBackground := False;
   MakeIconCircle(Card1, CardW div 2, ScaleY(10), ScaleY(44),
     $E2F2DF, $4E6A00, '⌨', 16);
-  MakeCardLabelCentered(Card1, 56, 24, 'সহজ টাইপিং', True, 11 );
-  MakeCardLabelCentered(Card1, 80, 40,
+  MakeCardLabelCentered(Card1, 54, 22, 'সহজ টাইপিং', True, 11 );
+  MakeCardLabelCentered(Card1, 76, 44,
     'ইংরেজি অক্ষরে লিখলেই বাংলা শব্দ সঙ্গে সঙ্গে।', False, 9 );
   Card2 := MakeCard(FeaturesPage, ScaleX(16) + CardW, ScaleY(8), CardW, ScaleY(124));
   Card2.Color := $FFFFFF;
   Card2.ParentBackground := False;
   MakeIconCircle(Card2, CardW div 2, ScaleY(10), ScaleY(44),
     $E3E3FB, $2828C6, '✨', 15);
-  MakeCardLabelCentered(Card2, 56, 24, 'স্মার্ট সাজেশন', True, 11 );
-  MakeCardLabelCentered(Card2, 80, 40,
+  MakeCardLabelCentered(Card2, 54, 22, 'স্মার্ট সাজেশন', True, 11 );
+  MakeCardLabelCentered(Card2, 76, 44,
     'সঠিক শব্দের সুন্দর সাজেশন ও অটো-কারেকশন।', False, 9 );
   Card3 := MakeCard(FeaturesPage, ScaleX(24) + CardW * 2, ScaleY(8), CardW, ScaleY(124));
   Card3.Color := $FFFFFF;
   Card3.ParentBackground := False;
   MakeIconCircle(Card3, CardW div 2, ScaleY(10), ScaleY(44),
     $E2F2DF, $4E6A00, '▣', 16);
-  MakeCardLabelCentered(Card3, 56, 24, 'সব অ্যাপে চলে', True, 11 );
-  MakeCardLabelCentered(Card3, 80, 40,
+  MakeCardLabelCentered(Card3, 54, 22, 'সব অ্যাপে চলে', True, 11 );
+  MakeCardLabelCentered(Card3, 76, 44,
     'Word, Browser, Facebook, সব জায়গায় ব্যবহারযোগ্য।', False, 9 );
   DesktopIconCheck := TNewCheckBox.Create(WizardForm);
   DesktopIconCheck.Parent := FeaturesPage.Surface;
