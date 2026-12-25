@@ -9,6 +9,7 @@
 #include "tsf/SettingsStore.h"
 
 #include <algorithm>
+#include <cwchar>
 #include <string>
 #include <utility>
 
@@ -538,11 +539,15 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
           draft_.startAs == m, false));
     }
   } else if (dropdownId == Z_DD_THEME) {
-    for (int i = 0; i <= static_cast<int>(suborno::engine::ThemeId::Silk); ++i) {
-      const auto tid = static_cast<suborno::engine::ThemeId>(i);
-      items.push_back(ThemedMenuItem::Action(
-          static_cast<UINT>(200 + i), draw::Utf8ToWide(suborno::engine::ThemeDisplayName(tid)),
-          draft_.theme == tid, false));
+    // Only the three user-facing themes (Light/Dark/Green). The
+    // command id carries the ThemeId value itself (200 + id), not
+    // the list position, so Light=206, Dark=200, Green=210 stay
+    // correct however kUserFacingThemes is ordered.
+    for (const auto tid : suborno::engine::kUserFacingThemes) {
+      items.push_back(
+          ThemedMenuItem::Action(static_cast<UINT>(200 + static_cast<int>(tid)),
+                                 draw::Utf8ToWide(suborno::engine::ThemeDisplayName(tid)),
+                                 suborno::engine::MigrateTheme(draft_.theme) == tid, false));
     }
   } else if (dropdownId == Z_DD_ORIENTATION) {
     for (int i = 0; i <= 1; ++i) {
@@ -577,7 +582,9 @@ void SettingsWindow::OpenDropdown(int dropdownId, const RECT &boxRc) {
 
   if (picked >= 100 && picked <= 102) {
     draft_.startAs = static_cast<suborno::engine::StartAsMode>(picked - 100);
-  } else if (picked >= 200 && picked <= 209) {
+  } else if (picked >= 200 && picked <= 210 &&
+             suborno::engine::IsUserFacingTheme(
+                 static_cast<suborno::engine::ThemeId>(picked - 200))) {
     draft_.theme = static_cast<suborno::engine::ThemeId>(picked - 200);
   } else if (picked >= 220 && picked <= 221) {
     draft_.orientation = static_cast<suborno::engine::CandidateOrientation>(picked - 220);
@@ -906,7 +913,11 @@ void SettingsWindow::OnPaint(HWND hwnd) {
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, pal.textPrimary);
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, fontTitle_));
-    RECT titleRc{.left = s(20), .top = s(8), .right = width_ - s(56), .bottom = s(38)};
+    const RECT logoRc{.left = s(18), .top = s(9), .right = s(42), .bottom = s(33)};
+    draw::DrawSubornoLogo(hdc, logoRc, true, pal);
+    SelectObject(hdc, fontTitle_);
+    SetTextColor(hdc, pal.textPrimary);
+    RECT titleRc{.left = s(52), .top = s(8), .right = width_ - s(56), .bottom = s(38)};
     DrawTextW(hdc, L"Suborno Settings", -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     // Close button (X)
@@ -931,18 +942,20 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       const bool hover = (hoverZoneId_ == id);
       const bool pressed = (pressedZoneId_ == id);
       if (active || hover || pressed) {
-        const COLORREF bg = pressed ? pal.surfaceActive : active ? pal.surfaceBg : pal.surfaceHover;
-        draw::FillRoundRect(hdc, it->rc, s(6), bg, bg, 0);
+        const COLORREF bg = pressed  ? pal.surfaceActive
+                            : active ? pal.selectedBg
+                                     : pal.surfaceHover;
+        draw::FillRoundRect(hdc, it->rc, s(8), bg, bg, 0);
       }
       RECT tr = it->rc;
       tr.left += s(14);
-      SetTextColor(hdc, pal.textPrimary);
+      SetTextColor(hdc, active && !pressed ? pal.selectedText : pal.textPrimary);
       DrawTextW(hdc, tabNames[i], -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
 
     // Main Card Container
     RECT cardRc{.left = s(146), .top = s(48), .right = width_ - s(24), .bottom = height_ - s(58)};
-    draw::FillRoundRect(hdc, cardRc, s(8), pal.cardBg, pal.subtleBorder, 1);
+    draw::FillRoundRect(hdc, cardRc, s(12), pal.cardBg, pal.subtleBorder, 1);
 
     auto drawLabel = [&](int x, int y, int w, const wchar_t *txt, bool secondary = false,
                          bool disabled = false) {
@@ -953,22 +966,81 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       DrawTextW(hdc, txt, -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     };
 
+    // Toggle switch in place of the checkbox square: pill track
+    // (accent when on, quiet surface when off) with a round knob.
+    // Paint only -- zones, click, keyboard and UIA toggle state are
+    // exactly the checkbox behaviour they replace. The track is
+    // wider than the old 17px box, so the label area extends a few
+    // pixels past the zone (into the inter-column gap, never over
+    // the neighbouring control) and a label that still does not fit
+    // drops to the small font before it may ellipsize: no hard clip.
     auto drawCheckItem = [&](int zoneId, const wchar_t *label, bool checked) {
       const auto it = std::find_if(zones_.begin(), zones_.end(),
                                    [zoneId](const ClickZone &z) { return z.id == zoneId; });
       if (it == zones_.end())
         return;
       const RECT &r = it->rc;
-      const int boxSz = s(17);
-      const int boxTop = (r.top + r.bottom - boxSz) / 2;
-      RECT boxRc{.left = r.left, .top = boxTop, .right = r.left + boxSz, .bottom = boxTop + boxSz};
-      draw::DrawCheckBox(hdc, boxRc, checked, hoverZoneId_ == zoneId, pal, pressedZoneId_ == zoneId,
-                         IsZoneDisabled(zoneId));
+      const bool disabled = IsZoneDisabled(zoneId);
+      const bool hovered = hoverZoneId_ == zoneId;
+      const bool pressed = pressedZoneId_ == zoneId;
+      const int trackW = s(34);
+      const int trackH = s(19);
+      const int trackTop = (r.top + r.bottom - trackH) / 2;
+      const RECT trackRc{
+          .left = r.left, .top = trackTop, .right = r.left + trackW, .bottom = trackTop + trackH};
+      COLORREF trackBg = pal.surfaceBg;
+      COLORREF trackBd = pal.checkBoxBorder;
+      if (disabled) {
+        trackBg = pal.surfaceDisabled;
+        trackBd = pal.subtleBorder;
+      } else if (checked) {
+        trackBg = pal.accent;
+        trackBd = pal.accent;
+      } else if (pressed) {
+        trackBg = pal.surfaceActive;
+      } else if (hovered) {
+        trackBg = pal.surfaceHover;
+        trackBd = pal.accent;
+      }
+      if (pressed && !disabled) {
+        trackBd = pal.focusRing;
+      }
+      draw::FillRoundRect(hdc, trackRc, trackH / 2, trackBg, trackBd,
+                          pressed && !disabled ? std::max(2, s(2)) : 1);
+      const int knobD = trackH - s(6);
+      const int knobX = checked ? trackRc.right - s(3) - knobD : trackRc.left + s(3);
+      const RECT knobRc{.left = knobX,
+                        .top = trackTop + s(3),
+                        .right = knobX + knobD,
+                        .bottom = trackTop + s(3) + knobD};
+      const COLORREF knobCol = disabled  ? pal.textDisabled
+                               : checked ? pal.accentText
+                                         : pal.textSecondary;
+      HBRUSH knobBrush = CreateSolidBrush(knobCol);
+      HPEN knobPen = CreatePen(PS_SOLID, 1, knobCol);
+      HGDIOBJ oldBrush = SelectObject(hdc, knobBrush);
+      HGDIOBJ oldPen = SelectObject(hdc, knobPen);
+      Ellipse(hdc, knobRc.left, knobRc.top, knobRc.right, knobRc.bottom);
+      SelectObject(hdc, oldPen);
+      SelectObject(hdc, oldBrush);
+      DeleteObject(knobPen);
+      DeleteObject(knobBrush);
 
-      RECT textRc{
-          .left = r.left + boxSz + s(10), .top = r.top, .right = r.right, .bottom = r.bottom};
-      SetTextColor(hdc, IsZoneDisabled(zoneId) ? pal.textDisabled : pal.textPrimary);
-      DrawTextW(hdc, label, -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+      RECT textRc{.left = r.left + trackW + s(9),
+                  .top = r.top,
+                  .right = r.right + s(6),
+                  .bottom = r.bottom};
+      SetTextColor(hdc, disabled ? pal.textDisabled : pal.textPrimary);
+      SelectObject(hdc, fontUi_);
+      SIZE extent{};
+      const int labelLen = static_cast<int>(wcslen(label));
+      if (GetTextExtentPoint32W(hdc, label, labelLen, &extent) &&
+          extent.cx > textRc.right - textRc.left) {
+        SelectObject(hdc, fontSmall_);
+      }
+      DrawTextW(hdc, label, -1, &textRc,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+      SelectObject(hdc, fontUi_);
     };
 
     auto drawDdItem = [&](int zoneId, const wchar_t *label) {
@@ -1083,11 +1155,17 @@ void SettingsWindow::OnPaint(HWND hwnd) {
                                    [zoneId](const ClickZone &z) { return z.id == zoneId; });
       if (it == zones_.end())
         return;
-      const COLORREF bg = (pressedZoneId_ == zoneId) ? pal.surfaceActive
-                          : (hoverZoneId_ == zoneId) ? pal.surfaceHover
-                                                     : pal.surfaceBg;
-      draw::FillRoundRect(hdc, it->rc, s(6), bg, pal.border, 1);
-      SetTextColor(hdc, pal.textPrimary);
+      const bool primary = zoneId == Z_BTN_SAVE;
+      const COLORREF bg = primary                      ? pal.accent
+                          : (pressedZoneId_ == zoneId) ? pal.surfaceActive
+                          : (hoverZoneId_ == zoneId)   ? pal.surfaceHover
+                                                       : pal.surfaceBg;
+      const COLORREF bd = primary && (hoverZoneId_ == zoneId || pressedZoneId_ == zoneId)
+                              ? pal.focusRing
+                          : primary ? pal.accent
+                                    : pal.border;
+      draw::FillRoundRect(hdc, it->rc, s(8), bg, bd, 1);
+      SetTextColor(hdc, primary ? pal.accentText : pal.textPrimary);
       RECT tr = it->rc;
       DrawTextW(hdc, label, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     };
@@ -1103,7 +1181,7 @@ void SettingsWindow::OnPaint(HWND hwnd) {
       if (focusIt != zones_.end()) {
         RECT ring = focusIt->rc;
         InflateRect(&ring, s(2), s(2));
-        HPEN pen = CreatePen(PS_SOLID, std::max(1, s(2)), pal.accent);
+        HPEN pen = CreatePen(PS_SOLID, std::max(1, s(2)), pal.focusRing);
         HGDIOBJ oldPen = SelectObject(hdc, pen);
         HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
         RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, s(8), s(8));

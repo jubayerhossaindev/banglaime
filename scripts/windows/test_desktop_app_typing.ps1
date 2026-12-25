@@ -1108,10 +1108,10 @@ function Select-Layout-FromTopbar($p) {
   $dpi = [SubornoPhysicalKeyboard]::GetDpi($topbar)
   $scale = { param([int]$value) [int][Math]::Floor((($value * $dpi) + 48) / 96) }
 
-  # TopbarWindow::zoneRects_[1] begins after the 44-DIP shield zone and is
-  # 92 DIP wide. Click its center using SendInput mouse-down/mouse-up events.
-  $layoutX = $topbarBounds[0] + (& $scale 44) + (& $scale 46)
-  $layoutY = $topbarBounds[1] + (& $scale 19)
+  # TopbarWindow::zoneRects_[1] begins after the 38-DIP logo zone and is
+  # 82 DIP wide. Click its center using SendInput mouse-down/mouse-up events.
+  $layoutX = $topbarBounds[0] + (& $scale 38) + (& $scale 41)
+  $layoutY = $topbarBounds[1] + (& $scale 20)
   if($script:TopbarExperiment){ Write-Host "[PROBE-TOPBAR] topbarBounds=$($topbarBounds -join ',') layoutClick=($layoutX,$layoutY) dpi=$dpi"; Write-TopbarProbe "before-layout-click" }
   Write-TopbarProgress "Clicking Top Bar layout zone for $($p.Name) at screen ($layoutX,$layoutY), DPI $dpi."
   [SubornoPhysicalKeyboard]::ClickScreen($layoutX,$layoutY)

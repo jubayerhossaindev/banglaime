@@ -347,7 +347,7 @@ function Save-WindowShot($w,[string]$name){
  # Re-read the live window rectangle at capture time. The snapshot taken when
  # the window was first enumerated can be stale if the window moved, resized
  # or was still settling into its final geometry (the Top Bar is only
- # 216x38 DIP, so a stale or clipped rect is a large relative error).
+ # 196x40 DIP, so a stale or clipped rect is a large relative error).
  $fresh=[BanglaAuditNative]::WindowForHandle([long]$w.Hwnd)
  if(-not $fresh.Visible){throw "Window is not visible at screenshot time: $name ($($fresh.Title))."}
  $rect=New-Object System.Drawing.Rectangle([int]$fresh.Left,[int]$fresh.Top,[int]$fresh.Width,[int]$fresh.Height)
@@ -363,7 +363,7 @@ function Save-WindowShot($w,[string]$name){
   }
   if($image.Width -le 0 -or $image.Height -le 0){throw "Screenshot has invalid decoded dimensions: $name"}
   # A correctly sized but blank/solid capture is not evidence the surface
-  # rendered. File size is not a valid proxy (a 216x38 Top Bar PNG is
+  # rendered. File size is not a valid proxy (a 196x40 Top Bar PNG is
   # legitimately tiny), so sample decoded pixels for real content instead.
   $bitmap=[System.Drawing.Bitmap]$image
   $colors=[System.Collections.Generic.HashSet[int]]::new()
@@ -854,15 +854,35 @@ function Invoke-SettingsAudit($w){
   Invoke-DipClick $w $p[0] $p[1];Invoke-DipClick $w $p[0] $p[1]
  }
  Add-Result "SETTINGS-INTERFACE-TOGGLES" "Settings Interface reversible toggle hit zones" "PASS" "Seven visible toggles were clicked twice; Cancel discards the draft."
- # Visit all ten themes using actual custom menu row geometry. These are draft-only selections.
- for($i=0;$i -lt 10;$i++){
+ # Design system 2026-12-25: exactly three themes (Light, Dark, Green).
+ # Visit each using actual custom menu row geometry (draft-only), assert
+ # the menu has three rows, and sample the rendered Settings background
+ # pixel so a theme that does not actually recolor fails here.
+ $themeCases=@(
+  @{n="Light";r=247;g=248;b=247},
+  @{n="Dark";r=16;g=22;b=19},
+  @{n="Green";r=6;g=64;b=42}
+ )
+ for($i=0;$i -lt $themeCases.Count;$i++){
   Invoke-DipClick $w 74 114;Invoke-DipClick $w 305 112
   $m=Wait-Menu $script:CurrentProcess.Id;$d=[BanglaAuditNative]::Dpi([long]$m.Hwnd)
+  $menuDipH=[Math]::Round($m.Height*96.0/$d)
+  if($menuDipH -lt 90 -or $menuDipH -gt 110){throw "Theme menu should have exactly 3 rows (~98 DIP high); saw $menuDipH DIP."}
   $mx=[int]($m.Left+[Math]::Floor($m.Width/2));$my=[int]($m.Top+(Convert-DipToPixel (19+30*$i) $d))
-  $shot=Save-WindowShot $m ("settings-theme-menu-"+($i+1).ToString("00")+".png")
+  $shot=Save-WindowShot $m ("settings-theme-menu-"+$themeCases[$i].n.ToLowerInvariant()+".png")
   Invoke-ScreenClick $mx $my;Wait-NoMenu $script:CurrentProcess.Id
-  $render=Save-WindowShot $w ("settings-theme-"+($i+1).ToString("00")+".png")
-  Add-Result ("SETTINGS-THEME-"+($i+1).ToString("00")) ("Settings theme choice "+($i+1)) "PASS" "Theme menu row selected and resulting draft captured." 0 @($shot,$render)
+  Start-Sleep -Milliseconds 200
+  $render=Save-WindowShot $w ("settings-theme-"+$themeCases[$i].n.ToLowerInvariant()+".png")
+  $img=[System.Drawing.Image]::FromFile($render)
+  try{
+   $bmp=[System.Drawing.Bitmap]$img
+   $px=$bmp.GetPixel([int]($bmp.Width*0.02),[int]($bmp.Height*0.02))
+  }finally{$img.Dispose()}
+  $dr=[Math]::Abs($px.R-$themeCases[$i].r);$dg=[Math]::Abs($px.G-$themeCases[$i].g);$db=[Math]::Abs($px.B-$themeCases[$i].b)
+  if($dr -gt 16 -or $dg -gt 16 -or $db -gt 16){
+   throw ("Settings "+$themeCases[$i].n+" theme background pixel was RGB("+$px.R+","+$px.G+","+$px.B+"), expected near RGB("+$themeCases[$i].r+","+$themeCases[$i].g+","+$themeCases[$i].b+").")
+  }
+  Add-Result ("SETTINGS-THEME-"+$themeCases[$i].n.ToUpperInvariant()) ("Settings "+$themeCases[$i].n+" theme") "PASS" ("Theme menu has 3 rows; "+$themeCases[$i].n+" selected by physical click; rendered background pixel RGB("+$px.R+","+$px.G+","+$px.B+") matches the design token.") 0 @($shot,$render)
  }
  foreach($dd in @(@{n="start-as";tx=74;ty=70;x=305;y=190},@{n="orientation";tx=74;ty=114;x=305;y=270},@{n="shortcut";tx=74;ty=202;x=305;y=112})){
   Invoke-DipClick $w $dd.tx $dd.ty;Invoke-DipClick $w $dd.x $dd.y;$null=Wait-Menu $script:CurrentProcess.Id;[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id
@@ -887,8 +907,10 @@ function Invoke-SettingsAudit($w){
  # saved the draft would change the registry snapshot taken above.
  $persistedTheme=0
  if($registryBeforeCancel.ContainsKey("\Theme") -and $registryBeforeCancel["\Theme"] -match '\|(-?\d+)$'){$persistedTheme=[int]$Matches[1]}
- if($persistedTheme -lt 0 -or $persistedTheme -gt 9){$persistedTheme=0}
- $cancelThemeIndex=($persistedTheme+1)%10
+ # Persisted ThemeId -> offered row: Light(6)=0, Dark(0)=1, Green(10)=2;
+ # legacy values migrate the same way the product migrates them.
+ $persistedRow=switch($persistedTheme){6{0}10{2}4{0}7{0}8{0}default{1}}
+ $cancelThemeIndex=($persistedRow+1)%3
  $persistedOpacity=40
  if($registryBeforeCancel.ContainsKey("\IdleOpacityPercent") -and $registryBeforeCancel["\IdleOpacityPercent"] -match '\|(-?\d+)$'){$persistedOpacity=[int]$Matches[1]}
  if($persistedOpacity -lt 10 -or $persistedOpacity -gt 100){$persistedOpacity=40}
@@ -1504,7 +1526,7 @@ function Invoke-TopbarSubmenuAudit($w,[long]$notepadHwnd,[int]$notepadPid){
 }
 function Invoke-TopbarAudit($w){
  $s=Save-WindowShot $w "topbar-default.png";Add-Result "TOPBAR-DEFAULT" "Top Bar initial state" "PASS" "Visible Top Bar captured." 0 @($s)
- Invoke-DipClick $w 22 19;Invoke-DipClick $w 22 19;Add-Result "TOPBAR-SHIELD" "Top Bar shield toggle" "PASS" "Shield was clicked twice to restore initial state."
+ Invoke-DipClick $w 19 20;Invoke-DipClick $w 19 20;Add-Result "TOPBAR-LOGO" "Top Bar logo toggle" "PASS" "Logo was clicked twice to restore initial state."
  $keyboardNotepad=$null
  try{
   $keyboardNotepad=Start-Process -FilePath (Join-Path $env:SystemRoot "System32\notepad.exe") -PassThru
@@ -1536,9 +1558,9 @@ function Invoke-TopbarAudit($w){
    $keyboardNotepad.Dispose()
   }
  }
- Invoke-DipClick $w 90 19;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-layout-menu-uia.json";$s=Save-WindowShot $m "topbar-layout-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-LAYOUT-MENU" "Top Bar layout menu" "PASS" "Menu opened, screenshot captured and Escape dismissed it." 0 @($s)
- Invoke-DipClick $w 156 19;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-tools-menu-uia.json";$s=Save-WindowShot $m "topbar-tools-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-TOOLS-MENU" "Top Bar tools menu" "PASS" "Tools menu opened, captured and dismissed." 0 @($s)
- Invoke-DipClick $w 196 19;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-close-menu-uia.json";$s=Save-WindowShot $m "topbar-close-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-CLOSE-MENU" "Top Bar close menu" "PASS" "Close menu opened, captured and dismissed." 0 @($s)
+ Invoke-DipClick $w 79 20;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-layout-menu-uia.json";$s=Save-WindowShot $m "topbar-layout-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-LAYOUT-MENU" "Top Bar layout menu" "PASS" "Menu opened, screenshot captured and Escape dismissed it." 0 @($s)
+ Invoke-DipClick $w 139 20;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-tools-menu-uia.json";$s=Save-WindowShot $m "topbar-tools-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-TOOLS-MENU" "Top Bar tools menu" "PASS" "Tools menu opened, captured and dismissed." 0 @($s)
+ Invoke-DipClick $w 176 20;$m=Wait-Menu $script:CurrentProcess.Id;Save-UIA $m "topbar-close-menu-uia.json";$s=Save-WindowShot $m "topbar-close-menu.png";[BanglaAuditNative]::PressKey(0x1B);Wait-NoMenu $script:CurrentProcess.Id;Add-Result "TOPBAR-CLOSE-MENU" "Top Bar close menu" "PASS" "Close menu opened, captured and dismissed." 0 @($s)
 }
 function Invoke-Scenario([string]$id,[string]$arg,[string]$title,[scriptblock]$audit){
  $timer=[Diagnostics.Stopwatch]::StartNew()

@@ -36,7 +36,6 @@ constexpr suborno::engine::LayoutId kLayouts[4] = {
     suborno::engine::LayoutId::National, suborno::engine::LayoutId::Probhat};
 constexpr const wchar_t *kLayoutNames[4] = {L"Avro", L"Khipro", L"National", L"Probhat"};
 
-constexpr COLORREF kMagenta = RGB(226, 19, 110);
 constexpr COLORREF kSunRed = RGB(200, 16, 46);
 constexpr COLORREF kHeroGreen = RGB(6, 43, 28);
 constexpr COLORREF kHeroGreenLight = RGB(10, 61, 40);
@@ -443,10 +442,10 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
 
     // Close button over the hero.
     if (hoverId_ == kIdClose)
-      draw::FillRoundRect(hdc, rcClose_, s(8), RGB(255, 227, 239), RGB(255, 227, 239), 0);
+      draw::FillRoundRect(hdc, rcClose_, s(8), pal.surfaceHover, pal.surfaceHover, 0);
     RECT xr = rcClose_;
     InflateRect(&xr, -s(11), -s(11));
-    draw::DrawCrossIcon(hdc, xr, hoverId_ == kIdClose ? kMagenta : kCream);
+    draw::DrawCrossIcon(hdc, xr, hoverId_ == kIdClose ? pal.danger : kCream);
 
     // Title and slogan.
     SelectObject(hdc, fontTitle_);
@@ -454,7 +453,7 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     RECT titleRc{.left = s(32), .top = s(212), .right = width_ - s(32), .bottom = s(252)};
     DrawTextW(hdc, L"সুবর্ণতে স্বাগতম", -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     SelectObject(hdc, fontSlogan_);
-    SetTextColor(hdc, kMagenta);
+    SetTextColor(hdc, pal.accent);
     RECT sloganRc{.left = s(32), .top = s(252), .right = width_ - s(32), .bottom = s(284)};
     DrawTextW(hdc, L"ভাষা আমার অধিকার, লেখা আমার শক্তি", -1, &sloganRc,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -469,9 +468,9 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     for (int i = 0; i < 4; ++i) {
       const bool selected = kLayouts[i] == layout_;
       const COLORREF fill =
-          selected ? kMagenta : (hoverId_ == kIdPillFirst + i ? pal.surfaceHover : pal.surfaceBg);
-      draw::FillRoundRect(hdc, rcPills_[i], s(19), fill, selected ? kMagenta : pal.border, 1);
-      SetTextColor(hdc, selected ? RGB(255, 255, 255) : pal.textPrimary);
+          selected ? pal.accent : (hoverId_ == kIdPillFirst + i ? pal.surfaceHover : pal.surfaceBg);
+      draw::FillRoundRect(hdc, rcPills_[i], s(19), fill, selected ? pal.accent : pal.border, 1);
+      SetTextColor(hdc, selected ? pal.accentText : pal.textPrimary);
       DrawTextW(hdc, kLayoutNames[i], -1, &rcPills_[i], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
@@ -481,7 +480,8 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     RECT editLabel{.left = s(32), .top = s(372), .right = width_ - s(32), .bottom = s(396)};
     DrawTextW(hdc, L"এখানে লিখে পরীক্ষা করুন", -1, &editLabel, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     draw::FillRoundRect(hdc, rcEdit_, s(10), pal.cardBg,
-                        focusId_ == kIdEdit ? kMagenta : pal.border, focusId_ == kIdEdit ? 2 : 1);
+                        focusId_ == kIdEdit ? pal.focusRing : pal.border,
+                        focusId_ == kIdEdit ? 2 : 1);
 
     // Start / Later buttons.
     SelectObject(hdc, fontBody_);
@@ -489,9 +489,9 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
                         hoverId_ == kIdLater ? pal.surfaceHover : pal.surfaceBg, pal.border, 1);
     SetTextColor(hdc, pal.textPrimary);
     DrawTextW(hdc, L"পরে করব", -1, &rcLater_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    draw::FillRoundRect(hdc, rcStart_, s(10), hoverId_ == kIdStart ? RGB(198, 14, 96) : kMagenta,
-                        kMagenta, 0);
-    SetTextColor(hdc, RGB(255, 255, 255));
+    draw::FillRoundRect(hdc, rcStart_, s(10), hoverId_ == kIdStart ? pal.brandGreen : pal.accent,
+                        pal.accent, 0);
+    SetTextColor(hdc, pal.accentText);
     DrawTextW(hdc, L"শুরু করুন", -1, &rcStart_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     // Keyboard focus ring.
@@ -509,7 +509,7 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
         ring = rcLater_;
       if (!IsRectEmpty(&ring)) {
         InflateRect(&ring, s(3), s(3));
-        HPEN pen = CreatePen(PS_SOLID, std::max(1, s(2)), kMagenta);
+        HPEN pen = CreatePen(PS_SOLID, std::max(1, s(2)), pal.focusRing);
         HGDIOBJ prevPen = SelectObject(hdc, pen);
         HGDIOBJ prevBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
         RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, s(12), s(12));

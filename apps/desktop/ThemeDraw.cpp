@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <commctrl.h>
 #include <utility>
 
@@ -275,78 +276,147 @@ void FillRoundRect(HDC hdc, const RECT &rc, int radiusPx, COLORREF fillCol, COLO
     DeleteObject(pen);
 }
 
-void DrawShieldBornoBadge(HDC hdc, const RECT &rc, COLORREF badgeCol, bool activeState) {
-  const int w = rc.right - rc.left;
-  const int h = rc.bottom - rc.top;
-  const int s = std::min(w, h);
-  const int cx = (rc.left + rc.right) / 2;
-  const int cy = (rc.top + rc.bottom) / 2;
-  const int halfW = std::max(6, (s * 42) / 100);
-  const int halfH = std::max(7, (s * 48) / 100);
+namespace {
 
-  const COLORREF fill = activeState ? badgeCol : RGB(78, 128, 224);
-  HBRUSH br = CreateSolidBrush(fill);
-  HPEN pen = CreatePen(PS_SOLID, 1, fill);
-  HBRUSH oldBr = static_cast<HBRUSH>(SelectObject(hdc, br));
-  HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, pen));
-
-  // Crisp shield polygon matching Borno/Suborno shield icon
-  std::array<POINT, 7> pts{{
-      {.x = cx - halfW + 2, .y = cy - halfH},
-      {.x = cx + halfW - 2, .y = cy - halfH},
-      {.x = cx + halfW, .y = cy - halfH + 3},
-      {.x = cx + halfW, .y = cy + (halfH * 2) / 5},
-      {.x = cx, .y = cy + halfH},
-      {.x = cx - halfW, .y = cy + (halfH * 2) / 5},
-      {.x = cx - halfW, .y = cy - halfH + 3},
-  }};
-  Polygon(hdc, pts.data(), static_cast<int>(pts.size()));
-
-  SelectObject(hdc, oldBr);
-  SelectObject(hdc, oldPen);
-  DeleteObject(br);
-  DeleteObject(pen);
-
-  // Draw 'ব' inside when badge is large enough; subtle inner dot/glyph when tiny
-  if (s >= 18) {
-    const int fontPx = std::max(10, (s * 62) / 100);
-    HFONT f = CreateFontW(-fontPx, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                          DEFAULT_PITCH | FF_DONTCARE, BanglaUiFace());
-    HFONT oldF = static_cast<HFONT>(SelectObject(hdc, f));
-    SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, RGB(255, 255, 255));
-    RECT textRc{
-        .left = cx - halfW, .top = cy - halfH, .right = cx + halfW, .bottom = cy + halfH - 1};
-    DrawTextW(hdc, L"\u09AC", 1, &textRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    SelectObject(hdc, oldF);
-    DeleteObject(f);
-  }
+// Blend a brand colour toward mid grey for the inactive (English
+// mode) logo, keeping the red/green identity readable but muted.
+COLORREF MuteBrandColor(COLORREF col) noexcept {
+  const auto mix = [](BYTE channel) {
+    return static_cast<BYTE>((static_cast<int>(channel) + 128) / 2);
+  };
+  return RGB(mix(GetRValue(col)), mix(GetGValue(col)), mix(GetBValue(col)));
 }
 
-void DrawWrenchIcon(HDC hdc, const RECT &rc, COLORREF col) {
+} // namespace
+
+void DrawSubornoLogo(HDC hdc, const RECT &rc, bool active, const suborno::tsf::ThemePalette &pal) {
+  const int w = static_cast<int>(rc.right - rc.left);
+  const int h = static_cast<int>(rc.bottom - rc.top);
+  const int d = std::min(w, h);
+  if (d <= 0) {
+    return;
+  }
+  const int left = static_cast<int>(rc.left) + (w - d) / 2;
+  const int top = static_cast<int>(rc.top) + (h - d) / 2;
+  const RECT circle{.left = left, .top = top, .right = left + d, .bottom = top + d};
+
+  COLORREF red = pal.brandRed;
+  COLORREF green = pal.brandGreen;
+  if (!active) {
+    red = MuteBrandColor(red);
+    green = MuteBrandColor(green);
+  }
+
+  // Small sizes: one solid green circle. Larger: red left half,
+  // green right half, split by clipping the ellipse to each half so
+  // the seam is exactly vertical.
+  if (h <= 28) {
+    HBRUSH br = CreateSolidBrush(green);
+    HBRUSH oldBr = static_cast<HBRUSH>(SelectObject(hdc, br));
+    HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, GetStockObject(NULL_PEN)));
+    Ellipse(hdc, circle.left, circle.top, circle.right, circle.bottom);
+    SelectObject(hdc, oldPen);
+    SelectObject(hdc, oldBr);
+    DeleteObject(br);
+  } else {
+    const int midX = (circle.left + circle.right) / 2;
+    const RECT halves[2] = {
+        {.left = circle.left, .top = circle.top, .right = midX, .bottom = circle.bottom},
+        {.left = midX, .top = circle.top, .right = circle.right, .bottom = circle.bottom}};
+    const COLORREF fills[2] = {red, green};
+    for (int i = 0; i < 2; ++i) {
+      HRGN ellipseRgn = CreateEllipticRgn(circle.left, circle.top, circle.right, circle.bottom);
+      HRGN halfRgn =
+          CreateRectRgn(halves[i].left, halves[i].top, halves[i].right, halves[i].bottom);
+      HRGN clipRgn = CreateRectRgn(0, 0, 0, 0);
+      if (ellipseRgn != nullptr && halfRgn != nullptr && clipRgn != nullptr &&
+          CombineRgn(clipRgn, ellipseRgn, halfRgn, RGN_AND) != ERROR) {
+        HBRUSH br = CreateSolidBrush(fills[i]);
+        FillRgn(hdc, clipRgn, br);
+        DeleteObject(br);
+      }
+      if (clipRgn != nullptr) {
+        DeleteObject(clipRgn);
+      }
+      if (halfRgn != nullptr) {
+        DeleteObject(halfRgn);
+      }
+      if (ellipseRgn != nullptr) {
+        DeleteObject(ellipseRgn);
+      }
+    }
+  }
+
+  // White dental স centred. CreateUiFont resolves "Nirmala UI"
+  // through the bundled Noto Sans Bengali chain; the point size is
+  // chosen so the glyph height is roughly 60% of the circle.
+  const int ptSize = std::max(7, (d * 45) / 100);
+  HFONT font = CreateUiFont(96, ptSize, FW_BOLD, L"Nirmala UI");
+  if (font == nullptr) {
+    return;
+  }
+  HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, font));
+  const int oldBkMode = SetBkMode(hdc, TRANSPARENT);
+  const COLORREF oldTextColor = SetTextColor(hdc, RGB(255, 255, 255));
+  RECT textRc = circle;
+  DrawTextW(hdc, L"\u09B8", 1, &textRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+  SetTextColor(hdc, oldTextColor);
+  SetBkMode(hdc, oldBkMode);
+  SelectObject(hdc, oldFont);
+  DeleteObject(font);
+}
+
+void DrawSubornoLogo(HDC hdc, const RECT &rc, bool active) {
+  // Fixed brand colours (the Light palette values) for callers that
+  // have no palette at hand.
+  suborno::tsf::ThemePalette pal{};
+  pal.brandRed = RGB(198, 40, 40);
+  pal.brandGreen = RGB(11, 122, 67);
+  DrawSubornoLogo(hdc, rc, active, pal);
+}
+
+void DrawShieldBornoBadge(HDC hdc, const RECT &rc, COLORREF /*badgeCol*/, bool activeState) {
+  DrawSubornoLogo(hdc, rc, activeState);
+}
+
+void DrawGearIcon(HDC hdc, const RECT &rc, COLORREF col) {
   const int cx = (rc.left + rc.right) / 2;
   const int cy = (rc.top + rc.bottom) / 2;
   const int s = std::min(rc.right - rc.left, rc.bottom - rc.top);
-  const int r = std::max(5, (s * 34) / 100);
+  if (s <= 0) {
+    return;
+  }
+  // Stroke-drawn like DrawCrossIcon: an outer ring, eight teeth and a
+  // centre hole, all in one pen colour.
+  const double outerR = std::max(4.0, s * 0.46);
+  const double ringR = outerR * 0.72;
+  const double holeR = std::max(1.5, outerR * 0.26);
+  HPEN pen = CreatePen(PS_SOLID, std::max(1, s / 11), col);
+  HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, pen));
+  HBRUSH oldBr = static_cast<HBRUSH>(SelectObject(hdc, GetStockObject(NULL_BRUSH)));
 
-  HPEN handlePen = CreatePen(PS_SOLID, std::max(2, r / 2), col);
-  HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, handlePen));
-  MoveToEx(hdc, cx - r + 2, cy - r + 2, nullptr);
-  LineTo(hdc, cx + r - 1, cy + r - 1);
-  SelectObject(hdc, oldPen);
-  DeleteObject(handlePen);
+  constexpr double kPi = 3.14159265358979323846;
+  for (int i = 0; i < 8; ++i) {
+    const double angle = -kPi / 2.0 + i * (kPi / 4.0);
+    const double cosA = std::cos(angle);
+    const double sinA = std::sin(angle);
+    MoveToEx(hdc, cx + static_cast<int>(std::lround(ringR * cosA)),
+             cy + static_cast<int>(std::lround(ringR * sinA)), nullptr);
+    LineTo(hdc, cx + static_cast<int>(std::lround(outerR * cosA)),
+           cy + static_cast<int>(std::lround(outerR * sinA)));
+  }
+  const int ring = static_cast<int>(std::lround(ringR));
+  Ellipse(hdc, cx - ring, cy - ring, cx + ring + 1, cy + ring + 1);
+  const int hole = static_cast<int>(std::lround(holeR));
+  Ellipse(hdc, cx - hole, cy - hole, cx + hole + 1, cy + hole + 1);
 
-  // Wrench head circle notch at top-left
-  HBRUSH br = CreateSolidBrush(col);
-  HBRUSH oldBr = static_cast<HBRUSH>(SelectObject(hdc, br));
-  HPEN nullPen = static_cast<HPEN>(GetStockObject(NULL_PEN));
-  HPEN op = static_cast<HPEN>(SelectObject(hdc, nullPen));
-  const int hr = std::max(3, r / 2 + 1);
-  Ellipse(hdc, cx - r - 1, cy - r - 1, cx - r + hr * 2, cy - r + hr * 2);
   SelectObject(hdc, oldBr);
-  SelectObject(hdc, op);
-  DeleteObject(br);
+  SelectObject(hdc, oldPen);
+  DeleteObject(pen);
+}
+
+void DrawWrenchIcon(HDC hdc, const RECT &rc, COLORREF col) {
+  DrawGearIcon(hdc, rc, col);
 }
 
 void DrawCrossIcon(HDC hdc, const RECT &rc, COLORREF col) {

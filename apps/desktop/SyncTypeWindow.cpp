@@ -468,9 +468,9 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
 
     draw::FillRoundRect(hdc, rc, s(10), pal.windowBg, pal.border, 1);
 
-    // Titlebar + blue shield icon matching Screenshot 21
-    RECT shieldRc{.left = s(14), .top = s(9), .right = s(34), .bottom = s(31)};
-    draw::DrawShieldBornoBadge(hdc, shieldRc, pal.accent, true);
+    // Titlebar + Suborno logo (small size: solid green স circle)
+    RECT logoRc{.left = s(14), .top = s(9), .right = s(34), .bottom = s(31)};
+    draw::DrawSubornoLogo(hdc, logoRc, true, pal);
 
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, pal.textPrimary);

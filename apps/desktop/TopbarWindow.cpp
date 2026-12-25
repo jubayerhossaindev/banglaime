@@ -31,7 +31,7 @@ enum TopbarMenuCmd : UINT {
 
   CMD_TOOLS_SETTINGS = 5101,
   CMD_TOOLS_OSK,
-  CMD_THEME_BASE = 5120, // +0..9 for 10 themes
+  CMD_THEME_BASE = 5120, // + ThemeId value (Light/Dark/Green only)
   CMD_SUGG_SHOW = 5140,
   CMD_SUGG_NEXT_WORD,
   CMD_LEARN_CLEAR_WORDS,
@@ -70,7 +70,7 @@ bool TopbarWindow::Create() {
 
   // Load first: WM_ERASEBKGND can arrive as soon as the window exists,
   // and it paints the selected theme's windowBg. A hardcoded dark class
-  // brush would black-flash the light themes (Cream/Light/Mist/Pearl),
+  // brush would black-flash the Light theme,
   // and the old brush was also leaked (never saved or deleted) while
   // WM_ERASEBKGND returned 1 without painting, so DefWindowProc never
   // used that brush anyway. No class brush + theme-aware erase is the
@@ -123,7 +123,7 @@ bool TopbarWindow::Create() {
   width_ = rc.right - rc.left;
   height_ = rc.bottom - rc.top;
   SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
-  draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(12, dpi_));
+  draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(suborno::tsf::design::kRadiusLg, dpi_));
 
   SetOpacityPercent(100);
   lastActivityTick_ = GetTickCount64();
@@ -201,11 +201,12 @@ void TopbarWindow::UpdateFromSettings(const suborno::engine::SettingsState &st) 
 }
 
 void TopbarWindow::RecalcLayout() {
-  const int h = draw::DpiScale(38, dpi_);
-  const int z0W = draw::DpiScale(44, dpi_);
-  const int z1W = draw::DpiScale(92, dpi_);
-  const int z2W = draw::DpiScale(40, dpi_);
-  const int z3W = draw::DpiScale(40, dpi_);
+  // Compact pill, no empty space: logo + layout label + gear + close.
+  const int h = draw::DpiScale(suborno::tsf::design::kTopbarHeight, dpi_);
+  const int z0W = draw::DpiScale(38, dpi_);
+  const int z1W = draw::DpiScale(82, dpi_);
+  const int z2W = draw::DpiScale(38, dpi_);
+  const int z3W = draw::DpiScale(38, dpi_);
   width_ = z0W + z1W + z2W + z3W;
   height_ = h;
 
@@ -243,7 +244,7 @@ void TopbarWindow::OnDpiChanged(UINT newDpi, const RECT *suggested) {
   width_ = rc.right - rc.left;
   height_ = rc.bottom - rc.top;
   SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
-  draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(12, dpi_));
+  draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(suborno::tsf::design::kRadiusLg, dpi_));
   // A resize can expose unpainted pixels; repaint now, not whenever the
   // low-priority WM_PAINT eventually runs.
   PaintNow();
@@ -414,12 +415,11 @@ void TopbarWindow::HandleZoneClick(Zone z) {
     POINT anchor{.x = r.left - draw::DpiScale(4, dpi_), .y = r.bottom + draw::DpiScale(4, dpi_)};
 
     std::vector<ThemedMenuItem> themeItems;
-    for (int i = 0; i <= static_cast<int>(suborno::engine::ThemeId::Silk); ++i) {
-      const auto tid = static_cast<suborno::engine::ThemeId>(i);
-      std::wstring label =
-          (i == 0) ? L"Suborno Default" : draw::Utf8ToWide(suborno::engine::ThemeDisplayName(tid));
-      themeItems.push_back(ThemedMenuItem::Action(static_cast<UINT>(CMD_THEME_BASE + i),
-                                                  std::move(label), false, settings_.theme == tid));
+    for (const auto tid : suborno::engine::kUserFacingThemes) {
+      themeItems.push_back(
+          ThemedMenuItem::Action(static_cast<UINT>(CMD_THEME_BASE + static_cast<int>(tid)),
+                                 draw::Utf8ToWide(suborno::engine::ThemeDisplayName(tid)), false,
+                                 suborno::engine::MigrateTheme(settings_.theme) == tid));
     }
 
     std::vector<ThemedMenuItem> items{
@@ -452,9 +452,13 @@ void TopbarWindow::HandleZoneClick(Zone z) {
     menuOpen_ = false;
     ResetIdleTimer();
 
-    if (cmd >= CMD_THEME_BASE && cmd <= CMD_THEME_BASE + 9) {
-      controller_->SetTheme(static_cast<suborno::engine::ThemeId>(cmd - CMD_THEME_BASE));
-      return;
+    if (cmd >= CMD_THEME_BASE &&
+        cmd <= CMD_THEME_BASE + static_cast<UINT>(suborno::engine::ThemeId::Green)) {
+      const auto tid = static_cast<suborno::engine::ThemeId>(cmd - CMD_THEME_BASE);
+      if (suborno::engine::IsUserFacingTheme(tid)) {
+        controller_->SetTheme(tid);
+        return;
+      }
     }
     switch (cmd) {
     case CMD_TOOLS_SETTINGS:
@@ -586,7 +590,8 @@ void TopbarWindow::OnPaint(HWND hwnd) {
     // corners, but no pixel inside the bar may ever be white/undefined.
     SetDCBrushColor(hdc, pal.windowBg);
     FillRect(hdc, &rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-    draw::FillRoundRect(hdc, rc, draw::DpiScale(12, dpi_), pal.windowBg, pal.border, 1);
+    draw::FillRoundRect(hdc, rc, draw::DpiScale(suborno::tsf::design::kRadiusLg, dpi_),
+                        pal.windowBg, pal.border, 1);
 
     // Zone hover highlight; while the mouse button is held on a zone
     // (and the bar is not being dragged) the pressed zone uses the
@@ -599,28 +604,30 @@ void TopbarWindow::OnPaint(HWND hwnd) {
       RECT inner{
           .left = hr.left + 2, .top = hr.top + 2, .right = hr.right - 2, .bottom = hr.bottom - 2};
       const COLORREF bg = pressedZone != Zone::None ? pal.surfaceActive : pal.surfaceHover;
-      draw::FillRoundRect(hdc, inner, draw::DpiScale(8, dpi_), bg, bg, 0);
+      draw::FillRoundRect(hdc, inner, draw::DpiScale(suborno::tsf::design::kRadiusMd, dpi_), bg, bg,
+                          0);
     }
 
-    // Keyboard focus ring (BUG-008): accent outline around the focused
-    // zone, shown only for keyboard navigation while we hold focus.
+    // Keyboard focus ring (BUG-008): focusRing outline around the
+    // focused zone, shown only for keyboard navigation while we hold
+    // focus.
     if (focusRingVisible_ && GetFocus() == hwnd) {
       RECT ring = zoneRects_[static_cast<int>(focusZone_)];
       InflateRect(&ring, -1, -1);
-      HPEN pen = CreatePen(PS_SOLID, std::max(1, draw::DpiScale(2, dpi_)), pal.accent);
+      HPEN pen = CreatePen(PS_SOLID, std::max(1, draw::DpiScale(2, dpi_)), pal.focusRing);
       HGDIOBJ oldPen = SelectObject(hdc, pen);
       HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-      RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, draw::DpiScale(8, dpi_),
-                draw::DpiScale(8, dpi_));
+      const int ringRadius = draw::DpiScale(suborno::tsf::design::kRadiusMd, dpi_);
+      RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, ringRadius, ringRadius);
       SelectObject(hdc, oldBrush);
       SelectObject(hdc, oldPen);
       DeleteObject(pen);
     }
 
-    // Zone 0: Blue shield / ব badge
-    RECT shieldRc = zoneRects_[0];
-    InflateRect(&shieldRc, -draw::DpiScale(8, dpi_), -draw::DpiScale(6, dpi_));
-    draw::DrawShieldBornoBadge(hdc, shieldRc, pal.accent, settings_.imeEnabled);
+    // Zone 0: Suborno logo (red/green স circle, muted in English mode)
+    RECT logoRc = zoneRects_[0];
+    InflateRect(&logoRc, -draw::DpiScale(8, dpi_), -draw::DpiScale(7, dpi_));
+    draw::DrawSubornoLogo(hdc, logoRc, settings_.imeEnabled, pal);
 
     // Zone 1: Mode or layout name. Mode off shows only "English"
     // (user decision 2026-12-24: no Bangla-off text in the Top Bar);
@@ -630,16 +637,16 @@ void TopbarWindow::OnPaint(HWND hwnd) {
             ? draw::Utf8ToWide(suborno::engine::LayoutShortName(settings_.currentLayout))
             : L"English";
     SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, settings_.imeEnabled ? pal.textPrimary : RGB(200, 40, 40));
+    SetTextColor(hdc, settings_.imeEnabled ? pal.textPrimary : pal.danger);
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, font_));
     DrawTextW(hdc, label.c_str(), -1, &zoneRects_[1],
               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     SelectObject(hdc, oldF);
 
-    // Zone 2: Orange wrench
-    RECT wrenchRc = zoneRects_[2];
-    InflateRect(&wrenchRc, -draw::DpiScale(8, dpi_), -draw::DpiScale(8, dpi_));
-    draw::DrawWrenchIcon(hdc, wrenchRc, pal.wrenchColor);
+    // Zone 2: Settings gear
+    RECT gearRc = zoneRects_[2];
+    InflateRect(&gearRc, -draw::DpiScale(9, dpi_), -draw::DpiScale(9, dpi_));
+    draw::DrawGearIcon(hdc, gearRc, pal.wrenchColor);
 
     // Zone 3: Close cross
     RECT crossRc = zoneRects_[3];

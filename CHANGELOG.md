@@ -14,6 +14,7 @@ All notable changes to **Suborno IME** are documented in this file.
 
 ### Changed
 
+- Full UI/UX redesign on one design system (owner decision 2026-12-25): every window keeps its structure, options, keys and flow, with a modern skin. Only Light, Dark and Green themes are offered (saved legacy themes migrate to the nearest one); compact Top Bar pill with the red/green স logo, gear and close; candidate list vertical under the caret with numbers, highlight and fade/slide animation; on-screen keyboard with ENG/বাংলা pills and wide rounded keys; Settings cards and toggle switches; the স logo is used everywhere including EXE, installer, shortcuts, tray and the .sbd icon. See docs/DESIGN_SYSTEM.md.
 - Borno Phonetic is no longer offered in the Top Bar, tray, language bar, Welcome, or Layout Editor (owner decision 2026-12-25). Its engine code and reserved LayoutId value 1 stay in the repository; a saved Borno layout migrates to Avro. Avro, Khipro, National, and Probhat remain.
 
 - Uninstall keeps settings and learned words by default; the "সব data মুছে ফেলো" opt-in (or /DELETEALLDATA=1) deletes them. DLL, program files and TSF profile are always removed and English is restored.

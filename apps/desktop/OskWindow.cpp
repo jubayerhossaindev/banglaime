@@ -390,7 +390,7 @@ void OskWindow::RebuildFonts() {
   fontTitle_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
   fontKey_ = draw::CreateUiFont(effDpi, 10, FW_NORMAL, L"Segoe UI");
   fontBangla_ = draw::CreateUiFont(effDpi, 11, FW_NORMAL, L"Nirmala UI");
-  fontHint_ = draw::CreateUiFont(effDpi, 7, FW_NORMAL, L"Segoe UI");
+  fontHint_ = draw::CreateUiFont(effDpi, 8, FW_NORMAL, L"Nirmala UI");
 }
 
 void OskWindow::RebuildLayout() {
@@ -942,28 +942,60 @@ void OskWindow::OnPaint(HWND hwnd) {
     drawSysBtn(rcBtnPlus_, -2, 1);
     drawSysBtn(rcBtnClose_, -3, 2);
 
-    // ENG / বাংলা pills matching Screenshot 14
-    auto drawModePill = [&](const RECT &pr, const wchar_t *lbl, bool active, bool hov,
-                            bool pressed) {
-      // Pressed uses accent (like OSK keys) so it is not confused
-      // with the active pill's surfaceActive fill.
-      const COLORREF bg = pressed  ? pal.accent
-                          : active ? pal.surfaceActive
-                                   : (hov ? pal.surfaceHover : pal.surfaceBg);
-      const COLORREF bd = active ? pal.border : pal.subtleBorder;
-      draw::FillRoundRect(hdc, pr, draw::DpiScale(5, dpi_), bg, bd, 1);
-      SetTextColor(hdc, pressed ? pal.accentText : pal.textPrimary);
+    // ENG / বাংলা mode pills (reference OSK): big rounded pills,
+    // top-left. Active বাংলা is the green selected fill; active ENG
+    // is a raised surface with danger text/border so the English
+    // state is unmistakable without a red fill that would fight the
+    // corner legends. Pressed adds a focus-ring outline on top of
+    // either state; hover only lifts the inactive pill.
+    auto drawModePill = [&](const RECT &pr, const wchar_t *lbl, bool active, bool banglaPill,
+                            bool hov, bool pressed) {
+      COLORREF bg = hov ? pal.surfaceHover : pal.keyBg;
+      COLORREF bd = pal.keyBorder;
+      COLORREF fg = pal.textSecondary;
+      int bdWidth = 1;
+      if (active && banglaPill) {
+        bg = pal.selectedBg;
+        bd = pal.selectedBg;
+        fg = pal.selectedText;
+      } else if (active) {
+        bg = pal.surfaceActive;
+        bd = pal.danger;
+        // Danger text on surfaceActive fails contrast in the Green
+        // theme (pale pink on mid green); the thick danger border
+        // carries the state, the label stays textPrimary.
+        fg = pal.textPrimary;
+        bdWidth = std::max(2, draw::DpiScale(2, dpi_));
+      }
+      if (pressed) {
+        bd = pal.focusRing;
+        bdWidth = std::max(2, draw::DpiScale(2, dpi_));
+        if (!active) {
+          bg = pal.surfaceActive;
+          fg = pal.textPrimary;
+        }
+      }
+      draw::FillRoundRect(hdc, pr, (pr.bottom - pr.top) / 2, bg, bd, bdWidth);
+      SetTextColor(hdc, fg);
       RECT tr = pr;
       DrawTextW(hdc, lbl, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     };
-    drawModePill(rcBtnEng_, L"ENG", !settings_.imeEnabled, hoverButtonId_ == -4,
+    drawModePill(rcBtnEng_, L"ENG", !settings_.imeEnabled, false, hoverButtonId_ == -4,
                  pressedButtonId_ == 4);
     SelectObject(hdc, fontBangla_);
-    drawModePill(rcBtnBangla_, L"\u09AC\u09BE\u0982\u09B2\u09BE", settings_.imeEnabled,
+    drawModePill(rcBtnBangla_, L"\u09AC\u09BE\u0982\u09B2\u09BE", settings_.imeEnabled, true,
                  hoverButtonId_ == -5, pressedButtonId_ == 5);
 
-    // Key Grid
-    const int rad = draw::DpiScale(5, dpi_);
+    // Key grid (reference OSK): wide rounded keys with a soft drop
+    // shadow in the gap, the English letter large in the centre and
+    // the Bangla letter small in the top-right corner (keySubText,
+    // the brand red). Layout, hit-testing and typing are untouched;
+    // only the paint changes. States stay distinct: hover lifts to
+    // surfaceHover with an accent edge, a latched modifier
+    // (Shift/Caps/Ctrl) takes the selected fill, and a pressed key
+    // takes the accent fill with its shadow collapsed.
+    const int rad = MulDiv(draw::DpiScale(10, dpi_), scalePercent_, 100);
+    const int shadowDy = std::max(1, MulDiv(draw::DpiScale(2, dpi_), scalePercent_, 100));
     for (size_t i = 0; i < keyBoxes_.size(); ++i) {
       const auto &kb = keyBoxes_[i];
       const auto &kd = rows_[static_cast<size_t>(kb.row)][static_cast<size_t>(kb.col)];
@@ -973,28 +1005,53 @@ void OskWindow::OnPaint(HWND hwnd) {
       const bool hovered = (hoverButtonId_ == static_cast<int>(100 + i));
       const bool pressed = (pressedKeyBox_ == static_cast<int>(i));
 
-      const COLORREF bg =
-          pressed ? pal.accent
-                  : (activeMod ? pal.surfaceActive : (hovered ? pal.surfaceHover : pal.surfaceBg));
-      const COLORREF fg = pressed ? pal.accentText : pal.textPrimary;
-      draw::FillRoundRect(hdc, kb.rc, rad, bg, pal.border, 1);
+      RECT face = kb.rc;
+      if (pressed) {
+        face.top += shadowDy;
+      } else {
+        RECT shadow = kb.rc;
+        shadow.top += shadowDy;
+        shadow.bottom += shadowDy;
+        draw::FillRoundRect(hdc, shadow, rad, pal.subtleBorder, pal.subtleBorder, 0);
+      }
+      const COLORREF bg = pressed     ? pal.accent
+                          : activeMod ? pal.selectedBg
+                          : hovered   ? pal.surfaceHover
+                                      : pal.keyBg;
+      const COLORREF bd = hovered && !pressed && !activeMod ? pal.accent : pal.keyBorder;
+      const COLORREF fg = pressed ? pal.accentText : activeMod ? pal.selectedText : pal.keyText;
+      draw::FillRoundRect(hdc, face, rad, bg, bd, 1);
 
-      const std::wstring legend = ComputeKeyLegend(kd);
+      // Centre legend: the English/special label, always. Shift/Caps
+      // state follows the same rule ComputeKeyLegend used for the
+      // English branch, so the face never disagrees with typing.
+      std::wstring legend;
+      if (kd.specialLabel) {
+        legend = kd.specialLabel;
+      } else {
+        const bool shifted =
+            shiftSticky_ ^ (capsActive_ && !settings_.ignoreCapsLock &&
+                            std::isalpha(static_cast<unsigned char>(kd.lowerChar)));
+        legend = std::wstring(1, static_cast<wchar_t>(shifted ? kd.upperChar : kd.lowerChar));
+      }
       SetTextColor(hdc, fg);
-      SelectObject(hdc, (settings_.imeEnabled && !kd.specialLabel) ? fontBangla_ : fontKey_);
-      RECT tr = kb.rc;
+      SelectObject(hdc, fontKey_);
+      RECT tr = face;
       DrawTextW(hdc, legend.c_str(), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
-      // Tiny Roman key hint in top-left corner when Bangla mode is active
+      // Corner legend: what this key types in Bangla mode, small and
+      // red in the top-right corner. On a selected/pressed face the
+      // red would vanish, so it follows the face foreground there.
       if (settings_.imeEnabled && kd.lowerChar != 0 && !kd.specialLabel) {
         SelectObject(hdc, fontHint_);
-        SetTextColor(hdc, pal.textSecondary);
-        RECT hrc{.left = kb.rc.left + 4,
-                 .top = kb.rc.top + 2,
-                 .right = kb.rc.right - 2,
-                 .bottom = kb.rc.top + 14};
-        const wchar_t hch = static_cast<wchar_t>(shiftSticky_ ? kd.upperChar : kd.lowerChar);
-        DrawTextW(hdc, &hch, 1, &hrc, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+        SetTextColor(hdc, (pressed || activeMod) ? fg : pal.keySubText);
+        const int inset = std::max(3, MulDiv(draw::DpiScale(5, dpi_), scalePercent_, 100));
+        RECT hrc{.left = face.left + inset,
+                 .top = face.top + shadowDy,
+                 .right = face.right - inset,
+                 .bottom = face.bottom};
+        const std::wstring bangla = ComputeKeyLegend(kd);
+        DrawTextW(hdc, bangla.c_str(), -1, &hrc, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
       }
     }
 
@@ -1004,11 +1061,11 @@ void OskWindow::OnPaint(HWND hwnd) {
       RECT ring = FocusRect(focusId_);
       if (!IsRectEmpty(&ring)) {
         InflateRect(&ring, 1, 1);
-        HPEN pen = CreatePen(PS_SOLID, std::max(1, draw::DpiScale(2, dpi_)), pal.accent);
+        HPEN pen = CreatePen(PS_SOLID, std::max(1, draw::DpiScale(2, dpi_)), pal.focusRing);
         HGDIOBJ oldPen = SelectObject(hdc, pen);
         HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-        RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, draw::DpiScale(6, dpi_),
-                  draw::DpiScale(6, dpi_));
+        RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, draw::DpiScale(10, dpi_),
+                  draw::DpiScale(10, dpi_));
         SelectObject(hdc, oldBrush);
         SelectObject(hdc, oldPen);
         DeleteObject(pen);

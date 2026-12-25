@@ -38,7 +38,16 @@ path = [
   ".ccls",
   "apps/desktop/Suborno.exe.manifest",
   "docs/assets/suborno-readme-hero.svg",
+  # suborno.svg/PNGs: own artwork; the স glyph outline derives from
+  # Noto Sans Bengali Bold (SIL OFL 1.1, see resources/fonts/OFL.txt).
   "resources/icons/suborno.svg",
+  "resources/icons/suborno-16.png",
+  "resources/icons/suborno-24.png",
+  "resources/icons/suborno-32.png",
+  "resources/icons/suborno-48.png",
+  "resources/icons/suborno-64.png",
+  "resources/icons/suborno-128.png",
+  "resources/icons/suborno-256.png",
   "resources/welcome/suborno-welcome.svg",
   "tests/fuzz_corpus/phonetic-input.txt",
   "tests/fuzz_corpus/unicode-bengali.txt",

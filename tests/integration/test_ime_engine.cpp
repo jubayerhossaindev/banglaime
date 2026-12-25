@@ -632,8 +632,8 @@ SUBORNO_TEST(ImeEngine, UiSettingsClampingAndHelpers) {
   EXPECT_EQ(st.typingStyle, TypingStyle::Normal);
   EXPECT_EQ(st.theme, ThemeId::Default);
 
-  EXPECT_EQ(std::string(ThemeDisplayName(ThemeId::Air)), "Suborno Air");
-  EXPECT_EQ(std::string(ThemeDisplayName(ThemeId::Silk)), "Suborno Silk");
+  EXPECT_EQ(std::string(ThemeDisplayName(ThemeId::Air)), "Dark");
+  EXPECT_EQ(std::string(ThemeDisplayName(ThemeId::Green)), "Green");
   EXPECT_EQ(std::string(ShortcutDisplayName(LayoutShortcut::F10)), "F10 (Default)");
   EXPECT_EQ(std::string(ShortcutDisplayName(LayoutShortcut::CtrlSpace)), "Ctrl + Space");
   EXPECT_EQ(std::string(MapAsciiDigitToBanglaUtf8('5')), "৫");

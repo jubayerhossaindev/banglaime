@@ -227,6 +227,8 @@ public:
     wc.cbSize = sizeof(WNDCLASSEXW);
     wc.lpfnWndProc = AppHost::TrayWndProc;
     wc.hInstance = hInst_;
+    wc.hIcon = LoadIconW(hInst_, MAKEINTRESOURCEW(IDI_APP_ICON));
+    wc.hIconSm = wc.hIcon;
     wc.lpszClassName = kTrayClassName;
     RegisterClassExW(&wc);
 

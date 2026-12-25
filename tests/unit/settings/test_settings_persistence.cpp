@@ -4,6 +4,7 @@
 #include "Types.h"
 #include "test_framework.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -84,13 +85,13 @@ SUBORNO_TEST(SettingsPersistence, InvalidEnumsFallBackToDefaults) {
 SUBORNO_TEST(SettingsPersistence, ValidEnumExtremesSurvive) {
   SettingsState st;
   st.typingStyle = TypingStyle::Traditional;
-  st.theme = ThemeId::Silk;
+  st.theme = ThemeId::Green;
   st.startAs = StartAsMode::Bangla;
   st.orientation = CandidateOrientation::Horizontal;
   st.layoutShortcut = LayoutShortcut::CtrlAltB;
   ClampSettings(st);
   EXPECT_EQ(st.typingStyle, TypingStyle::Traditional);
-  EXPECT_EQ(st.theme, ThemeId::Silk);
+  EXPECT_EQ(st.theme, ThemeId::Green);
   EXPECT_EQ(st.startAs, StartAsMode::Bangla);
   EXPECT_EQ(st.orientation, CandidateOrientation::Horizontal);
   EXPECT_EQ(st.layoutShortcut, LayoutShortcut::CtrlAltB);
@@ -150,7 +151,7 @@ SUBORNO_TEST(SettingsPersistence, ClampIsIdempotentForSaveLoadRoundTrip) {
   SettingsState st;
   st.currentLayout = LayoutId::Khipro;
   st.enabledLayouts = {LayoutId::Khipro, LayoutId::AvroPhonetic};
-  st.theme = ThemeId::Mist;
+  st.theme = ThemeId::Light;
   st.idleOpacityPercent = 33;
   st.idleTimeSeconds = 17;
   st.layoutShortcut = LayoutShortcut::CtrlAltB;
@@ -194,6 +195,36 @@ SUBORNO_TEST(SettingsPersistence, BornoIsNotUserFacingAndSavedBornoMigratesToAvr
   EXPECT_EQ(st.enabledLayouts.at(1), LayoutId::Khipro);
   EXPECT_EQ(st.enabledLayouts.at(2), LayoutId::National);
   EXPECT_EQ(st.enabledLayouts.at(3), LayoutId::Probhat);
+}
+
+SUBORNO_TEST(SettingsPersistence, OnlyLightDarkGreenThemesAndLegacyThemesMigrate) {
+  // Owner decision 2026-12-25: only Light, Dark and Green themes are
+  // offered. Saved legacy themes migrate to the nearest offered theme:
+  // light legacy themes to Light, dark legacy themes to Dark (Default).
+  struct Case {
+    ThemeId saved;
+    ThemeId expected;
+  };
+  constexpr std::array<Case, 10> cases{
+      {
+          {.saved = ThemeId::Default, .expected = ThemeId::Default},
+          {.saved = ThemeId::Light, .expected = ThemeId::Light},
+          {.saved = ThemeId::Air, .expected = ThemeId::Default},
+          {.saved = ThemeId::Blue, .expected = ThemeId::Default},
+          {.saved = ThemeId::Classic, .expected = ThemeId::Default},
+          {.saved = ThemeId::Glass, .expected = ThemeId::Default},
+          {.saved = ThemeId::Silk, .expected = ThemeId::Default},
+          {.saved = ThemeId::Cream, .expected = ThemeId::Light},
+          {.saved = ThemeId::Mist, .expected = ThemeId::Light},
+          {.saved = ThemeId::Pearl, .expected = ThemeId::Light},
+      },
+  };
+  for (const auto &c : cases) {
+    SettingsState st;
+    st.theme = c.saved;
+    ClampSettings(st);
+    EXPECT_EQ(st.theme, c.expected);
+  }
 }
 
 SUBORNO_TEST(SettingsPersistence, StartAsLastStateMeansLastState) {

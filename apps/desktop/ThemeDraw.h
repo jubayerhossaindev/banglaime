@@ -130,6 +130,18 @@ RECT DpiChangedWindowRect(HWND hwnd, const RECT *suggested, int width, int heigh
 
 void FillRoundRect(HDC hdc, const RECT &rc, int radiusPx, COLORREF fillCol, COLORREF borderCol,
                    int borderWidth = 1);
+// Suborno logo: red left half / green right half circle with a white
+// dental স centred. Small rects (height <= 28) use a solid green
+// circle so the split does not turn to mush at Top Bar size. The
+// palette overload takes the theme's brandRed/brandGreen tokens; the
+// plain overload uses the fixed brand colours. Inactive (English
+// mode) mutes both halves toward grey.
+void DrawSubornoLogo(HDC hdc, const RECT &rc, bool active, const suborno::tsf::ThemePalette &pal);
+void DrawSubornoLogo(HDC hdc, const RECT &rc, bool active);
+// Settings gear, stroke-drawn like DrawCrossIcon.
+void DrawGearIcon(HDC hdc, const RECT &rc, COLORREF col);
+// Legacy names kept for call-site stability: the badge now draws the
+// Suborno logo and the wrench now draws the gear.
 void DrawShieldBornoBadge(HDC hdc, const RECT &rc, COLORREF badgeCol, bool activeState);
 void DrawWrenchIcon(HDC hdc, const RECT &rc, COLORREF col);
 void DrawCrossIcon(HDC hdc, const RECT &rc, COLORREF col);

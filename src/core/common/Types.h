@@ -60,19 +60,57 @@ enum class TypingStyle : std::uint8_t {
   Traditional = 1, // Kar keyed before its consonant, as on a typewriter
 };
 
-// Colour scheme for the candidate window and the floating topbar.
+// Colour scheme for every Suborno surface. Only Light, Dark (the
+// historical Default value) and Green are offered (owner decision
+// 2026-12-25); the other values are legacy themes from older builds,
+// kept so saved settings migrate instead of breaking. Enum values
+// never change.
 enum class ThemeId : std::uint8_t {
-  Default = 0,
-  Air = 1,
-  Blue = 2,
-  Classic = 3,
-  Cream = 4,
-  Glass = 5,
+  Default = 0, // Dark
+  Air = 1,     // legacy, migrates to Dark
+  Blue = 2,    // legacy, migrates to Dark
+  Classic = 3, // legacy, migrates to Dark
+  Cream = 4,   // legacy, migrates to Light
+  Glass = 5,   // legacy, migrates to Dark
   Light = 6,
-  Mist = 7,
-  Pearl = 8,
-  Silk = 9,
+  Mist = 7,  // legacy, migrates to Light
+  Pearl = 8, // legacy, migrates to Light
+  Silk = 9,  // legacy, migrates to Dark
+  Green = 10,
 };
+
+// The themes the user can pick, in display order.
+inline constexpr std::array<ThemeId, 3> kUserFacingThemes{
+    ThemeId::Light,
+    ThemeId::Default,
+    ThemeId::Green,
+};
+
+constexpr bool IsUserFacingTheme(ThemeId id) noexcept {
+  return std::ranges::any_of(kUserFacingThemes, [id](ThemeId theme) { return theme == id; });
+}
+
+// Nearest offered theme for any saved value: light legacy themes go to
+// Light, dark legacy themes and unknown values go to Dark.
+constexpr ThemeId MigrateTheme(ThemeId id) noexcept {
+  switch (id) {
+  case ThemeId::Light:
+  case ThemeId::Cream:
+  case ThemeId::Mist:
+  case ThemeId::Pearl:
+    return ThemeId::Light;
+  case ThemeId::Green:
+    return ThemeId::Green;
+  case ThemeId::Default:
+  case ThemeId::Air:
+  case ThemeId::Blue:
+  case ThemeId::Classic:
+  case ThemeId::Glass:
+  case ThemeId::Silk:
+  default:
+    return ThemeId::Default;
+  }
+}
 
 // Input mode the IME starts in when a session begins.
 enum class StartAsMode : std::uint8_t {
@@ -242,11 +280,15 @@ inline const char *LayoutShortName(LayoutId id) noexcept {
 }
 
 inline const char *ThemeDisplayName(ThemeId id) noexcept {
-  constexpr std::array<const char *, 10> kNames{
-      "Suborno",       "Suborno Air",   "Suborno Blue", "Suborno Classic", "Suborno Cream",
-      "Suborno Glass", "Suborno Light", "Suborno Mist", "Suborno Pearl",   "Suborno Silk",
-  };
-  return detail::LabelAt(kNames, id, "Suborno");
+  switch (MigrateTheme(id)) {
+  case ThemeId::Light:
+    return "Light";
+  case ThemeId::Green:
+    return "Green";
+  case ThemeId::Default:
+  default:
+    return "Dark";
+  }
 }
 
 inline const char *StartAsDisplayName(StartAsMode mode) noexcept {
@@ -426,7 +468,8 @@ inline void ClampSettings(SettingsState &st) noexcept {
   }
 
   detail::ResetIfBeyond(st.typingStyle, TypingStyle::Traditional, TypingStyle::Normal);
-  detail::ResetIfBeyond(st.theme, ThemeId::Silk, ThemeId::Default);
+  detail::ResetIfBeyond(st.theme, ThemeId::Green, ThemeId::Default);
+  st.theme = MigrateTheme(st.theme);
   detail::ResetIfBeyond(st.startAs, StartAsMode::Bangla, StartAsMode::LastState);
   detail::ResetIfBeyond(st.orientation, CandidateOrientation::Horizontal,
                         CandidateOrientation::Vertical);
