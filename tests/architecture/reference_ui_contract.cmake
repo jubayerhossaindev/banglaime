@@ -65,7 +65,20 @@ foreach(needle IN ITEMS
     "UninstallDeleteCheck.Checked := False"
     "UninstallCancelledByUser"
     "AlwaysRestart=no"
-    "CloseApplications=no")
+    "CloseApplications=no"
+    "MakeIconCircle"
+    "MakeCardShadow"
+    "DesktopIconWanted"
+    "DisableReadyPage=yes"
+    "LicenseAccepted=আমি শর্ত মেনে নিচ্ছি"
+    "InstallPercentLabel"
+    "আমার  ✓"
+    "সংস্করণ {#MyAppVersion}"
+    "$4E6A00"
+    "$2828C6"
+    "MakeConfettiPiece"
+    "ParentBackground := False"
+    "$E3E3FB")
   require_contains("${installer_text}" "${needle}"
                    "installer reference UI must keep ${needle}")
 endforeach()
@@ -129,6 +142,29 @@ foreach(needle IN ITEMS
 endforeach()
 require_not_contains("${settings_text}" " candidates"
                      "settings candidate count must not be English")
+# Inno TColor is $BBGGRR: the CSS-order literals render olive/blue.
+# Every asymmetric palette color is pinned, not just the brand pair:
+# pale pink #FBE3E3 in CSS order rendered pale blue, and the pale
+# greens/dark text were all slightly wrong hues.
+foreach(css_literal IN ITEMS
+    "$006A4E" "$C62828" "$ECF6E9" "$DFF2E2" "$FBE3E3" "$20301C"
+    "$E8EDE6" "$E4EAE2" "$B8C4BA" "$1B9E4B" "$0B7A43")
+  require_not_contains("${installer_text}" "${css_literal}"
+                       "${css_literal} is CSS #RRGGBB order; Inno wants $BBGGRR")
+endforeach()
+# Inno's preprocessor reads a line starting with #hex as a directive
+# even inside a Pascal comment (CI 51791462676: line 692, "Unknown
+# preprocessor directive"). Palette comments must not lead with #.
+string(REGEX MATCH "\n[ \t]*#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]"
+       leading_hash_hex "${installer_text}")
+if(leading_hash_hex)
+  set(contract_failures
+      "${contract_failures}\n  - line starting with #hex is an Inno preprocessor directive, even in a comment")
+endif()
+require_not_contains("${installer_text}" ".ModalResult"
+                     "TSetupForm has no ModalResult property in Inno Setup")
+require_not_contains("${installer_text}" ".Transparent"
+                     "TNewStaticText has no Transparent property in Inno Setup")
 require_not_contains("${settings_text}" "github.com"
                      "settings help must not link to GitHub")
 
