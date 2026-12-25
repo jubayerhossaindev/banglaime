@@ -1126,8 +1126,8 @@ void SettingsWindow::OnPaint(HWND hwnd) {
             controller_ ? controller_->GetUpdateInfo() : suborno::engine::UpdateInfo{};
         RECT card{.left = col1, .top = s(340), .right = width_ - s(36), .bottom = s(446)};
         draw::FillRoundRect(hdc, card, s(10), pal.surfaceBg, pal.subtleBorder, 1);
-        RECT logoRc{.left = col1 + s(10), .top = s(348), .right = col1 + s(34), .bottom = s(372)};
-        draw::DrawSubornoLogo(hdc, logoRc, true, pal);
+        RECT updateLogoRc{.left = col1 + s(10), .top = s(348), .right = col1 + s(34), .bottom = s(372)};
+        draw::DrawSubornoLogo(hdc, updateLogoRc, true, pal);
         SelectObject(hdc, fontSmall_);
         SetTextColor(hdc, pal.textPrimary);
         RECT sumRc{.left = col1 + s(42), .top = s(346), .right = width_ - s(46), .bottom = s(398)};
