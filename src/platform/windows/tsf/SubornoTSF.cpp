@@ -1103,6 +1103,12 @@ bool PersistProfileChoice(bool banglaMode, const char *caller,
                   caller);
     TraceTsfActivation(weakPhase);
     FlushTsfDiagnostics();
+    // Record the pending choice here too: Deactivate may already have
+    // run (or never runs for this sink), and without a token the
+    // same-pid resolution that learns a mouse-switcher English choice
+    // has nothing to resolve. On an app switch the host cancels this
+    // token as other-pid and reactivates Bangla instead.
+    SettingsStore::WritePendingEnglishChoice(GetCurrentProcessId());
     return false;
   }
   if (!IsDeliberateSwitchContext(winSpaceGestureTick)) {
