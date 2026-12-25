@@ -177,11 +177,13 @@ std::array<std::uint8_t, 32> Sha256(std::span<const std::uint8_t> data) {
   return digest;
 }
 
+namespace {
 std::string LowerAscii(std::string text) {
   std::transform(text.begin(), text.end(), text.begin(),
                  [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
   return text;
 }
+} // namespace
 
 bool IsSafeRelativePath(const std::string &path) {
   if (path.empty() || path.size() > kMaxPathLength || path.front() == '/' || path.back() == '/' ||

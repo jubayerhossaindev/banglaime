@@ -6,7 +6,7 @@
 // An older installed 1.0.8 is a legacy migration, not a downgrade:
 // it must install/update without a block or fear message, preserving
 // settings and learned words. Any other newer installed version is
-// still a downgrade (GUI asks, silent refuses); an unparseable
+// still a downgrade (GUI asks, silent refuses); an unparsable
 // recorded version is treated as downgrade-risk.
 #ifndef SUBORNO_APPS_INSTALLER_VERSION_POLICY_H
 #define SUBORNO_APPS_INSTALLER_VERSION_POLICY_H
