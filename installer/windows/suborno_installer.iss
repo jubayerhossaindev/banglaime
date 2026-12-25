@@ -450,15 +450,10 @@ begin
   PillNextLabel.Caption := CaptionText;
   PillNext.Visible := WizardForm.NextButton.Visible;
   if WizardForm.NextButton.Enabled then
-  begin
-    PillNext.Color := $437A0B;
-    PillNextLabel.Color := $437A0B;
-  end
+    PillNext.Color := $437A0B
   else
-  begin
     PillNext.Color := $BAC4B8;
-    PillNextLabel.Color := $BAC4B8;
-  end;
+  PillNextLabel.Color := PillNext.Color;
   CaptionText := WizardForm.BackButton.Caption;
   StringChangeEx(CaptionText, '&', '', True);
   StringChangeEx(CaptionText, '>', '→', True);
@@ -1943,7 +1938,7 @@ var
   UninstallCancelledByUser: Boolean;
   UninstallForm: TSetupForm;
   UninstallDeleteCheck: TNewCheckBox;
-  UninstallChoiceOk: Boolean;
+  UninstallConfirmed: Boolean;
 
 { TSetupForm has no ModalResult property in Inno's Pascal Script
   (CI: Unknown identifier 'MODALRESULT'), so the pill buttons record
@@ -1951,13 +1946,13 @@ var
   and AskDeleteAllUserData reads the global. }
 procedure UninstallOkClick(Sender: TObject);
 begin
-  UninstallChoiceOk := True;
+  UninstallConfirmed := True;
   UninstallForm.Close();
 end;
 
 procedure UninstallCancelClick(Sender: TObject);
 begin
-  UninstallChoiceOk := False;
+  UninstallConfirmed := False;
   UninstallForm.Close();
 end;
 
@@ -2059,9 +2054,9 @@ begin
     MakePill(UninstallForm, ScaleX(266), ScaleY(300), ScaleX(150),
       'আনইনস্টল করুন', $437A0B, $FFFFFF, @UninstallOkClick,
       PillNextLabel);
-    UninstallChoiceOk := False;
+    UninstallConfirmed := False;
     UninstallForm.ShowModal();
-    if UninstallChoiceOk then
+    if UninstallConfirmed then
       Result := UninstallDeleteCheck.Checked
     else
       UninstallCancelledByUser := True;
