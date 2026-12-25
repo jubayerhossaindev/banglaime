@@ -17,6 +17,8 @@
 
 namespace suborno::tsf {
 
+struct CandidateAccessible; // MSAA/UIA provider, defined in the .cpp
+
 // Popup list that presents the current composition candidates.
 //
 // One process-wide instance is shared by every text-service object in
@@ -67,6 +69,12 @@ public:
 
   void SelectNext();
   void SelectPrev();
+
+  // Accessibility provider support (MSAA simple children, bridged to
+  // UIA List/ListItem with SelectionItem state): screen-space entry
+  // bounds and the same pick path a mouse click takes.
+  bool EntryScreenRect(size_t index, RECT &out) const noexcept;
+  void PickEntry(size_t index);
 
   // Anchor the popup next to the composition (or caret) rectangle.
   void MoveToComposition(TfEditCookie ec, ITfContext *pContext, ITfComposition *pComposition);
@@ -131,6 +139,7 @@ private:
   int animTargetY_ = 0;
   SelectCallback pickHandler_;
   const void *pickOwner_ = nullptr;
+  CandidateAccessible *accessible_ = nullptr;
 };
 
 } // namespace suborno::tsf

@@ -440,7 +440,7 @@ SettingsState ReadSettingsState(const RegKey &key) {
   }
 
   // Interface tab
-  if (key.QueryDword(L"Theme", dw) == ERROR_SUCCESS && dw <= 9U) {
+  if (key.QueryDword(L"Theme", dw) == ERROR_SUCCESS && dw <= kMaxStoredThemeValue) {
     st.theme = static_cast<ThemeId>(dw);
   }
   readBool(L"ShowCandidateWindow", st.showCandidateWindow);

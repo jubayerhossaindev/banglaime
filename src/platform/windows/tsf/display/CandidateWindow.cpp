@@ -6,6 +6,8 @@
 
 #include "CandidateWindow.h"
 
+#include "CandidateAnimation.h"
+
 #include "../../Theme.h"
 #include "DllWindowClass.h"
 #include "Globals.h"
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <oleacc.h>
 #include <strsafe.h>
 #include <utility>
 
@@ -45,11 +48,13 @@ std::wstring LabelFor(size_t index, const std::wstring &text) {
 }
 
 // Show animation: short slide+fade, only on the hidden->shown edge.
+// Duration/easing/gate live in CandidateAnimation.h so the portable
+// tests pin them; this file only drives the timer and the window.
 constexpr UINT_PTR kAnimTimerId = 1;
-constexpr DWORD kAnimDurationMs = 140;
-constexpr UINT kAnimFrameMs = 15;
-constexpr int kAnimSlidePx = 8; // 96-DPI logical px below target
-constexpr unsigned char kAnimStartAlpha = 180;
+constexpr DWORD kAnimDurationMs = candidate_anim::kDurationMs;
+constexpr UINT kAnimFrameMs = candidate_anim::kFrameMs;
+constexpr int kAnimSlidePx = candidate_anim::kSlidePx;
+constexpr unsigned char kAnimStartAlpha = candidate_anim::kStartAlpha;
 
 // Respect the Windows "animate controls/elements" setting
 // (reduced-motion users get an instant show).
@@ -236,10 +241,325 @@ bool RangeScreenRect(TfEditCookie cookie, ITfContext *context, ITfRange *range,
   if (FAILED(view->GetTextExt(cookie, range, &out, &clipped))) {
     return false;
   }
-  return out.left != 0 || out.bottom != 0;
+  return out.bottom > out.top && (out.left != 0 || out.bottom != 0);
 }
 
 } // namespace
+
+// MSAA provider for the candidate list: the entries are simple
+// children (child IDs 1..N) of the popup, so NotifyWinEvent
+// selection events name real elements and the UIA bridge exposes
+// List/ListItem with SelectionItem IsSelected. Before this, the
+// child IDs in those events pointed at elements that did not exist
+// and assistive tech could only read the window title. The provider
+// never takes focus: accFocus is empty and selection is reported
+// separately, matching the no-activate window.
+struct CandidateAccessible final : IAccessible {
+  explicit CandidateAccessible(CandidateWindow *owner) noexcept : owner_(owner) {}
+
+  // IUnknown
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **object) override {
+    if (object == nullptr) {
+      return E_POINTER;
+    }
+    *object = nullptr;
+    if (riid == IID_IUnknown || riid == IID_IDispatch || riid == IID_IAccessible) {
+      *object = static_cast<IAccessible *>(this);
+      AddRef();
+      return S_OK;
+    }
+    return E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override {
+    return static_cast<ULONG>(InterlockedIncrement(&refs_));
+  }
+  ULONG STDMETHODCALLTYPE Release() override {
+    const LONG refs = InterlockedDecrement(&refs_);
+    if (refs == 0) {
+      delete this;
+    }
+    return static_cast<ULONG>(refs);
+  }
+
+  // IDispatch (IAccessible is a dispinterface; late binding unused)
+  HRESULT STDMETHODCALLTYPE GetTypeInfoCount(UINT *count) override {
+    if (count == nullptr) {
+      return E_POINTER;
+    }
+    *count = 0;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE GetTypeInfo(UINT, LCID, ITypeInfo **) override {
+    return E_NOTIMPL;
+  }
+  HRESULT STDMETHODCALLTYPE GetIDsOfNames(REFIID, LPOLESTR *, UINT, LCID, DISPID *) override {
+    return E_NOTIMPL;
+  }
+  HRESULT STDMETHODCALLTYPE Invoke(DISPID, REFIID, LCID, WORD, DISPPARAMS *, VARIANT *, EXCEPINFO *,
+                                   UINT *) override {
+    return E_NOTIMPL;
+  }
+
+  // IAccessible
+  HRESULT STDMETHODCALLTYPE get_accParent(IDispatch **parent) override {
+    if (parent == nullptr) {
+      return E_POINTER;
+    }
+    *parent = nullptr; // top-level popup; UIA roots it at the HWND
+    return S_FALSE;
+  }
+  HRESULT STDMETHODCALLTYPE get_accChildCount(long *count) override {
+    if (count == nullptr) {
+      return E_POINTER;
+    }
+    *count = static_cast<long>(owner_->GetCandidateCount());
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE get_accChild(VARIANT child, IDispatch **dispatch) override {
+    if (dispatch == nullptr) {
+      return E_POINTER;
+    }
+    *dispatch = nullptr;
+    if (!ValidChild(child)) {
+      return E_INVALIDARG;
+    }
+    return S_FALSE; // simple child: the parent answers for it
+  }
+  HRESULT STDMETHODCALLTYPE get_accName(VARIANT child, BSTR *name) override {
+    if (name == nullptr) {
+      return E_POINTER;
+    }
+    *name = nullptr;
+    if (IsSelf(child)) {
+      *name = SysAllocString(kBaseTitle);
+    } else if (ValidChild(child)) {
+      const auto index = static_cast<size_t>(child.lVal - 1);
+      *name = SysAllocString(LabelFor(index, owner_->GetCandidate(index)).c_str());
+    } else {
+      return E_INVALIDARG;
+    }
+    return *name != nullptr ? S_OK : E_OUTOFMEMORY;
+  }
+  HRESULT STDMETHODCALLTYPE get_accValue(VARIANT, BSTR *value) override {
+    if (value == nullptr) {
+      return E_POINTER;
+    }
+    *value = nullptr;
+    return S_FALSE;
+  }
+  HRESULT STDMETHODCALLTYPE get_accDescription(VARIANT child, BSTR *description) override {
+    if (description == nullptr) {
+      return E_POINTER;
+    }
+    *description = nullptr;
+    if (!ValidChild(child)) {
+      return S_FALSE;
+    }
+    const std::wstring text = L"Candidate " + std::to_wstring(child.lVal) + L" of " +
+                              std::to_wstring(owner_->GetCandidateCount());
+    *description = SysAllocString(text.c_str());
+    return *description != nullptr ? S_OK : E_OUTOFMEMORY;
+  }
+  HRESULT STDMETHODCALLTYPE get_accRole(VARIANT child, VARIANT *role) override {
+    if (role == nullptr) {
+      return E_POINTER;
+    }
+    VariantInit(role);
+    if (IsSelf(child)) {
+      role->vt = VT_I4;
+      role->lVal = ROLE_SYSTEM_LIST;
+      return S_OK;
+    }
+    if (ValidChild(child)) {
+      role->vt = VT_I4;
+      role->lVal = ROLE_SYSTEM_LISTITEM;
+      return S_OK;
+    }
+    return E_INVALIDARG;
+  }
+  HRESULT STDMETHODCALLTYPE get_accState(VARIANT child, VARIANT *state) override {
+    if (state == nullptr) {
+      return E_POINTER;
+    }
+    VariantInit(state);
+    if (IsSelf(child)) {
+      state->vt = VT_I4;
+      state->lVal = owner_->IsVisible() ? 0 : STATE_SYSTEM_INVISIBLE;
+      return S_OK;
+    }
+    if (ValidChild(child)) {
+      state->vt = VT_I4;
+      state->lVal = STATE_SYSTEM_SELECTABLE |
+                    (child.lVal - 1 == owner_->GetSelectedIndex() ? STATE_SYSTEM_SELECTED : 0);
+      return S_OK;
+    }
+    return E_INVALIDARG;
+  }
+  HRESULT STDMETHODCALLTYPE get_accHelp(VARIANT, BSTR *help) override {
+    if (help == nullptr) {
+      return E_POINTER;
+    }
+    *help = nullptr;
+    return S_FALSE;
+  }
+  HRESULT STDMETHODCALLTYPE get_accHelpTopic(BSTR *, VARIANT, long *) override {
+    return E_NOTIMPL;
+  }
+  HRESULT STDMETHODCALLTYPE get_accKeyboardShortcut(VARIANT child, BSTR *shortcut) override {
+    if (shortcut == nullptr) {
+      return E_POINTER;
+    }
+    *shortcut = nullptr;
+    if (!ValidChild(child)) {
+      return S_FALSE;
+    }
+    *shortcut = SysAllocString(std::to_wstring(child.lVal).c_str());
+    return *shortcut != nullptr ? S_OK : E_OUTOFMEMORY;
+  }
+  HRESULT STDMETHODCALLTYPE get_accFocus(VARIANT *focus) override {
+    if (focus == nullptr) {
+      return E_POINTER;
+    }
+    VariantInit(focus); // VT_EMPTY: focus stays in the host app
+    return S_FALSE;
+  }
+  HRESULT STDMETHODCALLTYPE get_accSelection(VARIANT *selection) override {
+    if (selection == nullptr) {
+      return E_POINTER;
+    }
+    VariantInit(selection);
+    if (owner_->GetCandidateCount() == 0) {
+      return S_FALSE;
+    }
+    selection->vt = VT_I4;
+    selection->lVal = owner_->GetSelectedIndex() + 1;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE get_accDefaultAction(VARIANT child, BSTR *action) override {
+    if (action == nullptr) {
+      return E_POINTER;
+    }
+    *action = nullptr;
+    if (!ValidChild(child)) {
+      return S_FALSE;
+    }
+    *action = SysAllocString(L"Select");
+    return *action != nullptr ? S_OK : E_OUTOFMEMORY;
+  }
+  HRESULT STDMETHODCALLTYPE accSelect(long flags, VARIANT child) override {
+    if (!ValidChild(child)) {
+      return E_INVALIDARG;
+    }
+    if ((flags & SELFLAG_TAKESELECTION) != 0) {
+      owner_->SetSelectedIndex(static_cast<int>(child.lVal - 1));
+      return S_OK;
+    }
+    return S_FALSE;
+  }
+  HRESULT STDMETHODCALLTYPE accLocation(long *left, long *top, long *width, long *height,
+                                        VARIANT child) override {
+    if (left == nullptr || top == nullptr || width == nullptr || height == nullptr) {
+      return E_POINTER;
+    }
+    RECT rect{};
+    if (ValidChild(child)) {
+      if (!owner_->EntryScreenRect(static_cast<size_t>(child.lVal - 1), rect)) {
+        return S_FALSE;
+      }
+    } else if (IsSelf(child)) {
+      if (!owner_->EntryScreenRect(owner_->GetCandidateCount(), rect)) {
+        return S_FALSE;
+      }
+    } else {
+      return E_INVALIDARG;
+    }
+    *left = rect.left;
+    *top = rect.top;
+    *width = rect.right - rect.left;
+    *height = rect.bottom - rect.top;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE accNavigate(long direction, VARIANT start, VARIANT *end) override {
+    if (end == nullptr) {
+      return E_POINTER;
+    }
+    VariantInit(end);
+    const long count = static_cast<long>(owner_->GetCandidateCount());
+    long target = 0;
+    switch (direction) {
+    case NAVDIR_FIRSTCHILD:
+      target = count > 0 ? 1 : 0;
+      break;
+    case NAVDIR_LASTCHILD:
+      target = count;
+      break;
+    case NAVDIR_NEXT:
+    case NAVDIR_DOWN:
+      target = (start.vt == VT_I4 ? start.lVal : 0) + 1;
+      break;
+    case NAVDIR_PREVIOUS:
+    case NAVDIR_UP:
+      target = (start.vt == VT_I4 ? start.lVal : count + 1) - 1;
+      break;
+    default:
+      return S_FALSE;
+    }
+    if (target < 1 || target > count) {
+      return S_FALSE;
+    }
+    end->vt = VT_I4;
+    end->lVal = target;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE accHitTest(long x, long y, VARIANT *hit) override {
+    if (hit == nullptr) {
+      return E_POINTER;
+    }
+    VariantInit(hit);
+    for (size_t i = 0; i < owner_->GetCandidateCount(); ++i) {
+      RECT rect{};
+      const POINT point{.x = x, .y = y};
+      if (owner_->EntryScreenRect(i, rect) && PtInRect(&rect, point)) {
+        hit->vt = VT_I4;
+        hit->lVal = static_cast<long>(i + 1);
+        return S_OK;
+      }
+    }
+    RECT window{};
+    const POINT point{.x = x, .y = y};
+    if (owner_->EntryScreenRect(owner_->GetCandidateCount(), window) && PtInRect(&window, point)) {
+      hit->vt = VT_I4;
+      hit->lVal = CHILDID_SELF;
+      return S_OK;
+    }
+    return S_FALSE;
+  }
+  HRESULT STDMETHODCALLTYPE accDoDefaultAction(VARIANT child) override {
+    if (!ValidChild(child)) {
+      return E_INVALIDARG;
+    }
+    owner_->PickEntry(static_cast<size_t>(child.lVal - 1));
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE put_accName(VARIANT, BSTR) override {
+    return E_NOTIMPL;
+  }
+  HRESULT STDMETHODCALLTYPE put_accValue(VARIANT, BSTR) override {
+    return E_NOTIMPL;
+  }
+
+private:
+  static bool IsSelf(const VARIANT &child) noexcept {
+    return child.vt == VT_I4 && child.lVal == CHILDID_SELF;
+  }
+  bool ValidChild(const VARIANT &child) const noexcept {
+    return child.vt == VT_I4 && child.lVal >= 1 &&
+           child.lVal <= static_cast<long>(owner_->GetCandidateCount());
+  }
+
+  CandidateWindow *owner_; // process-wide singleton; outlives us
+  volatile LONG refs_ = 1;
+};
 
 CandidateWindow &CandidateWindow::GetInstance() {
   static CandidateWindow instance;
@@ -297,6 +617,7 @@ BOOL CandidateWindow::Create(HWND parent) {
     return FALSE;
   }
   SetAlpha(255);
+  accessible_ = new (std::nothrow) CandidateAccessible(this);
   const UINT dpi = GetDpiForWindow(window_);
   dpi_ = dpi == 0 ? 96 : dpi;
   RebuildFont();
@@ -304,6 +625,10 @@ BOOL CandidateWindow::Create(HWND parent) {
 }
 
 void CandidateWindow::Destroy() {
+  if (accessible_ != nullptr) {
+    accessible_->Release();
+    accessible_ = nullptr;
+  }
   if (window_ != nullptr) {
     KillTimer(window_, kAnimTimerId);
     animating_ = false;
@@ -426,18 +751,14 @@ void CandidateWindow::StepShowAnimation() {
     FinishAnimation(false);
     return;
   }
-  const unsigned long long elapsed = GetTickCount64() - animStartTick_;
-  if (elapsed >= kAnimDurationMs) {
+  const auto elapsed = static_cast<unsigned>(GetTickCount64() - animStartTick_);
+  const candidate_anim::Frame frame = candidate_anim::FrameAt(elapsed, Scale(kAnimSlidePx, dpi_));
+  if (frame.finished) {
     FinishAnimation(true);
     return;
   }
-  const double t = static_cast<double>(elapsed) / static_cast<double>(kAnimDurationMs);
-  const double eased = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t); // ease-out cubic
-  const int offset = static_cast<int>(Scale(kAnimSlidePx, dpi_) * (1.0 - eased) + 0.5);
-  const auto alpha =
-      static_cast<unsigned char>(kAnimStartAlpha + (255 - kAnimStartAlpha) * eased + 0.5);
-  SetAlpha(alpha);
-  SetWindowPos(window_, HWND_TOPMOST, animTargetX_, animTargetY_ + offset, 0, 0,
+  SetAlpha(frame.alpha);
+  SetWindowPos(window_, HWND_TOPMOST, animTargetX_, animTargetY_ + frame.offsetPx, 0, 0,
                SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
@@ -469,7 +790,7 @@ void CandidateWindow::Show() {
   const bool wasShown = shown_;
   AdoptDpi(GetDpiForWindow(window_));
   LayoutEntries();
-  if (!wasShown && sliding_ && ClientAreaAnimationEnabled()) {
+  if (candidate_anim::ShouldAnimate(wasShown, sliding_, ClientAreaAnimationEnabled())) {
     // Arm only: the caller anchors us via MoveToComposition() in the
     // same call stack, which starts the slide at the real target.
     // The one-shot fallback timer guarantees full opacity even if no
@@ -489,7 +810,9 @@ void CandidateWindow::Show() {
   shown_ = true;
   NotifyWinEvent(EVENT_OBJECT_SHOW, window_, OBJID_CLIENT, CHILDID_SELF);
   NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, window_, OBJID_CLIENT, CHILDID_SELF);
-  NotifyWinEvent(EVENT_OBJECT_FOCUS, window_, OBJID_CLIENT, selection_ + 1);
+  // Selection, not focus: keyboard focus never leaves the host app,
+  // so claiming EVENT_OBJECT_FOCUS would lie to assistive tech.
+  AnnounceSelection();
 }
 
 void CandidateWindow::Hide() {
@@ -564,6 +887,36 @@ void CandidateWindow::SetSelectedIndex(int index) {
 
 std::wstring CandidateWindow::GetCandidate(size_t index) const {
   return index < entries_.size() ? entries_[index] : std::wstring{};
+}
+
+bool CandidateWindow::EntryScreenRect(size_t index, RECT &out) const noexcept {
+  if (window_ == nullptr) {
+    return false;
+  }
+  RECT windowRect{};
+  if (!GetWindowRect(window_, &windowRect)) {
+    return false;
+  }
+  if (index == entries_.size()) {
+    out = windowRect; // sentinel: the popup itself (accLocation self)
+    return true;
+  }
+  if (index >= entryRects_.size()) {
+    return false;
+  }
+  const RECT &item = entryRects_[index];
+  out = {.left = windowRect.left + item.left,
+         .top = windowRect.top + item.top,
+         .right = windowRect.left + item.right,
+         .bottom = windowRect.top + item.bottom};
+  return true;
+}
+
+void CandidateWindow::PickEntry(size_t index) {
+  const SelectCallback handler = pickHandler_;
+  if (handler && index < entries_.size()) {
+    handler(index);
+  }
 }
 
 void CandidateWindow::SelectNext() {
@@ -825,14 +1178,16 @@ void CandidateWindow::Paint(HWND hwnd) {
     }
     // Number badge at the left (muted chip; on the selected row the
     // chip disappears and the number takes the selected text colour).
+    // The chip stays surfaceBg on hover too: textSecondary on the
+    // Green theme's surfaceActive measured 3.14:1, below WCAG AA;
+    // the hovered row fill already signals hover.
     const int badgeTop = item.top + (static_cast<int>(item.bottom - item.top) - badgeHeight) / 2;
     RECT badge{.left = item.left + textPad,
                .top = badgeTop,
                .right = item.left + textPad + badgeWidth,
                .bottom = badgeTop + badgeHeight};
     if (!selected) {
-      if (const GdiPtr chip{
-              CreateSolidBrush(hovered ? palette.surfaceActive : palette.surfaceBg)}) {
+      if (const GdiPtr chip{CreateSolidBrush(palette.surfaceBg)}) {
         const ScopedSelect penGuard(bufferDc.get(), GetStockObject(NULL_PEN));
         const ScopedSelect brushGuard(bufferDc.get(), chip.get());
         const int chipCorner = Scale(design::kRadiusSm, dpi_) * 2;
@@ -866,6 +1221,11 @@ LRESULT CandidateWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, L
     if (wParam == kAnimTimerId) {
       StepShowAnimation();
       return 0;
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+  case WM_GETOBJECT:
+    if (lParam == OBJID_CLIENT && accessible_ != nullptr) {
+      return LresultFromObject(IID_IAccessible, wParam, accessible_);
     }
     return DefWindowProcW(hwnd, message, wParam, lParam);
   case WM_ERASEBKGND:
@@ -912,12 +1272,8 @@ LRESULT CandidateWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, L
   case WM_LBUTTONUP: {
     const int index =
         EntryAtPoint(static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)));
-    // Copy before invoking: the handler may re-enter and clear or
-    // replace pickHandler_ (candidate commit, Deactivate), which would
-    // destroy the std::function while it is still executing.
-    const SelectCallback handler = pickHandler_;
-    if (handler && index >= 0 && index < static_cast<int>(entries_.size())) {
-      handler(static_cast<size_t>(index));
+    if (index >= 0) {
+      PickEntry(static_cast<size_t>(index));
     }
     return 0;
   }

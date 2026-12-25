@@ -3,10 +3,13 @@
 
 #include "test_framework.h"
 
+#include "../../../src/core/common/Types.h"
+
 #include <array>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -120,6 +123,8 @@ SUBORNO_TEST(ThemeContrast, EveryThemeMeetsWcagAa) {
     const Rgb &keyBg = palette[22];
     const Rgb &keyText = palette[24];
     const Rgb &keySubText = palette[25];
+    const Rgb &surfaceBg = palette[2];
+    const Rgb &surfaceHover = palette[3];
     const Rgb &selectedBg = palette[26];
     const Rgb &selectedText = palette[27];
     EXPECT_TRUE(ContrastRatio(accent, accentText) >= 4.5);
@@ -130,5 +135,19 @@ SUBORNO_TEST(ThemeContrast, EveryThemeMeetsWcagAa) {
     EXPECT_TRUE(ContrastRatio(keyText, keyBg) >= 4.5);
     EXPECT_TRUE(ContrastRatio(keySubText, keyBg) >= 4.5);
     EXPECT_TRUE(ContrastRatio(selectedText, selectedBg) >= 4.5);
+    // Candidate popup pairs: number badge (textSecondary on the
+    // surfaceBg chip in every state) and hovered row text.
+    EXPECT_TRUE(ContrastRatio(textSecondary, surfaceBg) >= 4.5);
+    EXPECT_TRUE(ContrastRatio(textPrimary, surfaceHover) >= 4.5);
   }
+}
+
+SUBORNO_TEST(ThemeContrast, StoredThemeBoundCoversEveryUserFacingTheme) {
+  // Regression: Green (10) was rejected on load by a hard-coded
+  // <= 9 bound in SettingsStore, so the Green theme never applied.
+  for (const auto theme : suborno::engine::kUserFacingThemes) {
+    EXPECT_TRUE(static_cast<std::uint32_t>(theme) <= suborno::engine::kMaxStoredThemeValue);
+    EXPECT_TRUE(suborno::engine::MigrateTheme(theme) == theme);
+  }
+  EXPECT_EQ(suborno::engine::kUserFacingThemes.size(), std::size_t{3});
 }
