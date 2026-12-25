@@ -1,13 +1,46 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Dependabot version updates.
+#
+# GitHub Actions in .github/workflows/ are pinned to full-length commit
+# SHAs (with the release version kept in a trailing comment, e.g.
+# `actions/checkout@<sha> # v7.0.1`). Dependabot understands SHA pins and
+# opens pull requests that move both the SHA and the version comment, so
+# pinning does not freeze the workflows on old action code. Those update
+# PRs are the patch channel for pinned actions and must be reviewed and
+# merged, not left open.
+#
+# There is no "cmake" Dependabot ecosystem; the previous entry with that
+# value was invalid. The C++ dependency manifest in this repository is
+# vcpkg.json (currently with zero dependencies), so the supported
+# "vcpkg" ecosystem is used instead. It keeps the vcpkg baseline in
+# vcpkg-configuration.json current and will pick up any dependency added
+# to vcpkg.json later.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
+    # Wait a week after a release before proposing it, so a bad or
+    # compromised release is usually caught and withdrawn first.
+    # Cooldown applies to version updates, not security updates.
+    cooldown:
+      default-days: 7
+    # One grouped pull request for all action updates instead of one
+    # pull request per action.
+    groups:
+      actions:
+        patterns:
+          - "*"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci(deps)"
 
-  - package-ecosystem: "cmake"
+  - package-ecosystem: "vcpkg"
     directory: "/"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 10
+      interval: "monthly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "build(deps)"

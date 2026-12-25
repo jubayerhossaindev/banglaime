@@ -1,7 +1,8 @@
 // Copyright (C) 2026 Jubayer Hossain
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#pragma once
+#ifndef SUBORNO_CORE_PHONETIC_BORNO_PHONETIC_H
+#define SUBORNO_CORE_PHONETIC_BORNO_PHONETIC_H
 
 #include <string>
 #include <string_view>
@@ -11,8 +12,8 @@
 namespace suborno::engine {
 
 // Borno phonetic layout: converts a Latin key sequence into Bengali
-// Unicode text (UTF-8). The converter is stateless; one instance can be
-// shared freely and Convert may be called concurrently.
+// Unicode text (UTF-8). The converter is stateless; Convert is static
+// and may be called concurrently.
 //
 // When a dictionary is supplied and auto-correct is enabled, a whole
 // input that the dictionary maps to itself is returned unchanged, and
@@ -24,8 +25,10 @@ class BornoPhonetic {
 public:
   BornoPhonetic() = default;
 
-  std::string Convert(std::string_view input, const AutoCorrectDictionary *dict = nullptr,
-                      bool autoCorrectEnabled = true) const;
+  static std::string Convert(std::string_view input, const AutoCorrectDictionary *dict = nullptr,
+                             bool autoCorrectEnabled = true);
 };
 
 } // namespace suborno::engine
+
+#endif // SUBORNO_CORE_PHONETIC_BORNO_PHONETIC_H

@@ -11,11 +11,13 @@
 #include <array>
 #include <bitset>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "Types.h"
 #include "Unicode.h"
 
 namespace suborno::engine {
@@ -43,48 +45,78 @@ struct Binding {
   std::u32string_view text;
 };
 
-constexpr std::array<Binding, 98> kNationalBindings = {{
-    {"\"", U"`"}, {"$", U"৳"},         {"&", U"ঁ"},   {"0", U"০"},  {"1", U"১"},       {"2", U"২"},
-    {"3", U"৩"},  {"4", U"৪"},         {"5", U"৫"},  {"6", U"৬"},  {"7", U"৭"},       {"8", U"৮"},
-    {"9", U"৯"},  {"A", U"\uE001"},    {"B", U"ণ"},  {"C", U"ৈ"},  {"D", U"ী"},       {"E", U"ঢ"},
-    {"F", U"অ"},  {"Ff", U"আ"},        {"G", U"।"},  {"H", U"ভ"},  {"I", U"ঞ"},       {"J", U"খ"},
-    {"K", U"থ"},  {"L", U"ধ"},         {"M", U"শ"},  {"N", U"ষ"},  {"O", U"ঘ"},       {"P", U"ঢ়"},
-    {"Q", U"ং"},  {"R", U"ফ"},         {"S", U"ূ"},   {"SZ", U"্যূ"}, {"Sz", U"্রূ"},      {"T", U"ঠ"},
-    {"U", U"ঝ"},  {"V", U"ল"},         {"W", U"য়"},  {"X", U"ৗ"},  {"Y", U"ছ"},       {"Z", U"্য"},
-    {"\\", U"ৎ"}, {"a", U"ৃ"},          {"b", U"ন"},  {"c", U"ে"},  {"d", U"ি"},       {"e", U"ড"},
-    {"f", U"া"},  {"g", U"্"},          {"g!", U"ঀ"}, {"g#", U"ঽ"}, {"g%", U"ৄ"},       {"g(", U"ৢ"},
-    {"g)", U"৽"}, {"g*", U"ৣ"},         {"g,", U"ৰ"}, {"g-", U"×"}, {"g.", U"ৱ"},      {"gC", U"ঐ"},
-    {"gD", U"ঈ"}, {"gG", U"॥"},        {"gS", U"ঊ"}, {"gX", U"ঔ"}, {"g^", U"ৠ"},      {"g_", U"÷"},
-    {"ga", U"ঋ"}, {"gc", U"এ"},        {"gd", U"ই"}, {"gf", U"আ"}, {"gg", U"্\u200C"}, {"gs", U"উ"},
-    {"gx", U"ো"}, {"g~", U"~\u200C"},  {"h", U"ব"},  {"i", U"হ"},  {"j", U"ক"},       {"k", U"ত"},
-    {"l", U"দ"},  {"m", U"ম"},         {"n", U"স"},  {"o", U"গ"},  {"p", U"ড়"},       {"q", U"ঙ"},
-    {"r", U"প"},  {"s", U"ু"},          {"sZ", U"্যু"}, {"sz", U"্রু"}, {"t", U"ট"},       {"u", U"জ"},
-    {"v", U"র"},  {"vZ", U"র\u200D্য"}, {"w", U"য"},  {"x", U"ও"},  {"y", U"চ"},       {"z", U"্র"},
-    {"|", U"ঃ"},  {"~", U"“"},
-}};
+constexpr auto kNationalBindings = std::to_array<Binding>({
+    {.keys = "\"", .text = U"`"}, {.keys = "$", .text = U"৳"},         {.keys = "&", .text = U"ঁ"},
+    {.keys = "0", .text = U"০"},  {.keys = "1", .text = U"১"},         {.keys = "2", .text = U"২"},
+    {.keys = "3", .text = U"৩"},  {.keys = "4", .text = U"৪"},         {.keys = "5", .text = U"৫"},
+    {.keys = "6", .text = U"৬"},  {.keys = "7", .text = U"৭"},         {.keys = "8", .text = U"৮"},
+    {.keys = "9", .text = U"৯"},  {.keys = "A", .text = U"\uE001"},    {.keys = "B", .text = U"ণ"},
+    {.keys = "C", .text = U"ৈ"},  {.keys = "D", .text = U"ী"},         {.keys = "E", .text = U"ঢ"},
+    {.keys = "F", .text = U"অ"},  {.keys = "Ff", .text = U"আ"},        {.keys = "G", .text = U"।"},
+    {.keys = "H", .text = U"ভ"},  {.keys = "I", .text = U"ঞ"},         {.keys = "J", .text = U"খ"},
+    {.keys = "K", .text = U"থ"},  {.keys = "L", .text = U"ধ"},         {.keys = "M", .text = U"শ"},
+    {.keys = "N", .text = U"ষ"},  {.keys = "O", .text = U"ঘ"},         {.keys = "P", .text = U"ঢ়"},
+    {.keys = "Q", .text = U"ং"},  {.keys = "R", .text = U"ফ"},         {.keys = "S", .text = U"ূ"},
+    {.keys = "SZ", .text = U"্যূ"}, {.keys = "Sz", .text = U"্রূ"},        {.keys = "T", .text = U"ঠ"},
+    {.keys = "U", .text = U"ঝ"},  {.keys = "V", .text = U"ল"},         {.keys = "W", .text = U"য়"},
+    {.keys = "X", .text = U"ৗ"},  {.keys = "Y", .text = U"ছ"},         {.keys = "Z", .text = U"্য"},
+    {.keys = "\\", .text = U"ৎ"}, {.keys = "a", .text = U"ৃ"},          {.keys = "b", .text = U"ন"},
+    {.keys = "c", .text = U"ে"},  {.keys = "d", .text = U"ি"},         {.keys = "e", .text = U"ড"},
+    {.keys = "f", .text = U"া"},  {.keys = "g", .text = U"্"},          {.keys = "g!", .text = U"ঀ"},
+    {.keys = "g#", .text = U"ঽ"}, {.keys = "g%", .text = U"ৄ"},         {.keys = "g(", .text = U"ৢ"},
+    {.keys = "g)", .text = U"৽"}, {.keys = "g*", .text = U"ৣ"},         {.keys = "g,", .text = U"ৰ"},
+    {.keys = "g-", .text = U"×"}, {.keys = "g.", .text = U"ৱ"},        {.keys = "gC", .text = U"ঐ"},
+    {.keys = "gD", .text = U"ঈ"}, {.keys = "gG", .text = U"॥"},        {.keys = "gS", .text = U"ঊ"},
+    {.keys = "gX", .text = U"ঔ"}, {.keys = "g^", .text = U"ৠ"},        {.keys = "g_", .text = U"÷"},
+    {.keys = "ga", .text = U"ঋ"}, {.keys = "gc", .text = U"এ"},        {.keys = "gd", .text = U"ই"},
+    {.keys = "gf", .text = U"আ"}, {.keys = "gg", .text = U"্\u200C"},   {.keys = "gs", .text = U"উ"},
+    {.keys = "gx", .text = U"ো"}, {.keys = "g~", .text = U"~\u200C"},  {.keys = "h", .text = U"ব"},
+    {.keys = "i", .text = U"হ"},  {.keys = "j", .text = U"ক"},         {.keys = "k", .text = U"ত"},
+    {.keys = "l", .text = U"দ"},  {.keys = "m", .text = U"ম"},         {.keys = "n", .text = U"স"},
+    {.keys = "o", .text = U"গ"},  {.keys = "p", .text = U"ড়"},         {.keys = "q", .text = U"ঙ"},
+    {.keys = "r", .text = U"প"},  {.keys = "s", .text = U"ু"},          {.keys = "sZ", .text = U"্যু"},
+    {.keys = "sz", .text = U"্রু"}, {.keys = "t", .text = U"ট"},         {.keys = "u", .text = U"জ"},
+    {.keys = "v", .text = U"র"},  {.keys = "vZ", .text = U"র\u200D্য"}, {.keys = "w", .text = U"য"},
+    {.keys = "x", .text = U"ও"},  {.keys = "y", .text = U"চ"},         {.keys = "z", .text = U"্র"},
+    {.keys = "|", .text = U"ঃ"},  {.keys = "~", .text = U"“"},
+});
 
-constexpr std::array<Binding, 82> kProbhatBindings = {{
-    {"\"", U"”"}, {"$", U"৳"},      {"&", U"ঁ"},   {"/", U"্"},   {"/,", U"ঋ"}, {"/[", U"এ"},
-    {"/a", U"আ"}, {"/e", U"ঈ"},     {"/i", U"ই"}, {"/o", U"ও"}, {"/u", U"উ"}, {"/w", U"ঊ"},
-    {"/{", U"ঐ"}, {"/}", U"ঔ"},     {"0", U"০"},  {"1", U"১"},  {"2", U"২"},  {"3", U"৩"},
-    {"4", U"৪"},  {"5", U"৫"},      {"6", U"৬"},  {"7", U"৭"},  {"8", U"৮"},  {"9", U"৯"},
-    {"A", U"অ"},  {"Aa", U"আ"},     {"B", U"ভ"},  {"C", U"ছ"},  {"D", U"ী"},  {"E", U"ঈ"},
-    {"G", U"ঘ"},  {"H", U"ঃ"},      {"I", U"ই"},  {"J", U"ঝ"},  {"K", U"খ"},  {"L", U"ং"},
-    {"M", U"ঙ"},  {"N", U"ণ"},      {"O", U"ঔ"},  {"P", U"ফ"},  {"Q", U"ধ"},  {"R", U"ড়"},
-    {"S", U"ষ"},  {"T", U"ঠ"},      {"U", U"উ"},  {"V", U"ঋ"},  {"W", U"ঊ"},  {"X", U"ঢ়"},
-    {"Y", U"ঐ"},  {"Z", U"য"},      {"[", U"ে"},  {"]", U"ো"},  {"a", U"া"},  {"b", U"ব"},
-    {"c", U"চ"},  {"d", U"ঢ"},      {"e", U"ী"},  {"f", U"ত"},  {"g", U"গ"},  {"h", U"হ"},
-    {"i", U"ি"},  {"j", U"জ"},      {"k", U"ক"},  {"l", U"ল"},  {"m", U"ম"},  {"n", U"ন"},
-    {"o", U"ও"},  {"p", U"প"},      {"q", U"দ"},  {"r", U"র"},  {"s", U"স"},  {"t", U"ট"},
-    {"u", U"ু"},   {"v", U"আ"},      {"w", U"ূ"},   {"x", U"শ"},  {"y", U"এ"},  {"z", U"য়"},
-    {"{", U"ৈ"},  {"|", U"\uE001"}, {"}", U"ৌ"},  {"~", U"“"},
-}};
+constexpr auto kProbhatBindings = std::to_array<Binding>({
+    {.keys = "\"", .text = U"”"}, {.keys = "$", .text = U"৳"},      {.keys = "&", .text = U"ঁ"},
+    {.keys = "/", .text = U"্"},   {.keys = "/,", .text = U"ঋ"},     {.keys = "/[", .text = U"এ"},
+    {.keys = "/a", .text = U"আ"}, {.keys = "/e", .text = U"ঈ"},     {.keys = "/i", .text = U"ই"},
+    {.keys = "/o", .text = U"ও"}, {.keys = "/u", .text = U"উ"},     {.keys = "/w", .text = U"ঊ"},
+    {.keys = "/{", .text = U"ঐ"}, {.keys = "/}", .text = U"ঔ"},     {.keys = "0", .text = U"০"},
+    {.keys = "1", .text = U"১"},  {.keys = "2", .text = U"২"},      {.keys = "3", .text = U"৩"},
+    {.keys = "4", .text = U"৪"},  {.keys = "5", .text = U"৫"},      {.keys = "6", .text = U"৬"},
+    {.keys = "7", .text = U"৭"},  {.keys = "8", .text = U"৮"},      {.keys = "9", .text = U"৯"},
+    {.keys = "A", .text = U"অ"},  {.keys = "Aa", .text = U"আ"},     {.keys = "B", .text = U"ভ"},
+    {.keys = "C", .text = U"ছ"},  {.keys = "D", .text = U"ী"},      {.keys = "E", .text = U"ঈ"},
+    {.keys = "G", .text = U"ঘ"},  {.keys = "H", .text = U"ঃ"},      {.keys = "I", .text = U"ই"},
+    {.keys = "J", .text = U"ঝ"},  {.keys = "K", .text = U"খ"},      {.keys = "L", .text = U"ং"},
+    {.keys = "M", .text = U"ঙ"},  {.keys = "N", .text = U"ণ"},      {.keys = "O", .text = U"ঔ"},
+    {.keys = "P", .text = U"ফ"},  {.keys = "Q", .text = U"ধ"},      {.keys = "R", .text = U"ড়"},
+    {.keys = "S", .text = U"ষ"},  {.keys = "T", .text = U"ঠ"},      {.keys = "U", .text = U"উ"},
+    {.keys = "V", .text = U"ঋ"},  {.keys = "W", .text = U"ঊ"},      {.keys = "X", .text = U"ঢ়"},
+    {.keys = "Y", .text = U"ঐ"},  {.keys = "Z", .text = U"য"},      {.keys = "[", .text = U"ে"},
+    {.keys = "]", .text = U"ো"},  {.keys = "a", .text = U"া"},      {.keys = "b", .text = U"ব"},
+    {.keys = "c", .text = U"চ"},  {.keys = "d", .text = U"ঢ"},      {.keys = "e", .text = U"ী"},
+    {.keys = "f", .text = U"ত"},  {.keys = "g", .text = U"গ"},      {.keys = "h", .text = U"হ"},
+    {.keys = "i", .text = U"ি"},  {.keys = "j", .text = U"জ"},      {.keys = "k", .text = U"ক"},
+    {.keys = "l", .text = U"ল"},  {.keys = "m", .text = U"ম"},      {.keys = "n", .text = U"ন"},
+    {.keys = "o", .text = U"ও"},  {.keys = "p", .text = U"প"},      {.keys = "q", .text = U"দ"},
+    {.keys = "r", .text = U"র"},  {.keys = "s", .text = U"স"},      {.keys = "t", .text = U"ট"},
+    {.keys = "u", .text = U"ু"},   {.keys = "v", .text = U"আ"},      {.keys = "w", .text = U"ূ"},
+    {.keys = "x", .text = U"শ"},  {.keys = "y", .text = U"এ"},      {.keys = "z", .text = U"য়"},
+    {.keys = "{", .text = U"ৈ"},  {.keys = "|", .text = U"\uE001"}, {.keys = "}", .text = U"ৌ"},
+    {.keys = "~", .text = U"“"},
+});
 
 // A single emitted code point plus the key sequence that produced it. The
 // origin matters: a few passes only fire for glyphs that came from specific
 // keys, not for identical glyphs produced some other way.
 struct Glyph {
-  char32_t codePoint;
+  char32_t codePoint = U'\0';
   std::string_view origin;
 };
 
@@ -93,7 +125,7 @@ using Glyphs = std::vector<Glyph>;
 // Which layout is being converted; the two differ in bindings, in the keys
 // that count as "already a consonant" for the reordering passes, and in one
 // extra sign swap that only National performs.
-enum class Layout { National, Probhat };
+enum class Layout : std::uint8_t { National, Probhat };
 
 // The set of single keys a pass treats specially, as a compile-time bitmask.
 consteval std::bitset<128> KeySet(std::string_view keys) {
@@ -147,12 +179,13 @@ Glyphs DecodeKeys(std::string_view typed, std::span<const Binding> table) {
       }
     }
     if (binding == nullptr) {
-      glyphs.push_back({static_cast<unsigned char>(typed[pos]), typed.substr(pos, 1)});
+      glyphs.push_back(
+          {.codePoint = static_cast<unsigned char>(typed[pos]), .origin = typed.substr(pos, 1)});
       ++pos;
       continue;
     }
     for (const char32_t cp : binding->text) {
-      glyphs.push_back({cp, binding->keys});
+      glyphs.push_back({.codePoint = cp, .origin = binding->keys});
     }
     pos += width;
   }
@@ -211,9 +244,9 @@ Glyphs MovePreBaseKars(const Glyphs &glyphs, Layout layout) {
     const bool typedAsPreBase = IsPreBaseKar(glyph.codePoint) && InSet(preBaseKeys, glyph.origin);
     if (typedAsPreBase && i + 1 < glyphs.size() && glyphs[i + 1].codePoint == kRephPlaceholder &&
         glyphs[i + 1].origin == rephKey) {
-      result.push_back({kRa, glyphs[i + 1].origin});
+      result.push_back({.codePoint = kRa, .origin = glyphs[i + 1].origin});
       result.push_back(glyph);
-      result.push_back({kVirama, glyphs[i + 1].origin});
+      result.push_back({.codePoint = kVirama, .origin = glyphs[i + 1].origin});
       i += 2;
       continue;
     }
@@ -224,7 +257,7 @@ Glyphs MovePreBaseKars(const Glyphs &glyphs, Layout layout) {
                     glyphs.begin() + static_cast<std::ptrdiff_t>(afterCluster));
       const char32_t tail = afterCluster < glyphs.size() ? glyphs[afterCluster].codePoint : U'\0';
       if (glyph.codePoint == kEkar && (tail == kAakar || tail == kOuLengthMark)) {
-        result.push_back({tail == kAakar ? kOkar : kOukar, glyph.origin});
+        result.push_back({.codePoint = tail == kAakar ? kOkar : kOukar, .origin = glyph.origin});
         i = afterCluster + 1;
       } else {
         result.push_back(glyph);
@@ -253,7 +286,8 @@ Glyphs FuseCompositeKars(const Glyphs &glyphs) {
           afterNext > i + 1 && afterNext < glyphs.size() &&
           (glyphs[afterNext].codePoint == kAakar || glyphs[afterNext].codePoint == kOuLengthMark);
       if (clusterBefore || clusterThenTail) {
-        result.push_back({next == kAakar ? kOkar : kOukar, glyphs[i].origin});
+        result.push_back(
+            {.codePoint = next == kAakar ? kOkar : kOukar, .origin = glyphs[i].origin});
         i += 2;
         continue;
       }
@@ -306,16 +340,16 @@ void PlaceRephs(Glyphs &glyphs, std::string_view typed, Layout layout) {
     }
     const std::size_t clusterStart = ClusterStartBefore(glyphs, anchor);
     if (!mayMove || clusterStart == anchor) {
-      glyphs[i] = {kRa, glyphs[i].origin};
+      glyphs[i] = {.codePoint = kRa, .origin = glyphs[i].origin};
       glyphs.insert(glyphs.begin() + static_cast<std::ptrdiff_t>(i + 1),
-                    {kVirama, glyphs[i].origin});
+                    {.codePoint = kVirama, .origin = glyphs[i].origin});
       i += 2;
       continue;
     }
     const std::string_view origin = glyphs[i].origin;
     glyphs.erase(glyphs.begin() + static_cast<std::ptrdiff_t>(i));
     glyphs.insert(glyphs.begin() + static_cast<std::ptrdiff_t>(clusterStart),
-                  {{kRa, origin}, {kVirama, origin}});
+                  {{.codePoint = kRa, .origin = origin}, {.codePoint = kVirama, .origin = origin}});
     i += 2;
   }
 }

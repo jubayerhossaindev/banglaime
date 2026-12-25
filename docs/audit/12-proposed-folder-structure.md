@@ -43,4 +43,3 @@ legacy/
 ## Migration risk
 
 Engine path changes: medium (includes, test fixtures, coverage filter). TSF/app moves: medium-high (resource compiler paths, Windows-only compile/link/COM). Legacy relocation: high and deferred. **No runtime file or registration identifier changes planned.**
-

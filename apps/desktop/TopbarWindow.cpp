@@ -44,6 +44,17 @@ enum TopbarMenuCmd : UINT {
   CMD_CLOSE_EXIT,
 };
 
+// Only these settings change what the Top Bar itself draws. Comparing
+// them lets BroadcastRefreshToWindows skip a second synchronous repaint
+// when the caller already showed and painted the bar before doing the
+// slower registry/broadcast work (the double-click-open path).
+bool SameTopbarVisualState(const suborno::engine::SettingsState &a,
+                           const suborno::engine::SettingsState &b) noexcept {
+  return a.theme == b.theme && a.imeEnabled == b.imeEnabled && a.currentLayout == b.currentLayout &&
+         a.topbarVisible == b.topbarVisible && a.enableIdleDimming == b.enableIdleDimming &&
+         a.idleOpacityPercent == b.idleOpacityPercent && a.idleTimeSeconds == b.idleTimeSeconds;
+}
+
 } // namespace
 
 TopbarWindow::TopbarWindow(HINSTANCE hInst, IAppController *controller)
@@ -57,16 +68,27 @@ bool TopbarWindow::Create() {
   if (hwnd_)
     return true;
 
+  // Load first: WM_ERASEBKGND can arrive as soon as the window exists,
+  // and it paints the selected theme's windowBg. A hardcoded dark class
+  // brush would black-flash the light themes (Cream/Light/Mist/Pearl),
+  // and the old brush was also leaked (never saved or deleted) while
+  // WM_ERASEBKGND returned 1 without painting, so DefWindowProc never
+  // used that brush anyway. No class brush + theme-aware erase is the
+  // documented contract: hbrBackground NULL means the application
+  // erases the background itself.
+  settings_ = suborno::tsf::SettingsStore::Load();
+
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(WNDCLASSEXW);
   wc.style = CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW;
   wc.lpfnWndProc = TopbarWindow::WndProc;
   wc.hInstance = hInst_;
   wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  wc.hbrBackground = nullptr;
   wc.lpszClassName = kTopbarClassName;
-  RegisterClassExW(&wc);
-
-  settings_ = suborno::tsf::SettingsStore::Load();
+  if (RegisterClassExW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+    return false;
+  }
 
   hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
                           kTopbarClassName, L"Suborno Topbar", WS_POPUP, 0, 0, width_, height_,
@@ -77,11 +99,14 @@ bool TopbarWindow::Create() {
   dpi_ = GetDpiForWindow(hwnd_);
   if (dpi_ == 0)
     dpi_ = 96;
-  font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
+  font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Nirmala UI");
   RecalcLayout();
 
   // Position top-center or restore saved position
-  RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  RECT wa{.left = 0,
+          .top = 0,
+          .right = GetSystemMetrics(SM_CXSCREEN),
+          .bottom = GetSystemMetrics(SM_CYSCREEN)};
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
   int x = wa.left + ((wa.right - wa.left - width_) / 2);
   int y = wa.top + draw::DpiScale(6, dpi_);
@@ -89,7 +114,7 @@ bool TopbarWindow::Create() {
     x = settings_.topbarX;
     y = settings_.topbarY;
   }
-  RECT rc{x, y, x + width_, y + height_};
+  RECT rc{.left = x, .top = y, .right = x + width_, .bottom = y + height_};
   draw::ClampRectToMonitorWorkArea(rc);
   SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, width_, height_, SWP_NOACTIVATE);
   draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(12, dpi_));
@@ -100,6 +125,12 @@ bool TopbarWindow::Create() {
 
   if (settings_.topbarVisible) {
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    // Paint synchronously before returning: the caller still has heavy
+    // startup work (indicator, TSF activation) on this UI thread before
+    // the message loop runs, and an unpainted layered window shows as a
+    // blank white rectangle until then (real-PC video: ~2 s white bar
+    // on double-click open).
+    PaintNow();
   }
   return true;
 }
@@ -117,13 +148,26 @@ void TopbarWindow::Destroy() {
   }
 }
 
+void TopbarWindow::PaintNow() {
+  if (!hwnd_ || !IsWindowVisible(hwnd_)) {
+    return;
+  }
+  // Explicit invalidation is required: UpdateWindow only sends WM_PAINT
+  // synchronously when the update region is non-empty. bErase=TRUE makes
+  // BeginPaint send WM_ERASEBKGND first, which fills the theme
+  // background, so even a failed or delayed full paint can never leave
+  // the default white surface on screen.
+  InvalidateRect(hwnd_, nullptr, TRUE);
+  UpdateWindow(hwnd_);
+}
+
 void TopbarWindow::Show(bool visible) {
   if (!hwnd_ && !Create())
     return;
   ShowWindow(hwnd_, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
   if (visible) {
     ResetIdleTimer();
-    InvalidateRect(hwnd_, nullptr, FALSE);
+    PaintNow();
   }
 }
 
@@ -132,14 +176,22 @@ bool TopbarWindow::IsVisible() const noexcept {
 }
 
 void TopbarWindow::UpdateFromSettings(const suborno::engine::SettingsState &st) {
+  const bool visualStateChanged = !SameTopbarVisualState(settings_, st);
   settings_ = st;
-  if (hwnd_) {
-    Show(settings_.topbarVisible);
-    if (!settings_.enableIdleDimming) {
-      SetOpacityPercent(100);
-    }
-    InvalidateRect(hwnd_, nullptr, FALSE);
+  if (!hwnd_) {
+    return;
   }
+  if (!settings_.enableIdleDimming) {
+    SetOpacityPercent(100);
+  }
+  if (!visualStateChanged && IsVisible() == settings_.topbarVisible) {
+    // Already showing exactly this state (double-click path paints
+    // first, then PersistAndSync broadcasts the same settings back).
+    return;
+  }
+  // Show() paints synchronously; the old trailing InvalidateRect left
+  // the new theme/layout queued behind whatever the UI thread did next.
+  Show(settings_.topbarVisible);
 }
 
 void TopbarWindow::RecalcLayout() {
@@ -151,10 +203,10 @@ void TopbarWindow::RecalcLayout() {
   width_ = z0W + z1W + z2W + z3W;
   height_ = h;
 
-  zoneRects_[0] = {2, 2, z0W, h - 2};
-  zoneRects_[1] = {z0W, 2, z0W + z1W, h - 2};
-  zoneRects_[2] = {z0W + z1W, 2, z0W + z1W + z2W, h - 2};
-  zoneRects_[3] = {z0W + z1W + z2W, 2, width_ - 2, h - 2};
+  zoneRects_[0] = {.left = 2, .top = 2, .right = z0W, .bottom = h - 2};
+  zoneRects_[1] = {.left = z0W, .top = 2, .right = z0W + z1W, .bottom = h - 2};
+  zoneRects_[2] = {.left = z0W + z1W, .top = 2, .right = z0W + z1W + z2W, .bottom = h - 2};
+  zoneRects_[3] = {.left = z0W + z1W + z2W, .top = 2, .right = width_ - 2, .bottom = h - 2};
   RefreshTooltips();
 }
 
@@ -177,11 +229,13 @@ void TopbarWindow::OnDpiChanged(UINT newDpi) {
   dpi_ = newDpi;
   if (font_)
     DeleteObject(font_);
-  font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Segoe UI");
+  font_ = draw::CreateUiFont(dpi_, 10, FW_NORMAL, L"Nirmala UI");
   RecalcLayout();
   SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOACTIVATE);
   draw::ApplyRoundedWindowRegion(hwnd_, draw::DpiScale(12, dpi_));
-  InvalidateRect(hwnd_, nullptr, FALSE);
+  // A resize can expose unpainted pixels; repaint now, not whenever the
+  // low-priority WM_PAINT eventually runs.
+  PaintNow();
 }
 
 TopbarWindow::Zone TopbarWindow::HitTest(POINT pt) const noexcept {
@@ -246,7 +300,7 @@ void TopbarWindow::HandleZoneClick(Zone z) {
 
     RECT r = zoneRects_[1];
     MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT *>(&r), 2);
-    POINT anchor{r.left, r.bottom + draw::DpiScale(4, dpi_)};
+    POINT anchor{.x = r.left, .y = r.bottom + draw::DpiScale(4, dpi_)};
 
     const bool isNat = (settings_.currentLayout == LayoutId::National);
     const bool isProb = (settings_.currentLayout == LayoutId::Probhat);
@@ -320,7 +374,7 @@ void TopbarWindow::HandleZoneClick(Zone z) {
   if (z == Zone::Wrench) {
     RECT r = zoneRects_[2];
     MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT *>(&r), 2);
-    POINT anchor{r.left - draw::DpiScale(4, dpi_), r.bottom + draw::DpiScale(4, dpi_)};
+    POINT anchor{.x = r.left - draw::DpiScale(4, dpi_), .y = r.bottom + draw::DpiScale(4, dpi_)};
 
     std::vector<ThemedMenuItem> themeItems;
     for (int i = 0; i <= static_cast<int>(suborno::engine::ThemeId::Silk); ++i) {
@@ -402,7 +456,7 @@ void TopbarWindow::HandleZoneClick(Zone z) {
   if (z == Zone::Close) {
     RECT r = zoneRects_[0];
     MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT *>(&r), 2);
-    POINT anchor{r.left, r.bottom + draw::DpiScale(4, dpi_)};
+    POINT anchor{.x = r.left, .y = r.bottom + draw::DpiScale(4, dpi_)};
 
     std::vector<ThemedMenuItem> items{
         ThemedMenuItem::Action(CMD_CLOSE_TRAY, L"Switch to Tray"),
@@ -489,6 +543,12 @@ void TopbarWindow::OnPaint(HWND hwnd) {
     HDC hdc = bp.Dc();
     const auto &pal = suborno::tsf::GetThemePalette(settings_.theme);
 
+    // Fill the whole client area first: the off-screen bitmap starts
+    // undefined, and FillRoundRect alone leaves the corner pixels to
+    // whatever the bitmap contained. The window region clips the
+    // corners, but no pixel inside the bar may ever be white/undefined.
+    SetDCBrushColor(hdc, pal.windowBg);
+    FillRect(hdc, &rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     draw::FillRoundRect(hdc, rc, draw::DpiScale(12, dpi_), pal.windowBg, pal.border, 1);
 
     // Zone hover highlight; while the mouse button is held on a zone
@@ -499,7 +559,8 @@ void TopbarWindow::OnPaint(HWND hwnd) {
     if (pressedZone != Zone::None || hoverZone_ != Zone::None) {
       const Zone shown = pressedZone != Zone::None ? pressedZone : hoverZone_;
       const RECT &hr = zoneRects_[static_cast<int>(shown)];
-      RECT inner{hr.left + 2, hr.top + 2, hr.right - 2, hr.bottom - 2};
+      RECT inner{
+          .left = hr.left + 2, .top = hr.top + 2, .right = hr.right - 2, .bottom = hr.bottom - 2};
       const COLORREF bg = pressedZone != Zone::None ? pal.surfaceActive : pal.surfaceHover;
       draw::FillRoundRect(hdc, inner, draw::DpiScale(8, dpi_), bg, bg, 0);
     }
@@ -524,13 +585,15 @@ void TopbarWindow::OnPaint(HWND hwnd) {
     InflateRect(&shieldRc, -draw::DpiScale(8, dpi_), -draw::DpiScale(6, dpi_));
     draw::DrawShieldBornoBadge(hdc, shieldRc, pal.accent, settings_.imeEnabled);
 
-    // Zone 1: Mode or layout name
+    // Zone 1: Mode or layout name. Mode off shows only "English"
+    // (user decision 2026-12-24: no Bangla-off text in the Top Bar);
+    // the red colour keeps the off state unmistakable.
     const std::wstring label =
         settings_.imeEnabled
             ? draw::Utf8ToWide(suborno::engine::LayoutShortName(settings_.currentLayout))
             : L"English";
     SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, pal.textPrimary);
+    SetTextColor(hdc, settings_.imeEnabled ? pal.textPrimary : RGB(200, 40, 40));
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, font_));
     DrawTextW(hdc, label.c_str(), -1, &zoneRects_[1],
               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -572,10 +635,22 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
         return {};
       }
       std::vector<AccessibilityElement> elements{
-          {1, L"Toggle Bangla input mode", self->zoneRects_[0], UIA_ButtonControlTypeId},
-          {2, L"Select keyboard layout", self->zoneRects_[1], UIA_ButtonControlTypeId},
-          {3, L"Open tools menu", self->zoneRects_[2], UIA_ButtonControlTypeId},
-          {4, L"Open exit menu", self->zoneRects_[3], UIA_ButtonControlTypeId},
+          {.id = 1,
+           .name = L"Toggle Bangla input mode",
+           .bounds = self->zoneRects_[0],
+           .controlType = UIA_ButtonControlTypeId},
+          {.id = 2,
+           .name = L"Select keyboard layout",
+           .bounds = self->zoneRects_[1],
+           .controlType = UIA_ButtonControlTypeId},
+          {.id = 3,
+           .name = L"Open tools menu",
+           .bounds = self->zoneRects_[2],
+           .controlType = UIA_ButtonControlTypeId},
+          {.id = 4,
+           .name = L"Open exit menu",
+           .bounds = self->zoneRects_[3],
+           .controlType = UIA_ButtonControlTypeId},
       };
       for (auto &element : elements) {
         element.keyboardFocusable = true;
@@ -593,8 +668,22 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
   switch (msg) {
   case WM_MOUSEACTIVATE:
     return MA_NOACTIVATE;
-  case WM_ERASEBKGND:
-    return 1;
+  case WM_ERASEBKGND: {
+    // Actually erase, in the selected theme. Returning nonzero without
+    // painting (the old code) tells Windows the background is done
+    // while the surface stays default white until WM_PAINT runs --
+    // exactly the white bar in the real-PC video. DC_BRUSH with
+    // SetDCBrushColor needs no allocated brush, so nothing can leak.
+    const HDC hdc = reinterpret_cast<HDC>(wParam);
+    if (!hdc) {
+      return 0;
+    }
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    const auto &pal = suborno::tsf::GetThemePalette(self->settings_.theme);
+    SetDCBrushColor(hdc, pal.windowBg);
+    return FillRect(hdc, &rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH))) != 0 ? 1 : 0;
+  }
   case WM_DPICHANGED:
     self->OnDpiChanged(HIWORD(wParam));
     return 0;
@@ -615,21 +704,25 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
         }
       }
       if (self->movedDuringDrag_) {
-        RECT rc{self->dragStartWin_.x + dx, self->dragStartWin_.y + dy,
-                self->dragStartWin_.x + dx + self->width_,
-                self->dragStartWin_.y + dy + self->height_};
+        RECT rc{.left = self->dragStartWin_.x + dx,
+                .top = self->dragStartWin_.y + dy,
+                .right = self->dragStartWin_.x + dx + self->width_,
+                .bottom = self->dragStartWin_.y + dy + self->height_};
         draw::ClampRectToMonitorWorkArea(rc);
         SetWindowPos(hwnd, HWND_TOPMOST, rc.left, rc.top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
       }
       return 0;
     }
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     const Zone z = self->HitTest(pt);
     if (z != self->hoverZone_) {
       self->hoverZone_ = z;
       InvalidateRect(hwnd, nullptr, FALSE);
     }
-    TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+    TRACKMOUSEEVENT tme{.cbSize = sizeof(TRACKMOUSEEVENT),
+                        .dwFlags = TME_LEAVE,
+                        .hwndTrack = hwnd,
+                        .dwHoverTime = 0};
     TrackMouseEvent(&tme);
     return 0;
   }
@@ -641,7 +734,7 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
     return 0;
   case WM_LBUTTONDOWN: {
     self->ResetIdleTimer();
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     self->downZone_ = self->HitTest(pt);
     InvalidateRect(hwnd, nullptr, FALSE);
     self->dragging_ = true;
@@ -649,7 +742,7 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
     GetCursorPos(&self->dragStartCursor_);
     RECT rc{};
     GetWindowRect(hwnd, &rc);
-    self->dragStartWin_ = {rc.left, rc.top};
+    self->dragStartWin_ = {.x = rc.left, .y = rc.top};
     SetCapture(hwnd);
     return 0;
   }
@@ -672,7 +765,7 @@ LRESULT CALLBACK TopbarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
         return 0;
       }
     }
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     const Zone upZ = self->HitTest(pt);
     if (upZ != Zone::None && upZ == self->downZone_) {
       // Mirror the click in the virtual focus model without taking

@@ -19,7 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <cstring>
+#include <limits>
 #include <vector>
 
 namespace suborno::app {
@@ -259,13 +259,16 @@ void SyncTypeWindow::CopyIpToClipboard() {
 
   bool transferredOwnership = false;
   HGLOBAL clipboardMemory = nullptr;
-  if (EmptyClipboard()) {
+  // The guard keeps (size + 1) * sizeof(wchar_t) from wrapping size_t, so
+  // the allocation below is exactly large enough for the string plus its
+  // terminating null, which c_str() guarantees is present.
+  if (EmptyClipboard() && localIp_.size() < std::numeric_limits<size_t>::max() / sizeof(wchar_t)) {
     const size_t bytes = (localIp_.size() + 1U) * sizeof(wchar_t);
     clipboardMemory = GlobalAlloc(GMEM_MOVEABLE, bytes);
     if (clipboardMemory) {
       void *destination = GlobalLock(clipboardMemory);
       if (destination) {
-        std::memcpy(destination, localIp_.c_str(), bytes);
+        std::copy_n(localIp_.c_str(), localIp_.size() + 1U, static_cast<wchar_t *>(destination));
         // A zero return is the normal fully-unlocked state. The allocation
         // remains ours until SetClipboardData successfully transfers ownership.
         GlobalUnlock(clipboardMemory);
@@ -314,7 +317,10 @@ void SyncTypeWindow::Show(suborno::engine::ThemeId theme) {
     height_ = draw::DpiScale(410, dpi_);
     RebuildFonts();
 
-    RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    RECT wa{.left = 0,
+            .top = 0,
+            .right = GetSystemMetrics(SM_CXSCREEN),
+            .bottom = GetSystemMetrics(SM_CYSCREEN)};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     const int x = wa.left + ((wa.right - wa.left - width_) / 2);
     const int y = wa.top + ((wa.bottom - wa.top - height_) / 2);
@@ -323,8 +329,11 @@ void SyncTypeWindow::Show(suborno::engine::ThemeId theme) {
   }
 
   auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
-  rcClose_ = {width_ - s(38), s(4), width_ - s(6), s(36)};
-  rcCopyBtn_ = {width_ / 2 - s(56), height_ - s(46), width_ / 2 + s(56), height_ - s(16)};
+  rcClose_ = {.left = width_ - s(38), .top = s(4), .right = width_ - s(6), .bottom = s(36)};
+  rcCopyBtn_ = {.left = width_ / 2 - s(56),
+                .top = height_ - s(46),
+                .right = width_ / 2 + s(56),
+                .bottom = height_ - s(16)};
 
   pressedId_ = 0;
   focusId_ = localIp_.empty() ? 1 : 2;
@@ -418,13 +427,13 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
     draw::FillRoundRect(hdc, rc, s(10), pal.windowBg, pal.border, 1);
 
     // Titlebar + blue shield icon matching Screenshot 21
-    RECT shieldRc{s(14), s(9), s(34), s(31)};
+    RECT shieldRc{.left = s(14), .top = s(9), .right = s(34), .bottom = s(31)};
     draw::DrawShieldBornoBadge(hdc, shieldRc, pal.accent, true);
 
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, pal.textPrimary);
     HFONT oldF = static_cast<HFONT>(SelectObject(hdc, fontTitle_));
-    RECT titleRc{s(42), s(6), width_ - s(44), s(34)};
+    RECT titleRc{.left = s(42), .top = s(6), .right = width_ - s(44), .bottom = s(34)};
     DrawTextW(hdc, L"Suborno SyncType - Voice Typing", -1, &titleRc,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
@@ -440,14 +449,14 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
 
     // Header instruction lines matching Screenshot 21
     SelectObject(hdc, fontBody_);
-    RECT r1{s(20), s(52), width_ - s(20), s(98)};
+    RECT r1{.left = s(20), .top = s(52), .right = width_ - s(20), .bottom = s(98)};
     DrawTextW(hdc,
               offline ? L"No local network connection.\nConnect to Wi-Fi or LAN, then reopen:"
                       : L"Open Suborno SyncType and scan QR\nor enter IP:",
               -1, &r1, DT_CENTER | DT_NOPREFIX);
 
     SelectObject(hdc, fontIp_);
-    RECT rIp{s(20), s(98), width_ - s(20), s(126)};
+    RECT rIp{.left = s(20), .top = s(98), .right = width_ - s(20), .bottom = s(126)};
     DrawTextW(hdc, offline ? L"Offline" : localIp_.c_str(), -1, &rIp,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
@@ -455,7 +464,7 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
     const int qrBoxSz = s(203); // 29 * 7 at 96 DPI
     const int qrX = (width_ - qrBoxSz) / 2;
     const int qrY = s(138);
-    RECT qrBg{qrX, qrY, qrX + qrBoxSz, qrY + qrBoxSz};
+    RECT qrBg{.left = qrX, .top = qrY, .right = qrX + qrBoxSz, .bottom = qrY + qrBoxSz};
     HBRUSH whiteBr = CreateSolidBrush(RGB(255, 255, 255));
     FillRect(hdc, &qrBg, whiteBr);
     DeleteObject(whiteBr);
@@ -479,12 +488,10 @@ void SyncTypeWindow::OnPaint(HWND hwnd) {
     for (int y = 0; y < QrVersion2Encoder::kSize; ++y) {
       for (int x = 0; x < QrVersion2Encoder::kSize; ++x) {
         if (modules[static_cast<size_t>(y * QrVersion2Encoder::kSize + x)] != 0) {
-          RECT mr{
-              gridOffsetX + (x + 2) * cellPx,
-              gridOffsetY + (y + 2) * cellPx,
-              gridOffsetX + (x + 3) * cellPx,
-              gridOffsetY + (y + 3) * cellPx,
-          };
+          RECT mr{.left = gridOffsetX + (x + 2) * cellPx,
+                  .top = gridOffsetY + (y + 2) * cellPx,
+                  .right = gridOffsetX + (x + 3) * cellPx,
+                  .bottom = gridOffsetY + (y + 3) * cellPx};
           FillRect(hdc, &mr, blackBr);
         }
       }
@@ -556,21 +563,30 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
                                   : self->copyFailedFeedback_ ? L"Copy failed"
                                                               : L"Copy IP address ready";
       std::vector<AccessibilityElement> elements{
-          {1, L"Close SyncType", self->rcClose_, UIA_ButtonControlTypeId},
-          {2, L"Copy local IP address", self->rcCopyBtn_, UIA_ButtonControlTypeId},
-          {3,
-           offline ? std::wstring{L"No local IP address, device is offline"}
-                   : L"Local IP address " + self->localIp_,
-           {s(20), s(98), self->width_ - s(20), s(126)},
-           UIA_TextControlTypeId,
-           true,
-           false},
-          {4,
-           status,
-           {s(20), self->height_ - s(74), self->width_ - s(20), self->height_ - s(50)},
-           UIA_TextControlTypeId,
-           true,
-           false},
+          {.id = 1,
+           .name = L"Close SyncType",
+           .bounds = self->rcClose_,
+           .controlType = UIA_ButtonControlTypeId},
+          {.id = 2,
+           .name = L"Copy local IP address",
+           .bounds = self->rcCopyBtn_,
+           .controlType = UIA_ButtonControlTypeId},
+          {.id = 3,
+           .name = offline ? std::wstring{L"No local IP address, device is offline"}
+                           : L"Local IP address " + self->localIp_,
+           .bounds = {.left = s(20), .top = s(98), .right = self->width_ - s(20), .bottom = s(126)},
+           .controlType = UIA_TextControlTypeId,
+           .enabled = true,
+           .invoke = false},
+          {.id = 4,
+           .name = status,
+           .bounds = {.left = s(20),
+                      .top = self->height_ - s(74),
+                      .right = self->width_ - s(20),
+                      .bottom = self->height_ - s(50)},
+           .controlType = UIA_TextControlTypeId,
+           .enabled = true,
+           .invoke = false},
       };
       // Both buttons are really in the window's Tab order (BUG-008);
       // the text elements are not focusable.
@@ -599,9 +615,12 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
       self->height_ = draw::DpiScale(410, self->dpi_);
       self->RebuildFonts();
       auto s = [self](int px) { return draw::DpiScale(px, self->dpi_); };
-      self->rcClose_ = {self->width_ - s(38), s(4), self->width_ - s(6), s(36)};
-      self->rcCopyBtn_ = {self->width_ / 2 - s(56), self->height_ - s(46), self->width_ / 2 + s(56),
-                          self->height_ - s(16)};
+      self->rcClose_ = {
+          .left = self->width_ - s(38), .top = s(4), .right = self->width_ - s(6), .bottom = s(36)};
+      self->rcCopyBtn_ = {.left = self->width_ / 2 - s(56),
+                          .top = self->height_ - s(46),
+                          .right = self->width_ / 2 + s(56),
+                          .bottom = self->height_ - s(16)};
       const auto *suggested = reinterpret_cast<const RECT *>(lParam);
       if (suggested) {
         SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, self->width_, self->height_,
@@ -624,7 +643,7 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
                    SWP_NOSIZE | SWP_NOZORDER);
       return 0;
     }
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     int nh = 0;
     if (PtInRect(&self->rcClose_, pt))
       nh = 1;
@@ -634,7 +653,10 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
       self->hoverId_ = nh;
       InvalidateRect(hwnd, nullptr, FALSE);
     }
-    TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+    TRACKMOUSEEVENT tme{.cbSize = sizeof(TRACKMOUSEEVENT),
+                        .dwFlags = TME_LEAVE,
+                        .hwndTrack = hwnd,
+                        .dwHoverTime = 0};
     TrackMouseEvent(&tme);
     return 0;
   }
@@ -646,7 +668,7 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     }
     return 0;
   case WM_LBUTTONDOWN: {
-    POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    POINT pt{.x = static_cast<short>(LOWORD(lParam)), .y = static_cast<short>(HIWORD(lParam))};
     if (PtInRect(&self->rcClose_, pt)) {
       self->pressedId_ = 1;
       SetFocus(hwnd);
@@ -668,7 +690,7 @@ LRESULT CALLBACK SyncTypeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
       GetCursorPos(&self->dragStartCursor_);
       RECT wr{};
       GetWindowRect(hwnd, &wr);
-      self->dragStartWin_ = {wr.left, wr.top};
+      self->dragStartWin_ = {.x = wr.left, .y = wr.top};
       SetCapture(hwnd);
     }
     return 0;

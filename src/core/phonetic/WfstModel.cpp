@@ -3,21 +3,27 @@
 
 #include "WfstModel.h"
 
+#include "SuggestionEngine.h"
 #include "Unicode.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <map>
+#include <span>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace suborno::engine {
 namespace {
 
 constexpr std::size_t kMaxTrainingPairs = 2000000;
-const std::string kBos = "\x01BOS";
-const std::string kEos = "\x01EOS";
+constexpr std::string_view kBos = "\x01BOS";
+constexpr std::string_view kEos = "\x01EOS";
 
 bool NormalizeRoman(std::string_view input, std::string &output) {
   if (input.empty() || input.size() > 64) {
@@ -29,7 +35,7 @@ bool NormalizeRoman(std::string_view input, std::string &output) {
     if (c >= 'A' && c <= 'Z') {
       c = static_cast<char>(c - 'A' + 'a');
     }
-    if (!((c >= 'a' && c <= 'z') || c == '\'' || c == '-')) {
+    if ((c < 'a' || c > 'z') && c != '\'' && c != '-') {
       return false;
     }
     output.push_back(c);
@@ -38,7 +44,7 @@ bool NormalizeRoman(std::string_view input, std::string &output) {
 }
 
 bool StartsWith(std::string_view text, std::string_view prefix) {
-  return text.size() >= prefix.size() && text.substr(0, prefix.size()) == prefix;
+  return text.starts_with(prefix);
 }
 
 // Expected Bangla onsets for common Roman chunks. This is general
@@ -126,7 +132,8 @@ std::vector<JointToken> Align(std::string_view roman, const std::vector<std::str
         const double total = cost[i][j] + stepCost;
         if (total < cost[nextI][nextJ] - 1e-9) {
           cost[nextI][nextJ] = total;
-          back[nextI][nextJ] = Step{i, j, romanLength, emits};
+          back[nextI][nextJ] =
+              Step{.fromI = i, .fromJ = j, .romanLength = romanLength, .emits = emits};
         }
       };
       if (j < m) {
@@ -156,7 +163,7 @@ std::vector<JointToken> Align(std::string_view roman, const std::vector<std::str
     i = step.fromI;
     j = step.fromJ;
   }
-  std::reverse(tokens.begin(), tokens.end());
+  std::ranges::reverse(tokens);
   return tokens;
 }
 
@@ -190,7 +197,7 @@ bool JointSequenceModel::Train(std::span<const TransliterationPair> pairs) {
       return false;
     }
     const std::vector<JointToken> tokens = Align(roman, clusters);
-    std::string previous = kBos;
+    std::string previous{kBos};
     for (const JointToken &token : tokens) {
       const std::string key = TokenKey(token);
       if (!tokenIndex.contains(key)) {
@@ -202,8 +209,8 @@ bool JointSequenceModel::Train(std::span<const TransliterationPair> pairs) {
       totalTokens += pair.count;
       previous = key;
     }
-    bigramCounts[previous][kEos] += pair.count;
-    unigramCounts[kEos] += pair.count;
+    bigramCounts[previous][std::string(kEos)] += pair.count;
+    unigramCounts[std::string(kEos)] += pair.count;
     totalTokens += pair.count;
   }
 
@@ -235,12 +242,12 @@ bool JointSequenceModel::Train(std::span<const TransliterationPair> pairs) {
     arc.weight = -std::log(unigramProbability(key));
     transducer.AddArc(std::move(arc));
   }
-  transducer.SetFinal(1, -std::log(unigramProbability(kEos)));
+  transducer.SetFinal(1, -std::log(unigramProbability(std::string(kEos))));
 
   // Bigram arcs with Witten-Bell smoothing: seen successors share
   // count/(total+distinct); the remaining distinct/(total+distinct)
   // mass is the epsilon backoff arc to the unigram state.
-  std::vector<std::string> contexts{kBos};
+  std::vector<std::string> contexts{std::string(kBos)};
   for (const JointToken &token : vocabulary) {
     contexts.push_back(TokenKey(token));
   }
@@ -254,7 +261,7 @@ bool JointSequenceModel::Train(std::span<const TransliterationPair> pairs) {
       (void)successor;
       total += count;
     }
-    const double distinct = static_cast<double>(countsIt->second.size());
+    const auto distinct = static_cast<double>(countsIt->second.size());
     const int state = contextState(context);
     for (const auto &[successor, count] : countsIt->second) {
       const double probability = count / (total + distinct);

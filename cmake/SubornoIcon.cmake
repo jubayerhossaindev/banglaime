@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
 # The origami স app icon is generated at build time from embedded PNG
 # renders of resources/icons/suborno.svg (text-only repository tooling
 # cannot commit the binary .ico). The desktop app (tray/window), the TSF
@@ -9,16 +10,18 @@
 if(NOT TARGET SubornoIcon)
   add_custom_command(
     OUTPUT "${CMAKE_BINARY_DIR}/generated/suborno.ico"
-    COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass
-            -File "${CMAKE_SOURCE_DIR}/scripts/windows/generate_suborno_icon.ps1"
-            -OutputPath "${CMAKE_BINARY_DIR}/generated/suborno.ico"
+    COMMAND
+      powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+      "${CMAKE_SOURCE_DIR}/scripts/windows/generate_suborno_icon.ps1" -OutputPath
+      "${CMAKE_BINARY_DIR}/generated/suborno.ico"
     DEPENDS "${CMAKE_SOURCE_DIR}/scripts/windows/generate_suborno_icon.ps1"
             "${CMAKE_SOURCE_DIR}/resources/icons/suborno.svg"
     COMMENT "Generating Suborno origami icon"
-    VERBATIM
-  )
-  add_custom_target(SubornoIcon
-    DEPENDS "${CMAKE_BINARY_DIR}/generated/suborno.ico")
+    VERBATIM)
+  add_custom_target(
+    SubornoIcon
+    DEPENDS "${CMAKE_BINARY_DIR}/generated/suborno.ico"
+    COMMENT "Generating Suborno origami icon")
 endif()
 
 set(SUBORNO_ICON_PATH "${CMAKE_BINARY_DIR}/generated/suborno.ico")

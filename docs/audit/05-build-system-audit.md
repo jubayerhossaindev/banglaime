@@ -7,8 +7,8 @@
 - Root [CMakeLists.txt](../../CMakeLists.txt): C++23 engine, tests, Windows TSF DLL ও Win32 host; target-based, static CRT policy, optional ASan/UBSan ও coverage.
 - [CMakePresets.json](../../CMakePresets.json): Windows Ninja Debug/Release, Linux Makefiles Release; CI আবার আলাদা Ninja command চালায়।
 - `tests/CMakeLists.txt`: আলাদা standalone project—root CTest-এ অন্তর্ভুক্ত নয়।
-- [legacy native TSF `.vcxproj`](../../BornoTSF.vcxproj) / `.slnx`: legacy native TSF, source list ও Boost include root; CMake source set নয়।
-- [legacy managed UI `.vbproj`](../../BornoLite.vbproj) / `.sln`: legacy .NET Framework 4.5.2 app; native solution reference নেই।
+- legacy native TSF `BornoTSF.vcxproj` / `.slnx`: audit snapshot-এর legacy native TSF, source list ও Boost include root; CMake source set নয়। এই ফাইল বর্তমান tree-তে নেই, তাই লিংক দেওয়া হয়নি।
+- legacy managed UI `BornoLite.vbproj` / `.sln`: audit snapshot-এর legacy .NET Framework 4.5.2 app; native solution reference নেই। এই ফাইল বর্তমান tree-তে নেই, তাই লিংক দেওয়া হয়নি।
 - `.bat` scripts CMake/VS environment ও Inno Setup package চালায়।
 
 ## Findings
@@ -23,4 +23,3 @@
 ## Proposed
 
 CMake 3.25 baseline (preset schema-aligned), root presets configure/build/test, Ninja everywhere, `BUILD_TESTING` standard, CMake targets directory-local. `cmake --workflow` optional. Managed app থাকলে Windows CI-তে explicit `dotnet build/test`; CMake থেকে VB source compile নয়।
-

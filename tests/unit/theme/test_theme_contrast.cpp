@@ -3,11 +3,14 @@
 
 #include "test_framework.h"
 
+#include <array>
 #include <charconv>
 #include <cmath>
+#include <cstddef>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 // Accent contrast guard: accentText on accent must meet WCAG AA for
@@ -31,8 +34,8 @@ double LinearChannel(int value) {
 }
 
 double RelativeLuminance(const Rgb &rgb) {
-  return 0.2126 * LinearChannel(rgb.r) + 0.7152 * LinearChannel(rgb.g) +
-         0.0722 * LinearChannel(rgb.b);
+  return (0.2126 * LinearChannel(rgb.r)) + (0.7152 * LinearChannel(rgb.g)) +
+         (0.0722 * LinearChannel(rgb.b));
 }
 
 double ContrastRatio(const Rgb &a, const Rgb &b) {
@@ -61,21 +64,21 @@ std::string ReadThemeHeader() {
 std::vector<std::vector<Rgb>> ParsePalettes(const std::string &text) {
   std::vector<std::vector<Rgb>> palettes;
   const std::string marker = "static constexpr ThemePalette k";
-  size_t pos = 0;
+  std::size_t pos = 0;
   while ((pos = text.find(marker, pos)) != std::string::npos) {
-    const size_t open = text.find('{', pos);
-    const size_t close = text.find("};", open);
+    const std::size_t open = text.find('{', pos);
+    const std::size_t close = text.find("};", open);
     EXPECT_TRUE(open != std::string::npos && close != std::string::npos);
     const std::string body = text.substr(open, close - open);
     std::vector<Rgb> colors;
-    size_t rgbPos = 0;
+    std::size_t rgbPos = 0;
     while ((rgbPos = body.find("RGB(", rgbPos)) != std::string::npos) {
       // Manual parse: std::sscanf is deprecated by the MSVC CRT
       // (C4996), which /WX turns into a Windows build failure.
       const char *cursor = body.c_str() + rgbPos + 4;
       const char *const end = body.c_str() + body.size();
-      int channels[3] = {0, 0, 0};
-      for (int i = 0; i < 3; ++i) {
+      std::array<int, 3> channels{0, 0, 0};
+      for (std::size_t i = 0; i < channels.size(); ++i) {
         while (cursor < end && *cursor == ' ') {
           ++cursor;
         }
@@ -88,7 +91,7 @@ std::vector<std::vector<Rgb>> ParsePalettes(const std::string &text) {
         EXPECT_TRUE(cursor < end && *cursor == (i < 2 ? ',' : ')'));
         ++cursor;
       }
-      colors.push_back({channels[0], channels[1], channels[2]});
+      colors.push_back({.r = channels[0], .g = channels[1], .b = channels[2]});
       rgbPos += 4;
     }
     palettes.push_back(colors);

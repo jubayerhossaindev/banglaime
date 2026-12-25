@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
 
-#pragma once
+#ifndef SUBORNO_PLATFORM_WINDOWS_COM_COM_PTR_H
+#define SUBORNO_PLATFORM_WINDOWS_COM_COM_PTR_H
 
 #include <cstddef>
 #include <cstdint>
@@ -46,7 +47,7 @@ public:
   using Interface = T;
 
   ComPtr() noexcept = default;
-  ComPtr(std::nullptr_t) noexcept {}
+  explicit ComPtr(std::nullptr_t) noexcept {}
 
   // Borrowed pointer: AddRefs.
   explicit ComPtr(T *ptr) noexcept : ptr_(ptr) {
@@ -59,7 +60,7 @@ public:
 
   template <typename U>
     requires std::is_convertible_v<U *, T *>
-  ComPtr(const ComPtr<U> &other) noexcept : ptr_(other.get()) {
+  explicit ComPtr(const ComPtr<U> &other) noexcept : ptr_(other.get()) {
     AddRefIfNeeded();
   }
 
@@ -67,7 +68,7 @@ public:
 
   template <typename U>
     requires std::is_convertible_v<U *, T *>
-  ComPtr(ComPtr<U> &&other) noexcept : ptr_(other.detach()) {}
+  explicit ComPtr(ComPtr<U> &&other) noexcept : ptr_(std::move(other).detach()) {}
 
   ~ComPtr() {
     ReleaseIfNeeded();
@@ -104,7 +105,7 @@ public:
     requires std::is_convertible_v<U *, T *>
   ComPtr &operator=(ComPtr<U> &&other) noexcept {
     reset();
-    ptr_ = other.detach();
+    ptr_ = std::move(other).detach();
     return *this;
   }
 
@@ -120,7 +121,7 @@ public:
     return result;
   }
 
-  T *get() const noexcept {
+  [[nodiscard]] T *get() const noexcept {
     return ptr_;
   }
 
@@ -170,9 +171,7 @@ public:
 
   // Hands the owned reference to the caller without Releasing it.
   T *detach() noexcept {
-    T *ptr = ptr_;
-    ptr_ = nullptr;
-    return ptr;
+    return std::exchange(ptr_, nullptr);
   }
 
   // Out-parameter access: Releases the current pointer first, so the callee
@@ -196,10 +195,10 @@ public:
   auto QueryInterface(const Iid &iid, ComPtr<U> &out) const noexcept
       -> decltype(std::declval<T &>().QueryInterface(iid, std::declval<void **>())) {
     using Result = decltype(std::declval<T &>().QueryInterface(iid, std::declval<void **>()));
-    ComPtr keepAlive(*this);
+    const ComPtr keepAlive(*this);
     out.reset();
     if (keepAlive.ptr_ == nullptr) {
-      return static_cast<Result>(static_cast<std::int32_t>(0x80004003u)); // E_POINTER
+      return static_cast<Result>(static_cast<std::int32_t>(0x80004003U)); // E_POINTER
     }
     U *raw = nullptr;
     const Result result = keepAlive.ptr_->QueryInterface(iid, reinterpret_cast<void **>(&raw));
@@ -272,3 +271,5 @@ template <typename T> bool operator!=(std::nullptr_t, const ComPtr<T> &ptr) noex
 }
 
 } // namespace suborno::com
+
+#endif // SUBORNO_PLATFORM_WINDOWS_COM_COM_PTR_H

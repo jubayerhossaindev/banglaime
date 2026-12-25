@@ -2,7 +2,7 @@
 
 Suborno IME supports five Bangla keyboard layouts with a unified global toggle shortcut (`Ctrl+Alt+B`).
 
-Select the active layout from the Suborno Top Bar. When the Top Bar is hidden, right-click the Suborno tray icon and choose a layout from **Keyboard Layout**. All five layouts run on Suborno's single TSF profile (`...E501`) under the existing English (US) TSF language (`0x0409`); the chosen layout is stored as `CurrentLayout` under `HKCU\Software\Suborno`. You do not need to use `Win + Space` to switch between Suborno layouts. The Windows language bar / input indicator is **Hidden by default** (`HKCU\Software\Microsoft\CTF\LangBar` `ShowStatus=3`), so no extra `ENG` indicator competes with the Suborno Top Bar. The previous Windows language-bar value is saved and restored on uninstall; the indicator can be brought back any time from Suborno Settings or Windows Settings > Time & language > Typing > Advanced keyboard settings > Language bar options. If Windows per-app input ("Let me use a different input method for each app window") is enabled, a newly focused app would otherwise start on the default input method; when Bangla mode is on, Suborno activates its single profile in the app that comes to the foreground, with the layout taken from the registry, so Bangla typing follows the user without re-selecting a layout per app.
+Select the active layout from the Suborno Top Bar. When the Top Bar is hidden, right-click the Suborno tray icon and choose a layout from **Keyboard Layout**. All five layouts run on Suborno's single TSF profile (`...E501`) under the Bangla (Bangladesh) TSF language (`0x0845`); the chosen layout is stored as `CurrentLayout` under `HKCU\Software\Suborno`. You do not need to use `Win + Space` to switch between Suborno layouts. The Windows language bar / input indicator is **Hidden by default** (`HKCU\Software\Microsoft\CTF\LangBar` `ShowStatus=3`), so no extra `ENG` indicator competes with the Suborno Top Bar. The previous Windows language-bar value is saved and restored on uninstall; the indicator can be brought back any time from Suborno Settings or Windows Settings > Time & language > Typing > Advanced keyboard settings > Language bar options. If Windows per-app input ("Let me use a different input method for each app window") is enabled, a newly focused app would otherwise start on the default input method; when Bangla mode is on, Suborno activates its single profile in the app that comes to the foreground, with the layout taken from the registry, so Bangla typing follows the user without re-selecting a layout per app.
 
 ## Global Shortcuts
 
@@ -21,14 +21,14 @@ Select the active layout from the Suborno Top Bar. When the Top Bar is hidden, r
 - **Special Consonants & Signs**: `k`/`kh`/`g`/`gh`, `Ng` = ঙ, `NG` = ঞ, `ng` = ং, `T`/`Th`/`D`/`Dh`/`N`, `t`/`th`/`d`/`dh`/`n`, `R` = ড়, `Rh` = ঢ়, `S`/`sh` = শ, `Sh` = ষ, `TH`/`X`/`t`` ` = ৎ, `xx` = ঁ, `::` = ঃ.
 - **Conjuncts & Reph**: `kkh` -> ক্ষ, `jNG` -> জ্ঞ, `rr` -> Reph (`র্`), e.g., `korrmo` -> কর্ম, `suborrNo` -> সুবর্ণ.
 - **Escaping to English**: `\` after a token preserves literal backslash; `\\` outputs preceding text as literal ASCII (e.g., `english\\` -> `english`).
-- **Auto-Correct**: Uses the bundled `resources/dictionaries/ac.json` (can be toggled in Settings or Candidate Window); the installer stages it under the runtime `assets/` directory.
+- **Auto-Correct**: Source `resources/dictionaries/autocorrect.tsv` (386 rules) is compiled by dictc to `autocorrect.sbd` (can be toggled in Settings or Candidate Window); the installer stages the `.sbd` under the runtime `assets/` directory.
 
 ## 2. Avro Phonetic
 
 - Full Avro phonetic rule set: `ami` -> আমি, `bangla` -> বাংলা, `amar sOnar bangla` -> আমার সোনার বাংলা, `brriShTi` -> বৃষ্টি, `kShoma` -> ক্ষমা, `shoNgkho` -> শঙ্খ, `onno` -> অন্ন.
 - Uses `` ` `` (backtick) as join-breaker (`্` / vowel break).
 - Digits convert `0..9` to `০..৯` (including decimal numbers like `0.8` -> `০.৮` and `3.14` -> `৩.১৪`).
-- Auto-correct (`ac.json`) supported.
+- Auto-correct (`autocorrect.tsv` → `autocorrect.sbd`) supported.
 
 ## 3. Khipro (`bn-khipro.mim`)
 

@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Suborno IME local quality gates (lefthook).
+#
+# Install once per clone:  lefthook install
+# Manual check:            lefthook run pre-commit
+#                          lefthook run commit-msg <commit-msg-file>
+#
+# Every command is check-only: nothing here rewrites staged files, so a
+# green run means the staged content already satisfies the repo rules in
+# .clang-format, .codespellrc, .markdownlint.yaml, .yamllint.yaml,
+# .shellcheckrc and .gitleaks.toml. A missing tool fails the gate instead
+# of silently skipping it; install the tool or use the pinned
+# .pre-commit-config.yaml, which mirrors these checks.
+# Node.js is only a dev-time runner for commitlint/markdownlint here; it
+# is not a runtime dependency of the IME or the installer.
+
+pre-commit:
+  parallel: true
+  commands:
+    whitespace:
+      run: git diff --cached --check
+    clang-format:
+      glob: "*.{cpp,h,hpp}"
+      exclude: "^tests/upstream_reference/"
+      run: clang-format --dry-run --Werror {staged_files}
+    codespell:
+      glob: "*.{cpp,h,hpp,md,txt,yml,yaml,toml,sh,py,cmake}"
+      exclude: "^(tests/upstream_reference/|LICENSES/)"
+      run: codespell {staged_files}
+    markdownlint:
+      glob: "*.md"
+      run: >-
+        npx --yes markdownlint-cli2@0.25.0
+        --config .markdownlint.yaml {staged_files}
+    yamllint:
+      glob: "*.{yml,yaml}"
+      run: yamllint --config-file .yamllint.yaml {staged_files}
+    shellcheck:
+      glob: "*.sh"
+      run: shellcheck {staged_files}
+    actionlint:
+      glob: ".github/workflows/*.{yml,yaml}"
+      run: actionlint {staged_files}
+    gitleaks:
+      run: >-
+        gitleaks git --staged --redact --no-banner
+        --config .gitleaks.toml
+
+commit-msg:
+  commands:
+    commitlint:
+      run: npx --yes @commitlint/cli@21.3.0 --edit {1}
+    gitlint:
+      run: gitlint --config .gitlint --msg-filename {1}

@@ -15,11 +15,16 @@
 #include <shellapi.h> // NOLINT(build/include_order)
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cwchar>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "../../src/core/common/Types.h"
+#include "../../src/core/phonetic/Dictionary.h"
 #include "AboutWindow.h"
 #include "AppController.h"
 #include "LayoutEditorWindow.h"
@@ -35,6 +40,7 @@
 #include "registry/RegKey.h"
 #include "tsf/Define.h"
 #include "tsf/Globals.h"
+#include "tsf/ProfileChoice.h"
 #include "tsf/SettingsStore.h"
 
 namespace {
@@ -47,7 +53,25 @@ using suborno::tsf::RegKey;
 using suborno::tsf::SettingsStore;
 
 constexpr UINT WM_TRAY_ICON = WM_APP + 101;
-constexpr wchar_t kTrayClassName[] = L"SubornoIME_TrayHostWindow";
+constexpr UINT WM_FOREGROUND_CHANGED = WM_APP + 102;
+constexpr UINT_PTR kForegroundRetryTimerId = 0x5B01;
+constexpr UINT_PTR kDeliberateEnglishTimerId = 0x5B02;
+// Bounded retry chain after a foreground change: a fresh app's TSF
+// thread can take longer than one 500 ms retry to exist (CI flake:
+// VS Code Khipro typed Roman after Top Bar select while the same
+// sequence passed in Notepad/Chrome/Edge). Retries stop at the last
+// delay, only while the same window stays foreground, and
+// OnForegroundChanged re-checks persisted Bangla mode on every retry,
+// so an explicit English/mode-off choice is never overridden.
+constexpr UINT kForegroundRetryDelaysMs[] = {500, 1500, 3000};
+// Ctrl+Alt+B is owned by this host process through RegisterHotKey, not by
+// the TSF key sink: a preserved key only reaches the thread where the
+// Suborno profile is already active, so in an app still on the US layout
+// the toggle never arrived (real-PC proof: mode off after restart,
+// Ctrl+Alt+B in Notepad did nothing). RegisterHotKey is not a keyboard
+// hook; the system delivers WM_HOTKEY to this window from any app.
+constexpr int kToggleHotkeyId = 1;
+constexpr wchar_t kTrayClassName[] = SUBORNO_HOST_CLASS;
 constexpr DWORD kApplicationShutdownTimeoutMs = 5000;
 // Foreground events can arrive in bursts for one focus change; ignore a
 // repeat for the same window inside this window instead of reactivating.
@@ -85,12 +109,118 @@ int RequestApplicationShutdown() {
 constexpr wchar_t kRunRegPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValueName[] = L"SubornoIME";
 
+// Explorer owns both file editing surfaces and transient system UI.
+// Don't reactivate the desktop on a switcher focus burst. Preserve folder
+// windows, desktop rename and focused edit controls hosted by the shell.
+bool IsTransientShellWindow(HWND window, DWORD pid, DWORD thread) {
+  DWORD shellPid = 0;
+  GetWindowThreadProcessId(GetShellWindow(), &shellPid);
+  if (!shellPid || shellPid != pid)
+    return false;
+  std::array<wchar_t, 128> name{};
+  if (!GetClassNameW(window, name.data(), static_cast<int>(name.size())))
+    return false;
+  const std::wstring_view root(name.data());
+  if (root == L"CabinetWClass" || root == L"ExploreWClass" || root == L"Progman" ||
+      root == L"WorkerW")
+    return false;
+  GUITHREADINFO info{};
+  info.cbSize = sizeof(info);
+  if (GetGUIThreadInfo(thread, &info) && info.hwndFocus &&
+      GetClassNameW(info.hwndFocus, name.data(), static_cast<int>(name.size()))) {
+    const std::wstring_view focus(name.data());
+    if (focus == L"Edit" || focus.starts_with(L"RichEdit") || focus.starts_with(L"RICHEDIT"))
+      return false;
+  }
+  return true;
+}
+
+// Opt-in watcher diagnostic (SUBORNO_WATCHER_LOG file in CI; separate
+// from the TSF DLL diagnostic file so neither locks the other): one line per foreground decision
+// so a target that stays Roman can be attributed to no event, a
+// debounced event, mode-off, or an activation call that returned S_OK
+// on the host thread without reaching the target. No file is written
+// when the variable is unset (normal user runs).
+void TraceWatcher(const wchar_t *decision, HWND foreground, HRESULT hr) noexcept {
+  std::array<wchar_t, MAX_PATH> path{};
+  const DWORD length =
+      GetEnvironmentVariableW(L"SUBORNO_WATCHER_LOG", path.data(), static_cast<DWORD>(path.size()));
+  if (length == 0 || length >= path.size()) {
+    return;
+  }
+  DWORD processId = 0;
+  const DWORD threadId = foreground ? GetWindowThreadProcessId(foreground, &processId) : 0;
+  const LANGID targetLangId =
+      threadId
+          ? static_cast<LANGID>(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(threadId)) & 0xFFFF)
+          : 0;
+  std::array<wchar_t, 96> windowClass{};
+  if (foreground)
+    GetClassNameW(foreground, windowClass.data(), static_cast<int>(windowClass.size()));
+  std::array<wchar_t, 384> line{};
+  const int written =
+      _snwprintf_s(line.data(), line.size(), _TRUNCATE,
+                   L"watcher decision=%ls hostPid=%lu hostTid=%lu hwnd=%llu pid=%lu tid=%lu "
+                   L"targetLangId=0x%04X hr=0x%08lX tick=%llu class=%ls\r\n",
+                   decision, static_cast<unsigned long>(GetCurrentProcessId()),
+                   static_cast<unsigned long>(GetCurrentThreadId()),
+                   static_cast<unsigned long long>(reinterpret_cast<ULONG_PTR>(foreground)),
+                   static_cast<unsigned long>(processId), static_cast<unsigned long>(threadId),
+                   targetLangId, static_cast<unsigned long>(hr),
+                   static_cast<unsigned long long>(GetTickCount64()), windowClass.data());
+  if (written <= 0) {
+    return;
+  }
+  const HANDLE file = CreateFileW(path.data(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  // UTF-8 on disk: UTF-16 without a BOM rendered as NUL-separated
+  // garbage in the CI log dump, hiding every watcher decision.
+  std::array<char, 640> utf8{};
+  const int utf8Length = WideCharToMultiByte(CP_UTF8, 0, line.data(), written, utf8.data(),
+                                             static_cast<int>(utf8.size()), nullptr, nullptr);
+  if (utf8Length > 0) {
+    DWORD bytesWritten = 0;
+    WriteFile(file, utf8.data(), static_cast<DWORD>(utf8Length), &bytesWritten, nullptr);
+  }
+  CloseHandle(file);
+}
+
 class AppHost final : public suborno::app::IAppController {
 public:
   explicit AppHost(HINSTANCE hInst) : hInst_(hInst) {}
 
   bool Create() {
     settings_ = SettingsStore::Load();
+    // Indicator first, before any window exists: hidden from the first
+    // moment is the contract, and applying after topbar_->Create() left
+    // a race where the Top Bar was already visible (and E2E already
+    // asserting) while the legacy desktop bar was still ON. The
+    // installer applies it too, but elevated, so this original-user
+    // apply is the one that must land before anything shows.
+    SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator, true);
+    // Install/restart contract: Bangla mode starts ON by itself, the user
+    // does nothing. StartAs=LastState (0, the saved default) used to
+    // preserve a mode-off state across restart, and with mode off every
+    // automatic path stood down (startup activation, install session
+    // activation, foreground watcher), so typing stayed Roman until the
+    // user found a toggle that itself only worked where Suborno was
+    // already active. Only an explicit StartAs=English choice in
+    // Settings keeps the mode off at session start.
+    const bool startEnabled = settings_.startAs != suborno::engine::StartAsMode::English;
+    const auto startLayout =
+        settings_.rememberLastLayout ? settings_.currentLayout : LayoutId::BornoPhonetic;
+    if (settings_.imeEnabled != startEnabled || settings_.currentLayout != startLayout) {
+      settings_.imeEnabled = startEnabled;
+      settings_.currentLayout = startLayout;
+      if (!SettingsStore::Save(settings_)) {
+        OutputDebugStringW(L"Suborno: could not persist startup preferences.\n");
+      } else {
+        SettingsStore::NotifySettingsChanged();
+      }
+    }
     lastPersistedSettings_ = settings_;
 
     WNDCLASSEXW wc{};
@@ -104,6 +234,12 @@ public:
                                 0, 0, nullptr, nullptr, hInst_, this);
     if (!hwndHost_)
       return false;
+
+    if (!RegisterHotKey(hwndHost_, kToggleHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'B')) {
+      // Another application owns Ctrl+Alt+B; the Top Bar shield click
+      // remains as the toggle path. Never silent.
+      OutputDebugStringW(L"Suborno: Ctrl+Alt+B hotkey registration failed.\n");
+    }
 
     wmSettingsChanged_ = RegisterWindowMessageW(SUBORNO_SYNC_MSG_NAME);
 
@@ -126,9 +262,6 @@ public:
 
     topbar_->Create();
     EnsureAutoStartConfigured();
-    // Indicator hidden by default (user decision, no consent prompt); the
-    // installer already applied it, this covers a different UAC account.
-    SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator);
     InstallForegroundHook();
     // Restore the session profile at startup, but only pull the foreground
     // app onto Suborno when Bangla mode is on.
@@ -137,13 +270,44 @@ public:
     if (activationResult != S_OK) {
       OutputDebugStringW(L"Suborno: failed to restore the selected TSF profile at startup.\n");
     }
+    // Install moment, silently: the installer re-arms a pending
+    // session-activation request on every install and launches this
+    // first user-context Suborno.exe; with Bangla mode on and the
+    // default verified, activate Suborno for the whole session (Mozc
+    // sequence) so already-open apps type Bangla too. The user only
+    // changes layout and types; later Win+Space choices are respected
+    // and ordinary startups never repeat this.
+    const HRESULT sessionResult =
+        suborno::tsf::ActivateSubornoSessionOnceAtInstall(settings_.imeEnabled);
+    if (FAILED(sessionResult)) {
+      OutputDebugStringW(L"Suborno: install session activation failed; see "
+                         L"DefaultTipLastResult step code.\n");
+    }
+    if (settings_.imeEnabled && sessionResult != S_OK) {
+      // No foreground event fires for the app that was already
+      // foreground when the host started. Treat it as the first
+      // foreground app; English/mode-off returns without activation.
+      OnForegroundChanged(GetForegroundWindow());
+    }
+    // Profile/language activation above can switch Windows back to the
+    // legacy desktop bar (CI: SPI_GETSYSTEMLANGUAGEBAR=True after
+    // install + host startup). Non-force re-check: no-op broadcast-free
+    // when already hidden/off, forces OFF again if activation undid it.
+    SettingsStore::ApplyLanguageIndicatorSetting(settings_.hideLanguageIndicator);
     return true;
   }
 
   void Shutdown() {
+    if (hwndHost_) {
+      UnregisterHotKey(hwndHost_, kToggleHotkeyId);
+    }
     if (foregroundHook_) {
       UnhookWinEvent(foregroundHook_);
       foregroundHook_ = nullptr;
+    }
+    if (focusHook_) {
+      UnhookWinEvent(focusHook_);
+      focusHook_ = nullptr;
     }
     if (s_instance_ == this)
       s_instance_ = nullptr;
@@ -174,7 +338,9 @@ public:
     // Dedicated launch switches let the isolated Windows UI audit open every
     // existing native surface without relying on tray coordinates or changing
     // application settings. These switches expose existing windows only.
-    if (cmdLine.find(L"--settings") != std::wstring::npos) {
+    if (cmdLine.find(L"--welcome") != std::wstring::npos) {
+      ShowWelcome();
+    } else if (cmdLine.find(L"--settings") != std::wstring::npos) {
       ShowSettings();
     } else if (cmdLine.find(L"--osk") != std::wstring::npos) {
       ShowOsk();
@@ -186,48 +352,43 @@ public:
       ShowLicenseViewer();
     } else if (cmdLine.find(L"--about") != std::wstring::npos) {
       ShowAbout();
-    } else if (cmdLine.find(L"--welcome") != std::wstring::npos) {
-      if (topbar_)
-        topbar_->Show(true);
-      ShowWelcome();
     } else if (cmdLine.find(L"--tray") != std::wstring::npos) {
       if (topbar_ && settings_.topbarVisible) {
         topbar_->Show(true);
       }
     } else {
-      settings_.topbarVisible = true;
+      // Paint first, persist second: double-click open must never show
+      // an unpainted white bar while the registry save runs.
+      ShowTopbarNow();
       if (!PersistAndSync()) {
-        // PersistAndSync restores the last-known-good state and informs the user.
+        // PersistAndSync restores the last-known-good state and informs the
+        // user.
       }
-      if (topbar_ && settings_.topbarVisible)
-        topbar_->Show(true);
-      // First launch only: the welcome surface appears once and the seen
-      // marker is persisted when the user starts, defers or closes it.
-      if (!IsWelcomeSeen())
+      // First launch only: --tray autostart and the audit switches above
+      // never show the welcome surface.
+      if (!WelcomeAlreadyShown())
         ShowWelcome();
     }
   }
 
+  bool WelcomeAlreadyShown() {
+    RegKey settingsKey;
+    if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) != ERROR_SUCCESS)
+      return true; // cannot persist the marker; do not nag on every launch
+    DWORD shown = 0;
+    return settingsKey.QueryDword(L"WelcomeShown", shown) == ERROR_SUCCESS && shown != 0;
+  }
+
   void ShowWelcome() {
-    if (welcomeWin_) {
-      welcomeWin_->Show(settings_.theme, settings_.currentLayout, settings_.typingStyle,
-                        [this]() { MarkWelcomeSeen(); });
-    }
-  }
-
-  bool IsWelcomeSeen() {
-    RegKey key;
-    if (key.Open(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ) != ERROR_SUCCESS)
-      return false;
-    DWORD seen = 0;
-    return key.QueryDword(L"WelcomeShown", seen) == ERROR_SUCCESS && seen != 0;
-  }
-
-  void MarkWelcomeSeen() {
-    RegKey key;
-    if (key.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) == ERROR_SUCCESS) {
-      key.SetDword(L"WelcomeShown", 1);
-    }
+    if (!welcomeWin_)
+      return;
+    welcomeWin_->Show(settings_.theme, settings_.currentLayout, settings_.typingStyle, [] {
+      RegKey settingsKey;
+      if (settingsKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) ==
+          ERROR_SUCCESS) {
+        settingsKey.SetDword(L"WelcomeShown", 1);
+      }
+    });
   }
 
   // IAppController
@@ -245,14 +406,16 @@ public:
       }
       SettingsStore::NotifySettingsChanged();
       BroadcastRefreshToWindows();
-      MessageBoxW(
-          hwndHost_,
-          preferencesRestored
-              ? L"Suborno could not save your preferences. The previous saved preferences were "
-                L"restored; the Settings window will remain open so you can retry or cancel."
-              : L"Suborno could not save your preferences or restore the previous registry values. "
-                L"The current Windows user profile has been reloaded; please review Settings.",
-          L"Suborno - Settings Not Saved", MB_OK | MB_ICONERROR);
+      MessageBoxW(hwndHost_,
+                  preferencesRestored ? L"Suborno could not save your preferences. The "
+                                        L"previous saved preferences were "
+                                        L"restored; the Settings window will remain open so "
+                                        L"you can retry or cancel."
+                                      : L"Suborno could not save your preferences or restore "
+                                        L"the previous registry values. "
+                                        L"The current Windows user profile has been reloaded; "
+                                        L"please review Settings.",
+                  L"Suborno - Settings Not Saved", MB_OK | MB_ICONERROR);
       return false;
     }
 
@@ -260,8 +423,10 @@ public:
     lastPersistedSettings_ = settings_;
     if (updateAutoStart && !SetAutoStartEnabled(autoStartEnabled)) {
       MessageBoxW(hwndHost_,
-                  L"Your other preferences were saved, but Windows could not update Suborno's "
-                  L"startup registration. The Settings window will remain open so you can retry "
+                  L"Your other preferences were saved, but Windows could not "
+                  L"update Suborno's "
+                  L"startup registration. The Settings window will remain open "
+                  L"so you can retry "
                   L"or cancel.",
                   L"Suborno - Startup Settings", MB_OK | MB_ICONERROR);
       SettingsStore::NotifySettingsChanged();
@@ -284,11 +449,37 @@ public:
   }
 
   void ToggleImeEnabled() override {
+    ResetProfileObservations();
     settings_.imeEnabled = !settings_.imeEnabled;
-    PersistAndSync();
+    // Explicit session activation below replaces the self-notify
+    // handler's foreground activation when turning on; turning off
+    // needs no activation. External instances still get the broadcast.
+    PersistAndSync(true);
+    if (settings_.imeEnabled) {
+      // Turning Bangla mode on (Ctrl+Alt+B hotkey or Top Bar shield) is
+      // an explicit user action in whatever app is foreground, including
+      // one still on the US layout where the TSF toggle never arrives.
+      // Repairing only the default would leave that app Roman and the
+      // toggle would look broken, so this explicit action activates
+      // Suborno for the whole desktop session. The foreground watcher
+      // then repeats hidden session activation for each newly
+      // foreground app while Bangla mode stays on.
+      const HRESULT activationResult = suborno::tsf::ActivateSubornoForWholeDesktopExplicitly();
+      if (FAILED(activationResult)) {
+        OutputDebugStringW(L"Suborno: explicit toggle-on session activation failed; see "
+                           L"DefaultTipLastResult step code.\n");
+      }
+      // Host-side S_OK verifies only this host thread (GetActiveProfile),
+      // never the target app's ActivateEx. Do not mark the foreground
+      // window as already activated: clear the watcher debounce so the
+      // queued foreground event for that window still runs the unified
+      // no-language-request activation in the target's foreground moment.
+      lastForeground_ = nullptr;
+    }
   }
 
   void SetLayoutAndStyle(LayoutId layout, TypingStyle style) override {
+    ResetProfileObservations();
     // Commit the requested layout and open Bangla mode before asking TSF to
     // activate the profile. OnActivated and OnTestKeyDown both read HKCU; if
     // activation happens first, they can observe the old English/disabled
@@ -306,30 +497,39 @@ public:
       const bool restored = SettingsStore::Save(previousSettings);
       settings_ = restored ? previousSettings : SettingsStore::Load();
       lastPersistedSettings_ = settings_;
-      SettingsStore::NotifySettingsChanged();
+      NotifySettingsChangedFromHost();
       BroadcastRefreshToWindows();
-      MessageBoxW(
-          hwndHost_,
-          restored
-              ? L"Suborno could not save the selected layout. Your previous saved preferences "
-                L"were restored; no layout switch was attempted."
-              : L"Suborno could not save the selected layout or restore every previous setting. "
-                L"The current Windows user settings have been reloaded. Please review Settings "
-                L"before continuing.",
-          L"Suborno - Layout Not Saved", MB_OK | MB_ICONERROR);
+      MessageBoxW(hwndHost_,
+                  restored ? L"Suborno could not save the selected layout. "
+                             L"Your previous saved preferences "
+                             L"were restored; no layout switch was attempted."
+                           : L"Suborno could not save the selected layout or "
+                             L"restore every previous setting. "
+                             L"The current Windows user settings have been "
+                             L"reloaded. Please review Settings "
+                             L"before continuing.",
+                  L"Suborno - Layout Not Saved", MB_OK | MB_ICONERROR);
       return;
     }
 
     settings_ = candidateSettings;
     lastPersistedSettings_ = candidateSettings;
-    SettingsStore::NotifySettingsChanged();
+    NotifySettingsChangedFromHost();
     BroadcastRefreshToWindows();
 
-    // Layout switch on the single profile: refresh an already-active
-    // profile so running apps re-read CurrentLayout instead of keeping the
-    // previous internal layout.
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout, true, true);
+    // Layout switch on the single profile: HKCU + NotifySettingsChanged
+    // above already carry the new internal layout to running instances
+    // (registry watcher, OnSetFocus, per-keystroke reload). This is an
+    // explicit user action, so the call also session-activates the
+    // 0x0845 profile: clicking the Top Bar menu otherwise deactivates
+    // Suborno in the foreground app (proven on the user PC, 2026-12-23).
+    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(layout, true, true, true);
     if (activationResult == S_OK) {
+      // Same rule as toggle-on: host-side S_OK is controller-thread
+      // evidence only, not target ActivateEx proof. Clear the watcher
+      // debounce instead of remembering this window as activated, so
+      // foreground returning from the Top Bar menu re-runs the unified
+      // no-language-request activation while the target is foreground.
       lastForeground_ = nullptr;
       return;
     }
@@ -339,15 +539,15 @@ public:
     const bool settingsRestored = SettingsStore::Save(previousSettings);
     settings_ = settingsRestored ? previousSettings : SettingsStore::Load();
     lastPersistedSettings_ = settings_;
-    SettingsStore::NotifySettingsChanged();
+    NotifySettingsChangedFromHost();
     BroadcastRefreshToWindows();
 
     const HRESULT profileRestoreResult =
         suborno::tsf::ActivateLayoutProfile(settings_.currentLayout, settings_.imeEnabled);
     std::wstring message = L"Windows could not activate the selected Suborno keyboard layout. ";
-    message += settingsRestored
-                   ? L"The previous saved preferences were restored. "
-                   : L"Windows could not fully restore the previous saved preferences. ";
+    message += settingsRestored ? L"The previous saved preferences were restored. "
+                                : L"Windows could not fully restore the previous saved "
+                                  L"preferences. ";
     message += (profileRestoreResult == S_OK)
                    ? L"The previously saved TSF profile is active again."
                    : L"Windows also failed to reactivate the saved TSF profile.";
@@ -496,7 +696,13 @@ private:
     }
   }
 
-  bool PersistAndSync() {
+  void NotifySettingsChangedFromHost() {
+    suppressSelfSettingsNotify_ = true;
+    SettingsStore::NotifySettingsChanged();
+    suppressSelfSettingsNotify_ = false;
+  }
+
+  bool PersistAndSync(bool suppressSelfNotify = false) {
     if (!SettingsStore::Save(settings_)) {
       // Save writes multiple registry values. A failure may leave a partial
       // snapshot, so restore the last known-good values in HKCU as well.
@@ -509,24 +715,62 @@ private:
         settings_ = SettingsStore::Load();
         lastPersistedSettings_ = settings_;
       }
-      SettingsStore::NotifySettingsChanged();
-      MessageBoxW(
-          hwndHost_,
-          preferencesRestored
-              ? L"Suborno could not save this preference. The previous saved preferences were "
-                L"restored in the current Windows user profile."
-              : L"Suborno could not save this preference or restore the previous registry values. "
-                L"The current Windows user profile has been reloaded; please review Settings.",
-          L"Suborno - Preference Not Saved", MB_OK | MB_ICONERROR);
+      if (suppressSelfNotify) {
+        NotifySettingsChangedFromHost();
+      } else {
+        SettingsStore::NotifySettingsChanged();
+      }
+      MessageBoxW(hwndHost_,
+                  preferencesRestored ? L"Suborno could not save this preference. The previous "
+                                        L"saved preferences were "
+                                        L"restored in the current Windows user profile."
+                                      : L"Suborno could not save this preference or restore "
+                                        L"the previous registry values. "
+                                        L"The current Windows user profile has been reloaded; "
+                                        L"please review Settings.",
+                  L"Suborno - Preference Not Saved", MB_OK | MB_ICONERROR);
       BroadcastRefreshToWindows();
       return false;
     }
 
     lastPersistedSettings_ = settings_;
-    SettingsStore::NotifySettingsChanged();
+    if (suppressSelfNotify) {
+      NotifySettingsChangedFromHost();
+    } else {
+      SettingsStore::NotifySettingsChanged();
+    }
     lastForeground_ = nullptr;
     BroadcastRefreshToWindows();
     return true;
+  }
+
+  // Double-click/tray open must paint the Top Bar before any slower
+  // work (registry save, settings broadcast, Settings window). The old
+  // order ran PersistAndSync first, so on a busy 4 GB PC the bar could
+  // sit unpainted/white while that work ran on the UI thread. Painting
+  // first is safe: PersistAndSync still broadcasts afterwards, and
+  // TopbarWindow skips the duplicate repaint when nothing visual
+  // changed. If the save fails and restores a hidden state, the
+  // broadcast hides the bar again.
+  void ShowTopbarNow() {
+    settings_.topbarVisible = true;
+    if (!topbar_) {
+      return;
+    }
+    const bool wasVisible = topbar_->IsVisible();
+    topbar_->UpdateFromSettings(settings_);
+    if (wasVisible) {
+      // Explicit open also wakes a dimmed bar and repaints it now, even
+      // when the settings themselves did not change.
+      topbar_->Show(true);
+    } else if (!topbar_->IsVisible()) {
+      topbar_->Show(true);
+    }
+    if (!wasVisible) {
+      // Create() reloads settings from the registry; re-apply the host
+      // state so theme/layout match what PersistAndSync is about to save.
+      topbar_->UpdateFromSettings(settings_);
+    }
   }
 
   void BroadcastRefreshToWindows() {
@@ -543,8 +787,6 @@ private:
       syncTypeWin_->RefreshTheme(settings_.theme);
     if (aboutWin_)
       aboutWin_->RefreshTheme(settings_.theme);
-    if (welcomeWin_)
-      welcomeWin_->RefreshTheme(settings_.theme);
   }
 
   void UpdateTrayTooltip() {
@@ -553,6 +795,10 @@ private:
     const std::wstring tip = std::wstring(L"Suborno IME - ") +
                              (settings_.imeEnabled ? L"Bangla" : L"English") + L" (" + layoutName +
                              L")";
+    if (tip == lastTrayTip_) {
+      return;
+    }
+    lastTrayTip_ = tip;
     wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &nid_);
   }
@@ -575,7 +821,6 @@ private:
       T_SETTINGS,
       T_OSK,
       T_LICENSE,
-      T_WELCOME,
       T_EXIT,
     };
 
@@ -631,7 +876,6 @@ private:
         suborno::app::ThemedMenuItem::Action(T_SETTINGS, L"Settings..."),
         suborno::app::ThemedMenuItem::Action(T_OSK, L"On-Screen Keyboard"),
         suborno::app::ThemedMenuItem::Action(T_LICENSE, L"License & Credits..."),
-        suborno::app::ThemedMenuItem::Action(T_WELCOME, L"Welcome..."),
         suborno::app::ThemedMenuItem::Separator(),
         suborno::app::ThemedMenuItem::Action(T_EXIT, L"Exit"),
     };
@@ -688,9 +932,6 @@ private:
     case T_LICENSE:
       ShowAbout();
       break;
-    case T_WELCOME:
-      ShowWelcome();
-      break;
     case T_EXIT:
       ExitApp();
       break;
@@ -699,49 +940,204 @@ private:
     }
   }
 
-  // In per-app input-method mode each app keeps its own input method, so
-  // activating the single Suborno profile for the session is not enough:
-  // when focus moves to another app while Bangla mode is on, request the
-  // profile in that app too (ActivateLayoutProfile posts
-  // WM_INPUTLANGCHANGEREQUEST to the foreground window). This is a WinEvent
-  // hook, not a keyboard hook; WINEVENT_SKIPOWNPROCESS keeps Suborno's own
-  // windows out, and the pid check below is belt-and-braces.
+  // One-select cross-app contract: the user selects a Bangla layout
+  // once in the Top Bar, then every newly foreground supported app
+  // types Bangla without re-selection. CI proved a fresh app thread
+  // does not reliably inherit the profile from the default item or a
+  // pre-launch session activation, while hidden session activation
+  // while that app is foreground loads the DLL in its thread. So while
+  // Bangla mode is on, this watcher performs that hidden session
+  // activation for each new foreground app. English/mode-off is the
+  // user's explicit off state: no activation runs and the foreground
+  // app keeps its current input method.
+  // This is a WinEvent hook, not a keyboard hook; WINEVENT_OUTOFCONTEXT
+  // means the callback is not mapped into the target process. Own
+  // windows are included: CI #1199/#1200 proved the Layout Editor's
+  // own edit control loses the profile on focus churn and, with own
+  // process skipped, nothing reactivates it, so custom-rule typing
+  // stayed Roman. Suborno's own surfaces must type Bangla too.
   void InstallForegroundHook() {
     s_instance_ = this;
     foregroundHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
-                                      &AppHost::ForegroundEventProc, 0, 0,
-                                      WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+                                      &AppHost::ForegroundEventProc, 0, 0, WINEVENT_OUTOFCONTEXT);
     if (!foregroundHook_) {
       OutputDebugStringW(L"Suborno: failed to install the foreground WinEvent hook.\n");
     }
+    // Explorer rename/search: F2 or search-box click creates the edit
+    // focus inside the already-foreground Explorer window, so no
+    // foreground event fires and activation never reaches that edit
+    // (PC proof 2026-12-24: Win+Space fixed it, Top Bar select did not).
+    // Watch focus too; the handler re-activates only for Explorer /
+    // SearchApp, so other apps keep the proven foreground-only path.
+    focusHook_ = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, nullptr,
+                                 &AppHost::ForegroundEventProc, 0, 0, WINEVENT_OUTOFCONTEXT);
   }
 
   static void CALLBACK ForegroundEventProc(HWINEVENTHOOK /*hook*/, DWORD event, HWND hwnd,
                                            LONG idObject, LONG idChild, DWORD /*eventThread*/,
                                            DWORD /*eventTime*/) {
-    if (event != EVENT_SYSTEM_FOREGROUND || idObject != OBJID_WINDOW || idChild != CHILDID_SELF)
+    const bool isFocus = event == EVENT_OBJECT_FOCUS;
+    if (!isFocus &&
+        (event != EVENT_SYSTEM_FOREGROUND || idObject != OBJID_WINDOW || idChild != CHILDID_SELF))
       return;
-    if (s_instance_)
-      s_instance_->OnForegroundChanged(hwnd);
+    if (isFocus && !hwnd)
+      return;
+    // Do not run COM activation inside the WinEvent callback: post to
+    // the host window so activation runs on the host message loop and
+    // a foreground event arriving during activation is queued, not lost.
+    if (s_instance_ && s_instance_->hwndHost_)
+      PostMessageW(s_instance_->hwndHost_, WM_FOREGROUND_CHANGED, reinterpret_cast<WPARAM>(hwnd),
+                   isFocus ? 1 : 0);
   }
 
-  void OnForegroundChanged(HWND foreground) {
-    if (!foreground || reactivatingForeground_)
-      return;
-    DWORD processId = 0;
-    if (GetWindowThreadProcessId(foreground, &processId) == 0 ||
-        processId == GetCurrentProcessId()) {
+  void ResetProfileObservations() {
+    pendingEnglish_ = nullptr;
+    KillTimer(hwndHost_, kDeliberateEnglishTimerId);
+    externalEnglish_ = false;
+    explicitChoiceTick_ = GetTickCount();
+    KillTimer(hwndHost_, kForegroundRetryTimerId);
+    retryForeground_ = nullptr;
+  }
+
+  void ObserveProfile(HWND source, DWORD thread, bool english) {
+    DWORD pid = 0;
+    const DWORD posted = static_cast<DWORD>(GetMessageTime());
+    const DWORD now = GetTickCount();
+    if (!source || !thread || GetWindowThreadProcessId(source, &pid) != thread ||
+        pid == GetCurrentProcessId() || !IsWindowVisible(source) ||
+        !suborno::tsf::IsCurrentObservation(now, posted, explicitChoiceTick_) ||
+        IsTransientShellWindow(source, pid, thread)) {
+      TraceWatcher(english ? L"english-observation-rejected" : L"suborno-observation-rejected",
+                   source, S_FALSE);
       return;
     }
+
+    if (english) {
+      if (!settings_.imeEnabled || pendingEnglish_ == source) {
+        TraceWatcher(L"english-observation-duplicate-or-off", source, S_FALSE);
+        return;
+      }
+      // No permanent poll. Resolve even if the switcher returns focus
+      // without emitting another foreground event.
+      if (!SetTimer(hwndHost_, kDeliberateEnglishTimerId, 1500, nullptr)) {
+        TraceWatcher(L"english-timer-failed", source, HRESULT_FROM_WIN32(GetLastError()));
+        return;
+      }
+      pendingEnglish_ = source;
+      pendingEnglishPid_ = pid;
+      pendingEnglishThread_ = thread;
+      pendingEnglishTick_ = posted;
+      KillTimer(hwndHost_, kForegroundRetryTimerId);
+      retryForeground_ = nullptr;
+      TraceWatcher(L"english-observed", source, S_OK);
+      return;
+    }
+    // A fresh app can inherit the default TIP while the user is in
+    // English. Only learn a return after a confirmed external switch.
+    if (pendingEnglish_) {
+      TraceWatcher(L"suborno-observation-pending-english", source, S_FALSE);
+      return;
+    }
+    if (!externalEnglish_ || source != GetForegroundWindow() || source != englishWindow_ ||
+        thread != englishThread_) {
+      TraceWatcher(L"suborno-observation-no-matching-choice", source, S_FALSE);
+      return;
+    }
+    settings_ = SettingsStore::Load();
+    if (!settings_.imeEnabled) {
+      settings_.imeEnabled = true;
+      if (PersistAndSync(true)) {
+        externalEnglish_ = false;
+        TraceWatcher(L"suborno-confirmed", source, S_OK);
+      }
+    }
+  }
+
+  bool ResolveEnglish(HWND foreground) {
+    if (!pendingEnglish_)
+      return false;
+    DWORD pid = 0;
+    const DWORD thread = GetWindowThreadProcessId(pendingEnglish_, &pid);
+    const bool alive = thread == pendingEnglishThread_ && pid == pendingEnglishPid_ &&
+                       IsWindowVisible(pendingEnglish_);
+    const auto action = suborno::tsf::ResolveChoice(GetTickCount() - pendingEnglishTick_, alive,
+                                                    foreground == pendingEnglish_);
+    if (action == suborno::tsf::ChoiceAction::Hold) {
+      TraceWatcher(L"english-hold", foreground, S_FALSE);
+      return true;
+    }
+    pendingEnglish_ = nullptr;
+    KillTimer(hwndHost_, kDeliberateEnglishTimerId);
+    if (action == suborno::tsf::ChoiceAction::Cancel) {
+      TraceWatcher(L"english-cancel", foreground, S_FALSE);
+      return false;
+    }
+    settings_ = SettingsStore::Load();
+    settings_.imeEnabled = false;
+    englishWindow_ = foreground;
+    englishThread_ = thread;
+    externalEnglish_ = PersistAndSync(true);
+    TraceWatcher(L"english-confirmed", foreground, externalEnglish_ ? S_OK : E_FAIL);
+    return true;
+  }
+
+  void CheckDeliberateEnglishChoice() {
+    const HWND foreground = GetForegroundWindow();
+    if (pendingEnglish_ && !ResolveEnglish(foreground) && foreground) {
+      // The source closed while we were holding a new foreground event.
+      lastForeground_ = nullptr;
+      OnForegroundChanged(foreground);
+    }
+  }
+
+  void OnForegroundChanged(HWND foreground, bool isRetry = false) {
+    if (!foreground) {
+      return;
+    }
+    if (reactivatingForeground_) {
+      // Never drop a foreground event that arrives while COM activation
+      // pumps messages: remember the newest window and process it after.
+      pendingForeground_ = foreground;
+      TraceWatcher(L"pending", foreground, S_FALSE);
+      return;
+    }
+    DWORD processId = 0;
+    const DWORD foregroundThreadId = GetWindowThreadProcessId(foreground, &processId);
+    if (foregroundThreadId == 0) {
+      return;
+    }
+    // A queued event may now describe a switcher, the Top Bar or an
+    // already replaced foreground. Never start session activation there.
+    const bool editableHostWindow = (layoutWin_ && foreground == layoutWin_->Hwnd()) ||
+                                    (welcomeWin_ && foreground == welcomeWin_->Hwnd());
+    if (foreground != GetForegroundWindow() ||
+        (processId == GetCurrentProcessId() && !editableHostWindow) ||
+        (GetWindowLongPtrW(foreground, GWL_EXSTYLE) & WS_EX_NOACTIVATE) != 0)
+      return;
+    if (IsTransientShellWindow(foreground, processId, foregroundThreadId)) {
+      TraceWatcher(L"shell-ui", foreground, S_FALSE);
+      return;
+    }
+    if (ResolveEnglish(foreground))
+      return;
+    const auto persisted = SettingsStore::Load();
+    settings_.imeEnabled = persisted.imeEnabled;
+    settings_.currentLayout = persisted.currentLayout;
     if (!settings_.imeEnabled) {
       // Do not remember the window: enabling Bangla and refocusing it must
       // still trigger activation.
+      if (externalEnglish_ && foreground != englishWindow_) {
+        englishWindow_ = foreground;
+        englishThread_ = foregroundThreadId;
+      }
+      TraceWatcher(L"mode-off", foreground, S_FALSE);
       lastForeground_ = nullptr;
       return;
     }
     const ULONGLONG now = GetTickCount64();
-    if (foreground == lastForeground_ &&
+    if (!isRetry && foreground == lastForeground_ &&
         now - lastForegroundActivationTick_ < kForegroundReactivationDebounceMs) {
+      TraceWatcher(L"debounced", foreground, S_FALSE);
       return;
     }
     lastForeground_ = foreground;
@@ -749,10 +1145,35 @@ private:
     // Guard against re-entry if the COM activation pumps messages and a
     // queued foreground event is delivered inside the call.
     reactivatingForeground_ = true;
-    const HRESULT activationResult = suborno::tsf::ActivateLayoutProfile(settings_.currentLayout);
+    const HRESULT activationResult =
+        suborno::tsf::ActivateSubornoForForegroundApp(settings_.imeEnabled);
     reactivatingForeground_ = false;
+    TraceWatcher(isRetry ? L"retry-result" : L"result", foreground, activationResult);
+    if (!isRetry && hwndHost_ && !pendingEnglish_ && foreground == GetForegroundWindow()) {
+      // A fresh app's foreground event can fire before its TSF thread
+      // manager/input context exists, so the first activation may not
+      // reach it and no second foreground event follows (clicking the
+      // already-foreground window changes nothing). A bounded delayed
+      // retry chain while the same window is still foreground covers
+      // that race; it is the same no-language-request activation.
+      retryForeground_ = foreground;
+      retryThread_ = foregroundThreadId;
+      retryProcess_ = processId;
+      foregroundRetryIndex_ = 0;
+      SetTimer(hwndHost_, kForegroundRetryTimerId, kForegroundRetryDelaysMs[0], nullptr);
+    }
+    if (pendingForeground_ && pendingForeground_ != foreground) {
+      const HWND pending = pendingForeground_;
+      pendingForeground_ = nullptr;
+      OnForegroundChanged(pending);
+    } else {
+      pendingForeground_ = nullptr;
+    }
     if (activationResult != S_OK) {
-      OutputDebugStringW(L"Suborno: failed to reactivate the TSF profile on focus change.\n");
+      // Allow a later foreground event for this same window to retry.
+      lastForeground_ = nullptr;
+      OutputDebugStringW(L"Suborno: failed to activate the TSF profile for the "
+                         L"foreground app.\n");
     }
   }
 
@@ -769,18 +1190,109 @@ private:
       return DefWindowProcW(hwnd, msg, wParam, lParam);
 
     if (self->wmSettingsChanged_ != 0 && msg == self->wmSettingsChanged_) {
+      if (self->suppressSelfSettingsNotify_) {
+        return 0;
+      }
       self->settings_ = SettingsStore::Load();
       // Mode/layout may have changed (e.g. Ctrl+Alt+B in another app): let
       // the next foreground change reactivate even for a known window.
       self->lastForeground_ = nullptr;
       self->BroadcastRefreshToWindows();
+      // No foreground event follows a settings change in the already
+      // foreground window (CI #1204: Layout Editor deactivated after
+      // rule update, watcher never re-ran). Reactivate the current
+      // foreground window; mode-off is checked inside.
+      if (HWND foreground = GetForegroundWindow()) {
+        self->OnForegroundChanged(foreground, true);
+      }
+      return 0;
+    }
+
+    if (msg == kSubornoEnglishObserved || msg == kSubornoBanglaObserved) {
+      self->ObserveProfile(reinterpret_cast<HWND>(wParam), static_cast<DWORD>(lParam),
+                           msg == kSubornoEnglishObserved);
+      return 0;
+    }
+    if (msg == WM_FOREGROUND_CHANGED) {
+      HWND target = reinterpret_cast<HWND>(wParam);
+      if (lParam == 1) {
+        // Focus event: only Explorer/SearchApp edit focus re-activates.
+        DWORD pid = 0;
+        GetWindowThreadProcessId(target, &pid);
+        // Focus events fire system-wide for every click; resolving the
+        // process image each time costs OpenProcess + query on the host
+        // UI thread. Cache the last PID's verdict briefly (focus bursts
+        // share a PID; the short TTL bounds PID-reuse staleness).
+        const ULONGLONG focusNow = GetTickCount64();
+        bool isExplorerOrSearch = false;
+        if (pid != 0 && pid == self->focusImageCachePid_ &&
+            focusNow - self->focusImageCacheTick_ < 2000) {
+          isExplorerOrSearch = self->focusImageCacheIsExplorer_;
+        } else {
+          HANDLE proc = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+          std::array<wchar_t, MAX_PATH> image{};
+          DWORD size = static_cast<DWORD>(image.size());
+          const bool ok = proc && QueryFullProcessImageNameW(proc, 0, image.data(), &size);
+          if (proc)
+            CloseHandle(proc);
+          const std::wstring_view name =
+              ok ? std::wstring_view(image.data(), size) : std::wstring_view{};
+          const auto slash = name.find_last_of(L'\\');
+          const std::wstring_view base =
+              slash == std::wstring_view::npos ? name : name.substr(slash + 1);
+          isExplorerOrSearch = base == L"explorer.exe" || base == L"SearchApp.exe";
+          self->focusImageCachePid_ = pid;
+          self->focusImageCacheIsExplorer_ = isExplorerOrSearch;
+          self->focusImageCacheTick_ = focusNow;
+        }
+        if (!isExplorerOrSearch)
+          return 0;
+        if (HWND root = GetAncestor(target, GA_ROOT))
+          target = root;
+        self->OnForegroundChanged(target, true);
+        return 0;
+      }
+      self->OnForegroundChanged(target);
+      return 0;
+    }
+    if (msg == WM_TIMER && wParam == kDeliberateEnglishTimerId) {
+      self->CheckDeliberateEnglishChoice();
+      return 0;
+    }
+    if (msg == WM_TIMER && wParam == kForegroundRetryTimerId) {
+      KillTimer(hwnd, kForegroundRetryTimerId);
+      const HWND retry = self->retryForeground_;
+      DWORD retryPid = 0;
+      if (retry && retry == GetForegroundWindow() &&
+          GetWindowThreadProcessId(retry, &retryPid) == self->retryThread_ &&
+          retryPid == self->retryProcess_) {
+        self->OnForegroundChanged(retry, true);
+        // Continue the bounded chain only while Bangla mode is still
+        // on (OnForegroundChanged reloads persisted mode) and the
+        // same window is still foreground.
+        ++self->foregroundRetryIndex_;
+        if (self->settings_.imeEnabled &&
+            self->foregroundRetryIndex_ < std::size(kForegroundRetryDelaysMs) &&
+            retry == GetForegroundWindow()) {
+          SetTimer(hwnd, kForegroundRetryTimerId,
+                   kForegroundRetryDelaysMs[self->foregroundRetryIndex_], nullptr);
+          return 0;
+        }
+      }
+      self->retryForeground_ = nullptr;
+      self->foregroundRetryIndex_ = 0;
       return 0;
     }
 
     switch (msg) {
+    case WM_HOTKEY:
+      if (wParam == kToggleHotkeyId) {
+        self->ToggleImeEnabled();
+      }
+      return 0;
     case WM_TRAY_ICON:
       if (lParam == WM_LBUTTONUP) {
-        self->settings_.topbarVisible = true;
+        self->ShowTopbarNow();
         self->PersistAndSync();
       } else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
         self->ShowTrayMenu();
@@ -788,7 +1300,9 @@ private:
       return 0;
     case WM_COMMAND:
       if (LOWORD(wParam) == IDM_TRAY_OPEN) {
-        self->settings_.topbarVisible = true;
+        // Existing-host double-click: paint the bar before the save
+        // and before Settings opens, never after them.
+        self->ShowTopbarNow();
         self->PersistAndSync();
         self->ShowSettings();
         return 0;
@@ -809,9 +1323,37 @@ private:
   HINSTANCE hInst_ = nullptr;
   HWND hwndHost_ = nullptr;
   HWINEVENTHOOK foregroundHook_ = nullptr;
+  HWINEVENTHOOK focusHook_ = nullptr;
   HWND lastForeground_ = nullptr;
+  HWND pendingEnglish_ = nullptr;
+  DWORD pendingEnglishPid_ = 0;
+  DWORD pendingEnglishThread_ = 0;
+  DWORD pendingEnglishTick_ = 0;
+  DWORD explicitChoiceTick_ = 0;
+  bool externalEnglish_ = false;
+  HWND englishWindow_ = nullptr;
+  DWORD englishThread_ = 0;
+  HWND pendingForeground_ = nullptr;
+  HWND retryForeground_ = nullptr;
+  DWORD retryThread_ = 0;
+  DWORD retryProcess_ = 0;
+  std::size_t foregroundRetryIndex_ = 0;
   ULONGLONG lastForegroundActivationTick_ = 0;
   bool reactivatingForeground_ = false;
+  // SendNotifyMessageW(HWND_BROADCAST) also delivers synchronously to
+  // this host window. For host-initiated layout/toggle changes the host
+  // has already updated settings_, repainted its windows and runs the
+  // explicit TSF activation itself, so the self-delivery only repeated
+  // a full settings Load + BroadcastRefresh + foreground activation
+  // (one Top Bar click activated the profile 3-4 times: self-notify,
+  // explicit, watcher, retry). Suppress only that self-delivery;
+  // external notifications (TSF toggle, Layout Editor) still run the
+  // full handler, including its foreground reactivation.
+  bool suppressSelfSettingsNotify_ = false;
+  DWORD focusImageCachePid_ = 0;
+  bool focusImageCacheIsExplorer_ = false;
+  ULONGLONG focusImageCacheTick_ = 0;
+  std::wstring lastTrayTip_;
   NOTIFYICONDATAW nid_{};
   UINT wmSettingsChanged_ = 0;
   SettingsState settings_;
@@ -837,6 +1379,70 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
     return RequestApplicationShutdown();
   }
 
+  // Explorer double-click on a .sbd file (file association): verify
+  // and describe it, never execute or edit it. Identification is by
+  // magic header/version/checksum inside the loader, so a foreign
+  // .sbd (Thunderbird/SeqBuilder/Superbase) is reported as not a
+  // Suborno dictionary instead of being opened as one.
+  constexpr std::wstring_view kVerifyPrefix = L"--verify-dictionary ";
+  if (cmdLine.starts_with(kVerifyPrefix)) {
+    std::wstring path = cmdLine.substr(kVerifyPrefix.size());
+    if (path.size() >= 2 && path.front() == L'"' && path.back() == L'"') {
+      path = path.substr(1, path.size() - 2);
+    }
+    suborno::engine::AutoCorrectDictionary dictionary;
+    if (dictionary.LoadFromFile(suborno::app::draw::WideToUtf8(path))) {
+      const std::wstring message = L"This is a valid Suborno Binary Dictionary (.sbd).\n\nRules: " +
+                                   std::to_wstring(dictionary.Size()) +
+                                   L"\n\nIt is compiled data used by Suborno while typing; "
+                                   L"there is nothing to edit here. To change rules, open "
+                                   L"Suborno Settings / Layout Editor.";
+      MessageBoxW(nullptr, message.c_str(), L"Suborno Binary Dictionary",
+                  MB_OK | MB_ICONINFORMATION);
+      return 0;
+    }
+    MessageBoxW(nullptr,
+                L"This file is not a valid Suborno Binary Dictionary.\n\n"
+                L"It may be corrupt, or a .sbd file from another program "
+                L"(the extension is shared). Suborno has not changed it.",
+                L"Suborno Binary Dictionary", MB_OK | MB_ICONWARNING);
+    return 1;
+  }
+
+  if (cmdLine == L"--provision-input") {
+    // Installer provisioning, run by Inno Setup with runasoriginaluser
+    // even for silent installs (no skipifsilent/postinstall barrier):
+    // in the original user's context, enable the profile, always
+    // InstallLayoutOrTip + SetDefaultLayoutOrTip, switch the current
+    // language to 0x0845 and ActivateProfile-verify, then exit. This
+    // must never run elevated (HKCU/input configuration would land on
+    // the admin account) and never starts the Top Bar host.
+    const HRESULT provisionResult = suborno::tsf::ActivateSubornoForWholeDesktopExplicitly();
+    // Indicator last, in the original user's context: the elevated
+    // installer's ApplyHiddenLanguageIndicator lands on the admin
+    // account, and the InstallLayoutOrTip / language change above can
+    // switch this user's session back to the legacy desktop bar
+    // (CI run 51570116421: SPI_GETSYSTEMLANGUAGEBAR=True after
+    // install). Re-assert the hidden state after provisioning.
+    SettingsStore::ApplyLanguageIndicatorSetting(SettingsStore::Load().hideLanguageIndicator, true);
+    std::array<wchar_t, 192> message{};
+    _snwprintf_s(message.data(), message.size(), _TRUNCATE,
+                 L"Suborno P0DIAG --provision-input hr=0x%08lX pid=%lu tid=%lu\n",
+                 static_cast<unsigned long>(provisionResult),
+                 static_cast<unsigned long>(GetCurrentProcessId()),
+                 static_cast<unsigned long>(GetCurrentThreadId()));
+    OutputDebugStringW(message.data());
+    return SUCCEEDED(provisionResult) ? 0 : 1;
+  }
+
+  if (cmdLine == L"--activate-suborno-whole-desktop") {
+    // Explicit global recovery command: activates Suborno on every thread
+    // of the current desktop and may replace other applications' active
+    // input method. Never invoked by layout selection, mode switching,
+    // startup, or foreground handling.
+    return SUCCEEDED(suborno::tsf::ActivateSubornoForWholeDesktopExplicitly()) ? 0 : 1;
+  }
+
   HANDLE hMutex = CreateMutexW(nullptr, TRUE, SUBORNO_SINGLE_MUTEX);
   if (!hMutex)
     return 1;
@@ -851,13 +1457,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrev*/, PWSTR lpCmdLine, i
 
   const HRESULT comInitializationResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   if (FAILED(comInitializationResult)) {
-    MessageBoxW(nullptr, L"Suborno could not initialize its Windows Text Services COM apartment.",
+    MessageBoxW(nullptr,
+                L"Suborno could not initialize its Windows Text Services COM "
+                L"apartment.",
                 L"Suborno", MB_OK | MB_ICONERROR);
     CloseHandle(hMutex);
     return 1;
   }
 
-  INITCOMMONCONTROLSEX icc{sizeof(INITCOMMONCONTROLSEX), ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES};
+  INITCOMMONCONTROLSEX icc{.dwSize = sizeof(INITCOMMONCONTROLSEX),
+                           .dwICC = ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES};
   InitCommonControlsEx(&icc);
 
   AppHost host(hInstance);

@@ -40,7 +40,7 @@
 | 🪟 **Native TSF/COM** | Windows-এর official input পথ; composition ও candidate windowসহ |
 | 🔢 **৬টি candidate** | শেখা পছন্দ, নিয়ম ও dictionary prefix মিলিয়ে সাজানো |
 | 🌐 **সবখানে typing** | Notepad, Chrome, Edge, WordPad, VS Code, Terminal — CI-তে যাচাইকৃত |
-| 🚫 **Hook নেই, language pack নেই** | একটিমাত্র TSF profile English (US) `0x0409`-এর অধীনে; taskbar language indicator default hidden; Windows-এর ভাষা বদলায় না |
+| 🚫 **Hook নেই, language pack নেই** | একটিমাত্র TSF profile Bangla (Bangladesh) `0x0845`-এর অধীনে; taskbar language indicator default hidden; Windows-এর ভাষা বদলায় না |
 | 🎨 **Top Bar, tray, themes** | layout বাছাই, ১০টি theme, Settings, on-screen keyboard, layout editor |
 | ♿ **Accessibility** | UI Automation provider, keyboard focus, contrast-যাচাইকৃত theme |
 | 🔒 **Offline ও private** | typing data কোথাও পাঠানো হয় না; কোনো account লাগে না |
@@ -73,7 +73,7 @@
 | একটিমাত্র TSF profile, indicator hidden | 🟢 PR #21-এ বাস্তবায়িত; পাঁচ layout এক profile-এ, indicator default hidden |
 | Welcome page ও নতুন logo | ✅ PR #31 merge হয়েছে |
 | Suggestion engine (WFST) | ✅ PR #51 merge হয়েছে — clean-room WFST, ৩৮,৬৫৭ entry lexicon, binary trie pack |
-| নিজস্ব শব্দতালিকা (ac.json বিকল্প) | ✅ PR #54 merge হয়েছে — নিজস্ব ৩৮৬-entry তালিকা |
+| নিজস্ব AutoCorrect শব্দতালিকা (`autocorrect.tsv` → `autocorrect.sbd`) | ✅ PR #54 merge হয়েছে — নিজস্ব ৩৮৬-entry তালিকা |
 | Icon নিজস্বকরণ | ✅ PR #56 merge হয়েছে — BornoTSF.ico সরানো; পাঁচ layout icon নিজস্ব করা বাকি |
 | DPI / multi-monitor / screen reader | ⚪ NOT RUN — আসল Windows যাচাই বাকি |
 | Release publish | ⛔ হয়নি — উপরের gate শেষ হলে |
@@ -123,7 +123,7 @@ scripts\build_windows.bat
 scripts\build_installer.bat
 ```
 
-ফল: `Suborno.exe`, TSF DLL (`SubornoTSF-1.0.8.dll`) ও `dist\installer\Suborno-Setup-x64.exe`। MSVC runtime statically linked — আলাদা runtime install লাগে না।
+ফল: `Suborno.exe`, TSF DLL (`SubornoIME.dll`) ও `dist\installer\Suborno-Setup-x64.exe`। MSVC runtime statically linked — আলাদা runtime install লাগে না।
 
 ## Documentation
 
@@ -138,7 +138,7 @@ scripts\build_installer.bat
 
 ## Licence
 
-সুবর্ণ **GPL-3.0-or-later** licence-এ বিতরণ করা হয়। দেখুন [LICENSE](LICENSE) ও [third-party notices](LICENSES/THIRD_PARTY_NOTICES.md)।
+সুবর্ণ **GPL-3.0-or-later** licence-এ বিতরণ করা হয়। দেখুন [LICENSE](LICENSE) ও [third-party notices](docs/THIRD_PARTY_NOTICES.md)।
 
 তৃতীয় পক্ষের অংশের attribution সংশ্লিষ্ট notice ফাইলে রাখা হয়েছে; clean-room পুনর্লিখন শেষ হওয়া অংশে নিজস্ব মালিকানা প্রযোজ্য।
 

@@ -6,7 +6,7 @@
 
 Checkout-এ একই Bangla IME-এর দুইটি পৃথক native implementation এবং একটি managed controller আছে:
 
-1. **বর্তমান Suborno product:** root `CMakeLists.txt` থেকে C++23 portable `suborno_engine`, Windows `SubornoTSF.dll`, Win32 `Suborno.exe`, tests ও Inno Setup package। Linux-এ CMake শুধু portable engine/tests build করে।
+1. **বর্তমান Suborno product:** root `CMakeLists.txt` থেকে C++23 portable `suborno_engine`, Windows `SubornoIME.dll`, Win32 `Suborno.exe`, tests ও Inno Setup package। Linux-এ CMake শুধু portable engine/tests build করে।
 2. **Legacy native TSF প্রকল্প (snapshot-এ `BornoTSF`):** root `BornoTSF.vcxproj` ও `BornoTSF.slnx`; `core/`, `composition/`, `display/`, `infra/`, `storage/`, `layoutParsers/` এবং root registration/resource files compile করে। এটি CMake graph-এর অংশ নয়।
 3. **Legacy managed UI (snapshot-এ `BornoLite`):** `BornoLite.vbproj` / `BornoLite.sln`, WinForms UI, `.NET Framework 4.5.2`, VB resource/settings ও P/Invoke। Native CMake app-এর সঙ্গে solution dependency নেই।
 
@@ -23,4 +23,3 @@ Checkout-এ একই Bangla IME-এর দুইটি পৃথক native imp
 - **Verified:** ১৪ ডিসেম্বরের inventory-তে 218 source/config/resource/document files: 113 tracked, 105 untracked (generated `build/` বাদে)। Root CMake, presets, VS projects, scripts, installer, docs, CI ও assets enumerated.
 - **Not Verified:** legacy `.vcxproj`/`.vbproj` Windows build; missing binary dependency-সহ VB runtime; current worktree CI run.
 - **Risk:** Git working tree audit-এর আগে থেকেই dirty ছিল। Implementation isolated worktree-তে চলছে; original checkout untouched.
-

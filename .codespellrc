@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+[codespell]
+skip = .git,./build,./build-*,./dist,*tests/upstream_reference/*,*.json,*.mim,*.tsv,LICENSES
+ignore-words-list = consonent,begining,teh,nd,fo,ba,ist,unknwn
+check-filenames = true

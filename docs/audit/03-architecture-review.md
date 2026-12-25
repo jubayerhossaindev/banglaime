@@ -25,4 +25,3 @@
 5. `legacy`: behavior parity ও Windows build confirm না হওয়া পর্যন্ত untouched legacy projects.
 
 **Priority P1.** CLSID, profile GUID, product AppId, data paths ও keyboard behavior external compatibility contracts—refactor-এ অপরিবর্তিত রাখতে হবে।
-

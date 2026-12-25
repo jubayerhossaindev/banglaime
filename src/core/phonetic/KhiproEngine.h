@@ -10,7 +10,8 @@
 // file or with any earlier implementation; only the externally observable
 // conversion behaviour is reproduced.
 
-#pragma once
+#ifndef SRC_CORE_PHONETIC_KHIPROENGINE_H
+#define SRC_CORE_PHONETIC_KHIPROENGINE_H
 
 #include <memory>
 #include <string>
@@ -49,16 +50,18 @@ public:
   // guarantee as LoadFromFile.
   bool LoadFromSpec(std::string_view specText);
 
-  bool IsLoaded() const noexcept {
+  [[nodiscard]] bool IsLoaded() const noexcept {
     return program_ != nullptr;
   }
 
   // Converts one key sequence. With no program loaded (or for empty input)
   // the input is returned unchanged.
-  std::string Convert(std::string_view input) const;
+  [[nodiscard]] std::string Convert(std::string_view input) const;
 
 private:
   std::shared_ptr<const khipro_detail::Program> program_;
 };
 
 } // namespace suborno::engine
+
+#endif // SRC_CORE_PHONETIC_KHIPROENGINE_H

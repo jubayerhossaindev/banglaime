@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
 
-#pragma once
+#ifndef SUBORNO_CORE_LAYOUTS_FIXED_LAYOUTS_H
+#define SUBORNO_CORE_LAYOUTS_FIXED_LAYOUTS_H
 
 #include <string>
 #include <string_view>
@@ -24,3 +25,5 @@ public:
 };
 
 } // namespace suborno::engine
+
+#endif // SUBORNO_CORE_LAYOUTS_FIXED_LAYOUTS_H

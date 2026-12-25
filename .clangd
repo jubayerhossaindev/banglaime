@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+CompileFlags:
+  Add: [-std=c++23, -Wall, -Wextra]
+Diagnostics:
+  ClangTidy:
+    Add: [bugprone-*, performance-*, modernize-*]
+  UnusedIncludes: Strict
+Index:
+  Background: Build

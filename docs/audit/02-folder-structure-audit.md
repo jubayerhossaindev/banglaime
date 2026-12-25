@@ -26,4 +26,3 @@ SHA-256 দিয়ে দেখা হয়েছে: `assets/entries/ac.json` == `
 ## Proposed action
 
 শুধু canonical CMake source-কে `engine/`, `platform/windows/tsf/`, `apps/suborno/`-এ স্থানান্তর করা হবে। Legacy tree-এর risky moves deferred; report-এ migration requirements থাকবে। **Priority P1; CMake path change risk medium; legacy move risk high.**
-

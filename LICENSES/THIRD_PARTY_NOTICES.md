@@ -49,8 +49,7 @@ compatibility notes and open items, is in `docs/LICENSE_COMPLIANCE.md`.
 
 ## Auto-correct dictionary — provenance UNVERIFIED
 
-- **What:** `resources/dictionaries/ac.json`, with a duplicate copy at
-  `resources/entries/ac.json`.
+- **What:** `resources/dictionaries/autocorrect.tsv` (compiled to `autocorrect.sbd`); the historical `ac.json` copies were removed.
 - **Origin:** Not proven. Earlier documentation attributed it to
   an upstream GPL dictionary source, but no upstream repository,
   commit, or in-file license note has been recorded

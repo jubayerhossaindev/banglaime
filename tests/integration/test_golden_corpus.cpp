@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 #include "ImeEngine.h"
+#include "Types.h"
 #include "test_framework.h"
 
-#include <sstream>
 #include <string>
-#include <vector>
 
 using namespace suborno::engine;
 
 namespace {
-std::string ConvertSentenceWordByWord(ImeEngine &ime, const std::string &input) {
+std::string ConvertSentenceWordByWord(const ImeEngine &ime, const std::string &input) {
   std::string out;
   std::string token;
-  for (char c : input) {
+  for (const char c : input) {
     if (c == ' ') {
       if (!token.empty()) {
         out += ime.ConvertString(token, true);
@@ -32,7 +32,8 @@ std::string ConvertSentenceWordByWord(ImeEngine &ime, const std::string &input) 
 
 SUBORNO_TEST(GoldenCorpus, BanglaSentencesAndProperNouns) {
   ImeEngine ime;
-  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
   EXPECT_TRUE(ime.LoadKhiproSpec(suborno::test::AssetPath("layouts/phonetic/bn-khipro.mim")));
 
   // Borno Phonetic corpus
@@ -50,7 +51,8 @@ SUBORNO_TEST(GoldenCorpus, BanglaSentencesAndProperNouns) {
 
 SUBORNO_TEST(GoldenCorpus, ConjunctsAndMixedTyping) {
   ImeEngine ime;
-  EXPECT_TRUE(ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/ac.json")));
+  EXPECT_TRUE(
+      ime.LoadAutoCorrectDictionary(suborno::test::AssetPath("dictionaries/autocorrect.tsv")));
 
   ime.SwitchToLayout(LayoutId::BornoPhonetic);
   EXPECT_EQ(ime.ConvertString("kkhomota"), "ক্ষমতা");

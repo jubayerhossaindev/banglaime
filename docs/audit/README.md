@@ -29,4 +29,3 @@
 - **Not Verified:** requires Windows/MSVC/SDK/runtime access, unavailable in this Linux environment.
 - Finding priority: **P0** release blocker, **P1** high risk, **P2** maintainability/quality, **P3** optional.
 - Audit is not a security certification, full manual line-by-line review, or guarantee that unbuilt legacy projects work.
-

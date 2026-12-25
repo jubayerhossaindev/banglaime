@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
 # Generates suborno.ico (faceted sa logo) from embedded PNG renders of
 # resources/icons/suborno.svg. The repository snapshot tooling is text-only,
 # so the .ico is generated at build time instead of being committed binary.

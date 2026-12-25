@@ -65,7 +65,7 @@ bool ReadRegisteredProfiles(std::array<bool, 5> *registeredProfiles) {
   registeredProfiles->fill(false);
 
   const std::wstring profileRegistryBase = L"SOFTWARE\\Microsoft\\CTF\\TIP\\{7E4A2D19-5B3C-489F-"
-                                           L"9A14-C2E8F1A07B32}\\LanguageProfile\\0x00000409";
+                                           L"9A14-C2E8F1A07B32}\\LanguageProfile\\0x00000845";
 
   for (size_t index = 0; index < kProfileGuids.size(); ++index) {
     wchar_t profileText[39]{};
@@ -102,7 +102,7 @@ bool ProfilesMatch(const std::array<bool, 5> &expected) {
   if (actual == expected)
     return true;
 
-  std::wcerr << L"[FAIL] Unexpected registered TSF profile state for LANGID 0x0409. Actual:";
+  std::wcerr << L"[FAIL] Unexpected registered TSF profile state for LANGID 0x0845. Actual:";
   for (const bool value : actual)
     std::wcerr << L" " << (value ? L"1" : L"0");
   std::wcerr << L" expected:";
@@ -182,11 +182,11 @@ int wmain(int argc, wchar_t **argv) {
 
     if (!ComRegistrationMatches(true) ||
         !ProfilesMatch(std::array<bool, 5>{true, false, false, false, false})) {
-      std::wcerr << L"[FAIL] New registration is not exactly the single 0x0409 Suborno "
+      std::wcerr << L"[FAIL] New registration is not exactly the single 0x0845 Suborno "
                     L"profile with legacy GUIDs absent.\n";
       break;
     }
-    std::wcout << L"[PASS] Single Suborno profile registered under 0x0409; legacy "
+    std::wcout << L"[PASS] Single Suborno profile registered under 0x0845; legacy "
                   L"E502-E505 absent.\n";
 
     if (!SetFailureMode(L"profiles"))

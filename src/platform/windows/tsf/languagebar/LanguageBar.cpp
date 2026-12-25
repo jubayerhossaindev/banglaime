@@ -30,11 +30,26 @@ struct LayoutEntry {
 };
 
 constexpr std::array<LayoutEntry, 5> kLayouts{{
-    {MENU_ITEM_LAYOUT_BORNO, LayoutId::BornoPhonetic, L"Borno Phonetic", IDI_ICON_BORNO},
-    {MENU_ITEM_LAYOUT_AVRO, LayoutId::AvroPhonetic, L"Avro Phonetic", IDI_ICON_AVRO},
-    {MENU_ITEM_LAYOUT_KHIPRO, LayoutId::Khipro, L"Khipro", IDI_ICON_KHIPRO},
-    {MENU_ITEM_LAYOUT_JATIYO, LayoutId::National, L"National (Jatiyo)", IDI_ICON_JATIYO},
-    {MENU_ITEM_LAYOUT_PROBHAT, LayoutId::Probhat, L"Probhat", IDI_ICON_PROBHAT},
+    {.menuId = MENU_ITEM_LAYOUT_BORNO,
+     .layout = LayoutId::BornoPhonetic,
+     .label = L"Borno Phonetic",
+     .iconResource = IDI_ICON_BORNO},
+    {.menuId = MENU_ITEM_LAYOUT_AVRO,
+     .layout = LayoutId::AvroPhonetic,
+     .label = L"Avro Phonetic",
+     .iconResource = IDI_ICON_AVRO},
+    {.menuId = MENU_ITEM_LAYOUT_KHIPRO,
+     .layout = LayoutId::Khipro,
+     .label = L"Khipro",
+     .iconResource = IDI_ICON_KHIPRO},
+    {.menuId = MENU_ITEM_LAYOUT_JATIYO,
+     .layout = LayoutId::National,
+     .label = L"National (Jatiyo)",
+     .iconResource = IDI_ICON_JATIYO},
+    {.menuId = MENU_ITEM_LAYOUT_PROBHAT,
+     .layout = LayoutId::Probhat,
+     .label = L"Probhat",
+     .iconResource = IDI_ICON_PROBHAT},
 }};
 
 constexpr const wchar_t *kToggleLabel = L"Bangla Mode (Ctrl+Alt+B)";

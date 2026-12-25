@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
 
-#pragma once
+#ifndef SUBORNO_ENGINE_SUGGESTION_ENGINE_H
+#define SUBORNO_ENGINE_SUGGESTION_ENGINE_H
 
 #include <cstddef>
 #include <cstdint>
@@ -192,17 +193,17 @@ private:
     std::size_t entriesOffset = 0;
     std::size_t poolBlocksOffset = 0;
     std::size_t poolOffset = 0;
-    float maxScore = 0.0f;
+    float maxScore = 0.0F;
   };
   std::shared_ptr<const MappedLexicon> mapped_;
   static std::string MappedPoolString(const MappedLexicon &mapped, std::uint32_t poolIndex);
   static std::int64_t MappedWalk(const MappedLexicon &mapped, std::string_view roman);
   static void MappedTerminalSuggestions(const MappedLexicon &mapped, std::uint32_t node,
                                         double bonus, std::vector<Suggestion> &results);
-  std::vector<Suggestion> MappedComplete(const MappedLexicon &mapped, const std::string &prefix,
-                                         std::size_t maxResults) const;
-  std::vector<Suggestion> MappedCorrect(const MappedLexicon &mapped, const std::string &input,
-                                        std::size_t maxResults) const;
+  static std::vector<Suggestion> MappedComplete(const MappedLexicon &mapped,
+                                                const std::string &prefix, std::size_t maxResults);
+  static std::vector<Suggestion> MappedCorrect(const MappedLexicon &mapped,
+                                               const std::string &input, std::size_t maxResults);
 
   mutable std::shared_mutex gate_;
   std::vector<LexiconEntry> entries_;
@@ -214,3 +215,5 @@ private:
 };
 
 } // namespace suborno::engine
+
+#endif // SUBORNO_ENGINE_SUGGESTION_ENGINE_H

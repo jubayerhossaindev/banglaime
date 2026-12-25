@@ -21,7 +21,18 @@ public:
   // Save() calls this after persisting; it is also safe to call at
   // startup. Returns false only when the Windows state could not be
   // read or written.
-  static bool ApplyLanguageIndicatorSetting(bool hide);
+  // force re-asserts the Windows state even when it already matches
+  // (startup). Save() passes false so a layout switch does not pay a
+  // SPIF_SENDCHANGE broadcast on every click.
+  static bool ApplyLanguageIndicatorSetting(bool hide, bool force = false);
+
+  // Atomic single-field write: persists only ImeEnabled + SettingsRevision
+  // under HKCU\Software\Suborno, reading current values first so another
+  // process's concurrent changes to other fields are never overwritten.
+  // Returns false only when the registry write fails. Callers must update
+  // in-memory state (SyncGlobalSettings) and broadcast
+  // NotifySettingsChanged() themselves.
+  static bool SetImeMode(bool enabled) noexcept;
 
   // Learnt words & candidate choice persistence under %APPDATA%\Suborno
   static std::unordered_map<std::string, std::string> LoadLearntChoices();

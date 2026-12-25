@@ -16,4 +16,3 @@
 ## সিদ্ধান্ত
 
 এখন dependency manager install নয়। ভবিষ্যৎ third-party library হলে vcpkg manifest mode + exact builtin baseline, Windows/Linux configure tests ও license/SBOM update. Legacy Boost eliminate করার আগে old source parity/compile validate করুন। **Priority P1: missing DLL / unpinned Boost; P2: duplicate data.**
-

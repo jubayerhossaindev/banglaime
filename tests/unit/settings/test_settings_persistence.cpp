@@ -4,6 +4,7 @@
 #include "Types.h"
 #include "test_framework.h"
 
+#include <cstddef>
 #include <cstdint>
 
 // BUG-013: registry persistence itself needs Windows, but the portable half
@@ -104,8 +105,11 @@ SUBORNO_TEST(SettingsPersistence, EmptyOrAllInvalidEnabledLayoutsRestoreBorno) {
   EXPECT_EQ(st.enabledLayouts.front(), LayoutId::BornoPhonetic);
   EXPECT_EQ(st.currentLayout, LayoutId::BornoPhonetic);
 
-  st.enabledLayouts = {InvalidEnum<LayoutId>(0), InvalidEnum<LayoutId>(4),
-                       InvalidEnum<LayoutId>(99)};
+  st.enabledLayouts = {
+      InvalidEnum<LayoutId>(0),
+      InvalidEnum<LayoutId>(4),
+      InvalidEnum<LayoutId>(99),
+  };
   st.currentLayout = InvalidEnum<LayoutId>(99);
   ClampSettings(st);
   EXPECT_EQ(st.enabledLayouts.size(), std::size_t{1});
@@ -114,8 +118,10 @@ SUBORNO_TEST(SettingsPersistence, EmptyOrAllInvalidEnabledLayoutsRestoreBorno) {
 
 SUBORNO_TEST(SettingsPersistence, EnabledLayoutsDeduplicatedInOrder) {
   SettingsState st;
-  st.enabledLayouts = {LayoutId::Probhat, LayoutId::Khipro, LayoutId::Probhat,
-                       LayoutId::AvroPhonetic, LayoutId::Khipro};
+  st.enabledLayouts = {
+      LayoutId::Probhat,      LayoutId::Khipro, LayoutId::Probhat,
+      LayoutId::AvroPhonetic, LayoutId::Khipro,
+  };
   st.currentLayout = LayoutId::Khipro;
   ClampSettings(st);
   EXPECT_EQ(st.enabledLayouts.size(), std::size_t{3});

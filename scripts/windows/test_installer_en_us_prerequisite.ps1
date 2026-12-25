@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
 #requires -Version 5.1
 [CmdletBinding()]
 param(
@@ -13,7 +15,7 @@ $tipName = "0409:00000409"
 $uninstallPath = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7A9E4B21-6C3D-4F8A-9B12-5D4E8F2C1A09}_is1"
 $clsidPath = "CLSID\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 $profileRegistrationPath = "SOFTWARE\Microsoft\CTF\TIP\{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
-# Single-profile contract: only ...E501 is registered (under 0x0409); the
+# Single-profile contract: only ...E501 is registered (under 0x0845); the
 # legacy per-layout GUIDs ...E502-...E505 must be absent after install
 # (upgrade cleanup) and after uninstall.
 $subornoProfileGuid = "{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}"
@@ -74,10 +76,10 @@ function Invoke-InstallWithoutPrerequisiteCase([string]$caseName) {
     throw "$caseName installer log did not record the no-prerequisite note."
   }
 
-  # The single Suborno TSF profile must be registered under 0x0409 even
+  # The single Suborno TSF profile must be registered under 0x0845 even
   # though the user language list has no en-US entry / standard US
   # keyboard, and no legacy per-layout profile may remain.
-  $profileBasePath = "$profileRegistrationPath\LanguageProfile\0x00000409"
+  $profileBasePath = "$profileRegistrationPath\LanguageProfile\0x00000845"
   $profileKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
     "$profileBasePath\$subornoProfileGuid", $false)
   if (-not $profileKey) {
@@ -116,7 +118,7 @@ function Invoke-InstallWithoutPrerequisiteCase([string]$caseName) {
       throw "$caseName uninstall left Suborno TSF profile $profileGuid registered."
     }
   }
-  Write-Host "[PASS] ${caseName}: installer succeeded without the en-US prerequisite, single profile registered under 0x0409 with legacy GUIDs absent, uninstall removed it."
+  Write-Host "[PASS] ${caseName}: installer succeeded without the en-US prerequisite, single profile registered under 0x0845 with legacy GUIDs absent, uninstall removed it."
 }
 
 function Wait-ForLanguageRegistryUpdate {

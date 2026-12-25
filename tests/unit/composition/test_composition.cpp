@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "CompositionEngine.h"
 #include "test_framework.h"
 
@@ -10,7 +12,7 @@ SUBORNO_TEST(Composition, AppendBackspaceAndCommit) {
   EXPECT_TRUE(composition.State().composing);
   EXPECT_TRUE(composition.Backspace());
   composition.SetComposed("আ");
-  std::string committed = composition.Commit();
+  const std::string committed = composition.Commit();
   EXPECT_EQ(committed, "আ");
   EXPECT_FALSE(composition.State().composing);
   EXPECT_TRUE(composition.State().rawKeys.empty());

@@ -1,2 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Windows scripts/installer must be CRLF in the working tree on every OS
+# (cmd.exe label/goto handling, PowerShell, Inno Setup), while the
+# repository keeps storing LF. This matches end_of_line = crlf in
+# .editorconfig, so editorconfig-checker sees CRLF after any checkout.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.iss text eol=crlf

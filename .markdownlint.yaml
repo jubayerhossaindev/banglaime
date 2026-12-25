@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Suborno IME markdownlint config
+default: true
+MD013: false  # long lines allowed (Bengali docs, tables, URLs)
+# Duplicate headings are only an error among siblings (same parent).
+# CHANGELOG repeats "### Fixed"/"### Added" under each version heading and
+# docs/PER_APP_ROOT_CAUSE.md repeats numbered subsections (e.g.
+# "### 4. Root-cause evidence") under separate correction rounds; those are
+# distinct sections, not duplicates. A repeated heading under the SAME
+# parent (e.g. two "### Fixed" under one release) still fails.
+MD024:
+  siblings_only: true
+MD033: false  # inline HTML used in README
+MD041: false  # first line need not be H1 (badges/hero)
+MD060: false  # table column style not enforced

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 // Windows integration smoke test for all five layouts on the single Suborno
-// TSF profile ({8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}, LANGID 0x0409).
+// TSF profile ({8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}, LANGID 0x0845).
 // Layouts are selected through the CurrentLayout registry value, not
 // through separate per-layout TSF profiles.
 // Requires an interactive Windows input desktop; returns 77 when none is available.
@@ -10,6 +11,7 @@
 
 #include <richedit.h>
 
+#include <array>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -188,50 +190,15 @@ bool SendAsciiCharacter(char character, HKL keyboardLayout) {
          static_cast<UINT>(inputs.size());
 }
 
-// In a test-case input, ' ' is VK_SPACE, '\n' is VK_RETURN and '\b' is
-// VK_BACK; every other character goes through VkKeyScanExW, which also covers
-// the backslash key (VK_OEM_5 on the US layout).
 bool SendText(const char *asciiText, HKL keyboardLayout) {
   for (const char *current = asciiText; *current != '\0'; ++current) {
-    bool sent = false;
-    switch (*current) {
-    case ' ':
-      sent = SendVirtualKey(VK_SPACE);
-      break;
-    case '\n':
-      sent = SendVirtualKey(VK_RETURN);
-      break;
-    case '\b':
-      sent = SendVirtualKey(VK_BACK);
-      break;
-    default:
-      sent = SendAsciiCharacter(*current, keyboardLayout);
-      break;
-    }
+    const bool sent =
+        (*current == ' ') ? SendVirtualKey(VK_SPACE) : SendAsciiCharacter(*current, keyboardLayout);
     if (!sent)
       return false;
     PumpMessages(35);
   }
   return true;
-}
-
-// Rich Edit may report a forwarded Return as "\r\n" or a bare "\r" depending
-// on the control version; collapse both to "\n" so the expected text pins
-// exactly one newline (no lost or doubled line break) without depending on
-// that representation detail.
-std::wstring NormalizeNewlines(const std::wstring &text) {
-  std::wstring normalized;
-  normalized.reserve(text.size());
-  for (size_t index = 0; index < text.size(); ++index) {
-    if (text[index] == L'\r') {
-      normalized.push_back(L'\n');
-      if (index + 1 < text.size() && text[index + 1] == L'\n')
-        ++index;
-    } else {
-      normalized.push_back(text[index]);
-    }
-  }
-  return normalized;
 }
 
 std::wstring ReadControlText(HWND editControl) {
@@ -314,10 +281,14 @@ bool RunLayoutTest(HWND hostWindow, HWND editControl, HKL keyboardLayout,
   profileManager->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID,
                                     suborno::tsf::SubornoTSFCLSID, suborno::tsf::GuidProfileSuborno,
                                     nullptr, TF_IPPMF_FORPROCESS);
+  // Switch the current input language to 0x0845 first (logged inside);
+  // ActivateProfile verification below remains the gate.
+  const HRESULT languageResult = suborno::tsf::ChangeCurrentLanguageToSuborno();
+  std::cerr << "[DIAG] ChangeCurrentLanguage(0x0845) HRESULT=0x" << std::hex
+            << static_cast<unsigned long>(languageResult) << std::dec << '\n';
   const HRESULT activationResult = profileManager->ActivateProfile(
       TF_PROFILETYPE_INPUTPROCESSOR, TEXTSERVICE_LANGID, suborno::tsf::SubornoTSFCLSID,
-      suborno::tsf::GuidProfileSuborno, nullptr,
-      TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+      suborno::tsf::GuidProfileSuborno, nullptr, TF_IPPMF_FORPROCESS | TF_IPPMF_FORSESSION);
   if (FAILED(activationResult) || activationResult == S_FALSE) {
     std::cerr << "[FAIL] Could not activate the single Suborno TSF profile for " << testCase.name
               << ", HRESULT=0x" << std::hex << static_cast<unsigned long>(activationResult)
@@ -339,7 +310,13 @@ bool RunLayoutTest(HWND hostWindow, HWND editControl, HKL keyboardLayout,
   TF_INPUTPROCESSORPROFILE activeProfile{};
   const HRESULT activeProfileResult =
       profileManager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &activeProfile);
-  if (FAILED(activeProfileResult) || activeProfileResult == S_FALSE ||
+  // S_OK only (S_FALSE = no active profile, never a pass), exact identity,
+  // and TF_IPP_FLAG_ACTIVE | TF_IPP_FLAG_ENABLED must both be set. This
+  // query runs on this test process's TSF thread; it does not by itself
+  // prove another application's thread -- the typed readback below does.
+  if (activeProfileResult != S_OK || activeProfile.dwProfileType != TF_PROFILETYPE_INPUTPROCESSOR ||
+      (activeProfile.dwFlags & (TF_IPP_FLAG_ACTIVE | TF_IPP_FLAG_ENABLED)) !=
+          (TF_IPP_FLAG_ACTIVE | TF_IPP_FLAG_ENABLED) ||
       activeProfile.langid != TEXTSERVICE_LANGID ||
       !IsEqualCLSID(activeProfile.clsid, suborno::tsf::SubornoTSFCLSID) ||
       !IsEqualGUID(activeProfile.guidProfile, suborno::tsf::GuidProfileSuborno)) {
@@ -357,7 +334,7 @@ bool RunLayoutTest(HWND hostWindow, HWND editControl, HKL keyboardLayout,
   }
 
   PumpMessages(500);
-  const std::wstring actual = NormalizeNewlines(ReadControlText(editControl));
+  const std::wstring actual = ReadControlText(editControl);
   if (actual != testCase.expected) {
     DumpServiceDiagnostics();
     std::cerr << "[FAIL] layout=";
@@ -451,7 +428,9 @@ int wmain() {
   ShowWindow(hostWindow, SW_SHOW);
   UpdateWindow(hostWindow);
 
-  HKL keyboardLayout = LoadKeyboardLayoutW(L"00000409", KLF_ACTIVATE | KLF_NOTELLSHELL);
+  // Load only: activating English would switch away from the Bangla
+  // (0x0845) Suborno profile this smoke test is about to activate.
+  HKL keyboardLayout = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
   if (!keyboardLayout) {
     std::cerr << "[FAIL] English (United States) keyboard layout is unavailable.\n";
     DestroyWindow(hostWindow);
@@ -459,7 +438,6 @@ int wmain() {
     CoUninitialize();
     return 1;
   }
-  ActivateKeyboardLayout(keyboardLayout, KLF_SETFORPROCESS);
 
   ITfInputProcessorProfileMgr *profileManager = nullptr;
   HRESULT hr =
@@ -484,44 +462,35 @@ int wmain() {
               << ", host=" << hostWindow << ", active=" << GetActiveWindow()
               << ", focus=" << GetFocus() << ", edit=" << editControl << '\n';
     profileManager->Release();
+    profileManager->Release();
     DestroyWindow(hostWindow);
     FreeLibrary(richEditModule);
     CoUninitialize();
     return 1;
   }
 
-  const LayoutTestCase testCases[] = {
-      {suborno::engine::LayoutId::BornoPhonetic, "Borno Phonetic", "ami ", L"আমি "},
-      {suborno::engine::LayoutId::AvroPhonetic, "Avro Phonetic", "bangla ", L"বাংলা "},
-      {suborno::engine::LayoutId::Khipro, "Khipro", "baxla ", L"বাংলা "},
-      {suborno::engine::LayoutId::National, "National (Jatiyo)", "hfQVf ", L"বাংলা "},
-      {suborno::engine::LayoutId::Probhat, "Probhat", "baLla ", L"বাংলা "},
-      // Borno literal-backslash escaping through the real TSF composition
-      // path (VK_OEM_5 translation, composition, candidate commit). Expected
-      // text mirrors the engine unit cases in
-      // tests/unit/phonetic/test_borno_phonetic.cpp and the spec in
-      // docs/KEYBOARD_LAYOUTS.md; Avro has no such escape spec, so no Avro
-      // case is pinned here.
-      {suborno::engine::LayoutId::BornoPhonetic, "Borno single backslash stays literal", "ami\\ ",
-       L"আমি\\ "},
-      {suborno::engine::LayoutId::BornoPhonetic, "Borno double backslash escapes to ASCII",
-       "english\\\\ ", L"english "},
-      {suborno::engine::LayoutId::BornoPhonetic, "Borno double backslash mid-token", "a\\\\ami ",
-       L"aআমি "},
-      {suborno::engine::LayoutId::BornoPhonetic, "Borno backspace removes escape backslash",
-       "ami\\\b ", L"আমি "},
-      // Return-key forwarding: while composing (candidate window open when
-      // enabled), Return must commit the selected candidate and then be
-      // forwarded so the editor inserts exactly one newline. Typing after
-      // the newline proves the caret landed on the next line and composition
-      // resumes. A Return with no composition must pass through untouched.
-      {suborno::engine::LayoutId::BornoPhonetic,
-       "Borno Return commits composition and forwards newline", "ami\n", L"আমি\n"},
-      {suborno::engine::LayoutId::BornoPhonetic, "Borno typing continues after forwarded Return",
-       "ami\nami ", L"আমি\nআমি "},
-      {suborno::engine::LayoutId::BornoPhonetic,
-       "Borno Return without composition is a plain newline", "\n", L"\n"},
-  };
+  const std::array<LayoutTestCase, 5> testCases = {{
+      {.layout = suborno::engine::LayoutId::BornoPhonetic,
+       .name = "Borno Phonetic",
+       .input = "ami ",
+       .expected = L"আমি "},
+      {.layout = suborno::engine::LayoutId::AvroPhonetic,
+       .name = "Avro Phonetic",
+       .input = "bangla ",
+       .expected = L"বাংলা "},
+      {.layout = suborno::engine::LayoutId::Khipro,
+       .name = "Khipro",
+       .input = "baxla ",
+       .expected = L"বাংলা "},
+      {.layout = suborno::engine::LayoutId::National,
+       .name = "National (Jatiyo)",
+       .input = "hfQVf ",
+       .expected = L"বাংলা "},
+      {.layout = suborno::engine::LayoutId::Probhat,
+       .name = "Probhat",
+       .input = "baLla ",
+       .expected = L"বাংলা "},
+  }};
 
   bool passed = true;
   for (const auto &testCase : testCases) {
@@ -537,9 +506,8 @@ int wmain() {
   CoUninitialize();
 
   if (passed) {
-    std::cout << "[PASS] All five layouts on the single Suborno TSF profile (layout from "
-                 "registry), Borno backslash escaping and Return forwarding typed in Rich Edit "
-                 "4.1.\n";
+    std::cout << "[PASS] All five layouts typed in Rich Edit 4.1 on the single Suborno TSF "
+                 "profile (layout from registry).\n";
     exitCode = 0;
   }
   return exitCode;

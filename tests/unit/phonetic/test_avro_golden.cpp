@@ -12,6 +12,8 @@
 #include "golden_digest.h"
 #include "test_framework.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -22,7 +24,7 @@ namespace {
 // One digest per leading character of kAlphabet, in alphabet order.
 constexpr std::string_view kAlphabet =
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,?!-` ";
-constexpr std::uint64_t kExpectedDigests[] = {
+constexpr std::array<std::uint64_t, 69> kExpectedDigests = {
     0x8d205d8817bb148fULL, 0xfcf2c4ffd0289e03ULL, 0xd07e31feccf16c22ULL, 0x3aed146272f761b3ULL,
     0xb7ba8b3f69c3763cULL, 0x0ff3fed2e8d0861cULL, 0x97b18291850bc11fULL, 0x3c31493bcd0ab4baULL,
     0x36fa929270efdeb8ULL, 0x60436bd9a494b53dULL, 0x6c84c255de52157dULL, 0x1b5ea2d84ad899a7ULL,
@@ -46,52 +48,54 @@ constexpr std::uint64_t kExpectedDigests[] = {
 } // namespace
 
 SUBORNO_TEST(AvroPhonetic, GoldenKeySpace) {
-  const suborno::engine::AvroPhonetic converter;
   const std::size_t compared = suborno::test::ExpectGoldenKeySpace3(
       kAlphabet,
-      [&converter](const std::string &input) { return converter.Convert(input, nullptr, false); },
-      kExpectedDigests, "avro");
+      [](const std::string &input) {
+        return suborno::engine::AvroPhonetic::Convert(input, nullptr, false);
+      },
+      kExpectedDigests.data(), "avro");
   // 69 + 69^2 + 69^3: the full 1-3 character key space, no exclusions.
   EXPECT_EQ(compared, std::size_t{333339});
 }
 
 SUBORNO_TEST(AvroPhonetic, GoldenCommonBanglaWordsAndNumbers) {
-  const suborno::engine::AvroPhonetic converter;
-  constexpr std::pair<std::string_view, std::string_view> kCorpus[] = {
-      {"ami", "আমি"},
-      {"tumi", "তুমি"},
-      {"bangla", "বাংলা"},
-      {"amar", "আমার"},
-      {"sOnar", "সোনার"},
-      {"shadhinota", "শাধিনতা"},
-      {"brriShTi", "বৃষ্টি"},
-      {"kShoma", "ক্ষমা"},
-      {"jibon", "জিবন"},
-      {"shikkha", "শিক্ষা"},
-      {"bhalobasha", "ভালবাশা"},
-      {"Dhaka", "ঢাকা"},
-      {"Bangladesh", "বাংলাদেশ"},
-      {"kothay", "কথায়"},
-      {"shobdo", "শব্দ"},
-      {"protibad", "প্রতিবাদ"},
-      {"0123456789", "০১২৩৪৫৬৭৮৯"},
-      {"123456", "১২৩৪৫৬"},
-      {"2026", "২০২৬"},
-      {"3.14", "৩.১৪"},
-      {"12.34", "১২.৩৪"},
-      {"hello-world", "হেল্ল-ওয়রলদ"},
-      {"foo_bar", "ফু_বার"},
-      {"AmiBanglayGaanGai", "আমিবাংলায়গাআনগাই"},
-      {"programming", "প্রগ্রাম্মিং"},
-      {"SubornoIME", "শুবরনঈমে"},
-      {"Zakat", "্যাকাত"},
-      {"Allah", "আল্লাহ"},
-      {"shubho", "শুভ"},
-      {"projukti", "প্রজুক্তি"},
-      {"keyboard", "কেয়বয়ারদ"},
-      {"input-method", "ইনপুত-মেথদ"},
+  constexpr std::array<std::pair<std::string_view, std::string_view>, 32> kCorpus = {
+      {
+          {"ami", "আমি"},
+          {"tumi", "তুমি"},
+          {"bangla", "বাংলা"},
+          {"amar", "আমার"},
+          {"sOnar", "সোনার"},
+          {"shadhinota", "শাধিনতা"},
+          {"brriShTi", "বৃষ্টি"},
+          {"kShoma", "ক্ষমা"},
+          {"jibon", "জিবন"},
+          {"shikkha", "শিক্ষা"},
+          {"bhalobasha", "ভালবাশা"},
+          {"Dhaka", "ঢাকা"},
+          {"Bangladesh", "বাংলাদেশ"},
+          {"kothay", "কথায়"},
+          {"shobdo", "শব্দ"},
+          {"protibad", "প্রতিবাদ"},
+          {"0123456789", "০১২৩৪৫৬৭৮৯"},
+          {"123456", "১২৩৪৫৬"},
+          {"2026", "২০২৬"},
+          {"3.14", "৩.১৪"},
+          {"12.34", "১২.৩৪"},
+          {"hello-world", "হেল্ল-ওয়রলদ"},
+          {"foo_bar", "ফু_বার"},
+          {"AmiBanglayGaanGai", "আমিবাংলায়গাআনগাই"},
+          {"programming", "প্রগ্রাম্মিং"},
+          {"SubornoIME", "শুবরনঈমে"},
+          {"Zakat", "্যাকাত"},
+          {"Allah", "আল্লাহ"},
+          {"shubho", "শুভ"},
+          {"projukti", "প্রজুক্তি"},
+          {"keyboard", "কেয়বয়ারদ"},
+          {"input-method", "ইনপুত-মেথদ"},
+      },
   };
   for (const auto &[input, expected] : kCorpus) {
-    EXPECT_EQ(converter.Convert(input, nullptr, false), std::string(expected));
+    EXPECT_EQ(suborno::engine::AvroPhonetic::Convert(input, nullptr, false), std::string(expected));
   }
 }

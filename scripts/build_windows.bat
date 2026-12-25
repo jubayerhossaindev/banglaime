@@ -60,7 +60,7 @@ mkdir "%STAGING%\docs"
 
 copy /y "build\windows-msvc-release\Suborno.exe" "%STAGING%\Suborno.exe" >nul
 if errorlevel 1 exit /b 1
-copy /y "build\windows-msvc-release\SubornoTSF.dll" "%STAGING%\SubornoTSF.dll" >nul
+copy /y "build\windows-msvc-release\SubornoIME.dll" "%STAGING%\SubornoIME.dll" >nul
 if errorlevel 1 exit /b 1
 copy /y "build\windows-msvc-release\SubornoTsfCleanup.exe" "%STAGING%\SubornoTsfCleanup.exe" >nul
 if errorlevel 1 exit /b 1
@@ -74,7 +74,8 @@ copy /y "docs\KEYBOARD_LAYOUTS.md" "%STAGING%\docs\KEYBOARD_LAYOUTS.md" >nul
 if errorlevel 1 exit /b 1
 copy /y "docs\LICENSE_COMPLIANCE.md" "%STAGING%\docs\LICENSE_COMPLIANCE.md" >nul
 if errorlevel 1 exit /b 1
-copy /y "resources\dictionaries\ac.json" "%STAGING%\assets\dictionaries\ac.json" >nul
+copy /y "build\windows-msvc-release\generated\autocorrect.sbd" "%STAGING%\assets\dictionaries\autocorrect.sbd" >nul
+if errorlevel 1 exit /b 1
 "build\windows-msvc-release\tests\suborno_pack_lexicon.exe" "resources\suggestion\lexicon.tsv" "%STAGING%\assets\suggestion\lexicon.pack"
 if errorlevel 1 exit /b 1
 copy /y "resources\suggestion\nextword.tsv" "%STAGING%\assets\suggestion\nextword.tsv" >nul

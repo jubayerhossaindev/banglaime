@@ -5,7 +5,8 @@
 // typed in the Avro phonetic scheme to Bangla text.  See AvroPhonetic.cpp
 // for the scanner design.
 
-#pragma once
+#ifndef SUBORNO_CORE_PHONETIC_AVRO_PHONETIC_H
+#define SUBORNO_CORE_PHONETIC_AVRO_PHONETIC_H
 
 #include <string>
 #include <string_view>
@@ -18,8 +19,11 @@ class AvroPhonetic {
 public:
   AvroPhonetic() = default;
 
-  std::string Convert(std::string_view english_input, const AutoCorrectDictionary *dict = nullptr,
-                      bool auto_correct_enabled = true) const;
+  static std::string Convert(std::string_view english_input,
+                             const AutoCorrectDictionary *dict = nullptr,
+                             bool auto_correct_enabled = true);
 };
 
 } // namespace suborno::engine
+
+#endif // SUBORNO_CORE_PHONETIC_AVRO_PHONETIC_H

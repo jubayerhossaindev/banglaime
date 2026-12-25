@@ -6,7 +6,7 @@ Suborno IME uses a layered verification model: portable C++23 engine tests, Wind
 
 The root CMake project is the canonical build and test entry point. It uses C++23 and the current source tree under src/core, src/application, src/infrastructure, src/presentation, and src/platform.
 
-The Windows installer registers exactly one TSF profile, `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`, under the built-in **English (United States)** identity (LANGID `0x0409`). The five layouts (Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), Probhat) all run on that profile, selected via the `CurrentLayout` registry value; legacy per-layout GUIDs `...E502`-`...E505` must be absent after install/upgrade and after uninstall. It does not install a Bengali language pack or add a Bengali Windows language, and it does not require an en-US entry or the standard US keyboard in the user's language list.
+The Windows installer registers exactly one TSF profile, `{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}`, under the **Bangla (Bangladesh)** identity (LANGID `0x0845`). The five layouts (Borno Phonetic, Avro Phonetic, Khipro, National (Jatiyo), Probhat) all run on that profile, selected via the `CurrentLayout` registry value; legacy per-layout GUIDs `...E502`-`...E505` must be absent after install/upgrade and after uninstall. It does not install a Bengali language pack; Windows may show a Bangla (Bangladesh) input entry for the profile, removed on uninstall.
 
 ## Portable C++23 verification
 
@@ -38,7 +38,7 @@ The Windows MSVC pipeline builds the x64 TSF server, desktop host, native test t
 - MSVC C++23 build with warnings treated as errors and CTest.
 - No-en-US-prerequisite install/uninstall tests.
 - Required COM export checks for the staged TSF DLL.
-- Native TSF activation verification for the single profile GUID under LANGID 0x0409, with all five layouts typed via registry layout selection and legacy GUIDs rejected/absent.
+- Native TSF activation verification for the single profile GUID under LANGID 0x0845, with all five layouts typed via registry layout selection and legacy GUIDs rejected/absent.
 - Installer compile and package verification.
 - Fresh install and uninstall, including user-data preservation and TSF cleanup checks.
 
@@ -74,7 +74,7 @@ Use the GitHub Actions runs for the exact commit proposed for release. A passing
 | CodeQL | CodeQL workflow passes on the reviewed commit. |
 | Installer | Inno Setup compiles without warnings and the expected x64 installer exists. |
 | No language prerequisite | Setup installs and uninstalls cleanly when en-US/US keyboard are absent from the user language list, without modifying it. |
-| TSF profile | Only `...E501` registers/activates under en-US identity 0x0409; legacy `...E502`-`...E505` absent; five layouts type via registry layout; indicator Hidden by default (consent-gated); per-app foreground activation passes. |
+| TSF profile | Only `...E501` registers/activates under Bangla (Bangladesh) identity 0x0845; legacy `...E502`-`...E505` absent; five layouts type via registry layout; indicator Hidden by default (consent-gated); per-app foreground activation passes. |
 | Real typing | All required interactive E2E tests report verified Bengali Unicode output. |
 | Upgrade/uninstall | Install, upgrade/reinstall, uninstall, COM/TSF cleanup and preservation of user data pass. |
 | Manual desktop acceptance | Windows 10/11 checks cover supported editors, browsers, terminal, DPI and accessibility behavior. |

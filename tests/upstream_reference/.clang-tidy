@@ -1,0 +1,5 @@
+# Pinned upstream reference-oracle headers, not Suborno code.
+# Excluded from clang-tidy (same policy as the clang-format exclusion in
+# .github/workflows/static-analysis.yml); the SYSTEM include in
+# tests/CMakeLists.txt covers inclusion from differential-test TUs.
+Checks: '-*'

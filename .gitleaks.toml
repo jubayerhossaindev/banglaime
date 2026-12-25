@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+title = "Suborno IME gitleaks config"
+[extend]
+useDefault = true
+[allowlist]
+description = "Test fixtures and docs"
+paths = ['''tests/upstream_reference/.*''']

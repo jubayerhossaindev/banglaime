@@ -1,8 +1,9 @@
 # Building Suborno IME
 
-## 1. Windows x64 Production Build (Suborno.exe + SubornoTSF.dll + Installer)
+## 1. Windows x64 Production Build (Suborno.exe + SubornoIME.dll + Installer)
 
 ### Prerequisites (Windows 10/11 x64)
+
 - **Supported Visual Studio Stable Build Tools** with the C++ workload and a C++23-capable MSVC toolset (the legacy `.vcxproj` separately specifies v145).
 - **Windows SDK 10.0.28000** (or another validated supported SDK), providing Windows, TSF and COM headers/libraries.
 - **CMake 3.25+** and **Ninja**.
@@ -12,7 +13,7 @@
 
 All MSVC targets use the statically linked runtime: **/MT for Release** and **/MTd for Debug**. CMake policy **CMP0091=NEW** is set before project(), and **CMAKE_MSVC_RUNTIME_LIBRARY** initializes every target consistently, including the typing engine, host application, TSF DLL, and test targets.
 
-The Windows staging step inspects both **Suborno.exe** and **SubornoTSF.dll** with **dumpbin /DEPENDENTS** and **dumpbin /IMPORTS**. The build fails if either binary imports dynamic MSVC/UCRT runtime DLLs, including release and debug variants such as MSVCP140.dll, MSVCP140D.dll, VCRUNTIME140.dll, VCRUNTIME140_1.dll, and ucrtbase.dll.
+The Windows staging step inspects both **Suborno.exe** and **SubornoIME.dll** with **dumpbin /DEPENDENTS** and **dumpbin /IMPORTS**. The build fails if either binary imports dynamic MSVC/UCRT runtime DLLs, including release and debug variants such as MSVCP140.dll, MSVCP140D.dll, VCRUNTIME140.dll, VCRUNTIME140_1.dll, and ucrtbase.dll.
 
 The installer does not install or require the Microsoft Visual C++ Redistributable for these binaries. Windows system DLLs remain normal operating-system dependencies; static CRT linking does not bundle or replace Windows itself.
 
@@ -46,7 +47,7 @@ Set `-DBUILD_TESTING=OFF` when configuring a runtime-only build without unit and
 
 ## 2. Linux Portable C++23 Engine & Test Build
 
-The portable C++23 typing engine (`engine/`) and the full portable regression suite build and run on Linux without Windows headers:
+The portable C++23 typing engine (`src/core/`) and the full portable regression suite build and run on Linux without Windows headers:
 
 ~~~bash
 bash scripts/run_tests.sh
@@ -64,9 +65,9 @@ ctest --test-dir build/tests --output-on-failure
 cmake -S . -B build/tests -DCMAKE_BUILD_TYPE=Debug -DSUBORNO_ENABLE_COVERAGE=ON
 cmake --build build/tests --parallel
 ctest --test-dir build/tests --output-on-failure
-gcovr --root . --filter 'engine/src/' --print-summary
+gcovr --root . --filter 'src/core/' --print-summary
 ~~~
 
 ## 3. Environment Status Note
 
-In a Linux-only container without MSVC, Windows SDK, or ISCC.exe, building Suborno.exe, SubornoTSF.dll, and Suborno-Setup-x64.exe is **BLOCKED** until executed on a Windows x64 build host or GitHub Actions windows-latest runner.
+In a Linux-only container without MSVC, Windows SDK, or ISCC.exe, building Suborno.exe, SubornoIME.dll, and Suborno-Setup-x64.exe is **BLOCKED** until executed on a Windows x64 build host or GitHub Actions windows-latest runner.

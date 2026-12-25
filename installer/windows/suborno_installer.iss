@@ -16,8 +16,8 @@
 #define MyAppVersionFull "1.0.8.0"
 #define MyAppPublisher "Suborno IME Contributors"
 #define MyAppExeName "Suborno.exe"
-#define MyTsfDllSourceName "SubornoTSF.dll"
-#define MyTsfDllName "SubornoTSF-1.0.8.dll"
+#define MyTsfDllSourceName "SubornoIME.dll"
+#define MyTsfDllName "SubornoIME.dll"
 #define MyTsfClsid "{7E4A2D19-5B3C-489F-9A14-C2E8F1A07B32}"
 
 [Setup]
@@ -60,6 +60,7 @@ RestartApplications=no
 AlwaysRestart=no
 RestartIfNeededByRun=no
 ChangesEnvironment=no
+ChangesAssociations=yes
 SetupLogging=yes
 AllowNoIcons=yes
 
@@ -73,13 +74,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; Staged x64 Release binaries only (no PDBs, no source files, no System32 copies)
 Source: "{#StagingDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestDir: "{app}"; DestName: "{#MyTsfDllName}"; Flags: ignoreversion 64bit
-Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestName: "SubornoTSFBootstrap.dll"; Flags: dontcopy
+Source: "{#StagingDir}\{#MyTsfDllSourceName}"; DestName: "SubornoIMEBootstrap.dll"; Flags: dontcopy
 Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\SubornoTsfCleanup.exe"; DestName: "SubornoTsfCleanupBootstrap.exe"; Flags: dontcopy
 Source: "{#StagingDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\docs\KEYBOARD_LAYOUTS.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\docs\LICENSE_COMPLIANCE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#StagingDir}\assets\dictionaries\ac.json"; DestDir: "{app}\assets\dictionaries"; Flags: ignoreversion
+Source: "{#StagingDir}\assets\dictionaries\autocorrect.sbd"; DestDir: "{app}\assets\dictionaries"; Flags: ignoreversion
 Source: "{#StagingDir}\assets\suggestion\lexicon.pack"; DestDir: "{app}\assets\suggestion"; Flags: ignoreversion
 Source: "{#StagingDir}\assets\suggestion\nextword.tsv"; DestDir: "{app}\assets\suggestion"; Flags: ignoreversion
 Source: "{#StagingDir}\assets\suggestion\provenance.json"; DestDir: "{app}\assets\suggestion"; Flags: ignoreversion
@@ -98,8 +99,36 @@ Name: "{autodesktop}\Suborno IME"; Filename: "{app}\{#MyAppExeName}"; Tasks: des
 
 
 [Run]
+; Input provisioning runs on EVERY install, including /VERYSILENT: no
+; postinstall checkbox and no skipifsilent barrier, and
+; runasoriginaluser so enable/default/language state lands in the
+; original user's HKCU/input configuration, never the elevated admin
+; account. It waits for --provision-input to finish (enable + always
+; InstallLayoutOrTip/SetDefaultLayoutOrTip + ChangeCurrentLanguage
+; 0x0845 + ActivateProfile verify, then exit; no Top Bar host). This
+; entry runs after ssPostInstall TSF registration. The interactive
+; launch below keeps its postinstall/skipifsilent behaviour.
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--provision-input"; StatusMsg: "Provisioning Bangla input..."; Flags: waituntilterminated runasoriginaluser
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Suborno"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\docs\KEYBOARD_LAYOUTS.md"; Description: "Visit Documentation"; Flags: nowait postinstall shellexec skipifsilent unchecked
+
+[Registry]
+; .sbd file association: Explorer shows "Suborno Binary Dictionary"
+; with the Suborno icon instead of an unknown blank type. The
+; extension is shared with unrelated software (Thunderbird mail
+; folders, DNASTAR SeqBuilder, Superbase, discontinued Microsoft
+; Office Accounting), so the ProgId is always registered (it only
+; adds an "Open with" choice) but the .sbd default is claimed ONLY
+; when nothing else owns it -- see ShouldClaimSbdExtension below.
+; Double-click verifies/describes the file; it never executes or
+; edits the dictionary. Uninstall removes the ProgId, and removes
+; the .sbd default only while it still points at our ProgId
+; (RemoveSbdAssociationIfOurs), preserving any later user choice.
+Root: HKCR; Subkey: "Suborno.BinaryDictionary"; ValueType: string; ValueName: ""; ValueData: "Suborno Binary Dictionary"; Flags: uninsdeletekey
+Root: HKCR; Subkey: "Suborno.BinaryDictionary\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"
+Root: HKCR; Subkey: "Suborno.BinaryDictionary\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" --verify-dictionary ""%1"""
+Root: HKCR; Subkey: ".sbd\OpenWithProgids"; ValueType: string; ValueName: "Suborno.BinaryDictionary"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCR; Subkey: ".sbd"; ValueType: string; ValueName: ""; ValueData: "Suborno.BinaryDictionary"; Check: ShouldClaimSbdExtension
 
 [UninstallDelete]
 Type: dirifempty; Name: "{app}\assets\icons"
@@ -151,13 +180,13 @@ var
 begin
   Result := True;
 
-  { TSF profiles use the built-in English (United States) identity (0x0409)
-    with the standard US keyboard table as substitute layout. No en-US entry
-    in the user language list is required: profile registration is
-    machine-wide, activation uses TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE, and
-    the US keyboard table ships with Windows. Setup never adds a language,
-    installs a Bengali language pack, or changes the display language or the
-    user's language/keyboard configuration. }
+  { The single TSF profile uses the Bangla (Bangladesh) identity (0x0845)
+    with the standard US keyboard table as substitute layout. Proven on a
+    real Windows 10 PC (2026-12-23): under 0x0409 CUAS apps never
+    dispatched keys to the sink; under 0x0845 Notepad types Bangla.
+    Setup installs no Bengali language pack and does not change the
+    display language; Windows may show a Bangla input entry for the
+    profile, and uninstall removes it and restores English. }
   Log('No Windows language prerequisite: installing without modifying the user language list or keyboard configuration.');
 
   { Prevent silent downgrades over a newer existing version }
@@ -186,8 +215,15 @@ function IsTsfProfileRegistered(const ProfileGuid: String): Boolean;
 var
   ProfileKey: String;
 begin
-  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid;
+  ProfileKey := 'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000845\' + ProfileGuid;
   Result := RegKeyExists(HKLM64, ProfileKey);
+end;
+
+{ Stale profile under the previous 0x0409 langid (older builds). }
+function IsStaleTsfProfileRegistered(const ProfileGuid: String): Boolean;
+begin
+  Result := RegKeyExists(HKLM64,
+    'SOFTWARE\Microsoft\CTF\TIP\{#MyTsfClsid}\LanguageProfile\0x00000409\' + ProfileGuid);
 end;
 
 
@@ -347,8 +383,8 @@ begin
     { Use the new TSF DLL's unregistration implementation during upgrades.
       Older versions removed only 0x0409 profiles; this current bootstrap
       unregisters only the installed Suborno TSF server profiles. }
-    ExtractTemporaryFile('SubornoTSFBootstrap.dll');
-    DllPath := ExpandConstant('{tmp}\SubornoTSFBootstrap.dll');
+    ExtractTemporaryFile('SubornoIMEBootstrap.dll');
+    DllPath := ExpandConstant('{tmp}\SubornoIMEBootstrap.dll');
     if not FileExists(DllPath) then
     begin
       ErrorMessage := 'The embedded Suborno TSF migration bootstrap could not be extracted.';
@@ -394,7 +430,8 @@ begin
      IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E502}') or
      IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E503}') or
      IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E504}') or
-     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') then
+     IsTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E505}') or
+     IsStaleTsfProfileRegistered('{8C1F4A20-6D4E-4B12-8F21-A1B2C3D4E501}') then
   begin
     ErrorMessage := 'A Suborno COM CLSID or language profile remains registered in Windows. Uninstall has stopped without deleting program files.';
     Log('Suborno COM CLSID or a known TSF language profile remains after DllUnregisterServer.');
@@ -409,7 +446,8 @@ function PrepareExistingSubornoInstallation(var ErrorMessage: String;
 begin
   Result := False;
 
-  { Restart Manager covers Suborno.exe and all SubornoTSF*.dll files. Silent
+  { Restart Manager covers Suborno.exe and all SubornoIME.dll /
+    legacy SubornoTSF*.dll files. Silent
     mode never sends shutdown messages and fails closed if a target is in use. }
   if not CloseSubornoTsfUsers(ErrorMessage, Silent, AllowBootstrap) then
   begin
@@ -571,9 +609,11 @@ begin
 end;
 
 { Windows language indicator (ENG): hidden by default from install.
-  Hiding needs both parts: the legacy desktop language bar enabled
-  (SPI_SETSYSTEMLANGUAGEBAR, which removes the modern ENG switcher) and
-  that bar itself hidden (HKCU\Software\Microsoft\CTF\LangBar ShowStatus
+  While hiding is active the legacy desktop language bar is forced OFF
+  (SPI_SETSYSTEMLANGUAGEBAR with 0; per Microsoft this API has no effect
+  on the modern Input Switcher, so enabling it never removed ENG, it
+  only added a visible desktop bar on a real PC) and ShowStatus is
+  Hidden (HKCU\Software\Microsoft\CTF\LangBar ShowStatus
   = 3; 0 = floating, 4 = docked). The previous values are saved once
   under HKCU\Software\Suborno (PreviousLangBarShowStatus,
   PreviousLangBarShowStatusExisted as the saved-state marker, and
@@ -589,6 +629,12 @@ const
 
 function SystemParametersInfoW(uiAction: Cardinal; uiParam: Cardinal;
   var pvParam: Cardinal; fWinIni: Cardinal): Boolean;
+  external 'SystemParametersInfoW@user32.dll stdcall';
+{ SPI_SETSYSTEMLANGUAGEBAR takes the BOOL cast to PVOID by value
+  (Microsoft: "Set pvParam to TRUE/FALSE"), not a pointer: passing the
+  variable address is nonzero and always enables the legacy bar. }
+function SystemParametersInfoSetW(uiAction: Cardinal; uiParam: Cardinal;
+  pvParam: Cardinal; fWinIni: Cardinal): Boolean;
   external 'SystemParametersInfoW@user32.dll stdcall';
 
 procedure ApplyHiddenLanguageIndicator();
@@ -642,8 +688,8 @@ begin
     end;
   end;
 
-  { ShowStatus first, then the legacy bar, so the desktop language bar
-    never flashes visible while ENG is being removed. Failures are
+  { ShowStatus first, then the legacy bar off, so the desktop language
+    bar never flashes visible while it is being removed. Failures are
     logged, not fatal: the application re-applies the same state on its
     first settings save. }
   if not RegWriteDWordValue(HKCU64, 'Software\Microsoft\CTF\LangBar',
@@ -651,14 +697,17 @@ begin
     Log('WARNING: Could not set the Windows language bar to Hidden.')
   else
   begin
-    LegacyEnabled := 1;
-    if SystemParametersInfoW(SPI_SETSYSTEMLANGUAGEBAR, 0, LegacyEnabled,
+    { While hiding is active the legacy bar is unconditionally OFF.
+      Restoring the saved previous value here re-enabled the desktop
+      bar on a real PC (PreviousLegacyLanguageBarEnabled=1); it is
+      restored only on uninstall or Settings hide-off. }
+    LegacyEnabled := 0;
+    if SystemParametersInfoSetW(SPI_SETSYSTEMLANGUAGEBAR, 0, LegacyEnabled,
          SPIF_UPDATEINIFILE or SPIF_SENDCHANGE) then
-      Log('Windows language indicator hidden (legacy language bar ' +
-          'enabled, ShowStatus = 3); previous state saved for restore.')
+      Log('Desktop language bar forced off while the indicator is ' +
+          'hidden; previous state saved for restore.')
     else
-      Log('WARNING: Could not enable the legacy Windows language bar; ' +
-          'the ENG indicator may remain visible.');
+      Log('WARNING: Could not turn the desktop language bar off.');
   end;
   RegWriteDWordValue(HKCU64, 'Software\Suborno', 'HideLanguageIndicator', 1);
 end;
@@ -681,7 +730,7 @@ begin
   if RegQueryDWordValue(HKCU64, 'Software\Suborno',
        'PreviousLegacyLanguageBarEnabled', PreviousLegacyEnabled) then
   begin
-    if not SystemParametersInfoW(SPI_SETSYSTEMLANGUAGEBAR, 0,
+    if not SystemParametersInfoSetW(SPI_SETSYSTEMLANGUAGEBAR, 0,
          PreviousLegacyEnabled, SPIF_UPDATEINIFILE or SPIF_SENDCHANGE) then
       Success := False;
   end;
@@ -786,11 +835,88 @@ begin
   Result := True;
 end;
 
+procedure RestoreDefaultInputMethodForUninstall();
+var
+  ResultCode: Integer;
+  CleanupExecutable: String;
+begin
+  if not ResolveCleanupExecutable(False, CleanupExecutable) then
+  begin
+    Log('WARNING: Native cleanup helper is missing; the default input ' +
+        'method was not restored before uninstall.');
+    Exit;
+  end;
+  if Exec(CleanupExecutable,
+          '"' + ExpandConstant('{app}') + '" --restore-default-input',
+          '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
+     (ResultCode = 0) then
+  begin
+    { The default was restored, so the captured pre-Suborno state and the
+      configured marker must not survive: a stale DefaultTipConfigured
+      made every later reinstall respect the restored US default forever
+      (fresh Notepad typed Roman). User settings under Software\Suborno
+      are otherwise preserved. }
+    RegDeleteValue(HKCU64, 'Software\Suborno', 'DefaultTipConfigured');
+    RegDeleteValue(HKCU64, 'Software\Suborno',
+      'SessionActivatedGeneration');
+    RegDeleteValue(HKCU64, 'Software\Suborno',
+      'InstallSessionActivationPending');
+    RegDeleteValue(HKCU64, 'Software\Suborno',
+      'PreviousDefaultInputMethod');
+    RegDeleteValue(HKCU64, 'Software\Suborno',
+      'PreviousInputConfiguration');
+    Log('Restored the US layout as the default input method and disabled ' +
+        'the Suborno TIP for uninstall.');
+  end
+  else
+    Log('WARNING: Could not restore the default input method before ' +
+        'uninstall; exit code ' + IntToStr(ResultCode) + '.');
+end;
+
+var
+  DeleteAllUserData: Boolean;
+
+{ Owner decision 2026-12-23: uninstall keeps settings and learned words
+  by default. Only an explicit opt-in (the "delete all data" prompt, or
+  /DELETEALLDATA=1 for silent uninstall) removes HKCU\Software\Suborno
+  and the per-user Suborno data folders. Program files, the DLL and the
+  TSF profile are always removed and English is restored. }
+function AskDeleteAllUserData(): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/DELETEALLDATA=1') = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  if UninstallSilent then
+    Exit;
+  Result := MsgBox(
+    'সব data মুছে ফেলো? (Delete all Suborno settings and learned words?)' +
+    Chr(13) + Chr(10) + 'No = settings and learned words are kept for reinstall.',
+    mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+end;
+
+procedure DeleteAllUserDataNow();
+begin
+  if RegDeleteKeyIncludingSubkeys(HKCU64, 'Software\Suborno') then
+    Log('Deleted HKCU\Software\Suborno (delete-all-data opt-in).')
+  else
+    Log('WARNING: Could not delete HKCU\Software\Suborno.');
+  DelTree(ExpandConstant('{userappdata}\Suborno'), True, True, True);
+  DelTree(ExpandConstant('{localappdata}\Suborno'), True, True, True);
+  Log('Deleted per-user Suborno data folders (delete-all-data opt-in).');
+end;
+
 function InitializeUninstall(): Boolean;
 var
   ErrorMessage: String;
 begin
   Result := False;
+  DeleteAllUserData := AskDeleteAllUserData();
 
 { Unregister the TSF service before the installer removes files, then let
     the native helper rename the DLL to a unique name and delete/queue that
@@ -803,6 +929,15 @@ begin
       MsgBox(ErrorMessage + ' No Suborno files or registrations were removed.', mbError, MB_OK);
     Exit;
   end;
+
+  { Restore the default input method before unregistering: while installed,
+    Suborno is the user's default input method, and uninstall must not leave
+    that default pointing at a removed text service. The helper disables
+    the Suborno TIP and sets the US layout (0x0409) back as default. If the
+    uninstall is aborted later, the app re-asserts Suborno as default on
+    its next startup. Failure is logged, not fatal: blocking uninstall
+    would leave the whole product installed over a default-pointer issue. }
+  RestoreDefaultInputMethodForUninstall();
 
   if not UnregisterInstalledTsfServer(ErrorMessage, False) then
   begin
@@ -848,7 +983,7 @@ begin
   for Attempt := 1 to 20 do
   begin
     Remaining := False;
-    if FindFirst(AddBackslash(Directory) + 'SubornoTSF*.dll.delete-*', FindRec) then
+    if FindFirst(AddBackslash(Directory) + 'Suborno*.dll.delete-*', FindRec) then
     begin
       try
         repeat
@@ -887,16 +1022,69 @@ begin
   end;
 end;
 
+function ShouldClaimSbdExtension: Boolean;
+var
+  ExistingProgId, UserChoiceProgId: String;
+begin
+  { Claim the .sbd default only when it is unclaimed or already
+    ours. A per-user UserChoice (Windows 8+ default-app choice)
+    owned by another program also blocks claiming: the user chose
+    that program deliberately. }
+  Result := False;
+  if RegQueryStringValue(HKCU64,
+       'Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.sbd\UserChoice',
+       'ProgId', UserChoiceProgId) and (UserChoiceProgId <> '') and
+     (UserChoiceProgId <> 'Suborno.BinaryDictionary') then
+  begin
+    Log('.sbd UserChoice belongs to ' + UserChoiceProgId +
+        '; keeping it, Suborno is only an Open-with choice.');
+    Exit;
+  end;
+  if RegQueryStringValue(HKCR64, '.sbd', '', ExistingProgId) and
+     (ExistingProgId <> '') and
+     (ExistingProgId <> 'Suborno.BinaryDictionary') then
+  begin
+    Log('.sbd already belongs to ' + ExistingProgId +
+        '; keeping it, Suborno is only an Open-with choice.');
+    Exit;
+  end;
+  Result := True;
+end;
+
+procedure RemoveSbdAssociationIfOurs;
+var
+  ExistingProgId: String;
+begin
+  { Remove the .sbd default only while it still points at our
+    ProgId. If the user or another program claimed .sbd after
+    install, their association survives uninstall untouched. The ProgId key and OpenWithProgids value are removed by the
+    Registry section uninsdelete flags. }
+  if RegQueryStringValue(HKCR64, '.sbd', '', ExistingProgId) and
+     (ExistingProgId = 'Suborno.BinaryDictionary') then
+  begin
+    RegDeleteValue(HKCR64, '.sbd', '');
+    Log('Removed .sbd default association (it was Suborno''s).');
+  end
+  else
+    Log('.sbd default is not Suborno''s; leaving association untouched.');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   PendingOperations: String;
 begin
+  if CurUninstallStep = usUninstall then
+    RemoveSbdAssociationIfOurs;
   if CurUninstallStep <> usPostUninstall then
     Exit;
 
   { Only after a completed uninstall: an aborted uninstall leaves
     Suborno installed with the indicator still hidden. }
   RestoreLanguageIndicator();
+  if DeleteAllUserData then
+    DeleteAllUserDataNow()
+  else
+    Log('Keeping Suborno settings and learned words for reinstall.');
 
   SweepRenamedTsfDllLeftoversIn(ExpandConstant('{app}'));
   SweepRenamedTsfDllLeftoversIn(ExpandConstant('{%TEMP}'));
@@ -941,8 +1129,20 @@ begin
       end;
     end;
     Log('Verified COM CLSID and TSF LanguageProfile registration for {#MyTsfDllName}.');
+    { Re-arm the one install-moment session activation on EVERY install,
+      including a same-version reinstall. The version-generation marker
+      alone proved nothing about other app threads (real PC: marker
+      consumed, default verified, mode on, yet Explorer rename typed
+      Roman and no later setup retried). The first user-context
+      Suborno.exe startup consumes this request once; ordinary startups
+      without it respect a later Win+Space choice. }
+    if RegWriteDWordValue(HKCU64, 'Software\Suborno',
+        'InstallSessionActivationPending', 1) then
+      Log('Armed one install-moment session activation for first startup.')
+    else
+      Log('WARNING: Could not arm install-moment session activation.');
     ApplyHiddenLanguageIndicator();
   end;
 end;
 
-{ A full uninstall removes Suborno application files, TSF registration, and user data. }
+{ Uninstall removes application files and TSF registration; user data is kept unless the delete-all-data opt-in was chosen. }

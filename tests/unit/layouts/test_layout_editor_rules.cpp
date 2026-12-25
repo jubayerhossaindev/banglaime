@@ -4,11 +4,12 @@
 #include "Dictionary.h"
 #include "test_framework.h"
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
 // BUG-015: the Layout Editor window itself needs Windows, but its negative
-// paths rest on this portable contract: a malformed existing ac.json must be
+// paths rest on this portable contract: a malformed existing dictionary must be
 // rejected without discarding the last valid dictionary, and a merged rule
 // set must round-trip through JSON before the file is replaced.
 
@@ -72,7 +73,7 @@ SUBORNO_TEST(LayoutEditorRules, EmptyObjectLoadsAsEmptyDictionary) {
 SUBORNO_TEST(LayoutEditorRules, MissingFilePreservesLastValidDictionary) {
   AutoCorrectDictionary dictionary;
   LoadFixture(dictionary);
-  EXPECT_FALSE(dictionary.LoadFromFile("/nonexistent/suborno/ac.json"));
+  EXPECT_FALSE(dictionary.LoadFromFile("/nonexistent/suborno/autocorrect.sbd"));
   ExpectPreserved(dictionary);
 }
 
@@ -107,12 +108,16 @@ SUBORNO_TEST(LayoutEditorRules, MergedRuleRoundTripsThroughJson) {
   bool first = true;
   for (const auto &[key, val] : merged) {
     if (!first) {
-      json += ",";
+      json += ',';
     }
     first = false;
-    json += "\"" + key + "\":\"" + val + "\"";
+    json += '"';
+    json += key;
+    json += "\":\"";
+    json += val;
+    json += '"';
   }
-  json += "}";
+  json += '}';
 
   AutoCorrectDictionary verified;
   EXPECT_TRUE(verified.LoadFromJsonString(json));

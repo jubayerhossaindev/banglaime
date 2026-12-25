@@ -7,6 +7,7 @@
 #include "RegKey.h"
 #include "SettingsTransaction.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -86,7 +87,7 @@ std::wstring GetUserSubornoDir() {
 // rollback restores exactly what was there before, even if a value was
 // persisted with an unexpected type.
 struct SettingsEntry {
-  const wchar_t *name;
+  const wchar_t *name = nullptr;
   std::variant<DWORD, std::wstring> value;
 };
 
@@ -135,16 +136,25 @@ bool RestoreRegistryValue(HKEY key, const SettingsEntry &entry,
 
 // Windows language indicator (the ENG switcher in the taskbar).
 //
-// There is no single "hide the indicator" switch. On Windows 10/11 the
-// taskbar ENG indicator is the modern input switcher; it goes away when
-// the legacy desktop language bar is enabled instead
-// (SPI_SETSYSTEMLANGUAGEBAR, the "Use the desktop language bar when it's
-// available" setting), and the desktop language bar itself is hidden by
+// There is no single "hide the indicator" switch. While hiding is
+// active the legacy desktop language bar is forced OFF
+// (SPI_SETSYSTEMLANGUAGEBAR with FALSE, the "Use the desktop language
+// bar when it's available" setting) and
 // HKCU\Software\Microsoft\CTF\LangBar\ShowStatus = 3 (0 = floating on
-// desktop, 4 = docked in the taskbar, 3 = hidden). ShowStatus = 3 alone
-// does not remove ENG while the modern switcher is active, so both parts
-// are applied together and both previous values are saved first, under
-// HKCU\Software\Suborno, so the choice can be undone exactly:
+// desktop, 4 = docked in the taskbar, 3 = hidden). The saved previous
+// legacy-bar value is restored only when hiding is turned off in
+// Settings or on uninstall, never while hiding is active: restoring a
+// saved TRUE here re-enabled the desktop bar on a real PC, where it
+// stayed visible on top of the desktop next to the taskbar indicator.
+// Per Microsoft, SPI_SETSYSTEMLANGUAGEBAR has no effect on the modern
+// Input Switcher, so turning the legacy bar on never removed ENG; it
+// only added the second, desktop surface. These are separate surfaces:
+// ShowStatus and ITfLangBarMgr::ShowFloating(TF_SFT_HIDDEN) govern the
+// legacy/floating language bar, and no Microsoft API guarantees that
+// the Windows 10/11 taskbar Input Indicator (ENG) disappears.
+// Registry/SPI state is therefore not proof by itself; the actual
+// taskbar must be checked in screenshot evidence on real Windows. Both previous values are saved
+// first, under HKCU\Software\Suborno, so the choice can be undone exactly:
 //   PreviousLangBarShowStatus          previous ShowStatus value
 //   PreviousLangBarShowStatusExisted   1/0; its presence is the marker
 //                                      that a previous state was saved
@@ -161,7 +171,15 @@ constexpr DWORD kLangBarShowStatusHidden = 3;
 // must never fail the setting itself, because the registry + SPI state
 // above is what Windows reads at sign-in.
 void NotifyLangBarVisibility(DWORD showFloatingFlags) {
-  HMODULE msctf = LoadLibraryW(L"msctf.dll");
+  // Full System32 path: never resolve a system DLL through the search
+  // order, which can pick a same-named DLL planted beside the executable.
+  wchar_t systemDirectory[MAX_PATH] = {};
+  const UINT length = GetSystemDirectoryW(systemDirectory, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) {
+    return;
+  }
+  const std::wstring msctfPath = std::wstring(systemDirectory, length) + L"\\msctf.dll";
+  HMODULE msctf = LoadLibraryExW(msctfPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (msctf == nullptr) {
     return;
   }
@@ -179,9 +197,14 @@ void NotifyLangBarVisibility(DWORD showFloatingFlags) {
 }
 
 bool SetLegacyLanguageBarEnabled(bool enabled) {
-  BOOL value = enabled ? TRUE : FALSE;
-  return SystemParametersInfoW(SPI_SETSYSTEMLANGUAGEBAR, 0, &value,
-                               SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
+  // Microsoft: "Set pvParam to TRUE/FALSE" for SPI_SETSYSTEMLANGUAGEBAR,
+  // like SPI_SETTHREADLOCALINPUTSETTINGS the BOOL travels cast to PVOID,
+  // NOT as a pointer. Passing &value (a nonzero address) enabled the
+  // legacy bar even when disabling: CI probe SPI_SET(0) read back True.
+  return SystemParametersInfoW(
+             SPI_SETSYSTEMLANGUAGEBAR, 0,
+             reinterpret_cast<PVOID>(static_cast<uintptr_t>(enabled ? TRUE : FALSE)),
+             SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
 }
 
 } // namespace
@@ -242,21 +265,21 @@ SettingsState SettingsStore::Load() {
   // General tab
   readBool(L"RememberLastLayout", st.rememberLastLayout);
   readBool(L"HideLanguageIndicator", st.hideLanguageIndicator);
-  if (key.QueryDword(L"StartAs", dw) == ERROR_SUCCESS) {
+  if (key.QueryDword(L"StartAs", dw) == ERROR_SUCCESS && dw <= 2U) {
     st.startAs = static_cast<StartAsMode>(dw);
   }
-  if (key.QueryDword(L"SwitchingMode", dw) == ERROR_SUCCESS) {
+  if (key.QueryDword(L"SwitchingMode", dw) == ERROR_SUCCESS && dw <= 1U) {
     st.switchingMode = static_cast<SwitchingMode>(dw);
   }
 
   // Interface tab
-  if (key.QueryDword(L"Theme", dw) == ERROR_SUCCESS) {
+  if (key.QueryDword(L"Theme", dw) == ERROR_SUCCESS && dw <= 9U) {
     st.theme = static_cast<ThemeId>(dw);
   }
   readBool(L"ShowCandidateWindow", st.showCandidateWindow);
   readBool(L"NextWordPrediction", st.nextWordPrediction);
   readBool(L"SuggestionCandidates", st.suggestionCandidates);
-  if (key.QueryDword(L"Orientation", dw) == ERROR_SUCCESS) {
+  if (key.QueryDword(L"Orientation", dw) == ERROR_SUCCESS && dw <= 1U) {
     st.orientation = static_cast<CandidateOrientation>(dw);
   }
   readBool(L"FixedHeight", st.fixedHeight);
@@ -274,7 +297,7 @@ SettingsState SettingsStore::Load() {
   readInt(L"IdleTimeSeconds", st.idleTimeSeconds);
 
   // Input tab
-  if (key.QueryDword(L"LayoutShortcut", dw) == ERROR_SUCCESS) {
+  if (key.QueryDword(L"LayoutShortcut", dw) == ERROR_SUCCESS && dw <= 9U) {
     st.layoutShortcut = static_cast<LayoutShortcut>(dw);
   }
   readBool(L"DisableEncodingShortcut", st.disableEncodingShortcut);
@@ -299,46 +322,51 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
   // Every value is written as one transaction: the previous values are
   // captured first and restored on any failure, so a save that fails
   // part-way never leaves a mix of old and new settings behind (BUG-027).
+  DWORD currentRevision = 0;
+  key.QueryDword(L"SettingsRevision", currentRevision);
+  const DWORD nextRevision = currentRevision == 0xFFFFFFFFu ? 1u : currentRevision + 1u;
   const std::vector<SettingsEntry> entries = {
-      {L"PhoneticCorrection", state.phoneticAutoCorrect ? 1u : 0u},
-      {L"TypingStyle", static_cast<DWORD>(state.typingStyle)},
-      {L"ImeEnabled", state.imeEnabled ? 1u : 0u},
-      {L"CurrentLayout", static_cast<DWORD>(state.currentLayout)},
-      {L"EnabledLayouts", FormatEnabledLayouts(state.enabledLayouts)},
+      {.name = L"PhoneticCorrection", .value = state.phoneticAutoCorrect ? 1u : 0u},
+      {.name = L"TypingStyle", .value = static_cast<DWORD>(state.typingStyle)},
+      {.name = L"ImeEnabled", .value = state.imeEnabled ? 1u : 0u},
+      {.name = L"CurrentLayout", .value = static_cast<DWORD>(state.currentLayout)},
+      {.name = L"EnabledLayouts", .value = FormatEnabledLayouts(state.enabledLayouts)},
 
       // General tab
-      {L"RememberLastLayout", state.rememberLastLayout ? 1u : 0u},
-      {L"HideLanguageIndicator", state.hideLanguageIndicator ? 1u : 0u},
-      {L"StartAs", static_cast<DWORD>(state.startAs)},
-      {L"SwitchingMode", static_cast<DWORD>(state.switchingMode)},
+      {.name = L"RememberLastLayout", .value = state.rememberLastLayout ? 1u : 0u},
+      {.name = L"HideLanguageIndicator", .value = state.hideLanguageIndicator ? 1u : 0u},
+      {.name = L"StartAs", .value = static_cast<DWORD>(state.startAs)},
+      {.name = L"SwitchingMode", .value = static_cast<DWORD>(state.switchingMode)},
 
       // Interface tab
-      {L"Theme", static_cast<DWORD>(state.theme)},
-      {L"ShowCandidateWindow", state.showCandidateWindow ? 1u : 0u},
-      {L"NextWordPrediction", state.nextWordPrediction ? 1u : 0u},
-      {L"SuggestionCandidates", state.suggestionCandidates ? 1u : 0u},
-      {L"Orientation", static_cast<DWORD>(state.orientation)},
-      {L"FixedHeight", state.fixedHeight ? 1u : 0u},
-      {L"UseOsDefaultBanglaFont", state.useOsDefaultBanglaFont ? 1u : 0u},
-      {L"EnableSlidingEffect", state.enableSlidingEffect ? 1u : 0u},
-      {L"FollowMousePointer", state.followMousePointer ? 1u : 0u},
-      {L"RememberTopbarPosition", state.rememberTopbarPosition ? 1u : 0u},
+      {.name = L"Theme", .value = static_cast<DWORD>(state.theme)},
+      {.name = L"ShowCandidateWindow", .value = state.showCandidateWindow ? 1u : 0u},
+      {.name = L"NextWordPrediction", .value = state.nextWordPrediction ? 1u : 0u},
+      {.name = L"SuggestionCandidates", .value = state.suggestionCandidates ? 1u : 0u},
+      {.name = L"Orientation", .value = static_cast<DWORD>(state.orientation)},
+      {.name = L"FixedHeight", .value = state.fixedHeight ? 1u : 0u},
+      {.name = L"UseOsDefaultBanglaFont", .value = state.useOsDefaultBanglaFont ? 1u : 0u},
+      {.name = L"EnableSlidingEffect", .value = state.enableSlidingEffect ? 1u : 0u},
+      {.name = L"FollowMousePointer", .value = state.followMousePointer ? 1u : 0u},
+      {.name = L"RememberTopbarPosition", .value = state.rememberTopbarPosition ? 1u : 0u},
 
       // Topbar tab
-      {L"TopbarVisible", state.topbarVisible ? 1u : 0u},
-      {L"TopbarX", static_cast<DWORD>(state.topbarX)},
-      {L"TopbarY", static_cast<DWORD>(state.topbarY)},
-      {L"EnableIdleDimming", state.enableIdleDimming ? 1u : 0u},
-      {L"IdleOpacityPercent", static_cast<DWORD>(state.idleOpacityPercent)},
-      {L"IdleTimeSeconds", static_cast<DWORD>(state.idleTimeSeconds)},
+      {.name = L"TopbarVisible", .value = state.topbarVisible ? 1u : 0u},
+      {.name = L"TopbarX", .value = static_cast<DWORD>(state.topbarX)},
+      {.name = L"TopbarY", .value = static_cast<DWORD>(state.topbarY)},
+      {.name = L"EnableIdleDimming", .value = state.enableIdleDimming ? 1u : 0u},
+      {.name = L"IdleOpacityPercent", .value = static_cast<DWORD>(state.idleOpacityPercent)},
+      {.name = L"IdleTimeSeconds", .value = static_cast<DWORD>(state.idleTimeSeconds)},
 
       // Input tab
-      {L"LayoutShortcut", static_cast<DWORD>(state.layoutShortcut)},
-      {L"DisableEncodingShortcut", state.disableEncodingShortcut ? 1u : 0u},
-      {L"MapNumpadToBanglaNumbers", state.mapNumpadToBanglaNumbers ? 1u : 0u},
-      {L"ChangeLocaleToBnBD", state.changeLocaleToBnBD ? 1u : 0u},
-      {L"IgnoreCapsLock", state.ignoreCapsLock ? 1u : 0u},
-      {L"SelectCandidateWithNumbers", state.selectCandidateWithNumbers ? 1u : 0u},
+      {.name = L"LayoutShortcut", .value = static_cast<DWORD>(state.layoutShortcut)},
+      {.name = L"DisableEncodingShortcut", .value = state.disableEncodingShortcut ? 1u : 0u},
+      {.name = L"MapNumpadToBanglaNumbers", .value = state.mapNumpadToBanglaNumbers ? 1u : 0u},
+      {.name = L"ChangeLocaleToBnBD", .value = state.changeLocaleToBnBD ? 1u : 0u},
+      {.name = L"IgnoreCapsLock", .value = state.ignoreCapsLock ? 1u : 0u},
+      {.name = L"SelectCandidateWithNumbers", .value = state.selectCandidateWithNumbers ? 1u : 0u},
+      // Publish last: a reader must not cache a new revision with the old mode/layout.
+      {.name = L"SettingsRevision", .value = nextRevision},
   };
 
   if (!ApplySettingsTransaction<SettingsEntry, RegistryValueSnapshot>(
@@ -367,7 +395,7 @@ bool SettingsStore::Save(const SettingsState &stateIn) {
   return ApplyLanguageIndicatorSetting(state.hideLanguageIndicator);
 }
 
-bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide) {
+bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide, bool force) {
   RegKey subornoKey;
   if (subornoKey.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) !=
       ERROR_SUCCESS) {
@@ -408,16 +436,44 @@ bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide) {
       }
     }
 
-    // ShowStatus first, then the legacy bar, so the desktop language
-    // bar never flashes visible while ENG is being removed.
+    // ShowStatus first, then the legacy bar off, so the desktop
+    // language bar never flashes visible while it is being removed.
     if (!currentShowStatusExisted || currentShowStatus != kLangBarShowStatusHidden) {
       if (langBarKey.SetDword(L"ShowStatus", kLangBarShowStatusHidden) != ERROR_SUCCESS) {
         return false;
       }
-      NotifyLangBarVisibility(TF_SFT_HIDDEN);
     }
-    if (!legacyEnabled && !SetLegacyLanguageBarEnabled(true)) {
+    // While hiding is active the legacy bar is unconditionally OFF.
+    // The saved previous value must not be restored here: on a real PC
+    // PreviousLegacyLanguageBarEnabled=1 made every startup/layout
+    // save re-enable the desktop bar, which stayed visible on top of
+    // the desktop. It is restored only by the show path below (Settings
+    // hide-off) and by the uninstaller.
+    // Already hidden and the legacy bar already off: skip the
+    // SPIF_SENDCHANGE broadcast + lang-bar notify. Save() runs on every
+    // layout switch, and re-asserting unchanged Windows state there was
+    // pure latency. Startup passes force=true for the shell-lag case.
+    if (!force && currentShowStatusExisted && currentShowStatus == kLangBarShowStatusHidden &&
+        legacyEnabled == FALSE) {
+      return true;
+    }
+    // Notify first, SPI off LAST: CI (run 51570116421) proved the live
+    // state ended ON after install + host startup even though both the
+    // installer and this apply set it OFF. ShowFloating(TF_SFT_HIDDEN)
+    // and the profile/language provisioning that follows install can
+    // switch Windows back to the legacy desktop bar, so the final
+    // operation here must be the SPI_SET(FALSE), verified by readback.
+    NotifyLangBarVisibility(TF_SFT_HIDDEN);
+    if (!SetLegacyLanguageBarEnabled(false)) {
       return false;
+    }
+    BOOL legacyAfter = FALSE;
+    if (SystemParametersInfoW(SPI_GETSYSTEMLANGUAGEBAR, 0, &legacyAfter, 0) != FALSE &&
+        legacyAfter != FALSE) {
+      OutputDebugStringW(L"Suborno: legacy language bar still ON after SPI_SET(FALSE) readback.\n");
+      if (!SetLegacyLanguageBarEnabled(false)) {
+        return false;
+      }
     }
     return true;
   }
@@ -477,6 +533,50 @@ bool SettingsStore::ApplyLanguageIndicatorSetting(bool hide) {
   RegDeleteValueW(subornoKey.Get(), L"PreviousLegacyLanguageBarEnabled");
   RegDeleteValueW(subornoKey.Get(), L"PreviousLangBarShowStatusExisted");
   return true;
+}
+
+bool SettingsStore::SetImeMode(bool enabled) noexcept {
+  // Atomic single-field write: persists only ImeEnabled + SettingsRevision
+  // under HKCU\Software\Suborno, reading current values first so another
+  // process's concurrent changes to other fields are never overwritten
+  // by this single-field write (P0-2: single mode writer, not full
+  // Load→Save).
+  RegKey key;
+  if (key.Create(HKEY_CURRENT_USER, SUBORNO_REG_KEY, KEY_READ | KEY_WRITE) != ERROR_SUCCESS) {
+    return false;
+  }
+
+  DWORD currentImeEnabled = 0;
+  const bool hasCurrent = key.QueryDword(L"ImeEnabled", currentImeEnabled) == ERROR_SUCCESS;
+  const DWORD enabledDword = enabled ? 1u : 0u;
+  if (hasCurrent && currentImeEnabled == enabledDword) {
+    return true; // already the desired value; nothing to write
+  }
+
+  DWORD currentRevision = 0;
+  const bool hasRevision = key.QueryDword(L"SettingsRevision", currentRevision) == ERROR_SUCCESS;
+  const DWORD nextRevision =
+      hasRevision ? (currentRevision == 0xFFFFFFFFu ? 1u : currentRevision + 1u) : 1u;
+
+  const std::vector<SettingsEntry> entries = {
+      {.name = L"ImeEnabled", .value = enabledDword},
+      {.name = L"SettingsRevision", .value = nextRevision},
+  };
+
+  return ApplySettingsTransaction<SettingsEntry, RegistryValueSnapshot>(
+      entries,
+      [&key](const SettingsEntry &entry, std::optional<RegistryValueSnapshot> &out) {
+        return SnapshotRegistryValue(key.Get(), entry, out);
+      },
+      [&key](const SettingsEntry &entry) {
+        if (const auto *dword = std::get_if<DWORD>(&entry.value)) {
+          return key.SetDword(entry.name, *dword) == ERROR_SUCCESS;
+        }
+        return key.SetString(entry.name, std::get<std::wstring>(entry.value)) == ERROR_SUCCESS;
+      },
+      [&key](const SettingsEntry &entry, const std::optional<RegistryValueSnapshot> &snapshot) {
+        return RestoreRegistryValue(key.Get(), entry, snapshot);
+      });
 }
 
 void SettingsStore::NotifySettingsChanged() {

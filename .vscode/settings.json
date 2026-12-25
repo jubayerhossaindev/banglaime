@@ -1,0 +1,18 @@
+{
+  "C_Cpp.autocomplete": "disabled",
+  "C_Cpp.codeAnalysis.clangTidy.enabled": false,
+  "C_Cpp.errorSquiggles": "disabled",
+  "C_Cpp.formatting": "disabled",
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "[c]": {
+    "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd"
+  },
+  "[cpp]": {
+    "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd"
+  },
+  "clangd.arguments": [
+    "--background-index",
+    "--clang-tidy"
+  ],
+  "clangd.enable": true
+}

@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Suborno IME local quality gates (pre-commit framework).
+#
+# Install once per clone:
+#   pre-commit install
+#   pre-commit install --hook-type commit-msg
+# Manual check:  pre-commit run --files <changed-files>
+#
+# This mirrors lefthook.yml for contributors who prefer pre-commit; use
+# one runner or the other, not both. Every hook is check-only (no hook
+# rewrites files), and all hook repos are pinned to exact revisions.
+# Rules themselves live in .clang-format, .codespellrc,
+# .markdownlint.yaml, .yamllint.yaml, .shellcheckrc, .gitleaks.toml,
+# commitlint.config.cjs and .gitlint.
+minimum_pre_commit_version: "3.2.0"
+default_stages: [pre-commit]
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: ^(tests/upstream_reference/|.*\.md$)
+      - id: end-of-file-fixer
+        exclude: ^tests/upstream_reference/
+      - id: check-yaml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+      - id: detect-private-key
+  - repo: https://github.com/pre-commit/mirrors-clang-format
+    rev: v23.1.8
+    hooks:
+      - id: clang-format
+        # Upstream entry is `clang-format -i` (rewrites files); override
+        # it so this gate is check-only like lefthook and CI.
+        entry: clang-format
+        args: [--dry-run, --Werror]
+        files: \.(cpp|h|hpp)$
+        exclude: ^tests/upstream_reference/
+  - repo: https://github.com/codespell-project/codespell
+    rev: v2.4.3
+    hooks:
+      - id: codespell
+        exclude: ^(tests/upstream_reference/|LICENSES/)
+  - repo: https://github.com/igorshubovych/markdownlint-cli
+    rev: v0.50.1
+    hooks:
+      - id: markdownlint
+        args: [--config, .markdownlint.yaml]
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
+        args: [-c, .yamllint.yaml]
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.12.0.1
+    hooks:
+      - id: shellcheck
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
+        files: ^\.github/workflows/.*\.ya?ml$
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+  - repo: https://github.com/alessandrojcm/commitlint-pre-commit-hook
+    rev: v9.27.0
+    hooks:
+      - id: commitlint
+        # Upstream sets pass_filenames: false and relies on
+        # .git/COMMIT_EDITMSG; pass the file explicitly so the hook also
+        # works via `pre-commit run --commit-msg-filename <file>`.
+        pass_filenames: true
+        stages: [commit-msg]
+  - repo: https://github.com/jorisroovers/gitlint
+    rev: v0.19.1
+    hooks:
+      - id: gitlint
+        # Upstream args add --staged, which needs git user.name set;
+        # linting the message file alone does not.
+        args: [--config, .gitlint, --msg-filename]
+        stages: [commit-msg]

@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Test-framework macros only: SUBORNO_TEST must token-paste a test
+# function definition and its static Registrar, which no function can
+# express; EXPECT_* are thin wrappers over ExpectTrue/ExpectEq that
+# keep call sites uniform. Every other macro in tests/ is still
+# flagged by cppcoreguidelines-macro-usage, and all root checks are
+# inherited unchanged.
+InheritParentConfig: true
+CheckOptions:
+  - key: cppcoreguidelines-macro-usage.AllowedRegexp
+    value: '^(SUBORNO_TEST|EXPECT_EQ|EXPECT_TRUE|EXPECT_FALSE)$'

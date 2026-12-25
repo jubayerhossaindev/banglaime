@@ -18,12 +18,17 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <iosfwd>
+#include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <system_error>
-#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -34,9 +39,16 @@ namespace {
 
 // Safety bounds for untrusted rule files. A specification beyond any bound is
 // rejected as a whole; the previously loaded program keeps serving.
-constexpr std::size_t kMaxSpecBytes = 16U * 1024U * 1024U;
+constexpr std::size_t kMaxSpecBytes = std::size_t{16} * 1024U * 1024U;
 constexpr std::size_t kMaxNodeDepth = 128U;
 constexpr std::size_t kMaxNodeCount = 500000U;
+// Execution bounds for one action run. State entry actions can shift
+// into another state whose entry actions shift back, so without a
+// bound a crafted spec loops forever on a single keystroke, growing
+// the frame stack without limit. Legitimate rules nest a handful of
+// frames (conditional nesting is already capped by kMaxNodeDepth).
+constexpr std::size_t kMaxRunFrames = 1024U;
+constexpr std::size_t kMaxRunInstructions = 1000000U;
 
 // Parses a whole-token decimal integer. Anything else (trailing junk, empty,
 // out of int range) yields the fallback instead of an error, matching the
@@ -60,7 +72,7 @@ int IntegerOr(std::string_view token, int fallback) {
     if (c < '0' || c > '9') {
       return fallback;
     }
-    magnitude = magnitude * 10 + (c - '0');
+    magnitude = (magnitude * 10) + (c - '0');
     if (magnitude > 2147483648LL) {
       return fallback;
     }
@@ -135,7 +147,7 @@ public:
     return roots;
   }
 
-  const std::vector<Node> &Nodes() const {
+  [[nodiscard]] const std::vector<Node> &Nodes() const {
     return nodes_;
   }
 
@@ -308,7 +320,8 @@ struct KeyTrie {
     }
   }
 
-  std::optional<MatchTarget> LongestMatch(std::string_view input, std::size_t from) const {
+  [[nodiscard]] std::optional<MatchTarget> LongestMatch(std::string_view input,
+                                                        std::size_t from) const {
     std::optional<MatchTarget> best;
     std::uint32_t at = 0;
     for (std::size_t i = from; i < input.size(); ++i) {
@@ -353,12 +366,14 @@ namespace {
 
 class Compiler {
 public:
+  // Non-owning pointers (never null: both come from references) rather than
+  // reference members, so the compiler stays assignable.
   Compiler(const std::vector<Node> &nodes, khipro_detail::Program &program)
-      : nodes_(nodes), program_(program) {}
+      : nodes_(&nodes), program_(&program) {}
 
   void Compile(const std::vector<std::uint32_t> &roots) {
     for (const std::uint32_t root : roots) {
-      const Node &node = nodes_[root];
+      const Node &node = (*nodes_)[root];
       const std::string *head = HeadAtom(node);
       if (head == nullptr) {
         continue;
@@ -377,16 +392,16 @@ public:
 private:
   // The leading atom of a list, or nullptr when the node is an atom, an empty
   // list, or a list headed by another list.
-  const std::string *HeadAtom(const Node &node) const {
+  [[nodiscard]] const std::string *HeadAtom(const Node &node) const {
     if (!node.isList || node.children.empty()) {
       return nullptr;
     }
-    const Node &head = nodes_[node.children.front()];
+    const Node &head = (*nodes_)[node.children.front()];
     return head.isList ? nullptr : &head.atom;
   }
 
-  const Node &Child(const Node &node, std::size_t index) const {
-    return nodes_[node.children[index]];
+  [[nodiscard]] const Node &Child(const Node &node, std::size_t index) const {
+    return (*nodes_)[node.children[index]];
   }
 
   void CompileMaps(const Node &mapBlock) {
@@ -397,7 +412,7 @@ private:
         continue;
       }
       // Repeated blocks for one map accumulate bindings in order.
-      std::vector<Binding> &bindings = program_.maps[*name];
+      std::vector<Binding> &bindings = program_->maps[*name];
       for (std::size_t j = 1; j < mapNode.children.size(); ++j) {
         if (std::optional<Binding> binding = CompileBinding(Child(mapNode, j))) {
           bindings.push_back(std::move(*binding));
@@ -406,7 +421,7 @@ private:
     }
   }
 
-  std::optional<Binding> CompileBinding(const Node &entry) const {
+  [[nodiscard]] std::optional<Binding> CompileBinding(const Node &entry) const {
     if (!entry.isList || entry.children.empty()) {
       return std::nullopt;
     }
@@ -457,15 +472,15 @@ private:
         if (*head == "t") {
           state.onEntry = CompileActionList(item, 1);
         } else {
-          state.rules.push_back(StateRule{*head, CompileActionList(item, 1)});
+          state.rules.push_back(StateRule{.mapName = *head, .body = CompileActionList(item, 1)});
         }
       }
       // A later definition of the same state replaces the earlier one.
-      program_.states[*name] = std::move(state);
+      program_->states[*name] = std::move(state);
     }
   }
 
-  InstructionList CompileActionList(const Node &node, std::size_t firstChild) const {
+  [[nodiscard]] InstructionList CompileActionList(const Node &node, std::size_t firstChild) const {
     InstructionList actions;
     for (std::size_t i = firstChild; i < node.children.size(); ++i) {
       if (std::optional<Instruction> action = CompileAction(Child(node, i))) {
@@ -476,7 +491,7 @@ private:
   }
 
   // Reads an atom child, or nullptr when absent or not an atom.
-  const std::string *AtomChild(const Node &node, std::size_t index) const {
+  [[nodiscard]] const std::string *AtomChild(const Node &node, std::size_t index) const {
     if (index >= node.children.size()) {
       return nullptr;
     }
@@ -484,7 +499,109 @@ private:
     return child.isList ? nullptr : &child.atom;
   }
 
-  std::optional<Instruction> CompileAction(const Node &node) const {
+  [[nodiscard]] bool IsConditionalAction(const Node &node) const {
+    const std::string *head = HeadAtom(node);
+    return head != nullptr && *head == "cond" && node.children.size() >= 2;
+  }
+
+  // Compiles one action. A "cond" action nests branch bodies that may
+  // themselves hold "cond" actions; an explicit frame stack walks that
+  // nesting instead of recursing, so depth lives on the heap (bounded by the
+  // scanner's node limit) rather than on the call stack. Branches and body
+  // actions are compiled in exactly the written order, an unreadable guard
+  // drops its whole branch, and a "cond" with no surviving branch is not an
+  // action at all.
+  [[nodiscard]] std::optional<Instruction> CompileAction(const Node &node) const {
+    if (!IsConditionalAction(node)) {
+      return CompileLeafAction(node);
+    }
+    // One frame per open "cond" (accumulating its branches) or per open
+    // branch (accumulating its body). A branch frame always sits directly
+    // above the "cond" frame that opened it, and a nested "cond" frame
+    // directly above the branch frame whose body it belongs to.
+    struct Frame {
+      const Node *node = nullptr;
+      std::size_t nextChild = 0;
+      bool isConditional = false;
+      Conditional conditional;
+      Conditional::Branch branch;
+    };
+    std::vector<Frame> stack;
+    stack.push_back(Frame{
+        .node = &node,
+        .nextChild = 1,
+        .isConditional = true,
+        .conditional = {},
+        .branch = {},
+    });
+    while (!stack.empty()) {
+      Frame &frame = stack.back();
+      if (frame.isConditional) {
+        if (frame.nextChild >= frame.node->children.size()) {
+          std::optional<Instruction> completed;
+          if (!frame.conditional.branches.empty()) {
+            completed = Instruction{std::move(frame.conditional)};
+          }
+          stack.pop_back();
+          if (stack.empty()) {
+            return completed;
+          }
+          if (completed.has_value()) {
+            stack.back().branch.body.push_back(std::move(*completed));
+          }
+          continue;
+        }
+        const Node &branchNode = Child(*frame.node, frame.nextChild);
+        frame.nextChild += 1;
+        if (!branchNode.isList || branchNode.children.empty()) {
+          continue;
+        }
+        std::optional<Condition> condition;
+        const Node &guard = Child(branchNode, 0);
+        if (!guard.isList && guard.atom == "1") {
+          condition = Condition{AlwaysTrue{}};
+        } else if (const ConditionPtr parsed = CompileCondition(guard)) {
+          condition = *parsed;
+        } else {
+          continue; // an unreadable guard drops the whole branch
+        }
+        Frame branchFrame{
+            .node = &branchNode,
+            .nextChild = 1,
+            .isConditional = false,
+            .conditional = {},
+            .branch = {},
+        };
+        branchFrame.branch.condition = std::move(*condition);
+        stack.push_back(std::move(branchFrame));
+        continue;
+      }
+      // Branch frame: compile its body actions in written order.
+      if (frame.nextChild >= frame.node->children.size()) {
+        Conditional::Branch completed = std::move(frame.branch);
+        stack.pop_back();
+        stack.back().conditional.branches.push_back(std::move(completed));
+        continue;
+      }
+      const Node &item = Child(*frame.node, frame.nextChild);
+      frame.nextChild += 1;
+      if (IsConditionalAction(item)) {
+        stack.push_back(Frame{
+            .node = &item,
+            .nextChild = 1,
+            .isConditional = true,
+            .conditional = {},
+            .branch = {},
+        });
+      } else if (std::optional<Instruction> action = CompileLeafAction(item)) {
+        frame.branch.body.push_back(std::move(*action));
+      }
+    }
+    return std::nullopt; // unreachable: the root frame returns above
+  }
+
+  // Every action except "cond", which CompileAction's frame stack handles.
+  [[nodiscard]] std::optional<Instruction> CompileLeafAction(const Node &node) const {
     const std::string *head = HeadAtom(node);
     if (head == nullptr) {
       return std::nullopt;
@@ -496,7 +613,7 @@ private:
       if (arg == nullptr || value == nullptr) {
         return std::nullopt;
       }
-      return Instruction{AssignVariable{*arg, *value}};
+      return Instruction{AssignVariable{.variable = *arg, .source = *value}};
     }
     if (*head == "insert") {
       if (arg == nullptr) {
@@ -535,9 +652,6 @@ private:
     }
     if (*head == "undo") {
       return Instruction{UndoLast{}};
-    }
-    if (*head == "cond" && node.children.size() >= 2) {
-      return CompileConditional(node);
     }
     return std::nullopt;
   }
@@ -581,83 +695,91 @@ private:
     return IntegerOr(token, 0);
   }
 
-  std::optional<Instruction> CompileConditional(const Node &node) const {
-    Conditional conditional;
-    for (std::size_t i = 1; i < node.children.size(); ++i) {
-      const Node &branchNode = Child(node, i);
-      if (!branchNode.isList || branchNode.children.empty()) {
+  // Compiles a guard tree ("&"/"|" nodes over "1" and "=" leaves) with an
+  // explicit stack instead of recursion. Both operands of a node are always
+  // compiled, and an unreadable operand drops the whole guard, exactly as a
+  // recursive reading would.
+  [[nodiscard]] ConditionPtr CompileCondition(const Node &node) const {
+    struct Frame {
+      const Node *node = nullptr;
+      std::size_t stage = 0; // 0: enter, 1: left operand done, 2: right done
+      bool isBoth = false;
+      ConditionPtr left;
+    };
+    std::vector<Frame> stack;
+    stack.push_back(Frame{.node = &node, .stage = 0, .isBoth = false, .left = nullptr});
+    ConditionPtr completed;
+    while (!stack.empty()) {
+      Frame &frame = stack.back();
+      const std::string *head = HeadAtom(*frame.node);
+      if (frame.stage == 0) {
+        if (head != nullptr && (*head == "&" || *head == "|") && frame.node->children.size() >= 3) {
+          const Node *leftNode = &Child(*frame.node, 1);
+          frame.stage = 1;
+          frame.isBoth = *head == "&";
+          stack.push_back(Frame{.node = leftNode, .stage = 0, .isBoth = false, .left = nullptr});
+          continue;
+        }
+        completed = nullptr;
+        if (head != nullptr && *head == "1") {
+          completed = std::make_shared<const Condition>(Condition{AlwaysTrue{}});
+        } else if (head != nullptr && *head == "=") {
+          const std::string *variable = AtomChild(*frame.node, 1);
+          const std::string *value = AtomChild(*frame.node, 2);
+          if (variable != nullptr && value != nullptr) {
+            completed = std::make_shared<const Condition>(
+                Condition{VariableEquals{.variable = *variable, .value = IntegerOr(*value, 0)}});
+          }
+        }
+        stack.pop_back();
         continue;
       }
-      std::optional<Condition> condition;
-      const Node &guard = Child(branchNode, 0);
-      if (!guard.isList && guard.atom == "1") {
-        condition = Condition{AlwaysTrue{}};
-      } else if (ConditionPtr parsed = CompileCondition(guard)) {
-        condition = *parsed;
-      } else {
-        continue; // an unreadable guard drops the whole branch
+      if (frame.stage == 1) {
+        frame.left = completed;
+        const Node *rightNode = &Child(*frame.node, 2);
+        frame.stage = 2;
+        stack.push_back(Frame{.node = rightNode, .stage = 0, .isBoth = false, .left = nullptr});
+        continue;
       }
-      Conditional::Branch branch;
-      branch.condition = std::move(*condition);
-      branch.body = CompileActionList(branchNode, 1);
-      conditional.branches.push_back(std::move(branch));
-    }
-    if (conditional.branches.empty()) {
-      return std::nullopt;
-    }
-    return Instruction{std::move(conditional)};
-  }
-
-  ConditionPtr CompileCondition(const Node &node) const {
-    const std::string *head = HeadAtom(node);
-    if (head == nullptr) {
-      return nullptr;
-    }
-    if (*head == "1") {
-      return std::make_shared<const Condition>(Condition{AlwaysTrue{}});
-    }
-    if (*head == "=") {
-      const std::string *variable = AtomChild(node, 1);
-      const std::string *value = AtomChild(node, 2);
-      if (variable == nullptr || value == nullptr) {
-        return nullptr;
+      const ConditionPtr right = completed;
+      completed = nullptr;
+      if (frame.left != nullptr && right != nullptr) {
+        if (frame.isBoth) {
+          completed = std::make_shared<const Condition>(
+              Condition{BothHold{.left = frame.left, .right = right}});
+        } else {
+          completed = std::make_shared<const Condition>(
+              Condition{EitherHolds{.left = frame.left, .right = right}});
+        }
       }
-      return std::make_shared<const Condition>(
-          Condition{VariableEquals{*variable, IntegerOr(*value, 0)}});
+      stack.pop_back();
     }
-    if ((*head == "&" || *head == "|") && node.children.size() >= 3) {
-      ConditionPtr left = CompileCondition(Child(node, 1));
-      ConditionPtr right = CompileCondition(Child(node, 2));
-      if (left == nullptr || right == nullptr) {
-        return nullptr;
-      }
-      if (*head == "&") {
-        return std::make_shared<const Condition>(Condition{BothHold{left, right}});
-      }
-      return std::make_shared<const Condition>(Condition{EitherHolds{left, right}});
-    }
-    return nullptr;
+    return completed;
   }
 
   // Resolves every state's rules against the final maps. Rules are linked in
   // written order, so for an identical key the earliest rule wins.
   void LinkStateKeys() {
-    for (auto &[name, state] : program_.states) {
+    for (auto &[name, state] : program_->states) {
       (void)name;
       for (const StateRule &rule : state.rules) {
-        const auto map = program_.maps.find(rule.mapName);
-        if (map == program_.maps.end()) {
+        const auto map = program_->maps.find(rule.mapName);
+        if (map == program_->maps.end()) {
           continue;
         }
         for (const Binding &binding : map->second) {
-          state.keys.Add(binding.key, MatchTarget{&binding.body, &rule.body, binding.key.size()});
+          state.keys.Add(binding.key, MatchTarget{
+                                          .bindingBody = &binding.body,
+                                          .ruleBody = &rule.body,
+                                          .keyLength = binding.key.size(),
+                                      });
         }
       }
     }
   }
 
-  const std::vector<Node> &nodes_;
-  khipro_detail::Program &program_;
+  const std::vector<Node> *nodes_;
+  khipro_detail::Program *program_;
 };
 
 // ---------------------------------------------------------------------------
@@ -665,106 +787,249 @@ private:
 // ---------------------------------------------------------------------------
 
 struct Session {
-  const khipro_detail::Program &program;
+  // Non-owning and never null (set from the loaded program); a pointer
+  // rather than a reference member keeps the session assignable.
+  const khipro_detail::Program *program = nullptr;
   std::string state = "init";
   std::unordered_map<std::string, int> variables;
   std::u32string text;
   std::size_t cursor = 0;
 };
 
+// Evaluates a guard tree with an explicit stack instead of recursion,
+// keeping the original short-circuiting: a missing operand makes the whole
+// node false, "&" stops at a false left operand, "|" at a true one.
 bool Holds(const Condition &condition, const Session &session) {
-  return std::visit(
-      [&session](const auto &kind) -> bool {
-        using Kind = std::decay_t<decltype(kind)>;
-        if constexpr (std::is_same_v<Kind, AlwaysTrue>) {
-          return true;
-        } else if constexpr (std::is_same_v<Kind, VariableEquals>) {
-          const auto found = session.variables.find(kind.variable);
+  struct Frame {
+    const Condition *condition;
+    std::size_t stage; // 0: enter, 1: left operand done, 2: right done
+    bool isBoth;
+    const Condition *right;
+  };
+  std::vector<Frame> stack;
+  stack.push_back(Frame{.condition = &condition, .stage = 0, .isBoth = false, .right = nullptr});
+  bool completed = false;
+  while (!stack.empty()) {
+    Frame &frame = stack.back();
+    const auto *both = std::get_if<BothHold>(&frame.condition->kind);
+    const auto *either = std::get_if<EitherHolds>(&frame.condition->kind);
+    if (frame.stage == 0) {
+      if (both == nullptr && either == nullptr) {
+        if (const auto *equals = std::get_if<VariableEquals>(&frame.condition->kind)) {
+          const auto found = session.variables.find(equals->variable);
           const int current = found == session.variables.end() ? 0 : found->second;
-          return current == kind.value;
-        } else if constexpr (std::is_same_v<Kind, BothHold>) {
-          return kind.left != nullptr && kind.right != nullptr && Holds(*kind.left, session) &&
-                 Holds(*kind.right, session);
+          completed = current == equals->value;
         } else {
-          return kind.left != nullptr && kind.right != nullptr &&
-                 (Holds(*kind.left, session) || Holds(*kind.right, session));
+          completed = true; // AlwaysTrue, the only remaining alternative
         }
-      },
-      condition.kind);
+        stack.pop_back();
+        continue;
+      }
+      const Condition *left = both != nullptr ? both->left.get() : either->left.get();
+      const Condition *right = both != nullptr ? both->right.get() : either->right.get();
+      if (left == nullptr || right == nullptr) {
+        completed = false;
+        stack.pop_back();
+        continue;
+      }
+      frame.stage = 1;
+      frame.isBoth = both != nullptr;
+      frame.right = right;
+      stack.push_back(Frame{.condition = left, .stage = 0, .isBoth = false, .right = nullptr});
+      continue;
+    }
+    if (frame.stage == 1) {
+      if ((frame.isBoth && !completed) || (!frame.isBoth && completed)) {
+        stack.pop_back(); // short-circuited; the left result stands
+        continue;
+      }
+      const Condition *right = frame.right;
+      frame.stage = 2;
+      stack.push_back(Frame{.condition = right, .stage = 0, .isBoth = false, .right = nullptr});
+      continue;
+    }
+    // The left operand did not decide the node, so the right operand's
+    // result, already in `completed`, is the node's result.
+    stack.pop_back();
+  }
+  return completed;
 }
 
-void RunActions(const InstructionList &actions, Session &session, std::u32string &text,
-                std::size_t &cursor);
-
-// Entry actions run against a scratch buffer: their variable assignments and
+// One open instruction list on the session's explicit stack. Conditional
+// bodies and state entry actions become new frames instead of recursive
+// calls, in exactly the order recursion would have run them. Entry frames
+// run against their own scratch buffer: their variable assignments and
 // state changes persist, but any text they insert or erase is discarded.
-void RunEntryActions(Session &session) {
-  const auto state = session.program.states.find(session.state);
-  if (state == session.program.states.end()) {
+struct RunFrame {
+  const InstructionList *actions = nullptr;
+  std::size_t next = 0;
+  std::u32string *text = nullptr;
+  std::size_t *cursor = nullptr;
+  std::u32string scratchText;
+  std::size_t scratchCursor = 0;
+};
+
+// Queues the current state's entry actions, or nothing when the state is
+// undefined. Frames live in a deque so that references to them, and an entry
+// frame's pointers to its own scratch buffer, stay valid when nested frames
+// are pushed.
+void PushEntryFrame(std::deque<RunFrame> &stack, const Session &session) {
+  if (stack.size() >= kMaxRunFrames) {
+    return; // entry-action shift cycle: the state stands, entry is skipped
+  }
+  const auto state = session.program->states.find(session.state);
+  if (state == session.program->states.end()) {
     return;
   }
-  std::u32string scratch;
-  std::size_t scratchCursor = 0;
-  RunActions(state->second.onEntry, session, scratch, scratchCursor);
+  stack.push_back(RunFrame{
+      .actions = &state->second.onEntry,
+      .next = 0,
+      .text = nullptr,
+      .cursor = nullptr,
+      .scratchText = {},
+      .scratchCursor = 0,
+  });
+  RunFrame &frame = stack.back();
+  frame.text = &frame.scratchText;
+  frame.cursor = &frame.scratchCursor;
+}
+
+void RunFrameStack(std::deque<RunFrame> &stack, Session &session) {
+  std::size_t budget = kMaxRunInstructions;
+  while (!stack.empty()) {
+    if (budget == 0) {
+      return; // shift cycle or runaway rule: stop, keep text so far
+    }
+    --budget;
+    RunFrame &frame = stack.back();
+    if (frame.next >= frame.actions->size()) {
+      stack.pop_back();
+      continue;
+    }
+    const Instruction &instruction = (*frame.actions)[frame.next];
+    frame.next += 1;
+    std::u32string &text = *frame.text;
+    std::size_t &cursor = *frame.cursor;
+    if (const auto *assign = std::get_if<AssignVariable>(&instruction.kind)) {
+      int value = IntegerOr(assign->source, 0);
+      if (const auto found = session.variables.find(assign->source);
+          found != session.variables.end()) {
+        value = found->second;
+      }
+      session.variables[assign->variable] = value;
+    } else if (const auto *insert = std::get_if<InsertText>(&instruction.kind)) {
+      text.insert(text.begin() + static_cast<std::ptrdiff_t>(cursor), insert->text.begin(),
+                  insert->text.end());
+      cursor += insert->text.size();
+    } else if (const auto *erase = std::get_if<EraseBeforeCursor>(&instruction.kind)) {
+      if (cursor != 0 && erase->count > 0) {
+        const auto count = static_cast<std::size_t>(erase->count);
+        const std::size_t from = cursor > count ? cursor - count : 0;
+        const std::size_t to = std::min(cursor, text.size());
+        if (from < to) {
+          text.erase(text.begin() + static_cast<std::ptrdiff_t>(from),
+                     text.begin() + static_cast<std::ptrdiff_t>(to));
+          cursor = from;
+        }
+      }
+    } else if (const auto *move = std::get_if<MoveCursor>(&instruction.kind)) {
+      if (!move->delta.has_value()) {
+        cursor = text.size();
+      } else {
+        const long long wanted = static_cast<long long>(cursor) + *move->delta;
+        cursor = static_cast<std::size_t>(
+            std::clamp<long long>(wanted, 0, static_cast<long long>(text.size())));
+      }
+    } else if (const auto *enter = std::get_if<EnterState>(&instruction.kind)) {
+      session.state = enter->state;
+      PushEntryFrame(stack, session);
+    } else if (std::get_if<CommitText>(&instruction.kind) != nullptr) {
+      // Composition is already materialised in the session text.
+    } else if (std::get_if<UndoLast>(&instruction.kind) != nullptr) {
+      if (cursor > 0 && !text.empty()) {
+        text.erase(text.begin() + static_cast<std::ptrdiff_t>(cursor - 1));
+        cursor -= 1;
+      }
+    } else if (const auto *conditional = std::get_if<Conditional>(&instruction.kind)) {
+      for (const Conditional::Branch &branch : conditional->branches) {
+        if (Holds(branch.condition, session)) {
+          if (stack.size() >= kMaxRunFrames) {
+            break;
+          }
+          stack.push_back(RunFrame{
+              .actions = &branch.body,
+              .next = 0,
+              .text = &text,
+              .cursor = &cursor,
+              .scratchText = {},
+              .scratchCursor = 0,
+          });
+          break;
+        }
+      }
+    }
+  }
+}
+
+void RunEntryActions(Session &session) {
+  std::deque<RunFrame> stack;
+  PushEntryFrame(stack, session);
+  RunFrameStack(stack, session);
 }
 
 void RunActions(const InstructionList &actions, Session &session, std::u32string &text,
                 std::size_t &cursor) {
-  for (const Instruction &instruction : actions) {
-    std::visit(
-        [&](const auto &kind) {
-          using Kind = std::decay_t<decltype(kind)>;
-          if constexpr (std::is_same_v<Kind, AssignVariable>) {
-            int value = IntegerOr(kind.source, 0);
-            if (const auto found = session.variables.find(kind.source);
-                found != session.variables.end()) {
-              value = found->second;
-            }
-            session.variables[kind.variable] = value;
-          } else if constexpr (std::is_same_v<Kind, InsertText>) {
-            text.insert(text.begin() + static_cast<std::ptrdiff_t>(cursor), kind.text.begin(),
-                        kind.text.end());
-            cursor += kind.text.size();
-          } else if constexpr (std::is_same_v<Kind, EraseBeforeCursor>) {
-            if (cursor != 0 && kind.count > 0) {
-              const std::size_t count = static_cast<std::size_t>(kind.count);
-              const std::size_t from = cursor > count ? cursor - count : 0;
-              const std::size_t to = std::min(cursor, text.size());
-              if (from < to) {
-                text.erase(text.begin() + static_cast<std::ptrdiff_t>(from),
-                           text.begin() + static_cast<std::ptrdiff_t>(to));
-                cursor = from;
-              }
-            }
-          } else if constexpr (std::is_same_v<Kind, MoveCursor>) {
-            if (!kind.delta.has_value()) {
-              cursor = text.size();
-            } else {
-              const long long wanted = static_cast<long long>(cursor) + *kind.delta;
-              cursor = static_cast<std::size_t>(
-                  std::clamp<long long>(wanted, 0, static_cast<long long>(text.size())));
-            }
-          } else if constexpr (std::is_same_v<Kind, EnterState>) {
-            session.state = kind.state;
-            RunEntryActions(session);
-          } else if constexpr (std::is_same_v<Kind, CommitText>) {
-            // Composition is already materialised in the session text.
-          } else if constexpr (std::is_same_v<Kind, UndoLast>) {
-            if (cursor > 0 && !text.empty()) {
-              text.erase(text.begin() + static_cast<std::ptrdiff_t>(cursor - 1));
-              cursor -= 1;
-            }
-          } else if constexpr (std::is_same_v<Kind, Conditional>) {
-            for (const Conditional::Branch &branch : kind.branches) {
-              if (Holds(branch.condition, session)) {
-                RunActions(branch.body, session, text, cursor);
-                break;
-              }
-            }
-          }
-        },
-        instruction.kind);
+  std::deque<RunFrame> stack;
+  stack.push_back(RunFrame{
+      .actions = &actions,
+      .next = 0,
+      .text = &text,
+      .cursor = &cursor,
+      .scratchText = {},
+      .scratchCursor = 0,
+  });
+  RunFrameStack(stack, session);
+}
+
+// A program Convert() can actually run: an "init" state exists (the
+// session starts there; without it every input was silently dropped)
+// and every shift names a defined state (shifting into an undefined
+// state dropped the rest of the input). Checked over map bindings,
+// state entry actions and state rules, conditional branches included.
+bool ProgramIsRunnable(const khipro_detail::Program &program) {
+  if (!program.states.contains("init")) {
+    return false;
   }
+  std::vector<const InstructionList *> pending;
+  for (const auto &[name, bindings] : program.maps) {
+    (void)name;
+    for (const Binding &binding : bindings) {
+      pending.push_back(&binding.body);
+    }
+  }
+  for (const auto &[name, state] : program.states) {
+    (void)name;
+    pending.push_back(&state.onEntry);
+    for (const StateRule &rule : state.rules) {
+      pending.push_back(&rule.body);
+    }
+  }
+  while (!pending.empty()) {
+    const InstructionList *actions = pending.back();
+    pending.pop_back();
+    for (const Instruction &instruction : *actions) {
+      if (const auto *enter = std::get_if<EnterState>(&instruction.kind)) {
+        if (!program.states.contains(enter->state)) {
+          return false;
+        }
+      } else if (const auto *conditional = std::get_if<Conditional>(&instruction.kind)) {
+        for (const Conditional::Branch &branch : conditional->branches) {
+          pending.push_back(&branch.body);
+        }
+      }
+    }
+  }
+  return true;
 }
 
 // Length of the UTF-8 unit starting at `from`, judged by its lead byte and
@@ -829,8 +1094,8 @@ bool KhiproEngine::LoadFromSpec(std::string_view specText) {
     auto candidate = std::make_shared<khipro_detail::Program>();
     Compiler compiler(scanner.Nodes(), *candidate);
     compiler.Compile(roots);
-    if (candidate->states.empty()) {
-      return false; // a program with no states converts nothing
+    if (!ProgramIsRunnable(*candidate)) {
+      return false; // no init state, or a shift into an undefined state
     }
     program_ = std::move(candidate);
     return true;
@@ -843,7 +1108,13 @@ std::string KhiproEngine::Convert(std::string_view input) const {
   if (program_ == nullptr || input.empty()) {
     return std::string(input);
   }
-  Session session{*program_, "init", {}, {}, 0};
+  Session session{
+      .program = program_.get(),
+      .state = "init",
+      .variables = {},
+      .text = {},
+      .cursor = 0,
+  };
   RunEntryActions(session);
 
   std::size_t pos = 0;

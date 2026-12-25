@@ -3,8 +3,8 @@
 //
 // Registration of the Suborno text service with COM and TSF.
 //
-// The single Suborno profile is attached to the built-in English (United
-// States) language identity (LANGID 0x0409) and to the US keyboard layout
+// The single Suborno profile is attached to the Bangla (Bangladesh)
+// language identity (LANGID 0x0845) and to the US keyboard layout
 // table ("00000409") used for physical-key translation. All five internal
 // layouts run on that one profile; the layout is selected from the per-user
 // registry settings, not by switching TSF profiles. Nothing here installs a
@@ -30,8 +30,8 @@ namespace suborno::tsf {
 
 namespace {
 
-static_assert(TEXTSERVICE_LANGID == 0x0409,
-              "Suborno profiles register under English (United States) only.");
+static_assert(TEXTSERVICE_LANGID == 0x0845,
+              "Suborno profile LANGID is Bangla (Bangladesh) 0x0845.");
 
 // Owns one COM interface reference and releases it exactly once.
 struct ComReleaser {
@@ -72,18 +72,18 @@ struct FirstFailure {
 
 // The TSF categories this text service declares support for. The SDK
 // exports these GUIDs as extern objects, so the table cannot be constexpr.
-const std::array<GUID, 7> kDeclaredCategories = {
+//
+const std::array<GUID, 6> kDeclaredCategories = {
     GUID_TFCAT_TIP_KEYBOARD,
     GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
     GUID_TFCAT_TIPCAP_SECUREMODE,
-    GUID_TFCAT_TIPCAP_COMLESS,
     GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
     GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
     GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
 };
 
 // Single-profile design: only GuidProfileSuborno is registered, described
-// as "Suborno IME" under English (US) 0x0409.
+// as "Suborno IME" under Bangla (Bangladesh) 0x0845.
 constexpr std::wstring_view kProfileDescription = L"Suborno IME";
 
 // Legacy per-layout profiles from older installs. Registration unregisters
@@ -140,7 +140,9 @@ HRESULT ProfileIsRegistered(LANGID languageId, REFGUID profileGuid, bool *isRegi
     return E_POINTER;
   }
   *isRegistered = false;
-  if (languageId != TEXTSERVICE_LANGID) {
+  // Upgrade cleanup: also accept the previous 0x0409 registration so
+  // upgrade/uninstall cleanup can remove the stale profile.
+  if (languageId != TEXTSERVICE_LANGID && languageId != 0x0409) {
     return E_INVALIDARG;
   }
 
@@ -277,7 +279,10 @@ HRESULT RegisterProfiles() {
     return hr;
   }
 
-  // Physical keys are translated through the built-in US keyboard table.
+  // Substitute layout handle for RegisterProfile only. This runs in the
+  // registration/installer process, never in a typing thread or key
+  // path (loading a layout there deactivated the Bangla profile;
+  // key translation uses the own UsQwertyKey table instead).
   const HKL usKeyboard = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
   if (usKeyboard == nullptr) {
     const HRESULT result = HRESULT_FROM_WIN32(GetLastError());
@@ -292,13 +297,18 @@ HRESULT RegisterProfiles() {
   // Upgrade cleanup first: a leftover legacy profile would keep showing up
   // as a separate keyboard in Windows settings next to the single profile.
   hr = RemoveProfiles(profileManager.get(), TEXTSERVICE_LANGID, kLegacyProfileGuids);
+  if (SUCCEEDED(hr)) {
+    // Upgrade safety: remove any stale profile
+    // registered under the previous 0x0409 langid.
+    hr = RemoveProfiles(profileManager.get(), 0x0409, kAllProfileGuids);
+  }
   bool registrationAttempted = false;
   if (SUCCEEDED(hr)) {
     registrationAttempted = true;
     hr = profileManager->RegisterProfile(
         SubornoTSFCLSID, TEXTSERVICE_LANGID, GuidProfileSuborno, kProfileDescription.data(),
         static_cast<ULONG>(kProfileDescription.size()), iconFile->c_str(),
-        static_cast<ULONG>(iconFile->size()), static_cast<ULONG>(-1), usKeyboard, 0, TRUE, 0);
+        static_cast<ULONG>(iconFile->size()), static_cast<ULONG>(-1), usKeyboard, 0, FALSE, 0);
   }
   if (SUCCEEDED(hr)) {
     // Always enabled: Bangla/English is an internal mode (registry
@@ -327,7 +337,11 @@ HRESULT UnregisterProfiles() {
   if (FAILED(hr)) {
     return hr;
   }
-  return RemoveProfiles(profileManager.get(), TEXTSERVICE_LANGID, kAllProfileGuids);
+  const HRESULT current =
+      RemoveProfiles(profileManager.get(), TEXTSERVICE_LANGID, kAllProfileGuids);
+  // Also remove any stale 0x0409 registration from older builds.
+  const HRESULT stale = RemoveProfiles(profileManager.get(), 0x0409, kAllProfileGuids);
+  return FAILED(current) ? current : stale;
 }
 
 BOOL UpdateProfileRegistration(REFGUID guidProfile, BOOL enable) {
@@ -348,6 +362,17 @@ HRESULT RegisterCategories() {
   if (FAILED(hr)) {
     return hr;
   }
+
+  // Upgrade cleanup: earlier builds declared COMLESS without a matching
+  // implementation. Category registration persists in the registry across
+  // upgrades, so explicitly drop it; failure only means the category was
+  // never registered on this machine.
+  categoryManager->UnregisterCategory(SubornoTSFCLSID, GUID_TFCAT_TIPCAP_COMLESS, SubornoTSFCLSID);
+  // The 2026-12-23 UIELEMENTENABLED category-only diagnostic build declared
+  // this category; it changed nothing on the user PC, so drop any stale
+  // registration left by that build.
+  categoryManager->UnregisterCategory(SubornoTSFCLSID, GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
+                                      SubornoTSFCLSID);
 
   std::size_t registeredCount = 0;
   for (const GUID &category : kDeclaredCategories) {

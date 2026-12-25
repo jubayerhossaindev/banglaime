@@ -4,10 +4,21 @@ Thank you for contributing to **Suborno IME**. All contributions must preserve c
 
 ## Contribution Rules
 
-1. **License & SPDX Headers**:
-   - Every new C++, header, `.rc`, `.iss`, or build file must carry:
-     `// SPDX-License-Identifier: GPL-3.0-or-later` (or `; SPDX-License-Identifier: GPL-3.0-or-later` in `.iss`).
+1. **License & SPDX Headers** (REUSE 3.3):
+   <!-- REUSE-IgnoreStart -->
+   - Every new own C++, header, `.rc`, `.iss`, build, script, or config
+     file must carry both tags in its comment syntax, e.g. in C++:
+     `// SPDX-FileCopyrightText: 2026 Suborno IME Authors` and
+     `// SPDX-License-Identifier: GPL-3.0-or-later`
+     (use `;` in `.iss`/`.def`, `#` in CMake/YAML/shell, `rem` in `.bat`).
+   <!-- REUSE-IgnoreEnd -->
+   - Files that cannot carry a comment (Markdown, JSON, binary, data
+     tables) and third-party files are annotated in `REUSE.toml`
+     instead; never edit a third-party file just to add a header.
+   - `LICENSES/` contains verbatim license texts only; human-readable
+     notices go in `docs/THIRD_PARTY_NOTICES.md` / `docs/FONT_LICENSES.md`.
    - Never strip upstream copyright notices or third-party attributions (see `docs/LICENSE_COMPLIANCE.md` for the full attribution list).
+   - Verify with `reuse lint` before pushing; it must report compliant.
 2. **Engine Separation**:
    - Keep `engine/` 100% portable C++23 with zero `<windows.h>` includes so unit and golden-corpus tests compile and run cleanly on both Windows MSVC and Linux `g++`/`clang++`.
    - Put TSF/COM code in `platform/windows/tsf/` and host UI code in `apps/desktop/`.
@@ -23,12 +34,16 @@ Thank you for contributing to **Suborno IME**. All contributions must preserve c
 1. Fork or branch from `main`.
 2. Make focused changes in `engine/`, `layouts/`, `platform/windows/tsf/`, `apps/desktop/`, `resources/`, `tests/`, or `installer/windows/`.
 3. Run the C++23 test suite:
+
    ```bash
    bash scripts/run_tests.sh
    ```
+
 4. On Windows x64, also run:
+
    ```bat
    scripts\build_windows.bat
    scripts\build_installer.bat
    ```
+
 5. Document user-visible changes in `CHANGELOG.md`.

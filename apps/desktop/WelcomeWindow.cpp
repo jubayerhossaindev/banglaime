@@ -102,19 +102,22 @@ void WelcomeWindow::LayoutControls() {
   auto s = [this](int px) { return draw::DpiScale(px, dpi_); };
   width_ = s(kBaseWidth);
   height_ = s(kBaseHeight);
-  rcClose_ = {width_ - s(44), s(8), width_ - s(8), s(44)};
+  rcClose_ = {.left = width_ - s(44), .top = s(8), .right = width_ - s(8), .bottom = s(44)};
   const int pillY = s(318);
   const int pillH = s(38);
   const int pillGap = s(10);
   const int pillW = (width_ - s(64) - pillGap * 4) / 5;
   for (int i = 0; i < 5; ++i) {
     const int x = s(32) + i * (pillW + pillGap);
-    rcPills_[i] = {x, pillY, x + pillW, pillY + pillH};
+    rcPills_[i] = {.left = x, .top = pillY, .right = x + pillW, .bottom = pillY + pillH};
   }
-  rcEdit_ = {s(32), s(398), width_ - s(32), s(446)};
-  rcStart_ = {width_ - s(32) - s(168), s(486), width_ - s(32), s(530)};
-  rcLater_ = {width_ - s(32) - s(168) - s(12) - s(128), s(486), width_ - s(32) - s(168) - s(12),
-              s(530)};
+  rcEdit_ = {.left = s(32), .top = s(398), .right = width_ - s(32), .bottom = s(446)};
+  rcStart_ = {
+      .left = width_ - s(32) - s(168), .top = s(486), .right = width_ - s(32), .bottom = s(530)};
+  rcLater_ = {.left = width_ - s(32) - s(168) - s(12) - s(128),
+              .top = s(486),
+              .right = width_ - s(32) - s(168) - s(12),
+              .bottom = s(530)};
   if (hwndEdit_) {
     SetWindowPos(hwndEdit_, nullptr, rcEdit_.left + s(8), rcEdit_.top + s(6),
                  (rcEdit_.right - rcEdit_.left) - s(16), (rcEdit_.bottom - rcEdit_.top) - s(12),
@@ -163,7 +166,10 @@ void WelcomeWindow::Show(suborno::engine::ThemeId theme, suborno::engine::Layout
   }
 
   LayoutControls();
-  RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  RECT wa{.left = 0,
+          .top = 0,
+          .right = GetSystemMetrics(SM_CXSCREEN),
+          .bottom = GetSystemMetrics(SM_CYSCREEN)};
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
   const int x = wa.left + ((wa.right - wa.left - width_) / 2);
   const int y = wa.top + ((wa.bottom - wa.top - height_) / 2);
@@ -319,7 +325,10 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     const int heroH = s(kHeroHeight);
     constexpr int kBands = 32;
     for (int i = 0; i < kBands; ++i) {
-      RECT band{0, heroH * i / kBands, width_, heroH * (i + 1) / kBands + 1};
+      RECT band{.left = 0,
+                .top = heroH * i / kBands,
+                .right = width_,
+                .bottom = heroH * (i + 1) / kBands + 1};
       FillRectColor(hdc, band, LerpColor(kHeroGreen, kHeroGreenLight, i / double(kBands - 1)));
     }
 
@@ -361,7 +370,8 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
 
     HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, fontSun_));
     SetTextColor(hdc, RGB(255, 255, 255));
-    RECT sunText{sunCx - sunR, sunCy - s(46), sunCx + sunR, sunCy + s(46)};
+    RECT sunText{
+        .left = sunCx - sunR, .top = sunCy - s(46), .right = sunCx + sunR, .bottom = sunCy + s(46)};
     DrawTextW(hdc, L"স", -1, &sunText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     // Origami facet cuts across the glyph.
     HPEN facetPen = CreatePen(PS_SOLID, std::max(1, s(2)), kSunRed);
@@ -384,10 +394,10 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
       const int cx = sunCx + s((i - 2) * 34);
       const int h = static_cast<int>(s(92) * heights[i]);
       const int w = s(9);
-      POINT pts[4] = {{cx - w, heroH},
-                      {cx - w / 2 + s(3), heroH - h},
-                      {cx + w / 2 + s(3), heroH - h},
-                      {cx + w, heroH}};
+      POINT pts[4] = {{.x = cx - w, .y = heroH},
+                      {.x = cx - w / 2 + s(3), .y = heroH - h},
+                      {.x = cx + w / 2 + s(3), .y = heroH - h},
+                      {.x = cx + w, .y = heroH}};
       Polygon(hdc, pts, 4);
     }
     SelectObject(hdc, oldPen);
@@ -402,10 +412,10 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     for (int i = 0; i < 7; ++i) {
       const int x = width_ * i / 6;
       const int y = heroH - s(10) - static_cast<int>(s(8) * std::sin(i * 1.1));
-      hill[i] = {x, y};
+      hill[i] = {.x = x, .y = y};
     }
-    hill[7] = {width_, heroH};
-    hill[8] = {0, heroH};
+    hill[7] = {.x = width_, .y = heroH};
+    hill[8] = {.x = 0, .y = heroH};
     Polygon(hdc, hill, 9);
     SelectObject(hdc, oldPen);
     SelectObject(hdc, oldBrush);
@@ -413,9 +423,9 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
 
     // Brand badge: only "সুবর্ণ".
     SelectObject(hdc, fontBody_);
-    RECT dash{s(24), s(35), s(52), s(40)};
+    RECT dash{.left = s(24), .top = s(35), .right = s(52), .bottom = s(40)};
     FillRectColor(hdc, dash, kGold);
-    RECT badge{s(60), s(20), s(154), s(54)};
+    RECT badge{.left = s(60), .top = s(20), .right = s(154), .bottom = s(54)};
     SetTextColor(hdc, kCream);
     DrawTextW(hdc, L"সুবর্ণ", -1, &badge, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
@@ -429,18 +439,18 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     // Title and slogan.
     SelectObject(hdc, fontTitle_);
     SetTextColor(hdc, pal.textPrimary);
-    RECT titleRc{s(32), s(212), width_ - s(32), s(252)};
+    RECT titleRc{.left = s(32), .top = s(212), .right = width_ - s(32), .bottom = s(252)};
     DrawTextW(hdc, L"সুবর্ণতে স্বাগতম", -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     SelectObject(hdc, fontSlogan_);
     SetTextColor(hdc, kMagenta);
-    RECT sloganRc{s(32), s(252), width_ - s(32), s(284)};
+    RECT sloganRc{.left = s(32), .top = s(252), .right = width_ - s(32), .bottom = s(284)};
     DrawTextW(hdc, L"ভাষা আমার অধিকার, লেখা আমার শক্তি", -1, &sloganRc,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     // Layout pills.
     SelectObject(hdc, fontSmall_);
     SetTextColor(hdc, pal.textSecondary);
-    RECT layoutLabel{s(32), s(292), width_ - s(32), s(316)};
+    RECT layoutLabel{.left = s(32), .top = s(292), .right = width_ - s(32), .bottom = s(316)};
     DrawTextW(hdc, L"কীবোর্ড লেআউট বেছে নিন", -1, &layoutLabel,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     SelectObject(hdc, fontBody_);
@@ -456,7 +466,7 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     // Typing test box frame (native EDIT sits inside).
     SelectObject(hdc, fontSmall_);
     SetTextColor(hdc, pal.textSecondary);
-    RECT editLabel{s(32), s(372), width_ - s(32), s(396)};
+    RECT editLabel{.left = s(32), .top = s(372), .right = width_ - s(32), .bottom = s(396)};
     DrawTextW(hdc, L"এখানে লিখে পরীক্ষা করুন", -1, &editLabel, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     draw::FillRoundRect(hdc, rcEdit_, s(10), pal.cardBg,
                         focusId_ == kIdEdit ? kMagenta : pal.border, focusId_ == kIdEdit ? 2 : 1);
@@ -573,7 +583,10 @@ LRESULT CALLBACK WelcomeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
   case WM_TIMER:
     if (wParam == kAnimTimerId && IsWindowVisible(hwnd)) {
       self->animPhase_ = (self->animPhase_ + 1) % 100000;
-      RECT hero{0, 0, self->width_, draw::DpiScale(kHeroHeight, self->dpi_)};
+      RECT hero{.left = 0,
+                .top = 0,
+                .right = self->width_,
+                .bottom = draw::DpiScale(kHeroHeight, self->dpi_)};
       InvalidateRect(hwnd, &hero, FALSE);
     }
     return 0;
@@ -582,7 +595,7 @@ LRESULT CALLBACK WelcomeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
       return 0;
     break;
   case WM_MOUSEMOVE: {
-    POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+    POINT pt{.x = GET_X_LPARAM(lParam), .y = GET_Y_LPARAM(lParam)};
     int hover = 0;
     if (PtInRect(&self->rcClose_, pt))
       hover = kIdClose;
@@ -603,7 +616,7 @@ LRESULT CALLBACK WelcomeWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     return 0;
   }
   case WM_LBUTTONDOWN: {
-    POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+    POINT pt{.x = GET_X_LPARAM(lParam), .y = GET_Y_LPARAM(lParam)};
     if (PtInRect(&self->rcClose_, pt)) {
       self->Activate(kIdClose);
     } else if (PtInRect(&self->rcStart_, pt)) {

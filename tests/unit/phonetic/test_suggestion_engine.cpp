@@ -5,6 +5,10 @@
 #include "WfstModel.h"
 #include "test_framework.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -31,12 +35,35 @@ void MakeEngine(SuggestionEngine &engine) {
 }
 
 bool Contains(const std::vector<Suggestion> &suggestions, const std::string &text) {
-  for (const Suggestion &item : suggestions) {
-    if (item.text == text) {
-      return true;
-    }
+  return std::ranges::any_of(suggestions,
+                             [&text](const Suggestion &item) { return item.text == text; });
+}
+
+// Crafted-pack helpers: patch a little-endian u32, then re-seal the
+// FNV-1a trailer so only the structural validation can reject it.
+std::uint32_t PackU32(const std::string &pack, std::size_t offset) {
+  std::uint32_t value = 0;
+  for (unsigned int i = 0; i < 4U; ++i) {
+    value |= static_cast<std::uint32_t>(static_cast<unsigned char>(pack[offset + i])) << (8U * i);
   }
-  return false;
+  return value;
+}
+
+void PatchPackU32(std::string &pack, std::size_t offset, std::uint32_t value) {
+  for (unsigned int i = 0; i < 4U; ++i) {
+    pack[offset + i] = static_cast<char>((value >> (8U * i)) & 0xffU);
+  }
+}
+
+void ResealPack(std::string &pack) {
+  std::uint64_t hash = 1469598103934665603ULL;
+  for (std::size_t i = 0; i + 8 < pack.size(); ++i) {
+    hash ^= static_cast<unsigned char>(pack[i]);
+    hash *= 1099511628211ULL;
+  }
+  for (unsigned int i = 0; i < 8U; ++i) {
+    pack[pack.size() - 8 + i] = static_cast<char>((hash >> (8U * i)) & 0xffU);
+  }
 }
 
 } // namespace
@@ -142,12 +169,40 @@ SUBORNO_TEST(SuggestionEngine, TransducerDecodeIsFrequencyRanked) {
 
 SUBORNO_TEST(WeightedTransducer, EpsilonArcsAndNBestOrder) {
   WeightedTransducer transducer(0);
-  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{0, 1, 'a', "আ", 0.5, {}}));
-  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{0, 2, '\0', "", 0.1, {}}));
-  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{2, 3, 'a', "অ", 0.1, {}}));
+  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{
+      .from = 0,
+      .to = 1,
+      .input = 'a',
+      .output = "আ",
+      .weight = 0.5,
+      .inputText = {},
+  }));
+  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{
+      .from = 0,
+      .to = 2,
+      .input = '\0',
+      .output = "",
+      .weight = 0.1,
+      .inputText = {},
+  }));
+  EXPECT_TRUE(transducer.AddArc(WeightedTransducer::Arc{
+      .from = 2,
+      .to = 3,
+      .input = 'a',
+      .output = "অ",
+      .weight = 0.1,
+      .inputText = {},
+  }));
   EXPECT_TRUE(transducer.SetFinal(1, 0.0));
   EXPECT_TRUE(transducer.SetFinal(3, 0.0));
-  EXPECT_FALSE(transducer.AddArc(WeightedTransducer::Arc{0, 1, 'a', "x", -1.0, {}}));
+  EXPECT_FALSE(transducer.AddArc(WeightedTransducer::Arc{
+      .from = 0,
+      .to = 1,
+      .input = 'a',
+      .output = "x",
+      .weight = -1.0,
+      .inputText = {},
+  }));
 
   const std::vector<Suggestion> decoded = transducer.Decode("a", 6);
   EXPECT_EQ(decoded.size(), std::size_t{2});
@@ -158,20 +213,29 @@ SUBORNO_TEST(WeightedTransducer, EpsilonArcsAndNBestOrder) {
 SUBORNO_TEST(SuggestionEngine, AddEntryMergesDuplicates) {
   SuggestionEngine engine;
   MakeEngine(engine);
-  EXPECT_TRUE(engine.AddLexiconEntry(LexiconEntry{"ami", "আমি", 100}));
+  EXPECT_TRUE(
+      engine.AddLexiconEntry(LexiconEntry{.roman = "ami", .bangla = "আমি", .frequency = 100}));
   EXPECT_EQ(engine.LexiconSize(), std::size_t{13});
-  EXPECT_TRUE(engine.AddLexiconEntry(LexiconEntry{"tumi", "তুমি", 800}));
+  EXPECT_TRUE(
+      engine.AddLexiconEntry(LexiconEntry{.roman = "tumi", .bangla = "তুমি", .frequency = 800}));
   EXPECT_EQ(engine.LexiconSize(), std::size_t{14});
   const std::vector<Suggestion> tumi = engine.Complete("tum", 6);
   EXPECT_EQ(tumi.front().text, "তুমি");
-  EXPECT_FALSE(engine.AddLexiconEntry(LexiconEntry{"bad key", "খারাপ", 1}));
+  EXPECT_FALSE(
+      engine.AddLexiconEntry(LexiconEntry{.roman = "bad key", .bangla = "খারাপ", .frequency = 1}));
 }
 
 SUBORNO_TEST(JointSequenceModel, TrainAndDecodeSeenAndUnseenCombinations) {
   const std::vector<TransliterationPair> pairs = {
-      {"bangla", "বাংলা", 100}, {"bangladesh", "বাংলাদেশ", 80}, {"desh", "দেশ", 60},
-      {"amar", "আমার", 90},     {"tomar", "তোমার", 70},         {"shundor", "সুন্দর", 50},
-      {"shohor", "শহর", 40},    {"kemon", "কেমন", 55},          {"acho", "আছো", 45},
+      {.roman = "bangla", .bangla = "বাংলা", .count = 100},
+      {.roman = "bangladesh", .bangla = "বাংলাদেশ", .count = 80},
+      {.roman = "desh", .bangla = "দেশ", .count = 60},
+      {.roman = "amar", .bangla = "আমার", .count = 90},
+      {.roman = "tomar", .bangla = "তোমার", .count = 70},
+      {.roman = "shundor", .bangla = "সুন্দর", .count = 50},
+      {.roman = "shohor", .bangla = "শহর", .count = 40},
+      {.roman = "kemon", .bangla = "কেমন", .count = 55},
+      {.roman = "acho", .bangla = "আছো", .count = 45},
   };
   JointSequenceModel model;
   EXPECT_FALSE(model.IsTrained());
@@ -198,9 +262,9 @@ SUBORNO_TEST(JointSequenceModel, TrainAndDecodeSeenAndUnseenCombinations) {
 
 SUBORNO_TEST(JointSequenceModel, InvalidTrainingKeepsPreviousModel) {
   JointSequenceModel model;
-  const std::vector<TransliterationPair> good = {{"ami", "আমি", 10}};
+  const std::vector<TransliterationPair> good = {{.roman = "ami", .bangla = "আমি", .count = 10}};
   EXPECT_TRUE(model.Train(good));
-  const std::vector<TransliterationPair> bad = {{"ami1", "আমি", 10}};
+  const std::vector<TransliterationPair> bad = {{.roman = "ami1", .bangla = "আমি", .count = 10}};
   EXPECT_FALSE(model.Train(bad));
   EXPECT_EQ(model.TrainingPairCount(), std::size_t{1});
   const std::vector<Suggestion> decoded = model.Decode("ami", 6);
@@ -221,7 +285,9 @@ SUBORNO_TEST(SuggestionEngine, LexiconPackRoundTripAndCorruption) {
 
   // Corruption and truncation are rejected atomically.
   std::string corrupt = pack;
-  corrupt[corrupt.size() / 2] = static_cast<char>(corrupt[corrupt.size() / 2] ^ 0x5a);
+  const std::size_t corruptIndex = corrupt.size() / 2;
+  corrupt[corruptIndex] = static_cast<char>(
+      static_cast<unsigned int>(static_cast<unsigned char>(corrupt[corruptIndex])) ^ 0x5aU);
   EXPECT_FALSE(restored.LoadLexiconPack(corrupt));
   EXPECT_EQ(restored.LexiconSize(), engine.LexiconSize());
   EXPECT_FALSE(restored.LoadLexiconPack(pack.substr(0, pack.size() - 3)));
@@ -244,4 +310,84 @@ SUBORNO_TEST(SuggestionEngine, MappedPackQueriesMatchInMemory) {
   EXPECT_EQ(mapped.Entries().size(), engine.LexiconSize());
   // Serialising a mapped lexicon returns the pack unchanged.
   EXPECT_EQ(mapped.SerializeLexiconPack(), pack);
+}
+
+SUBORNO_TEST(SuggestionEngine, CraftedPackTerminalAndEntryRangesRejected) {
+  SuggestionEngine engine;
+  MakeEngine(engine);
+  const std::string pack = engine.SerializeLexiconPack();
+  SuggestionEngine restored;
+  EXPECT_TRUE(restored.LoadLexiconPack(pack));
+
+  const std::uint32_t entryCount = PackU32(pack, 12);
+  const std::uint32_t nodeCount = PackU32(pack, 16);
+  const std::uint32_t poolCount = PackU32(pack, 20);
+  const std::uint32_t terminalCount = PackU32(pack, 24);
+  const std::size_t terminalsOffset = PackU32(pack, 32);
+  const std::size_t entriesOffset = PackU32(pack, 36);
+  EXPECT_TRUE(terminalCount > 1);
+
+  // Last terminal's entry range running past the entries section was
+  // an out-of-bounds read in MappedTerminalSuggestions/Entries.
+  std::string crafted = pack;
+  PatchPackU32(crafted, terminalsOffset + ((terminalCount - 1) * 8ULL) + 4, entryCount + 1000);
+  ResealPack(crafted);
+  EXPECT_FALSE(restored.LoadLexiconPack(crafted));
+
+  // Terminal naming a node outside the double array.
+  crafted = pack;
+  PatchPackU32(crafted, terminalsOffset + ((terminalCount - 1) * 8ULL), nodeCount + 5);
+  ResealPack(crafted);
+  EXPECT_FALSE(restored.LoadLexiconPack(crafted));
+
+  // Duplicate terminal node breaks the sorted-by-node contract the
+  // binary search relies on.
+  crafted = pack;
+  PatchPackU32(crafted, terminalsOffset + 8, PackU32(pack, terminalsOffset));
+  ResealPack(crafted);
+  EXPECT_FALSE(restored.LoadLexiconPack(crafted));
+
+  // Entry naming a pool string that does not exist.
+  crafted = pack;
+  const std::uint32_t packed = PackU32(pack, entriesOffset);
+  PatchPackU32(crafted, entriesOffset, (packed & 0xff000000U) | poolCount);
+  ResealPack(crafted);
+  EXPECT_FALSE(restored.LoadLexiconPack(crafted));
+
+  // The last valid lexicon survives every rejected pack.
+  EXPECT_EQ(restored.LexiconSize(), engine.LexiconSize());
+  EXPECT_EQ(restored.Correct("ami", 6).front().text, "আমি");
+  EXPECT_EQ(restored.Entries().size(), engine.LexiconSize());
+}
+
+SUBORNO_TEST(SuggestionEngine, CraftedPackCycleAndHugeMaxScoreRejected) {
+  SuggestionEngine engine;
+  MakeEngine(engine);
+  const std::string pack = engine.SerializeLexiconPack();
+  SuggestionEngine restored;
+  EXPECT_TRUE(restored.LoadLexiconPack(pack));
+
+  const std::size_t nodesOffset = PackU32(pack, 28);
+  const std::size_t terminalsOffset = PackU32(pack, 32);
+  const std::uint32_t terminalNode = PackU32(pack, terminalsOffset);
+
+  // Self-parented terminal node: base makes code 1 land on itself and
+  // check names itself, a parent cycle Entries() must never walk.
+  std::string crafted = pack;
+  PatchPackU32(crafted, nodesOffset + (terminalNode * 8ULL), terminalNode - 1);
+  PatchPackU32(crafted, nodesOffset + (terminalNode * 8ULL) + 4, terminalNode);
+  ResealPack(crafted);
+  EXPECT_FALSE(restored.LoadLexiconPack(crafted));
+
+  // maxScore far beyond log1p(uint32 max) made Entries() cast an
+  // out-of-range expm1 to uint32 (undefined behaviour).
+  crafted = pack;
+  const float huge = 1.0e30F;
+  std::uint32_t hugeBits = 0;
+  std::memcpy(&hugeBits, &huge, 4);
+  PatchPackU32(crafted, 48, hugeBits);
+  ResealPack(crafted);
+  EXPECT_FALSE(restored.LoadLexiconPack(crafted));
+
+  EXPECT_EQ(restored.Entries().size(), engine.LexiconSize());
 }

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
 
-#pragma once
+#ifndef SUBORNO_SRC_CORE_UNICODE_UNICODE_H
+#define SUBORNO_SRC_CORE_UNICODE_UNICODE_H
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -66,10 +68,9 @@ constexpr char32_t KarSignToIndependentVowel(char32_t sign) noexcept {
     return 0x0990; // ৈ -> ঐ
   case 0x09CB:
     return 0x0993; // ো -> ও
-  case 0x09CC:
-    return 0x0994; // ৌ -> ঔ
-  case 0x09D7:
-    return 0x0994; // ৗ -> ঔ
+  case 0x09CC:     // ৌ -> ঔ
+  case 0x09D7:     // ৗ -> ঔ
+    return 0x0994;
   default:
     return sign;
   }
@@ -94,3 +95,5 @@ bool PopLastGraphemeClusterUtf8(std::string &utf8);
 bool PopLastCodePointUtf8(std::string &utf8);
 
 } // namespace suborno::engine::unicode
+
+#endif // SUBORNO_SRC_CORE_UNICODE_UNICODE_H

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 #include "KhiproEngine.h"
 #include "test_framework.h"
 
@@ -42,7 +43,7 @@ SUBORNO_TEST(Khipro, RejectsMalformedSpecsWithoutLosingLastValidRules) {
   EXPECT_FALSE(khipro.LoadFromSpec(")"));
   EXPECT_EQ(khipro.Convert("a"), "আ");
 
-  const std::string invalidEscapeSpec = "(map (base (\"a\" \"bad\\q\"))) (state (init (base)))";
+  const std::string invalidEscapeSpec = R"mim((map (base ("a" "bad\q"))) (state (init (base))))mim";
   EXPECT_FALSE(khipro.LoadFromSpec(invalidEscapeSpec));
   EXPECT_EQ(khipro.Convert("a"), "আ");
 
@@ -54,7 +55,35 @@ SUBORNO_TEST(Khipro, RejectsMalformedSpecsWithoutLosingLastValidRules) {
   EXPECT_FALSE(khipro.LoadFromSpec(nestedSpec));
   EXPECT_EQ(khipro.Convert("a"), "আ");
 
-  const std::string oversizedSpec(16U * 1024U * 1024U + 1U, ' ');
+  const std::string oversizedSpec((16U * 1024U * 1024U) + 1U, ' ');
   EXPECT_FALSE(khipro.LoadFromSpec(oversizedSpec));
   EXPECT_EQ(khipro.Convert("a"), "আ");
+}
+
+SUBORNO_TEST(Khipro, ShiftCycleTerminatesAndUndefinedStatesRejected) {
+  KhiproEngine khipro;
+  const std::string validSpec = R"mim((map (base ("a" "আ"))) (state (init (base))))mim";
+  EXPECT_TRUE(khipro.LoadFromSpec(validSpec));
+
+  // No init state: Convert() used to drop the whole input silently.
+  EXPECT_FALSE(khipro.LoadFromSpec(R"mim((map (base ("a" "আ"))) (state (other (base))))mim"));
+  EXPECT_EQ(khipro.Convert("a"), "আ");
+
+  // Shift into an undefined state dropped the remaining input.
+  EXPECT_FALSE(khipro.LoadFromSpec(
+      R"mim((map (base ("a" "আ"))) (state (init (t (shift nowhere)) (base))))mim"));
+  EXPECT_FALSE(
+      khipro.LoadFromSpec(R"mim((map (base ("a" (shift nowhere) "আ"))) (state (init (base))))mim"));
+  EXPECT_EQ(khipro.Convert("a"), "আ");
+
+  // Entry actions shifting init -> loop -> init -> ... looped forever
+  // (and grew the frame stack) on a single keystroke. The run is now
+  // bounded and conversion still answers from a defined state.
+  const std::string cycleSpec =
+      R"mim((map (base ("a" "আ")))
+             (state (init (t (shift loop)) (base))
+                    (loop (t (shift init)) (base))))mim";
+  EXPECT_TRUE(khipro.LoadFromSpec(cycleSpec));
+  EXPECT_EQ(khipro.Convert("a"), "আ");
+  EXPECT_EQ(khipro.Convert("aa"), "আআ");
 }

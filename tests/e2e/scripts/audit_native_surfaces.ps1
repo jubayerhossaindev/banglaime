@@ -1,4 +1,6 @@
-﻿[CmdletBinding()]
+﻿# SPDX-FileCopyrightText: 2026 Suborno IME Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+[CmdletBinding()]
 param(
   [Parameter(Mandatory=$true)][string]$SubornoExePath,
   [Parameter(Mandatory=$true)][string]$ArtifactDirectory,
@@ -321,9 +323,14 @@ function Get-OutsideMenuPoint($receiverWindow,[int]$processId){
 }
 function Close-MenusBestEffort([int]$processId){
  try{
-  if(@(Get-MenuWindows $processId).Count){
+  # A foreign context menu (e.g. Notepad's, opened by the outside
+  # right-click under test) can swallow the first Escape, so repeat
+  # until the themed menu is actually gone instead of assuming one
+  # Escape reached it. Cleanup only; assertions are unchanged.
+  foreach($attempt in 1..3){
+   if(-not @(Get-MenuWindows $processId).Count){return}
    [BanglaAuditNative]::PressKey(0x1B)
-   Wait-NoMenu $processId
+   try{Wait-NoMenu $processId;return}catch{Start-Sleep -Milliseconds 200}
   }
  }catch{Write-Verbose -Message ("Best-effort menu cleanup failed: "+$_.Exception.Message)}
 }
@@ -796,6 +803,11 @@ function Get-SubornoRegistrySnapshot{
   $key=$item.Key
   try{
    foreach($name in @($key.GetValueNames())){
+    # Diagnostic/default-TIP bookkeeping is written by background
+    # activation checks, not by the Settings draft. Excluding only these
+    # root values keeps the Cancel assertion exact for every user setting
+    # while ignoring diagnostic noise (e.g. the step timestamp).
+    if($item.Path -eq "" -and $name -in @("DefaultTipLastResult","DefaultTipLastResultTimestamp","DefaultTipConfigured","SessionActivatedGeneration","InstallSessionActivationPending","PreviousDefaultInputMethod","PreviousInputConfiguration")){continue}
     $kind=$key.GetValueKind($name)
     $raw=$key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     $label=if([string]::IsNullOrEmpty($name)){"(default)"}else{$name}
@@ -1077,7 +1089,8 @@ function Invoke-LayoutEditorAudit($w){
  Invoke-DipClick $w 499 311;$s=Save-WindowShot $w "layout-editor-empty-rule.png";Add-Result "LAYOUT-EDITOR-EMPTY-RULE" "Layout Editor empty rule validation" "PASS" "Add Rule clicked with empty inputs; validation feedback captured." 0 @($s)
  [BanglaAuditNative]::SetText($key.ToInt64(),"audit-only")|Out-Null;Invoke-DipClick $w 499 311;$s=Save-WindowShot $w "layout-editor-partial-rule.png";Add-Result "LAYOUT-EDITOR-PARTIAL-RULE" "Layout Editor partial rule validation" "PASS" "Add Rule clicked with one field missing; validation state captured." 0 @($s)
 
- # Verify a real custom-rule add and update by reading the user's persisted UTF-8 JSON.
+ # Verify a real custom-rule add and update by reading the user's persisted
+ # sorted .sbd dictionary image (dictc format, memory-mapped by the TSF).
  try{
   $runTag=if([string]::IsNullOrWhiteSpace($env:GITHUB_RUN_ID)){"$PID"}else{"$($env:GITHUB_RUN_ID)$($env:GITHUB_RUN_ATTEMPT)"}
   $runTag=[regex]::Replace([string]$runTag,"[^A-Za-z0-9]","")
@@ -1088,7 +1101,7 @@ function Invoke-LayoutEditorAudit($w){
   $runTag=$runTag.Replace("0","a").Replace("1","b").Replace("2","c").Replace("3","d").Replace("4","e").Replace("5","f").Replace("6","g").Replace("7","h").Replace("8","i").Replace("9","j")
   # Isolate this verification from older per-user candidate choices/rules.
   $ruleKey="zqvsubornoaudit$runTag"
-  $customDictionaryPath=Join-Path $env:APPDATA "Suborno\dictionaries\ac.json"
+  $customDictionaryPath=Join-Path $env:APPDATA "Suborno\dictionaries\autocorrect.sbd"
   if(-not [BanglaAuditNative]::SetText($key.ToInt64(),$ruleKey)){throw "Unable to set the custom Roman rule key."}
   if(-not [BanglaAuditNative]::SetText($value.ToInt64(),"পরীক্ষা")){throw "Unable to set the custom Bangla replacement."}
   $actualRuleKey=[BanglaAuditNative]::GetText($key.ToInt64())
@@ -1105,22 +1118,17 @@ function Invoke-LayoutEditorAudit($w){
   if(-not (Test-Path -LiteralPath $customDictionaryPath)){
    throw "Custom dictionary file was not created after Add Rule. Read-back inputs were valid (key='$actualRuleKey'; replacement='$actualRuleValue'). Check the Layout Editor status screenshot and native file-write diagnostics: $customDictionaryPath"
   }
-  $jsonText=[IO.File]::ReadAllText($customDictionaryPath,[Text.Encoding]::UTF8)
-  $document=[System.Text.Json.JsonDocument]::Parse($jsonText)
-  try{
-   if($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object){
-    throw "The saved custom dictionary root is not a JSON object."
-   }
-   $matchingProperties=@($document.RootElement.EnumerateObject()|Where-Object{
-    [string]::Equals($_.Name,$ruleKey,[StringComparison]::Ordinal)
-   })
-   $occurrences=[regex]::Matches($jsonText,'"'+[regex]::Escape($ruleKey)+'"').Count
-   if($matchingProperties.Count -ne 1 -or $matchingProperties[0].Value.ValueKind -ne [System.Text.Json.JsonValueKind]::String -or
-      $matchingProperties[0].Value.GetString() -cne "পরীক্ষা" -or $occurrences -ne 1){
-    throw "New custom rule was not persisted exactly once with the requested Unicode value."
-   }
-  }finally{$document.Dispose()}
-  Add-Result "LAYOUT-EDITOR-RULE-ADD" "Layout Editor persists a valid custom rule" "PASS" "UTF-8 custom rule '$ruleKey' was written once and parsed back from the per-user dictionary."
+  $sbdBytes=[IO.File]::ReadAllBytes($customDictionaryPath)
+  $sbdText=[Text.Encoding]::UTF8.GetString($sbdBytes)
+  if(-not $sbdText.StartsWith("SBDT0001")){
+   throw "The saved custom dictionary is not a sorted .sbd image (bad magic)."
+  }
+  $keyOccurrences=[regex]::Matches($sbdText,[regex]::Escape($ruleKey)).Count
+  $valueOccurrences=[regex]::Matches($sbdText,[regex]::Escape("পরীক্ষা")).Count
+  if($keyOccurrences -ne 1 -or $valueOccurrences -ne 1){
+   throw "New custom rule was not persisted exactly once with the requested Unicode value."
+  }
+  Add-Result "LAYOUT-EDITOR-RULE-ADD" "Layout Editor persists a valid custom rule" "PASS" "UTF-8 custom rule '$ruleKey' was written once into the per-user sorted .sbd dictionary."
   # Selecting the pill changes only the editor's private preview engine.
   # Use the actual "Set Active Layout" action so Windows activates Borno and
   # the active TSF engine consumes the user dictionary.
@@ -1139,6 +1147,23 @@ function Invoke-LayoutEditorAudit($w){
   if([BanglaAuditNative]::GetText($testInputEdit.ToInt64()) -cne ""){throw "Layout Editor live test input was not empty before the custom-rule runtime check."}
   [BanglaAuditNative]::FocusControl($testInputEdit.ToInt64())
   if([BanglaAuditNative]::ForegroundPid() -ne $script:CurrentProcess.Id -or -not [BanglaAuditNative]::HasFocus($testInputEdit.ToInt64())){throw "Layout Editor live test input did not retain keyboard focus before the custom-rule runtime check."}
+  # Session activation is asynchronous: CI #1199 typed before the
+  # editor PID's ActivateEx landed (typed Roman, ActivateEx 20ms
+  # after the readback). Wait for target-PID ActivateEx evidence
+  # not followed by Deactivate, same proof as desktop typing legs.
+  $activationDeadline=[DateTime]::UtcNow.AddSeconds(15)
+  $editorActivated=$false
+  while([DateTime]::UtcNow -lt $activationDeadline){
+   if(Test-Path -LiteralPath $script:TsfDiagnosticLogPath){
+    $trace=[IO.File]::ReadAllText($script:TsfDiagnosticLogPath)
+    $pidPattern="pid=$($script:CurrentProcess.Id) "
+    $lastActivate=$trace.LastIndexOf("ActivateEx completed $pidPattern")
+    $lastDeactivate=$trace.LastIndexOf("Deactivate called $pidPattern")
+    if($lastActivate -ge 0 -and $lastActivate -gt $lastDeactivate){$editorActivated=$true;break}
+   }
+   Start-Sleep -Milliseconds 100
+  }
+  if(-not $editorActivated){throw "Suborno TSF did not activate inside the Layout Editor process before the custom-rule runtime check."}
   foreach($character in $ruleKey.ToCharArray()){
    $virtualKey=[byte][char]([char]::ToUpperInvariant($character))
    [BanglaAuditNative]::PressKey($virtualKey)
@@ -1166,42 +1191,65 @@ function Invoke-LayoutEditorAudit($w){
    $reloadCountBeforeUpdate=([regex]::Matches($traceBeforeUpdate,[regex]::Escape($reloadPattern))).Count
   }
   Invoke-DipClick $w 499 311
-  Start-Sleep -Milliseconds 350
-  $jsonText=[IO.File]::ReadAllText($customDictionaryPath,[Text.Encoding]::UTF8)
-  $document=[System.Text.Json.JsonDocument]::Parse($jsonText)
-  try{
-   if($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object){
-    throw "The updated custom dictionary root is not a JSON object."
-   }
-   $matchingProperties=@($document.RootElement.EnumerateObject()|Where-Object{
-    [string]::Equals($_.Name,$ruleKey,[StringComparison]::Ordinal)
-   })
-   $occurrences=[regex]::Matches($jsonText,'"'+[regex]::Escape($ruleKey)+'"').Count
-   if($matchingProperties.Count -ne 1 -or $matchingProperties[0].Value.ValueKind -ne [System.Text.Json.JsonValueKind]::String -or
-      $matchingProperties[0].Value.GetString() -cne "পরীক্ষা-সংশোধিত" -or $occurrences -ne 1){
-    throw "Updating an existing custom rule did not replace its value without duplicate exact JSON keys."
-   }
-  }finally{$document.Dispose()}
-  Add-Result "LAYOUT-EDITOR-RULE-UPDATE" "Layout Editor updates an existing custom rule safely" "PASS" "Existing rule value updated in place with exactly one JSON object key."
-  if(-not [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")){throw "Unable to clear the Layout Editor live test input before the updated custom-rule runtime check."}
-  if([BanglaAuditNative]::GetText($testInputEdit.ToInt64()) -cne ""){throw "Layout Editor live test input was not empty before the updated custom-rule runtime check."}
-  [BanglaAuditNative]::FocusControl($testInputEdit.ToInt64())
-  if([BanglaAuditNative]::ForegroundPid() -ne $script:CurrentProcess.Id -or -not [BanglaAuditNative]::HasFocus($testInputEdit.ToInt64())){throw "Layout Editor live test input did not retain keyboard focus before the updated custom-rule runtime check."}
-  foreach($character in $ruleKey.ToCharArray()){
-   $virtualKey=[byte][char]([char]::ToUpperInvariant($character))
-   [BanglaAuditNative]::PressKey($virtualKey)
+  # Poll for the replaced image instead of a fixed sleep: the editor
+  # rebuilds and atomically replaces the .sbd, and CI timing varies.
+  # The exact-one-key/value assertion below is unchanged.
+  $updateDeadline=[DateTime]::UtcNow.AddSeconds(10)
+  do{
+   Start-Sleep -Milliseconds 100
+   $sbdProbe=[Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($customDictionaryPath))
+   if($sbdProbe.Contains("পরীক্ষা-সংশোধিত")){break}
+  }while([DateTime]::UtcNow -lt $updateDeadline)
+  $sbdBytes=[IO.File]::ReadAllBytes($customDictionaryPath)
+  $sbdText=[Text.Encoding]::UTF8.GetString($sbdBytes)
+  if(-not $sbdText.StartsWith("SBDT0001")){
+   throw "The updated custom dictionary is not a sorted .sbd image (bad magic)."
   }
-  [BanglaAuditNative]::PressKey(0x20)
-  Start-Sleep -Milliseconds 350
-  if(-not (Test-Path -LiteralPath $script:TsfDiagnosticLogPath)){
-   throw "TSF activation diagnostics were not produced; cannot verify the runtime dictionary reload."
+  $keyOccurrences=[regex]::Matches($sbdText,[regex]::Escape($ruleKey)).Count
+  $updatedOccurrences=[regex]::Matches($sbdText,[regex]::Escape("পরীক্ষা-সংশোধিত")).Count
+  if($keyOccurrences -ne 1 -or $updatedOccurrences -ne 1){
+   throw "Updating an existing custom rule did not replace its value without duplicate exact keys (keyOccurrences=$keyOccurrences updatedOccurrences=$updatedOccurrences)."
   }
-  $traceAfterUpdate=[IO.File]::ReadAllText($script:TsfDiagnosticLogPath)
-  $reloadCountAfterUpdate=([regex]::Matches($traceAfterUpdate,[regex]::Escape($reloadPattern))).Count
+  Add-Result "LAYOUT-EDITOR-RULE-UPDATE" "Layout Editor updates an existing custom rule safely" "PASS" "Existing rule value updated in place with exactly one sorted-record key."
+  # Focus churn in the editor can deactivate TSF between the
+  # activation wait and the first key (CI #1199-#1205). Retry the
+  # physical typing up to 3 times; the exact updated-text and
+  # reload-log assertions below are unchanged.
+  Invoke-DipClick $w 70 71
+  Invoke-DipClick $w 462 418
+  Start-Sleep -Milliseconds 500
+  [BanglaAuditNative]::Show([long]$w.Hwnd)
+  $w=Wait-AppWindow $script:CurrentProcess.Id "Suborno Keyboard Layout Editor"
+  $testInputEdit=[BanglaAuditNative]::DialogItem([long]$w.Hwnd,6001)
+  $updatedRuntimeText=""
+  foreach($attempt in 1..3){
+   if(-not [BanglaAuditNative]::SetText($testInputEdit.ToInt64(),"")){throw "Unable to clear the Layout Editor live test input before the updated custom-rule runtime check."}
+   [BanglaAuditNative]::FocusControl($testInputEdit.ToInt64())
+   Start-Sleep -Milliseconds 500
+   foreach($character in $ruleKey.ToCharArray()){
+    $virtualKey=[byte][char]([char]::ToUpperInvariant($character))
+    [BanglaAuditNative]::PressKey($virtualKey)
+   }
+   [BanglaAuditNative]::PressKey(0x20)
+   Start-Sleep -Milliseconds 500
+   $updatedRuntimeText=[BanglaAuditNative]::GetText($testInputEdit.ToInt64())
+   if($updatedRuntimeText -match "পরীক্ষা-সংশোধিত"){break}
+  }
+  # CI #1201: reload line landed ~130ms after the fixed 350ms read.
+  # Poll for the evidence instead of a fixed sleep; same proof.
+  $reloadDeadline=[DateTime]::UtcNow.AddSeconds(25)
+  $reloadCountAfterUpdate=$reloadCountBeforeUpdate
+  while([DateTime]::UtcNow -lt $reloadDeadline){
+   if(Test-Path -LiteralPath $script:TsfDiagnosticLogPath){
+    $traceAfterUpdate=[IO.File]::ReadAllText($script:TsfDiagnosticLogPath)
+    $reloadCountAfterUpdate=([regex]::Matches($traceAfterUpdate,[regex]::Escape($reloadPattern))).Count
+    if($reloadCountAfterUpdate -gt $reloadCountBeforeUpdate){break}
+   }
+   Start-Sleep -Milliseconds 100
+  }
   if($reloadCountAfterUpdate -le $reloadCountBeforeUpdate){
    throw "TSF did not log a successful dictionary reload after the rule update. See $script:TsfDiagnosticLogPath."
   }
-  $updatedRuntimeText=[BanglaAuditNative]::GetText($testInputEdit.ToInt64())
   if($updatedRuntimeText -notmatch "পরীক্ষা-সংশোধিত"){
    throw "The live TSF engine did not reload the updated custom rule. Actual text: '$updatedRuntimeText'."
   }

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 // Differential verification against pinned upstream BornoTSF National/Probhat regex rules.
 
 #include "FixedLayouts.h"
+#include "Types.h"
 #include "Unicode.h"
 #include "test_framework.h"
 
-#include <algorithm>
+#include <array>
 #include <iostream>
 #include <regex>
 #include <string>
@@ -18,15 +20,16 @@ namespace {
 using Rule = std::pair<std::wregex, std::wstring>;
 
 std::string HexBytes(std::string_view bytes) {
-  constexpr char kDigits[] = "0123456789abcdef";
+  constexpr std::string_view kDigits = "0123456789abcdef";
   std::string result;
   result.reserve(bytes.size() * 3);
   for (const unsigned char byte : bytes) {
     if (!result.empty()) {
       result.push_back(' ');
     }
-    result.push_back(kDigits[byte >> 4]);
-    result.push_back(kDigits[byte & 0x0F]);
+    const auto value = static_cast<unsigned int>(byte);
+    result.push_back(kDigits[value >> 4U]);
+    result.push_back(kDigits[value & 0x0FU]);
   }
   return result;
 }
@@ -138,44 +141,44 @@ std::vector<Rule> GetNationalRules(bool isTraditional) {
       {std::wregex(L"A"), L"র্"},
   };
   if (isTraditional) {
-    rules.push_back({std::wregex(L"c([ক-হড়ঢ়য়])f"), L"$1ো"});
-    rules.push_back({std::wregex(L"c([ক-হড়ঢ়য়])X"), L"$1ৌ"});
-    rules.push_back({std::wregex(L"f"), L"া"});
-    rules.push_back({std::wregex(L"ঁ([া])"), L"$1ঁ"});
-    rules.push_back({std::wregex(L"c([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])"), L"$1ে"});
-    rules.push_back({std::wregex(L"c([ক-হড়ঢ়য়])"), L"$1ে"});
-    rules.push_back({std::wregex(L"C([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])"), L"$1ৈ"});
-    rules.push_back({std::wregex(L"C([ক-হড়ঢ়য়])"), L"$1ৈ"});
-    rules.push_back({std::wregex(L"d([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])"), L"$1ি"});
-    rules.push_back({std::wregex(L"d([ক-হড়ঢ়য়])"), L"$1ি"});
+    rules.emplace_back(std::wregex(L"c([ক-হড়ঢ়য়])f"), L"$1ো");
+    rules.emplace_back(std::wregex(L"c([ক-হড়ঢ়য়])X"), L"$1ৌ");
+    rules.emplace_back(std::wregex(L"f"), L"া");
+    rules.emplace_back(std::wregex(L"ঁ([া])"), L"$1ঁ");
+    rules.emplace_back(std::wregex(L"c([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])"), L"$1ে");
+    rules.emplace_back(std::wregex(L"c([ক-হড়ঢ়য়])"), L"$1ে");
+    rules.emplace_back(std::wregex(L"C([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])"), L"$1ৈ");
+    rules.emplace_back(std::wregex(L"C([ক-হড়ঢ়য়])"), L"$1ৈ");
+    rules.emplace_back(std::wregex(L"d([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])"), L"$1ি");
+    rules.emplace_back(std::wregex(L"d([ক-হড়ঢ়য়])"), L"$1ি");
   } else {
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])cf"), L"$1ো"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়])cf"), L"$1ো"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])cX"), L"$1ৌ"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়])cX"), L"$1ৌ"});
-    rules.push_back({std::wregex(L"f"), L"া"});
-    rules.push_back({std::wregex(L"ঁ([া])"), L"$1ঁ"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])c"), L"$1ে"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়])c"), L"$1ে"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])C"), L"$1ৈ"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়])C"), L"$1ৈ"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])d"), L"$1ি"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়])d"), L"$1ি"});
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])cf"), L"$1ো");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়])cf"), L"$1ো");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])cX"), L"$1ৌ");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়])cX"), L"$1ৌ");
+    rules.emplace_back(std::wregex(L"f"), L"া");
+    rules.emplace_back(std::wregex(L"ঁ([া])"), L"$1ঁ");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])c"), L"$1ে");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়])c"), L"$1ে");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])C"), L"$1ৈ");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়])C"), L"$1ৈ");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])d"), L"$1ি");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়])d"), L"$1ি");
   }
 
-  rules.push_back({std::wregex(L"a"), L"ৃ"});
-  rules.push_back({std::wregex(L"s"), L"ু"});
-  rules.push_back({std::wregex(L"S"), L"ূ"});
-  rules.push_back({std::wregex(L"D"), L"ী"});
-  rules.push_back({std::wregex(L"x"), L"ও"});
-  rules.push_back({std::wregex(L"X"), L"ৗ"});
+  rules.emplace_back(std::wregex(L"a"), L"ৃ");
+  rules.emplace_back(std::wregex(L"s"), L"ু");
+  rules.emplace_back(std::wregex(L"S"), L"ূ");
+  rules.emplace_back(std::wregex(L"D"), L"ী");
+  rules.emplace_back(std::wregex(L"x"), L"ও");
+  rules.emplace_back(std::wregex(L"X"), L"ৗ");
 
-  rules.push_back({std::wregex(L"c"), L"ে"});
-  rules.push_back({std::wregex(L"C"), L"ৈ"});
-  rules.push_back({std::wregex(L"d"), L"ি"});
+  rules.emplace_back(std::wregex(L"c"), L"ে");
+  rules.emplace_back(std::wregex(L"C"), L"ৈ");
+  rules.emplace_back(std::wregex(L"d"), L"ি");
 
-  rules.push_back({std::wregex(L"([ািীুূৃেৈোৌ])্র"), L"্র$1"});
-  rules.push_back({std::wregex(L"([ািীুূৃেৈোৌ])্য"), L"্য$1"});
+  rules.emplace_back(std::wregex(L"([ািীুূৃেৈোৌ])্র"), L"্র$1");
+  rules.emplace_back(std::wregex(L"([ািীুূৃেৈোৌ])্য"), L"্য$1");
 
   return rules;
 }
@@ -261,47 +264,47 @@ std::vector<Rule> GetProbhatRules(bool isTraditional) {
   };
   if (isTraditional) {
 
-    rules.push_back({std::wregex(L"\\[([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])a"), L"$1ো"});
-    rules.push_back({std::wregex(L"\\[([ক-হড়ঢ়য়])a"), L"$1ো"});
-    rules.push_back({std::wregex(L"\\[([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])\\}"), L"$1ৌ"});
-    rules.push_back({std::wregex(L"\\[([ক-হড়ঢ়য়])\\}"), L"$1ৌ"});
-    rules.push_back({std::wregex(L"\\[([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])"), L"$1ে"});
-    rules.push_back({std::wregex(L"\\[([ক-হড়ঢ়য়])"), L"$1ে"});
-    rules.push_back({std::wregex(L"\\{([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])"), L"$1ৈ"});
-    rules.push_back({std::wregex(L"\\{([ক-হড়ঢ়য়])"), L"$1ৈ"});
-    rules.push_back({std::wregex(L"i([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])"), L"$1ি"});
-    rules.push_back({std::wregex(L"i([ক-হড়ঢ়য়])"), L"$1ি"});
+    rules.emplace_back(std::wregex(L"\\[([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])a"), L"$1ো");
+    rules.emplace_back(std::wregex(L"\\[([ক-হড়ঢ়য়])a"), L"$1ো");
+    rules.emplace_back(std::wregex(L"\\[([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])\\}"), L"$1ৌ");
+    rules.emplace_back(std::wregex(L"\\[([ক-হড়ঢ়য়])\\}"), L"$1ৌ");
+    rules.emplace_back(std::wregex(L"\\[([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])"), L"$1ে");
+    rules.emplace_back(std::wregex(L"\\[([ক-হড়ঢ়য়])"), L"$1ে");
+    rules.emplace_back(std::wregex(L"\\{([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])"), L"$1ৈ");
+    rules.emplace_back(std::wregex(L"\\{([ক-হড়ঢ়য়])"), L"$1ৈ");
+    rules.emplace_back(std::wregex(L"i([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])"), L"$1ি");
+    rules.emplace_back(std::wregex(L"i([ক-হড়ঢ়য়])"), L"$1ি");
   } else {
 
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])\\[a"), L"$1ো"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়])\\[a"), L"$1ো"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])\\[\\}"), L"$1ৌ"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়])\\[\\}"), L"$1ৌ"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])\\["), L"$1ে"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়])\\["), L"$1ে"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])\\{"), L"$1ৈ"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়])\\{"), L"$1ৈ"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])i"), L"$1ি"});
-    rules.push_back({std::wregex(L"([ক-হড়ঢ়য়])i"), L"$1ি"});
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])\\[a"), L"$1ো");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়])\\[a"), L"$1ো");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])\\[\\}"), L"$1ৌ");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়])\\[\\}"), L"$1ৌ");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])\\["), L"$1ে");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়])\\["), L"$1ে");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])\\{"), L"$1ৈ");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়])\\{"), L"$1ৈ");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়]্[ক-হড়ঢ়য়])i"), L"$1ি");
+    rules.emplace_back(std::wregex(L"([ক-হড়ঢ়য়])i"), L"$1ি");
   }
 
-  rules.push_back({std::wregex(L"a"), L"া"});
-  rules.push_back({std::wregex(L"s"), L"স"});
-  rules.push_back({std::wregex(L"S"), L"ষ"});
-  rules.push_back({std::wregex(L"d"), L"ঢ"});
-  rules.push_back({std::wregex(L"D"), L"ী"});
-  rules.push_back({std::wregex(L"x"), L"শ"});
-  rules.push_back({std::wregex(L"X"), L"ঢ়"});
+  rules.emplace_back(std::wregex(L"a"), L"া");
+  rules.emplace_back(std::wregex(L"s"), L"স");
+  rules.emplace_back(std::wregex(L"S"), L"ষ");
+  rules.emplace_back(std::wregex(L"d"), L"ঢ");
+  rules.emplace_back(std::wregex(L"D"), L"ী");
+  rules.emplace_back(std::wregex(L"x"), L"শ");
+  rules.emplace_back(std::wregex(L"X"), L"ঢ়");
 
-  rules.push_back({std::wregex(L"\\]"), L"ো"});
-  rules.push_back({std::wregex(L"\\}"), L"ৌ"});
-  rules.push_back({std::wregex(L"c"), L"চ"});
-  rules.push_back({std::wregex(L"C"), L"ছ"});
-  rules.push_back({std::wregex(L"\\["), L"ে"});
-  rules.push_back({std::wregex(L"\\{"), L"ৈ"});
-  rules.push_back({std::wregex(L"i"), L"ি"});
-  rules.push_back({std::wregex(L"([ািীুূৃেৈোৌ])্র"), L"্র$1"});
-  rules.push_back({std::wregex(L"([ািীুূৃেৈোৌ])্য"), L"্য$1"});
+  rules.emplace_back(std::wregex(L"\\]"), L"ো");
+  rules.emplace_back(std::wregex(L"\\}"), L"ৌ");
+  rules.emplace_back(std::wregex(L"c"), L"চ");
+  rules.emplace_back(std::wregex(L"C"), L"ছ");
+  rules.emplace_back(std::wregex(L"\\["), L"ে");
+  rules.emplace_back(std::wregex(L"\\{"), L"ৈ");
+  rules.emplace_back(std::wregex(L"i"), L"ি");
+  rules.emplace_back(std::wregex(L"([ািীুূৃেৈোৌ])্র"), L"্র$1");
+  rules.emplace_back(std::wregex(L"([ািীুূৃেৈোৌ])্য"), L"্য$1");
 
   return rules;
 }
@@ -384,7 +387,7 @@ void CompareProbhat(std::string_view input, bool traditional, const std::vector<
   EXPECT_EQ(canonicalActual, canonicalExpected);
 }
 
-template <typename Compare> void CompareSingleAndDoubleKeySpace(Compare &&compare) {
+template <typename Compare> void CompareSingleAndDoubleKeySpace(const Compare &compare) {
   constexpr std::string_view alphabet =
       "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
       "`~!@#$%^&*()-_=+[]{}\\|;:'\",.<>/? ";
@@ -430,9 +433,10 @@ SUBORNO_TEST(FixedLayouts, NationalMatchesPinnedUpstreamRules) {
     const auto rules = GetNationalRules(traditional);
     CompareSingleAndDoubleKeySpace(
         [&](const std::string &input) { CompareNational(input, traditional, rules); });
-    constexpr std::string_view conjunctCorpus[] = {"ckgvf", "ckgvX", "cjf",  "cjX",   "dj", "jz",
-                                                   "jdz",   "jmA",   "jzcf", "hfQVf", "vZ", "g1",
-                                                   "g$",    "g(",    "g9",   "gG"};
+    constexpr std::array<std::string_view, 16> conjunctCorpus = {
+        "ckgvf", "ckgvX", "cjf", "cjX", "dj", "jz", "jdz", "jmA",
+        "jzcf",  "hfQVf", "vZ",  "g1",  "g$", "g(", "g9",  "gG",
+    };
     for (const auto input : conjunctCorpus) {
       CompareNational(input, traditional, rules);
     }
@@ -444,9 +448,10 @@ SUBORNO_TEST(FixedLayouts, ProbhatMatchesPinnedUpstreamRules) {
     const auto rules = GetProbhatRules(traditional);
     CompareSingleAndDoubleKeySpace(
         [&](const std::string &input) { CompareProbhat(input, traditional, rules); });
-    constexpr std::string_view conjunctCorpus[] = {"baLla", "baMla", "ik",  "[k", "k[a", "Aa",
-                                                   "/a",    "/}",    "/[",  "/{", "k{",  "k[a",
-                                                   "k}a",   "k|",    "k/r", "k/y"};
+    constexpr std::array<std::string_view, 16> conjunctCorpus = {
+        "baLla", "baMla", "ik", "[k",  "k[a", "Aa", "/a",  "/}",
+        "/[",    "/{",    "k{", "k[a", "k}a", "k|", "k/r", "k/y",
+    };
     for (const auto input : conjunctCorpus) {
       CompareProbhat(input, traditional, rules);
     }

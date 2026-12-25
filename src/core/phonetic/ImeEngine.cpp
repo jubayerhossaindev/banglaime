@@ -2,9 +2,26 @@
 // Copyright (C) 2026 Suborno IME Authors
 
 #include "ImeEngine.h"
+
+#include "AvroPhonetic.h"
+#include "BornoPhonetic.h"
+#include "FixedLayouts.h"
+#include "SuggestionEngine.h"
+#include "Types.h"
 #include "Unicode.h"
+#include "WfstModel.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cstddef>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace suborno::engine {
 
@@ -22,7 +39,11 @@ std::vector<TransliterationPair> LexiconPairs(const SuggestionEngine &suggestion
   std::vector<TransliterationPair> pairs;
   pairs.reserve(suggestion.LexiconSize());
   for (const LexiconEntry &entry : suggestion.Entries()) {
-    pairs.push_back(TransliterationPair{entry.roman, entry.bangla, entry.frequency});
+    pairs.push_back(TransliterationPair{
+        .roman = entry.roman,
+        .bangla = entry.bangla,
+        .count = entry.frequency,
+    });
   }
   return pairs;
 }
@@ -58,7 +79,7 @@ bool ImeEngine::LoadSuggestionPack(std::span<const std::byte> lexiconPack,
   suggestion_ = std::move(candidate);
   wfst_ = JointSequenceModel{};
   try {
-    wfstTrainThread_ = std::thread([this, pairs = std::move(pairs)]() mutable {
+    wfstTrainThread_ = std::thread([this, pairs = std::move(pairs)] mutable {
       JointSequenceModel model;
       if (model.Train(pairs)) {
         wfst_ = std::move(model);
@@ -69,6 +90,11 @@ bool ImeEngine::LoadSuggestionPack(std::span<const std::byte> lexiconPack,
     // No background thread available: lexicon/next-word suggestions
     // still work, WFST candidates simply stay off. Never fall back to
     // training inline — that is the activation stall this avoids.
+    // Enforce the degraded state explicitly and report the load as
+    // successful, since only the optional WFST layer is missing.
+    wfst_ = JointSequenceModel{};
+    wfstReady_.store(false, std::memory_order_release);
+    return true;
   }
   return true;
 }
@@ -120,9 +146,11 @@ CompositionUpdate ImeEngine::CycleEnabledLayout() {
     rawKeys_.clear();
   }
   if (!settings_.enabledLayouts.empty()) {
-    auto it = std::find(settings_.enabledLayouts.begin(), settings_.enabledLayouts.end(),
-                        settings_.currentLayout);
-    if (it == settings_.enabledLayouts.end() || ++it == settings_.enabledLayouts.end()) {
+    auto it = std::ranges::find(settings_.enabledLayouts, settings_.currentLayout);
+    if (it != settings_.enabledLayouts.end()) {
+      ++it;
+    }
+    if (it == settings_.enabledLayouts.end()) {
       settings_.currentLayout = settings_.enabledLayouts.front();
     } else {
       settings_.currentLayout = *it;
@@ -182,10 +210,11 @@ CompositionUpdate ImeEngine::ProcessCommit() {
     if (settings_.nextWordPrediction && !lastCommittedWord_.empty() && !upd.committedUtf8.empty() &&
         lastCommittedWord_ != upd.committedUtf8) {
       auto &vec = learntNextWords_[lastCommittedWord_];
-      vec.erase(std::remove(vec.begin(), vec.end(), upd.committedUtf8), vec.end());
+      vec.erase(std::ranges::remove(vec, upd.committedUtf8).begin(), vec.end());
       vec.insert(vec.begin(), upd.committedUtf8);
-      if (vec.size() > 5)
+      if (vec.size() > 5) {
         vec.resize(5);
+      }
     }
     lastCommittedWord_ = upd.committedUtf8;
     rawKeys_.clear();
@@ -211,10 +240,11 @@ CompositionUpdate ImeEngine::SelectCandidate(size_t index) {
     if (settings_.nextWordPrediction && !lastCommittedWord_.empty() &&
         lastCommittedWord_ != upd.committedUtf8) {
       auto &vec = learntNextWords_[lastCommittedWord_];
-      vec.erase(std::remove(vec.begin(), vec.end(), upd.committedUtf8), vec.end());
+      vec.erase(std::ranges::remove(vec, upd.committedUtf8).begin(), vec.end());
       vec.insert(vec.begin(), upd.committedUtf8);
-      if (vec.size() > 5)
+      if (vec.size() > 5) {
         vec.resize(5);
+      }
     }
     lastCommittedWord_ = upd.committedUtf8;
   }
@@ -225,8 +255,9 @@ CompositionUpdate ImeEngine::SelectCandidate(size_t index) {
 }
 
 void ImeEngine::RecordCandidateChoice(std::string_view rawKeys, std::string_view chosenUtf8) {
-  if (rawKeys.empty() || chosenUtf8.empty())
+  if (rawKeys.empty() || chosenUtf8.empty()) {
     return;
+  }
   learntChoices_[std::string(rawKeys)] = unicode::NormalizeNuktaFormsUtf8(chosenUtf8);
 }
 
@@ -299,16 +330,17 @@ std::vector<std::string> ImeEngine::PredictNextWords(std::string_view previousWo
 }
 
 std::string ImeEngine::ConvertString(std::string_view input, bool withAutoCorrect) const {
-  if (input.empty())
+  if (input.empty()) {
     return "";
+  }
   const bool useAc = withAutoCorrect && settings_.phoneticAutoCorrect;
   std::string converted;
   switch (settings_.currentLayout) {
   case LayoutId::BornoPhonetic:
-    converted = borno_.Convert(input, &dict_, useAc);
+    converted = BornoPhonetic::Convert(input, &dict_, useAc);
     break;
   case LayoutId::AvroPhonetic:
-    converted = avro_.Convert(input, &dict_, useAc);
+    converted = AvroPhonetic::Convert(input, &dict_, useAc);
     break;
   case LayoutId::Khipro:
     converted = khipro_.Convert(input);
@@ -320,7 +352,7 @@ std::string ImeEngine::ConvertString(std::string_view input, bool withAutoCorrec
     converted = FixedLayouts::ConvertProbhat(input, settings_.typingStyle);
     break;
   default:
-    converted = borno_.Convert(input, &dict_, useAc);
+    converted = BornoPhonetic::Convert(input, &dict_, useAc);
     break;
   }
   // Layout parsers keep upstream parity (precomposed য়/ড়/ঢ়); product output
@@ -330,17 +362,18 @@ std::string ImeEngine::ConvertString(std::string_view input, bool withAutoCorrec
 
 std::vector<std::string> ImeEngine::BuildCandidates() const {
   std::vector<std::string> candidates;
-  if (rawKeys_.empty())
+  if (rawKeys_.empty()) {
     return candidates;
+  }
   candidates.reserve(kMaxCandidates);
 
   // ConvertString output is already normalized; only learnt choices
   // (persisted by older builds in precomposed form) need the pass.
-  auto pushUnique = [&](const std::string &rawItem, bool alreadyNormalized = false) {
+  const auto pushUnique = [&](const std::string &rawItem, bool alreadyNormalized = false) {
     const std::string item =
         alreadyNormalized ? rawItem : unicode::NormalizeNuktaFormsUtf8(rawItem);
     if (!item.empty() && candidates.size() < kMaxCandidates &&
-        std::find(candidates.begin(), candidates.end(), item) == candidates.end()) {
+        std::ranges::find(candidates, item) == candidates.end()) {
       candidates.push_back(item);
     }
   };
@@ -373,7 +406,7 @@ std::vector<std::string> ImeEngine::BuildCandidates() const {
     // visible alternative, not a silent autocorrect (false-correction
     // guard). One slot stays reserved for the raw keys.
     const bool plainSuggestionInput =
-        rawKeys_.size() >= 2 && std::all_of(rawKeys_.begin(), rawKeys_.end(), [](unsigned char c) {
+        rawKeys_.size() >= 2 && std::ranges::all_of(rawKeys_, [](unsigned char c) {
           return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
         });
     if (settings_.suggestionCandidates && plainSuggestionInput && HasSuggestionData()) {
@@ -406,7 +439,7 @@ std::vector<std::string> ImeEngine::BuildCandidates() const {
     }
 
     const bool plainWordPrefix =
-        rawKeys_.size() >= 2 && std::all_of(rawKeys_.begin(), rawKeys_.end(), [](unsigned char c) {
+        rawKeys_.size() >= 2 && std::ranges::all_of(rawKeys_, [](unsigned char c) {
           return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
         });
     if (settings_.phoneticAutoCorrect && plainWordPrefix &&
@@ -418,7 +451,7 @@ std::vector<std::string> ImeEngine::BuildCandidates() const {
         if (candidates.size() + 1 >= kMaxCandidates) {
           break;
         }
-        const bool plainKey = std::all_of(key.begin(), key.end(), [](unsigned char c) {
+        const bool plainKey = std::ranges::all_of(key, [](unsigned char c) {
           return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
         });
         if (plainKey) {

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Suborno IME Authors
 
-#pragma once
+#ifndef SUBORNO_CORE_PHONETIC_WFST_MODEL_H
+#define SUBORNO_CORE_PHONETIC_WFST_MODEL_H
 
 #include "SuggestionEngine.h"
 
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace suborno::engine {
@@ -69,3 +71,5 @@ private:
 };
 
 } // namespace suborno::engine
+
+#endif // SUBORNO_CORE_PHONETIC_WFST_MODEL_H

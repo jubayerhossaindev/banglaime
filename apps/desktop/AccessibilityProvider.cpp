@@ -188,7 +188,7 @@ public:
     if (!IsWindow(edit_) || !GetWindowRect(edit_, &bounds)) {
       return UIA_E_ELEMENTNOTAVAILABLE;
     }
-    SAFEARRAYBOUND bound{4, 0};
+    SAFEARRAYBOUND bound{.cElements = 4, .lLbound = 0};
     *rectangles = SafeArrayCreate(VT_R8, 1, &bound);
     if (*rectangles == nullptr) {
       return E_OUTOFMEMORY;
@@ -323,7 +323,7 @@ public:
     if (children == nullptr) {
       return E_POINTER;
     }
-    SAFEARRAYBOUND bound{0, 0};
+    SAFEARRAYBOUND bound{.cElements = 0, .lLbound = 0};
     *children = SafeArrayCreate(VT_UNKNOWN, 1, &bound);
     return *children != nullptr ? S_OK : E_OUTOFMEMORY;
   }
@@ -885,7 +885,7 @@ public:
       return UIA_E_ELEMENTNOTAVAILABLE;
     }
 
-    const POINT screenPoint{static_cast<LONG>(x), static_cast<LONG>(y)};
+    const POINT screenPoint{.x = static_cast<LONG>(x), .y = static_cast<LONG>(y)};
     POINT clientPoint = screenPoint;
     if (!ScreenToClient(hwnd_, &clientPoint)) {
       return HRESULT_FROM_WIN32(GetLastError());
@@ -1278,7 +1278,7 @@ public:
 
 private:
   HRESULT MakeRangeArray(SAFEARRAY **ranges, int start, int end) {
-    SAFEARRAYBOUND bound{1, 0};
+    SAFEARRAYBOUND bound{.cElements = 1, .lLbound = 0};
     *ranges = SafeArrayCreate(VT_UNKNOWN, 1, &bound);
     if (*ranges == nullptr) {
       return E_OUTOFMEMORY;

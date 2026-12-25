@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Suborno IME Authors
 // Golden key-space regression for the production Khipro engine.
 //
 // This replaces the former differential test against the test-only upstream
@@ -43,8 +44,10 @@ public:
     Reset();
   }
   void Reset() {
-    state_ = {0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
-              0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U};
+    state_ = {
+        0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
+        0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U,
+    };
     buffer_.fill(0);
     bufferSize_ = 0;
     totalSize_ = 0;
@@ -66,14 +69,14 @@ public:
       UpdateByte(0U);
     }
     for (int shift = 56; shift >= 0; shift -= 8) {
-      UpdateByte(static_cast<uint8_t>(bitLength >> shift));
+      UpdateByte(static_cast<uint8_t>(bitLength >> static_cast<uint64_t>(shift)));
     }
-    static constexpr char kHex[] = "0123456789abcdef";
+    static constexpr std::string_view kHex = "0123456789abcdef";
     std::string out;
     out.reserve(64);
     for (const uint32_t word : state_) {
       for (int shift = 28; shift >= 0; shift -= 4) {
-        out.push_back(kHex[(word >> shift) & 0xFU]);
+        out.push_back(kHex[(word >> static_cast<uint32_t>(shift)) & 0xFU]);
       }
     }
     return out;
@@ -101,13 +104,14 @@ private:
         0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U, 0x19a4c116U,
         0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU, 0x682e6ff3U,
         0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U, 0x90befffaU, 0xa4506cebU, 0xbef9a3f7U,
-        0xc67178f2U};
+        0xc67178f2U,
+    };
     std::array<uint32_t, 64> words{};
     for (size_t i = 0; i < 16; ++i) {
       words[i] = (static_cast<uint32_t>(block[i * 4]) << 24U) |
-                 (static_cast<uint32_t>(block[i * 4 + 1]) << 16U) |
-                 (static_cast<uint32_t>(block[i * 4 + 2]) << 8U) |
-                 static_cast<uint32_t>(block[i * 4 + 3]);
+                 (static_cast<uint32_t>(block[(i * 4) + 1]) << 16U) |
+                 (static_cast<uint32_t>(block[(i * 4) + 2]) << 8U) |
+                 static_cast<uint32_t>(block[(i * 4) + 3]);
     }
     for (size_t i = 16; i < words.size(); ++i) {
       const uint32_t s0 =
@@ -158,7 +162,7 @@ void FeedConversion(Sha256 &digest, const std::string &input, const std::string 
 std::string ReadKhiproSpec() {
   std::ifstream file(suborno::test::AssetPath("layouts/phonetic/bn-khipro.mim"), std::ios::binary);
   EXPECT_TRUE(file.good());
-  return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
 } // namespace
@@ -285,37 +289,39 @@ SUBORNO_TEST(Khipro, GoldenKeySpaceDigests) {
   }
 
   // Curated corpus, asserted verbatim and folded into the overall digest.
-  constexpr std::array<std::pair<std::string_view, std::string_view>, 27> kCorpus = {{
-      {"ami", "আমি"},
-      {"baxla", "বাংলা"},
-      {"bangla", "বাঙলা"},
-      {"kkh", "ক্ষ"},
-      {"kkh/", "কখ"},
-      {"k;kh", "কখ"},
-      {"kqqnf", "ক্ণ"},
-      {"kr", "ক্র"},
-      {"kz", "ক্য"},
-      {"rrk", "র্ক"},
-      {"rz", "র‍্য"},
-      {"desh", "দেশ"},
-      {"12345", "১২৩৪৫"},
-      {"t/", "ৎ"},
-      {".", "।"},
-      {" ", " "},
-      {"aami", "আআমি"},
-      {"bhalobasha", "বহালবাশা"},
-      {"shikkha", "শিক্ষা"},
-      {"kShoma", "কSহমা"},
-      {"jibon", "জিবন"},
-      {"protibad", "প্রতিবাদ"},
-      {"inputmethod", "ইনপুত্মেথদ"},
-      {"keyboard", "কেয়বআরদ"},
-      {"keyboard-layout", "কেয়বআরদ-লায়উত"},
-      {"ra/ka", "রাঁকা"},
-      {"khipro", "খিপ্র"},
-  }};
+  constexpr std::array<std::pair<std::string_view, std::string_view>, 27> kCorpus = {
+      {
+          {"ami", "আমি"},
+          {"baxla", "বাংলা"},
+          {"bangla", "বাঙলা"},
+          {"kkh", "ক্ষ"},
+          {"kkh/", "কখ"},
+          {"k;kh", "কখ"},
+          {"kqqnf", "ক্ণ"},
+          {"kr", "ক্র"},
+          {"kz", "ক্য"},
+          {"rrk", "র্ক"},
+          {"rz", "র‍্য"},
+          {"desh", "দেশ"},
+          {"12345", "১২৩৪৫"},
+          {"t/", "ৎ"},
+          {".", "।"},
+          {" ", " "},
+          {"aami", "আআমি"},
+          {"bhalobasha", "বহালবাশা"},
+          {"shikkha", "শিক্ষা"},
+          {"kShoma", "কSহমা"},
+          {"jibon", "জিবন"},
+          {"protibad", "প্রতিবাদ"},
+          {"inputmethod", "ইনপুত্মেথদ"},
+          {"keyboard", "কেয়বআরদ"},
+          {"keyboard-layout", "কেয়বআরদ-লায়উত"},
+          {"ra/ka", "রাঁকা"},
+          {"khipro", "খিপ্র"},
+      },
+  };
   for (const auto &[input, expected] : kCorpus) {
-    const std::string actual = current.Convert(std::string(input));
+    const std::string actual = current.Convert(input);
     if (actual != expected) {
       std::cerr << "[KHIPRO GOLDEN] corpus input='" << input << "' expected='" << expected
                 << "' actual='" << actual << "'\n";
@@ -327,8 +333,8 @@ SUBORNO_TEST(Khipro, GoldenKeySpaceDigests) {
   }
 
   constexpr size_t alphabetSize = alphabet.size();
-  constexpr size_t expectedCases = alphabetSize + alphabetSize * alphabetSize +
-                                   alphabetSize * alphabetSize * alphabetSize + kCorpus.size();
+  constexpr size_t expectedCases = alphabetSize + (alphabetSize * alphabetSize) +
+                                   (alphabetSize * alphabetSize * alphabetSize) + kCorpus.size();
   EXPECT_EQ(compared, expectedCases);
   EXPECT_EQ(compared, size_t{333366});
   EXPECT_EQ(outputBytes, uint64_t{2077888});
