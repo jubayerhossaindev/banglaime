@@ -71,7 +71,7 @@ try {
   # asset must not block the upgrade either.
   $dictionaryPath = Join-Path $installDir "assets\dictionaries\autocorrect.sbd"
   if (Test-Path -LiteralPath $dictionaryPath) {
-    $dictionaryStream = [IO.File]::Open($dictionaryPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $dictionaryStream = [IO.File]::Open($dictionaryPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read -bor [IO.FileShare]::Delete)
     Write-Host "[INFO] Dictionary asset held with read-only sharing: $dictionaryPath"
   }
 
