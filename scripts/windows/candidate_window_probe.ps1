@@ -60,9 +60,22 @@ public static class CandidateProbeNative {
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint flags);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessage(string name);
   [DllImport("user32.dll")] public static extern bool SendNotifyMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr child, string cls, string title);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   public static void NotifySettingsChanged() {
     uint m = RegisterWindowMessage("SubornoIME_SettingsChanged");
-    if (m != 0) SendNotifyMessage(new IntPtr(0xffff), m, IntPtr.Zero, IntPtr.Zero);
+    if (m == 0) return;
+    SendNotifyMessage(new IntPtr(0xffff), m, IntPtr.Zero, IntPtr.Zero);
+    // HWND_BROADCAST never reaches message-only watcher windows;
+    // post directly to each SubornoSettingsWatcherWindow exactly
+    // like SettingsStore::NotifySettingsChanged does in product.
+    IntPtr watcher = IntPtr.Zero;
+    for (int posted = 0; posted < 256; ++posted) {
+      watcher = FindWindowEx(new IntPtr(-3), watcher, "SubornoSettingsWatcherWindow", null);
+      if (watcher == IntPtr.Zero) break;
+      PostMessage(watcher, m, IntPtr.Zero, IntPtr.Zero);
+    }
   }
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 }
