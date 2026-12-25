@@ -1125,9 +1125,19 @@ private:
     // Other-pid foreground: the switcher, the Top Bar, or the app the
     // user landed on after closing/switching away from the deactivated
     // app. Dead pending process = app close (keep Bangla, activate
-    // where the user landed); alive and matured = deliberate English
-    // inside the still-open app; alive and young = hold until the
-    // choice matures.
+    // where the user landed); alive and young = hold until the choice
+    // matures. Alive and matured with a DIFFERENT app foreground is
+    // NOT proof of a deliberate English choice: switching to an
+    // already-open app whose thread still has English active
+    // deactivates Suborno in the app being left (still foreground at
+    // delivery, so the pending write passes its guard) and produces
+    // exactly this signature (real-PC proof 2026-12-25, latest
+    // build: every app switch flipped Top Bar to English and Avro
+    // had to be re-chosen, while CI -- fresh apps, previous app
+    // killed -- only ever exercised the dead-process path). A
+    // deliberate English choice keeps the same app foreground, so it
+    // resolves on the same-pid path above; here the pending choice
+    // is cancelled and Bangla activates where the user landed.
     if (!ProcessAlive(pending.processId)) {
       if (!clearPending()) {
         return;
@@ -1149,13 +1159,9 @@ private:
     if (!clearPending()) {
       return;
     }
-    settings_ = persisted;
-    settings_.imeEnabled = false;
-    if (SettingsStore::Save(settings_)) {
-      SettingsStore::NotifySettingsChanged();
-    }
-    TraceWatcher(L"pending-english-timer-alive-other-fg", foreground, S_FALSE);
+    TraceWatcher(L"pending-english-timer-alive-other-fg-cancel", foreground, S_FALSE);
     lastForeground_ = nullptr;
+    reactivateForeground();
   }
 
   // Target-thread ready proof: the foreground window's own TSF
@@ -1206,8 +1212,11 @@ private:
     // reactivation. Different pid with the deactivated app dead: it
     // closed -- keep Bangla and activate the new foreground app below.
     // Different pid with the deactivated app alive and the choice
-    // matured (>=1500 ms): deliberate English inside the still-open
-    // app, exactly as the timer resolves it. Young other-pid choices
+    // matured (>=1500 ms): NOT proof of deliberate English -- an
+    // app switch to an already-open English-thread app produces the
+    // same signature (real-PC proof 2026-12-25). Cancel it and fall
+    // through so Bangla activates in the new foreground app, exactly
+    // as the timer resolves it. Young other-pid choices
     // hold with a bounded retry for this window, so a later cancel
     // still activates where the user landed. Stale pending (>10 s) is
     // dropped. Every clear is a compare-and-swap on this snapshot: a
@@ -1258,14 +1267,10 @@ private:
           if (!clearPending()) {
             return;
           }
-          settings_ = persisted;
-          settings_.imeEnabled = false;
-          if (persisted.imeEnabled && SettingsStore::Save(settings_)) {
-            SettingsStore::NotifySettingsChanged();
-          }
-          TraceWatcher(L"pending-english-other-pid-alive", foreground, S_FALSE);
+          TraceWatcher(L"pending-english-other-pid-alive-cancel", foreground, S_FALSE);
           lastForeground_ = nullptr;
-          return;
+          // Fall through: mode stays Bangla and the activation below
+          // brings Suborno into this foreground app.
         } else {
           if (!clearPending()) {
             return;

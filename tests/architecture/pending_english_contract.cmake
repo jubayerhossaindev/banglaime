@@ -12,12 +12,15 @@
 #      session activation in any other process (or the host) erased
 #      another app's unresolved choice before the watcher saw it.
 #      Explicit clear is own-process only.
-#   3. The foreground watcher resolved an other-pid pending choice as
-#      "app closed" once it was 1500 ms old and reactivated Bangla,
-#      while the deliberate-English timer resolved the same state
-#      (pending app alive, other foreground) as English. Whichever
-#      ran first won. Both paths must agree: alive + matured =
-#      English, dead = close, young = hold with a bounded retry.
+#   3. An other-pid pending choice (pending app alive, a different
+#      app foreground, matured) was resolved as deliberate English.
+#      Real-PC proof 2026-12-25 (latest build) falsified that: an
+#      app switch to an already-open English-thread app produces the
+#      same signature, so every app switch flipped mode off. Both
+#      watcher and timer must agree: other-pid foreground = cancel
+#      and reactivate Bangla where the user landed; deliberate
+#      English resolves only same-pid (same app stays foreground) or
+#      through the positive Win/gesture proof in PersistProfileChoice.
 #   4. The timer fell through to the (now removed) HKL discriminator
 #      with a young, stale, own-host, or just-cancelled pending choice,
 #      and never
@@ -72,8 +75,14 @@ require_absent(
   "ActivateEx must not clear another process's pending choice")
 
 # 3: foreground other-pid resolution agrees with the timer.
-require_contains("${main_text}" "pending-english-other-pid-alive"
-                 "alive other-pid pending must resolve as English in the watcher")
+require_contains("${main_text}" "pending-english-other-pid-alive-cancel"
+                 "alive other-pid pending must cancel in the watcher, not flip English")
+require_contains("${main_text}" "pending-english-timer-alive-other-fg-cancel"
+                 "alive other-fg pending must cancel in the timer, not flip English")
+require_absent("${main_text}" "pending-english-other-pid-alive\""
+               "the old other-pid-alive English resolution must not return")
+require_contains("${tsf_text}" "foreground-only, "
+                 "English persist needs positive Win/gesture proof, not foreground alone")
 require_contains("${main_text}" "pending-english-other-fg-hold"
                  "young other-pid pending must hold, not clear")
 require_contains(

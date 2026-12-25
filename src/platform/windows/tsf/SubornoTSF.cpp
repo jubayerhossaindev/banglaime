@@ -1084,6 +1084,27 @@ void TraceSwitchContextIdentity(const char *context, ULONGLONG threadFocusTick,
 // accepted, and one English path required foreground alone).
 bool PersistProfileChoice(bool banglaMode, const char *caller,
                           ULONGLONG winSpaceGestureTick) noexcept {
+  // English direction needs positive switch proof, not foreground
+  // alone: switching to an already-open app whose thread still has
+  // English active deactivates Suborno in the app being left while
+  // that thread is still foreground at delivery, so a foreground-only
+  // guard persists English on a plain app switch (real-PC proof
+  // 2026-12-25, latest build: Top Bar flipped to English on every
+  // app change). Win held / a recorded Win+Space or Alt+Shift
+  // gesture is the positive proof; foreground-only English falls to
+  // the pending choice, which resolves English only when the same
+  // app stays foreground (mouse switcher) and cancels on app switch.
+  if (!banglaMode && !IsOwnHostProcess() && !IsWinHeld() && !IsWinSpaceHeld() &&
+      !(winSpaceGestureTick != 0 && GetTickCount64() - winSpaceGestureTick < 3000)) {
+    char weakPhase[192]{};
+    std::snprintf(weakPhase, sizeof(weakPhase),
+                  "PersistProfileChoice caller=%s want=0 deferred (foreground-only, "
+                  "pending choice decides)",
+                  caller);
+    TraceTsfActivation(weakPhase);
+    FlushTsfDiagnostics();
+    return false;
+  }
   if (!IsDeliberateSwitchContext(winSpaceGestureTick)) {
     char guardPhase[192]{};
     std::snprintf(guardPhase, sizeof(guardPhase),
@@ -1675,6 +1696,15 @@ HRESULT SubornoTSF::OnTestKeyDownImpl(ITfContext *pContext, WPARAM wParam, LPARA
   // process and does not receive the Layout Editor's profile-refresh notification.
   ReloadAutoCorrectDictionaryIfChanged();
   ReloadSettings();
+  if ((wParam == VK_SHIFT && (GetAsyncKeyState(VK_MENU) & 0x8000) != 0) ||
+      (wParam == VK_MENU && (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0)) {
+    // Alt+Shift gesture: same positive switch proof as Win+Space, so
+    // the English direction of PersistProfileChoice can tell a real
+    // switch from an app-switch deactivation.
+    winSpaceGestureTick_ = GetTickCount64();
+    TraceTsfActivation("Alt+Shift gesture recorded in target thread");
+    FlushTsfDiagnostics();
+  }
   if (wParam == VK_SPACE && IsWinHeld()) {
     // Win+Space gesture seen in the target thread: the switch commits
     // on Win release, when Space is already up and the switcher UI owns
@@ -1715,6 +1745,15 @@ HRESULT SubornoTSF::OnKeyDownImpl(ITfContext *pContext, WPARAM wParam, LPARAM /*
   // the source of truth for the internal layout.
   ReloadAutoCorrectDictionaryIfChanged();
   ReloadSettings();
+  if ((wParam == VK_SHIFT && (GetAsyncKeyState(VK_MENU) & 0x8000) != 0) ||
+      (wParam == VK_MENU && (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0)) {
+    // Alt+Shift gesture: same positive switch proof as Win+Space, so
+    // the English direction of PersistProfileChoice can tell a real
+    // switch from an app-switch deactivation.
+    winSpaceGestureTick_ = GetTickCount64();
+    TraceTsfActivation("Alt+Shift gesture recorded in target thread");
+    FlushTsfDiagnostics();
+  }
   if (wParam == VK_SPACE && IsWinHeld()) {
     // Win+Space gesture seen in the target thread: the switch commits
     // on Win release, when Space is already up and the switcher UI owns

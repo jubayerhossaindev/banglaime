@@ -1952,6 +1952,67 @@ function Dump-WinSpaceDiagnostics([string]$Label) {
   }
 }
 
+function Test-AlreadyOpenAppSwitch {
+  # Regression (real-PC proof 2026-12-25, latest build): Bangla typed
+  # in every app, but switching to an already-open app flipped the
+  # Top Bar to English and Avro had to be re-chosen. The session leg
+  # only launched fresh apps and killed the previous one, so the
+  # pending-English other-pid-alive path never ran in CI. Here both
+  # Notepads stay open and alive; focus switches A -> B -> A with a
+  # dwell past the 1500 ms pending maturity, no re-select, and
+  # ImeEnabled must stay 1 with exact Bangla in both.
+  $exe=Join-Path $env:WINDIR "System32\notepad.exe"
+  if(!(Test-Path $exe)){throw "Notepad.exe is unavailable for the already-open switch test."}
+  $banglaAmi = -join (@(0x0986,0x09AE,0x09BF) | ForEach-Object { [char]$_ })
+  $windows=@()
+  try {
+    foreach($tag in @("a","b")) {
+      $file=Join-Path $env:RUNNER_TEMP "suborno-already-open-$tag.txt"
+      [IO.File]::WriteAllText($file,"",[Text.UTF8Encoding]::new($false))
+      $leaf=[IO.Path]::GetFileName($file)
+      $null=Start-SubornoProcessUserContext -FilePath $exe -Arguments ([char]34 + $file + [char]34) -AllowImmediateExit
+      $until=[DateTime]::UtcNow.AddSeconds(20);$window=$null
+      do {
+        $window=Get-Process notepad -ErrorAction SilentlyContinue |
+          Where-Object {$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$leaf*"} |
+          Select-Object -First 1
+        if(!$window){Start-Sleep -Milliseconds 250}
+      } while(!$window -and [DateTime]::UtcNow -lt $until)
+      if(!$window){throw "Already-open switch: Notepad $tag window not found."}
+      $windows+=@{Window=$window;File=$file;Leaf=$leaf;Tag=$tag}
+    }
+    foreach($entry in @($windows[0],$windows[1],$windows[0])) {
+      [SubornoPhysicalKeyboard]::ClickClientCenter($entry.Window.MainWindowHandle)
+      if([SubornoPhysicalKeyboard]::GetForegroundProcessId() -ne $entry.Window.Id){
+        throw "Already-open switch: Notepad $($entry.Tag) did not become foreground."
+      }
+      # Dwell past pending-English maturity (1500 ms) and the watcher
+      # retry chain head: a false deliberate-English resolution flips
+      # ImeEnabled to 0 inside this window.
+      Start-Sleep -Seconds 3
+      if((Get-SubornoImeEnabled) -ne 1){
+        Dump-WinSpaceDiagnostics "already-open switch flipped mode in Notepad $($entry.Tag)"
+        throw "Already-open app switch flipped Bangla mode off in Notepad $($entry.Tag) (ImeEnabled=$(Get-SubornoImeEnabled)); one select must survive app switches without re-choosing Avro."
+      }
+      Wait-TargetBanglaReady $entry.Window "Notepad $($entry.Tag)" $null
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x41)
+      [SubornoPhysicalKeyboard]::Press(0x2E)
+      Type-Text "ami "
+      [SubornoPhysicalKeyboard]::Chord(0x11,0x53)
+      Start-Sleep -Milliseconds 500
+      Assert-ExactTypedText "Already-open switch Notepad $($entry.Tag)" $banglaAmi ([IO.File]::ReadAllText($entry.File))
+      Write-Host "[PASS] Already-open switch: Notepad $($entry.Tag) kept Bangla mode and typed exact Bangla without re-select."
+    }
+    $report.Add("[PASS] Already-open app switch: two live Notepads, A -> B -> A focus switches with dwell, ImeEnabled stayed 1, exact Bangla in both, no re-select.")
+  } finally {
+    foreach($entry in $windows) {
+      Get-Process notepad -ErrorAction SilentlyContinue |
+        Where-Object {$_.MainWindowTitle -like "*$($entry.Leaf)*"} |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+
 function Test-WinSpaceEnglishChoice {
   $exe=Join-Path $env:WINDIR "System32\notepad.exe"
   if(!(Test-Path $exe)){throw "Notepad.exe is unavailable for the Win+Space test."}
@@ -4079,6 +4140,8 @@ try {
     $terminalSessionStatus = Test-WindowsTerminal -TerminalExe $terminalExe -SelectedProfiles @($sessionProfile) -KeepCurrentProfile
     Assert-ActivationHostAlive
     if($terminalSessionStatus -ne "PASS"){throw "Windows Terminal session-wide typing returned $terminalSessionStatus."}
+    Test-AlreadyOpenAppSwitch
+    Assert-ActivationHostAlive
     Test-WinSpaceEnglishChoice
     Assert-ActivationHostAlive
     # Switch-context probe legs (slice AM): Alt+Shift control, then
