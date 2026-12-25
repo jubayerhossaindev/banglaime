@@ -1205,7 +1205,7 @@ void SettingsStore::SaveLearntChoice(const std::string &storageKeyUtf8,
   const std::string canonicalKey = LearntChoiceStorageKey(parts->layout, parts->rawKeys);
   map[canonicalKey] = chosenUtf8;
   WriteLearntChoicesLocked(dir, map, canonicalKey);
-  BumpLearntRevision(kLearntChoicesRevisionValue);
+  BumpLearntRevision(kLearntChoicesRevisionValue.data());
 }
 
 void SettingsStore::SaveLearntChoices(
@@ -1253,7 +1253,7 @@ void SettingsStore::SaveLearntChoices(
     merged[key] = chosenUtf8;
   }
   WriteLearntChoicesLocked(dir, merged);
-  BumpLearntRevision(kLearntChoicesRevisionValue);
+  BumpLearntRevision(kLearntChoicesRevisionValue.data());
 }
 
 void SettingsStore::RemoveLearntChoice(const std::string &storageKeyUtf8) {
@@ -1280,7 +1280,7 @@ void SettingsStore::RemoveLearntChoice(const std::string &storageKeyUtf8) {
     return;
   }
   WriteLearntChoicesLocked(dir, map);
-  BumpLearntRevision(kLearntChoicesRevisionValue);
+  BumpLearntRevision(kLearntChoicesRevisionValue.data());
 }
 
 bool SettingsStore::ClearLearntWords() {
@@ -1299,7 +1299,7 @@ bool SettingsStore::ClearLearntWords() {
   // Next-word learning lives only in each engine's memory (the file is
   // legacy), so the revision bump + settings notification are what
   // actually clear it in already-open apps.
-  BumpLearntRevision(kLearntWordsClearRevisionValue);
+  BumpLearntRevision(kLearntWordsClearRevisionValue.data());
   return true;
 }
 
@@ -1320,7 +1320,7 @@ bool SettingsStore::ClearCandidateChoices() {
       GetLastError() != ERROR_FILE_NOT_FOUND) {
     return false;
   }
-  BumpLearntRevision(kLearntChoicesRevisionValue);
+  BumpLearntRevision(kLearntChoicesRevisionValue.data());
   return true;
 }
 

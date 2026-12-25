@@ -684,8 +684,8 @@ public:
   // Registry DWORDs under HKCU\Software\Suborno, bumped under the
   // learnt-choices lock on every learnt-store write (choices) and on
   // every next-word clear (words). Readers compare, never interpret.
-  static constexpr wchar_t kLearntChoicesRevisionValue[] = L"LearntChoicesRevision";
-  static constexpr wchar_t kLearntWordsClearRevisionValue[] = L"LearntWordsClearRevision";
+  static constexpr std::wstring_view kLearntChoicesRevisionValue = L"LearntChoicesRevision";
+  static constexpr std::wstring_view kLearntWordsClearRevisionValue = L"LearntWordsClearRevision";
 };
 
 } // namespace suborno::tsf

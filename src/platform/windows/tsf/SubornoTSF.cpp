@@ -642,7 +642,7 @@ void SubornoTSF::ReloadLearntStateIfChanged() {
   // creates it at 1, and that change must clear memory too -- treating
   // first sight as baseline would swallow exactly that first clear.
   DWORD choicesRevision = 0;
-  readRevision(SettingsStore::kLearntChoicesRevisionValue, choicesRevision);
+  readRevision(SettingsStore::kLearntChoicesRevisionValue.data(), choicesRevision);
   {
     if (!learntChoicesRevisionValid_) {
       // First sight is the baseline InitEngineResources loaded from;
@@ -657,7 +657,7 @@ void SubornoTSF::ReloadLearntStateIfChanged() {
     }
   }
   DWORD wordsRevision = 0;
-  readRevision(SettingsStore::kLearntWordsClearRevisionValue, wordsRevision);
+  readRevision(SettingsStore::kLearntWordsClearRevisionValue.data(), wordsRevision);
   {
     if (!learntWordsClearRevisionValid_) {
       learntWordsClearRevision_ = wordsRevision;

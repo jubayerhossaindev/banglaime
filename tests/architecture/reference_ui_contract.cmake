@@ -174,9 +174,9 @@ require_contains("${settings_text}" "kContactEmail"
                  "contact email must be one named constant")
 require_not_contains("${settings_text}" "mailto:?"
                      "mailto must carry the contact address, never be empty")
-require_contains("${store_text}" "BumpLearntRevision(kLearntChoicesRevisionValue)"
+require_contains("${store_text}" "BumpLearntRevision(kLearntChoicesRevisionValue.data())"
                  "learnt clear/save must bump the revision open apps watch")
-require_contains("${store_text}" "BumpLearntRevision(kLearntWordsClearRevisionValue)"
+require_contains("${store_text}" "BumpLearntRevision(kLearntWordsClearRevisionValue.data())"
                  "next-word clear must bump its revision")
 require_contains("${tsf_text}" "ReloadLearntStateIfChanged"
                  "TSF must drop in-memory learnt state on external clear")
