@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <ranges>
 #include <set>
 #include <span>
 #include <string>
@@ -179,8 +180,8 @@ std::array<std::uint8_t, 32> Sha256(std::span<const std::uint8_t> data) {
 
 namespace {
 std::string LowerAscii(std::string text) {
-  std::transform(text.begin(), text.end(), text.begin(),
-                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+  std::ranges::transform(text, text.begin(),
+                         [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
   return text;
 }
 } // namespace
@@ -200,13 +201,13 @@ bool IsSafeRelativePath(const std::string &path) {
       return false;
     }
     std::string stem = component.substr(0, component.find('.'));
-    std::transform(stem.begin(), stem.end(), stem.begin(),
-                   [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+    std::ranges::transform(stem, stem.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
     const std::array<const char *, 22> reserved = {
         "CON",  "PRN",  "AUX",  "NUL",  "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
         "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     };
-    if (std::find(reserved.begin(), reserved.end(), stem) != reserved.end()) {
+    if (std::ranges::find(reserved, stem) != reserved.end()) {
       return false;
     }
     for (const unsigned char ch : component) {
@@ -311,6 +312,7 @@ bool AppendPayload(std::span<const std::uint8_t> executable, const std::vector<I
   return true;
 }
 
+namespace {
 std::size_t LogicalFileSize(std::span<const std::uint8_t> file) {
   // Authenticode appends its certificate table after the payload
   // footer. When that table is the final PE data directory entry,
@@ -337,17 +339,21 @@ std::size_t LogicalFileSize(std::span<const std::uint8_t> file) {
   if (!ReadU16(file, optionalOffset, magic)) {
     return file.size();
   }
-  const std::size_t directoryOffset = optionalOffset + (magic == 0x20BU   ? 112U
-                                                        : magic == 0x10BU ? 96U
-                                                                          : 0U);
+  std::size_t directoryDelta = 0U;
+  if (magic == 0x20BU) {
+    directoryDelta = 112U;
+  } else if (magic == 0x10BU) {
+    directoryDelta = 96U;
+  }
+  const std::size_t directoryOffset = optionalOffset + directoryDelta;
   if (directoryOffset == optionalOffset ||
-      directoryOffset + (5U * 8U) > optionalOffset + optionalSize) {
+      directoryOffset + (5UZ * 8UZ) > optionalOffset + optionalSize) {
     return file.size();
   }
   std::uint32_t certificateOffset = 0;
   std::uint32_t certificateSize = 0;
-  if (!ReadU32(file, directoryOffset + (4U * 8U), certificateOffset) ||
-      !ReadU32(file, directoryOffset + (4U * 8U) + 4U, certificateSize) ||
+  if (!ReadU32(file, directoryOffset + (4UZ * 8UZ), certificateOffset) ||
+      !ReadU32(file, directoryOffset + (4UZ * 8UZ) + 4U, certificateSize) ||
       certificateOffset == 0U || certificateSize == 0U || certificateOffset > file.size() ||
       certificateSize > file.size() - certificateOffset ||
       certificateOffset + certificateSize != file.size()) {
@@ -355,6 +361,7 @@ std::size_t LogicalFileSize(std::span<const std::uint8_t> file) {
   }
   return certificateOffset;
 }
+} // namespace
 
 bool ParseArchive(std::span<const std::uint8_t> file, Archive &archive, std::string &error) {
   archive = Archive{};
