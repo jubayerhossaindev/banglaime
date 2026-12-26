@@ -1493,12 +1493,12 @@ function Invoke-WelcomeAudit($w){
  $settingsRegistryPath="HKCU:\Software\Suborno"
  $priorLayout=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout,TypingStyle,ImeEnabled -ErrorAction SilentlyContinue
  Remove-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -ErrorAction SilentlyContinue
- Invoke-DipClick $w 137 328;Start-Sleep -Milliseconds 300
+ Invoke-DipClick $w 136 345;Start-Sleep -Milliseconds 300
  $layoutState=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -ErrorAction Stop
  if([int]$layoutState.CurrentLayout -ne 3){throw "Welcome Avro pill did not persist CurrentLayout=3 (actual=$($layoutState.CurrentLayout))."}
  Add-Result "WELCOME-LAYOUT-SELECT" "Welcome layout pill selection" "PASS" "Avro pill click persisted CurrentLayout=3."
  $s=Save-WindowShot $w "welcome-layout-selected.png";Add-Result "WELCOME-QUICK-SETUP" "Welcome quick setup" "PASS" "Figma Welcome layout selection captured; no typing box on this screen." 0 @($s)
- Invoke-DipClick $w 307 460;Start-Sleep -Milliseconds 300
+ Invoke-DipClick $w 275 476;Start-Sleep -Milliseconds 300
  $n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoWelcomeWindow" -and $_.Visible}).Count
  if($n){throw "Start did not hide Welcome."}
  $seen=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -ErrorAction Stop

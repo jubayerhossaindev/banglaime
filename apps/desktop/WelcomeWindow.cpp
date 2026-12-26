@@ -213,17 +213,17 @@ void WelcomeWindow::LayoutControls() {
   // 672x546 window, 48px page padding, centred 80px logo, setup card
   // at x=48, four 130x44 layout buttons, centred 44px actions.
   rcClose_ = {.left = width_ - s(40), .top = s(10), .right = width_ - s(10), .bottom = s(40)};
-  const int pillY = s(306);
-  const int pillH = s(44);
-  const int pillGap = s(8);
-  const int pillW = s(130);
+  const int pillY = s(324);
+  const int pillH = s(43);
+  const int pillGap = s(9);
+  const int pillW = s(124);
   for (int i = 0; i < 4; ++i) {
-    const int x = s(72) + i * (pillW + pillGap);
+    const int x = s(74) + i * (pillW + pillGap);
     rcPills_[i] = {.left = x, .top = pillY, .right = x + pillW, .bottom = pillY + pillH};
   }
   rcEdit_ = {.left = s(72), .top = s(362), .right = width_ - s(72), .bottom = s(386)};
-  rcStart_ = {.left = s(220), .top = s(438), .right = s(394), .bottom = s(482)};
-  rcLater_ = {.left = s(406), .top = s(438), .right = s(512), .bottom = s(482)};
+  rcStart_ = {.left = s(203), .top = s(454), .right = s(348), .bottom = s(498)};
+  rcLater_ = {.left = s(361), .top = s(455), .right = s(469), .bottom = s(498)};
   if (hwndEdit_) {
     SetWindowPos(hwndEdit_, nullptr, rcEdit_.left + s(8), rcEdit_.top + s(6),
                  (rcEdit_.right - rcEdit_.left) - s(16), (rcEdit_.bottom - rcEdit_.top) - s(12),
@@ -578,11 +578,11 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     // Quick Setup card: x=48, width=576, radius 12, padding 24.
-    RECT card{.left = s(48), .top = s(248), .right = width_ - s(48), .bottom = s(406)};
+    RECT card{.left = s(50), .top = s(260), .right = s(622), .bottom = s(422)};
     draw::FillRoundRect(hdc, card, s(12), dark ? pal.cardBg : RGB(238, 243, 240), pal.border, 1);
     SelectObject(hdc, fontSubtitle_);
     SetTextColor(hdc, pal.textPrimary);
-    RECT setupRc{.left = s(72), .top = s(268), .right = width_ - s(72), .bottom = s(294)};
+    RECT setupRc{.left = s(74), .top = s(284), .right = width_ - s(74), .bottom = s(310)};
     DrawTextW(hdc, L"শুরুর লেআউট বেছে নিন", -1, &setupRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdc, fontBody_);
@@ -607,7 +607,7 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
     }
     SelectObject(hdc, fontSmall_);
     SetTextColor(hdc, pal.textSecondary);
-    RECT noteRc{.left = s(72), .top = s(360), .right = width_ - s(72), .bottom = s(388)};
+    RECT noteRc{.left = s(74), .top = s(376), .right = width_ - s(74), .bottom = s(404)};
     DrawTextW(hdc, L"যেকোনো অ্যাপে বাংলা ও English বদলাতে টপ বার থেকে বাছাই করুন।", -1, &noteRc,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
