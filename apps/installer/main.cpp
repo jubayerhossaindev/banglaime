@@ -473,8 +473,8 @@ bool drawWelcomeImage(App &app, ID2D1RenderTarget *rt) {
   rt->DrawBitmap(bitmap.get(), D2D1::RectF(0, 0, kWidth, kHeight));
   // The Figma image carries version 1.0.0; cover only the digits and
   // draw the real product version natively on top.
-  fillRounded(rt, D2D1::RectF(174, 620, 218, 650), 0, rgb(0xEAF7EE));
-  drawText(app, rt, bengaliVersion(), D2D1::RectF(176, 623, 220, 650), 20, rgb(0x24513A), true);
+  fillRounded(rt, D2D1::RectF(158, 618, 224, 652), 0, rgb(0xEAF7EE));
+  drawText(app, rt, bengaliVersion(), D2D1::RectF(162, 624, 260, 652), 19, rgb(0x24513A), true);
   // Real click targets over the image buttons (buttons.json measured).
   addButton(app, D2D1::RectF(36, 712, 198, 776), L"বাতিল করুন", 1, false);
   addButton(app, D2D1::RectF(562, 712, 724, 776), L"শুরু করুন  →", 2, true);
