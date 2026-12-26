@@ -173,7 +173,8 @@ struct App {
   ComPtr<ID2D1Factory> d2d;
   ComPtr<IDWriteFactory> dwrite;
   ComPtr<ID2D1HwndRenderTarget> target;
-  ComPtr<IWICBitmapSource> welcomeBitmap;
+  ComPtr<IWICImagingFactory> welcomeFactory;
+  ComPtr<IWICBitmap> welcomeBitmap;
   bool welcomeBitmapTried = false;
 };
 
@@ -439,10 +440,10 @@ bool drawWelcomeImage(App &app, ID2D1RenderTarget *rt) {
     const HGLOBAL loaded = resource != nullptr ? LoadResource(nullptr, resource) : nullptr;
     const void *data = loaded != nullptr ? LockResource(loaded) : nullptr;
     const DWORD size = resource != nullptr ? SizeofResource(nullptr, resource) : 0;
-    ComPtr<IWICImagingFactory> factory;
     if (data != nullptr && size > 0 &&
         SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                   IID_PPV_ARGS(factory.put())))) {
+                                   IID_PPV_ARGS(app.welcomeFactory.put())))) {
+      IWICImagingFactory *factory = app.welcomeFactory.get();
       ComPtr<IWICStream> stream;
       ComPtr<IWICBitmapDecoder> decoder;
       ComPtr<IWICBitmapFrameDecode> frame;
@@ -457,7 +458,8 @@ bool drawWelcomeImage(App &app, ID2D1RenderTarget *rt) {
           SUCCEEDED(converter->Initialize(frame.get(), GUID_WICPixelFormat32bppPBGRA,
                                           WICBitmapDitherTypeNone, nullptr, 0.0,
                                           WICBitmapPaletteTypeCustom))) {
-        converter.ptr->QueryInterface(IID_PPV_ARGS(app.welcomeBitmap.put()));
+        factory->CreateBitmapFromSource(converter.get(), WICBitmapCacheOnLoad,
+                                        app.welcomeBitmap.put());
       }
     }
   }
@@ -1324,6 +1326,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
   }
   if (!screenshot.empty()) {
     const int code = saveScreenshot(app, screenshot);
+    app.welcomeBitmap.reset();
+    app.welcomeFactory.reset();
+    app.target.reset();
+    app.dwrite.reset();
+    app.d2d.reset();
     CoUninitialize();
     return code;
   }
@@ -1366,6 +1373,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     DispatchMessageW(&message);
   }
   const int exitCode = app.exitCode;
+  app.welcomeBitmap.reset();
+  app.welcomeFactory.reset();
+  app.target.reset();
+  app.dwrite.reset();
+  app.d2d.reset();
   CoUninitialize();
   return exitCode;
 }
