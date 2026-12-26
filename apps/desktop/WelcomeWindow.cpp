@@ -131,8 +131,8 @@ void DrawKeyboardBackdrop(HDC hdc, int heroW, int heroH, int unit, HFONT font, C
   IntersectClipRect(hdc, 0, 0, heroW, heroH);
   SelectObject(hdc, font);
   SetTextColor(hdc, keyText);
-  const int keyW = unit * 46;
-  const int keyH = unit * 30;
+  const int keyW = unit * 38;
+  const int keyH = unit * 24;
   const int gap = unit * 6;
   for (int row = 0; row < 3; ++row) {
     const int y = heroH - unit * 34 - (2 - row) * (keyH + gap);
@@ -520,7 +520,7 @@ void WelcomeWindow::OnPaint(HWND hwnd) {
                          dark ? pal.border : RGB(222, 234, 224),
                          dark ? pal.textSecondary : RGB(150, 170, 156));
     const double unit = dpi_ / 96.0;
-    DrawLily(hdc, width_ - s(72), height_ - s(58), 34.0 * unit,
+    DrawLily(hdc, width_ - s(72), height_ - s(58), 26.0 * unit,
              dark ? RGB(190, 120, 132) : RGB(248, 198, 208),
              dark ? RGB(220, 220, 210) : RGB(255, 255, 255));
     DrawPetal(hdc, s(54), height_ - s(44), s(72), s(13), -34.0,

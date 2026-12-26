@@ -1819,7 +1819,9 @@ if(-not $interactive){Add-Result "ENV-INTERACTIVE" "Interactive Windows session"
 if(-not $inputDesktop){Add-Result "ENV-INPUT-DESKTOP" "Windows input desktop available" "BLOCKED" "OpenInputDesktop failed; physical input and screenshot automation are unsafe/unavailable."}else{Add-Result "ENV-INPUT-DESKTOP" "Windows input desktop available" "PASS" "OpenInputDesktop succeeded."}
 Add-Result "ENV-DISPLAY" "Display topology" "PASS" ("Detected "+[System.Windows.Forms.Screen]::AllScreens.Count+" monitor(s); virtual screen "+[System.Windows.Forms.SystemInformation]::VirtualScreen.ToString()+".")
 if($script:DesktopReady){
+ Set-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name Theme -Value 6 -Type DWord
  Invoke-Scenario "WELCOME" "--welcome" "স্বাগতম" {param($w) Invoke-WelcomeAudit $w}
+ Set-ItemProperty -LiteralPath "HKCU:\Software\Suborno" -Name Theme -Value 0 -Type DWord
  Invoke-Scenario "TOPBAR" "" "Suborno Topbar" {param($w) Invoke-TopbarAudit $w}
  Invoke-Scenario "SETTINGS" "--settings" "Suborno Settings" {param($w) Invoke-SettingsAudit $w}
  Invoke-Scenario "OSK" "--osk" "Suborno On-Screen Keyboard" {param($w) Invoke-OskAudit $w}
