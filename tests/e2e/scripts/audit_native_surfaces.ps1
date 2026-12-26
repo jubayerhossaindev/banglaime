@@ -1493,18 +1493,12 @@ function Invoke-WelcomeAudit($w){
  $settingsRegistryPath="HKCU:\Software\Suborno"
  $priorLayout=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout,TypingStyle,ImeEnabled -ErrorAction SilentlyContinue
  Remove-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -ErrorAction SilentlyContinue
- Invoke-DipClick $w 102 337;Start-Sleep -Milliseconds 300
+ Invoke-DipClick $w 137 328;Start-Sleep -Milliseconds 300
  $layoutState=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name CurrentLayout -ErrorAction Stop
  if([int]$layoutState.CurrentLayout -ne 3){throw "Welcome Avro pill did not persist CurrentLayout=3 (actual=$($layoutState.CurrentLayout))."}
  Add-Result "WELCOME-LAYOUT-SELECT" "Welcome layout pill selection" "PASS" "Avro pill click persisted CurrentLayout=3."
- Invoke-DipClick $w 330 422;Start-Sleep -Milliseconds 150
- [System.Windows.Forms.SendKeys]::SendWait("amar ");Start-Sleep -Milliseconds 250
- $edit=[BanglaAuditNative]::FirstEdit([long]$w.Hwnd)
- if($edit -eq [IntPtr]::Zero){throw "Welcome typing box has no standard EDIT child."}
- $typed=[BanglaAuditNative]::GetText($edit.ToInt64())
- if([string]::IsNullOrWhiteSpace($typed)){throw "Welcome typing box did not receive typed text."}
- $s=Save-WindowShot $w "welcome-typing.png";Add-Result "WELCOME-TYPING-BOX" "Welcome typing test box" "PASS" "Typed text read back from the welcome EDIT control." 0 @($s)
- Invoke-DipClick $w 544 508;Start-Sleep -Milliseconds 300
+ $s=Save-WindowShot $w "welcome-layout-selected.png";Add-Result "WELCOME-QUICK-SETUP" "Welcome quick setup" "PASS" "Figma Welcome layout selection captured; no typing box on this screen." 0 @($s)
+ Invoke-DipClick $w 307 460;Start-Sleep -Milliseconds 300
  $n=@(Get-AppWindows $script:CurrentProcess.Id|Where-Object{$_.ClassName -eq "SubornoWelcomeWindow" -and $_.Visible}).Count
  if($n){throw "Start did not hide Welcome."}
  $seen=Get-ItemProperty -LiteralPath $settingsRegistryPath -Name WelcomeShown -ErrorAction Stop

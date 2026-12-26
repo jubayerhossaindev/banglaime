@@ -172,9 +172,8 @@ foreach(needle IN ITEMS
     "SPI_GETCLIENTAREAANIMATION"
     "reduceAnimation"
     "KillTimer(hwnd_, kAnimTimerId)"
-    "বাংলা কীবোর্ড"
-    "ভাষা আমার অধিকার"
-    "লেখা আমার শক্তি"
+    "শুরুর লেআউট বেছে নিন"
+    "ভাষা আমার অধিকার, লেখা আমার শক্তি"
     "DrawLily"
     "DrawKeyboardBackdrop"
     "শুরু করুন")
