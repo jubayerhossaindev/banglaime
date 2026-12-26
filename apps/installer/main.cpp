@@ -173,6 +173,8 @@ struct App {
   ComPtr<ID2D1Factory> d2d;
   ComPtr<IDWriteFactory> dwrite;
   ComPtr<ID2D1HwndRenderTarget> target;
+  ComPtr<IWICBitmapSource> welcomeBitmap;
+  bool welcomeBitmapTried = false;
 };
 
 App g_app;
@@ -430,7 +432,62 @@ void drawFooterButtons(App &app, const wchar_t *secondary, int secondaryId, cons
             primary, primaryId, true, primaryEnabled);
 }
 
-void drawWelcome(App &app, ID2D1RenderTarget *rt) {
+bool drawWelcomeImage(App &app, ID2D1RenderTarget *rt) {
+  if (!app.welcomeBitmapTried) {
+    app.welcomeBitmapTried = true;
+    const HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(101), RT_RCDATA);
+    const HGLOBAL loaded = resource != nullptr ? LoadResource(nullptr, resource) : nullptr;
+    const void *data = loaded != nullptr ? LockResource(loaded) : nullptr;
+    const DWORD size = resource != nullptr ? SizeofResource(nullptr, resource) : 0;
+    ComPtr<IWICImagingFactory> factory;
+    if (data != nullptr && size > 0 &&
+        SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_PPV_ARGS(factory.put())))) {
+      ComPtr<IWICStream> stream;
+      ComPtr<IWICBitmapDecoder> decoder;
+      ComPtr<IWICBitmapFrameDecode> frame;
+      ComPtr<IWICFormatConverter> converter;
+      if (SUCCEEDED(factory->CreateStream(stream.put())) &&
+          SUCCEEDED(stream->InitializeFromMemory(
+              const_cast<BYTE *>(static_cast<const BYTE *>(data)), size)) &&
+          SUCCEEDED(factory->CreateDecoderFromStream(
+              stream.get(), nullptr, WICDecodeMetadataCacheOnLoad, decoder.put())) &&
+          SUCCEEDED(decoder->GetFrame(0, frame.put())) &&
+          SUCCEEDED(factory->CreateFormatConverter(converter.put())) &&
+          SUCCEEDED(converter->Initialize(frame.get(), GUID_WICPixelFormat32bppPBGRA,
+                                          WICBitmapDitherTypeNone, nullptr, 0.0,
+                                          WICBitmapPaletteTypeCustom))) {
+        converter.ptr->QueryInterface(IID_PPV_ARGS(app.welcomeBitmap.put()));
+      }
+    }
+  }
+  if (!app.welcomeBitmap) {
+    return false;
+  }
+  ComPtr<ID2D1Bitmap> bitmap;
+  if (FAILED(rt->CreateBitmapFromWicBitmap(app.welcomeBitmap.get(), bitmap.put())) || !bitmap) {
+    return false;
+  }
+  rt->DrawBitmap(bitmap.get(), D2D1::RectF(0, 0, kWidth, kHeight));
+  // The Figma image carries version 1.0.0; cover only the digits and
+  // draw the real product version natively on top.
+  fillRounded(rt, D2D1::RectF(174, 620, 218, 650), 0, rgb(0xEAF7EE));
+  drawText(app, rt, bengaliVersion(), D2D1::RectF(176, 623, 220, 650), 20, rgb(0x24513A), true);
+  // Real click targets over the image buttons (buttons.json measured).
+  addButton(app, D2D1::RectF(36, 712, 198, 776), L"বাতিল করুন", 1, false);
+  addButton(app, D2D1::RectF(562, 712, 724, 776), L"শুরু করুন  →", 2, true);
+  for (const Button &button : app.buttons) {
+    if (app.hoverId == button.id || app.focusId == button.id) {
+      strokeRounded(rt,
+                    D2D1::RectF(button.rect.left - 3, button.rect.top - 3, button.rect.right + 3,
+                                button.rect.bottom + 3),
+                    kRadius + 3, kGreen, 2.0F);
+    }
+  }
+  return true;
+}
+
+void drawWelcomeNative(App &app, ID2D1RenderTarget *rt) {
   drawFlowers(rt, 612, 430, 0.95F);
   drawLogo(app, rt, 112, 202, 64);
   drawText(app, rt, L"সুবর্ণ", D2D1::RectF(204, 104, 560, 196), 76, kGreen, true);
@@ -664,11 +721,14 @@ void drawUninstall(App &app, ID2D1RenderTarget *rt) {
 
 void paint(App &app, ID2D1RenderTarget *rt) {
   app.buttons.clear();
+  if (app.screen == Screen::Welcome && drawWelcomeImage(app, rt)) {
+    return;
+  }
   drawBackground(rt);
   drawTitleBar(app, rt);
   switch (app.screen) {
   case Screen::Welcome:
-    drawWelcome(app, rt);
+    drawWelcomeNative(app, rt);
     break;
   case Screen::Features:
     drawFeatures(app, rt);

@@ -16,7 +16,7 @@ set_target_properties(
              OUTPUT_NAME "SubornoSetup")
 set_source_files_properties(
   "${CMAKE_CURRENT_BINARY_DIR}/SubornoSetup.rc"
-  PROPERTIES OBJECT_DEPENDS "${SUBORNO_ICON_PATH}")
+  PROPERTIES OBJECT_DEPENDS "${SUBORNO_ICON_PATH};${CMAKE_CURRENT_SOURCE_DIR}/assets/welcome-light.png")
 add_dependencies(SubornoSetup SubornoIcon)
 target_link_libraries(SubornoSetup PRIVATE user32 gdi32 shell32 advapi32 ole32
                                            d2d1 dwrite windowscodecs)
